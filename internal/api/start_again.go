@@ -98,9 +98,12 @@ func (s *server) planRetry(uid int64, old *heldStart, requestID, from string) (h
 		h.marks = append(h.marks, stageMark{"ready", h.created})
 		return h, nil
 	}
+	yes := ask.Launch.Yolo || ask.Launch.Trust // which its person gave for the code that it had
 	if old.plan.job != nil && old.project != "" {
 		p, err := s.st.FolderProjectFor(uid, old.project)
 		switch {
+		case err == nil && yes && !hasItsCode(p):
+			return h, errOtherCode
 		case err == nil:
 			// Its code is in place, so it is planned as a start in that project where it is. What the person chose, and the
 			// VM that was made for it, stay the start's own.
@@ -120,8 +123,8 @@ func (s *server) planRetry(uid int64, old *heldStart, requestID, from string) (h
 	h.vmRemade = old.vm != nil && !slices.ContainsFunc(agents, func(a store.SyncAgent) bool { return a.ID == old.vm.AgentID && a.GoneAt == 0 })
 	h.vm, h.project = nil, ""
 	h.plan, err = s.planBrowserStart(uid, ask)
-	if err == nil && (ask.Launch.Yolo || ask.Launch.Trust) && !sameCode(old.plan.job, h.plan.job) {
-		err = errOtherCode // Its person gave that yes for the code that it had.
+	if err == nil && yes && !sameCode(old.plan.job, h.plan.job) {
+		err = errOtherCode
 	}
 	return h, err
 }
@@ -139,6 +142,10 @@ func sameCode(a, b *cloneJob) bool {
 	}
 	return strings.EqualFold(a.owner+"/"+a.repo, b.owner+"/"+b.repo)
 }
+
+// hasItsCode reports whether p, a project that reet made for a start's clone or copy, is still where that code is. An edit
+// that moves a project clears both of these, for good. An empty VM's project never had one, and no agent, so no yes, either.
+func hasItsCode(p store.FolderProject) bool { return p.Origin != "" || p.CopiedFrom != "" }
 
 // createUnanswered reports whether what became of launch, which has just failed, is not known: its create is on record,
 // and its machine has not said that no agent runs for it. That is more than the errors terminalbroker.Unheard knows:

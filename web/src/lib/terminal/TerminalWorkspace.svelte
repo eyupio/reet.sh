@@ -492,7 +492,7 @@
       while(unsettled(id,writing))await writing.out
       // Its row in a listing says nothing of what it was asked with, nor of the messages that it holds by now. Its project may
       // have been edited since the list was read, and the form asks again for other code.
-      await Promise.all([readStart(id).then(holdStart,e=>{if(!startView?.launch&&!(e instanceof TerminalError&&e.status===404))throw e}),folderProjectList().then(next=>{projects=next.projects})])
+      await Promise.all([readStart(id).then(holdStart,e=>{if(!startView?.launch&&!(e instanceof TerminalError&&e.status===404))throw e}),folderProjectList().then(next=>{inventoryVersion++;projects=next.projects})])
       // A message that it turns out to have leaves the box.
       await tick()
       if(selectedStart!==id)return

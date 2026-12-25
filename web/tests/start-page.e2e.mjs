@@ -1614,7 +1614,7 @@ try {
 
   // What "Change the setup" opens. The machines can do all that the form asks, and no default is what a start below was asked with.
   const other = await tall(), hex = expect.stringMatching(/^[0-9a-f]{32}$/), VM_LINE = 'Starts in vm-42e0, which has the code.'
-  const NO_BOX = 'A terminal takes no queued messages. Copy what you need into the prompt:', HAD_GONE = 'The microVM from before had gone, so reet makes another.', LOST = /^We didn't hear back, so the agent may have started\./
+  const NO_BOX = 'A terminal takes no queued messages. Copy what you need into the prompt:', UNFIT = "The microVM from before can't be used, so reet makes another.", LOST = /^We didn't hear back, so the agent may have started\./
   const doing = over => ({ launch: true, tools: ['claude', 'codex', 'opencode', 'cline'], worktree: true, agentsV2: true, uploads: true, yolo: true, with: true, repoClone: true, repoList: true,
     acp: true, acpStartOptions: true, acpWorktree: true, acpProvider: true, acpAgents: [['opencode', 'opencode'], ['claude', 'claude-agent-acp'], ['cline', 'cline']].map(([tool, adapter]) => ({ tool, adapter, state: 'available' })), ...over })
   const hosting = { vmMake: true, vmEnd: true, vmHost: { maxVMs: 2, cpus: 2, memoryMiB: 4096, diskGiB: 20, signIns: ['GH_TOKEN'], copy: true } }
@@ -1935,6 +1935,45 @@ try {
     await context.close()
   }
 
+  // A list that was on its way before that project was edited does not put it back under the form, which has read the new one.
+  {
+    const { it, options } = world(), { context, page, step, errors } = await open({ width: 1440, ...options }, 'code', [one('code', { repo: 'acme/shop', askedDir: site.dir, launch: { ...startView().launch, projectId: 'p1', trust: true, yolo: true } })]), form = formOn(page)
+    fails(step, idOf('code'))
+    const all = '**/api/v2/folder-projects', old = { projects: it.projects, savedWaiting: 0 }
+    let asked, release
+    const waits = new Promise(resolve => { asked = resolve }), late = new Promise(resolve => { release = resolve })
+    await page.route(all, async route => { asked(); await late; await route.fulfill({ json: old }) }, { times: 1 })
+    await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')))
+    await waits
+    it.projects = [{ ...it.projects[0], ...another }, ...it.projects.slice(1)]
+    await change(page)
+    await expect(form.plan.nth(1)).toHaveText('Clone acme/other')
+    const came = page.waitForResponse(all)
+    release()
+    await came
+    await page.waitForTimeout(500) // longer than the page takes to show what it has read
+    await expect(form.plan.nth(1)).toHaveText('Clone acme/other')
+    await expect(form.radio('Ask me')).toBeChecked()
+    expect(errors).toEqual([])
+    await context.close()
+  }
+
+  // The projects are read before the form opens. When that fails it stays shut, the page says why, and the next press opens it.
+  {
+    const { options } = world(), { context, page, step, errors } = await open({ width: 1440, ...options }, 'code'), form = formOn(page)
+    fails(step, idOf('code'))
+    await expect(page.locator('.start-steps')).toContainText(refused)
+    await page.route('**/api/v2/folder-projects', route => route.abort(), { times: 1 })
+    await change(page)
+    await expect(page.getByRole('alert')).toContainText("That didn't reach reet. Check your connection, then try again.")
+    await expect(form.dialog).toHaveCount(0)
+    await change(page)
+    await expect(form.dialog).toBeVisible()
+    await expect(form.prompt).toHaveValue(startView().launch.prompt)
+    expect(errors).toEqual([])
+    await context.close()
+  }
+
   // The card's own buttons carry no yes to other code either. Try again says why it does not start, and Change the setup is there.
   {
     const { it, options } = world(), { context, page, card, step, seen, errors } = await open({ width: 1440, ...options }, 'code', [one('code', { repo: 'acme/shop', askedDir: site.dir, launch: { ...startView().launch, projectId: 'p1', trust: true, yolo: true } })]), form = formOn(page)
@@ -1984,31 +2023,62 @@ try {
   }
 
   const fresh = { agentId: 'a1', requestId: hex, title: expect.any(String), cols: 100, rows: 30, tool: 'opencode', structured: true, trust: true, yolo: true, model: 'deepseek-v4.1-flash', effort: 'high', prompt: startView().launch.prompt, titleOrigin: 'prompt', where: 'vm', repo: 'acme/site' }
-  // The microVM went away meanwhile: found as the form opens, or by the start itself, which is posted once more for a new one.
-  for (const found of ['open', 'both', 'press', 'post']) { // `both`: a press while the form reads it
-    const { it, options } = world(), { context, page, step, seen, hold, errors } = await open({ width: 1440, ...options }, 'code', [one('code', { launch: { ...startView().launch, trust: true, yolo: true } })]), form = formOn(page)
+  // The microVM went away meanwhile, or the project there was moved, which is that code no more: found as the form opens, or by the
+  // start itself, which is posted once more for a new one.
+  const movedTo = to => ({ ...to, origin: undefined, cloned: undefined, temporary: undefined }) // as the server's edit leaves it
+  for (const [found, to] of [['open'], ['both'], ['press'], ['post'], // `both`: a press while the form reads it
+    ...[{ dir: '/home/ubuntu/other' }, attics].flatMap(to => ['open', 'press', 'post'].map(found => [found, to]))]) {
+    const what = JSON.stringify([found, to]), { it, options } = world(), { context, page, step, seen, hold, errors } = await open({ width: 1440, ...options }, 'code', [one('code', { launch: { ...startView().launch, trust: true, yolo: true } })]), form = formOn(page)
     fails(step, idOf('code'), true)
     let go
-    const until = new Promise(resolve => { go = resolve }), gone = () => { if (found === 'post') it.vms[0].gone = true; else it.projects.pop() }
+    const until = new Promise(resolve => { go = resolve }), gone = () => { if (to) it.projects = it.projects.with(-1, { ...it.projects.at(-1), ...movedTo(to) }); else if (found === 'post') it.vms[0].gone = true; else it.projects.pop() }
     it.onpost = () => { hold('post', until) }
     let read
     const reading = new Promise(resolve => { read = resolve })
     if (found === 'both') await page.route('**/api/v2/folder-projects/p-vm', async route => { await reading; await route.fallback() })
     if (found === 'open' || found === 'both') gone()
-    if (found === 'press') { const inside = it.projects.pop(); await page.route('**/api/v2/folder-projects/p-vm', route => route.abort(), { times: 1 }); it.projects.push(inside) }
+    if (found === 'press') await page.route('**/api/v2/folder-projects/p-vm', route => route.abort(), { times: 1 })
     await change(page)
-    if (found === 'open') { await expect(form.status).toHaveText(HAD_GONE); await expect(form.runs).toContainText('A fresh reet microVM') } else await expect(form.runs).toContainText(VM_LINE)
+    if (found === 'open') {
+      await expect(form.status, what).toHaveText(UNFIT)
+      await expect(form.runs).toContainText('A fresh reet microVM')
+      await expect(form.plan.first()).toHaveText('New reet microVM on studio')
+      await expect(form.radio('YOLO')).toBeChecked()
+      await expect(form.trust).toBeChecked()
+    } else await expect(form.runs, what).toContainText(VM_LINE)
     if (found === 'press' || found === 'post') { await page.waitForTimeout(300); gone() }
     await form.start.click()
     if (found === 'both') { await expect(form.status).toHaveText('Looking for vm-42e0…'); read() }
-    await expect(form.status, found).toHaveText(`${found === 'open' ? '' : `${HAD_GONE} `}Starting OpenCode on studio…`)
+    await expect(form.status, what).toHaveText(`${found === 'open' ? '' : `${UNFIT} `}Starting OpenCode on studio…`)
     go()
     await expect(form.dialog).toHaveCount(0)
     const { posts } = seen
-    expect(posts.map(post => post.agentId), found).toEqual(found === 'post' ? ['v1', 'a1'] : ['a1'])
+    expect(posts.map(post => post.agentId), what).toEqual(found === 'post' ? ['v1', 'a1'] : ['a1'])
     expect(posts.at(-1)).toEqual(fresh)
     expect(seen.dismissed).toEqual([idOf('code')])
     await onPageOf(page, form, posts.at(-1).requestId)
+    expect(errors).toEqual([])
+    await context.close()
+  }
+
+  // Without a yes the form does not follow that project either. With one, Try again says why it does not start.
+  for (const yes of [false, true]) {
+    const launch = { ...startView().launch, ...(yes ? { trust: true, yolo: true } : { tool: 'claude', structured: false, model: 'opus' }) }, { it, options } = world()
+    const { context, page, card, step, seen, errors } = await open({ width: 1440, ...options }, 'code', [one('code', { tool: launch.tool, structured: launch.structured, launch })]), form = formOn(page)
+    fails(step, idOf('code'), true)
+    it.projects[2] = { ...it.projects[2], ...movedTo({ dir: '/home/ubuntu/other' }) }
+    if (yes) {
+      step('code', { code: 'folder_unavailable', sentence: "That folder isn't available on that machine." })
+      await button(card, 'Try again').click()
+      await expect(page.getByRole('alert')).toContainText(OTHER_CODE)
+      expect([seen.retries.length, page.url()]).toEqual([1, address('code')])
+    }
+    await change(page)
+    await expect(form.status).toHaveText(UNFIT)
+    await expect(form.radio(yes ? 'YOLO' : 'Ask me')).toBeChecked()
+    await form.start.click()
+    await expect(form.dialog).toHaveCount(0)
+    expect(seen.posts.map(({ agentId, where, repo, dir, yolo }) => [agentId, where, repo, dir, !!yolo])).toEqual([['a1', 'vm', 'acme/site', undefined, yes]])
     expect(errors).toEqual([])
     await context.close()
   }
@@ -2069,7 +2139,7 @@ try {
     await expect(form.select('Machine').locator('option:checked')).toContainText('not ready')
     go()
     await expect(form.start).toBeDisabled()
-    await expect(form.status).toHaveText(HAD_GONE)
+    await expect(form.status).toHaveText(UNFIT)
     await expect(form.select('Machine')).toBeFocused()
     expect(seen.posts).toHaveLength(1)
     expect(errors).toEqual([])

@@ -505,8 +505,8 @@ the notifications, and none of what is only in memory or in `start-images`.
 - **Other code**: YOLO and the trust in a folder were given for some code. When a try would
   get other code with them, it is refused with `other_code` and the start stays as it was:
   its project has another repository (for a copy, another folder) or is on another machine
-  by now, or `from` asks for a copy in place of a clone. The person gives them again on a
-  new start.
+  by now, the project that its code is in was moved to another folder or machine, or `from`
+  asks for a copy in place of a clone. The person gives them again on a new start.
 - **YOLO stays off** in every later try, once its person let the start go on without it.
   Skills are looked at again, and may be asked about again.
 - **A microVM can outlive a stop.** A stop removes the one the start made, unless a

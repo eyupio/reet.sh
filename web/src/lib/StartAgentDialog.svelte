@@ -885,18 +885,19 @@
   sending = false
   return !life.signal.aborted
  }
- const VM_GONE = 'The microVM from before had gone, so reet makes another. '
+ const VM_GONE = "The microVM from before can't be used, so reet makes another. "
  function sayVMGone() { message = VM_GONE.trim(); invalidMessage = true }
- /** Reads the project that the code is in the microVM from before, whose folder a start there names. It goes with its microVM.
+ /** Reads the project that the code is in the microVM from before, whose folder a start there names. It goes with its microVM,
+  *  and one that was moved, which clears where it came from, is not that code any more.
   *  True when that takes it from a form that is still for it. */
  async function readThere(id: string): Promise<boolean> {
-  try { codeThere = await getFolderProject(id, life.signal); return false }
-  catch (e) {
-   if (!(e instanceof TerminalError && e.code === 'project_not_found')) throw e
-   const mine = !!kept
-   vmGone = true
-   return mine
-  }
+  try {
+   const there = await getFolderProject(id, life.signal)
+   if (there.origin || there.copiedFrom) { codeThere = there; return false }
+  } catch (e) { if (!(e instanceof TerminalError && e.code === 'project_not_found')) throw e }
+  const mine = !!kept
+  vmGone = true
+  return mine
  }
  /** Lets go of the start before, whose place the new one has. What its chat did not take for certain of what was held is
   *  returned, and is its draft. A terminal takes none, so what is held then stays where it is. */
@@ -1044,7 +1045,7 @@
     operation = null
     // Nothing was started, and the choices are still for a microVM with that code. What stops the next one leaves this line, and
     // moves the keyboard, which the form takes once it is enabled again.
-    if (op.kept && ['project_not_found', 'vm_destroyed'].includes(e.code ?? '')) { vmGone = true; failed = false; sayVMGone(); await tick(); return start(pressed, VM_GONE) }
+    if (op.kept && ['project_not_found', 'project_folder_mismatch', 'project_machine_mismatch', 'vm_destroyed'].includes(e.code ?? '')) { vmGone = true; failed = false; sayVMGone(); await tick(); return start(pressed, VM_GONE) }
     message = startRefusal(e)
     if (e.code === 'start_restarted') restarted = message
     if (e.status === 401 && onsignedout) { const out = onsignedout; shutdown(false); onclose(); out(new UnauthorizedError()); return }

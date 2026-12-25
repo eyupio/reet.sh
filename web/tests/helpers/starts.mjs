@@ -239,8 +239,10 @@ export async function serveStarts(page, { starts = [], onpost, onimage, session,
       if (used.has(body.requestId)) return restarted()
       if (!start) return notHeld()
       if (!start.canRetry || (body.from && !start.canCopy)) return no(409, 'retry_unavailable', "This start can't be tried again.")
-      const { launch, from, repo, askedDir, machine } = start, like = start.where === 'vm' && !start.projectId ? projects.find(p => p.id === launch.projectId) : undefined
-      const other = body.from || like && (like.host !== machine.agentId || (from === 'folder' ? like.dir !== askedDir : (like.origin || like.remote) !== repo))
+      // Where its code is, if that was cloned or copied; one that was moved has neither of these any more.
+      const { launch, from, repo, askedDir, machine } = start, mine = from || repo ? projects.find(p => p.id === start.projectId) : undefined
+      const like = start.where === 'vm' && !start.projectId ? projects.find(p => p.id === launch.projectId) : undefined
+      const other = body.from || mine && !mine.origin && !mine.copiedFrom || like && (like.host !== machine.agentId || (from === 'folder' ? like.dir !== askedDir : (like.origin || like.remote) !== repo))
       if ((launch.yolo || launch.trust) && other) return no(409, 'other_code', OTHER_CODE)
       held.set(body.requestId, fresh({ ...start, requestId: body.requestId, ...(body.from ? { from: body.from, repo: undefined } : {}) }))
       used.add(body.requestId)

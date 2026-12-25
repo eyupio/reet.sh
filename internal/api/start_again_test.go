@@ -3,6 +3,7 @@ package api
 import (
 	"database/sql"
 	"encoding/json"
+	"maps"
 	"net/http"
 	"path/filepath"
 	"reflect"
@@ -1156,6 +1157,73 @@ func TestTryAgainTakesNoYesToOtherCode(t *testing.T) {
 		}
 		b.triedAgain(t, id, "")
 	})
+}
+
+// The project that reet made for a start's code is that code only where reet put it. Once a person has moved it, a try with a yes is
+// refused, and the start stays as it was. One without goes where the project is.
+func TestTryAgainTakesNoYesToWhereItsCodeWasMoved(t *testing.T) {
+	kinds := map[string]map[string]any{
+		"a clone on the machine": {"where": "machine", "repo": "acme/site"},
+		"a clone in a VM":        {"where": "vm", "repo": "acme/site"},
+		"a copy in a VM":         {"where": "vm", "from": "folder"},
+	}
+	for kind, place := range kinds {
+		for _, yes := range []string{"yolo", "trust", ""} {
+			for _, moved := range []string{"", "folder", "machine"} {
+				t.Run(strings.Join([]string{kind, yes, moved}, " "), func(t *testing.T) {
+					f := serverStarts(t, vmCloneHost{guest: takesYOLO, caps: func(caps *terminalproto.Capabilities) {
+						copying(caps)
+						takesYOLO(caps)
+						caps.RepoClone = true
+					}})
+					f.creating(refusesTheLaunch)
+					b := f.browser()
+					b.allowYOLO(t)
+					ask := map[string]any{"tool": "opencode", "structured": true, "prompt": launchTestPrompt}
+					maps.Copy(ask, place)
+					if place["from"] == "folder" {
+						ask["projectId"] = f.savedLike(t, "acme/site").ID
+					}
+					if yes != "" {
+						ask[yes] = true
+					}
+					id := b.startBegins(t, f.agent, ask)
+					first := b.fails(t, id, "folder_unavailable")
+					p, err := f.st.FolderProjectFor(f.uid, first.ProjectID)
+					if err != nil {
+						t.Fatal(err)
+					}
+					switch moved {
+					case "folder":
+						p.Dir = browseTestHome + "/other"
+					case "machine":
+						caps := repoCloneCaps()
+						chatting(&caps)
+						takesYOLO(&caps)
+						p.Host = f.addMachine(t, "attic", caps)
+					}
+					if _, err := f.st.UpdateFolderProjectFor(f.uid, p, 0); err != nil {
+						t.Fatal(err)
+					}
+					f.creating(nil)
+					if yes != "" && moved != "" {
+						next := cloneID()
+						if status, got, raw := b.again(t, id, next, ""); status != http.StatusConflict || got.Code != "other_code" || got.Sentence != "This project has other code by now. Change the setup to start again." {
+							t.Errorf("the retry: %d %s", status, raw)
+						}
+						if !f.srv.s.startKnown(f.uid, id) || f.srv.s.startKnown(f.uid, next) || len(f.createsSent()) != 1 {
+							t.Errorf("a refused retry changed what is held, or was sent: %+v", f.createsSent())
+						}
+						return
+					}
+					b.starts(t, b.triedAgain(t, id, ""), p.Host)
+					if creates := f.createsSent(); len(creates) != 2 || creates[1].Dir != p.Dir || creates[1].Yolo != (yes == "yolo") || creates[1].Trust != (yes == "trust") {
+						t.Errorf("asked for %+v", creates)
+					}
+				})
+			}
+		}
+	}
 }
 
 func TestTryAgainWithTheFolderCopied(t *testing.T) {

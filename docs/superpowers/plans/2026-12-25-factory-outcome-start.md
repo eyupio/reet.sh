@@ -97,7 +97,7 @@ type GafferPipelineVM struct {
 	Steps []StartStep `json:"steps,omitempty"` // Machine, Code, Skills, Agent
 }
 
-// SaveGafferVMStepsFor saves how far a pipeline's microVM is, only while its outcome is starting and the VM is
+// SaveGafferVMStepsFor saves how far a pipeline's microVM is, only while its outcome is starting and the VM is "waiting" or
 // "preparing". It leaves the revision alone.
 func (s *Store) SaveGafferVMStepsFor(uid int64, id, key string, vm GafferPipelineVM) error
 
@@ -118,6 +118,7 @@ func (row *GafferOutcomeSession) settleSteps(stopped bool, at int64)
 | `cancelled`, or its outcome is stopped | `stopped`, ended `at` |
 | `waiting` again after `failed` or `stopped`, its VM `ready` | `waiting`, no times |
 | `starting`, its VM `ready`, that step `waiting` | `running`, began `at` |
+| first stage, no session, `waiting` or `starting`, its VM `ready`, every step over | Agent is `waiting` again, no times |
 | `waiting` or `starting` again after `failed` or `stopped`, its VM not ready | all steps go; a VM that was `preparing` is `waiting`, with its name |
 
 A step that is `running` already keeps its beginning. The VM's `State` gains `waiting`: it is to be made, or taken up by its name, and nothing is at work on it. The first `progress` comes as `Make` begins, with Machine running.

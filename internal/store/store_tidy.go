@@ -240,24 +240,25 @@ func (s *Store) RenameTagFor(userID int64, id int64, name string) (int, error) {
 		if _, err := tx.Exec(`DELETE FROM skill_tags WHERE user_id=? AND tag_id=?`, userID, id); err != nil {
 			return err
 		}
-		var other int
-		if err := tx.QueryRow(`SELECT COUNT(*) FROM skill_tags WHERE tag_id=?`, id).Scan(&other); err != nil {
-			return err
-		}
-		if other == 0 {
-			var topics int
-			if err := tx.QueryRow(`SELECT COUNT(*) FROM topic_skills WHERE tag_id=?`, id).Scan(&topics); err != nil {
-				return err
-			}
-			if topics == 0 {
-				if _, err := tx.Exec(`DELETE FROM tags WHERE id=?`, id); err != nil {
-					return err
-				}
-			}
-		}
-		return nil
+		return deleteUnusedTagTx(tx, id)
 	})
 	return affected, err
+}
+
+// deleteUnusedTagTx removes the global tag row once no account's skills and no
+// curated topic use it. Tag rows are shared, so an account that lets go of a tag
+// must not take it from anyone else.
+func deleteUnusedTagTx(tx *sql.Tx, id int64) error {
+	var skills int
+	if err := tx.QueryRow(`SELECT COUNT(*) FROM skill_tags WHERE tag_id=?`, id).Scan(&skills); err != nil || skills > 0 {
+		return err
+	}
+	var topics int
+	if err := tx.QueryRow(`SELECT COUNT(*) FROM topic_skills WHERE tag_id=?`, id).Scan(&topics); err != nil || topics > 0 {
+		return err
+	}
+	_, err := tx.Exec(`DELETE FROM tags WHERE id=?`, id)
+	return err
 }
 
 // TagUsageFor returns how many of this account's skills carry the tag.
@@ -301,22 +302,7 @@ func (s *Store) DeleteTagFor(userID int64, id int64) (int, error) {
 		if n, _ := res.RowsAffected(); n > 0 {
 			affected = int(n)
 		}
-		var other int
-		if err := tx.QueryRow(`SELECT COUNT(*) FROM skill_tags WHERE tag_id=?`, id).Scan(&other); err != nil {
-			return err
-		}
-		if other == 0 {
-			var topics int
-			if err := tx.QueryRow(`SELECT COUNT(*) FROM topic_skills WHERE tag_id=?`, id).Scan(&topics); err != nil {
-				return err
-			}
-			if topics == 0 {
-				if _, err := tx.Exec(`DELETE FROM tags WHERE id=?`, id); err != nil {
-					return err
-				}
-			}
-		}
-		return nil
+		return deleteUnusedTagTx(tx, id)
 	})
 	return affected, err
 }

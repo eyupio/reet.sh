@@ -809,7 +809,7 @@
     </div>
   {/if}{/snippet}
   {#snippet keycap(item:VirtualKey)}
-    <button class="keycap" class:key-interrupt={item.value==='\x03'} type="button" disabled={!live||scrollbackOpen} onpointerdown={e=>e.preventDefault()} use:keycapAction={item.value} aria-label={item.aria??`Send ${item.label}`} title={item.title}>{#if item.icon}<TerminalIcon name={item.icon}/>{:else}{item.label}{/if}</button>
+    <button class="keycap" class:key-enter={item.value==='\r'} class:key-escape={item.value==='\x1b'} class:key-interrupt={item.value==='\x03'} type="button" disabled={!live||scrollbackOpen} onpointerdown={e=>e.preventDefault()} use:keycapAction={item.value} aria-label={item.aria??`Send ${item.label}`} title={item.title}>{#if item.icon}<TerminalIcon name={item.icon}/>{:else}{item.label}{/if}</button>
   {/snippet}
   {#snippet keys()}
     <div class="key-tray" data-floating-clearance={landscape ? undefined : ''}>
@@ -922,7 +922,11 @@
   .key-row>.tools:global(.more-start) {-webkit-mask-image:linear-gradient(to left,var(--ink) calc(100% - 28px),transparent);mask-image:linear-gradient(to left,var(--ink) calc(100% - 28px),transparent)}
   .key-row>.tools:global(.more-start.more-end) {-webkit-mask-image:linear-gradient(to right,transparent,var(--ink) 28px,var(--ink) calc(100% - 28px),transparent);mask-image:linear-gradient(to right,transparent,var(--ink) 28px,var(--ink) calc(100% - 28px),transparent)}
   .key-row>.tools:focus-visible {outline:2px solid var(--accent);outline-offset:-2px}
-  .key-interrupt {color:var(--bad)}
+  /* Action keys carry a pastel wash so they stand out from the typing keys without shouting. */
+  .key-tray .tools .key-enter {border-color:color-mix(in srgb,var(--good) 45%,var(--line));background:color-mix(in srgb,var(--good) 18%,var(--card));color:var(--good)}
+  .key-tray .tools .key-escape {border-color:color-mix(in srgb,var(--warn) 45%,var(--line));background:color-mix(in srgb,var(--warn) 18%,var(--card));color:var(--warn)}
+  .key-tray .tools .key-interrupt {border-color:color-mix(in srgb,var(--bad) 45%,var(--line));background:color-mix(in srgb,var(--bad) 10%,var(--card));color:var(--bad)}
+  .key-tray .tools :is(.key-enter,.key-escape,.key-interrupt):hover:not(:disabled) {border-color:currentColor}
   .upload-input {display:none}
   .buddy-task {display:grid;gap:4px;margin-bottom:12px;font-size:14px;color:var(--ink-soft)}
   .buddy-task input {width:100%;box-sizing:border-box;color:var(--ink);font:inherit}

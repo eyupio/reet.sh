@@ -22,7 +22,9 @@ row; on a tablet or phone it is a card. A pipeline shows its stages and, when Ga
 advised, what it recommends. **Details** opens the pipeline on the Factory page. A
 session that has simply finished is not in this list; it is marked **not seen yet** in
 the list and on the board until you have looked. A Gaffer goal that needs
-your review on a session with no pipeline is an entry too. The bell, the number in
+your review on a session with no pipeline is an entry too, and so is a session that
+[could not start](start-agent-session.md#if-it-does-not-start), until you have looked at it, or whose start asks you
+something. The bell, the number in
 the page title and this list count by the same rule on every page; with a project
 chosen, this list shows that project's entries while the bell and the title still
 count everything. A question the agent of a pipeline asks stays in the list beside

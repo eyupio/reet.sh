@@ -51,7 +51,7 @@
  // folder and a prompt; the machine decides the program and its flags. Nothing here is kept in browser storage or the URL, and
  // the prompt lives only in this component: it is cleared when the dialog closes.
  // opener is the element the person pressed to open this, which gets focus back on close.
- let { machines, snapshot, projects = [], initialAgent = '', projectId = '', initialPrompt = '', again, opener = null, vms = true, delivery = false, onhandoff, onstarted, onleavefailed, onaddmachine, onsignedout, onclose }: {
+ let { machines, snapshot, projects = [], initialAgent = '', projectId = '', initialPrompt = '', again, opener = null, vms = true, terminalFirst = false, delivery = false, onhandoff, onstarted, onleavefailed, onaddmachine, onsignedout, onclose }: {
   /** The machines from /api/v2/terminal/machines, with their readiness and launch capabilities. */
   machines: TerminalMachine[]
   /** The machines' reported folders (from the sync state), or undefined while they are unknown: the home folder and a typed path still work. */
@@ -79,6 +79,8 @@
   opener?: HTMLElement | null
   /** Whether a start may be in a VM. A page that shows sessions on its machines only (a desk) says no. */
   vms?: boolean
+  /** Begins on the agent's terminal where a chat is offered too, for a page that shows terminals (a desk). */
+  terminalFirst?: boolean
   /** Hands over the start that the server took, and the text that the one before left for its chat, which is kept as its
    *  draft already. A page that answers 'leaving' is opening it at another address: the dialog then stays in its Starting…
    *  state, with nothing left to press, until the page unloads. */
@@ -108,7 +110,11 @@
  // A repository picked From GitHub that turns out to be a project there, though the page did not know it: the start that
  // follows is an ordinary start on that project.
  let added = $state<FolderProject[]>([])
- const allProjects = $derived([...projects, ...added.filter(a => !projects.some(p => p.id === a.id))])
+ // The project that a start was refused for, as its code had changed (`readCode`): newer than the page's own, until the page
+ // reads that again.
+ let reread = $state<FolderProject>()
+ $effect(() => { void projects; untrack(() => { reread = undefined }) })
+ const allProjects = $derived([...projects, ...added.filter(a => !projects.some(p => p.id === a.id))].map(p => p.id === reread?.id ? reread : p))
  const pickedProject = $derived(allProjects.find(p => p.id === projectSel))
  // svelte-ignore state_referenced_locally
  const opening = preselect(machines, openingProject?.host || initialAgent || '')
@@ -199,8 +205,9 @@
   const place = agentId + projectSel
   untrack(() => {
    if (place === runsFor) return
+   const moved = !!pickedProject && runsFor.endsWith(projectSel) // The same project, on another machine by now: its choices stay.
    runsFor = place; asBefore = false
-   if (!locked) { onMachine = false; from = runs?.from ?? 'github' }
+   if (!locked && !moved) { onMachine = false; from = runs?.from ?? 'github' }
   })
  })
  // A pick that is off, as when the machine reports late that it can copy, or no longer can, moves to the choice's own:
@@ -316,7 +323,7 @@
  })
  const chatCapable = $derived(!!structuredAgent(machine?.capabilities, chosenTool))
  // OpenCode is a chat by default when the machine offers ACP; the checkbox is
- // the explicit terminal escape hatch. A machine or agent change starts over.
+ // the explicit terminal escape hatch (a desk begins on the terminal). A machine or agent change starts over.
  // svelte-ignore state_referenced_locally
  let chatKey = was ? agentId + '\u0000' + was.tool : ''
  $effect(() => {
@@ -324,7 +331,7 @@
   const key = agentId + '\u0000' + chosenTool
   if (key !== chatKey) { chatKey = key; sessionTouched = false }
   if (!chatCapable) { if (untrack(() => structured)) { sessionTouched = false; structured = false } return }
-  if (!sessionTouched) structured = true
+  if (!sessionTouched) structured = !terminalFirst
  })
  const modelLabel = $derived(modelChoice === OTHER ? cleanModel(modelOther) || 'Other…' : modelChoice || (structured ? `${chatToolName(chosenTool)}’s configured model` : 'Agent default'))
  const modelKey = $derived(machine && chosenTool ? `${machine.agentId}\u0000${chosenTool}` : '')
@@ -810,8 +817,10 @@
  // The machine may no longer offer a microVM or a chat that the form was filled in with, or only a microVM. The first press then
  // says what it is now, as for anything that moved, and the next one is for that.
  let vmTold = !was, chatTold = !was?.structured
+ // svelte-ignore state_referenced_locally
+ const openedOn = agentId
  const pressedFor = (): Pressed => ({ ...shown(), ...(!vmTold && asBefore && onMachine === !was!.inVM ? { vm: was!.inVM } : {}),
-  ...(!chatTold && !chatCapable && agentId === was!.agentId && chosenTool === was!.tool ? { chat: true } : {}) })
+  ...(!chatTold && !chatCapable && agentId === openedOn && chosenTool === was!.tool ? { chat: true } : {}) })
  /** What would start now in place of what was `pressed` for, with its field. */
  function moved(pressed: Pressed): { is: string; at: HTMLElement | null | undefined } | undefined {
   if (agentId !== pressed.machine) return { is: `The machine is now ${machine?.host}`, at: machineSelect }
@@ -885,6 +894,11 @@
   }
   sending = false
   return !life.signal.aborted
+ }
+ /** Reads the project `id` anew, whose code is not what the form showed. No yes was given for the code it has now. */
+ async function readCode(id: string) {
+  try { reread = await getFolderProject(id, life.signal) } catch { /* the page's next read brings it */ }
+  yoloChosen = false; yesCode = ''; trustedFor = ''
  }
  const VM_GONE = "The microVM from before can't be used, so reet makes another. "
  function sayVMGone() { message = VM_GONE.trim(); invalidMessage = true }
@@ -975,6 +989,7 @@
    else if (inVM && chosenProject) {
     launch.projectId = chosenProject.id
     place.from = from
+    place.code = from === 'folder' ? chosenProject.dir : projectRepo
     // The base goes as it does on the machine. A copy has no worktree to start from one.
     if (from === 'github' && !structured && machine.capabilities?.worktree && chosenProject.baseBranch) launch.base = chosenProject.baseBranch
    } else {
@@ -1039,6 +1054,8 @@
    shutdown(false)
    onclose()
   } catch (e) {
+   // One for the microVM from before is dealt with below: the next goes for the same code as that one had.
+   if (e instanceof TerminalError && ['other_code', 'project_folder_mismatch'].includes(e.code ?? '') && op.ask.projectId && !op.kept) await readCode(op.ask.projectId)
    if (life.signal.aborted) return
    failed = true
    busy = false
@@ -1321,7 +1338,7 @@
   <footer class="launch-foot">
    <div class="launch-say"><StartPlan steps={plan} /></div>
    <div class="launch-actions">
-   <p class="status" class:bad={failed} role="status" aria-live="polite" aria-atomic="true">{#if message}<Sentence text={message} />{#if message === restarted}{' '}<a href="/sessions?view=terminal">Open Sessions</a>{/if}{/if}</p>
+   <p class="status" class:bad={failed} role="status" aria-live="polite" aria-atomic="true">{#if message}<Sentence text={message} />{#if message === restarted}{' '}<a href="/sessions?view=terminal" target="_blank" rel="noopener">Open Sessions<span class="vh"> (opens in a new tab)</span></a>{/if}{/if}</p>
    <button type="button" class="btn quiet" disabled={busy} onclick={close}>Cancel</button>
    <button class="btn primary" type="submit" disabled={busy || sending || (!operation && (!!projectBlocked || !!blocked || !!imageReason))} aria-busy={busy || sending} bind:this={startButton}>{busy || sending ? 'Starting…' : operation ? 'Try the same request again' : 'Start'}</button>
    </div>

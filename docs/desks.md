@@ -479,7 +479,8 @@ A session can be in only one pane across all your desks.
 ## Start an agent from a desk
 
 **Start an agent…** in the **+** menu opens the usual [Start an agent](start-agent-session.md) form on the focused
-pane's machine, with its folder project when the pane's folder is one. After **Start** the steps stand in the form's
+pane's machine, with its folder project when the pane's folder is one. It begins on the agent's own terminal, as a pane
+shows a terminal; you can still choose a chat. After **Start** the steps stand in the form's
 place, with the same buttons as [on the session's page](start-agent-session.md#after-you-press-start): **Stop**, **Try
 again**, **Change the setup** and the rest. Once the agent has started it opens in a new tab as an agent's pane.
 

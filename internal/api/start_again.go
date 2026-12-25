@@ -143,6 +143,28 @@ func sameCode(a, b *cloneJob) bool {
 	return strings.EqualFold(a.owner+"/"+a.repo, b.owner+"/"+b.repo)
 }
 
+// codeRefusal is why the yes of in is not taken for what plan gets, and nil when that is what the form showed: a repository
+// or a folder that is copied, on the machine that in names.
+func codeRefusal(plan sessionPlan, in sessionStartInput) error {
+	job, shown := plan.job, in.Code
+	if job == nil || shown == "" { // An older page does not say what it showed.
+		return nil
+	}
+	if plan.agent != in.Launch.AgentID { // A project says itself where it is, whatever the post names.
+		return &projectRefusal{http.StatusConflict, "other_code", "", "The project is now on " + plan.host + ": press Start again if that is right.", ""}
+	}
+	gets := job.owner + "/" + job.repo
+	if job.copy {
+		gets = job.like.Dir
+	} else if owner, repo, ok := terminalproto.ParseGitHubRepo(shown); ok {
+		shown = owner + "/" + repo
+	}
+	if gets == shown || !job.copy && strings.EqualFold(gets, shown) {
+		return nil
+	}
+	return &projectRefusal{http.StatusConflict, "other_code", "", "The code is now " + gets + ": press Start again if that is right.", ""}
+}
+
 // hasItsCode reports whether p, a project that reet made for a start's clone or copy, is still where that code is. An edit
 // that moves a project clears both of these, for good. An empty VM's project never had one, and no agent, so no yes, either.
 func hasItsCode(p store.FolderProject) bool { return p.Origin != "" || p.CopiedFrom != "" }

@@ -920,6 +920,7 @@ try {
       })
     }
     const { context, page, card, step, drop, errors } = await open({ width, theme, touch: width === 390, sessions: [its()], routes: there, before: hideable }, 'code', ['code', 'stopping', 'agent', 'asked'].map(name => one(name, name === 'asked' ? { vm, session: theirs, steps: stepsAt('agent') } : states[name])))
+    const NEW_TAB = 'Sessions(opens in a new tab)' // its text: a screen reader hears a space, as the rest is placed apart
     const offers = () => page.locator('.start-stage .gone').locator('a, button').evaluateAll(all => all.map(one => [one.textContent.trim(), one.getAttribute('href')]))
     const goes = async (name, away) => {
       await page.goto(address(name))
@@ -930,10 +931,13 @@ try {
       await page.evaluate(() => window.show(true))
       await expect(card).toHaveCount(0)
     }
-    for (const [name, buttons] of [['agent', [['Sessions', '/sessions']]], ['asked', [['Open session', '/sessions?agent=v1&session=s1']]], ['stopping', [['Sessions', '/sessions'], ['Change the setup', null]]], ['code', [['Sessions', '/sessions'], ['Change the setup', null]]]]) {
+    for (const [name, buttons] of [['agent', [['Sessions', '/sessions']]], ['asked', [['Open session', '/sessions?agent=v1&session=s1']]], ['stopping', [[NEW_TAB, '/sessions'], ['Change the setup', null]]], ['code', [[NEW_TAB, '/sessions'], ['Change the setup', null]]]]) {
       await goes(name, '01:01')
       await expect(page.locator('.start-stage'), name).toContainText(NOT_HELD)
       expect(await offers(), name).toEqual(buttons)
+      // Beside the way to Sessions, what was chosen is only on this page.
+      const ways = page.locator('.start-stage .gone a')
+      expect(await ways.evaluateAll(all => all.map(one => one.target)), name).toEqual([buttons.length > 1 ? '_blank' : ''])
     }
     await expect(pill(page)).toHaveText('Lost touch')
     await expect(boxOf(page)).not.toBeEditable()
@@ -1136,7 +1140,7 @@ try {
     }
     await after()
     await expect(pill(page)).toHaveText(/^Working/)
-    await expect(page).toHaveTitle(/^Fix the flaky importer test · /)
+    await expect(page).toHaveTitle(/^\(6\) Fix the flaky importer test · /) // the other starts that failed or ask something
     if (width === 1440) await expect(page.locator('.session-screen .sub')).toHaveText('OpenCode on studio · reet microVM · deepseek-v4.1-flash · started just now')
     const at = await line.boundingBox()
     await show.click()
@@ -1746,12 +1750,12 @@ try {
       await form.select('Agent').selectOption('claude')
       await form.select('Session').selectOption('terminal')
       await agree(page, form, 'a new reet microVM on studio')
-    }, { where: 'vm', from: 'github', projectId: 'p1', base: 'main', tool: 'claude', model: 'sonnet', effort: 'low', yolo: true }],
+    }, { where: 'vm', from: 'github', code: 'acme/shop', projectId: 'p1', base: 'main', tool: 'claude', model: 'sonnet', effort: 'low', yolo: true }],
     "a project's folder in a microVM": ['p1', async (page, form) => {
       await form.radio('Copy my folder').check()
       await form.select('Agent').selectOption('opencode')
       await form.trust.check()
-    }, { where: 'vm', from: 'folder', projectId: 'p1', tool: 'opencode', structured: true, trust: true }],
+    }, { where: 'vm', from: 'folder', code: site.dir, projectId: 'p1', tool: 'opencode', structured: true, trust: true }],
     'a repository cloned on the machine': [{ label: repository }, async (page, form) => {
       await form.select('Repository').fill('acme/new')
       await form.radio('On the machine').check()
@@ -1782,7 +1786,7 @@ try {
     if (first.images) expect(await heldOf(page, seen.posts[1].requestId, 2)).toEqual([picture.length, other.length])
     if (asked.where === 'vm') {
       const inside = it.projects.find(p => p.id === 'p-vm')
-      const { where, from, repo, projectId, base: branch, ...same } = first
+      const { where, from, code, repo, projectId, base: branch, ...same } = first
       const inIt = { ...same, requestId: hex, where: 'machine', agentId: 'v1', projectId: 'p-vm', dir: inside.dir }
       fails(step, seen.posts[1].requestId, true)
       await expect(page.locator('.start-steps')).toContainText('The microVM is ready, but it has no OpenCode.')
@@ -2397,6 +2401,7 @@ try {
       machine: { over: { ...there, projectId: undefined, launch: { ...mine, projectId: '', dir: '/home/dev/scratch' } }, lose: it => { it.machines.shift() }, field: 'Machine', say: 'Choose a machine.' },
       agent: { lose: it => { it.machines[0].capabilities.tools = ['codex', 'opencode'] }, field: 'Agent', say: 'Choose an agent.' },
       'the microVMs': { over: { launch: { ...startView().launch, trust: true, yolo: true } }, lose: it => { delete it.machines[0].capabilities.vmHost }, at: 'press', say: 'The session now runs on studio: press Start again if that is right.' },
+      'the chat of the machine that its project is on by now': { over: { ...there, structured: true, tool: 'opencode', launch: { ...mine, tool: 'opencode', structured: true } }, lose: it => { it.projects[0] = { ...it.projects[0], host: 'a2', machine: 'attic' }; it.machines[1].capabilities.acpAgents = [] }, at: 'press', say: 'The session is now the OpenCode TUI: press Start again if that is right.' },
       'the copy': { over: { from: 'folder', repo: undefined, launch: { ...startView().launch, projectId: 'p1', trust: true } }, lose: it => { it.machines[0].capabilities.vmHost.copy = false }, at: 'press', say: 'Update reet on studio to copy folders into VMs.' },
     })) {
       const { it, options } = world()

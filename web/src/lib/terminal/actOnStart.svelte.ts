@@ -1,5 +1,6 @@
 import { tick, type ComponentProps } from 'svelte'
 import type StartAgentDialog from '../StartAgentDialog.svelte'
+import { signalAttentionChanged } from '../attentionSignal'
 import { answerStart, dismissStart, folderProjectList, newStartId, readStart, retryStart, startImage, stopStart, TerminalError, type FolderProject, type SessionStart, type StartMessage, type TerminalMachine } from './api'
 import { keepDraft, restoreDraft } from './drafts'
 import { addedTo, formOf, startRefusal, type StartAction, type StartForm, type StartWriting } from './starts'
@@ -33,7 +34,15 @@ export const retries = new Map<string, string>()
 export function followStart(id: string, { signal, onview, onnext, ongone, onlost }: {
   signal: AbortSignal; onview: (start: SessionStart) => void; onnext: (start: SessionStart) => void; ongone: () => void; onlost: (why: string) => void
 }) {
-  const watch = (which: string, onview: (start: SessionStart) => void, ongone: () => void) => watchStart(which, { signal, onview, ongone,
+  // The bell has one that needs its person, and lets go of a failed one that this page has shown.
+  const needs = (state?: string) => state === 'failed' || state === 'paused'
+  let was: string | undefined
+  const viewed = (start: SessionStart, then: (start: SessionStart) => void) => {
+    if (start.state !== was && (needs(start.state) || needs(was))) signalAttentionChanged()
+    was = start.state
+    then(start)
+  }
+  const watch = (which: string, onview: (start: SessionStart) => void, ongone: () => void) => watchStart(which, { signal, onview: start => viewed(start, onview), ongone,
     onlost: e => onlost(e instanceof TerminalError && e.status < 500 ? startRefusal(e) : 'reet cannot be reached. Trying again…') })
   watch(id, onview, () => { const next = retries.get(id); if (next) watch(next, onnext, ongone); else ongone() })
 }

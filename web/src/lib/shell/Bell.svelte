@@ -131,7 +131,7 @@
             {/if}
             {#if card.approval}<Approval sessionId={card.sessionId} approval={card.approval} onanswered={() => settled(index, onanswered)} compact />{/if}
             <div class="actions">
-              <a class="btn open" href={card.href} aria-label={answers ? `Answer in chat: ${card.title}` : `Open ${card.title}`} onclick={() => { close(); void onseen?.(card.sessionId) }}>{answers ? 'Answer in chat' : 'Open'}</a>
+              <a class="btn open" href={card.href} aria-label={answers ? `Answer in chat: ${card.title}` : `Open ${card.title}`} onclick={() => { close(); if (!card.start) void onseen?.(card.sessionId) }}>{answers ? 'Answer in chat' : 'Open'}</a>
               {#if card.markSeen}
                 <button type="button" class="btn seen" aria-label={`Mark ${card.title} as seen`} onclick={() => void settled(index, () => onseen?.(card.sessionId))}>Mark seen</button>
               {/if}

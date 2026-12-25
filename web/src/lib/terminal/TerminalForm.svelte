@@ -7,7 +7,7 @@
   import type { RunsSource } from '../vmHost'
   import type { StartAgain } from './actOnStart.svelte'
   import { dismissStart, newStartId, postStart, readiness, SESSIONS_PER_ACCOUNT, SESSIONS_PER_MACHINE, TerminalError, validTerminalTitle, type FolderProject, type SessionStart, type StartAsk, type TerminalMachine, type TerminalSession } from './api'
-  import { definite, keptGone, LOST_TERMINAL, startRefusal, terminalAsk, VM_GONE } from './starts'
+  import { keptGone, terminalAsk, terminalFailure, VM_GONE } from './starts'
 
   // The New terminal page of Sessions: where the shell opens and what it is called. One press posts one start: the server
   // makes the microVM and the shell, and the start has a page of its own.
@@ -76,11 +76,10 @@
       if (closed) return
       busy = false
       if (e instanceof TerminalError && e.status === 401) return onsignedout()
-      // Once an answer was lost, a refusal without a code may be a proxy's too: it does not say what became of the start.
-      const refused = definite(e) && (e.code || !unheard)
-      unheard = refused ? undefined : ask
+      const { lost, say } = terminalFailure(e, !!unheard)
+      unheard = lost ? ask : undefined
       if (ask.agentId === was?.keptVM?.agentId && keptGone(e)) gone = true
-      error = refused ? startRefusal(e) : LOST_TERMINAL
+      error = say
       await tick()
       button?.focus() // it was disabled meanwhile, which loses the focus
     }

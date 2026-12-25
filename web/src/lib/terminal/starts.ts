@@ -280,6 +280,11 @@ export const keptGone = (e: unknown): boolean => definite(e) && ['project_not_fo
 export const VM_GONE = "The microVM from before can't be used, so reet makes another."
 /** The answer to a plain terminal's start was lost. */
 export const LOST_TERMINAL = "We didn't hear back, so the terminal may have started. Choosing New terminal again asks about the same request."
+/** What a plain terminal's post that threw means: what to say, and whether the ask is `lost`, to be posted again as it is.
+ *  `again` is that it was lost before: a refusal without a code may then be a proxy's, which says nothing of the first. */
+export function terminalFailure(e: unknown, again: boolean): { lost: boolean; say: string } {
+  return definite(e) && (e.code || !again) ? { lost: false, say: startRefusal(e) } : { lost: true, say: LOST_TERMINAL }
+}
 
 // The codes of a start and of its clone whose sentence is the server's; project_limit is here as refusalText's is about Projects.
 const SERVER_WORDS = new Set(`machine_locked start_restarted start_not_held start_ended start_too_late start_running start_limit pause_over pause_expired

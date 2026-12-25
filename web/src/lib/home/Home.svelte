@@ -9,12 +9,12 @@
   import { ApiError, getProfile, loadMachineState, listGafferGoals, listGafferOutcomes, loadNewSkills, UnauthorizedError, type NewSkill, type SyncState, type GafferGoalOverviewView } from '../api'
   import { FACTORY_SESSION_END_DEFAULT, factoryMembers, factorySessionEndModeOf, offFinishedFactory, type FactoryMember, type FactorySessionEndMode } from '../gafferOutcome'
   import { gafferChatEntry, GAFFER_GOALS_CHANGED } from '../gafferContext'
-  import { createTerminal, folderProjectList, listProjectGroups, machineHealth, markSessionSeen, readiness, terminalFleet, folderProjectForLegacy, sessionHref, terminalInventory, TerminalError,
-    refusalSentence, type FolderProject, type MachineHealth, type ProjectGroup, type ProjectWork, listProjectWork, type SessionStart, startHref, type TerminalMachine, type TerminalSession } from '../terminal/api'
-  import { notStartedText, refusalText, titleFor } from '../agentLaunch'
+  import { folderProjectList, listProjectGroups, machineHealth, markSessionSeen, readiness, terminalFleet, folderProjectForLegacy, sessionHref, terminalInventory, TerminalError,
+    refusalSentence, type FolderProject, type MachineHealth, type ProjectGroup, type ProjectWork, listProjectWork, type SessionStart, type StartAsk, newStartId, postStart, startHref, type TerminalMachine, type TerminalSession } from '../terminal/api'
+  import { titleFor } from '../agentLaunch'
+  import { terminalAsk, terminalFailure } from '../terminal/starts'
   import { hasPending } from '../attention'
   import { sessionMachines, vmChoice, type RunsSource } from '../vmHost'
-  import { vmForTerminal, vmGone, type TerminalVM } from '../cloneForStart'
   import TerminalRuns from '../TerminalRuns.svelte'
   import { announceWaiting, fleetCards, handedProjects, reporting, inFlight, projectRunning, projectWorktrees, sessionOwners, type FleetCard, type GroupBy, type HomeSession } from '../home'
   import { clampRailWidth, RAIL_DEFAULT, readWidth } from '../shell/workspaceLayout'
@@ -610,14 +610,10 @@
     notice = null
     agentStart = { opener }
   }
-  // A terminal session is a shell on the machine: no agent, no prompt, no project. It goes straight to the new session.
-  // A request whose reply was lost is kept per machine and sent again with the same request id, exactly as the launch
-  // bar's Start does, so choosing New terminal twice can never make a second shell.
-  // `made`: the reet microVM a terminal in one was given, so asking again starts there and never makes a second.
-  type ShellRequest = { requestId: string; title: string; made?: TerminalVM }
-  let shellRequests = $state<Record<string, ShellRequest>>({})
-  let shellStarting = ''
-  function forgetShell(key: string) { const next = { ...shellRequests }; delete next[key]; shellRequests = next }
+  // A terminal session is a shell on the machine: no agent, no prompt. One press posts one start, which has a page of its own.
+  // An ask whose answer was lost is kept and posted again as it is, so choosing New terminal twice never makes a second shell.
+  const terminalAsks: Record<string, StartAsk> = {}
+  let shellStarting = false
   // Where the terminal runs is asked first wherever its machine offers a reet microVM (TerminalRuns chooses the default);
   // a machine that offers none starts the shell at once, as before.
   let terminalRuns = $state<{ agentId: string; project?: FolderProject; opener: HTMLElement | null } | null>(null)
@@ -630,42 +626,23 @@
     if (why) { notice = { text: why, bad: true }; opener?.focus(); return }
     if (!where && vmChoice(machine, { repo: project?.origin || project?.remote || '', folder: !!project, shell: true, project: project?.name })?.offer) { terminalRuns = { agentId, project, opener: opener ?? null }; return }
     const key = `${project ? `${agentId}:${project.id}` : agentId}${where?.vm ? `:vm:${where.from}` : ''}`
-    const request = shellRequests[key] ?? { requestId: crypto.randomUUID(), title: titleFor('', project?.dir ?? '') }
-    if (!shellRequests[key]) shellRequests = { ...shellRequests, [key]: request }
-    shellStarting = key
+    const asked = terminalAsks[key]
+    const ask = asked ?? terminalAsk({ agentId, title: titleFor('', project?.dir ?? ''), dir: project?.dir ?? '', project, vm: !!where?.vm, from: where?.from ?? 'github' }, newStartId())
+    terminalAsks[key] = ask
+    shellStarting = true
     notice = null
     try {
-      if (where?.vm && !request.made && machine) {
-        notice = { text: `Starting a reet microVM on ${machine.host}…`, bad: false }
-        const ready = await vmForTerminal(machine, project, where.from, projects ?? [], AbortSignal.any([life.signal, AbortSignal.timeout(300000)]), line => { if (!life.signal.aborted) notice = { text: line, bad: false } })
-        if (life.signal.aborted) return
-        if ('signedout' in ready) { life.abort(); onsignedout(new UnauthorizedError()); return }
-        if ('sentence' in ready) { forgetShell(key); notice = { text: ready.sentence || 'The new microVM took too long. A microVM may still have been made; reet removes an unused one after about half an hour.', bad: true }; return }
-        if (projects && !projects.some(p => p.id === ready.project.id)) projects = [...projects, ready.project]
-        request.made = ready
-        shellRequests = { ...shellRequests, [key]: request }
-      }
-      const launch = request.made?.launch ?? (project ? { dir: project.dir, projectId: project.id } : undefined)
-      const signal = request.made ? AbortSignal.any([life.signal, AbortSignal.timeout(60000)]) : bounded()
-      const session = await createTerminal(request.made?.agentId ?? agentId, request.requestId, request.title, 100, 30, signal, launch)
+      const begun = await postStart(ask, AbortSignal.any([life.signal, AbortSignal.timeout(15000)]))
       if (life.signal.aborted) return
-      const notStarted = notStartedText(session.state)
-      if (notStarted) { forgetShell(key); notice = { text: notStarted, bad: true }; return }
-      forgetShell(key)
-      sessions = [session, ...(sessions ?? []).filter(s => s.id !== session.id)]
-      location.assign(sessionHref(session))
+      delete terminalAsks[key]
+      location.assign(startHref(begun))
     } catch (e) {
       if (life.signal.aborted) return
-      if (e instanceof UnauthorizedError || (e instanceof TerminalError && e.status === 401)) { life.abort(); onsignedout(new UnauthorizedError()); return }
-      if (e instanceof TerminalError && [400, 403, 404, 409, 422].includes(e.status)) {
-        // A refusal once the microVM is made keeps it, with a new request: asking again starts there. One that is gone does not.
-        if (request.made && !vmGone(e)) shellRequests = { ...shellRequests, [key]: { ...request, requestId: crypto.randomUUID() } }
-        else forgetShell(key)
-        notice = { text: refusalText(e.status, e.code, e.message), bad: true }
-      } else {
-        notice = { text: "We didn't hear back, so the terminal may have started. Choosing New terminal again asks about the same request.", bad: true }
-      }
-    } finally { shellStarting = '' }
+      if (e instanceof TerminalError && e.status === 401) { life.abort(); onsignedout(new UnauthorizedError()); return }
+      const { lost, say } = terminalFailure(e, !!asked)
+      if (!lost) delete terminalAsks[key]
+      notice = { text: say, bad: true }
+    } finally { shellStarting = false }
   }
 
   // The redirect note goes into its live region after the page is drawn, so it is announced. The region only exists

@@ -309,6 +309,15 @@ test('whether the server decided', () => {
   assert.deepEqual([decided(409, 'machine_offline'), decided(403), decided(503, 'server_closing'), decided(503), s.definite(new TypeError('failed to fetch'))], [true, true, true, false, false])
 })
 
+test('what a terminal’s post that did not come back with a start means', () => {
+  const failed = (status, code, again = false) => s.terminalFailure(new api.TerminalError(status, 'raw', code), again)
+  assert.deepEqual(failed(409, 'machine_offline'), { lost: false, say: s.startRefusal(new api.TerminalError(409, 'raw', 'machine_offline')) })
+  assert.equal(failed(403).lost, false)
+  assert.equal(failed(409, 'machine_offline', true).lost, false)
+  // A proxy's answer says nothing of the start; nor does one without a code where the same start was asked for before.
+  for (const it of [failed(502), failed(404, undefined, true), s.terminalFailure(new TypeError('failed to fetch'), false)]) assert.deepEqual(it, { lost: true, say: s.LOST_TERMINAL })
+})
+
 // fetchReplying stubs fetch with one answer and records every request.
 function fetchReplying(status, body) {
   const calls = []

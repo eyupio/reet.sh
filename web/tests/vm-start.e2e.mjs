@@ -1,7 +1,7 @@
 // Start an agent, on the machine and in a reet microVM: the choice "In a reet microVM / On the machine", what is posted for
 // a folder, a repository, a saved project and a microVM that is there, the page that opens, and what is refused in the form.
-// A plain terminal in a microVM, from its own form, which posts a start as well, and from Home, which still makes the microVM
-// itself. Synthetic API answers and a fixture terminal socket.
+// A plain terminal in a microVM, from its own form and from Home, which post a start as well. Synthetic API answers and a
+// fixture terminal socket.
 import { chromium, expect } from '@playwright/test'
 import { mkdir } from 'node:fs/promises'
 import { active, openWorkspace } from './helpers/workspace.mjs'
@@ -21,29 +21,22 @@ const LIMITED = {status:429, json:{error:'Too many images at once. Slow down a m
 const picture = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==', 'base64')
 
 // One dialog, opened on a machine with `extra` capabilities; `known` are the saved projects, `more` what else is listed as a
-// machine. A start is taken by the helper's server, whose own `machines` and `account` a test can change. For a plain terminal
-// of Home's `answers` are the clone's status reads, in order.
-async function open({width, height = 900, theme, extra, answers = [], routes = {}, known = [], more = [], vmProject = project, terminal = false, starts = {}, clock = false}) {
- const seen = {clones:[], creates:[], vms:[]}
- const reads = [...answers], machines = [{agentId:A,host:'studio',ready:true,serverEnabled:true,capabilities:{...caps,...extra}}, ...more]
+// machine. A start is taken by the helper's server, whose own `machines` and `account` a test can change.
+async function open({width, height = 900, theme, extra, routes = {}, known = [], more = [], terminal = false, starts = {}, clock = false}) {
+ const seen = {clones:[], creates:[]}
+ const machines = [{agentId:A,host:'studio',ready:true,serverEnabled:true,capabilities:{...caps,...extra}}, ...more]
  const opened = await openWorkspace(browser, {width, height, theme, touch:width<=800, sessionFocus:false, terminalStatus:active, terminalMachines:[], routes:{
-  '/api/v2/terminal/machines': () => ({machines, vms:seen.vms}),
+  '/api/v2/terminal/machines': () => ({machines, vms:[]}),
   '/api/v2/terminal/sessions': req => {
    if (req.method() !== 'POST') return {sessions:seen.creates.length ? [seen.session] : []}
    const body = req.postDataJSON(); seen.creates.push(body)
    seen.session = {id:'s-new',agentId:body.agentId,title:body.title||'site',state:'running',createdAt:now,updatedAt:now,exitCode:null,...(body.tool || body.launch?.tool ? {tool:'claude'} : {})}
    return seen.session
   },
-  '/api/v2/folder-projects': () => ({projects:[...known, ...(seen.vms.length ? [vmProject] : [])],savedWaiting:0}),
+  '/api/v2/folder-projects': () => ({projects:known,savedWaiting:0}),
   '/api/v2/folder-projects/fp-vm': project,
   '/api/v2/folder-projects/github-repos': {repos:[{name:'acme/site',private:false,pushedAt:0}],more:false},
   '/api/v2/folder-projects/from-github': req => { seen.clones.push(req.postDataJSON()); return {status:202, json:{cloneId:CLONE, dir:'~/reet/repos/acme/site'}} },
-  [`/api/v2/folder-projects/clones/${CLONE}`]: () => {
-   const answer = reads.shift() ?? {state:'cloning',stage:'clone'}
-   // The controller lists the VM once its agent has connected.
-   if (answer.state === 'done') seen.vms = [{agentId:VM,host:'vm-a41f.studio',parentId:A,ready:true,serverEnabled:true,capabilities:{...caps,...extra,vmHost:undefined,vmMake:undefined,vmEnd:undefined}}]
-   return answer
-  },
   '/api/v2/terminal/commands': {commands:[]},
   '/api/v2/settings/yolo': {allowed:true, changedBy:'Sam'},
   '/api/v2/terminal/worktrees/status': {path:'',branch:'',changed:0,unpushed:0,paths:[],unreferenced:0,hidden:0,nested:false,incomplete:false},
@@ -911,9 +904,8 @@ try {
  }
  // Home's New terminal asks where the terminal runs on a machine that offers a VM, with the same defaults.
  {
-  const {page, context, seen, errors} = await open({width:1440, theme:'light', extra:able, terminal:true, known:[siteProject], vmProject:empty, answers:[{state:'done',project:empty}]})
+  const {page, context, posts, seen, errors} = await open({width:1440, theme:'light', extra:able, terminal:true, known:[siteProject]})
   try {
-   await page.route(url => new URL(url).pathname === '/sessions', route => route.fulfill({status:200, contentType:'text/html', body:'<title>t</title>'}))
    await page.addInitScript(() => localStorage.setItem('reet.home.sections.1', JSON.stringify({waiting:true, working:true, machines:true})))
    await page.goto(base)
    await page.getByRole('region', {name:'Your machines', exact:true}).getByRole('button', {name:'New on studio'}).click()
@@ -922,45 +914,39 @@ try {
    await expect(runs(dialog).getByRole('radio', {name:'On the machine', exact:true})).toBeChecked()
    await runs(dialog).getByRole('radio', {name:'In a reet microVM', exact:true}).check()
    await dialog.getByRole('button', {name:'New terminal', exact:true}).click()
-   await expect.poll(() => seen.creates.length, {timeout:15000}).toBe(1)
-   expect(seen.clones).toEqual([{host:A, repo:'', name:'', temporary:true, vm:true, empty:true}])
-   expect(seen.creates[0].agentId).toBe(VM)
-   expect(seen.creates[0].launch ?? seen.creates[0]).toMatchObject({dir:'/home/ubuntu', projectId:'fp-empty'})
-   await expect(page).toHaveURL(/\/sessions\?/)
+   await onItsPage(page, dialog, posts)
+   expect(posts).toEqual([{agentId:A, requestId:hex, title:'Terminal', cols:100, rows:30, where:'vm', empty:true}])
+   expect([seen.clones, seen.creates]).toEqual([[], []])
    expect(errors).toEqual([])
   } finally { await context.close() }
  }
- // Home keeps a microVM for a retry by project and source: Copy my folder after an unclear GitHub start makes its own.
+ // Home keeps a lost request by project and source: Copy my folder after an unclear GitHub start is a start of its own.
  {
-  const posts = []
-  const sessions = req => {
-   if (req.method() !== 'POST') return {sessions:[]}
-   const body = req.postDataJSON(); posts.push(body)
-   if (posts.length === 1) return {status:500, json:{error:'down'}}
-   return {id:'s-new',agentId:body.agentId,title:body.title,state:'running',createdAt:now,updatedAt:now,exitCode:null}
-  }
-  const copied = {...project, id:'fp-copy', host:'vmagent2', dir:'/home/ubuntu/reet/repos/site', origin:'', cloned:false, copiedFrom:'fp-site'}
-  const {page, context, seen} = await open({width:1440, theme:'light', extra:{...able, vmHost:{...able.vmHost, copy:true}}, terminal:true, known:[siteProject], routes:{'/api/v2/terminal/sessions': sessions}, answers:[{state:'done',project},{state:'done',project:copied}]})
+  let over = {status:502, json:{error:'bad gateway'}}
+  const {page, context, posts, seen, errors} = await open({width:1440, theme:'light', extra:{...able, vmHost:{...able.vmHost, copy:true}}, terminal:true, known:[siteProject], starts:{onpost:() => { const answer = over; over = undefined; return answer }}})
   try {
-   await page.route(url => new URL(url).pathname === '/sessions', route => route.fulfill({status:200, contentType:'text/html', body:'<title>t</title>'}))
+   await page.addInitScript(() => navigation.addEventListener('navigate', event => { if (new URL(event.destination.url).pathname === '/sessions') event.preventDefault() })) // Home stays
    await page.addInitScript(() => localStorage.setItem('reet.rail.collapsed', '0'))
    await page.goto(base)
-   const terminalIn = async () => {
-    await page.getByRole('complementary', {name:'Projects'}).getByRole('listitem').filter({hasNotText:'vm-a41f'}).getByRole('button', {name:'New session in site'}).click()
+   const press = async (n, source) => {
+    await page.getByRole('complementary', {name:'Projects'}).getByRole('listitem').getByRole('button', {name:'New session in site'}).click()
     await page.getByRole('region', {name:'New session in site', exact:true}).getByRole('button', {name:'Terminal session', exact:true}).click()
-    return page.getByRole('region', {name:'New terminal session', exact:true})
+    const dialog = page.getByRole('region', {name:'New terminal session', exact:true})
+    await expect(runs(dialog).getByRole('radio', {name:'In a reet microVM', exact:true})).toBeChecked()
+    if (source) await dialog.getByRole('radiogroup', {name:'Code', exact:true}).getByRole('radio', {name:source, exact:true}).check()
+    await dialog.getByRole('button', {name:'New terminal', exact:true}).click()
+    await expect.poll(() => posts.length).toBe(n)
    }
-   let dialog = await terminalIn()
-   await expect(runs(dialog).getByRole('radio', {name:'In a reet microVM', exact:true})).toBeChecked()
-   await dialog.getByRole('button', {name:'New terminal', exact:true}).click()
-   await expect.poll(() => posts.length, {timeout:15000}).toBe(1)
+   await press(1)
    await expect(page.getByText("We didn't hear back, so the terminal may have started.", {exact:false})).toBeVisible()
-   dialog = await terminalIn()
-   await dialog.getByRole('radiogroup', {name:'Code', exact:true}).getByRole('radio', {name:'Copy my folder', exact:true}).check()
-   await dialog.getByRole('button', {name:'New terminal', exact:true}).click()
-   await expect.poll(() => posts.length, {timeout:15000}).toBe(2)
-   expect(seen.clones.map(c => c.from)).toEqual(['github', 'folder'])
-   expect(posts[1].agentId).toBe('vmagent2')
+   await press(2, 'Copy my folder')
+   await press(3)
+   const its = from => ({agentId:A, requestId:hex, title:'Terminal · site', cols:100, rows:30, where:'vm', projectId:'fp-site', from})
+   expect(posts).toEqual([its('github'), its('folder'), its('github')])
+   expect(posts[1].requestId).not.toBe(posts[0].requestId)
+   expect(posts[2].requestId).toBe(posts[0].requestId)
+   expect([seen.clones, seen.creates]).toEqual([[], []])
+   expect(errors).toEqual([])
   } finally { await context.close() }
  }
  console.log('vm-start: ok')

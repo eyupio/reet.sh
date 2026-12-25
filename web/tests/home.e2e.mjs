@@ -129,7 +129,7 @@ async function home(options={}) {
   ...(options.routes ?? {}),
  }
  const opened = await openWorkspace(browser, {width:1440, sync:makeSync(), routes, ...options, routes})
- await serveStarts(opened.page, {sessions:null, machines:tmachines, projects:() => box.projects, onpost:body => { box.started = body }})
+ const server = await serveStarts(opened.page, {sessions:null, machines:tmachines, projects:() => box.projects, onpost:body => { box.started = body; return box.onpost?.(body) }})
  // Existing project-management cases exercise an explicitly expanded rail.
  // The Continue matrix opts out to verify the new compact default and persistence.
  await opened.page.addInitScript(expanded=>{if(localStorage.getItem('reet.rail.collapsed')===null)localStorage.setItem('reet.rail.collapsed',expanded?'0':'1')}, options.railExpanded !== false)
@@ -172,7 +172,7 @@ async function home(options={}) {
  const debug = await opened.context.newCDPSession(opened.page)
  await debug.send('Debugger.enable')
  latest = {page:opened.page, debug}
- return {...opened, reads, storage, box}
+ return {...opened, reads, storage, box, server}
 }
 // Once, in CI, a page stopped answering for 4.6 s as Home drew what it had read, and the failure said only that the title
 // was wrong. When the suite fails, this says whether its last page still answers and, if not, what it is running.
@@ -342,21 +342,25 @@ try {
   await expect(chooser).toBeVisible()
   await expect(chooser).toContainText('Choose what to start on studio.')
   await expect(chooser.locator('.choice').getByRole('button')).toHaveText([/^Agent session/,/^Terminal session/,/^Factory outcome/])
+  // Each way to New terminal posts one start and goes to its page: Home makes no shell of its own.
+  const terminal = async () => {
+   await expect.poll(() => box.started?.title ?? null).toBe('Terminal')
+   expect(box.started).toEqual({agentId:'a1', requestId:expect.stringMatching(/^[0-9a-f]{32}$/), title:'Terminal', cols:100, rows:30, where:'machine'})
+   await expect(page).toHaveURL(`${base}/sessions?view=terminal&agent=a1&start=${box.started.requestId}`)
+   box.started = null
+  }
+  box.started = null
   await chooser.getByRole('button',{name:/^Terminal session/}).click()
   await page.getByRole('region',{name:'New terminal session'}).getByRole('button',{name:'New terminal',exact:true}).click()
-  await expect.poll(() => box.createdBody?.title ?? null).toBe('Terminal')
-  expect(box.createdBody).toMatchObject({agentId:'a1', title:'Terminal'})
-  expect(box.createdBody.tool).toBeUndefined()
-  await expect(page).toHaveURL(/\/sessions\?/)
+  await terminal()
   await page.goto(base)
   // A right-click on the machine opens the full menu (New session, New project, New terminal, Open on Machines, Manage library skills).
   await strip(page).getByRole('link',{name:/^studio, /}).click({button:'right'})
   const menu = page.getByRole('menu',{name:'studio'})
   await expect(menu.getByRole('menuitem')).toHaveText(['New session…','New project…','New terminal','Open on Machines','Manage library skills'])
   await menu.getByRole('menuitem',{name:'New terminal'}).click()
-  await expect.poll(() => box.createdBody?.title ?? null).toBe('Terminal')
-  expect(box.createdBody.tool).toBeUndefined()
-  await expect(page).toHaveURL(/\/sessions\?/)
+  await terminal()
+  expect(box.created).toBeNull()
   // Manage library skills no longer goes to the sync comparison page: it lands on the machine and opens its skill dialog once.
   await page.goto(base)
   await strip(page).getByRole('link',{name:/^studio, /}).click({button:'right'})
@@ -387,33 +391,32 @@ try {
   await context.close()
  }
  if (run('a lost terminal reply is retried with the same request id')) {
-  const posts = []
-  const {context,page,errors,box} = await home({routes:{
-   '/api/v2/terminal/sessions': request => {
-    if (request.method() !== 'POST') return {sessions:box.sessions}
-    const body = request.postDataJSON()
-    posts.push(body)
-    if (posts.length === 1) return {status:502, json:{error:'bad gateway'}}
-    const s = session(`new-${body.requestId.slice(0,8)}`, body.agentId, body.title, 'running', {createdAt:Date.now(),updatedAt:Date.now()})
-    box.sessions = [s, ...box.sessions]; box.created = s; box.createdBody = body
-    return s
-   },
-  }})
-  await page.route(url => new URL(url).pathname === '/sessions', route => route.fulfill({status:200, contentType:'text/html', body:'<title>t</title>'}))
+  const {context,page,errors,reads,box,server} = await home()
+  await page.addInitScript(() => navigation.addEventListener('navigate', event => { if (new URL(event.destination.url).pathname === '/sessions') event.preventDefault() })) // Home stays
+  // A proxy's 502; then a refusal without a code, which may be a proxy's too; then reet's own.
+  const answers = [{status:502,json:{error:'bad gateway'}}, {status:404,json:{error:'not found'}}, {status:429,json:{error:'That machine is full.',code:'session_limit'}}]
+  box.onpost = () => answers.shift()
   await page.goto(base)
-  await strip(page).getByRole('button',{name:'New on studio'}).click()
-  await page.getByRole('menu',{name:'studio'}).getByRole('menuitem',{name:'New session…'}).click()
-  await page.getByRole('region',{name:'New session',exact:true}).getByRole('button',{name:/^Terminal session/}).click()
-  await page.getByRole('region',{name:'New terminal session'}).getByRole('button',{name:'New terminal',exact:true}).click()
-  await expect.poll(() => posts.length).toBe(1)
-  await expect(page.getByText(/may have started/)).toBeVisible()
-  await strip(page).getByRole('button',{name:'New on studio'}).click()
-  await page.getByRole('menu',{name:'studio'}).getByRole('menuitem',{name:'New session…'}).click()
-  await page.getByRole('region',{name:'New session',exact:true}).getByRole('button',{name:/^Terminal session/}).click()
-  await page.getByRole('region',{name:'New terminal session'}).getByRole('button',{name:'New terminal',exact:true}).click()
-  await expect.poll(() => posts.length).toBe(2)
-  expect(posts[1].requestId).toBe(posts[0].requestId)
-  await expect(page).toHaveURL(/\/sessions\?/)
+  const press = async n => {
+   await strip(page).getByRole('button',{name:'New on studio'}).click()
+   await page.getByRole('menu',{name:'studio'}).getByRole('menuitem',{name:'New terminal'}).click()
+   await expect.poll(() => server.seen.posts.length).toBe(n)
+  }
+  const lost = page.getByText("We didn't hear back, so the terminal may have started. Choosing New terminal again asks about the same request.")
+  await press(1)
+  await expect(lost).toBeVisible()
+  await press(2)
+  await expect(lost).toBeVisible()
+  await press(3)
+  await expect(page.getByText('That machine is full.')).toBeVisible()
+  await press(4)
+  // The page it went to did not take over, as on Back: the answered request is gone, and the next press is a new one.
+  await expect(lost).toHaveCount(0)
+  await press(5)
+  const ids = server.seen.posts.map(post => post.requestId)
+  expect(ids.slice(1,3)).toEqual([ids[0], ids[0]])
+  expect(new Set(ids).size).toBe(3)
+  expect(reads.filter(r => r === 'POST /api/v2/terminal/sessions')).toEqual([])
   expect(errors).toEqual([])
   await context.close()
  }

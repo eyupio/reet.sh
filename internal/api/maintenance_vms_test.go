@@ -63,6 +63,39 @@ func TestTheFirstScheduledCleanUpOnlyCounts(t *testing.T) {
 	}
 }
 
+// One a person started again has nothing newer to its name than before, and still gets its wait for a session to begin.
+func TestTheScheduledCleanUpLeavesAVMThatWasJustStartedAgain(t *testing.T) {
+	f, vm, _ := keptVM(t, vmEndCaps())
+	f.swept(t, 0)
+	if err := f.st.ClearVMKept(f.uid, vm.ID); err != nil {
+		t.Fatal(err)
+	}
+	f.srv.s.vmStartedAgain(f.uid, vm.ID, time.Now().Add(30*aDay))
+	if got := f.swept(t, 30); got != (sweepSummary{}) || len(f.vmEndsSent()) != 0 {
+		t.Fatalf("just started: %+v, asked %+v", got, f.vmEndsSent())
+	}
+	if got := f.swept(t, 31); got != (sweepSummary{Removed: 1}) {
+		t.Fatalf("a day later, still unused: %+v", got)
+	}
+}
+
+// The list's Destroy takes only a VM nothing uses at that moment, whatever the page last read. Machines' own Destroy,
+// which says how many sessions run there first, still takes one in use.
+func TestDestroyingAnUnusedVMLeavesOneThatCameIntoUse(t *testing.T) {
+	f, vm, _ := vmHoldingWork(t, vmEndCaps(), terminalproto.VMEndResult{})
+	f.openSession(t, vm.ID, browseTestHome, terminalproto.Running, "")
+	destroy := func(body string) (int, map[string]any) {
+		code, out, _ := f.browser().do(t, f.cookie, "PATCH", "/api/v2/sync/agents", `{"id":"`+vm.ID+`","action":"destroy"`+body+`}`)
+		return code, out
+	}
+	if code, out := destroy(`,"unused":true`); code != 409 || out["error"] != "It came into use, so it was left. 1 session is running in it." || len(f.vmEndsSent()) != 0 {
+		t.Fatal(code, out, f.vmEndsSent())
+	}
+	if code, out := destroy(""); code != 200 || len(f.vmEndsSent()) != 1 {
+		t.Fatal(code, out, f.vmEndsSent())
+	}
+}
+
 func TestTheScheduledCleanUpLeavesWhatIsNotItsToEnd(t *testing.T) {
 	copied := func(t *testing.T) (*browseAPI, store.SyncAgent, store.FolderProject) {
 		f, vm, _, p := copiedVM(t, func(terminalproto.VMEnd) terminalproto.VMEndResult { return terminalproto.VMEndResult{} })

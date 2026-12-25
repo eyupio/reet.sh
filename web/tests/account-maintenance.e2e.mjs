@@ -18,7 +18,7 @@ const listed = [
   vm('busy', { usedBy: '1 session is running in it.', because: '', lastUsed: now }),
 ]
 function fixture() {
-  const box = { vms: structuredClone(listed), destroyed: [], puts: [], raced: false }
+  const box = { vms: structuredClone(listed), destroyed: [], puts: [] }
   const task = { enabled: true, intervalHours: 24, minAgeDays: 7 }
   const state = { worktrees: { enabled: false, intervalHours: 24, minAgeDays: 1 }, lastRun: null, vms: task, vmsLastRun: { at: now - 2 * 3_600_000, removed: 0, review: 0, unreachable: 0, failed: 0, due: 2 } }
   const put = name => request => { const change = request.postDataJSON(); box.puts.push([name, change]); Object.assign(state[name], change); return structuredClone(state) }
@@ -27,15 +27,18 @@ function fixture() {
     '/api/v2/maintenance/worktrees': put('worktrees'),
     '/api/v2/maintenance/vms': request => {
       if (request.method() === 'PUT') return put('vms')(request)
-      if (box.raced) Object.assign(box.vms.find(one => one.id === 'raced') ?? {}, { usedBy: '1 session is running in it.', because: '' })
       return { items: structuredClone(box.vms) }
     },
     '/api/v2/sync/agents': request => {
       if (request.method() !== 'PATCH') return { agents: [] }
-      const { id, action } = request.postDataJSON()
-      box.destroyed.push([id, action])
+      const { id, action, unused } = request.postDataJSON()
+      box.destroyed.push([id, action, unused])
+      const used = box.vms.find(one => one.id === id)?.usedBy
+      if (used) return { status: 409, json: { error: `It came into use, so it was left. ${used}` } }
       if (id === 'stuck') return { status: 409, json: { error: 'workshop could not destroy it: the disk is busy.' } }
       box.vms = box.vms.filter(one => one.id !== id)
+      // A session starts in another while this one is being destroyed.
+      Object.assign(box.vms.find(one => one.id === 'raced'), { usedBy: '1 session is running in it.', because: '' })
       return {}
     },
   } }
@@ -69,15 +72,14 @@ try {
     await ask.getByRole('button', { name: 'Cancel', exact: true }).click()
     expect(f.box.destroyed).toEqual([])
 
-    // One came into use since the list was read, so it is left; one refuses, and says why on its own row.
-    f.box.raced = true
+    // One comes into use while the first is being destroyed, so it is left; one refuses. Each says why on its own row.
     await page.getByRole('button', { name: 'Destroy 3 selected…', exact: true }).click()
     await ask.getByRole('button', { name: 'Destroy 3 microVMs', exact: true }).click()
     await expect(page.getByText('Destroyed 1 microVM. 2 could not be destroyed: the reason is beside each.', { exact: true })).toBeVisible()
-    expect(f.box.destroyed).toEqual([['old', 'destroy'], ['stuck', 'destroy']])
+    expect(f.box.destroyed).toEqual([['old', 'destroy', true], ['stuck', 'destroy', true], ['raced', 'destroy', true]])
     await expect(list.getByRole('listitem')).toHaveCount(4)
     await expect(list.getByRole('listitem').filter({ hasText: 'vm-stuck' })).toContainText('✕ workshop could not destroy it: the disk is busy.')
-    await expect(list.getByRole('listitem').filter({ hasText: 'vm-raced' })).toContainText('✕ It came into use, so it was left.')
+    await expect(list.getByRole('listitem').filter({ hasText: 'vm-raced' })).toContainText('✕ It came into use, so it was left. 1 session is running in it.')
     await page.screenshot({ path: `${shots}/account-maintenance-after-${width}-${theme}.png`, fullPage: true })
 
     // The schedule under it: on, what its last run did, and its own settings.

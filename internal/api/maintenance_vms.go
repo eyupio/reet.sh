@@ -90,6 +90,21 @@ func (s *server) accountVMs(uid int64) ([]maintVM, error) {
 	return out, nil
 }
 
+// vmCameIntoUse says what uses the VM id now, for whoever would end it only while nothing does; "" when nothing does.
+// Its answer holds only under endingVM.
+func (s *server) vmCameIntoUse(uid int64, id string) (string, error) {
+	vms, err := s.accountVMs(uid)
+	if err != nil {
+		return "", err
+	}
+	for _, v := range vms {
+		if v.ID == id && v.UsedBy != "" {
+			return "It came into use, so it was left. " + v.UsedBy, nil
+		}
+	}
+	return "", nil
+}
+
 // vmUsedBy says what uses the VM p is on, "" when nothing does.
 func (s *server) vmUsedBy(uid int64, p store.FolderProject) (string, error) {
 	live, err := s.st.LiveTerminalSessionIDsOn(uid, []string{p.Host})
@@ -154,7 +169,6 @@ func (s *server) runVMSweep(now time.Time, first bool) {
 			continue
 		}
 		for _, v := range vms {
-			gone := false
 			switch {
 			case !v.Automatic || v.UsedBy != "" || now.Sub(time.UnixMilli(v.LastUsed)) < wait:
 				continue
@@ -166,13 +180,18 @@ func (s *server) runVMSweep(now time.Time, first bool) {
 				continue
 			}
 			s.endIdleVM(u.ID, v.project, func() {
-				gone = s.destroyDoneVM(u.ID, v.project, v.vm, v.host, func(because string) { _ = s.st.SetFolderProjectKeptFor(u.ID, v.project.ID, because) })
+				// The list is a while old. A VM that runs, as one started again since, still gets the wait of any other.
+				vm, host, ok := s.vmHostOf(u.ID, v.ID)
+				newest, err := s.st.NewestTerminalSessionOn(u.ID, v.ID)
+				if !ok || err != nil || vm.KeptAt == 0 && vmIdleFor(v.ID, newest, now) < temporaryCheckEvery {
+					return
+				}
+				if s.destroyDoneVM(u.ID, v.project, vm, host, func(because string) { _ = s.st.SetFolderProjectKeptFor(u.ID, v.project.ID, because) }) {
+					sum.Removed++
+				} else {
+					sum.Failed++
+				}
 			})
-			if gone {
-				sum.Removed++
-			} else {
-				sum.Failed++
-			}
 		}
 	}
 	s.saveSweep(maintVMs, sum)

@@ -942,6 +942,10 @@ export async function maintenanceState(signal?: AbortSignal): Promise<Maintenanc
 export async function maintenanceVMs(signal?: AbortSignal): Promise<MaintenanceVM[]> {
   return (await (await terminalRequest('/api/v2/maintenance/vms', { signal: within(signal) })).json()).items
 }
+/** Destroys a microVM only while nothing uses it: one that came into use is refused with a 409 that says so. No limit of its own, as a copied folder's work is brought back first. */
+export async function destroyUnusedVM(id: string): Promise<void> {
+  await terminalRequest('/api/v2/sync/agents', { method: 'PATCH', body: JSON.stringify({ id, action: 'destroy', unused: true }) })
+}
 export async function setMaintenance(task: 'worktrees' | 'vms', change: Partial<Pick<MaintenanceTask, 'enabled' | 'intervalHours' | 'minAgeDays'>>, signal?: AbortSignal): Promise<MaintenanceState> {
   return (await terminalRequest(`/api/v2/maintenance/${task}`, { method: 'PUT', signal: within(signal), body: JSON.stringify(change) })).json()
 }

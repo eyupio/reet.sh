@@ -1,13 +1,12 @@
 <script lang="ts">
   import { onMount } from 'svelte'
-  import { ApiError, controlSyncAgent } from './api'
   import ConfirmDialog from './ConfirmDialog.svelte'
-  import { maintenanceVMs, type MaintenanceVM } from './terminal/api'
+  import { destroyUnusedVM, maintenanceVMs, TerminalError, type MaintenanceVM } from './terminal/api'
   import { bytes } from './terminal/health'
   import { agoLabel } from './time'
 
   // Every reet microVM there is, on every machine: what uses it, why it is still there, and Destroy for the ones nothing
-  // uses. Destroy is the one the Machines page uses, one VM at a time, so a copied folder's work is brought back first.
+  // uses. They are destroyed one at a time, and the controller looks at each again first: what runs in a VM ends with it.
   let { onsignedout }: { onsignedout?: (e: unknown) => void } = $props()
 
   let vms = $state<MaintenanceVM[] | null>(null)
@@ -48,15 +47,12 @@
     busy = true; failed = false; refused = {}
     let gone = 0
     try {
-      // The list may be a while old, and what is running in a VM ends with it.
-      await read()
+      await read() // one may have gone by itself since
       for (const [at, vm] of asked.entries()) {
-        const now = vms?.find(one => one.id === vm.id)
-        if (!now) continue
-        if (now.usedBy) { refused[vm.id] = 'It came into use, so it was left.'; continue }
+        if (!vms?.some(one => one.id === vm.id)) continue
         message = `Destroying ${vm.name} on ${vm.host} (${at + 1} of ${asked.length})…`
-        try { await controlSyncAgent(vm.id, 'destroy'); gone++ } catch (e) {
-          if (e instanceof ApiError && e.status !== 401) refused[vm.id] = e.message
+        try { await destroyUnusedVM(vm.id); gone++ } catch (e) {
+          if (e instanceof TerminalError && e.status !== 401) refused[vm.id] = e.message
           else throw e
         }
       }

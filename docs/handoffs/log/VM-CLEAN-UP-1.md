@@ -16,9 +16,10 @@ What changed.
   VM still brings its work back first and stays if that fails. A VM a person started again gets 30 minutes.
 - `maintenance_vms.go`: a second scheduled task beside the worktrees', on unless turned off, every day, for VMs reet
   made and nothing has used for 7 days. Its first run ever only counts, because the VMs kept under the old rule were
-  promised their disk. `GET /api/v2/maintenance/vms` lists every VM with what uses it or why it is still there.
+  promised their disk. One started again keeps its 30 minutes there too (a review finding). `GET /api/v2/maintenance/vms` lists every VM with what uses it or why it is still there.
 - **Account → Maintenance** has a **MicroVMs** card (`MaintenanceVMs.svelte`): pick, confirm, destroy one at a time
-  through the route Machines uses, with each refusal on its own row. The list is read again just before.
+  through the route Machines uses, with each refusal on its own row. It sends `unused`, so the controller refuses one
+  that came into use, looked at as that VM's turn comes (a review finding: the page's own look was one for the batch).
 - The outcome form counts only VMs that take a place, keeps **On the machine**, and offers **Run on HOST itself** and
   **Clean up microVMs** beside the reason.
 - Every hint that promised unpushed work is kept now says it goes, and ending a session on a VM warns first.

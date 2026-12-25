@@ -217,7 +217,7 @@ try {
     expect(await buttons(card)).toEqual(['Try again', 'Copy my folder instead', 'Change the setup', 'Dismiss'])
     await expect(button(card, 'Try again')).toHaveClass(/primary/)
     await expect(card.getByRole('group', { name: refused })).toBeVisible()
-    await expect(card.locator('.foot')).toHaveText('Your prompt and choices are kept for 24 hours.')
+    await expect(card.locator('.foot')).toHaveText('Your prompt and choices are kept for 24 hours, or until reet restarts.')
 
     await see('skills')
     await heading('Getting OpenCode ready', /^\d:\d\d$/)
@@ -236,7 +236,7 @@ try {
     await heading('reet lost touch with studio', '1 min 1 s')
     await expect(card).not.toContainText('Nothing was sent to it')
     expect(await buttons(card)).toEqual(['Try again', 'Sessions', 'Dismiss'])
-    await expect(card.locator('.foot')).toHaveText('Your prompt and choices are kept for 24 hours. vm-42e0 is kept too.')
+    await expect(card.locator('.foot')).toHaveText('Your prompt and choices are kept for 24 hours, or until reet restarts. vm-42e0 is kept too.')
 
     await see('stopped')
     await heading('Stopped before OpenCode started', '52 s')
@@ -908,8 +908,9 @@ try {
     await context.close()
   }
 
-  // A page that was hidden for longer than reet keeps a start that has started: it cannot say that reet restarted.
-  {
+  // A page that was hidden for more than a minute cannot say that reet restarted: its session may have begun meanwhile, so the way to
+  // that is first. Nor may a restart behind it cost the person their choices. One whose session is known has nothing but the way there.
+  for (const [width, theme] of [[1440, 'light'], [390, 'dark']]) {
     const hideable = async page => {
       await page.clock.install()
       await page.addInitScript(() => {
@@ -918,16 +919,28 @@ try {
         window.show = now => { state = now ? 'visible' : 'hidden'; document.dispatchEvent(new Event('visibilitychange')) }
       })
     }
-    const { context, page, card, drop, errors } = await open({ width: 1440, sessions: [its()], routes: there, before: hideable }, 'code', [one('code')])
-    await page.evaluate(() => window.show(false))
-    drop('code')
-    await page.clock.fastForward('11:00')
-    await page.evaluate(() => window.show(true))
-    await expect(card).toHaveCount(0)
-    await expect(page.locator('.start-stage')).toContainText(NOT_HELD)
-    expect(await page.locator('.start-stage').locator('a, button').evaluateAll(all => all.map(one => one.textContent.trim()))).toEqual(['Sessions'])
+    const { context, page, card, step, drop, errors } = await open({ width, theme, touch: width === 390, sessions: [its()], routes: there, before: hideable }, 'code', ['code', 'stopping', 'agent', 'asked'].map(name => one(name, name === 'asked' ? { vm, session: theirs, steps: stepsAt('agent') } : states[name])))
+    const offers = () => page.locator('.start-stage .gone').locator('a, button').evaluateAll(all => all.map(one => [one.textContent.trim(), one.getAttribute('href')]))
+    const goes = async (name, away) => {
+      await page.goto(address(name))
+      await expect(card).toBeVisible()
+      await page.evaluate(() => window.show(false))
+      drop(name)
+      await page.clock.fastForward(away)
+      await page.evaluate(() => window.show(true))
+      await expect(card).toHaveCount(0)
+    }
+    for (const [name, buttons] of [['agent', [['Sessions', '/sessions']]], ['asked', [['Open session', '/sessions?agent=v1&session=s1']]], ['stopping', [['Sessions', '/sessions'], ['Change the setup', null]]], ['code', [['Sessions', '/sessions'], ['Change the setup', null]]]]) {
+      await goes(name, '01:01')
+      await expect(page.locator('.start-stage'), name).toContainText(NOT_HELD)
+      expect(await offers(), name).toEqual(buttons)
+    }
     await expect(pill(page)).toHaveText('Lost touch')
     await expect(boxOf(page)).not.toBeEditable()
+    if (width === 390) for (const press of await page.locator('.start-stage .gone .btn').all()) expect((await press.boundingBox()).height).toBeGreaterThanOrEqual(44)
+    if (shots) await page.screenshot({ path: `${shots}/let-go-${width}-${theme}.png` })
+    await page.locator('.start-stage').getByRole('button', { name: 'Change the setup', exact: true }).click()
+    await expect(page.getByRole('region', { name: 'Start an agent', exact: true }).getByRole('textbox', { name: /Opening prompt/ })).toHaveValue(startView().launch.prompt)
     expect(errors).toEqual([])
     await context.close()
   }

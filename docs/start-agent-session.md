@@ -458,15 +458,22 @@ hours, or until reet's server restarts. A microVM that already has the code is k
 | **Dismiss** | Removes the start with its prompt, choices and images. reet removes its microVM later, as any that nothing uses. |
 
 **Try again** is left out where the same choices would only fail again, for example when the agent isn't installed.
-A start that you stopped has **Change the setup** and **Dismiss**.
+A start that you stopped has **Change the setup** and **Dismiss**: its choices are kept for ten minutes, but not its
+images, which **Stop** deletes.
 
 If reet loses touch with the machine just after it asked for the session, the agent may be running, and the page says
 so. **Try again** then looks for that session and never makes a second agent. If none is running it says that, and the
 next press starts one.
 
-If reet's server restarts while an agent is starting, the start is lost. A page that was open says "reet restarted
-while this was starting." and **Change the setup** still has your choices, but the images have to be attached again. A
-session that the machine had been asked for by then is under Sessions.
+If reet's server restarts while an agent is starting, the start is lost. A page that you are looking at says "reet
+restarted while this was starting." and **Change the setup** still has your choices, but the images have to be attached
+again. A page that you had not looked at for a minute or more can't know whether the session began before that. It says
+"reet no longer holds this start. If its session began, it is under Sessions.", with **Sessions** and **Change the
+setup**: look there first, or you may start a second agent. If the machine had been asked for the session by then, the
+page has **Open session** and nothing else.
+
+A start whose page was closed is not in the sessions panel after a restart, and no notification comes. Its prompt is
+gone, and so is that of a start that had failed.
 
 ### Change the setup
 
@@ -542,7 +549,8 @@ until the session is there.
 - **While the agent starts.** The server holds the prompt, your choices and the messages that wait in its memory, and
   the images in files that only the server's own user can read. Once the session is there the images are deleted, and
   the messages go to the chat. The rest, and all that a failed start has, is kept for 24 hours at most, or until you
-  dismiss it. A restart of the server drops everything.
+  dismiss it. A restart of the server drops everything, also the prompt of a start whose page you had closed, and
+  nothing tells you so.
 - **Where the prompt is kept.** It is stored with the session and with the create request in the
   controller's database, capped at 8,000 bytes, and in the machine's private registry file, which only
   its owner can read. Only the session's owner can read it back: the sessions list carries a

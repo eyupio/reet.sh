@@ -142,7 +142,9 @@
         <p>{restarted ? 'reet restarted while this was starting.' : 'reet no longer holds this start. If its session began, it is under Sessions.'}</p>
         {#if restarted && start?.by === 'browser'}<button type="button" class="btn primary" onclick={() => onact('change')}>Change the setup</button>
         {:else if start?.session}<a class="btn" href={sessionHref(start.session)} onclick={follow}>Open session</a>
-        {:else}<a class="btn" href="/sessions">Sessions</a>{/if}
+        {:else}<a class="btn" href="/sessions">Sessions</a>
+          {#if start?.by === 'browser'}<button type="button" class="btn quiet" onclick={() => onact('change')}>Change the setup</button>{/if}
+        {/if}
       </div>
     {:else if lost && !drawn}<p class="lost">{lost}</p>{/if}</div>
   </div>
@@ -171,7 +173,7 @@
   .start-stage > :global(.start-steps), .gone { box-sizing: border-box; margin-top: 12px; }
   .start-stage > :global(.start-steps), .news { flex: none; }
   .news:has(.lost) { margin: auto; }
-  .gone { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 14px; width: 100%; max-width: 704px; padding: 20px clamp(16px, 4%, 22px); border: 1px solid var(--line); border-radius: var(--radius); background: var(--card); }
+  .gone { display: flex; flex-wrap: wrap; align-items: center; gap: 14px; width: 100%; max-width: 704px; padding: 20px clamp(16px, 4%, 22px); border: 1px solid var(--line); border-radius: var(--radius); background: var(--card); }
   .gone p { flex: 1 1 260px; min-width: 0; margin: 0; }
   .gone:focus { outline: none; }
   .lost { margin: 0; max-width: 60ch; color: var(--muted); text-align: center; text-wrap: balance; }

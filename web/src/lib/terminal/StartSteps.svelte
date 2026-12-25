@@ -38,7 +38,7 @@
     switch (start.state) {
       case 'starting': return `You can leave this page. reet carries on${start.by === 'browser' ? ", and tells you if it can't start" : ''}.`
       case 'stopping': return 'You can leave this page. reet carries on.'
-      case 'failed': return start.by === 'browser' ? `Your prompt and choices are kept for 24 hours.${start.vm ? ` ${vmName(start)} is kept too.` : ''}` : ''
+      case 'failed': return start.by === 'browser' ? `Your prompt and choices are kept for 24 hours, or until reet restarts.${start.vm ? ` ${vmName(start)} is kept too.` : ''}` : ''
       case 'stopped': return start.sentence ?? ''
       default: return ''
     }

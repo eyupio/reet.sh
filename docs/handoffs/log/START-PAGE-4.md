@@ -32,7 +32,8 @@ For parts 4 (the terminal) and 5 (the Factory).
 Worth knowing.
 
 - One press is one request id. It is kept, with the exact start, while the outcome is not known: no answer, or a 5xx without a code, which
-  is a proxy's. Any other refusal is certain and lets go of it. So a new refusal of the server needs a code.
+  is a proxy's. Any other refusal is certain and lets go of it, but after such an answer only one with a code does. So a new refusal of the
+  server needs a code.
 - Every `await` between the press and the line that sets `operation` ends in `stopped(pressed)`: what the person pressed Start for may have
   moved meanwhile. A new one needs the same line.
 - What only a machine knows (a folder that is gone, a missing sign-in) is said on the start's page. The form asks no machine but for
@@ -49,6 +50,9 @@ Worth knowing.
 - 'Change the setup' reads the start and the projects before it opens the form, and the form goes to the machine its project is on by now.
 - A desk's agent gets its tab only while its steps are open (`openStart` there) and the desk is the same (`watching`). `unsent` and `unkept`
   hold text that no chat has yet. A new button or sentence for it goes through `changesSetup` and `unsentStands` together.
+- A page says "reet restarted" only of a start that it read within the last minute (`KEPT_MS`). Otherwise the session may have begun: Sessions
+  comes first, and 'Change the setup' beside it. A start that names a session is never set up again.
+- The workspace's height is only taken while it is on the page (`measure` in `TerminalWorkspace`), and again when a form that hid it goes.
 
 Still open, for a person who uses reet.
 
@@ -56,9 +60,10 @@ Still open, for a person who uses reet.
 - YOLO's yes stays when another folder on the same machine is chosen by hand.
 - Eight starts under way push the running sessions off the first page of Sessions.
 - A post that the server still checks after the form's 15 seconds can race the next press.
-- After a lost answer and then a proxy's 404, the next press can make a second start.
-- An edit to a project is seen after up to 15 seconds. Until then a start in a new microVM can take the new code with a yes for the old.
-- A project that is linked to the start and was edited since keeps the yes. So does a request that is held and sent again.
+- The next thing to do: an edit to a project is seen after up to 15 seconds, and until then a start in a new microVM can take the new code
+  with a yes for the old. A request that is held and sent again keeps its yes too. The post would name the code that the form showed, and
+  the server would compare it.
+- A project that is linked to the start and was edited since keeps the yes.
 - After a project's folder was edited its repository is not known until its machine reports, so a clone asks for the yes again.
 - When a moved project's new machine has no chat, the form turns to the terminal and does not say so.
 - A message whose answer was lost twice may be both queued and in the box. A draft over 32 KiB is in memory only.
@@ -67,15 +72,26 @@ Still open, for a person who uses reet.
 - Lines on a desk of older starts, and text that the browser cannot keep, go when a second desk is left.
 - One start open on a desk and on its own page in another tab can put the same text twice in the chat's box. A draft that twenty newer
   ones or a sign-out pushed out counts as handed over.
-- "reet restarted" can be untrue of a start whose session began in the last ten minutes, after the page last read it.
+- After a restart nobody is told of a start whose page was closed, nor of one that had failed, and its prompt is gone. A notification needs
+  something stored, and is a follow-up of its own.
+- "reet restarted" can still be untrue of a start whose session began within a minute after the page last read it.
 - A failed start on a desk's line is not watched: once reet has let go of it, the line still says to open it.
-- The next desk's 'Change the setup' can open the form while the stop still goes on. A stop that ends while the page was hidden for more than
-  ten minutes loses that button on its line. A start that is stopped with nothing typed closes its steps on the desk without a word.
+- The next desk's 'Change the setup' can open the form while the stop still goes on. A stop that ended while the page was hidden for more than
+  a minute is said as any start that reet no longer holds, with the way to Sessions, though it left no session. A start that is stopped
+  with nothing typed closes its steps on the desk without a word.
+- A server that is killed during a clone leaves the clone with no record. The next start of that repository takes it over.
+- The bell says "Nothing needs you." while a start has failed or waits. The notification is counted in the menu.
+- A second page on a failed start does not notice that it was tried again elsewhere. Pressing there starts nothing.
+- A desk's form begins on Chat for an agent that has one, and a desk shows terminals only.
 
-Checked: an independent review of each task, its findings fixed, nearly all with a test that failed first. `npm run check`. The browser
-suites `start-agent`, `vm-start`, `start-page` and `desks`, and 28 more that use the form, Sessions, Home or a chat, each after the change
-that touched it and so not all on the last commit. `go vet ./internal/api`, and its tests of starts, tries, listings and images with `-race`.
+Checked: an independent review of each task and of the whole, the findings fixed, nearly all with a test that failed first. `npm run check`.
+The whole Go suite with the race detector, on `f04c295c`.
 
-REAL RUN: to be filled in by the controller.
+SUITES: to be filled in by the controller.
 
-Not checked: a real microVM, a real agent's program, GitHub, a real touch device, Safari, Firefox, a screen reader.
+Tried on 25 December 2026, on `a9be2bd3`, against a real server, a real machine process and the relay, on one computer, in Chromium: 30 agent
+starts, no agent twice, every prompt and every queued message once and in order. A folder and a clone, terminal and chat; the page closed
+and opened again; a failed clone, Try again and Change the setup with pictures; Stop; the server stopped, and killed, during a clone; a desk
+and Back; a start opened again 11 minutes after it worked. The agent was a stand-in program and GitHub a folder on the disk.
+
+Not tried: a microVM, the skills step, a question, a machine that goes away, Safari, Firefox, a phone, a screen reader.

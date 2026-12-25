@@ -216,15 +216,15 @@ test('what is written to a start', () => {
 })
 
 test('a start that the server let go of', () => {
-  const minutes = n => n * 60000
+  const minute = 60000
   const said = (one, ago = 1000) => { const last = s.letGo(one, ago); return [s.startWord(last), s.startTone(last), last.code] }
   assert.deepEqual(said(start()), ['Not started', 'failed', 'start_restarted'])
   assert.deepEqual(said(start({ session: { id: 's1' } })), ['Lost touch', 'failed', undefined])
-  // Last seen ten minutes ago or more, it may have begun its session before a restart took it.
-  assert.deepEqual(said(start(), minutes(10) - 1), ['Not started', 'failed', 'start_restarted'])
-  assert.deepEqual(said(start(), minutes(10)), ['Lost touch', 'failed', undefined])
+  // Last seen a minute ago or more, it may have begun its session since.
+  assert.deepEqual(said(start(), minute - 1), ['Not started', 'failed', 'start_restarted'])
+  assert.deepEqual(said(start(), minute), ['Lost touch', 'failed', undefined])
   const over = start({ state: 'failed', endedAt: 3, code: 'invalid_repo' })
-  assert.equal(s.letGo(over, minutes(20)), over)
+  assert.equal(s.letGo(over, 2 * minute), over)
 })
 
 test('the newer view of a start', () => {

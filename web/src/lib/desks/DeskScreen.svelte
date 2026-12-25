@@ -543,8 +543,8 @@
   }
   // The server starts it, so its session comes later than the press. Its steps have the form's place until then, and once they
   // are left a line says how it stands, with the way to it. `seen` is when it was last read, and `lost` why the read after that
-  // failed. `said` is why one that has ended has no tab, and `restarted` that a restart of reet ended it. `unsent` is text that its
-  // chat has yet to be given, `unkept` when this browser holds no draft of it.
+  // failed. `said` is why one that has ended has no tab, `href` its session, and `restarted` that a restart of reet ended it. `unsent`
+  // is text that its chat has yet to be given, `unkept` when this browser holds no draft of it.
   type DeskStart = { start: SessionStart; seen: number; busy?: boolean; problem?: string; lost?: string; said?: string; href?: string; restarted?: boolean; unsent?: string; unkept?: boolean }
   let watching: AbortController
   const startReads = new Map<string, AbortController>()
@@ -564,14 +564,16 @@
     if (stoppedStart(start)) return start.state === 'stopped' ? `${name} was stopped.` : `${name} is being stopped.`
     return start.state === 'started' ? `${name} has started. It is in Sessions.` : `${name} is still starting. It will be in Sessions.`
   }
+  /** Whether a start was let go of while it was under way, with no session known. One that has a session is never set up again. */
+  const cutOff = ({ start, said }: DeskStart) => !!said && start.endedAt === undefined && !start.session
   /** Whether the line of a start has Change the setup. Nobody here reads when a stop on the desk before has ended, so there the press does. */
-  const changesSetup = (item: DeskStart) => item.restarted || item.start.state === 'stopped' || (item.start.state === 'stopping' && !item.said && leftStarts.includes(item))
+  const changesSetup = (item: DeskStart) => cutOff(item) || item.start.state === 'stopped' || (item.start.state === 'stopping' && !item.said && leftStarts.includes(item))
   /** What becomes of the text that a start was left with, by what can be done from its card or its line. */
   function unsentStands(item: DeskStart) {
     const { start, said, unkept } = item
     const again = 'Not sent. It goes along when you start again.', opened = 'Not sent yet. Open it to send it.', over = 'This was not sent. Copy it if you still need it.'
     if (unkept) return 'This was not sent, and this browser cannot keep it. Copy it before you leave.'
-    if (said) return changesSetup(item) ? again : over
+    if (said) return changesSetup(item) ? again : item.href ? opened : over
     if (stoppedStart(start)) return again
     if (start.state === 'failed') {
       const can = startActions(start, sessionRuns(start, sessions))
@@ -612,7 +614,8 @@
       onnext: view => nextTry(id, view),
       ongone: () => {
         const { start, seen } = startOf(id)!
-        endStart(id, { said: `reet no longer holds the start of “${start.title}”. If its session began, it is in Sessions.`, restarted: letGo(start, Date.now() - seen).code === 'start_restarted' })
+        endStart(id, { said: `reet no longer holds the start of “${start.title}”. If its session began, it is in Sessions.`, restarted: letGo(start, Date.now() - seen).code === 'start_restarted',
+          href: start.endedAt === undefined && start.session ? sessionHref(start.session) : undefined })
       },
       onlost: lost => putStart(id, { lost }),
     })
@@ -1462,7 +1465,10 @@
     {#each startLines as item (item.start.requestId)}
       {@const { start, said, problem, busy } = item}{@const bad = !!said || start.state === 'failed'}
       <div class="notice of-start" class:bad role={bad ? 'alert' : 'status'}><span>{startStands(item)}{#if problem}{' '}<Sentence text={problem} />{/if}</span>
-        {#if changesSetup(item)}<button type="button" class="btn quiet" disabled={busy} aria-busy={busy || undefined} onclick={() => void changeSetup(start.requestId)}>Change the setup</button>{:else if !said || item.href}<a href={item.href ?? startHref(start)}>Open it</a>{/if}
+        {#if cutOff(item) && !item.restarted}<a href="/sessions">Sessions</a>{/if}
+        {#if changesSetup(item)}<button type="button" class="btn quiet" disabled={busy} aria-busy={busy || undefined} onclick={() => void changeSetup(start.requestId)}>Change the setup</button>
+        {:else if item.href}<a href={item.href} onclick={() => passText(item)}>Open it</a>
+        {:else if !said}<a href={startHref(start)}>Open it</a>{/if}
         <button type="button" class="btn quiet" onclick={() => dropStart(start.requestId)}>Dismiss</button>
         {#if item.unsent}{@render unsentText(item)}{/if}</div>
     {/each}

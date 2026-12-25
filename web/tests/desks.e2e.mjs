@@ -3816,6 +3816,13 @@ try {
   const three = ['machine', 'code', 'agent'], noFolder = { code: 'folder_unavailable', sentence: "That folder isn't available on that machine." }
   const failStart = (id, over) => starts.step(id, { state: 'failed', steps: stepsAt('code', { state: 'failed', names: three }), ...noFolder, ...over })
   const savedTabs = () => desks.get('desk-prod').doc.tabs.length
+  /** `happens` while nobody looks at the page, which is for longer than a minute. */
+  const unseen = async happens => {
+    await page.evaluate(() => Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'hidden' }))
+    await page.waitForTimeout(300) // a read that was on its way has come
+    happens()
+    await page.evaluate(() => { const now = Date.now; Date.now = () => now() + 61_000; delete document.visibilityState; document.dispatchEvent(new Event('visibilitychange')) })
+  }
   const goTo = async (from, to) => {
     await page.getByRole('button', { name: `${from}, switch desk` }).click()
     await page.getByRole('menuitem', { name: to }).click()
@@ -4050,18 +4057,22 @@ try {
   // How a start ends that gets no tab, each in its own words.
   {
     await agentDesk()
-    // No longer held: its session may have begun, or a restart of reet ended it, and then it can be set up again.
-    for (const asked of [true, false]) {
+    // No longer held: its session is known, and is where the line leads and nowhere else. Or a restart of reet ended it, and it can be
+    // set up again. Or it was let go of while nobody looked, and either may be so.
+    for (const [how, offers] of Object.entries({ asked: ['Open it', 'Dismiss'], seen: ['Change the setup', 'Dismiss'], unseen: ['Sessions', 'Change the setup', 'Dismiss'] })) {
       const id = await begin('Read the docs'), line = startLine('Read the docs')
-      if (asked) {
+      if (how === 'asked') {
         starts.step(id, { session: { id: 'sess-new-asked', agentId: agent, title: 'Read the docs' }, steps: stepsAt('agent', { names: three }) })
         await expect(startCard.getByRole('listitem').last()).toContainText('Starting Claude Code…')
       }
-      starts.drop(id)
+      if (how === 'unseen') await unseen(() => starts.drop(id))
+      else starts.drop(id)
       await expect(agentPage).toHaveCount(0)
       await expect(line).toContainText('reet no longer holds the start of “Read the docs”. If its session began, it is in Sessions.')
-      await expect(line.getByRole('button')).toHaveText(asked ? ['Dismiss'] : ['Change the setup', 'Dismiss'])
-      if (!asked) {
+      await expect(line.locator('a, button'), how).toHaveText(offers)
+      if (how === 'asked') await expect(line.getByRole('link')).toHaveAttribute('href', `/sessions?agent=${agent}&session=sess-new-asked`)
+      else {
+        if (how === 'unseen') await expect(line.getByRole('link')).toHaveAttribute('href', '/sessions')
         await line.getByRole('button', { name: 'Change the setup' }).click()
         await expect(startForm.getByRole('textbox', { name: /Opening prompt/ })).toHaveValue('Read the docs')
         await startForm.getByRole('button', { name: 'Cancel' }).click()
@@ -4211,7 +4222,8 @@ try {
 
   // It never goes without a word, and what is said over it is so, wherever its start is by then.
   {
-    // No longer held, when its session may have begun: nothing starts it again. The next desk says the same.
+    // No longer held, when its session is known: nothing starts it again, and the text goes to its chat with the way there. The next desk
+    // says the same.
     await chatDesk()
     const id = await handOver()
     await page.keyboard.press('Escape')
@@ -4223,10 +4235,33 @@ try {
     starts.drop(id)
     for (const next of [true, false]) {
       await expect(sweep).toContainText('reet no longer holds the start of “Sweep the logs”. If its session began, it is in Sessions.')
-      await shows(sweep, over)
-      await offers(['Dismiss'])
+      await shows(sweep, opened)
+      await offers(['Open it', 'Dismiss'])
       if (next) await goTo('prod deploy', 'split desk')
     }
+    sessions = [{ ...running('sess-new-asked', 'Sweep the logs'), tool: 'opencode', structured: true }, ...sessions]
+    await sweep.getByRole('link', { name: 'Open it' }).click()
+    await expect(page).toHaveURL(/[?&]session=sess-new-asked$/)
+    await expect(box).toHaveValue(rest)
+  }
+  // Let go of while nobody looked, on its way or as it was being stopped: its session may be there, and it can be set up again.
+  for (const state of ['starting', 'stopping']) {
+    await chatDesk()
+    const id = await handOver()
+    if (state === 'stopping') {
+      starts.step(id, { state })
+      await expect(startCard.getByRole('heading')).toHaveText('Stopping…')
+    }
+    await unseen(() => starts.drop(id))
+    for (const next of [true, false]) {
+      await expect(sweep).toContainText('reet no longer holds the start of “Sweep the logs”. If its session began, it is in Sessions.')
+      await shows(sweep, again)
+      await offers(['Sessions', 'Change the setup', 'Dismiss'])
+      if (next) await goTo('prod deploy', 'split desk')
+    }
+    await sweep.getByRole('button', { name: 'Change the setup' }).click()
+    await send()
+    await shows(agentPage, onItsWay)
   }
   {
     // Ended by a restart: it goes along with Change the setup.

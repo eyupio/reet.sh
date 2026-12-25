@@ -1653,6 +1653,37 @@ try {
   const asksOf = page => { const all = []; page.on('request', request => { const [, id, rest] = /\/terminal\/starts(?:\/([0-9a-f]{32}))?(\/.*)?$/.exec(request.url()) ?? []; if (request.url().includes('/terminal/starts') && request.method() !== 'GET') all.push(`${id ?? 'new'} ${rest ?? ''}`.trim()) }); return all }
   const onPageOf = async (page, form, id) => { await expect(page).toHaveURL(new RegExp(`start=${id}$`)); await expect(form.dialog).toHaveCount(0); await expect(page.locator('.start-steps')).toBeVisible() }
 
+  // The form stands in the place of the page, which has no top of its own to be measured from until it is shown again: with the start,
+  // when that was set up again, and with its session, the page is as high as the window, and the site's header is whole.
+  for (const from of ['the plus', 'the first page']) {
+    const { options } = world(), { context, page, card, step, seen, errors } = await open({ width: 1440, ...options, session: its() }, 'code'), form = formOn(page)
+    const whole = what => expect.poll(() => page.evaluate(() => [document.scrollingElement.scrollHeight, scrollY, document.querySelector('.site-header').getBoundingClientRect().top, document.querySelector('.workspace').getBoundingClientRect().bottom]), `${what}, from ${from}`).toEqual([900, 0, 0, 900])
+    if (from === 'the first page') await page.route('**/api/**', async route => { await new Promise(resolve => setTimeout(resolve, 300)); await route.fallback() })
+    await page.goto(`${base}/sessions`)
+    if (from === 'the plus') {
+      await page.getByRole('button', { name: 'Start a new session', exact: true }).first().click()
+      await page.getByRole('region', { name: 'New session', exact: true }).getByRole('button', { name: 'Agent session', exact: true }).click()
+    } else await page.getByRole('button', { name: 'Start an agent…', exact: true }).click()
+    await form.select('Project').selectOption('p1')
+    await form.select('Agent').selectOption('opencode')
+    await form.prompt.fill('tidy the readme')
+    await form.trust.check()
+    await form.start.click()
+    await expect(card).toBeVisible()
+    await whole('its page')
+    fails(step, seen.posts[0].requestId)
+    await change(page)
+    await form.start.click()
+    await expect.poll(() => seen.posts.length).toBe(2)
+    await expect(card.getByRole('heading')).toHaveText('Getting OpenCode ready')
+    await whole('its page, set up again')
+    step(seen.posts[1].requestId, begun())
+    await expect(page.locator('.chat-pane')).toBeVisible()
+    await whole('its session')
+    expect(errors).toEqual([])
+    await context.close()
+  }
+
   // Every kind of start, made with the form and failed: the form that Change the setup opens posts the same again, whole, though
   // the project and the account have other defaults. Only the id differs, and the name of a worktree, which is made anew; and once
   // the code had reached its microVM, that is where it starts.

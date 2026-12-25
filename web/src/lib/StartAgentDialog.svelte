@@ -23,7 +23,7 @@
  import { createFavouriteModels } from './favouriteModels'
  import { agentDefaults, defaultLabel, modelOptions, modelStatus, resolveLaunchDefaults, starLabel, type MachineModels, type ModelFavourite } from './models'
  import { dismissStart, getFolderProject, listFolderProjects, machineModels, messageStart, newStartId, postStart, putStartImage, readiness, refreshMachineModels, TerminalError, type FolderProject, type LaunchRequest, type SessionStart, type StartAsk, type TerminalMachine } from './terminal/api'
- import { addedTo, startRefusal, type StartForm } from './terminal/starts'
+ import { addedTo, definite, startRefusal, type StartForm } from './terminal/starts'
  import { keepDraft } from './terminal/drafts'
  import { formatImageSize, imageFiles, MAX_IMAGES, MAX_IMAGE_TOTAL_BYTES, validateImage } from './terminal/upload'
  import { MAX_PROMPT_BYTES, cleanModel, holdEffort, folderChoices, keptLine, modelSuggestions, preselect, refusalField, refusalText, rekey, startPlan, type PlanStep, promptTitle, titleOriginFor, titleFor, toolChoices, toolName, validateDir, validateModel, validatePrompt } from './agentLaunch'
@@ -789,9 +789,6 @@
 
  const LOST_TAIL = 'Check your sessions before starting another. If you close this and start again, a second agent may start.'
  const LOST = `We didn't hear back, so the agent may have started. ${LOST_TAIL}`
- // A refusal the server gave for certain: nothing started, so the person may change the fields and start again.
- // A failure without a code may be a proxy's, which does not know what the server did.
- const definite = (e: unknown): e is TerminalError => e instanceof TerminalError && (e.status < 500 || !!e.code)
  const field = (name: string) => form?.querySelector<HTMLElement>(`#${CSS.escape(`${id}-${name}`)}`)
  // Focus after the fieldset and button are enabled again, so it never drops to the page.
  async function focusAfter(target: () => HTMLElement | null | undefined) { await tick(); if (!life.signal.aborted) (target() ?? startButton)?.focus() }

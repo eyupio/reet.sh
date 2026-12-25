@@ -1,5 +1,5 @@
 import { refusalText, toolName } from '../agentLaunch'
-import { refusalSentence, type SessionStart, type StartMessage, type StartStep, type TerminalMachine, type TerminalSession } from './api'
+import { refusalSentence, TerminalError, type FolderProject, type SessionStart, type StartAsk, type StartMessage, type StartStep, type TerminalMachine, type TerminalSession } from './api'
 
 // The words and rules of a start's page and its row in the sidebar. Pure: no DOM, no fetch.
 
@@ -242,6 +242,13 @@ export function formOf({ launch, machine, vm, projectId, ...start }: SessionStar
   }
 }
 
+/** What a plain terminal's form asks for. In a new microVM the server gets the code of its project, or none where it has no project. */
+export function terminalAsk({ agentId, title, dir, project, vm, from }: { agentId: string; title: string; dir: string; project?: FolderProject; vm: boolean; from: 'github' | 'folder' }, requestId: string): StartAsk {
+  const ask = { agentId, requestId, title }
+  if (vm) return project ? { ...ask, where: 'vm', projectId: project.id, from } : { ...ask, where: 'vm', empty: true }
+  return { ...ask, where: 'machine', ...(dir.trim() ? { dir: dir.trim() } : {}), ...(project ? { projectId: project.id } : {}) }
+}
+
 /** What the session page draws from while there is no session yet. */
 export function standIn(start: SessionStart): TerminalSession {
   const { launch } = start, id = `start:${start.requestId}`
@@ -255,6 +262,11 @@ export function standIn(start: SessionStart): TerminalSession {
 /** The microVMs of starts, for the names of their machines: also of one that is not made yet, so that the name never changes. */
 export const startVMs = (starts: SessionStart[]): TerminalMachine[] => starts.filter(start => start.where === 'vm')
   .map(start => ({ agentId: standIn(start).agentId, host: start.vm?.host ?? `.${start.machine.host}`, ready: false, parentId: start.machine.agentId }))
+
+/** A refusal that the server gave for certain: nothing started. One without a code may be a proxy's, which does not know what the server did. */
+export const definite = (e: unknown): e is TerminalError => e instanceof TerminalError && (e.status < 500 || !!e.code)
+/** The answer to a plain terminal's start was lost. */
+export const LOST_TERMINAL = "We didn't hear back, so the terminal may have started. Choosing New terminal again asks about the same request."
 
 // The codes of a start and of its clone whose sentence is the server's; project_limit is here as refusalText's is about Projects.
 const SERVER_WORDS = new Set(`machine_locked start_restarted start_not_held start_ended start_too_late start_running start_limit pause_over pause_expired

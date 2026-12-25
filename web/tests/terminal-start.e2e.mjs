@@ -1,5 +1,5 @@
 import { chromium, expect as playwrightExpect } from '@playwright/test'
-import { mkdir } from 'node:fs/promises'
+import { serveStarts, stepsAt } from './helpers/starts.mjs'
 const base=process.env.REET_UI_URL||'http://127.0.0.1:4173'
 const expect=playwrightExpect.configure({timeout:20000})
 const browser=await chromium.launch({headless:true,executablePath:process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH||'/usr/bin/chromium',args:['--no-sandbox']})
@@ -53,6 +53,10 @@ await page.routeWebSocket('**/api/v2/terminal/socket',socket=>{
   }else{inputs.push(message.toString());socket.send(message)}
  })
 })
+// The page's starts are the helper's server's, which lists them with the sessions. `refusal` answers the next post, once.
+let refusal
+const shell={id:'configured-terminal0000001',agentId:agentB,title:'Configured shell',dir:'/srv/project with spaces',state:'running',createdAt:now,updatedAt:now,exitCode:null}
+const server=await serveStarts(page,{sessions,session:shell,machines:()=>machines,onpost:()=>{const over=refusal;refusal=undefined;return over}}),{posts}=server.seen
 const pane=page.locator('.pane'),screen=page.getByRole('region',{name:'Remote terminal screen',exact:true})
 async function live(){await expect(pane).toHaveAttribute('data-connection-state','live')}
 try {
@@ -93,31 +97,40 @@ try {
  await expect(terminalDialog.getByRole('button',{name:'New terminal',exact:true})).toBeEnabled()
  await terminalDialog.getByLabel('New session name').fill('Configured shell')
  expect(new URL(page.url()).searchParams.get('agent')).toBe(agentA)
- expect(writes).toHaveLength(0)
- let uncertain=true
- const configuredCreates=[]
- const configuredRoute=async route=>{
-  if(route.request().method()==='GET')return route.fallback()
-  const body=route.request().postDataJSON();configuredCreates.push(body)
-  if(uncertain){uncertain=false;return route.fulfill({status:503,json:{error:'Reply unavailable'}})}
-  const created={id:'configured-terminal0000001',agentId:body.agentId,title:body.title,dir:body.dir,state:'running',createdAt:now,updatedAt:now,exitCode:null,tool:'claude'}
-  sessions.push(created)
-  return route.fulfill({json:created})
- }
- await page.route('**/api/v2/terminal/sessions',configuredRoute)
- await terminalDialog.getByRole('button',{name:'New terminal',exact:true}).click()
- await expect(terminalDialog.getByText(/The creation is unconfirmed/)).toBeVisible()
- await expect(terminalDialog.getByLabel('Folder',{exact:true})).toBeDisabled()
- await page.getByRole('button',{name:'Cancel'}).click()
- await openForm()
- await terminalDialog.getByLabel('Machine',{exact:true}).selectOption(agentB)
- await expect(terminalDialog.getByLabel('Folder',{exact:true})).toHaveValue('/srv/project with spaces')
- await terminalDialog.getByRole('button',{name:'Retry creation',exact:true}).click()
+ // One start is posted, and its page opens: the steps, in the terminal's frame. The form makes no session.
+ const steps=page.locator('.start-steps.terminal'),names=steps.locator('li .name'),says=steps.locator('li .text > :first-child'),startOf=()=>['view','agent','start'].map(name=>new URL(page.url()).searchParams.get(name))
+ const press=()=>terminalDialog.getByRole('button',{name:'New terminal',exact:true}).click()
+ const hex=playwrightExpect.stringMatching(/^[0-9a-f]{32}$/)
+ await press()
+ await expect(names).toHaveText(['Machine','Code','Shell'])
+ await expect(terminalDialog).toHaveCount(0)
+ expect(posts).toEqual([{agentId:agentB,requestId:hex,title:'Configured shell',cols:100,rows:30,where:'machine',dir:'/srv/project with spaces'}])
+ const id=posts[0].requestId
+ expect(startOf()).toEqual(['terminal',agentB,id])
+ // Left for another session it goes on, and its row in the sidebar opens it again; a reload shows the same steps.
+ const nav=page.getByRole('navigation',{name:'Terminal sessions'}),row=nav.getByRole('button',{name:/^Configured shell/})
+ server.step(id,{steps:stepsAt('code',{names:['machine','code','shell']})})
+ await expect(says.nth(1)).toHaveText('Opening the folder…')
+ const before=await says.allTextContents()
+ await nav.getByRole('button',{name:/^Build workspace/}).click()
  await live()
- expect(configuredCreates).toHaveLength(2)
- expect(configuredCreates[1]).toEqual(configuredCreates[0])
- expect(configuredCreates[0]).toMatchObject({agentId:agentB,title:'Configured shell',dir:'/srv/project with spaces'})
- expect(new URL(page.url()).searchParams.get('agent')).toBe(agentB)
+ await expect(steps).toHaveCount(0)
+ await row.click()
+ await expect(says).toHaveText(before)
+ expect(startOf()).toEqual(['terminal',agentB,id])
+ await page.reload()
+ await expect(says).toHaveText(before)
+ expect(posts).toHaveLength(1)
+ // The shell opens in its place, with a tab and an address of its own, and the row goes: a plain shell is under its machine.
+ server.step(id,{state:'started',session:{id:shell.id,agentId:agentB,title:shell.title}})
+ await live()
+ await expect(steps).toHaveCount(0)
+ await expect(row).toHaveCount(0)
+ await expect(page.getByRole('list',{name:'Shells on build-server'}).getByRole('button',{name:'Open Configured shell'})).toBeVisible()
+ await expect(page.locator('.session-tabs').getByText('Configured shell',{exact:true})).toBeVisible()
+ expect(new URL(page.url()).searchParams.get('session')).toBe(shell.id)
+ expect(new URL(page.url()).searchParams.get('start')).toBeNull()
+ expect(tickets.at(-1)).toBe(shell.id)
  // From a running session, New session also opens settings and preserves the live view when cancelled.
  await page.getByRole('button',{name:'New session',exact:true}).click()
  await page.getByRole('button',{name:'Terminal session',exact:true}).click()
@@ -125,9 +138,48 @@ try {
  await expect(terminalDialog.getByLabel('Folder',{exact:true})).toHaveValue('')
  await page.getByRole('button',{name:'Cancel'}).click()
  await live()
- expect(new URL(page.url()).searchParams.get('session')).toBe('configured-terminal0000001')
- expect(configuredCreates).toHaveLength(2)
- await page.unroute('**/api/v2/terminal/sessions',configuredRoute)
+ expect(new URL(page.url()).searchParams.get('session')).toBe(shell.id)
+ expect(posts).toHaveLength(1)
+
+ // Refused: the server's sentence, and what was filled in can be changed. The next press is a start of its own. Its answer
+ // is lost: nothing can be changed then, and the press after that asks about the same one, so there is never a second shell.
+ const fields=['Machine','Folder','New session name'].map(name=>terminalDialog.getByLabel(name,{exact:true})),newTerminal=terminalDialog.getByRole('button',{name:'New terminal',exact:true})
+ const LOST="We didn't hear back, so the terminal may have started. Choosing New terminal again asks about the same request."
+ await openForm()
+ await fields[0].selectOption(agentA)
+ await fields[1].fill('/srv/again')
+ const offline="dev-laptop is offline. Try again when it's back."
+ refusal={status:409,json:{error:offline,code:'machine_offline',message:offline}}
+ await press()
+ await expect(terminalDialog.getByRole('alert')).toHaveText(offline)
+ for(const field of fields)await expect(field).toBeEnabled()
+ await expect(newTerminal).toBeFocused()
+ server.lose('post')
+ await press()
+ await expect(terminalDialog.getByRole('alert')).toHaveText(LOST)
+ for(const field of fields)await expect(field).toBeDisabled()
+ // A proxy's refusal says nothing of the start, whose answer was lost.
+ await page.route('**/api/v2/terminal/starts',route=>{posts.push(route.request().postDataJSON());return route.fulfill({status:403,body:'Blocked'})},{times:1})
+ await press()
+ await expect(terminalDialog.getByRole('alert')).toHaveText(LOST)
+ await press()
+ await expect(names).toHaveText(['Machine','Code','Shell'])
+ const [,first,...asked]=posts
+ expect(asked).toHaveLength(3)
+ expect(asked[0]).toEqual({agentId:agentA,requestId:hex,title:'Terminal · again',cols:100,rows:30,where:'machine',dir:'/srv/again'})
+ expect(asked[0].requestId).not.toBe(first.requestId)
+ for(const body of asked)expect(body).toEqual(asked[0])
+ expect(startOf()).toEqual(['terminal',agentA,asked[0].requestId])
+ await expect(nav.getByRole('button',{name:/^Terminal · again/})).toHaveCount(1)
+ server.step(asked[0].requestId,{state:'stopped'})
+ // Signed out meanwhile: the workspace says so, in place of the form.
+ await openForm()
+ await fields[0].selectOption(agentA)
+ refusal={status:401,json:{error:'sign in'}}
+ await press()
+ await expect(page.getByRole('heading',{name:'Terminal access unavailable'})).toBeVisible()
+ await expect(terminalDialog).toHaveCount(0)
+ expect(writes).toHaveLength(0)
 
  // The Machine page's Open terminal always creates a new shell on that machine and selects it, even while an agent
  // session is running there. Repeated use adds another shell, and a machine with no sessions creates its first shell.
@@ -201,6 +253,28 @@ try {
  machines.pop()
  await page.unroute('**/api/v2/terminal/sessions',cardRoute)
 
+ // The answer to such a press is lost: that is said, and the same press asks for the same shell again. The form is not opened.
+ const lostCreates=[]
+ const lostRoute=async route=>{
+  if(route.request().method()==='GET')return route.fallback()
+  const body=route.request().postDataJSON();lostCreates.push(body)
+  if(lostCreates.length===1)return route.abort()
+  const created={id:'lost-shell-00000000001',agentId:body.agentId,title:body.title,dir:body.dir,state:'running',createdAt:Date.now(),updatedAt:now,exitCode:null}
+  sessions.push(created)
+  return route.fulfill({json:created})
+ }
+ await page.route('**/api/v2/terminal/sessions',lostRoute)
+ await page.goto(`${base}/sessions?view=terminal`)
+ await cards.filter({hasText:'build-server'}).click()
+ await expect(page.getByText('That shell may not have started. Press its machine again to check the same request.',{exact:false})).toBeVisible()
+ await expect(terminalDialog).toHaveCount(0)
+ await cards.filter({hasText:'build-server'}).click()
+ await live()
+ expect(new URL(page.url()).searchParams.get('session')).toBe('lost-shell-00000000001')
+ expect(lostCreates).toHaveLength(2)
+ expect(lostCreates[1]).toEqual(lostCreates[0])
+ await page.unroute('**/api/v2/terminal/sessions',lostRoute)
+
  // A failed Open terminal says so and keeps the intent in the address: reloading retries a shell, never the running agent session.
  const failedCreates=[]
  await page.route('**/api/v2/terminal/sessions',async route=>{
@@ -244,5 +318,5 @@ try {
  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true)
  await page.keyboard.press('Escape')
  expect(errors).toEqual([])
- console.log('Terminal start passed: both launch pages, cancellation, machine and folder settings, validation, immutable retry, confirmed navigation, unavailable machines and phone layout.')
+ console.log('Terminal start passed: both launch pages, cancellation, machine and folder settings, validation, one start for one press, its page left and found again, a refusal, a lost answer, a quick shell asked for again, unavailable machines and phone layout.')
 } finally { await browser.close() }

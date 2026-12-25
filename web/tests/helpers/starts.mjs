@@ -360,3 +360,24 @@ export async function serveStarts(page, { starts = [], onpost, onimage, session,
   })
   return { seen, queue, step, drop: id => { begun(); held.delete(id); forget(id) }, lose: (action, times = 1) => losing.set(action, times), hold: (action, until) => holding.set(action, until) }
 }
+
+/**
+ * The starts of plain terminals, for suites that only need the shell to be there: a post answers one that has `started`,
+ * with the session that `make(body)` returns, which the suite's own route lists, and a read of it answers the same.
+ * It returns the bodies posted.
+ */
+export async function terminalStarts(page, make) {
+  const posts = [], held = new Map()
+  await page.route(/\/api\/v2\/terminal\/starts(\/|$)/, route => {
+    const request = route.request(), body = request.method() === 'POST' ? request.postDataJSON() : undefined
+    const id = body?.requestId ?? new URL(request.url()).pathname.split('/')[5]
+    if (body) posts.push(body)
+    if (body && !held.has(id)) {
+      const { agentId, title, where } = body, names = ['machine', ...(body.dir || body.projectId ? ['code'] : []), 'shell']
+      held.set(id, startView({ requestId: id, state: 'started', title, tool: '', where, from: body.from, repo: undefined, structured: false, machine: { agentId, host: 'studio' },
+        steps: stepsAt('shell', { state: 'done', names }), session: make(body), launch: { ...startView().launch, tool: '', prompt: '', ...body } }))
+    }
+    return held.has(id) ? route.fulfill({ status: body ? 202 : 200, json: { ...held.get(id), now: Date.now() } }) : route.fulfill({ status: 404, json: { error: 'reet no longer holds this start.', code: 'start_not_held' } })
+  })
+  return posts
+}

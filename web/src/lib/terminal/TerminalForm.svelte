@@ -1,0 +1,111 @@
+<script lang="ts">
+  import { onDestroy, tick } from 'svelte'
+  import { titleFor, validateDir } from '../agentLaunch'
+  import LaunchPage from '../LaunchPage.svelte'
+  import Sentence from '../Sentence.svelte'
+  import TerminalRuns from '../TerminalRuns.svelte'
+  import type { RunsSource } from '../vmHost'
+  import { newStartId, postStart, readiness, SESSIONS_PER_ACCOUNT, SESSIONS_PER_MACHINE, TerminalError, validTerminalTitle, type FolderProject, type SessionStart, type StartAsk, type TerminalMachine, type TerminalSession } from './api'
+  import { definite, LOST_TERMINAL, startRefusal, terminalAsk } from './starts'
+
+  // The New terminal page of Sessions: where the shell opens and what it is called. One press posts one start: the server
+  // makes the microVM and the shell, and the start has a page of its own.
+  let { machines, projects, sessions, agent, project, onstarted, onsignedout, onclose }: {
+    machines: TerminalMachine[]
+    projects: FolderProject[] | undefined
+    /** Those of the account, for its limits. */
+    sessions: TerminalSession[]
+    /** The machine chosen at first, or ''. */
+    agent: string
+    /** The project whose folder is filled in. */
+    project?: FolderProject
+    onstarted: (start: SessionStart) => void
+    onsignedout: () => void
+    onclose: () => void
+  } = $props()
+
+  // svelte-ignore state_referenced_locally
+  let agentId = $state(agent), dir = $state(project?.dir ?? ''), projectId = $state(project?.id ?? '')
+  let title = $state(''), vm = $state(false), from = $state<RunsSource>('github')
+  let busy = $state(false), error = $state(''), button = $state<HTMLButtonElement>()
+  // What was asked for when the answer was lost. The server may have it, so the next press asks for the same start again.
+  let unheard = $state.raw<StartAsk>()
+  const locked = $derived(busy || !!unheard)
+  const machine = $derived(machines.find(item => item.agentId === agentId))
+  // The one the form was opened on, or the one whose folder on that machine was typed.
+  const its = $derived(projects?.find(p => p.id === projectId) ?? projects?.find(p => p.host === agentId && !!dir.trim() && p.dir === dir.trim()))
+  // A shell started without a name is called what the controller would call it: Terminal, and its folder when it has one.
+  const autoName = $derived(titleFor('', dir.trim()))
+  const dirError = $derived(dir ? validateDir(dir) : null)
+  const active = $derived(sessions.filter(item => ['creating', 'running', 'end_requested'].includes(item.state)))
+  const activeHere = $derived(active.filter(item => item.agentId === agentId).length)
+  const atLimit = $derived(activeHere >= SESSIONS_PER_MACHINE || active.length >= SESSIONS_PER_ACCOUNT)
+  const off = $derived(busy || !unheard && (!validTerminalTitle(title.trim() || autoName) || !!dirError || !machine?.ready || machine.serverEnabled === false || atLimit))
+
+  function chooseMachine(id: string) { agentId = id; dir = ''; projectId = ''; title = ''; error = '' }
+  let left = false
+  onDestroy(() => { left = true })
+  async function start() {
+    if (off) return
+    const ask = unheard ?? terminalAsk({ agentId, title: title.trim() || autoName, dir, project: its, vm, from }, newStartId())
+    busy = true; error = ''
+    try {
+      const begun = await postStart(ask, AbortSignal.timeout(15000))
+      if (!left) onstarted(begun)
+    } catch (e) {
+      if (left) return
+      busy = false
+      if (e instanceof TerminalError && e.status === 401) return onsignedout()
+      // Once an answer was lost, a refusal without a code may be a proxy's too: it does not say what became of the start.
+      const refused = definite(e) && (e.code || !unheard)
+      unheard = refused ? undefined : ask
+      error = refused ? startRefusal(e) : LOST_TERMINAL
+      await tick()
+      button?.focus() // it was disabled meanwhile, which loses the focus
+    }
+  }
+</script>
+
+<LaunchPage title="New terminal session" {busy} onback={onclose}>
+  <form class="create-form" onsubmit={event => { event.preventDefault(); void start() }}>
+    <div class="terminal-fields">
+      <h2>Where should the shell open?</h2>
+      <label>Machine<select aria-label="Machine" value={agentId} disabled={locked} required onchange={event => chooseMachine(event.currentTarget.value)}>
+        <option value="" disabled>Choose a machine…</option>
+        {#each machines as item (item.agentId)}<option value={item.agentId}>{item.host}{item.ready ? '' : ' · Unavailable'}</option>{/each}
+      </select></label>
+      <label>Folder<input bind:value={dir} disabled={locked} oninput={() => { projectId = '' }} placeholder="Home folder (default)" aria-invalid={!!dirError} aria-describedby="terminal-folder-help" /></label>
+      <p id="terminal-folder-help">{dirError || 'Leave empty for the machine’s home folder, or enter a full path starting with /.'}</p>
+      <label>New session name<input bind:value={title} disabled={locked} maxlength="80" placeholder={autoName} aria-describedby="terminal-name-help" /></label>
+      <p id="terminal-name-help">Optional. Left empty, the session is called {autoName}.</p>
+    </div>
+    <aside class="terminal-fields configuration">
+      <h2>Configuration</h2>
+      <TerminalRuns id="terminal-create" {machine} project={its} folder={dir} disabled={locked} bind:vm bind:from />
+      {#if !machine?.ready || machine.serverEnabled === false}<p role="status">{#if readiness(machine)}<Sentence text={readiness(machine)} />{:else}Choose a machine before creating a shell.{/if}</p>{/if}
+      <p>{activeHere} / {SESSIONS_PER_MACHINE} active on this machine · {active.length} / {SESSIONS_PER_ACCOUNT} across your account{atLimit ? ' · Session limit reached' : ''}. Existing shells keep running when you switch or disconnect.</p>
+    </aside>
+    {#if error}<p class="error" role="alert"><Sentence text={error} /></p>{/if}
+    <div class="terminal-actions">
+      <button type="button" class="btn quiet" disabled={busy} onclick={onclose}>Cancel</button>
+      <button class="btn primary" bind:this={button} disabled={off} aria-busy={busy}>{busy ? 'Creating…' : 'New terminal'}</button>
+    </div>
+  </form>
+</LaunchPage>
+
+<style>
+  .create-form { display:grid; grid-template-columns:minmax(0,1fr); gap:20px; width:100%; text-align:left; align-items:start }
+  .create-form label { display:grid; gap:6px; font-size:0.875rem }
+  .create-form :is(input,select) { width:100%; min-width:0 }
+  .create-form p { grid-column:1/-1; font-size:0.875rem; color:var(--muted); line-height:1.5; margin:0 0 16px; font-variant-numeric:tabular-nums }
+  .create-form .error { margin:0; color:var(--bad) }
+  .terminal-fields { display:grid; min-width:0; gap:10px }
+  .terminal-fields.configuration { padding:18px; border-radius:12px; background:var(--card) }
+  .terminal-fields h2 { margin:0; font:600 1.125rem/1.4 var(--sans) }
+  .terminal-fields :is(input,select),.terminal-actions button { min-height:44px }
+  .terminal-actions { grid-column:1/-1; display:flex; justify-content:space-between; gap:8px; border-top:1px solid var(--line); padding-top:16px }
+  @media(min-width:900px) {
+    .create-form { grid-template-columns:minmax(0,1.85fr) minmax(360px,1fr) }
+    .terminal-actions { padding-right:64px }
+  }
+</style>

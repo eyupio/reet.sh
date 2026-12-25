@@ -37,10 +37,9 @@ try {
   const otherAgent='browser-other-machine0123456789'
   await page.route('**/api/v2/terminal/machines',async route=>{const response=await route.fetch();const data=await response.json();data.machines.push({agentId:otherAgent,host:'Other machine',ready:false,serverEnabled:data.machines[0]?.serverEnabled});await route.fulfill({response,json:data})})
   await page.route('**/api/v2/machines/health',route=>route.fulfill({status:503,json:{error:'fixture health unavailable'}}))
-  let releaseCreate
-  const createGate=new Promise(resolve=>releaseCreate=resolve)
-  let firstCreate=true
-  await page.route('**/api/v2/terminal/sessions',async route=>{if(route.request().method()==='POST'&&firstCreate){firstCreate=false;await createGate}await route.continue()})
+  let releaseStart
+  const startGate=new Promise(resolve=>releaseStart=resolve)
+  await page.route('**/api/v2/terminal/starts/*',async route=>{await startGate;await route.continue()})
   await page.goto(`${base}/machines?view=terminal&agent=${encodeURIComponent(process.env.REET_BROWSER_AGENT)}`)
   await expect(page.getByRole('heading', { name: 'Sessions' })).toBeVisible()
   await page.getByRole('button',{name:'Help & shortcuts',exact:true}).click()
@@ -63,13 +62,12 @@ try {
   await page.unroute('**/api/v2/machines/health')
   await page.getByLabel('New session name').fill('Browser durability')
   await page.getByRole('button', { name: 'New terminal', exact: true }).click()
-  await page.getByRole('button',{name:'Back to sessions'}).click()
-  // A machine that is not reporting says so, and starts nothing, while the first shell is still being made.
+  await expect(page).toHaveURL(/&start=[0-9a-f]{32}$/)
+  // A machine that is not reporting says so, and starts nothing, while the page still waits for the first shell.
   await openPanel()
   await sessionPanel.getByRole('button',{name:'New shell on Other machine',exact:true}).click()
   await expect(page.getByRole('alert')).toContainText('Other machine is not reporting')
-  const created=page.waitForResponse(response=>response.request().method()==='POST'&&response.url().endsWith('/api/v2/terminal/sessions'))
-  releaseCreate();await created
+  releaseStart()
   await live()
   await expect(screen).toContainText('stage6-ready>')
   await expect.poll(async()=>{const remote=await page.evaluate(async()=>(await fetch('/_test/size')).json());return remote.grid===`${lastSize?.rows} ${lastSize?.cols}`},{timeout:10000}).toBe(true)
@@ -368,35 +366,32 @@ try {
   if(!builder)throw new Error('The browser lifecycle gate requires a second enrolled host')
   const fixture=action=>page.evaluate(async action=>{const response=await fetch(`/_test/${action}`,{method:action.startsWith('state')?'GET':'POST'});if(!response.ok)throw new Error('Fixture command failed');return response.json()},action)
   const builderOperations=[]
-  let ambiguousBuilder=true, builderSession
-  await page.route('**/api/v2/terminal/sessions',async route=>{
-    const request=route.request()
-    if(request.method()==='POST'&&request.postDataJSON().agentId===builder){
-      builderOperations.push(request.postDataJSON())
-      if(ambiguousBuilder){ambiguousBuilder=false;const response=await route.fetch();expect(response.status()).toBe(200);builderSession=(await response.json()).id;await route.abort('failed');return}
-    }
-    await route.fallback()
+  await page.route('**/api/v2/terminal/starts',async route=>{
+    builderOperations.push(route.request().postDataJSON())
+    if(builderOperations.length>1)return route.fallback()
+    const response=await route.fetch();expect(response.status()).toBe(202);await route.abort('failed')
   })
-  const builderForm=async()=>{await openPanel();await sessionPanel.getByRole('button',{name:'New shell on builder',exact:true}).hover();await sessionPanel.getByRole('button',{name:'More for builder',exact:true}).click();await page.getByRole('menuitem',{name:'In a folder…',exact:true}).click()}
-  await builderForm()
+  await openPanel();await sessionPanel.getByRole('button',{name:'New shell on builder',exact:true}).hover();await sessionPanel.getByRole('button',{name:'More for builder',exact:true}).click();await page.getByRole('menuitem',{name:'In a folder…',exact:true}).click()
   await page.getByLabel('New session name').fill('Builder work')
   await page.getByRole('button',{name:'New terminal',exact:true}).click()
-  await expect(page.getByText(/The creation is unconfirmed/)).toBeVisible()
-  await page.getByRole('button',{name:'Cancel'}).click()
+  await expect(page.getByText("We didn't hear back, so the terminal may have started. Choosing New terminal again asks about the same request.")).toBeVisible()
+  await expect(page.getByLabel('New session name')).toBeDisabled()
+  // Its answer was lost, but the shell is there. Asked for again, it is the same one.
+  await expect.poll(async()=>Number((await fixture('state-builder')).pid)).toBeGreaterThan(0)
   const builderOriginal=await fixture('state-builder')
-  expect(Number(builderOriginal.pid)).toBeGreaterThan(0)
   expect(builderOriginal.pid).not.toBe(original.pid)
-  await openSession('Build workspace');await live()
-  await command("kill -0 \"$LONG_PID\" && printf '__two_host_%s__\\n' 'primary'")
-  await expect(screen).toContainText('__two_host_primary__')
-  expect((await state()).pid).toBe(original.pid)
-  await builderForm()
-  await expect(page.getByLabel('New session name')).toHaveValue('Builder work')
-  await page.getByRole('button',{name:'Retry creation',exact:true}).click();await live()
+  await page.getByRole('button',{name:'New terminal',exact:true}).click()
+  await expect(title).toHaveText('Builder work');await expect(page).toHaveURL(/&session=/);await live()
+  const builderSession=new URL(page.url()).searchParams.get('session')
   expect(builderOperations).toHaveLength(2)
   expect(builderOperations[0]).toEqual(builderOperations[1])
   expect((await state()).sessions).toBe(2)
   expect(await fixture('state-builder')).toEqual(builderOriginal)
+  await openSession('Build workspace');await live()
+  await command("kill -0 \"$LONG_PID\" && printf '__two_host_%s__\\n' 'primary'")
+  await expect(screen).toContainText('__two_host_primary__')
+  expect((await state()).pid).toBe(original.pid)
+  await openSession('Builder work');await live()
   expect(new URL(page.url()).searchParams.get('session')).toBe(builderSession)
   await command("sleep 300 & BUILDER_JOB=$!; printf '__builder_%s__\\n' 'ready'")
   await expect(screen).toContainText('__builder_ready__')
@@ -440,7 +435,7 @@ try {
   expect(errors).toEqual([])
   // Remove only closed history while execution is disabled; preserve receipt identity.
   // The store/API tests cover old end receipts; the actual browser gate replays
-  // the successful creation receipt and verifies that no tmux shell reappears.
+  // the successful creation receipt and the start that made it, and verifies that no tmux shell reappears.
   await fixture('disable-terminals')
   await page.goto(`${base}/sessions?agent=${builder}&session=${builderSession}`)
   await expect(pane).toHaveAttribute('data-connection-state','ended')
@@ -453,7 +448,11 @@ try {
   expect((await state()).sessions).toBe(1)
   expect((await state()).pid).toBe(original.pid)
   await fixture('enable-terminals')
-  const replay=await page.evaluate(async operation=>{const response=await fetch('/api/v2/terminal/sessions',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(operation)});return{status:response.status,data:await response.json()}},builderOperations[0])
+  const {where,...creation}=builderOperations[0]
+  const replayed=(path,body)=>page.evaluate(async([path,body])=>{const response=await fetch(`/api/v2/terminal/${path}`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});return{status:response.status,data:await response.json()}},[path,body])
+  const again=await replayed('starts',{where,...creation})
+  expect([again.status,again.data.state,again.data.session.id]).toEqual([200,'started',builderSession])
+  const replay=await replayed('sessions',creation)
   expect(replay.status).toBe(200)
   expect(replay.data.id).toBe(builderSession)
   expect(replay.data.state).toBe('ended')

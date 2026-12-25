@@ -20,11 +20,13 @@ const session = (id, state) => ({ id, agentId, title: id, state, createdAt: now,
 
 try {
   const creates = []
+  let lose = false
   let sessions = [session('session-running-0001', 'running')]
   const sessionsRoute = async request => {
     if (request.method() === 'GET') return { sessions }
     const body = request.postDataJSON()
     creates.push(body)
+    if (lose) { lose = false; return { status: 503, json: { error: 'The machine did not answer.' } } }
     const created = { ...session('session-new-0000001', 'creating'), title: body.title || 'Terminal' }
     sessions = [created, ...sessions]
     return created
@@ -84,13 +86,32 @@ try {
   await expect.poll(sessionParam).toBe('session-new-0000001')
   expect(creates).toHaveLength(1)
 
+  // The answer is lost: that is said, and the link asks for the same shell again, also from a page that was loaded anew.
+  sessions = []
+  lose = true
+  await page.goto(`${base}/sessions?agent=a1&open=1`)
+  const notice = page.getByRole('status').filter({ hasText: 'That shell may not have started. Press its machine again to check the same request.' })
+  await expect(notice).toBeVisible()
+  await expect(page.getByRole('region', { name: 'New terminal session' })).toHaveCount(0)
+  expect(sessionParam()).toBeNull()
+  await page.goto(`${base}/sessions?agent=a1&open=1`)
+  await expect.poll(sessionParam).toBe('session-new-0000001')
+  await expect(notice).toHaveCount(0)
+  expect(creates).toHaveLength(3)
+  expect(creates[2]).toEqual(creates[1])
+  // It is there now, so the next one is another.
+  sessions = []
+  await page.goto(`${base}/sessions?agent=a1&open=1`)
+  await expect.poll(() => creates.length).toBe(4)
+  expect(creates[3].requestId).not.toBe(creates[2].requestId)
+
   // An offline machine is explained instead of showing a blank terminal, and nothing is created.
   machine.ready = false
   sessions = []
   await page.goto(`${base}/sessions?agent=a1&open=1`)
   await expect(page.getByRole('alert')).toContainText('Open terminal needs studio to be online')
-  expect(creates).toHaveLength(1)
+  expect(creates).toHaveLength(4)
 
   expect(errors).toEqual([])
-  console.log('Open terminal passed: card link, running and creating reuse, ended ignored, one plain shell, repeat click and offline message.')
+  console.log('Open terminal passed: card link, running and creating reuse, ended ignored, one plain shell, repeat click, a lost answer and offline message.')
 } finally { await browser.close() }

@@ -1,5 +1,6 @@
 import { chromium, expect } from '@playwright/test'
 import { mkdir } from 'node:fs/promises'
+import { terminalStarts } from './helpers/starts.mjs'
 const base=process.env.REET_UI_URL||'http://127.0.0.1:4173'
 const browser=await chromium.launch({headless:true,executablePath:process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH||'/usr/bin/chromium',args:['--no-sandbox']})
 const context=await browser.newContext({viewport:{width:1360,height:900},permissions:['clipboard-read','clipboard-write']})
@@ -80,6 +81,8 @@ await page.route('**/api/**',async route=>{
  else return route.fulfill({status:404,json:{error:`Unmocked ${path}`}})
  await route.fulfill({json:data})
 })
+// The form's shells, which are creations as well.
+const posts=await terminalStarts(page,body=>{operations.push(body);const item=makeSession(body.agentId,body.title);sessions.push(item);return item})
 await page.routeWebSocket('**/api/v2/terminal/socket',socket=>{
  socket.onMessage(message=>{if(typeof message==='string'){if(JSON.parse(message).ticket){socket.send('{"type":"ready"}');socket.send(Buffer.from('Existing shell\r\nready> '))}}else{inputs.push(message.toString());socket.send(message)}})
 })
@@ -118,32 +121,39 @@ async function manage(name){await openActions();await actions.getByRole('button'
 try{
  await page.goto(`${base}/sessions?agent=${agentA}&session=${sessionA}`);await live()
  await needs(0)
- // An accepted creation with an ambiguous response stays bound to A after working on B.
- await create('Uncertain A')
- await expect(page.getByRole('region',{name:'New terminal session'})).toContainText('Creation response interrupted')
+ // An accepted creation with an ambiguous response stays bound to A after working on B, where nothing is said of it.
+ const notice=page.getByRole('status').filter({hasText:'That shell may not have started. Press its machine again to check the same request.'}),newTerminal=page.getByRole('region',{name:'New terminal session'})
+ await openPanel();await sessionPanel.getByRole('button',{name:'New shell on dev-laptop',exact:true}).click()
+ await expect(notice).toBeVisible();await expect(newTerminal).toHaveCount(0)
  const originalOperation=operations[0]
- await page.getByRole('button',{name:'Cancel'}).click()
  await chooseMachine(agentB);await live()
- await create('Fresh B');await live();await expect(title).toHaveText('Fresh B')
+ await expect(notice).toHaveCount(0)
+ await create('Fresh B');await expect.poll(selected).toMatch(/^new-session-/);await live();await expect(title).toHaveText('Fresh B')
+ expect(posts).toHaveLength(1);expect(operations[1]).toBe(posts[0])
  expect(operations[1].agentId).toBe(agentB)
  expect(operations[1].requestId).not.toBe(originalOperation.requestId)
  await chooseMachine(agentA);await live()
+ // It does not stand in the way of another session on A.
  await page.getByRole('button',{name:'New session',exact:true}).click()
- await expect(page.getByLabel('New session name')).toHaveValue('Uncertain A')
- await expect(page.getByLabel('New session name')).toBeDisabled()
- await page.getByRole('button',{name:'Retry creation',exact:true}).click()
- await live();await expect(title).toHaveText('Uncertain A')
+ await page.getByRole('button',{name:'Terminal session',exact:true}).click()
+ await expect(page.getByLabel('New session name')).toBeEnabled()
+ await page.getByRole('button',{name:'Cancel'}).click()
+ await notice.getByRole('button',{name:'Check again',exact:true}).click()
+ await expect.poll(selected).toMatch(/^new-session-/)
+ await live();await expect(title).toHaveText('Terminal');await expect(notice).toHaveCount(0)
  expect(operations[2]).toEqual(originalOperation)
- expect(receipts.size).toBe(2)
+ expect(receipts.size).toBe(1)
  const uncertain=selected()
  // A response captured before a successful write cannot erase its resulting session.
  const gate=holdNextList()
  await refresh();await gate.entered
- await create('During delayed poll');await live();await expect(title).toHaveText('During delayed poll')
+ await sessionPanel.getByRole('button',{name:'New shell on dev-laptop',exact:true}).click()
+ await expect.poll(selected).not.toBe(uncertain);await live()
  const newest=selected()
+ sessions.find(item=>item.id===newest).title='After delayed poll'
  gate.release()
  await expect.poll(()=>listReads).toBeGreaterThan(gate.reads+1)
- await expect(title).toHaveText('During delayed poll')
+ await expect(title).toHaveText('After delayed poll');await live()
  expect(selected()).toBe(newest)
  // Opening a session that is there never creates one, and a machine that is not reporting stays in view and says why.
  const writesBeforeSearch=operations.length

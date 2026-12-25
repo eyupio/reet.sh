@@ -272,6 +272,22 @@ test('why a start was refused', () => {
   assert.equal(s.startRefusal(new TypeError('failed to fetch')), "That didn't reach reet. Check your connection, then try again.")
 })
 
+test('what a plain terminal is asked for', () => {
+  const project = { id: 'p1', name: 'site', host: 'm1', dir: '/work/site' }
+  const form = over => ({ agentId: 'm1', title: 'Terminal', dir: '', project: undefined, vm: false, from: 'github', ...over })
+  const asked = over => s.terminalAsk(form(over), 'r1'), base = { agentId: 'm1', requestId: 'r1', title: 'Terminal' }
+  assert.deepEqual(asked(), { ...base, where: 'machine' })
+  assert.deepEqual(asked({ dir: ' /srv/app ' }), { ...base, where: 'machine', dir: '/srv/app' })
+  assert.deepEqual(asked({ dir: '/work/site', project }), { ...base, where: 'machine', dir: '/work/site', projectId: 'p1' })
+  assert.deepEqual(asked({ dir: '/work/site', project, vm: true, from: 'folder' }), { ...base, where: 'vm', projectId: 'p1', from: 'folder' })
+  assert.deepEqual(asked({ vm: true }), { ...base, where: 'vm', empty: true })
+})
+
+test('whether the server decided', () => {
+  const decided = (status, code) => s.definite(new api.TerminalError(status, 'raw', code))
+  assert.deepEqual([decided(409, 'machine_offline'), decided(403), decided(503, 'server_closing'), decided(503), s.definite(new TypeError('failed to fetch'))], [true, true, true, false, false])
+})
+
 // fetchReplying stubs fetch with one answer and records every request.
 function fetchReplying(status, body) {
   const calls = []

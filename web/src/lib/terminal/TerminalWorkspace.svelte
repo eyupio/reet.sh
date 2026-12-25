@@ -10,7 +10,7 @@
  import type { ChatState } from '../chat'
  import type { ChatProgressState } from '../gafferProgress'
   import { nativeTerminalView, type NativeViewInfo } from './api'
-  import { onMount, tick, untrack, type ComponentProps } from 'svelte'
+  import { onMount, tick, untrack } from 'svelte'
   import {getProfile,getSyncState,saveProfile,type Machine} from '../api'
   import { titleFor, toolName, validateDir } from '../agentLaunch'
   import { usageUpdateNote } from '../chatUsage'
@@ -20,7 +20,7 @@
   import FleetPlanMeters from '../FleetPlanMeters.svelte'
   import { onAttentionChanged } from '../attentionSignal'
   import CopyButton from '../CopyButton.svelte'
-  import { answerStart, chatEnqueue, createTerminal, dismissStart, folderProjectList, machineHealth, messageStart, newStartId, readiness, readStart, retryStart, sessionHref, startImage, stopStart, terminalFleet, terminalInventory, updateFolderProject, type FolderProject, type HealthResponse, type LaunchRequest, type SessionStart, type StartMessage, type TerminalMachine, type TerminalSession } from './api'
+  import { chatEnqueue, createTerminal, dismissStart, folderProjectList, machineHealth, messageStart, readiness, readStart, sessionHref, terminalFleet, terminalInventory, updateFolderProject, type FolderProject, type HealthResponse, type LaunchRequest, type SessionStart, type TerminalMachine, type TerminalSession } from './api'
   import type { ProjectColour } from '../projectColour'
   import { projectRunning, sessionTabTitle } from '../home'
   import { offDesks, type DeskRef } from '../home/deskSessions'
@@ -32,8 +32,8 @@
   import StartDetails from './StartDetails.svelte'
   import StartReady from './StartReady.svelte'
   import StartView from './StartView.svelte'
-  import { addedTo, formOf, letGo, newerView, projectName, reached, sentAs, sessionRuns, standIn, startRefusal, startRows, startTone, startVMs, startWord, type StartAction, type StartForm, type StartLeft, type StartWriting, wholeOf } from './starts'
-  import { watchStart } from './watchStart'
+  import { addedTo, letGo, newerView, projectName, reached, sentAs, sessionRuns, standIn, startRefusal, startRows, startTone, startVMs, startWord, type StartAction, type StartForm, type StartLeft, type StartWriting, wholeOf } from './starts'
+  import { followStart, machinesFor, pressRefusal, pressStart, retries, setupFor, setupOf, toDraft, Writing, type StartAgain } from './actOnStart.svelte'
   import StatusBar from './StatusBar.svelte'
   import CommandPalette from './CommandPalette.svelte'
   import { toolItems, toolKeys, type PaletteItem } from './palette'
@@ -118,22 +118,13 @@
   let selectedSession = $state(new URLSearchParams(location.search).get('session') || '')
   // A start the server runs (start=<id>), whose steps stand where its session will. A session in the address goes before it.
   let selectedStart = $state(!new URLSearchParams(location.search).get('session') && new URLSearchParams(location.search).get('start') || '')
-  // `startGone` is the last one the server let go of, `startPage` counts those opened, and `retries` has the id of the next try of each.
+  // `startGone` is the last one the server let go of, and `startPage` counts those opened.
   let startLost = $state(''), startBusy = $state(false), startReads = $state(0), startGone = $state(''), startGoneAfter = $state(0), startPage = $state(0)
-  const retries = new Map<string,string>()
   // `startListed` is the last start that had started before a listing was asked for, and `startLeft` what the page of a start
   // left to its session's chat. `startsRead` are those that were read since they started, for only a read has all of one.
   let startPane = $state<StartView>(), startListed = $state(''), startLeft = $state.raw<StartLeft>()
   const startsRead = new Set<string>()
-  // What is written to a start. Its text is kept as any chat's draft is, under the start's id; the rest is in memory alone.
-  class Writing implements StartWriting {
-    #id=''; #text=$state(''); problem=$state(''); message=$state.raw<StartMessage>(); out=$state.raw<Promise<void>>(); unsure=$state(false)
-    constructor(id:string){this.#id=id;this.#text=restoreDraft(id)?.chat??''}
-    get text(){return this.#text}
-    set text(text:string){this.#text=text;keepDraft(this.#id,{chat:text})}
-    moveTo(id:string){keepDraft(this.#id,{chat:''});this.#id=id;keepDraft(id,{chat:this.#text})}
-  }
-  // Those of the starts that were opened here, or whose chats were, by their ids, and the one of the start on this page.
+  // What is written to the starts that were opened here, or whose chats were, by their ids, and to the one on this page.
   const writings = new Map<string,Writing>()
   function writingOf(id:string){const held=writings.get(id);if(held)return held;const made=new Writing(id);writings.set(id,made);return made}
   // svelte-ignore state_referenced_locally
@@ -221,9 +212,9 @@
   // same choice with that project's machine and folder already in hand, so either answer belongs to the project.
   let newSessionOpen=$state(false),newSessionProject=$state<FolderProject|null>(null),newSessionOpener=$state<HTMLElement|null>(null)
   // The Start an agent dialog, with the button that opened it, and the folders the machines have reported (read when it opens).
-  let agentStart=$state.raw<{agent:string;opener:HTMLElement|null;projectId?:string;again?:ComponentProps<typeof StartAgentDialog>['again']}|null>(null),agentFolders=$state<Machine[]|undefined>(),folderRead=0
+  let agentStart=$state.raw<{agent:string;opener:HTMLElement|null;projectId?:string;again?:StartAgain}|null>(null),agentFolders=$state<Machine[]|undefined>(),folderRead=0
   // A start on a microVM is set up again there: its form has that one too, which no other form offers.
-  const formMachines=$derived([...machines,...vmList.filter(vm=>vm.agentId===agentStart?.again?.form.agentId&&!vm.gone)])
+  const formMachines=$derived(machinesFor(machines,vmList,agentStart?.again))
   // Add a project from the session panel: the same dialog as Home, without leaving the terminal.
   let addingProject=$state<{opener:HTMLElement|null}|null>(null)
   let action = $state<'rename'|'end'|'archive'|null>(null), actionSession = $state(''), rename = $state(''), actionTitle = $state(''), actionState = $state<TerminalSession['state']>('ended'), actionBusy = $state(false)
@@ -381,10 +372,8 @@
     const id=selectedStart
     if(!id)return
     const watching=new AbortController()
-    const watch=(which:string,onview:(view:SessionStart)=>void,ongone:()=>void)=>watchStart(which,{signal:watching.signal,onview:view=>{startLost='';onview(view)},ongone,onlost:e=>{startLost=e instanceof TerminalError&&e.status<500?startRefusal(e):'reet cannot be reached. Trying again…'}})
     const gone=()=>{const last=starts.find(item=>item.requestId===id);startGoneAfter=last?Date.now()-startClock-last.now:0;startGone=id;startLost='';void refresh()}
-    // One that is held no more may have been tried again by a press whose answer was lost.
-    watch(id,holdStart,()=>{const next=retries.get(id);if(next)watch(next,view=>goOn(id,view),gone);else gone()})
+    followStart(id,{signal:watching.signal,onview:view=>{startLost='';holdStart(view)},onnext:view=>{startLost='';goOn(id,view)},ongone:gone,onlost:why=>{startLost=why}})
     return()=>watching.abort()
   })
   // An open start that has started is its session from the moment that is listed. One that a listing asked for later does not
@@ -422,10 +411,6 @@
       else if(chat)untrack(()=>{chat.add(writing.text,sentAs(writing));writing.text=''})
     }
   })
-  function toDraft(session:string,writing:StartWriting){
-    if(writing.text)keepDraft(session,{chat:addedTo(restoreDraft(session)?.chat??'',writing.text)})
-    writing.text=''
-  }
   $effect(()=>{const id=opened?.requestId;if(id)readStarted(id)})
   function readStarted(id:string){
     if(startsRead.has(id))return
@@ -490,27 +475,18 @@
     try{
       const writing=startWriting
       while(unsettled(id,writing))await writing.out
-      // Its row in a listing says nothing of what it was asked with, nor of the messages that it holds by now. Its project may
-      // have been edited since the list was read, and the form asks again for other code.
-      await Promise.all([readStart(id).then(holdStart,e=>{if(!startView?.launch&&!(e instanceof TerminalError&&e.status===404))throw e}),folderProjectList().then(next=>{inventoryVersion++;projects=next.projects})])
-      // A message that it turns out to have leaves the box.
-      await tick()
-      if(selectedStart!==id)return
-      const start=startView!,{images=[],messages=[]}=start
-      const read=(await Promise.all(images.map((_,n)=>startImage(id,n).then(image=>new File([image],`picture ${n+1}`,{type:image.type}),()=>null)))).filter(image=>image!==null)
-      if(selectedStart!==id)return
+      const again=await setupOf(id,{other,view:()=>selectedStart===id?startView:undefined,hold:holdStart,onprojects:all=>{inventoryVersion++;projects=all},writing})
+      if(!again)return
       openAgentStart('',null)
-      agentStart={agent:'',opener,again:{form:{...formOf(start),...other},images:read,lost:(start.askedImages??0)-read.length,
-        messages:messages.filter(message=>!message.failed).map(({id,text})=>({id,text})),old:id,typed:writing.text.trim()?writing.text:''}}
+      agentStart={agent:'',opener,again}
     }catch(e){if(selectedStart===id)error=startRefusal(e)}
     finally{if(selectedStart===id)startBusy=false}
   }
   // Back may bring this page as it was left, from the browser's cache, so its buttons must not stay off.
   function leaveStart(href:string){startBusy=false;location.assign(href)}
   async function actOnStart(action:StartAction){
-    if(action==='change'){void changeSetup(selectedStart);return}
-    // The yes was for what is on GitHub, so the person gives it for the folder, on the form.
-    if(action==='copy'&&(startView?.launch?.yolo||startView?.launch?.trust)){void changeSetup(selectedStart,{from:'folder',yolo:false,trust:false});return}
+    const other=setupFor(action,startView)
+    if(other){void changeSetup(selectedStart,other);return}
     if(action==='sessions'){location.assign('/sessions?view=terminal');return}
     const id=selectedStart
     startBusy=true;error=''
@@ -522,19 +498,11 @@
       return
     }
     try{
-      if(action==='stop')holdStart(await stopStart(id))
-      else if(action==='answer'){if(startView?.pause)holdStart(await answerStart(id,startView.pause.kind))}
-      else if(action==='dismiss'){await dismissStart(id);writingOf(id).text='';if(selectedStart===id)leaveStart('/sessions?view=terminal');else void refresh();return}
-      else{
-        // Pressed again after an answer that was lost, it asks for the same new start.
-        const next=retries.get(id)??newStartId();retries.set(id,next)
-        goOn(id,await retryStart(id,next,action==='copy'?'folder':undefined))
-        void refresh();return
-      }
-    }catch(e){
-      // One that has moved on meanwhile, as in another tab, is read again and shows what became of it.
-      if(selectedStart===id&&!(e instanceof TerminalError&&['start_not_held','start_ended','start_too_late','pause_over','retry_unavailable'].includes(e.code||'')))error=startRefusal(e)
-    }
+      const view=await pressStart(id,action,startView)
+      if(action==='dismiss'){writingOf(id).text='';if(selectedStart===id)leaveStart('/sessions?view=terminal');else void refresh();return}
+      if(action==='retry'||action==='copy'){goOn(id,view!);void refresh();return}
+      if(view)holdStart(view)
+    }catch(e){const why=pressRefusal(e);if(selectedStart===id&&why)error=why}
     if(selectedStart===id){startBusy=false;startReads++}
   }
   onMount(()=>{

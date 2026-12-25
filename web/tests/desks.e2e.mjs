@@ -6,7 +6,7 @@
 // of four at 1440 px in both themes, and three panes receiving Type in all panes at 1440 px in both themes.
 import { chromium, expect } from '@playwright/test'
 import { mkdir } from 'node:fs/promises'
-import { serveStarts, stepsAt } from './helpers/starts.mjs'
+import { OTHER_CODE, serveStarts, stepsAt } from './helpers/starts.mjs'
 const base = process.env.REET_UI_URL || 'http://127.0.0.1:4173'
 const shots = process.env.REET_UI_SCREENSHOTS
 const browser = await chromium.launch({ headless: true, executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH || '/usr/bin/chromium', args: ['--no-sandbox'] })
@@ -333,11 +333,12 @@ const socketStub = socket => {
   })
 }
 const starts = await serveStarts(page, { sessions: null, machines: () => [...machines, ...fleetVMs], projects: () => folderProjects })
-/** The last start's session is there, on machine `on`: the listing has it from now. */
-const startThere = on => {
-  const { requestId, title, tool, dir } = starts.seen.posts.at(-1), created = { ...running(`sess-new-${starts.seen.posts.length}`, title), agentId: on, dir: dir || '/home/dev', tool }
+/** The session of the start `id`, the last one unless named, is there, on machine `on`: the listing has it from now. */
+let thereNow = 0
+const startThere = (on, id = starts.seen.posts.at(-1).requestId) => {
+  const { title, tool, structured, launch } = starts.step(id, {}), created = { ...running(`sess-new-${++thereNow}`, title), agentId: on, dir: launch.dir || '/home/dev', tool, structured }
   sessions = [created, ...sessions]
-  starts.step(requestId, { state: 'started', session: { id: created.id, agentId: on, title } })
+  starts.step(id, { state: 'started', session: { id: created.id, agentId: on, title } })
   return created.id
 }
 await page.route('**/api/**', route => new URL(route.request().url()).pathname.startsWith('/api/v2/terminal/starts') ? route.fallback() : api(route))
@@ -1774,7 +1775,7 @@ try {
     await tp.route('**/api/**', api)
     await tp.routeWebSocket('**/api/v2/terminal/socket', socketStub)
     Object.assign(machines[0].capabilities, { launch: true, tools: ['claude'], agentsV2: true })
-    await serveStarts(tp, { sessions: null, machines: () => machines })
+    const touched = await serveStarts(tp, { sessions: null, machines: () => machines })
     await tp.goto(`${base}/desks/desk-prod`)
     const ttabs = tp.locator('.bar .tabs')
     await expect(ttabs.getByRole('tab', { name: 'deploy', exact: true })).toBeVisible()
@@ -1790,12 +1791,16 @@ try {
     ]) expect(await heights(locator), what).toBeGreaterThanOrEqual(44)
     // A short tab name still makes a tab at least 44 px wide.
     expect((await ttabs.getByRole('tab', { name: 'db', exact: true }).boundingBox()).width, 'short tab').toBeGreaterThanOrEqual(44)
-    // A start that runs, with the way to its page.
+    // A start that runs, on its card and once that is left, with the way to its page.
     await tp.getByRole('button', { name: 'New tab' }).click()
     await tp.getByRole('menuitem', { name: 'Start an agent…' }).click()
     const form = tp.getByRole('region', { name: 'Start an agent', exact: true })
     await form.getByLabel('Project').selectOption({ label: 'No project — start in a folder' })
     await form.getByRole('button', { name: 'Start', exact: true }).click()
+    await expect.poll(() => touched.seen.posts.length).toBe(1)
+    touched.step(touched.seen.posts[0].requestId, { steps: stepsAt('machine', { names: ['machine', 'agent'] }) })
+    expect(await heights(form.getByRole('button', { name: 'Stop', exact: true })), 'Stop').toBeGreaterThanOrEqual(44)
+    await form.getByRole('button', { name: '← Back' }).click()
     const way = await tp.getByRole('status').getByRole('link', { name: 'Open it' }).boundingBox()
     expect(Math.min(way.width, way.height), 'Open it').toBeGreaterThanOrEqual(44)
     await tp.evaluate(() => localStorage.removeItem('reet.desks.last.1'))
@@ -3786,83 +3791,393 @@ try {
     console.log('ok - Add a running session: Find narrows by title, machine and desk')
   }
 
-  // ── Start an agent from a desk fills the new pane ──
-  {
-    reset()
-    Object.assign(machines[0].capabilities, { launch: true, tools: ['claude'], agentsV2: true })
-    folderProjects = [{ id: 'fp-reet', host: agent, machine: 'studio', dir: '/home/dev/PROD_reet', name: 'reet', isRepo: false, baseBranch: '', worktreeDefault: 'inherit', defaultTool: '', defaultModel: '', hasStarterPrompt: false, note: '', position: 0, createdAt: 1, updatedAt: 1, version: 1 }]
-    await openDesk()
-    await quiet()
+  // ── Start an agent from a desk: its steps have the form's place until it has started, and then it has a tab ──
+  const agentPage = page.getByRole('region', { name: 'Start an agent', exact: true }), startForm = agentPage.locator('form'), startCard = agentPage.locator('.start-steps')
+  const onCard = name => startCard.getByRole('button', { name, exact: true })
+  const openForm = async () => {
     await page.getByRole('button', { name: 'New tab' }).click()
     await page.getByRole('menuitem', { name: 'Start an agent…' }).click()
-    const dialog = page.getByRole('region', { name: 'Start an agent', exact: true })
-    await expect(dialog.getByLabel('Project')).toHaveValue('fp-reet')
-    await dialog.getByRole('button', { name: 'Start', exact: true }).click()
-    await expect(dialog).toHaveCount(0)
+  }
+  const send = async () => {
+    const before = starts.seen.posts.length, trust = startForm.getByRole('checkbox', { name: /^I trust this folder/ })
+    if (await trust.count()) await trust.check()
+    await startForm.getByRole('button', { name: 'Start', exact: true }).click()
+    await expect(startForm).toHaveCount(0)
+    expect(starts.seen.posts).toHaveLength(before + 1)
+    return starts.seen.posts.at(-1).requestId
+  }
+  const begin = async words => {
+    await openForm()
+    await startForm.getByRole('textbox', { name: /Opening prompt/ }).fill(words)
+    return send()
+  }
+  /** What a desk says of the starts that were pressed on one. */
+  const startLines = page.locator('.notice:has(a[href^="/sessions?"])'), startLine = title => page.locator('.notice').filter({ hasText: `“${title}”` })
+  const three = ['machine', 'code', 'agent'], noFolder = { code: 'folder_unavailable', sentence: "That folder isn't available on that machine." }
+  const failStart = (id, over) => starts.step(id, { state: 'failed', steps: stepsAt('code', { state: 'failed', names: three }), ...noFolder, ...over })
+  const savedTabs = () => desks.get('desk-prod').doc.tabs.length
+  const goTo = async (from, to) => {
+    await page.getByRole('button', { name: `${from}, switch desk` }).click()
+    await page.getByRole('menuitem', { name: to }).click()
+    await expect(page.getByRole('heading', { name: to, level: 1 })).toBeVisible()
+  }
+  const reetProject = { id: 'fp-reet', host: agent, machine: 'studio', dir: '/home/dev/PROD_reet', name: 'reet', isRepo: false, baseBranch: '', worktreeDefault: 'inherit', defaultTool: 'claude', defaultModel: '', hasStarterPrompt: false, note: '', position: 0, createdAt: 1, updatedAt: 1, version: 1 }
+  /** The desk, on a machine that starts agents; one of them is an agent with a chat. */
+  const agentDesk = async () => {
+    reset()
+    Object.assign(machines[0].capabilities, { launch: true, tools: ['claude', 'opencode'], agentsV2: true, acp: true, acpAgents: [{ tool: 'opencode', adapter: 'opencode', state: 'available', model: true }] })
+    folderProjects = [reetProject]
+    await openDesk()
+    await quiet()
+  }
+  {
+    await agentDesk()
+    await openForm()
+    await expect(startForm.getByLabel('Project')).toHaveValue('fp-reet')
+    const requestId = await send()
     expect(creates).toHaveLength(0)
-    expect(starts.seen.posts).toHaveLength(1)
-    const { requestId, title, deskPane, ...posted } = starts.seen.posts[0]
+    const { title, deskPane, ...posted } = starts.seen.posts.at(-1)
     expect(posted).toMatchObject({ where: 'machine', agentId: agent, tool: 'claude', projectId: 'fp-reet', dir: '/home/dev/PROD_reet' })
     expect(deskPane).toBeUndefined()
-    // The desk stays, says what is going on with the way to the start's page, and takes the session once it is there.
-    const line = page.getByRole('status').filter({ hasText: `Starting “${title}”…` })
-    await expect(line.getByRole('link', { name: 'Open it' })).toHaveAttribute('href', `/sessions?view=terminal&agent=${agent}&start=${requestId}`)
+    // The same card as on Sessions, on the form's own page.
+    await expect(agentPage.getByRole('heading', { name: 'Start an agent', level: 1 })).toBeFocused()
+    await expect(startCard.getByRole('heading')).toHaveText('Getting Claude Code ready')
+    await expect(startCard.getByRole('listitem')).toContainText(['studio is connected', 'Opening reet…', 'Start Claude Code'])
+    await expect(onCard('Stop')).toBeEnabled()
+    await expect(page.locator('.desk-screen')).toBeHidden()
+    // The desk's keys are the desk's, which is not on the page.
+    await chord('D'); await chord('T')
+    await expect(page.getByRole('dialog')).toHaveCount(0)
+    expect(creates).toHaveLength(0)
     const its = startThere(agent)
-    await expect(line).toHaveCount(0)
+    await expect(agentPage).toHaveCount(0)
+    await expect(startLines).toHaveCount(0)
     await expect(page.locator('.desk-pane')).toHaveAttribute('data-state', 'live')
+    await expect(tab(title)).toHaveAttribute('aria-selected', 'true')
     await expect.poll(() => lastDoc()?.tabs.length).toBe(4)
     const added = lastDoc().tabs.at(-1)
     expect(Object.values(added.panes)[0]).toMatchObject({ session: its, kind: 'agent', host: agent })
     expect(lastDoc().active).toBe(added.id)
-    console.log('ok - Start an agent from a desk fills the new pane')
-    // One that comes to nothing says so on the desk, which gets no tab for it.
-    await page.getByRole('button', { name: 'New tab' }).click()
-    await page.getByRole('menuitem', { name: 'Start an agent…' }).click()
-    await dialog.getByRole('button', { name: 'Start', exact: true }).click()
-    await expect(line).toBeVisible()
-    starts.step(starts.seen.posts.at(-1).requestId, { state: 'failed', steps: stepsAt('code', { state: 'failed', names: ['machine', 'code', 'agent'] }), code: 'folder_unavailable', sentence: "That folder isn't available on that machine." })
-    await expect(page.getByRole('alert').filter({ hasText: `“${title}”` })).toContainText("That folder isn't available on that machine. It is in Sessions.")
-    await expect(line).toHaveCount(0)
-    expect(desks.get('desk-prod').doc.tabs).toHaveLength(4)
-    console.log('ok - A start from a desk that fails says so')
-    // Another desk is opened while one start waits for an answer and one goes on: they are read no more, so that reet tells the
-    // person what becomes of them, and the desk that is opened says how each stood. Neither desk gets a tab for them.
-    const theirs = []
-    for (const words of ['Sweep the logs', 'Tidy the readme']) {
-      await page.getByRole('button', { name: 'New tab' }).click()
-      await page.getByRole('menuitem', { name: 'Start an agent…' }).click()
-      await dialog.getByRole('textbox', { name: /Opening prompt/ }).fill(words)
-      await dialog.getByRole('button', { name: 'Start', exact: true }).click()
-      await expect(page.getByRole('status').filter({ hasText: `Starting “${words}”…` })).toBeVisible()
-      theirs.push(starts.seen.posts.at(-1).requestId)
+    expect(starts.seen.stops).not.toContain(requestId)
+    console.log('ok - Start an agent from a desk shows its steps on the page of the form, and then fills a new tab')
+  }
+
+  // Leaving the steps stops nothing and leaves the desk as it was: the agent will be in Sessions, and gets no tab.
+  {
+    await agentDesk()
+    for (const leave of [() => agentPage.getByRole('button', { name: '← Back' }).click(), () => page.keyboard.press('Escape')]) {
+      const id = await begin('Tidy the readme'), stops = starts.seen.stops.length
+      await expect(startCard).toBeVisible()
+      await leave()
+      await expect(agentPage).toHaveCount(0)
+      await expect(startLine('Tidy the readme')).toHaveText(/^“Tidy the readme” is still starting\. It will be in Sessions\. Open it/)
+      await expect(startLine('Tidy the readme')).toHaveRole('status')
+      await expect(startLines.getByRole('link', { name: 'Open it' })).toHaveAttribute('href', `/sessions?view=terminal&agent=${agent}&start=${id}`)
+      await expect(page.getByRole('button', { name: 'New tab' })).toBeFocused()
+      startThere(agent)
+      await expect(startLines).toHaveCount(0)
+      await quiet()
+      expect(await tabNames()).toEqual(['deploy', 'logs', 'db'])
+      expect([savedTabs(), starts.seen.stops.length]).toEqual([3, stops])
     }
-    const goTo = async (from, to) => {
-      await page.getByRole('button', { name: `${from}, switch desk` }).click()
-      await page.getByRole('menuitem', { name: to }).click()
-      await expect(page.getByRole('heading', { name: to, level: 1 })).toBeVisible()
+    // Left while its session is read, just as well.
+    await begin('Tidy the readme')
+    let release
+    const until = new Promise(done => { release = done }), held = async route => { await until; await route.fallback() }
+    await page.route(/\/terminal\/sessions\?session=/, held)
+    const read = page.waitForRequest(/\/terminal\/sessions\?session=/)
+    startThere(agent)
+    await read
+    await page.keyboard.press('Escape')
+    await expect(startLine('Tidy the readme')).toBeVisible()
+    release()
+    await expect(startLines).toHaveCount(0)
+    await quiet()
+    expect(await tabNames()).toEqual(['deploy', 'logs', 'db'])
+    await page.unroute(/\/terminal\/sessions\?session=/, held)
+    console.log('ok - Back during the steps leaves the desk as it was, and says where the agent will be')
+  }
+
+  // A failure has the card's own box. Change the setup opens the form as it was filled in, and the start that it makes is this desk's.
+  {
+    await agentDesk()
+    const first = await begin('Sweep the logs')
+    failStart(first)
+    await expect(startCard.getByRole('heading')).toHaveText('Claude Code did not start')
+    await expect(startCard.locator('li.failed')).toContainText("That folder isn't available on that machine.")
+    await expect(startCard.getByRole('button')).toHaveText(['Try again', 'Change the setup', 'Dismiss'])
+    // The projects are read with the start, before the form opens.
+    folderProjects = [{ ...reetProject, name: 'reet, renamed' }]
+    await onCard('Change the setup').click()
+    await expect(startForm.getByRole('textbox', { name: /Opening prompt/ })).toHaveValue('Sweep the logs')
+    await expect(startForm.getByLabel('Project')).toHaveValue('fp-reet')
+    await expect(startForm.getByLabel('Project').locator('option:checked')).toHaveText(/^reet, renamed/)
+    await expect(startCard).toHaveCount(0)
+    // Closed, it leaves the card as it was, with the keyboard on it.
+    await startForm.getByRole('button', { name: 'Cancel' }).click()
+    await expect(startCard.getByRole('button')).toHaveText(['Try again', 'Change the setup', 'Dismiss'])
+    expect(await agentPage.evaluate(node => node.contains(document.activeElement))).toBe(true)
+    await onCard('Change the setup').click()
+    await startForm.getByRole('textbox', { name: /Opening prompt/ }).fill('Sweep the old logs')
+    const second = await send()
+    await expect(startCard.getByRole('heading')).toHaveText('Getting Claude Code ready')
+    expect(starts.seen.dismissed).toContain(first)
+    // Try again is one press. Its answer is lost, and the page goes on with the new start all the same.
+    failStart(second)
+    starts.lose('retry')
+    await onCard('Try again').click()
+    await expect(startCard.getByRole('heading')).toHaveText('Getting Claude Code ready')
+    const third = starts.seen.retries.at(-1)
+    expect(third).toMatchObject({ id: second })
+    startThere(agent, third.requestId)
+    await expect(tab('Sweep the old logs')).toHaveAttribute('aria-selected', 'true')
+    await expect(startLines).toHaveCount(0)
+    await quiet()
+    expect(await tabNames()).toEqual(['deploy', 'logs', 'db', 'Sweep the old logs'])
+    console.log('ok - A start from a desk that fails is tried again or set up anew there, and is still the desk’s')
+  }
+
+  // A yes to YOLO or trust goes to no other code: copying asks for it on the form, and trying again can be refused.
+  {
+    await agentDesk()
+    const site = { ...reetProject, isRepo: true, baseBranch: 'main', origin: 'acme/reet' }, code = { where: 'vm', from: 'github', repo: 'acme/reet', askedProjectId: site.id, askedDir: site.dir, projectId: undefined, canCopy: true }
+    Object.assign(machines[0].capabilities, { worktree: true, repoClone: true, vmMake: true, vmEnd: true, vmHost: { maxVMs: 2, cpus: 2, memoryMiB: 4096, diskGiB: 20, copy: true, signIns: ['GH_TOKEN'] } })
+    folderProjects = [site]
+    try {
+      await openDesk() // which reads what the machine can do
+      const id = await begin('Sweep the logs'), { launch } = failStart(id, code), tries = starts.seen.retries.length
+      failStart(id, { launch: { ...launch, yolo: true, trust: true } })
+      await expect(onCard('Copy my folder instead')).toBeVisible()
+      await onCard('Copy my folder instead').click()
+      await expect(startForm.getByRole('radio', { name: 'Copy my folder' })).toBeChecked()
+      await expect(startForm.getByRole('radio', { name: 'Ask me', exact: true })).toBeChecked()
+      expect(starts.seen.retries).toHaveLength(tries)
+      await startForm.getByRole('button', { name: 'Cancel' }).click()
+      // The project has other code by now.
+      folderProjects = [{ ...site, origin: 'acme/other' }]
+      await onCard('Try again').click()
+      await expect(agentPage.getByRole('alert')).toHaveText(OTHER_CODE)
+      await expect(onCard('Try again')).toBeEnabled()
+      folderProjects = [site]
+      await onCard('Dismiss').click()
+      // Without a yes, copying is one press.
+      const plain = await begin('Sweep the logs')
+      failStart(plain, code)
+      await onCard('Copy my folder instead').click()
+      await expect(startCard.getByRole('heading')).toHaveText('Getting Claude Code ready')
+      expect(starts.seen.retries.at(-1)).toMatchObject({ id: plain, from: 'folder' })
+      // A microVM that has the code is named on the form, though a desk starts no agent on one otherwise.
+      const vm = { agentId: 'vmagent00000000000003', host: 'vm-42e0.studio' }
+      fleetVMs = [{ ...machines[0], ...vm, parentId: agent, capabilities: { ...machines[0].capabilities, vmHost: undefined, vmMake: undefined, vmEnd: undefined } }]
+      folderProjects = [site, { ...site, id: 'fp-there', host: vm.agentId, machine: vm.host, dir: '/home/ubuntu/reet/repos/acme/reet', cloned: true, temporary: true }]
+      await openDesk()
+      const other = await begin('Sweep the logs')
+      failStart(other, { ...code, vm, projectId: 'fp-there', steps: stepsAt('agent', { state: 'failed', names: three }), code: 'tool_not_installed', sentence: 'The microVM is ready, but it has no Claude Code.' })
+      await onCard('Change the setup').click()
+      await expect(startForm).toContainText('Starts in vm-42e0, which has the code.')
+      await startForm.getByRole('button', { name: 'Cancel' }).click()
+      await onCard('Dismiss').click()
+      await expect(agentPage).toHaveCount(0)
+    } finally { for (const k of ['worktree', 'repoClone', 'vmMake', 'vmEnd', 'vmHost']) delete machines[0].capabilities[k] }
+    console.log('ok - A start from a desk takes no yes to other code')
+  }
+
+  // A question is answered on the card, and Stop and Dismiss are there too. A stopped start leaves nothing on the desk.
+  {
+    await agentDesk()
+    const id = await begin('Sweep the logs'), names = ['machine', 'code', 'skills', 'agent']
+    starts.step(id, { state: 'paused', steps: stepsAt('skills', { state: 'paused', names }), pause: { kind: 'skills', sentence: 'Its skills had not arrived.', until: now + 7200000 } })
+    await onCard('Start without them').click()
+    await expect(startCard.getByRole('heading')).toHaveText('Getting Claude Code ready')
+    expect(starts.seen.answers.at(-1)).toEqual({ id, pause: 'skills' })
+    starts.step(id, { state: 'starting', steps: stepsAt('code', { names }) })
+    await onCard('Stop').click()
+    await expect(startCard.getByRole('heading')).toHaveText('Stopped before Claude Code started')
+    expect(starts.seen.stops.at(-1)).toBe(id)
+    await onCard('Dismiss').click()
+    await expect(agentPage).toHaveCount(0)
+    expect(starts.seen.dismissed.at(-1)).toBe(id)
+    const other = await begin('Sweep the logs')
+    await onCard('Stop').click()
+    await expect(startCard.getByRole('heading')).toHaveText('Stopped before Claude Code started')
+    await page.keyboard.press('Escape')
+    await expect(agentPage).toHaveCount(0)
+    await expect(startLines).toHaveCount(0)
+    // One that has lost touch leads to its place in Sessions.
+    const lost = await begin('Sweep the logs')
+    failStart(lost, { uncertain: true, code: undefined, sentence: 'reet lost touch with that machine.', steps: stepsAt('agent', { state: 'failed', names: three }) })
+    await onCard('Sessions').click()
+    await expect(page).toHaveURL(`${base}/sessions?view=terminal&agent=${agent}&start=${lost}`)
+    expect(starts.seen.stops).not.toContain(lost)
+    expect(starts.seen.dismissed).not.toContain(other)
+    console.log('ok - A start from a desk is answered, stopped and dismissed on its card')
+  }
+
+  // Two at once: the one whose steps are open gets the tab, and what becomes of each has a line of its own.
+  {
+    await agentDesk()
+    const first = await begin('Sweep the logs')
+    await page.keyboard.press('Escape')
+    const second = await begin('Tidy the readme')
+    const told = page.waitForResponse(async response => response.url().endsWith(`/starts/${first}`) && (await response.json()).state === 'started')
+    startThere(agent, first)
+    await told
+    await quiet()
+    await expect(startCard).toBeVisible()
+    startThere(agent, second)
+    await expect(tab('Tidy the readme')).toHaveAttribute('aria-selected', 'true')
+    expect(await tabNames()).toEqual(['deploy', 'logs', 'db', 'Tidy the readme'])
+    await expect(startLines).toHaveCount(0)
+    const failed = []
+    for (const words of ['Read the docs', 'Write the notes']) { failed.push(await begin(words)); await page.keyboard.press('Escape') }
+    await expect(startLines).toHaveCount(2)
+    for (const id of failed) failStart(id)
+    await expect(startLines).toHaveText(['Read the docs', 'Write the notes'].map(title => new RegExp(`^“${title}”: Claude Code did not start\\. That folder isn't available on that machine\\. It is in Sessions\\. Open it`)))
+    await expect(startLines.first()).toHaveRole('alert')
+    await startLines.first().getByRole('button', { name: 'Dismiss' }).click()
+    await expect(startLines).toHaveText([/^“Write the notes”/])
+    // Its line is gone from the desk, and the start is still in Sessions.
+    expect(starts.seen.dismissed).not.toContain(failed[0])
+    // One that is left on its card once it has failed says the same.
+    failStart(await begin('Sort the shelf'))
+    await expect(onCard('Try again')).toBeVisible()
+    await page.keyboard.press('Escape')
+    await expect(startLine('Sort the shelf')).toContainText('It is in Sessions.')
+    await expect(startLines).toHaveCount(2)
+    console.log('ok - Two starts from a desk keep apart, and so do their failures')
+  }
+
+  // How a start ends that gets no tab, each in its own words.
+  {
+    await agentDesk()
+    // No longer held: its session may have begun, or a restart of reet ended it, and then it can be set up again.
+    for (const asked of [true, false]) {
+      const id = await begin('Read the docs'), line = startLine('Read the docs')
+      if (asked) {
+        starts.step(id, { session: { id: 'sess-new-asked', agentId: agent, title: 'Read the docs' }, steps: stepsAt('agent', { names: three }) })
+        await expect(startCard.getByRole('listitem').last()).toContainText('Starting Claude Code…')
+      }
+      starts.drop(id)
+      await expect(agentPage).toHaveCount(0)
+      await expect(line).toContainText('reet no longer holds the start of “Read the docs”. If its session began, it is in Sessions.')
+      await expect(line.getByRole('button')).toHaveText(asked ? ['Dismiss'] : ['Change the setup', 'Dismiss'])
+      if (!asked) {
+        await line.getByRole('button', { name: 'Change the setup' }).click()
+        await expect(startForm.getByRole('textbox', { name: /Opening prompt/ })).toHaveValue('Read the docs')
+        await startForm.getByRole('button', { name: 'Cancel' }).click()
+      }
+      await line.getByRole('button', { name: 'Dismiss' }).click()
+      await expect(line).toHaveCount(0)
     }
-    const reads = [], read = request => { if (request.method() === 'GET' && theirs.some(id => request.url().endsWith(`/starts/${id}`))) reads.push(request.url()) }
-    starts.step(theirs[0], { state: 'paused', steps: stepsAt('code', { state: 'paused', names: ['machine', 'code', 'agent'] }), pause: { kind: 'skills', sentence: 'Its skills had not arrived.', until: now + 7200000 } })
-    await expect(page.getByRole('status').filter({ hasText: '“Sweep the logs” needs an answer before it goes on.' })).toBeVisible()
+    const unread = route => route.fulfill({ status: 502, json: { error: 'bad gateway' } })
+    await begin('Read the docs')
+    await page.route(/\/terminal\/sessions\?session=/, unread)
+    const there = startThere(agent)
+    await expect(startLine('Read the docs')).toHaveText(/^“Read the docs” started, but it could not be read just now\. It is in Sessions\. Open it/)
+    await expect(startLine('Read the docs').getByRole('link')).toHaveAttribute('href', `/sessions?agent=${agent}&session=${there}`)
+    await page.unroute(/\/terminal\/sessions\?session=/, unread)
+    expect(await tabNames()).toEqual(['deploy', 'logs', 'db'])
+    // The other ends stand beside it: a chat, and a desk that is full.
+    folderProjects = [{ ...reetProject, defaultTool: 'opencode' }]
+    await begin('Tidy the readme')
+    expect(starts.seen.posts.at(-1)).toMatchObject({ tool: 'opencode', structured: true })
+    startThere(agent)
+    await expect(startLine('Tidy the readme')).toHaveText(/^“Tidy the readme” started as a chat, which a desk pane can't show\. It is in Sessions\. Open it/)
+    await expect(startLine('Read the docs')).toHaveCount(1)
+    expect(await tabNames()).toEqual(['deploy', 'logs', 'db'])
+    await quiet()
+    // The desk fills from another window while the agent starts.
+    const full = desks.get('desk-prod'), more = n => tabOf(`tab-more-${n}`, `more ${n}`, '', paneOf(`pane-more-${n}`, `more ${n}`, '', '/home/dev'))
+    full.doc.tabs = [...full.doc.tabs, ...Array.from({ length: 16 }, (_, n) => more(n))]
+    folderProjects = [reetProject]
+    await openDesk()
+    await begin('Sort the shelf')
+    desks.set(full.id, { ...full, version: full.version + 1, doc: { ...full.doc, tabs: [...full.doc.tabs, more(16)] } })
+    await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange'))) // which reads the desks again
+    await expect(page.locator('.bar .tabs [role=tab]')).toHaveCount(20)
+    startThere(agent)
+    await expect(startLine('Sort the shelf')).toHaveText(/^“Sort the shelf” started, but there was no room for a tab\. It is in Sessions\. Open it/)
+    await expect(tablist.getByRole('tab')).toHaveCount(20)
+    console.log('ok - A start from a desk that gets no tab says why')
+  }
+
+  // Another desk is opened while one start waits for an answer and one goes on: they are read no more, so that reet tells the
+  // person what becomes of them, and the desk that is opened says how each stood. Neither desk gets a tab for them.
+  {
+    await agentDesk()
     await goTo('prod deploy', 'split desk')
+    await goTo('split desk', 'prod deploy')
+    const theirs = [await begin('Sweep the logs')]
+    await page.keyboard.press('Escape')
+    starts.step(theirs[0], { state: 'paused', steps: stepsAt('code', { state: 'paused', names: three }), pause: { kind: 'skills', sentence: 'Its skills had not arrived.', until: now + 7200000 } })
+    await expect(startLine('Sweep the logs')).toContainText('“Sweep the logs” needs an answer before it goes on.')
+    theirs.push(await begin('Tidy the readme'))
+    const reads = [], read = request => { if (request.method() === 'GET' && theirs.some(id => request.url().endsWith(`/starts/${id}`))) reads.push(request.url()) }
+    // Its steps are open when the browser goes back to the desk before.
+    await expect(startCard).toBeVisible()
+    await page.goBack()
+    await expect(page.getByRole('heading', { name: 'split desk', level: 1 })).toBeVisible()
+    await expect(agentPage).toHaveCount(0)
     page.on('request', read)
-    const left = page.getByRole('status').filter({ hasText: /is still starting|needs an answer/ })
-    await expect(left).toHaveText([/^“Sweep the logs” needs an answer before it goes on\. Open it/, /^“Tidy the readme” is still starting\. It will be in Sessions\. Open it/])
-    expect(await left.getByRole('link', { name: 'Open it' }).evaluateAll(all => all.map(link => link.getAttribute('href')))).toEqual(theirs.map(id => `/sessions?view=terminal&agent=${agent}&start=${id}`))
-    await left.first().getByRole('button', { name: 'Dismiss' }).click()
-    await expect(left).toHaveCount(1)
+    await expect(startLines).toHaveText([/^“Sweep the logs” needs an answer before it goes on\. Open it/, /^“Tidy the readme” is still starting\. It will be in Sessions\. Open it/])
+    expect(await startLines.getByRole('link', { name: 'Open it' }).evaluateAll(all => all.map(link => link.getAttribute('href')))).toEqual(theirs.map(id => `/sessions?view=terminal&agent=${agent}&start=${id}`))
+    await startLines.first().getByRole('button', { name: 'Dismiss' }).click()
+    await expect(startLines).toHaveCount(1)
     startThere(agent)
     await page.waitForTimeout(2500) // two of the reads there would have been
     expect(reads, 'a start of a desk that was left is read no more').toEqual([])
     await goTo('split desk', 'prod deploy')
-    await expect(left).toHaveCount(0)
+    await expect(startLines).toHaveCount(0)
     await quiet()
     expect(reads).toEqual([])
     page.off('request', read)
-    expect(desks.get('desk-prod').doc.tabs, 'the desk it was pressed on').toHaveLength(4)
+    expect(savedTabs(), 'the desk it was pressed on').toBe(3)
     expect(desks.get('desk-split').doc.tabs).toHaveLength(splitDesk().doc.tabs.length)
     console.log('ok - A start that is left with its desk is read no more, and the next desk says where it will be')
   }
+
+  // What a start still held for its chat, and the chat of the next one does not take for certain, is in the box of that chat. The desk
+  // shows it meanwhile, and all the longer where the browser keeps no drafts.
+  for (const keeps of [true, false]) {
+    await agentDesk()
+    folderProjects = [{ ...reetProject, defaultTool: 'opencode' }]
+    await page.evaluate(() => localStorage.removeItem('reet.drafts.v1'))
+    if (!keeps) await page.evaluate(() => { Storage.prototype.setItem = () => { throw new DOMException('off', 'QuotaExceededError') } })
+    const held = ['Also the docs', 'And the changelog', 'And the tests'].map((text, n) => ({ id: `message-${n + 1}-0000000`, text })), rest = 'And the changelog\n\nAnd the tests'
+    const kept = () => page.evaluate(() => JSON.parse(localStorage['reet.drafts.v1'] ?? '[]').map(one => [one.s, one.chat]))
+    const full = route => route.request().postDataJSON().id === held[1].id ? route.fulfill({ status: 409, json: { error: 'Ten messages are waiting already.', code: 'messages_full' } }) : route.fallback()
+    const first = await begin('Sweep the logs')
+    failStart(first, { messages: held })
+    await onCard('Change the setup').click()
+    await page.route(/\/messages$/, full)
+    const second = await send()
+    await expect(startCard).toBeVisible()
+    expect(starts.seen.messages.filter(({ id }) => id === second).map(({ message }) => message.text)).toEqual(['Also the docs'])
+    await expect(agentPage.locator('.unsent')).toContainText(rest)
+    expect(await kept()).toEqual(keeps ? [[second, rest]] : [])
+    // The new one fails too: the text goes along with the next Change the setup.
+    failStart(second, { messages: [] })
+    await onCard('Change the setup').click()
+    await page.unroute(/\/messages$/, full)
+    const third = await send()
+    await expect(agentPage.locator('.unsent')).toContainText(rest)
+    expect(await kept()).toEqual(keeps ? [[third, rest]] : [])
+    // And with another try of the same.
+    failStart(third)
+    await onCard('Try again').click()
+    await expect(startCard.getByRole('heading')).toHaveText('Getting OpenCode ready')
+    await expect(agentPage.locator('.unsent')).toContainText(rest)
+    const fourth = starts.seen.retries.at(-1).requestId, its = startThere(agent, fourth), line = startLine('Sweep the logs')
+    await expect(line).toContainText("“Sweep the logs” started as a chat, which a desk pane can't show. It is in Sessions.")
+    if (keeps) {
+      await expect(line.locator('.unsent')).toHaveCount(0)
+      await expect.poll(kept).toEqual([[its, rest]])
+      await line.getByRole('link', { name: 'Open it' }).click()
+      await expect(page).toHaveURL(new RegExp(`&session=${its}$`))
+      await expect(page.getByRole('textbox', { name: 'Message OpenCode', exact: true })).toHaveValue(rest)
+    } else await expect(line.locator('.unsent')).toContainText(rest)
+  }
+  console.log('ok - What the chat of a start from a desk did not take is in its box')
 
   // ── A VM session started from a desk is on the desk, named for its host ──
   {
@@ -3885,10 +4200,11 @@ try {
       folderProjects = [vmProject]
       fleetVMs = [{ ...machines[0], agentId: vm, host: 'vm-a41f.studio', parentId: agent, capabilities: { ...machines[0].capabilities, vmHost: undefined, vmMake: undefined, vmEnd: undefined } }]
       await dialog.getByRole('button', { name: 'Start', exact: true }).click()
-      await expect(dialog).toHaveCount(0)
+      await expect(dialog.locator('.start-steps')).toBeVisible()
       expect(clones).toEqual([])
       expect(starts.seen.posts.at(-1)).toMatchObject({ where: 'vm', agentId: agent, repo: 'acme/site' })
       startThere(vm)
+      await expect(dialog).toHaveCount(0)
       await expect(page.locator('.desk-pane')).toHaveAttribute('aria-label', /on studio · reet microVM$/)
       unlisted = false
       // New tab does not list the VM as a machine.
@@ -4672,7 +4988,7 @@ try {
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
   }
   expect(errors).toEqual([])
-  console.log('Desks passed: top bar, empty list, last desk, tab rename, drag reorder, tab colour, close and take off, stale save, newer schema, new tab, switch saves, menu move, touch targets, no desk read on other pages, splits, the pane limit, separators by pointer and keys, presets, zoom, the shared toolbar, focus keys, chords out of text fields, a failing pane, theatre, the live folder, swap and move, the phone, pane states, no reopen on open, Reopen, Reopen in home, a stale reopen, Reopen all, the limit in the browser, Choose a folder, the pane id on create, forgetting a pane’s history, History by pane, Continue, the start-up command, Duplicate, templates, the limits in Reopen all, the account limit, a double press, a rename before Reopen, Type in all panes (asks once, typing, paste, a block one pane would run line by line, Compose, Run stays put, zoom, tab change, a drop, a takeover, another window, reload), a start-up command with hidden characters, a template by address, Continue (project, one request id, the limit), pane_live in Reopen all, busy while the desk cannot be read, a machine that cannot open a terminal, a failure cleared, a project read that failed, which limit, a failed session rename, renames, Add to a desk, the desk chip in Sessions, Add a running session, Start an agent (offering the VM, naming its sessions), templates listed, an ended pane forgotten, a session cleared from its pane, delete and its shells, another browser’s change, a refused save, the controller’s refusals, a server-adjusted save, the save on pagehide, one start per press and the limits, a short tab’s width, the reopen count, nothing carried over, Try again, a retried save after leaving, one instruction elsewhere, Zoom focuses, the query answers, a held paste, the source pane.')
+  console.log('Desks passed: top bar, empty list, last desk, tab rename, drag reorder, tab colour, close and take off, stale save, newer schema, new tab, switch saves, menu move, touch targets, no desk read on other pages, splits, the pane limit, separators by pointer and keys, presets, zoom, the shared toolbar, focus keys, chords out of text fields, a failing pane, theatre, the live folder, swap and move, the phone, pane states, no reopen on open, Reopen, Reopen in home, a stale reopen, Reopen all, the limit in the browser, Choose a folder, the pane id on create, forgetting a pane’s history, History by pane, Continue, the start-up command, Duplicate, templates, the limits in Reopen all, the account limit, a double press, a rename before Reopen, Type in all panes (asks once, typing, paste, a block one pane would run line by line, Compose, Run stays put, zoom, tab change, a drop, a takeover, another window, reload), a start-up command with hidden characters, a template by address, Continue (project, one request id, the limit), pane_live in Reopen all, busy while the desk cannot be read, a machine that cannot open a terminal, a failure cleared, a project read that failed, which limit, a failed session rename, renames, Add to a desk, the desk chip in Sessions, Add a running session, Start an agent (its steps, leaving them, a failure, other code, a question, two at once, no tab, another desk, text not sent, offering the VM, naming its sessions), templates listed, an ended pane forgotten, a session cleared from its pane, delete and its shells, another browser’s change, a refused save, the controller’s refusals, a server-adjusted save, the save on pagehide, one start per press and the limits, a short tab’s width, the reopen count, nothing carried over, Try again, a retried save after leaving, one instruction elsewhere, Zoom focuses, the query answers, a held paste, the source pane.')
 } catch (error) {
   console.error('Browser errors:', errors)
   if (shots) { await mkdir(shots, { recursive: true }); await page.screenshot({ path: `${shots}/desks-failure.png`, fullPage: true }) }

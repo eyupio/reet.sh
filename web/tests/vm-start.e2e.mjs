@@ -489,7 +489,8 @@ try {
    const sent = () => server.seen.images.map(one => one.n)
    await expect(status(dialog)).toHaveText('Sending picture 2 of 3…')
    // What cannot be changed meanwhile all looks it.
-   for (const locked of [dialog.getByRole('combobox', {name:'Project', exact:true}), dialog.getByRole('combobox', {name:'Repository', exact:true}), dialog.getByRole('textbox', {name:/Opening prompt/}), dialog.locator('.attachments li').first()]) await expect(locked).toHaveCSS('opacity', '0.7')
+   for (const locked of [dialog.getByRole('combobox', {name:'Project', exact:true}), dialog.getByRole('combobox', {name:'Repository', exact:true}), dialog.getByRole('textbox', {name:/Opening prompt/}), dialog.locator('.attachments li').first(),
+    ...['Runs', 'Approvals'].map(name => dialog.getByRole('radiogroup', {name, exact:true}).locator('label.on')), ...['Use a prompt', 'Use a skill'].map(name => dialog.getByRole('button', {name, exact:true}))]) await expect(locked).toHaveCSS('opacity', '0.7')
    await expect.poll(sent).toEqual([0, 1])
    if (shots && !leaves) await page.screenshot({path:`${shots}/vm-start-pictures.png`})
    await page.clock.runFor(4000)

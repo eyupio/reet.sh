@@ -1407,7 +1407,7 @@
  @media (max-width: 560px) { select, input:not([type=radio],[type=checkbox]), textarea, .picker { font-size: 16px; } }
  textarea { resize: vertical; min-height: 80px; }
  /* As the browser itself dims a disabled select. */
- textarea:disabled, .attachments li:has(button:disabled) { opacity: .7; }
+ textarea:disabled, .attachments li:has(button:disabled), .agent-grid:disabled .skill-add, .agent-grid:disabled :global(.segmented label:not(.off)) { opacity: .7; }
  [aria-invalid='true'] { border-color: var(--bad); }
  .approvals { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; margin-top: 4px; }
  .approvals .legend { font-size: 0.875rem; font-weight: 600; }

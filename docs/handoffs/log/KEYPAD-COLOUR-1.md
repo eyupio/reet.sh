@@ -20,3 +20,8 @@ keys. They now carry a light pastel wash: green for Enter, amber for Esc and red
 **Not checked**
 
 - Not yet looked at in a browser by eye; CI browser suites cover the terminal UI.
+
+**Review fix**
+
+- The four added selectors use `.tools >` direct-child combinators, matching the AGENTS.md trap about expensive selector
+  compilation in components with many snippets.

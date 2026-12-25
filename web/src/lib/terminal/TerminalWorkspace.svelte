@@ -192,15 +192,15 @@
   $effect(()=>{const root=document.documentElement;root.toggleAttribute('data-session-typing',keyboard);return()=>root.removeAttribute('data-session-typing')})
   let detailsOpen = $state(false)
   let healthIssue=$state('')
-  // The New terminal page, with the machine and the project that it opens on.
-  let terminalForm=$state.raw<{agent:string;project?:FolderProject}|null>(null)
+  // The New terminal page, with the machine and the project that it opens on. One that is filled in from a start has the button too.
+  let terminalForm=$state.raw<{agent:string;project?:FolderProject;again?:StartAgain;opener?:HTMLElement}|null>(null)
   // New session asks what to start before showing either form: an agent session, or a plain shell. A project's + opens the
   // same choice with that project's machine and folder already in hand, so either answer belongs to the project.
   let newSessionOpen=$state(false),newSessionProject=$state<FolderProject|null>(null),newSessionOpener=$state<HTMLElement|null>(null)
   // The Start an agent dialog, with the button that opened it, and the folders the machines have reported (read when it opens).
   let agentStart=$state.raw<{agent:string;opener:HTMLElement|null;projectId?:string;again?:StartAgain}|null>(null),agentFolders=$state<Machine[]|undefined>(),folderRead=0
   // A start on a microVM is set up again there: its form has that one too, which no other form offers.
-  const formMachines=$derived(machinesFor(machines,vmList,agentStart?.again))
+  const formMachines=$derived(machinesFor(machines,vmList,(agentStart??terminalForm)?.again))
   // Add a project from the session panel: the same dialog as Home, without leaving the terminal.
   let addingProject=$state<{opener:HTMLElement|null}|null>(null)
   let action = $state<'rename'|'end'|'archive'|null>(null), actionSession = $state(''), rename = $state(''), actionTitle = $state(''), actionState = $state<TerminalSession['state']>('ended'), actionBusy = $state(false)
@@ -452,7 +452,7 @@
     if(selectedStart===id)showStart(view)
   }
   /** Opens the form over the page of the start `id`, filled in as it was asked for but for `other`, with what it holds. */
-  async function changeSetup(id:string,other?:Partial<StartForm>){
+  async function changeSetup(id:string,other?:Partial<StartForm>,from?:HTMLElement){
     if(startBusy||agentStart||accessDenied)return
     // The keyboard goes back there when the form is closed.
     const opener=document.activeElement as HTMLElement|null
@@ -462,6 +462,11 @@
       while(unsettled(id,writing))await writing.out
       const again=await setupOf(id,{other,view:()=>selectedStart===id?startView:undefined,hold:holdStart,onprojects:all=>{inventoryVersion++;projects=all},writing})
       if(!again)return
+      if(!again.form.tool){
+        const {agentId,projectId}=again.form,project=projects?.find(item=>item.id===projectId)
+        terminalForm??={agent:project?.host??agentId,project,again,opener:from} // its project may be on another machine by now
+        return
+      }
       openAgentStart('',null)
       agentStart={agent:'',opener,again}
     }catch(e){if(selectedStart===id)error=startRefusal(e)}
@@ -469,9 +474,9 @@
   }
   // Back may bring this page as it was left, from the browser's cache, so its buttons must not stay off.
   function leaveStart(href:string){startBusy=false;location.assign(href)}
-  async function actOnStart(action:StartAction){
+  async function actOnStart(action:StartAction,from?:HTMLElement){
     const other=setupFor(action,startView)
-    if(action==='change'||other){void changeSetup(selectedStart,other);return}
+    if(action==='change'||other){void changeSetup(selectedStart,other,from);return}
     if(action==='sessions'){location.assign('/sessions?view=terminal');return}
     const id=selectedStart
     startBusy=true;error=''
@@ -596,6 +601,11 @@
   function openTerminalStart(agent=selectedAgent,project?:FolderProject){
     if(accessDenied||!machines.length)return
     terminalForm={agent,project};error='';sidePanel.closeDrawer()
+  }
+  function closeTerminalStart(){
+    const opener=terminalForm?.opener
+    terminalForm=null;void refresh()
+    if(opener)void tick().then(()=>opener.focus({preventScroll:true}))
   }
   function newSession(opener?:HTMLElement){
     if(!machines.length||accessDenied)return
@@ -1085,7 +1095,7 @@
             {/if}
           {/snippet}
           {#if !session}
-            {#key startPage}<StartView bind:this={startPane} start={startView} writing={startWriting} runs={startRuns} project={startProject} busy={startBusy} lost={startLost} gone={startGone === selectedStart} onact={action => void actOnStart(action)} onsend={() => sendToStart(selectedStart, startWriting)} />{/key}
+            {#key startPage}<StartView bind:this={startPane} start={startView} writing={startWriting} runs={startRuns} project={startProject} busy={startBusy} lost={startLost} gone={startGone === selectedStart} onact={actOnStart} onsend={() => sendToStart(selectedStart, startWriting)} />{/key}
           {:else}
           {#if setup || session.state === 'end_requested'}<div class="workspace-notice" role="status">{#if session.state === 'end_requested'}End requested. Waiting for this machine to confirm; the shell still counts towards its limit.{:else}<Sentence text={setup} />{/if}<button onclick={() => detailsOpen = true}>View details</button></div>{/if}
           {#if terminalClosed(session.state) && reattach[session.id]?.phase !== 'pending'}<div class="workspace-notice ended-banner" role="status"><span>This session has ended. Its output stays below.</span><span class="ended-banner-actions">{#if !session.structured}<button type="button" disabled={!machines.length || accountActive>=SESSIONS_PER_ACCOUNT} onclick={event=>openAgentStart(session.agentId,event.currentTarget)}>Start a new agent session</button>{/if}<button type="button" disabled={!machines.length} onclick={()=>openTerminalStart()}>New terminal</button></span></div>{/if}
@@ -1109,7 +1119,7 @@
           {/if}
         </SessionScreen>
       {:else if selectedStart}
-        <StartView writing={startWriting} lost={startLost} gone={startGone === selectedStart} onact={action => void actOnStart(action)} onsend={() => sendToStart(selectedStart, startWriting)} />
+        <StartView writing={startWriting} lost={startLost} gone={startGone === selectedStart} onact={actOnStart} onsend={() => sendToStart(selectedStart, startWriting)} />
       {:else}
         <StartPage heading={startWords.heading} lede={startWords.lede} ondetails={selectedAgent && !selectedSession && setup ? () => detailsOpen = true : undefined} running={resumeSessions} starts={resumeStarts} rows={machineList} {machines} {sessionsOn} health={healthIssue ? undefined : health} now={serverNow} {starting}
           factory={!!$gafferChatEntry} agentOff={accountActive >= SESSIONS_PER_ACCOUNT} hostOf={agent => known.find(item => item.agentId === agent)?.host || 'Unavailable machine'}
@@ -1140,7 +1150,7 @@
 {#if palette}<CommandPalette actions={paletteItems} oninsert={command=>openTerminalPane?.insert(command)} insertOff={openTerminalPane?.live?'':NO_TERMINAL} own={openPlace} onclose={()=>{palette=false}} />{/if}
 {#if newSessionOpen}<NewSessionChoice project={newSessionProject?.name ?? ''} machine={newSessionProject ? newSessionProject.machine || startMachine?.host || '' : startMachine?.host || ''} factory={!!$gafferChatEntry}
   onchoose={kind => void chooseNewSession(kind)} onclose={() => { newSessionOpen = false; newSessionProject = null; newSessionOpener = null }} />{/if}
-{#if terminalForm}<TerminalForm {machines} {projects} {sessions} agent={terminalForm.agent} project={terminalForm.project} onstarted={agentStarted} onsignedout={()=>{accessDenied=true;terminalForm=null}} onclose={()=>{terminalForm=null;void refresh()}} />{/if}
+{#if terminalForm}<TerminalForm machines={formMachines} {projects} {sessions} agent={terminalForm.agent} project={terminalForm.project} again={terminalForm.again} onstarted={agentStarted} onsignedout={()=>{accessDenied=true;terminalForm=null}} onclose={closeTerminalStart} />{/if}
 {#if agentStart && !(agentStart.again && loading)}<StartAgentDialog machines={formMachines} {projects} snapshot={agentFolders} initialAgent={agentStart.agent} projectId={agentStart.projectId ?? ''} again={agentStart.again} opener={agentStart.opener} onstarted={agentStarted} onaddmachine={()=>location.assign('/machines#add-machine')} onclose={closeAgentStart} />{/if}
 {#if addingProject}<AddProjectDialog {machines} opener={addingProject.opener} onadded={projectAdded} onsignedout={()=>{accessDenied=true;addingProject=null}} onclose={()=>addingProject=null} />{/if}
 {#if keysOpen}<ShortcutsDialog onclose={()=>{keysOpen=false}}/>{/if}

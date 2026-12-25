@@ -23,7 +23,7 @@
  import { createFavouriteModels } from './favouriteModels'
  import { agentDefaults, defaultLabel, modelOptions, modelStatus, resolveLaunchDefaults, starLabel, type MachineModels, type ModelFavourite } from './models'
  import { dismissStart, getFolderProject, listFolderProjects, machineModels, messageStart, newStartId, postStart, putStartImage, readiness, refreshMachineModels, TerminalError, type FolderProject, type LaunchRequest, type SessionStart, type StartAsk, type TerminalMachine } from './terminal/api'
- import { addedTo, definite, startRefusal, type StartForm } from './terminal/starts'
+ import { addedTo, definite, keptGone, startRefusal, type StartForm } from './terminal/starts'
  import { keepDraft } from './terminal/drafts'
  import { formatImageSize, imageFiles, MAX_IMAGES, MAX_IMAGE_TOTAL_BYTES, validateImage } from './terminal/upload'
  import { MAX_PROMPT_BYTES, cleanModel, holdEffort, folderChoices, keptLine, modelSuggestions, preselect, refusalField, refusalText, rekey, startPlan, type PlanStep, promptTitle, titleOriginFor, titleFor, toolChoices, toolName, validateDir, validateModel, validatePrompt } from './agentLaunch'
@@ -1062,7 +1062,7 @@
     operation = null
     // Nothing was started, and the choices are still for a microVM with that code. What stops the next one leaves this line, and
     // moves the keyboard, which the form takes once it is enabled again.
-    if (op.kept && ['project_not_found', 'project_folder_mismatch', 'project_machine_mismatch', 'vm_destroyed'].includes(e.code ?? '')) { vmGone = true; failed = false; sayVMGone(); await tick(); return start(pressed, VM_GONE) }
+    if (op.kept && keptGone(e)) { vmGone = true; failed = false; sayVMGone(); await tick(); return start(pressed, VM_GONE) }
     message = startRefusal(e)
     if (e.code === 'start_restarted') restarted = message
     void focusAfter(() => focusFor(refusalField(e.code, e.field)))

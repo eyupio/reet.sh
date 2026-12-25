@@ -1648,7 +1648,7 @@ try {
     acp: true, acpStartOptions: true, acpWorktree: true, acpProvider: true, acpAgents: [['opencode', 'opencode'], ['claude', 'claude-agent-acp'], ['cline', 'cline']].map(([tool, adapter]) => ({ tool, adapter, state: 'available' })), ...over })
   const hosting = { vmMake: true, vmEnd: true, vmHost: { maxVMs: 2, cpus: 2, memoryMiB: 4096, diskGiB: 20, signIns: ['GH_TOKEN'], copy: true } }
   function world(over = {}) {
-    const machines = [['a1', 'studio'], ['a2', 'attic']].map(([id, host]) => { const one = terminalMachine(id, host, true); Object.assign(one.capabilities, doing(hosting)); return one })
+    const machines = [['a1', 'studio'], ['a2', 'attic']].map(([id, host]) => { const one = terminalMachine(id, host, true); Object.assign(one.capabilities, doing(structuredClone(hosting))); return one })
     const inside = { ...terminalMachine('v1', 'vm-42e0.studio', true), parentId: 'a1' }
     Object.assign(inside.capabilities, doing())
     const projects = [{ ...site, remote: 'acme/shop', defaultTool: 'claude', defaultModel: 'sonnet', defaultEffort: 'low' }, { ...site, id: 'p2', name: 'docs', dir: '/home/dev/docs', position: 1 },
@@ -2480,6 +2480,204 @@ try {
     await form.start.click()
     await expect(form.dialog).toHaveCount(0)
     expect(seen.posts[0]).toMatchObject({ where: 'vm', repo: 'acme/site', tool: 'opencode', structured: true, trust: true, yolo: true, model: 'deepseek-v4.1-flash', effort: 'high' })
+    expect(errors).toEqual([])
+    await context.close()
+  }
+
+  // A plain terminal is set up again on the page that it was made on, and not on an agent's, filled in as it was.
+  const terminalOn = page => {
+    const dialog = page.getByRole('region', { name: 'New terminal session', exact: true }), field = name => dialog.getByLabel(name, { exact: true }), button = name => dialog.getByRole('button', { name, exact: true })
+    return { dialog, machine: field('Machine'), folder: field('Folder'), name: field('New session name'), radio: name => dialog.getByRole('radio', { name, exact: true }), runs: dialog.getByRole('radiogroup', { name: 'Runs', exact: true }), start: button('New terminal'), cancel: button('Cancel'), error: dialog.getByRole('alert') }
+  }
+  const THERE = 'vm-42e0 is still there from last time, so the shell opens in it.', FRESH = 'A fresh reet microVM'
+  /** A shell that did not start, for want of its folder. */
+  const shellOf = ({ title = 'Terminal · site', launch, names = ['machine', 'code', 'shell'], ...over }) => one('shell', { title, tool: '', structured: false, state: 'failed', code: 'folder_unavailable', sentence: "That folder isn't available on that machine.",
+    steps: stepsAt('shell', { state: 'failed', names }), ...over, launch: { ...startView().launch, title, tool: '', structured: false, prompt: '', model: '', effort: '', ...launch } })
+  const inMachine = { where: 'machine', from: undefined, repo: undefined }, asked = { requestId: hex, title: 'Terminal · site', cols: 100, rows: 30 }
+  const left = { vm, projectId: 'p-vm', repo: 'acme/shop', askedDir: site.dir, launch: { projectId: 'p1' } }
+  const setUp = async (start, { on = world(), serves, ...over } = {}) => {
+    const { it, options } = on, opened = await open({ width: 1440, ...options, serves: { ...options.serves, ...serves }, ...over }, 'shell', [start]), form = terminalOn(opened.page)
+    return { ...opened, it, form, again: async () => { await change(opened.page); await expect(form.dialog).toBeVisible(); await expect(opened.page.getByRole('region', { name: 'Start an agent', exact: true })).toHaveCount(0) } }
+  }
+
+  // Its folder is not on the machine. Closed, the form leaves the start as it was, with the keyboard on the button that opened it.
+  // Sent, it is a start of its own, whose page takes the place of the old one's; that one goes.
+  {
+    const { context, page, card, form, again, seen, errors } = await setUp(shellOf({ ...inMachine, title: 'Release notes', launch: { dir: '/home/dev/scratch' } }))
+    const was = await buttons(card)
+    for (const leave of [() => form.cancel.click(), () => page.keyboard.press('Escape')]) {
+      await again()
+      await expect(form.machine).toHaveValue('a1')
+      await expect(form.folder).toHaveValue('/home/dev/scratch')
+      await expect(form.name).toHaveValue('Release notes')
+      await form.name.fill('Something else')
+      await leave()
+      await expect(form.dialog).toHaveCount(0)
+      await expect(button(card, 'Change the setup')).toBeFocused()
+      expect(await buttons(card)).toEqual(was)
+    }
+    expect([seen.posts, seen.dismissed, page.url()]).toEqual([[], [], address('shell')])
+    await again()
+    await form.folder.fill('/home/dev/notes')
+    await form.start.click()
+    await expect.poll(() => seen.posts.length).toBe(1)
+    await onPageOf(page, form, seen.posts[0].requestId)
+    expect(seen.posts).toEqual([{ ...asked, title: 'Release notes', agentId: 'a1', where: 'machine', dir: '/home/dev/notes' }])
+    expect(seen.posts[0].requestId).not.toBe(idOf('shell'))
+    expect(seen.dismissed).toEqual([idOf('shell')])
+    expect(errors).toEqual([])
+    await context.close()
+  }
+
+  // Its microVM was made, with a project's code or with none: the shell opens in that one. The machine itself may be full by then, for
+  // a microVM has shells of its own. The answer is lost, and the press after it asks about the very same start.
+  const full = Array.from({ length: 24 }, (_, n) => working(`s-full-${n}`, `Shell ${n}`, { tool: '', structured: false, projectId: null }))
+  for (const [kind, start, name] of [['a project', shellOf(left), 'Terminal · site'], ['no code', shellOf({ ...left, title: 'Terminal', repo: undefined, from: undefined, askedDir: undefined, launch: {}, names: ['machine', 'shell'] }), 'Terminal']]) {
+    const { context, page, form, again, seen, lose, errors } = await setUp(start, { serves: { sessions: full } })
+    await again()
+    await expect(form.runs, kind).toContainText(THERE)
+    await expect(form.runs).not.toContainText(FRESH)
+    await expect(form.radio('In a reet microVM')).toBeChecked()
+    await expect(form.machine).toHaveValue('a1')
+    await expect(form.folder).toHaveValue(kind === 'a project' ? site.dir : '')
+    // Nobody typed that name: it is the one that the form gives by itself.
+    await expect(form.name).toHaveValue('')
+    await expect(form.name).toHaveAttribute('placeholder', name)
+    await expect(form.dialog).toContainText('0 / 24 active in vm-42e0 · 24 / 64 across your account')
+    lose('post')
+    await form.start.click()
+    await expect(form.error).toHaveText(/^We didn't hear back, so the terminal may have started\./)
+    await expect(form.runs).toContainText(THERE)
+    expect(seen.dismissed).toEqual([])
+    await form.start.click()
+    await expect(form.dialog).toHaveCount(0)
+    expect(seen.posts[0], kind).toEqual({ ...asked, title: name, agentId: 'v1', where: 'machine', projectId: 'p-vm', dir: '/home/ubuntu/reet/repos/acme/site' })
+    expect(seen.posts).toEqual([seen.posts[0], seen.posts[0]])
+    await onPageOf(page, form, seen.posts[0].requestId)
+    expect(seen.dismissed).toEqual([idOf('shell')])
+    expect(errors).toEqual([])
+    await context.close()
+  }
+
+  // Another source, another place or another folder is another start, which makes a microVM of its own, and counts on its machine.
+  {
+    const { it, context, page, form, again, seen, errors } = await setUp(shellOf(left), { serves: { sessions: full.slice(1) } })
+    it.projects[1].remote = 'acme/docs'
+    await again()
+    await expect(form.runs).toContainText(THERE)
+    for (const [there, back] of [['On the machine', 'In a reet microVM'], ['Copy my folder', 'Latest from GitHub']]) {
+      await form.radio(there).check()
+      await expect(form.dialog).not.toContainText(THERE)
+      await form.radio(back).check()
+      await expect(form.runs).toContainText(THERE)
+    }
+    await form.folder.fill('/home/dev/docs')
+    await expect(form.radio('Latest from GitHub')).toBeChecked()
+    await expect(form.runs).toContainText(FRESH)
+    await form.folder.fill(site.dir)
+    await expect(form.runs).toContainText(THERE)
+    await form.radio('Copy my folder').check()
+    await expect(form.runs).toContainText(FRESH)
+    await expect(form.dialog).toContainText('23 / 24 active on this machine')
+    await form.start.click()
+    await expect(form.dialog).toHaveCount(0)
+    expect(seen.posts).toEqual([{ ...asked, agentId: 'a1', where: 'vm', projectId: 'p1', from: 'folder' }])
+    expect(seen.dismissed).toEqual([idOf('shell')])
+    expect(errors).toEqual([])
+    await context.close()
+  }
+
+  // That microVM has gone: the server says so, and the next press makes another. The old start stays when it cannot be let go of. Its
+  // project goes with it, so a form that is opened after that does not name it.
+  for (const found of ['post', 'open']) {
+    const { it, context, page, form, again, seen, errors } = await setUp(shellOf(left))
+    if (found === 'open') it.projects.pop()
+    await again()
+    if (found === 'post') {
+      await expect(form.runs).toContainText(THERE)
+      it.vms[0].gone = true
+      await form.start.click()
+      await expect(form.error).toHaveText('vm-42e0.studio was destroyed, so nothing can start on it. What its sessions said is still here to read.')
+      await expect(form.start).toBeFocused()
+    }
+    await expect(form.runs, found).toContainText(FRESH)
+    expect(seen.dismissed).toEqual([])
+    await page.route(/\/dismiss$/, route => route.abort(), { times: 1 })
+    await form.start.click()
+    await expect(form.dialog).toHaveCount(0)
+    const fresh = seen.posts.at(-1)
+    expect(seen.posts.map(post => post.agentId), found).toEqual(found === 'post' ? ['v1', 'a1'] : ['a1'])
+    expect(fresh).toEqual({ ...asked, agentId: 'a1', where: 'vm', projectId: 'p1', from: 'github' })
+    expect(fresh.requestId).not.toBe(seen.posts[0] === fresh ? idOf('shell') : seen.posts[0].requestId)
+    await onPageOf(page, form, fresh.requestId)
+    expect(seen.dismissed).toEqual([])
+    expect(errors).toEqual([])
+    await context.close()
+  }
+
+  // Its project was edited since: the form is on the machine and the folder that it has now. One that is gone has no code to bring, so
+  // what was for a microVM stays for one, also for that from before, and what was for its folder on the machine still is.
+  for (const [now, start, filled, post] of [
+    [{ host: 'a2', machine: 'attic', dir: '/srv/site' }, shellOf({ ...left, vm: undefined, projectId: undefined }), ['a2', '/srv/site'], { agentId: 'a2', where: 'vm', projectId: 'p1', from: 'github' }],
+    [undefined, shellOf({ ...left, vm: undefined, projectId: undefined }), ['a1', ''], { agentId: 'a1', where: 'vm', empty: true, title: 'Terminal' }],
+    [undefined, shellOf(left), ['a1', ''], { agentId: 'v1', where: 'machine', projectId: 'p-vm', dir: '/home/ubuntu/reet/repos/acme/site', title: 'Terminal' }],
+    [undefined, shellOf({ ...inMachine, projectId: 'p1', launch: { projectId: 'p1', dir: site.dir } }), ['a1', site.dir], { agentId: 'a1', where: 'machine', dir: site.dir }],
+  ]) {
+    const { it, context, form, again, seen, errors } = await setUp(start), what = JSON.stringify([now, start.where])
+    it.projects = now ? it.projects.with(0, { ...it.projects[0], ...now }) : it.projects.slice(1)
+    await again()
+    await expect(form.machine, what).toHaveValue(filled[0])
+    await expect(form.folder, what).toHaveValue(filled[1])
+    await form.start.click()
+    await expect(form.dialog).toHaveCount(0)
+    expect(seen.posts, what).toEqual([{ ...asked, ...post }])
+    expect(errors).toEqual([])
+    await context.close()
+  }
+
+  // The machine is reconnecting as the form opens, and says nothing of microVMs for a moment: that is no change of the person's.
+  {
+    const on = world(), [studio] = on.it.machines, { capabilities } = studio
+    Object.assign(studio, { ready: false, capabilities: undefined })
+    const { context, page, form, again, seen, errors } = await setUp(shellOf({ ...left, from: 'folder', repo: undefined }), { on })
+    await again()
+    await expect(form.start).toBeDisabled()
+    await expect(form.runs).toHaveCount(0)
+    Object.assign(studio, { ready: true, capabilities })
+    await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')))
+    await expect(form.runs).toContainText(THERE)
+    await expect(form.radio('Copy my folder')).toBeChecked()
+    await form.start.click()
+    await expect(form.dialog).toHaveCount(0)
+    expect(seen.posts.map(({ agentId, projectId }) => [agentId, projectId])).toEqual([['v1', 'p-vm']])
+    expect(errors).toEqual([])
+    await context.close()
+  }
+
+  // reet restarted under the page: the form is filled in from what the page last read. What it starts is on the microVM itself, which
+  // is where that is set up again.
+  {
+    const { context, page, form, again, step, drop, seen, errors } = await setUp(shellOf({ ...left, title: 'Release notes', state: 'starting', code: undefined, sentence: undefined, steps: stepsAt('shell', { names: ['machine', 'code', 'shell'] }) }), { width: 390 })
+    drop('shell')
+    await expect(page.locator('.start-stage')).toContainText('reet restarted while this was starting.')
+    await again()
+    await form.cancel.click()
+    await expect(page.locator('.start-stage .gone').getByRole('button', { name: 'Change the setup', exact: true })).toBeFocused()
+    await again()
+    await expect(form.name).toHaveValue('Release notes')
+    await expect(form.folder).toHaveValue(site.dir)
+    await expect(form.runs).toContainText(THERE)
+    await form.start.click()
+    await expect(form.dialog).toHaveCount(0)
+    const inIt = { ...asked, title: 'Release notes', agentId: 'v1', where: 'machine', projectId: 'p-vm', dir: '/home/ubuntu/reet/repos/acme/site' }
+    expect(seen.posts).toEqual([inIt])
+    step(seen.posts[0].requestId, { state: 'failed', code: 'session_limit', sentence: 'That machine is at its limit.', steps: stepsAt('shell', { state: 'failed', names: ['machine', 'code', 'shell'] }) })
+    await again()
+    await expect(form.machine).toHaveValue('v1')
+    await form.start.click()
+    await expect(form.dialog).toHaveCount(0)
+    expect(seen.posts).toEqual([inIt, inIt])
+    expect(new Set(seen.posts.map(post => post.requestId)).size).toBe(2)
     expect(errors).toEqual([])
     await context.close()
   }

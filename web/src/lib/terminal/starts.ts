@@ -1,4 +1,4 @@
-import { refusalText, toolName } from '../agentLaunch'
+import { refusalText, titleFor, toolName } from '../agentLaunch'
 import { refusalSentence, TerminalError, type FolderProject, type SessionStart, type StartAsk, type StartMessage, type StartStep, type TerminalMachine, type TerminalSession } from './api'
 
 // The words and rules of a start's page and its row in the sidebar. Pure: no DOM, no fetch.
@@ -224,6 +224,8 @@ export function newerView(held: SessionStart | undefined, view: SessionStart): S
 
 /** What the start form was filled in with for a start. */
 export type StartForm = {
+  /** '' for the name that a terminal without one gets by its folder. */
+  title: string
   agentId: string; projectId: string
   /** The code it was asked for: a saved project's as well, as it was then, or '' where that is not known. */
   repo: string; dir: string; inVM: boolean; from?: 'github' | 'folder'
@@ -233,17 +235,21 @@ export type StartForm = {
   with: { projectId: string; label: 'change' | 'reference' }[]; prompt: string; yolo: boolean; trust: boolean
 }
 export function formOf({ launch, machine, vm, projectId, ...start }: SessionStart): StartForm {
+  const dir = (start.where === 'vm' ? start.askedDir : launch?.dir) ?? ''
   return {
+    title: start.title === titleFor('', dir) ? '' : start.title,
     agentId: launch?.agentId || machine.agentId, projectId: launch?.projectId ?? '',
-    repo: start.repo ?? '', dir: (start.where === 'vm' ? start.askedDir : launch?.dir) ?? '', inVM: start.where === 'vm', from: start.from, keptVM: vm && projectId ? { ...vm, projectId } : undefined,
+    repo: start.repo ?? '', dir, inVM: start.where === 'vm', from: start.from, keptVM: vm && projectId ? { ...vm, projectId } : undefined,
     tool: launch?.tool || start.tool, structured: launch?.structured ?? start.structured, model: launch?.model ?? '', effort: launch?.effort ?? '', provider: launch?.provider ?? '',
     pullLatest: launch?.pullLatest ?? undefined, with: (launch?.with ?? []) as StartForm['with'],
     prompt: launch?.prompt ?? '', yolo: !!launch?.yolo, trust: !!launch?.trust,
   }
 }
 
-/** What a plain terminal's form asks for. In a new microVM the server gets the code of its project, or none where it has no project. */
-export function terminalAsk({ agentId, title, dir, project, vm, from }: { agentId: string; title: string; dir: string; project?: FolderProject; vm: boolean; from: 'github' | 'folder' }, requestId: string): StartAsk {
+/** What a plain terminal's form asks for. In a new microVM the server gets the code of its project, or none where it has no project;
+ *  one from before, `kept`, has that already, in a project of its own. */
+export function terminalAsk({ agentId, title, dir, project, vm, from, kept }: { agentId: string; title: string; dir: string; project?: FolderProject; vm: boolean; from: 'github' | 'folder'; kept?: { agentId: string; project: FolderProject } }, requestId: string): StartAsk {
+  if (kept) return { agentId: kept.agentId, requestId, title, where: 'machine', projectId: kept.project.id, dir: kept.project.dir }
   const ask = { agentId, requestId, title }
   if (vm) return project ? { ...ask, where: 'vm', projectId: project.id, from } : { ...ask, where: 'vm', empty: true }
   return { ...ask, where: 'machine', ...(dir.trim() ? { dir: dir.trim() } : {}), ...(project ? { projectId: project.id } : {}) }
@@ -265,6 +271,8 @@ export const startVMs = (starts: SessionStart[]): TerminalMachine[] => starts.fi
 
 /** A refusal that the server gave for certain: nothing started. One without a code may be a proxy's, which does not know what the server did. */
 export const definite = (e: unknown): e is TerminalError => e instanceof TerminalError && (e.status < 500 || !!e.code)
+/** Whether a start in the microVM from before was refused because that, or its project, is not there any more. */
+export const keptGone = (e: unknown): boolean => definite(e) && ['project_not_found', 'project_folder_mismatch', 'project_machine_mismatch', 'vm_destroyed'].includes(e.code ?? '')
 /** The answer to a plain terminal's start was lost. */
 export const LOST_TERMINAL = "We didn't hear back, so the terminal may have started. Choosing New terminal again asks about the same request."
 

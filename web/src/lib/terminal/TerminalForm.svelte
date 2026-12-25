@@ -1,16 +1,17 @@
 <script lang="ts">
-  import { onDestroy, tick } from 'svelte'
+  import { onDestroy, tick, untrack } from 'svelte'
   import { titleFor, validateDir } from '../agentLaunch'
   import LaunchPage from '../LaunchPage.svelte'
   import Sentence from '../Sentence.svelte'
   import TerminalRuns from '../TerminalRuns.svelte'
   import type { RunsSource } from '../vmHost'
-  import { newStartId, postStart, readiness, SESSIONS_PER_ACCOUNT, SESSIONS_PER_MACHINE, TerminalError, validTerminalTitle, type FolderProject, type SessionStart, type StartAsk, type TerminalMachine, type TerminalSession } from './api'
-  import { definite, LOST_TERMINAL, startRefusal, terminalAsk } from './starts'
+  import type { StartAgain } from './actOnStart.svelte'
+  import { dismissStart, newStartId, postStart, readiness, SESSIONS_PER_ACCOUNT, SESSIONS_PER_MACHINE, TerminalError, validTerminalTitle, type FolderProject, type SessionStart, type StartAsk, type TerminalMachine, type TerminalSession } from './api'
+  import { definite, keptGone, LOST_TERMINAL, startRefusal, terminalAsk } from './starts'
 
   // The New terminal page of Sessions: where the shell opens and what it is called. One press posts one start: the server
   // makes the microVM and the shell, and the start has a page of its own.
-  let { machines, projects, sessions, agent, project, onstarted, onsignedout, onclose }: {
+  let { machines, projects, sessions, agent, project, again, onstarted, onsignedout, onclose }: {
     machines: TerminalMachine[]
     projects: FolderProject[] | undefined
     /** Those of the account, for its limits. */
@@ -19,14 +20,18 @@
     agent: string
     /** The project whose folder is filled in. */
     project?: FolderProject
+    /** A start that did not come to a shell, whose choices are filled in. The new one takes its place. */
+    again?: StartAgain
     onstarted: (start: SessionStart) => void
     onsignedout: () => void
     onclose: () => void
   } = $props()
 
+  const before = untrack(() => again), was = before?.form, itsBefore = untrack(() => project?.id)
+  // A microVM takes no folder without a project. One whose project has gone is left without, and not moved to the machine.
   // svelte-ignore state_referenced_locally
-  let agentId = $state(agent), dir = $state(project?.dir ?? ''), projectId = $state(project?.id ?? '')
-  let title = $state(''), vm = $state(false), from = $state<RunsSource>('github')
+  let agentId = $state(agent), dir = $state(project?.dir ?? (was?.inVM ? '' : was?.dir ?? '')), projectId = $state(project?.id ?? '')
+  let title = $state(was?.title ?? ''), vm = $state(false), from = $state<RunsSource>('github')
   let busy = $state(false), error = $state(''), button = $state<HTMLButtonElement>()
   // What was asked for when the answer was lost. The server may have it, so the next press asks for the same start again.
   let unheard = $state.raw<StartAsk>()
@@ -34,11 +39,18 @@
   const machine = $derived(machines.find(item => item.agentId === agentId))
   // The one the form was opened on, or the one whose folder on that machine was typed.
   const its = $derived(projects?.find(p => p.id === projectId) ?? projects?.find(p => p.host === agentId && !!dir.trim() && p.dir === dir.trim()))
+  // The microVM that the start before left, with its project there, while nothing is chosen that it was not made for.
+  let gone = $state(false)
+  const kept = $derived.by(() => {
+    const left = was?.keptVM, there = projects?.find(p => p.id === left?.projectId)
+    const same = vm && agentId === was?.agentId && its?.id === itsBefore && from === (was.from ?? 'github')
+    return left && there && same && !gone ? { agentId: left.agentId, name: left.host.split('.')[0], project: there } : undefined
+  })
   // A shell started without a name is called what the controller would call it: Terminal, and its folder when it has one.
   const autoName = $derived(titleFor('', dir.trim()))
   const dirError = $derived(dir ? validateDir(dir) : null)
   const active = $derived(sessions.filter(item => ['creating', 'running', 'end_requested'].includes(item.state)))
-  const activeHere = $derived(active.filter(item => item.agentId === agentId).length)
+  const activeHere = $derived(active.filter(item => item.agentId === (kept?.agentId ?? agentId)).length)
   const atLimit = $derived(activeHere >= SESSIONS_PER_MACHINE || active.length >= SESSIONS_PER_ACCOUNT)
   const off = $derived(busy || !unheard && (!validTerminalTitle(title.trim() || autoName) || !!dirError || !machine?.ready || machine.serverEnabled === false || atLimit))
 
@@ -47,10 +59,11 @@
   onDestroy(() => { left = true })
   async function start() {
     if (off) return
-    const ask = unheard ?? terminalAsk({ agentId, title: title.trim() || autoName, dir, project: its, vm, from }, newStartId())
+    const ask = unheard ?? terminalAsk({ agentId, title: title.trim() || autoName, dir, project: its, vm, from, kept }, newStartId())
     busy = true; error = ''
     try {
       const begun = await postStart(ask, AbortSignal.timeout(15000))
+      if (before) await dismissStart(before.old, AbortSignal.timeout(15000)).catch(() => {}) // it stays among the starts
       if (!left) onstarted(begun)
     } catch (e) {
       if (left) return
@@ -59,6 +72,7 @@
       // Once an answer was lost, a refusal without a code may be a proxy's too: it does not say what became of the start.
       const refused = definite(e) && (e.code || !unheard)
       unheard = refused ? undefined : ask
+      if (ask.agentId === was?.keptVM?.agentId && keptGone(e)) gone = true
       error = refused ? startRefusal(e) : LOST_TERMINAL
       await tick()
       button?.focus() // it was disabled meanwhile, which loses the focus
@@ -81,9 +95,9 @@
     </div>
     <aside class="terminal-fields configuration">
       <h2>Configuration</h2>
-      <TerminalRuns id="terminal-create" {machine} project={its} folder={dir} disabled={locked} bind:vm bind:from />
+      <TerminalRuns id="terminal-create" {machine} project={its} folder={dir} disabled={locked} {was} line={kept && `${kept.name} is still there from last time, so the shell opens in it.`} bind:vm bind:from />
       {#if !machine?.ready || machine.serverEnabled === false}<p role="status">{#if readiness(machine)}<Sentence text={readiness(machine)} />{:else}Choose a machine before creating a shell.{/if}</p>{/if}
-      <p>{activeHere} / {SESSIONS_PER_MACHINE} active on this machine · {active.length} / {SESSIONS_PER_ACCOUNT} across your account{atLimit ? ' · Session limit reached' : ''}. Existing shells keep running when you switch or disconnect.</p>
+      <p>{activeHere} / {SESSIONS_PER_MACHINE} active {kept ? `in ${kept.name}` : 'on this machine'} · {active.length} / {SESSIONS_PER_ACCOUNT} across your account{atLimit ? ' · Session limit reached' : ''}. Existing shells keep running when you switch or disconnect.</p>
     </aside>
     {#if error}<p class="error" role="alert"><Sentence text={error} /></p>{/if}
     <div class="terminal-actions">

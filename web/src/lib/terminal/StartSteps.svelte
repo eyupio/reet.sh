@@ -19,7 +19,8 @@
     busy?: boolean
     /** Why the last read of it did not come through, if it did not. */
     lost?: string
-    onact?: (action: StartAction) => void
+    /** `from` is the button. */
+    onact?: (action: StartAction, from: HTMLElement) => void
   } = $props()
 
   const id = $props.id()
@@ -98,17 +99,17 @@
     })
   })
   let pressed = $state<StartAction>()
-  function act(action: StartAction) {
+  function act(action: StartAction, from: HTMLElement) {
     pressed = action
     heading?.focus({ preventScroll: true }) // The button is disabled from here on, which would lose the focus too.
-    onact?.(action)
+    onact?.(action, from)
   }
 </script>
 
 {#snippet buttons()}
   {#each actions as action, i (action)}
     <button type="button" class="btn" class:primary={asks && !i && action !== 'dismiss'} class:quiet={i > 0 && action !== 'copy' && action !== 'stop'} class:stop={start.state === 'starting'}
-      disabled={busy} aria-busy={(busy && pressed === action) || undefined} onclick={() => act(action)}>{LABELS[action]}</button>
+      disabled={busy} aria-busy={(busy && pressed === action) || undefined} onclick={event => act(action, event.currentTarget)}>{LABELS[action]}</button>
   {/each}
 {/snippet}
 

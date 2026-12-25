@@ -281,6 +281,18 @@ test('what a plain terminal is asked for', () => {
   assert.deepEqual(asked({ dir: '/work/site', project }), { ...base, where: 'machine', dir: '/work/site', projectId: 'p1' })
   assert.deepEqual(asked({ dir: '/work/site', project, vm: true, from: 'folder' }), { ...base, where: 'vm', projectId: 'p1', from: 'folder' })
   assert.deepEqual(asked({ vm: true }), { ...base, where: 'vm', empty: true })
+  // In the microVM that a start before left, whose project says what its folder is there: that of the code, or its home.
+  const kept = dir => ({ agentId: 'v1', project: { id: 'p9', name: 'site', host: 'v1', dir } })
+  assert.deepEqual(asked({ title: 'Logs', dir: '/work/site', project, vm: true, kept: kept('/home/ubuntu/reet/repos/acme/site') }),
+    { ...base, title: 'Logs', agentId: 'v1', where: 'machine', projectId: 'p9', dir: '/home/ubuntu/reet/repos/acme/site' })
+  assert.deepEqual(asked({ vm: true, kept: kept('/home/ubuntu') }), { ...base, agentId: 'v1', where: 'machine', projectId: 'p9', dir: '/home/ubuntu' })
+})
+
+test('whether the microVM that a start left is there', () => {
+  const gone = (status, code) => s.keptGone(new api.TerminalError(status, 'raw', code))
+  for (const [status, code] of [[409, 'vm_destroyed'], [404, 'project_not_found'], [422, 'project_folder_mismatch'], [422, 'project_machine_mismatch']]) assert.equal(gone(status, code), true, code)
+  // A proxy's 404 says nothing of it, nor does an answer that was lost.
+  assert.deepEqual([gone(404), gone(409, 'machine_offline'), s.keptGone(new TypeError('failed to fetch'))], [false, false, false])
 })
 
 test('whether the server decided', () => {
@@ -354,7 +366,7 @@ test("a start's pictures go and come as bytes", async () => {
 test('the form that a start was asked with', () => {
   // As the server holds it: every key is there, empty when it was not set.
   const none = { agentId: 'm1', requestId: 'r1', title: 'Fix it', cols: 100, rows: 30, tool: 'opencode', base: '', pullLatest: null, effort: '', provider: '', yolo: false, resume: false, model: '', dir: '', prompt: 'Fix it', worktree: '', project: '', projectId: '', structured: true, trust: false, resumeAcp: '', titleOrigin: 'prompt', deskPane: '', with: null }
-  const blank = { agentId: 'm1', projectId: '', repo: '', dir: '', inVM: false, from: undefined, keptVM: undefined, tool: 'opencode', structured: true, model: '', effort: '', provider: '', pullLatest: undefined, with: [], prompt: 'Fix it', yolo: false, trust: false }
+  const blank = { title: 'Fix it', agentId: 'm1', projectId: '', repo: '', dir: '', inVM: false, from: undefined, keptVM: undefined, tool: 'opencode', structured: true, model: '', effort: '', provider: '', pullLatest: undefined, with: [], prompt: 'Fix it', yolo: false, trust: false }
   const failed = (launch, over) => start({ state: 'failed', ...over, launch: { ...none, ...launch } })
   const asked = [
     ['a saved project in a new microVM', failed({ projectId: 'p1', tool: 'claude', structured: false, model: 'opus', effort: 'high', base: 'develop', pullLatest: true, yolo: true }, { from: 'github', repo: 'acme/site', askedProjectId: 'p1', askedDir: '/home/dev/site' }),
@@ -376,6 +388,11 @@ test('the form that a start was asked with', () => {
   for (const [name, one, form] of asked) assert.deepEqual(s.formOf(one), { ...blank, ...form }, name)
   // Let go of before it was read whole: what its row said of it is all there is.
   assert.deepEqual(s.formOf(start({ from: 'github', repo: 'acme/site' })), { ...blank, repo: 'acme/site', inVM: true, from: 'github', prompt: '' })
+  // A name that the form gives by itself for that folder was not typed.
+  const named = (title, over, launch) => s.formOf(failed({ tool: '', prompt: '', structured: false, ...launch }, { title, tool: '', structured: false, ...over })).title
+  const there = { where: 'machine' }, inSite = { dir: '/work/site' }, inVM = { askedDir: '/work/site', askedProjectId: 'p1' }
+  assert.deepEqual([named('Release notes', there, inSite), named('Terminal · site', there, inSite), named('Terminal · site', inVM), named('Terminal', {}), named('Terminal', there)], ['Release notes', '', '', '', ''])
+  assert.equal(named('Terminal · docs', there, inSite), 'Terminal · docs')
 })
 
 test('a start that is read whole again says itself what it still has', () => {

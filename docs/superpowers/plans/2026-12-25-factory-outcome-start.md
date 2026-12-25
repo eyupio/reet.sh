@@ -118,6 +118,7 @@ func (row *GafferOutcomeSession) settleSteps(stopped bool, at int64)
 | `waiting` again after `failed` or `stopped`, its VM `ready` | `waiting`, no times |
 | `starting`, its VM `ready`, that step `waiting` | `running`, began `at` |
 | first stage, no session, `waiting` or `starting`, its VM `ready`, every step over | Agent is `waiting` again, no times |
+| put back in line (`place` is `waiting`) while a step is at work | as in the rows for `failed` or `stopped`: nothing is at work on it |
 | `waiting` or `starting` again after `failed` or `stopped`, its VM not ready | all steps go; a VM that was `preparing` is `waiting`, with its name |
 
 A step that is `running` already keeps its beginning. The VM's `State` gains `waiting`: it is to be made, or taken up by its name, and nothing is at work on it. The first `progress` comes as `Make` begins, with Machine running.
@@ -202,7 +203,7 @@ export function pipelineStart(record: GafferOutcome, piece: GafferOutcomeSession
 
 `factoryList.test.mjs`: at its first stage and with no session, a pipeline is `starting` when its state is `starting`, or `waiting` with a VM that is `preparing` or has a step that is `running`. It is `queued` when it waits otherwise: with no VM, or with one that is `waiting`, `failed` or `ready` and no step at work. At a later stage, or once it has its session, it is what it is now.
 
-`pipelineStart.test.mjs`: with steps, no session and state `waiting`, `starting` or `failed`, it gives `where: 'vm'`, `from: 'github'`, the VM's name as its host, `repo`, the first stage's agent (or the outcome's), `now`, and `state` `starting` or `failed` with the VM's note, or else the pipeline's, as its sentence. `stepText` of it gives "Cloning eyupio/billing from GitHub…". Undefined: no steps, a session, a later stage, `cancelled`, or failed with an `unsureRequest`. Without a host it says "its machine".
+`pipelineStart.test.mjs`: with steps, no session and state `waiting`, `starting` or `failed`, it gives `where: 'vm'`, `from: 'github'`, the VM's name as its host, `repo`, the first stage's agent (or the outcome's), `now`, and `state` `starting` or `failed` with the VM's note, or else the pipeline's, as its sentence. `stepText` of it gives "Cloning eyupio/billing from GitHub…". Undefined: no steps, a session, a later stage, `cancelled`, failed with an `unsureRequest`, or waiting without being `starting` by the list's rule. Without a host it says "its machine".
 
 - [ ] **Step 2: Write the failing browser checks** in `gaffer-factory`, for an outcome of four: one working, one cloning since 27 s with its machine done in 21, one queued for its turn, one starting on the machine with no steps.
 

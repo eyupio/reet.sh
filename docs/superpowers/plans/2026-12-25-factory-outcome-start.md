@@ -247,7 +247,7 @@ In all three layouts of `WaitingItem`, `StartLine` stands in place of the stages
 - [ ] **Step 2: Run them and see them fail**
 - [ ] **Step 3: Implement**
 
-`columns` is CSS only: a container of at least 640 px has a grid of four, with the bar under the mark and name, and the sentence under the bar. A step that is done has a full bar in `--good`, one to come an empty one. Under 640 px it is the rows that are there. `PipelineDetail` draws `PipelineStart` when the item is `starting` or has a `start`, in place of its "Nothing is needed from you." line; for a failed one it comes after what waits. The menu keeps its Stop.
+`columns` is CSS only: a container of at least 600 px has a grid of four, with the bar under the mark and name, and the sentence under the bar. A step that is done has a full bar in `--good`, one to come an empty one. Under 600 px it is the rows that are there. `PipelineDetail` draws `PipelineStart` when the item is `starting` or has a `start`, in place of its "Nothing is needed from you." line; for a failed one it comes after what waits. The menu keeps its Stop.
 
 - [ ] **Step 4: Run them and see them pass**, with `start-page` and `terminal-start`; look at both themes, both widths, and beside the approved drawing
 - [ ] **Step 5: Commit** "Show what a pipeline needs before its first stage"

@@ -103,7 +103,10 @@ terminal settings page. Choose its machine, enter an
 absolute folder path (or leave it empty for that machine’s home folder), and, if you like, name the
 session before pressing **New terminal**. Left empty, the name is Terminal, followed by the folder’s last
 part when you chose one (Terminal · api); the field shows it as you type the folder. Changing draft settings or closing the page leaves the current session
-in place. An unconfirmed creation preserves its original machine, folder, name and request ID for retry.
+in place. **New terminal** opens the terminal's own page, which shows each step until the shell is there: see
+[A plain terminal](#a-plain-terminal). If the answer to the press is lost, the fields stay as they were sent and the
+next press asks about the same request, so there is no second shell. That holds while the form is open, and on Home
+for as long as Home is.
 
 ## Who sees it
 
@@ -429,7 +432,7 @@ how long it took. A step that a start does not need is not shown.
 
 When the agent is there the page turns into the session without a reload. A chat then says how long it took, "Ready in
 1 min 2 s. microVM, code, skills and Claude Code.", and **Show steps** brings the steps back, for up to a day. In a
-terminal the steps make way for the terminal.
+terminal they stay over it until you put them away, as over [a plain terminal](#a-plain-terminal).
 
 ### While it starts
 
@@ -490,6 +493,33 @@ new microVM** makes another, and so does choosing other code.
 
 **YOLO** and **I trust this folder** stand as you gave them for the same agent, machine and code. If the project has
 other code, or is on another machine by now, the form asks for them again.
+
+### A plain terminal
+
+**New terminal**, in Sessions and on Home, opens the same page in the terminal's own frame. Its steps are **Machine**,
+**Code** and **Shell**. A terminal in the machine's home folder, or in an empty microVM, has no **Code**. Leaving,
+**Stop**, the buttons of a start that failed and what a restart does are as above. **Stop** goes when the shell itself
+is asked for, which on the machine itself is at once. A plain shell is not among your sessions in the panel, but one
+that is starting is there until it opens, so that you can find it again; after that it is under its machine.
+
+The shell's prompt comes on the same page, without a reload, and what you type goes to it at once:
+
+- On the page that showed the steps they stay above the shell as it opens. **Hide steps** folds them to one line,
+  "Ready in 48 s. microVM, code and the terminal.", and **Show steps** opens them again.
+- After the terminal is reloaded or opened from the panel, on a phone and in a window 650 px wide or less, it is that one
+  line from the start.
+- **✕** puts them away for good and gives the shell their room. They also go when the shell ends, when reet's server
+  restarts, and after a day. Theatre view and the on-screen keyboard of a phone or tablet only hide them.
+- A shell in a machine's own home folder has none, as there was nothing to wait for.
+
+If it did not start, for example because the folder is not on that machine, **Change the setup** opens the New terminal
+form with the machine, folder, name, **Runs** and **Code** as you had them. If its microVM is still there the form says
+"vm-42e0 is still there from last time, so the shell opens in it.", and the next press opens the shell there unless you
+change the machine, the folder, **Runs** or **Code**.
+
+A press on a machine in Sessions, **Open terminal** on Machines, a terminal beside an agent and a desk's shells have no
+such page: you wait where you are. On the machine itself that takes about a second. If the answer to a press on a
+machine is lost, press the machine again: that asks about the same request.
 
 ## What each state says
 

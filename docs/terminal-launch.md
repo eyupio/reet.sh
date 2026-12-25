@@ -303,9 +303,12 @@ which a stopped start is `failed`.
 The create route (`POST /api/v2/terminal/sessions`) and the clone route
 (`POST /api/v2/folder-projects/from-github`) hold no start. **Start an agent** posts a
 start, from every page that opens it and from a desk, and then shows the start's page
-([Start an agent session](start-agent-session.md#after-you-press-start)). Home's launch
-bar and first session guide, the backlog and its composer, plain terminals, a desk's
-shells, **Continue**, and the clone for a Factory outcome still use those two.
+([Start an agent session](start-agent-session.md#after-you-press-start)). So does
+**New terminal** in Sessions and on Home: a start with no `tool`, and with `empty` for a
+microVM without code. Home's launch bar and first session guide, the backlog and its
+composer, **Continue**, and the clone for a Factory outcome still use those two, and so do
+the other shells: a press on a machine in Sessions, **Open terminal** on Machines, a
+terminal in an agent's folder and a desk's.
 
 ### Routes of a start
 
@@ -505,9 +508,11 @@ the notifications, and none of what is only in memory or in `start-images`.
   Such a try cannot be stopped. Any other caller's start has no Try again: its
   `sentence` says that the agent may have started, and to check the sessions before
   asking again.
-- **Another microVM**: a start that failed keeps its microVM once the code is in it, and
-  Try again starts there. If its project there has gone, Try again makes a new microVM.
-  `vmRemade` says that the first one had gone too.
+- **Another microVM**: a start that failed keeps its microVM once the code is in it, or
+  once it runs if it is an empty one, and Try again starts there. It goes about half an hour
+  after it was made, as [any that nothing uses](reet-microvms.md#a-vm-ends-when-its-work-is-done).
+  If its project there has gone, Try again makes a new microVM. `vmRemade` says that the
+  first one had gone too.
 - **Other code**: YOLO and the trust in a folder were given for some code. When a try would
   get other code with them, it is refused with `other_code` and the start stays as it was:
   its project has another repository (for a copy, another folder) or is on another machine

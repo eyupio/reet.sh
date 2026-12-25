@@ -39,6 +39,11 @@ func turnNote(inVM bool) string {
 	return "Waiting its turn."
 }
 
+// needsVM reports whether the pipeline is to work in a microVM of its own and has none that is ready.
+func needsVM(o store.GafferOutcome, item store.GafferOutcomeSession) bool {
+	return o.EachInVM && (item.VM == nil || item.VM.State != "ready")
+}
+
 // prepareVM gives a pipeline of an each-in-a-VM outcome its VM before its first
 // stage starts. ok is false when the pipeline is not ready to start: keep is
 // then what runOutcomeSession answers (false leaves it for the next start).
@@ -57,13 +62,26 @@ func (s *Service) prepareVM(ctx context.Context, o store.GafferOutcome, item sto
 		}
 		return after, item
 	}
-	set := func(state, note string, vm *store.GafferPipelineVM) (store.GafferOutcome, bool) {
-		after, err := s.outcomeStep(uid, o.ID, setUnlessStopped(item.Key, state, note, &wrote, func(row *store.GafferOutcomeSession) {
+	set := func(state, note string, vm *store.GafferPipelineVM) bool {
+		_, err := s.outcomeStep(uid, o.ID, setUnlessStopped(item.Key, state, note, &wrote, func(row *store.GafferOutcomeSession) {
 			if vm != nil {
 				row.VM = vm
 			}
 		}))
-		return after, err == nil && wrote
+		return err == nil && wrote
+	}
+	// made keeps what Make came to on the pipeline's VM, also after a stop and for a cancelled pipeline: another try goes
+	// on from it, and the clean-up sees whose it is. State and note are written as set does.
+	made := func(state, note string, vm store.GafferPipelineVM) (store.GafferOutcome, error) {
+		change := setUnlessStopped(item.Key, state, note, &wrote, nil)
+		return s.outcomeStep(uid, o.ID, func(o *store.GafferOutcome) bool {
+			change(o)
+			i := slices.IndexFunc(o.Sessions, func(row store.GafferOutcomeSession) bool { return row.Key == item.Key })
+			if i >= 0 {
+				o.Sessions[i].VM = &vm
+			}
+			return i >= 0
+		})
 	}
 	s.mu.Lock()
 	vms := s.vms
@@ -85,7 +103,7 @@ func (s *Service) prepareVM(ctx context.Context, o store.GafferOutcome, item sto
 	const noPlace = "Waiting for a microVM place: this machine holds no more. This starts when one is free."
 	// One VM is made at a time, so the places counted below are not claimed twice.
 	if !s.vmMake.TryLock() {
-		if item.Note != turnNote(true) && item.Note != noPlace {
+		if idle != nil || item.Note != turnNote(true) && item.Note != noPlace {
 			set(item.State, turnNote(true), idle)
 		}
 		s.vmMake.Lock()
@@ -112,7 +130,7 @@ func (s *Service) prepareVM(ctx context.Context, o store.GafferOutcome, item sto
 	}
 	defer s.vmMake.Unlock()
 	preparing := store.GafferPipelineVM{Host: o.AgentID, Name: resume, State: "preparing"}
-	if _, ok := set(item.State, "Making this pipeline's microVM…", &preparing); !ok {
+	if !set(item.State, "Making this pipeline's microVM…", &preparing) {
 		// Stopped by the person meanwhile, or the store failed.
 		return o, item, false, !wrote
 	}
@@ -123,8 +141,7 @@ func (s *Service) prepareVM(ctx context.Context, o store.GafferOutcome, item sto
 			_ = s.store.SaveGafferVMStepsFor(uid, o.ID, item.Key, vm) // a step that is lost is told again with the next
 			return
 		}
-		var named bool
-		if _, err := s.outcomeStep(uid, o.ID, setOutcomeSession(item.Key, item.State, "Making this pipeline's microVM…", &named, func(row *store.GafferOutcomeSession) { row.VM = &vm })); err == nil && named {
+		if _, err := made(item.State, "Making this pipeline's microVM…", vm); err == nil {
 			recorded = vm.Name
 		}
 	})
@@ -134,12 +151,12 @@ func (s *Service) prepareVM(ctx context.Context, o store.GafferOutcome, item sto
 			return o, item, false, false
 		}
 		vm.State, vm.Note = "failed", err.Error()
-		set("failed", "Not started: the pipeline's microVM could not be made. "+err.Error(), &vm)
+		_, _ = made("failed", "Not started: the pipeline's microVM could not be made. "+err.Error(), vm)
 		return o, item, false, true
 	}
 	vm.State = "ready"
-	after, ok := set(item.State, "Starting the session…", &vm)
-	if !ok {
+	after, err := made(item.State, "Starting the session…", vm)
+	if err != nil || !wrote {
 		return o, item, false, !wrote
 	}
 	after, row := stored(after)

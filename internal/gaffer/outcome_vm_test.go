@@ -374,6 +374,7 @@ func TestWaitingForItsTurnIsWrittenOnlyWhereItIsNews(t *testing.T) {
 	}{
 		{"left by a restart", "Making this pipeline's microVM…", left, false, vmTurn, "vm-before waiting "},
 		{"tried again", "Trying again…", failed, false, vmTurn, "vm-before failed "},
+		{"left by a restart, after another try", vmTurn, left, false, vmTurn, "vm-before waiting "},
 		{"said already", vmTurn, failed, false, vmTurn, "vm-before failed "},
 		{"waits for a place", vmPlace, failed, false, vmPlace, "vm-before failed "},
 		{"stopped", "Making this pipeline's microVM…", left, true, "Making this pipeline's microVM…", "vm-before preparing stopped"},
@@ -385,7 +386,8 @@ func TestWaitingForItsTurnIsWrittenOnlyWhereItIsNews(t *testing.T) {
 		if c.stopped {
 			r.stop(t, id)
 		}
-		before := mustOutcome(t, r, id).Revision
+		says := func(p store.GafferOutcomeSession) string { return p.VM.Name + " " + p.VM.State + " " + stepsOf(p) }
+		before := mustOutcome(t, r, id)
 		done := make(chan struct{})
 		r.s.vmMake.Lock()
 		go func() {
@@ -397,10 +399,10 @@ func TestWaitingForItsTurnIsWrittenOnlyWhereItIsNews(t *testing.T) {
 		r.s.vmMake.Unlock()
 		<-done
 		p := got.Sessions[0]
-		if vm := p.VM.Name + " " + p.VM.State + " " + stepsOf(p); p.Note != c.wantNote || vm != c.wantVM {
-			t.Errorf("%s: %q, %q", c.name, p.Note, vm)
+		if p.Note != c.wantNote || says(p) != c.wantVM {
+			t.Errorf("%s: %q, %q", c.name, p.Note, says(p))
 		}
-		if written := got.Revision != before; written != (c.note != c.wantNote) {
+		if written := got.Revision != before.Revision; written != (c.note != c.wantNote || says(before.Sessions[0]) != c.wantVM) {
 			t.Errorf("%s: written %v", c.name, written)
 		}
 	}
@@ -431,18 +433,19 @@ func TestNoStepIsAtWorkWhileAPipelineWaitsForAPlace(t *testing.T) {
 	}
 }
 
-// In line again after another pipeline: for a microVM only where it has none yet.
-func TestAPipelineThatNoLongerWaitsForAnotherSaysWhichTurnIsNext(t *testing.T) {
+// In line again, after another pipeline or on another try: for a microVM only where it has none yet.
+func TestAPipelineInLineAgainSaysWhichTurnIsNext(t *testing.T) {
 	r := outcomeFixture(t)
 	id := r.inHand(t, &vmsFake{known: true, free: 5}).ID
 	for _, c := range []struct {
-		inVM bool
-		vm   *store.GafferPipelineVM
-		want string
+		inVM        bool
+		vm          *store.GafferPipelineVM
+		want, again string
 	}{
-		{true, nil, vmTurn},
-		{true, &store.GafferPipelineVM{Name: "vm-1", State: "ready"}, machineTurn},
-		{false, nil, machineTurn},
+		{true, nil, vmTurn, vmTurn},
+		{true, &store.GafferPipelineVM{Name: "vm-1", State: "failed"}, vmTurn, vmTurn},
+		{true, &store.GafferPipelineVM{Name: "vm-1", State: "ready"}, machineTurn, "Trying again…"},
+		{false, nil, machineTurn, "Trying again…"},
 	} {
 		waits := func(first string) store.GafferOutcome {
 			return r.change(t, id, func(o *store.GafferOutcome) {
@@ -465,42 +468,76 @@ func TestAPipelineThatNoLongerWaitsForAnotherSaysWhichTurnIsNext(t *testing.T) {
 		if got := o.Sessions[1].Note; got != c.want {
 			t.Errorf("started without the other, in a microVM %v %+v: %q", c.inVM, c.vm, got)
 		}
+		o = r.change(t, id, func(o *store.GafferOutcome) { o.Sessions[1].State = "cancelled" })
+		if o, err = r.s.RetryPipeline(r.p.UserID, id, "b", o.Revision); err != nil {
+			t.Fatal(err)
+		}
+		if got := o.Sessions[1].Note; got != c.again {
+			t.Errorf("tried again, in a microVM %v %+v: %q", c.inVM, c.vm, got)
+		}
 	}
 }
 
+// What the making came to stays on the record after a stop, for the next try and for the clean-up of VMs that nothing uses.
 func TestStoppingWhileAMicroVMIsMadeStartsNothing(t *testing.T) {
-	// stopped is an outcome that was stopped while its first microVM was made.
+	// stopped is an outcome that was stopped while its first microVM, not named yet, was made.
 	stopped := func(t *testing.T, refuse string) (*outcomeRig, *vmsFake, string) {
 		r := outcomeFixture(t)
-		vms := &vmsFake{known: true, free: 5, on: r.project, hold: make(chan struct{}), refuse: refuse}
+		inVM, err := r.st.CreateFolderProjectFor(r.p.UserID, store.FolderProject{Host: r.project.Host, Dir: "/work/in-vm", Name: "in-vm", IsRepo: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		vms := &vmsFake{known: true, free: 5, on: inVM, hold: make(chan struct{}), refuse: refuse}
 		id := eachInVM(t, r, vms).ID
-		vms.hold <- struct{}{}
-		r.at(t, id, 0, isNamed)
+		r.at(t, id, 0, func(p store.GafferOutcomeSession) bool { return stepsOf(p) != "" })
 		r.stop(t, id)
 		return r, vms, id
 	}
-	for name, refuse := range map[string]string{"tried again later": "", "tried again after it failed": "GitHub said no."} {
-		t.Run(name, func(t *testing.T) {
-			r, vms, id := stopped(t, refuse)
-			close(vms.hold)
-			r.atRest(t, id)
-			if asked := r.starter.asked(); len(asked) != 0 {
-				t.Fatalf("started after the stop: %+v", asked)
-			}
-			r.neverStarted(t, id)
-			if p := mustOutcome(t, r, id).Sessions[0]; !isNamed(p) {
-				t.Fatalf("its microVM is not on the record: %+v", p.VM)
-			}
-			vms.mu.Lock()
-			vms.refuse = ""
-			vms.mu.Unlock()
-			r.retry(t, id)
-			o := r.settle(t, id)
-			if asked := r.starter.asked(); !slices.Equal(vms.resume, []string{"", "vm-1"}) || len(asked) != 1 || !isFollowed(o.Sessions[0]) {
-				t.Fatalf("tried again: made %q, %d launches, %+v", vms.resume, len(asked), o.Sessions[0])
-			}
-		})
+	isReady := func(p store.GafferOutcomeSession, name, project string) bool {
+		return p.VM != nil && p.VM.State == "ready" && p.VM.Name == name && p.VM.ProjectID == project
 	}
+	t.Run("tried again later", func(t *testing.T) {
+		r, vms, id := stopped(t, "")
+		close(vms.hold)
+		r.atRest(t, id)
+		if asked := r.starter.asked(); len(asked) != 0 {
+			t.Fatalf("started after the stop: %+v", asked)
+		}
+		r.neverStarted(t, id)
+		if p := mustOutcome(t, r, id).Sessions[0]; !isReady(p, "vm-1", vms.on.ID) || stepsOf(p) != "done done done stopped" {
+			t.Fatalf("its microVM is not on the record: %+v", p.VM)
+		}
+		r.retry(t, id)
+		o := r.settle(t, id)
+		if asked := r.starter.asked(); vms.made != 1 || len(asked) != 1 || asked[0].Dir != vms.on.Dir || !isFollowed(o.Sessions[0]) {
+			t.Fatalf("tried again: made %q, launches %+v, %+v", vms.resume, asked, o.Sessions[0])
+		}
+	})
+	t.Run("tried again after it failed, with no place free", func(t *testing.T) {
+		r, vms, id := stopped(t, "GitHub said no.")
+		vms.mu.Lock()
+		vms.free = 0
+		vms.mu.Unlock()
+		close(vms.hold)
+		r.atRest(t, id)
+		r.neverStarted(t, id)
+		if p := mustOutcome(t, r, id).Sessions[0]; p.VM.State != "failed" || p.VM.Note != "GitHub said no." || !isNamed(p) || stepsOf(p) != "done failed waiting waiting" {
+			t.Fatalf("what became of its microVM: %+v", p.VM)
+		}
+		r.retry(t, id)
+		r.at(t, id, 0, func(p store.GafferOutcomeSession) bool { return p.Note == vmPlace })
+		vms.mu.Lock()
+		made := vms.made
+		vms.free, vms.refuse = 5, ""
+		vms.mu.Unlock()
+		if made != 1 {
+			t.Fatalf("made %d with no place free", made)
+		}
+		o := r.settle(t, id)
+		if asked := r.starter.asked(); !slices.Equal(vms.resume, []string{"", "vm-1"}) || len(asked) != 1 || !isFollowed(o.Sessions[0]) {
+			t.Fatalf("tried again: made %q, %d launches, %+v", vms.resume, len(asked), o.Sessions[0])
+		}
+	})
 	t.Run("tried again while it is made", func(t *testing.T) {
 		r, vms, id := stopped(t, "")
 		r.retry(t, id)
@@ -512,18 +549,74 @@ func TestStoppingWhileAMicroVMIsMadeStartsNothing(t *testing.T) {
 	})
 	t.Run("another tried again while it is made", func(t *testing.T) {
 		r, vms, id := stopped(t, "")
-		if _, err := r.s.RetryPipeline(r.p.UserID, id, "b", mustOutcome(t, r, id).Revision); err != nil {
+		o, err := r.s.RetryPipeline(r.p.UserID, id, "b", mustOutcome(t, r, id).Revision)
+		if err != nil {
 			t.Fatal(err)
 		}
+		if b := o.Sessions[1]; b.State != "waiting" || b.Note != vmTurn {
+			t.Fatalf("while the other's microVM is made: %s %q", b.State, b.Note)
+		}
+		untouched := func(when string, p store.GafferOutcomeSession) {
+			t.Helper()
+			if p.State != "cancelled" || p.Note != "Not started: this outcome was stopped first." {
+				t.Fatalf("%s, the one that stays stopped: %s %q", when, p.State, p.Note)
+			}
+		}
+		// Its name is on the record before its microVM is there.
+		vms.hold <- struct{}{}
+		untouched("named", r.at(t, id, 0, isNamed))
 		close(vms.hold)
-		o := r.settle(t, id)
-		if a, b := o.Sessions[0], o.Sessions[1]; !slices.Equal(vms.resume, []string{"", ""}) || a.State != "cancelled" || !isNamed(a) || !isFollowed(b) || b.VM.Name != "vm-2" {
-			t.Fatalf("made %q, %+v and %+v", vms.resume, a, b)
+		o = r.settle(t, id)
+		untouched("in the end", o.Sessions[0])
+		if a, b := o.Sessions[0], o.Sessions[1]; !slices.Equal(vms.resume, []string{"", ""}) || !isReady(a, "vm-1", vms.on.ID) || stepsOf(a) != "done done done stopped" || !isFollowed(b) || !isReady(b, "vm-2", vms.on.ID) {
+			t.Fatalf("made %q, %+v and %+v", vms.resume, a.VM, b.VM)
 		}
 		if asked := r.starter.asked(); len(asked) != 1 || asked[0].Title != o.Sessions[1].Title {
 			t.Fatalf("launches: %+v", asked)
 		}
+		// It comes back with its microVM: only its agent is still to start.
+		hold := make(chan struct{})
+		r.starter.mu.Lock()
+		r.starter.hold = hold
+		r.starter.mu.Unlock()
+		if o, err = r.s.RetryPipeline(r.p.UserID, id, "a", o.Revision); err != nil {
+			t.Fatal(err)
+		}
+		if a := o.Sessions[0]; a.State != "waiting" || stepsOf(a) != "done done done waiting" {
+			t.Fatalf("as it is tried again: %s %+v", a.State, a.VM)
+		}
+		r.at(t, id, 0, func(p store.GafferOutcomeSession) bool { return stepsOf(p) == "done done done running" })
+		close(hold)
+		if a := r.settle(t, id).Sessions[0]; vms.made != 2 || len(r.starter.asked()) != 2 || !isFollowed(a) || stepsOf(a) != "done done done done" {
+			t.Fatalf("tried again: made %d, %d launches, %+v", vms.made, len(r.starter.asked()), a)
+		}
 	})
+}
+
+// A launch that was sent and not answered may have started its session, so a stop does not call it "Not started".
+func TestALaunchThatWasSentIsTakenUpAfterAStop(t *testing.T) {
+	r := outcomeFixture(t)
+	id := r.inHand(t, &vmsFake{}).ID
+	r.change(t, id, func(o *store.GafferOutcome) { o.EachInVM = false })
+	r.starter.unanswered = "Export API"
+	o := mustOutcome(t, r, id)
+	r.s.runOutcomeSession(t.Context(), o, o.Sessions[0])
+	if p := mustOutcome(t, r, id).Sessions[0]; !Uncertain(p) || r.starter.sessions() != 0 {
+		t.Fatalf("the launch was answered: %+v", p)
+	}
+	r.change(t, id, func(o *store.GafferOutcome) { o.State = "settled" })
+	r.retry(t, id)
+	// The stop comes after the controller read the outcome, and before it asks again.
+	read := mustOutcome(t, r, id)
+	r.stop(t, id)
+	r.s.runOutcomeSession(t.Context(), read, read.Sessions[0])
+	view, err := r.s.Outcome(r.p.UserID, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p := view.Sessions[0]; view.State != "stopped" || !isFollowed(p) || r.starter.sessions() != 1 {
+		t.Fatalf("%d sessions, and its pipeline is %s %q", r.starter.sessions(), p.State, p.Note)
+	}
 }
 
 func TestAStopJustBeforeTheLaunchStartsNothing(t *testing.T) {

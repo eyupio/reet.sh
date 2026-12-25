@@ -1895,7 +1895,7 @@ func (s *Service) runOutcomeSession(ctx context.Context, o store.GafferOutcome, 
 	}
 	// A pipeline that works in a microVM of its own gets it before its first session starts.
 	if o.EachInVM && item.SessionID == "" && item.UnsureRequest == "" {
-		if item.VM == nil || item.VM.State != "ready" {
+		if needsVM(o, item) {
 			// Making a VM is the machine's work too, so it waits for the pipeline's turn.
 			placed, proceed := s.takePlace(ctx, o, item)
 			if !placed {
@@ -1920,7 +1920,7 @@ func (s *Service) runOutcomeSession(ctx context.Context, o store.GafferOutcome, 
 	}
 	// A pipeline that works in a microVM of its own never starts on the machine itself, whatever else its record says:
 	// without a VM that is ready, it is not started at all.
-	if o.EachInVM && (item.VM == nil || item.VM.State != "ready") {
+	if needsVM(o, item) {
 		return fail("failed", "Not started: this pipeline works in a microVM of its own and has none ready, so it was not started on the machine itself. Try again to make its VM.")
 	}
 	launch := OutcomeLaunch{AgentID: agentID, RequestID: item.RequestID, Title: item.Title, Tool: o.Tool, Model: o.Model, Provider: o.Provider, Trust: o.Trust, Yolo: o.Yolo, PullLatest: o.PullLatest, Dir: dir, ProjectID: projectID, Prompt: item.Prompt, Images: append([]string(nil), o.Images...)}
@@ -2155,11 +2155,12 @@ func (s *Service) runOutcomeSession(ctx context.Context, o store.GafferOutcome, 
 	if sessionID == "" {
 		// The request is recorded before it is sent: a lost answer or a restart
 		// then takes this request up instead of starting a second session.
-		inFlight := item.UnsureRequest
+		inFlight, set := item.UnsureRequest, setOutcomeSession
 		if inFlight == "" {
-			inFlight = launch.RequestID
+			// Nothing was sent yet, so a stop holds. One that was sent is taken up all the same: its session may be running.
+			inFlight, set = launch.RequestID, setUnlessStopped
 		}
-		if _, err := s.outcomeStep(uid, o.ID, setUnlessStopped(item.Key, "starting", "Starting the session…", &wrote, func(row *store.GafferOutcomeSession) { row.UnsureRequest = inFlight })); err != nil {
+		if _, err := s.outcomeStep(uid, o.ID, set(item.Key, "starting", "Starting the session…", &wrote, func(row *store.GafferOutcomeSession) { row.UnsureRequest = inFlight })); err != nil {
 			return false
 		}
 		if !wrote {

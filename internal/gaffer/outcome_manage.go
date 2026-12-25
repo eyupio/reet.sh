@@ -217,6 +217,9 @@ func (s *Service) retryPipeline(uid int64, id, key string, revision int64, only 
 				}
 			}
 			row.Note, row.UpdatedAt = "Trying again…", time.Now().UnixMilli()
+			if row.State == "waiting" && needsVM(*o, *row) {
+				row.Note = turnNote(true)
+			}
 			o.State, o.Note = "starting", ""
 			found = true
 			return true

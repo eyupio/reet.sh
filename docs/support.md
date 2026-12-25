@@ -36,7 +36,8 @@ tickets exist.
 
 A reply from a team manager counts as the team answering, so the ticket waits
 on the requester. The same reply from an instance administrator also waits on
-the requester. Internal notes change neither the status nor the time the
+the requester. A manager or administrator who opened the ticket is its requester:
+what they write under **Support** puts it back to **Open**. Internal notes change neither the status nor the time the
 requester sees.
 
 ## What a ticket is

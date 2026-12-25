@@ -176,6 +176,64 @@ func TestTeamTicketIsVisibleToManagersNotOtherMembers(t *testing.T) {
 	}
 }
 
+// Support reads its queue by status and by what it is told, so a requester's reply that counted as an answer was lost.
+func TestWhoeverOpenedATicketRepliesAsItsRequester(t *testing.T) {
+	m := newMailSrv(t)
+	owner := setupMailOwner(t, m.srv)
+	hash, _ := auth.HashPassword("long-enough-password")
+	for email, role := range map[string]string{"manager@example.com": "member", "admin@example.com": "admin"} {
+		if _, err := m.st.CreateUser(email, role, role, hash); err != nil {
+			t.Fatal(err)
+		}
+	}
+	code, body := doClient(t, owner, m.srv, "POST", "/api/v2/groups", `{"name":"Platform","kind":"team"}`)
+	var groups struct {
+		Groups []store.Group `json:"groups"`
+	}
+	if code != 200 || json.Unmarshal([]byte(body), &groups) != nil || len(groups.Groups) != 1 {
+		t.Fatalf("create group: %d %s", code, body)
+	}
+	gid := strconv.FormatInt(groups.Groups[0].ID, 10)
+	if code, body := doClient(t, owner, m.srv, "POST", "/api/v2/groups/"+gid+"/members", `{"email":"manager@example.com","role":"manager"}`); code != 200 {
+		t.Fatalf("add manager: %d %s", code, body)
+	}
+
+	for _, tc := range []struct{ name, email, group string }{
+		{"a manager of the ticket's team", "manager@example.com", gid},
+		{"an instance administrator", "admin@example.com", "0"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			opener := ticketSignIn(t, m.srv, tc.email, "long-enough-password")
+			code, body := doClient(t, opener, m.srv, "POST", "/api/v2/tickets", `{"subject":"Laptop","body":"It will not boot","groupId":`+tc.group+`}`)
+			var opened struct {
+				Ticket store.Ticket `json:"ticket"`
+			}
+			if code != 201 || json.Unmarshal([]byte(body), &opened) != nil {
+				t.Fatalf("open: %d %s", code, body)
+			}
+			id := strconv.FormatInt(opened.Ticket.ID, 10)
+			if code, body := doClient(t, owner, m.srv, "POST", "/api/v2/admin/tickets/"+id+"/reply", `{"body":"Try charging it"}`); code != 200 {
+				t.Fatalf("answer: %d %s", code, body)
+			}
+			sendQueue(t, m.q)
+			before := len(m.fake.Messages())
+
+			code, body = doClient(t, opener, m.srv, "POST", "/api/v2/tickets/"+id+"/reply", `{"body":"Still nothing"}`)
+			if code != 200 || !strings.Contains(body, `"status":"open"`) || !strings.Contains(body, `"authorKind":"user"`) {
+				t.Errorf("the requester's reply did not reopen the ticket: %d %s", code, body)
+			}
+			sendQueue(t, m.q)
+			told := false
+			for _, msg := range m.fake.Messages()[before:] {
+				told = told || msg.To == "owner@example.com"
+			}
+			if !told {
+				t.Error("support was not told about the requester's reply")
+			}
+		})
+	}
+}
+
 func TestTicketValidationAndGroupAccess(t *testing.T) {
 	m := newMailSrv(t)
 	setupMailOwner(t, m.srv)

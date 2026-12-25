@@ -1465,8 +1465,7 @@
     {#each startLines as item (item.start.requestId)}
       {@const { start, said, problem, busy } = item}{@const bad = !!said || start.state === 'failed'}
       <div class="notice of-start" class:bad role={bad ? 'alert' : 'status'}><span>{startStands(item)}{#if problem}{' '}<Sentence text={problem} />{/if}</span>
-        {#if cutOff(item) && !item.restarted}<a href="/sessions">Sessions</a>{/if}
-        {#if changesSetup(item)}<button type="button" class="btn quiet" disabled={busy} aria-busy={busy || undefined} onclick={() => void changeSetup(start.requestId)}>Change the setup</button>
+        {#if cutOff(item) && !item.restarted}<a href="/sessions">Sessions</a>{/if}{#if changesSetup(item)}<button type="button" class="btn quiet" disabled={busy} aria-busy={busy || undefined} onclick={() => void changeSetup(start.requestId)}>Change the setup</button>
         {:else if item.href}<a href={item.href} onclick={() => passText(item)}>Open it</a>
         {:else if !said}<a href={startHref(start)}>Open it</a>{/if}
         <button type="button" class="btn quiet" onclick={() => dropStart(start.requestId)}>Dismiss</button>

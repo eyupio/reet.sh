@@ -31,6 +31,14 @@ func (s *Service) SetPipelineVMs(v PipelineVMs) {
 	s.vms = v
 }
 
+// turnNote is what a pipeline says while it waits for its turn. inVM is whether that is its turn to make a microVM.
+func turnNote(inVM bool) string {
+	if inVM {
+		return "Waiting for its turn to make a microVM."
+	}
+	return "Waiting its turn."
+}
+
 // prepareVM gives a pipeline of an each-in-a-VM outcome its VM before its first
 // stage starts. ok is false when the pipeline is not ready to start: keep is
 // then what runOutcomeSession answers (false leaves it for the next start).
@@ -50,7 +58,7 @@ func (s *Service) prepareVM(ctx context.Context, o store.GafferOutcome, item sto
 		return after, item
 	}
 	set := func(state, note string, vm *store.GafferPipelineVM) (store.GafferOutcome, bool) {
-		after, err := s.outcomeStep(uid, o.ID, setOutcomeSession(item.Key, state, note, &wrote, func(row *store.GafferOutcomeSession) {
+		after, err := s.outcomeStep(uid, o.ID, setUnlessStopped(item.Key, state, note, &wrote, func(row *store.GafferOutcomeSession) {
 			if vm != nil {
 				row.VM = vm
 			}
@@ -65,18 +73,33 @@ func (s *Service) prepareVM(ctx context.Context, o store.GafferOutcome, item sto
 		return o, item, false, true
 	}
 	resume, placed := "", false
+	var idle *store.GafferPipelineVM
 	if item.VM != nil {
 		// One that failed went with its failure, so another needs a place as the first did.
 		resume, placed = item.VM.Name, item.VM.Name != "" && item.VM.State != "failed"
+		if item.VM.State == "preparing" {
+			// Left by a restart: nothing is at work on it while the pipeline waits.
+			idle = &store.GafferPipelineVM{Host: o.AgentID, Name: resume, State: "waiting"}
+		}
 	}
+	const noPlace = "Waiting for a microVM place: this machine holds no more. This starts when one is free."
 	// One VM is made at a time, so the places counted below are not claimed twice.
-	s.vmMake.Lock()
+	if !s.vmMake.TryLock() {
+		if item.Note != turnNote(true) && item.Note != noPlace {
+			set(item.State, turnNote(true), idle)
+		}
+		s.vmMake.Lock()
+	}
 	if free, known := vms.Free(uid, o.AgentID); known && free < 1 && !placed {
 		s.vmMake.Unlock()
-		note := "Waiting for a microVM place: this machine holds no more. This starts when one is free."
 		// Its turn on the machine is given back: the pipeline that frees a VM may be waiting for one.
-		if item.Note != note || item.Place != "" {
-			if _, err := s.outcomeStep(uid, o.ID, setOutcomeSession(item.Key, item.State, note, &wrote, func(row *store.GafferOutcomeSession) { row.Place = "" })); err != nil {
+		if item.Note != noPlace || item.Place != "" {
+			if _, err := s.outcomeStep(uid, o.ID, setUnlessStopped(item.Key, item.State, noPlace, &wrote, func(row *store.GafferOutcomeSession) {
+				row.Place = ""
+				if idle != nil {
+					row.VM = idle
+				}
+			})); err != nil {
 				return o, item, false, false
 			}
 		}

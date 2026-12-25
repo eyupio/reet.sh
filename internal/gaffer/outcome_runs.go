@@ -719,6 +719,9 @@ func (s *Service) planOutcome(uid int64, in OutcomeInput) (o store.GafferOutcome
 	} else if in.VMIfRoom && s.vmRoom(uid, project, sessions) == nil {
 		in.EachInVM = true
 	}
+	for i := range sessions {
+		sessions[i].Note = turnNote(in.EachInVM)
+	}
 	if !validBalanceBelow(in.BalanceBelow) {
 		return o, false, invalid("balance", "Choose between 5 and 90 percent for when a backup takes over.")
 	}
@@ -818,7 +821,7 @@ func outcomePieces(items []OutcomeSession, tool, model, effort, provider string,
 		if err != nil {
 			return nil, err
 		}
-		piece := store.GafferOutcomeSession{Key: string(rune('a' + from + i)), Title: title, Prompt: prompt, RequestID: request, Note: "Waiting its turn.", AutoMerge: autoMerge}
+		piece := store.GafferOutcomeSession{Key: string(rune('a' + from + i)), Title: title, Prompt: prompt, RequestID: request, Note: turnNote(false), AutoMerge: autoMerge}
 		if item.AutoMerge != nil {
 			piece.AutoMerge = *item.AutoMerge
 		}
@@ -1439,6 +1442,16 @@ func setOutcomeSession(key, state, note string, wrote *bool, more func(*store.Ga
 			}
 		}
 		return false
+	}
+}
+
+// setUnlessStopped is setOutcomeSession for what comes before a launch is sent: once the person has stopped the outcome
+// it writes nothing, so nothing more is started. What a launch that was sent leads to is written after a stop too.
+func setUnlessStopped(key, state, note string, wrote *bool, more func(*store.GafferOutcomeSession)) func(*store.GafferOutcome) bool {
+	change := setOutcomeSession(key, state, note, wrote, more)
+	return func(o *store.GafferOutcome) bool {
+		*wrote = false
+		return o.State != "stopped" && change(o)
 	}
 }
 
@@ -2146,7 +2159,7 @@ func (s *Service) runOutcomeSession(ctx context.Context, o store.GafferOutcome, 
 		if inFlight == "" {
 			inFlight = launch.RequestID
 		}
-		if _, err := s.outcomeStep(uid, o.ID, setOutcomeSession(item.Key, "starting", "Starting the session…", &wrote, func(row *store.GafferOutcomeSession) { row.UnsureRequest = inFlight })); err != nil {
+		if _, err := s.outcomeStep(uid, o.ID, setUnlessStopped(item.Key, "starting", "Starting the session…", &wrote, func(row *store.GafferOutcomeSession) { row.UnsureRequest = inFlight })); err != nil {
 			return false
 		}
 		if !wrote {

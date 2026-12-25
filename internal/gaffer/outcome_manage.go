@@ -335,6 +335,7 @@ func (s *Service) addPipelinesOnce(uid int64, id string, in AddPipelinesInput) (
 	for i := range pieces {
 		// An added pipeline stops at Ready to merge whatever the request says; its Merge line can change that afterwards.
 		pieces[i].AutoMerge = false
+		pieces[i].Note = turnNote(current.EachInVM)
 	}
 	for _, piece := range pieces {
 		if len(piece.Stages) == 0 && len(OutcomePromptImages(piece.Prompt, current.Images)) > MaxOutcomePromptBytes {

@@ -125,6 +125,17 @@ test('the ready line names what was made', () => {
   assert.equal(s.readyLine(done([step('machine', 'done'), step('skills', 'skipped'), step('agent', 'done')])), 'Ready in 21 s. OpenCode.')
 })
 
+test('a plain terminal: its ready line, and whether its microVM is empty', () => {
+  const shell = over => start({ state: 'started', tool: '', ...over })
+  const line = (where, names, ms) => s.readyLine(shell({ where, steps: names.map(name => step(name, 'done')), endedAt: 1000 + ms }))
+  assert.equal(line('machine', ['machine', 'shell'], 1000), 'Ready in 1 s. The terminal.')
+  assert.equal(line('vm', ['machine', 'code', 'shell'], 48000), 'Ready in 48 s. microVM, code and the terminal.')
+  assert.equal(s.emptyVM(shell({ where: 'vm' })), true)
+  assert.equal(s.emptyVM(shell({ where: 'vm', repo: 'acme/site', from: 'github' })), false)
+  assert.equal(s.emptyVM(shell({ where: 'vm', from: 'folder' })), false)
+  assert.equal(s.emptyVM(shell({ where: 'machine' })), false)
+})
+
 test('what can be done with a start', () => {
   const actions = over => s.startActions(start({ canStop: false, ...over }))
   const failed = over => actions({ state: 'failed', canRetry: true, ...over })
@@ -289,6 +300,12 @@ test('the calls of a start', async () => {
   await api.postStart({ agentId: 'm1', requestId: 'r1', title: 'T', where: 'vm', repo: 'a/b', from: 'github', images: 2, tool: 'claude', prompt: 'two words', dir: '', yolo: false, structured: true })
   assert.equal(calls[0].url, '/api/v2/terminal/starts')
   assert.deepEqual(JSON.parse(calls[0].init.body), { agentId: 'm1', requestId: 'r1', title: 'T', cols: 100, rows: 30, tool: 'claude', prompt: 'two words', structured: true, where: 'vm', repo: 'a/b', from: 'github', images: 2 })
+  // `empty` goes only when it is so.
+  for (const empty of [true, false]) {
+    calls = fetchReplying(202, {})
+    await api.postStart({ agentId: 'm1', requestId: 'r1', title: 'T', where: 'vm', empty })
+    assert.equal(JSON.parse(calls[0].init.body).empty, empty || undefined)
+  }
   const sent = async (run, method, path, body) => {
     calls = fetchReplying(200, {})
     await run()

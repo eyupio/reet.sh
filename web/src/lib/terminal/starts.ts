@@ -47,6 +47,7 @@ export type StartLeft = {
 const tool = (start: SessionStart): string => (start.tool ? toolName(start.tool) : 'the terminal')
 const capital = (start: SessionStart): string => (start.tool ? toolName(start.tool) : 'The terminal')
 export const vmName = (start: SessionStart): string => start.vm?.host.split('.')[0] || 'A reet microVM'
+export const emptyVM = (start: SessionStart): boolean => start.where === 'vm' && !start.repo && !start.from
 /** What its project is called: its own once that is listed, before that the one it was asked for, or its repository without the owner. */
 export const projectName = (start: SessionStart, projects: { id: string; name: string }[] = []): string =>
   [start.projectId, start.askedProjectId, start.launch?.projectId].map(id => projects.find(p => p.id === id)).find(Boolean)?.name ?? start.repo?.split('/')[1] ?? ''
@@ -149,7 +150,7 @@ export function readyLine(start: SessionStart): string {
   const made = start.steps.filter(step => step.state !== 'skipped' && (step.name !== 'machine' || start.where === 'vm'))
     .map(step => ({ machine: 'microVM', code: 'code', skills: 'skills', agent: tool(start), shell: tool(start) })[step.name])
   const last = made.pop() ?? tool(start)
-  return `Ready in ${took((start.endedAt ?? start.createdAt) - start.createdAt)}. ${made.length ? `${made.join(', ')} and ` : ''}${last}.`
+  return `Ready in ${took((start.endedAt ?? start.createdAt) - start.createdAt)}. ${made.length ? `${made.join(', ')} and ${last}` : capital(start)}.`
 }
 
 /** The most a message to a start may have, which is more than a chat's own message box takes. */

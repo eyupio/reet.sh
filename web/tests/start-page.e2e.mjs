@@ -179,7 +179,7 @@ async function fits(page, card, what) {
 try {
   for (const [width, theme] of [[390, 'light'], [390, 'dark'], [1440, 'light'], [1440, 'dark']]) {
     const phone = width === 390
-    const { context, page, state, errors, card } = await open({ width, theme, touch: phone }, 'code')
+    const { context, page, state, errors, card, step } = await open({ width, theme, touch: phone }, 'code')
     const see = async name => {
       await page.goto(address(name))
       await expect(card.locator('h2')).not.toHaveText('')
@@ -285,6 +285,9 @@ try {
     await heading('Getting the terminal ready', /^\d:\d\d$/)
     await expect(rows(card)).toHaveCount(3)
     await at(2, '3', 'Start the terminal')
+    await expect(card.locator('.foot p')).toHaveText("The shell's prompt appears here. You can leave this page. reet carries on, and tells you if it can't start.")
+    step('shell', { state: 'failed', steps: stepsAt('code', { state: 'failed', names: ['machine', 'code', 'shell'] }), code: 'invalid_repo', sentence: refused })
+    await expect(card.locator('.foot')).toHaveText('Your choices are kept for 24 hours, or until reet restarts.')
 
     expect(errors).toEqual([])
     expect(state.unexpected).toEqual([])
@@ -529,6 +532,12 @@ try {
     await expect.poll(facts).toEqual([['Machine', 'studio'], ['Project', 'site'], ['Branch', 'Not known yet']])
     step('facts', { where: 'vm', repo: undefined, projectId: undefined, from: undefined, steps: stepsAt('machine', { names: ['machine', 'agent'] }) })
     await expect.poll(facts).toEqual([['Machine', 'Not known yet'], ['On', 'studio'], ['Project', 'None']])
+    // An empty microVM has no code, so no files to change; one with code has them.
+    const files = page.locator('#session-details-panel').getByRole('heading', { name: 'Changed files' })
+    step('facts', { tool: '', steps: stepsAt('machine', { names: ['machine', 'shell'] }) })
+    await expect(files).toHaveCount(0)
+    step('facts', { from: 'github', repo: 'acme/site', steps: stepsAt('machine', { names: ['machine', 'code', 'shell'] }) })
+    await expect(files).toBeVisible()
     await context.close()
   }
 

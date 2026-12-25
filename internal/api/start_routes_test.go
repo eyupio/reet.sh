@@ -611,52 +611,61 @@ func TestHowLongAStartThatEndedIsHeld(t *testing.T) {
 	held("after a day", "paused")
 }
 
-// The starts of other callers, which are only read, do not push out what a person may still try again, and nor do those
-// that started.
+// What is held only for a page that may be looked at again later makes room first, so that all others are held as long as
+// they are without it. The starts of other callers, which are only read, do not push out what a person may still try again.
 func TestWhichOfTooManyStartsAreLetGoOfFirst(t *testing.T) {
-	r := &sessionStarts{}
-	end := func(id, by, phase string) {
+	var r *sessionStarts
+	at := time.Now()
+	end := func(id, by, phase string, ago time.Duration) {
 		t.Helper()
 		key := startKey(1, id)
 		if _, fresh, err := r.add(key, heldStart{in: sessionStartInput{By: by}, phase: startStarting}); !fresh || err != nil {
 			t.Fatal(fresh, err)
 		}
 		r.active.Done()
-		r.update(key, func(h *heldStart) { h.phase = phase })
-		time.Sleep(time.Millisecond) // so that each ended after the one before
+		at = at.Add(time.Millisecond) // so that each ended after the one before
+		r.update(key, func(h *heldStart) { h.phase, h.ended = phase, at.Add(-ago) })
 	}
 	held := func(id string) bool { _, ok := r.get(startKey(1, id)); return ok }
+	for _, by := range []string{"mcp", "gaffer", "machine", "browser"} {
+		r = &sessionStarts{}
+		end("failed this morning", "browser", startFailed, 5*time.Hour)
+		end("refused this morning", "browser", startStarted, 5*time.Hour)
+		r.starts[startKey(1, "refused this morning")].messages = []startMessage{{Failed: true}}
+		for i := range maxStartsEnded + 5 {
+			end("worked "+strconv.Itoa(i), "browser", startStarted, time.Hour)
+		}
+		end("now", by, startStarted, 0)
+		if !held("now") || !held("failed this morning") || !held("refused this morning") {
+			t.Errorf("a start of %s that ends now, and those that wait for their person, are held before what worked an hour ago", by)
+		}
+		if held("worked 7") || !held("worked 8") {
+			t.Errorf("of those that worked an hour ago the oldest go, down to %d in all", maxStartsEnded)
+		}
+	}
+
+	r = &sessionStarts{}
 	if _, _, err := r.add(startKey(1, "running"), heldStart{phase: startStarting}); err != nil {
 		t.Fatal(err)
 	}
 	r.active.Done()
-	end("mine", "browser", startFailed)
-	end("mine too", "browser", startFailed)
+	end("mine", "browser", startFailed, 0)
+	end("mine too", "browser", startStarted, 0)
 	for i := range maxStartsEnded {
-		end(strconv.Itoa(i), []string{"mcp", "gaffer", "machine"}[i%3], startFailed)
+		end(strconv.Itoa(i), []string{"mcp", "gaffer", "machine"}[i%3], startFailed, 0)
 	}
 	if !held("mine") || !held("mine too") || held("0") || held("1") || !held("2") {
 		t.Fatal("the two oldest that no browser started go first")
 	}
 	for i := range maxStartsEnded - 2 {
-		end("worked "+strconv.Itoa(i), "browser", startStarted)
+		end("browser "+strconv.Itoa(i), "browser", []string{startStarted, startFailed}[i%2], 0)
 	}
-	if !held("mine") || !held("worked 0") || held(strconv.Itoa(maxStartsEnded-1)) {
+	if !held("mine") || held(strconv.Itoa(maxStartsEnded-1)) {
 		t.Fatal("every other goes before the browser's do")
 	}
-	end("worked last", "browser", startStarted)
-	if !held("mine") || !held("mine too") || held("worked 0") || !held("worked 1") {
-		t.Fatal("of the browser's own the oldest that started goes first")
-	}
-	for i := range maxStartsEnded - 2 {
-		end("failed "+strconv.Itoa(i), "browser", startFailed)
-	}
-	if !held("mine") || held("worked last") {
-		t.Fatal("every one that started goes before a failed one does")
-	}
-	end("one more", "browser", startFailed)
+	end("one more", "browser", startStarted, 0)
 	if held("mine") || !held("mine too") || !held("one more") || !held("running") {
-		t.Fatal("of the failed ones the oldest goes first, and none that still runs")
+		t.Fatal("of the browser's own the oldest goes first, whatever became of it, and none that still runs")
 	}
 }
 

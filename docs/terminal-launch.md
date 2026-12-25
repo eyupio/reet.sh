@@ -447,7 +447,7 @@ Skills that came while the start asked about them are `done` once it is answered
 | What | At most | Kept |
 | --- | --- | --- |
 | Starts that have not ended | 32 an account, however they were asked for | Until they end |
-| Starts that have ended | 50 an account; those that no browser asked for go first, then those with nothing for their person to see to, and of each kind the oldest | A failed one, one with a message that the chat's queue refused, and a `browser` start that started, 24 hours; any other 10 minutes |
+| Starts that have ended | 50 an account; past that, the first to go are the `browser` starts that started more than 10 minutes ago with nothing for their person to see to, then those that no browser asked for, then the other `browser` starts, and of each kind the oldest | A failed one, one with a message that the chat's queue refused, and a `browser` start that started, 24 hours; any other 10 minutes |
 | Clones and new microVMs at work | 5 an account, with those of the clone route | |
 | An unanswered question | | 2 hours, then the start fails with `pause_expired` |
 | Images | 20 a start, 5 MiB each, 50 MiB a start, 200 MiB an account | 1 hour for a start to take them; then until its session has started, it is stopped or it is no longer held |

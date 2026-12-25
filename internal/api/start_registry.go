@@ -12,8 +12,8 @@ import (
 const (
 	// maxStartsRunning is how many starts one account may have that have not ended, on machines and in VMs alike.
 	maxStartsRunning = 32
-	// maxStartsEnded is how many ended starts one account has held for it. Of more the oldest go: first those that no
-	// browser asked for, then those that do not wait for their person.
+	// maxStartsEnded is how many ended starts one account has held for it. Of more the oldest go: first those that are
+	// held past cloneKept with nothing for their person to see to, then those that no browser asked for.
 	maxStartsEnded = 50
 	// startKept is how long a start that waits for its person can still be read, and one that started for a browser,
 	// which reads it only while its page is looked at. Any other that ended is kept for cloneKept, as a clone job is.
@@ -225,9 +225,9 @@ func (r *sessionStarts) forget(now time.Time) {
 	for _, keys := range ended {
 		last := func(k string) int {
 			switch h := r.starts[k]; {
-			case h.in.By != "browser":
+			case now.Sub(h.ended) > cloneKept && !h.waits():
 				return 0
-			case !h.waits():
+			case h.in.By != "browser":
 				return 1
 			}
 			return 2

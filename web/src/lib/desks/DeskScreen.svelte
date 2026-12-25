@@ -564,15 +564,23 @@
     if (stoppedStart(start)) return start.state === 'stopped' ? `${name} was stopped.` : `${name} is being stopped.`
     return start.state === 'started' ? `${name} has started. It is in Sessions.` : `${name} is still starting. It will be in Sessions.`
   }
-  /** What becomes of the text that a start was left with, from where it stands. */
+  /** Whether the line of a start has Change the setup. Nobody here reads when a stop on the desk before has ended, so there the press does. */
+  const changesSetup = (item: DeskStart) => item.restarted || item.start.state === 'stopped' || (item.start.state === 'stopping' && !item.said && leftStarts.includes(item))
+  /** What becomes of the text that a start was left with, by what can be done from its card or its line. */
   function unsentStands(item: DeskStart) {
-    const { start, said, restarted, unkept } = item, can = startActions(start, sessionRuns(start, sessions))
+    const { start, said, unkept } = item
+    const again = 'Not sent. It goes along when you start again.', opened = 'Not sent yet. Open it to send it.', over = 'This was not sent. Copy it if you still need it.'
     if (unkept) return 'This was not sent, and this browser cannot keep it. Copy it before you leave.'
-    if (restarted || stoppedStart(start) || can.includes('retry') || can.includes('change')) return 'Not sent. It goes along when you start again.'
-    if (can.includes('open')) return 'Not sent yet. Open it to send it.'
-    if (said || start.state === 'failed') return 'This was not sent. Copy it if you still need it.'
+    if (said) return changesSetup(item) ? again : over
+    if (stoppedStart(start)) return again
+    if (start.state === 'failed') {
+      const can = startActions(start, sessionRuns(start, sessions))
+      // Only the card has the buttons for that. A line leads to the page that has them.
+      if (can.includes('retry') || can.includes('change')) return item === stepsOf ? again : opened
+      return can.includes('open') ? opened : over
+    }
     // Nobody here reads one of the desk before, so its chat is given the text where it is opened.
-    return leftStarts.includes(item) ? 'Not sent yet. Open it to send it.' : 'Not sent yet. It goes into the chat’s box once the chat has started.'
+    return leftStarts.includes(item) ? opened : 'Not sent yet. It goes into the chat’s box once the chat has started.'
   }
   const startOf = (id: string) => [...agentStarts, ...leftStarts].find(item => item.start.requestId === id)
   /** Changes what is known of a start, wherever it is by now. */
@@ -1452,9 +1460,9 @@
     {/if}
     {#if reopenNotice}<p class="notice done" role="status">{reopenNotice} <button type="button" class="btn quiet" onclick={() => (reopenNotice = '')}>Dismiss</button></p>{/if}
     {#each startLines as item (item.start.requestId)}
-      {@const { start, said, problem, busy, restarted } = item}{@const bad = !!said || start.state === 'failed'}
+      {@const { start, said, problem, busy } = item}{@const bad = !!said || start.state === 'failed'}
       <div class="notice of-start" class:bad role={bad ? 'alert' : 'status'}><span>{startStands(item)}{#if problem}{' '}<Sentence text={problem} />{/if}</span>
-        {#if restarted || stoppedStart(start)}<button type="button" class="btn quiet" disabled={busy} aria-busy={busy || undefined} onclick={() => void changeSetup(start.requestId)}>Change the setup</button>{:else if !said || item.href}<a href={item.href ?? startHref(start)}>Open it</a>{/if}
+        {#if changesSetup(item)}<button type="button" class="btn quiet" disabled={busy} aria-busy={busy || undefined} onclick={() => void changeSetup(start.requestId)}>Change the setup</button>{:else if !said || item.href}<a href={item.href ?? startHref(start)}>Open it</a>{/if}
         <button type="button" class="btn quiet" onclick={() => dropStart(start.requestId)}>Dismiss</button>
         {#if item.unsent}{@render unsentText(item)}{/if}</div>
     {/each}

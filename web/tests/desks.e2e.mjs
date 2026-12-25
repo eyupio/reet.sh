@@ -4161,6 +4161,8 @@ try {
     await expect(where.locator('.unsent p').first()).toHaveText(sentence)
     expect(await where.locator('.unsent .text').innerText()).toBe(rest)
   }
+  /** What can be done from the line, beside which the sentence has to be true. */
+  const offers = names => expect(sweep.locator('a, button')).toHaveText(names)
   const onItsWay = 'Not sent yet. It goes into the chat’s box once the chat has started.', again = 'Not sent. It goes along when you start again.', opened = 'Not sent yet. Open it to send it.'
   const notKept = 'This was not sent, and this browser cannot keep it. Copy it before you leave.', over = 'This was not sent. Copy it if you still need it.'
   const box = page.getByRole('textbox', { name: 'Message OpenCode', exact: true }), sweep = startLine('Sweep the logs')
@@ -4214,6 +4216,7 @@ try {
     const id = await handOver()
     await page.keyboard.press('Escape')
     await shows(sweep, onItsWay)
+    await offers(['Open it', 'Dismiss'])
     const asked = page.waitForResponse(async response => response.url().endsWith(`/starts/${id}`) && !!(await response.json()).session)
     starts.step(id, { session: { id: 'sess-new-asked', agentId: agent, title: 'Sweep the logs' }, steps: stepsAt('agent', { names: three }) })
     await asked
@@ -4221,8 +4224,7 @@ try {
     for (const next of [true, false]) {
       await expect(sweep).toContainText('reet no longer holds the start of “Sweep the logs”. If its session began, it is in Sessions.')
       await shows(sweep, over)
-      await expect(sweep.getByRole('link')).toHaveCount(0)
-      await expect(sweep.getByRole('button')).toHaveText(['Dismiss'])
+      await offers(['Dismiss'])
       if (next) await goTo('prod deploy', 'split desk')
     }
   }
@@ -4232,6 +4234,7 @@ try {
     starts.drop(await handOver())
     await expect(sweep).toContainText('reet no longer holds the start of “Sweep the logs”.')
     await shows(sweep, again)
+    await offers(['Change the setup', 'Dismiss'])
     await sweep.getByRole('button', { name: 'Change the setup' }).click()
     const id = await send()
     await shows(agentPage, onItsWay)
@@ -4242,43 +4245,79 @@ try {
     await page.keyboard.press('Escape')
     await expect(sweep).toContainText('“Sweep the logs” is being stopped.')
     await shows(sweep, again)
+    await offers(['Open it', 'Dismiss']) // until the stop has ended, as on the card
     starts.step(id, { state: 'stopped', steps: stepsAt('code', { state: 'stopped', names: three }) })
     await expect(sweep).toContainText('“Sweep the logs” was stopped.')
     await shows(sweep, again)
+    await offers(['Change the setup', 'Dismiss'])
     const size = page.viewportSize()
     await page.setViewportSize({ width: 1600, height: 900 }) // with room for it beside the line
     const [text, press] = await Promise.all([sweep.locator('.unsent'), sweep.getByRole('button', { name: 'Dismiss' })].map(one => one.boundingBox()))
     expect(text.y, 'the text is under its line').toBeGreaterThanOrEqual(press.y + press.height)
     await page.setViewportSize(size)
     await sweep.getByRole('button', { name: 'Change the setup' }).click()
-    await send()
+    const next = await send()
     await shows(agentPage, onItsWay)
+    // The next desk is not told when a stop has ended, so it offers that at once: the press reads the start first.
+    starts.step(next, { state: 'stopping' })
+    await expect(startCard.getByRole('heading')).toHaveText('Stopping…')
+    await page.keyboard.press('Escape')
+    await goTo('prod deploy', 'split desk')
+    await expect(sweep).toContainText('“Sweep the logs” is being stopped.')
+    await shows(sweep, again)
+    await offers(['Change the setup', 'Dismiss'])
   }
   {
-    // Failed, and tried again on its own page.
+    // Failed, then let go of, and tried again after that: nothing on this desk does anything more with it, also once its session turns
+    // out to run.
+    await chatDesk()
+    const id = await handOver()
+    failStart(id, { session: { id: 'sess-new-lost', agentId: agent, title: 'Sweep the logs' } })
+    await shows(agentPage, again)
+    starts.drop(id)
+    await onCard('Try again').click()
+    await expect(sweep).toContainText('reet no longer holds the start of “Sweep the logs”. If its session began, it is in Sessions.')
+    await offers(['Dismiss'])
+    await shows(sweep, over)
+    sessions = [{ ...running('sess-new-lost', 'Sweep the logs'), tool: 'opencode', structured: true }, ...sessions]
+    const listed = page.waitForResponse(async response => /\/terminal\/sessions(\?|$)/.test(response.url()) && (await response.text()).includes('sess-new-lost'))
+    await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange'))) // which reads the sessions again
+    await listed
+    await quiet()
+    await shows(sweep, over)
+  }
+  {
+    // Failed, and tried again on its own page: its line has no button for that.
     await chatDesk()
     failStart(await handOver())
     await expect(onCard('Try again')).toBeVisible()
     await page.keyboard.press('Escape')
     await expect(sweep).toHaveRole('alert')
-    await shows(sweep, again)
+    await shows(sweep, opened)
+    await offers(['Open it', 'Dismiss'])
     await sweep.getByRole('link', { name: 'Open it' }).click()
     await expect(box).toHaveValue(rest)
     await page.getByRole('button', { name: 'Try again', exact: true }).click()
     await expect(box).toBeEditable()
     await expect(box).toHaveValue(rest)
   }
-  {
-    // One that lost touch and cannot be tried again, until its session turns out to run.
+  // One that lost touch and cannot be tried again, until its session turns out to run: on its card, and on its line.
+  for (const line of [false, true]) {
     await chatDesk()
     failStart(await handOver(), { uncertain: true, canRetry: false, code: undefined, sentence: 'reet lost touch with that machine.', steps: stepsAt('agent', { state: 'failed', names: three }), session: { id: 'sess-new-lost', agentId: agent, title: 'Sweep the logs' } })
     await expect(onCard('Sessions')).toBeVisible()
     await shows(agentPage, over)
+    if (line) {
+      await page.keyboard.press('Escape')
+      await shows(sweep, over)
+      await offers(['Open it', 'Dismiss'])
+    }
     sessions = [{ ...running('sess-new-lost', 'Sweep the logs'), tool: 'opencode', structured: true }, ...sessions]
     await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange'))) // which reads the sessions again
-    await expect(onCard('Open session')).toBeVisible()
-    await shows(agentPage, opened)
-    await onCard('Open session').click()
+    await shows(line ? sweep : agentPage, opened)
+    if (line) await sweep.getByRole('link', { name: 'Open it' }).click()
+    await page.getByRole('button', { name: 'Open session', exact: true }).click()
+    await expect(page).toHaveURL(/[?&]session=sess-new-lost$/)
     await expect(box).toHaveValue(rest)
   }
   {
@@ -4290,6 +4329,7 @@ try {
       await goTo('prod deploy', 'split desk')
       await expect(sweep).toContainText('“Sweep the logs” is still starting. It will be in Sessions.')
       await shows(sweep, opened)
+      await offers(['Open it', 'Dismiss'])
       if (since) startThere(agent, id)
       await sweep.getByRole('link', { name: 'Open it' }).click()
       if (since) await expect(page).toHaveURL(/[?&]session=sess-new-/)

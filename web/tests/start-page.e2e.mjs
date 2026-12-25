@@ -532,12 +532,15 @@ try {
     await expect.poll(facts).toEqual([['Machine', 'studio'], ['Project', 'site'], ['Branch', 'Not known yet']])
     step('facts', { where: 'vm', repo: undefined, projectId: undefined, from: undefined, steps: stepsAt('machine', { names: ['machine', 'agent'] }) })
     await expect.poll(facts).toEqual([['Machine', 'Not known yet'], ['On', 'studio'], ['Project', 'None']])
-    // An empty microVM has no code, so no files to change; one with code has them.
+    // A start with no Code step, as an empty microVM's, has no files to change; one with code has them.
     const files = page.locator('#session-details-panel').getByRole('heading', { name: 'Changed files' })
     step('facts', { tool: '', steps: stepsAt('machine', { names: ['machine', 'shell'] }) })
     await expect(files).toHaveCount(0)
     step('facts', { from: 'github', repo: 'acme/site', steps: stepsAt('machine', { names: ['machine', 'code', 'shell'] }) })
     await expect(files).toBeVisible()
+    // A terminal in the machine's home folder brings no code either.
+    step('facts', { where: 'machine', from: undefined, repo: undefined, steps: stepsAt('machine', { names: ['machine', 'shell'] }) })
+    await expect(files).toHaveCount(0)
     await context.close()
   }
 

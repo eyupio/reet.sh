@@ -125,15 +125,11 @@ test('the ready line names what was made', () => {
   assert.equal(s.readyLine(done([step('machine', 'done'), step('skills', 'skipped'), step('agent', 'done')])), 'Ready in 21 s. OpenCode.')
 })
 
-test('a plain terminal: its ready line, and whether its microVM is empty', () => {
+test('the ready line of a plain terminal', () => {
   const shell = over => start({ state: 'started', tool: '', ...over })
   const line = (where, names, ms) => s.readyLine(shell({ where, steps: names.map(name => step(name, 'done')), endedAt: 1000 + ms }))
   assert.equal(line('machine', ['machine', 'shell'], 1000), 'Ready in 1 s. The terminal.')
   assert.equal(line('vm', ['machine', 'code', 'shell'], 48000), 'Ready in 48 s. microVM, code and the terminal.')
-  assert.equal(s.emptyVM(shell({ where: 'vm' })), true)
-  assert.equal(s.emptyVM(shell({ where: 'vm', repo: 'acme/site', from: 'github' })), false)
-  assert.equal(s.emptyVM(shell({ where: 'vm', from: 'folder' })), false)
-  assert.equal(s.emptyVM(shell({ where: 'machine' })), false)
 })
 
 test('what can be done with a start', () => {

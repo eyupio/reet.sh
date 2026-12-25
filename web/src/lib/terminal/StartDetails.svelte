@@ -1,6 +1,6 @@
 <script lang="ts">
   import type { SessionStart } from './api'
-  import { emptyVM, vmName } from './starts'
+  import { vmName } from './starts'
 
   // The facts of a start, where its session's stand. One that is not known yet has a bar in its place.
   let { start, project }: { start: SessionStart; /** What its project is called, once that is known. */ project?: string } = $props()
@@ -23,7 +23,7 @@
     {/each}
   </dl>
 </section>
-{#if !emptyVM(start)}
+{#if start.steps.some(step => step.name === 'code')}
   <section>
     <h3>Changed files</h3>
     <p>Shown once the code is there.</p>

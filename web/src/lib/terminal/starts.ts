@@ -152,6 +152,9 @@ export function readyLine(start: SessionStart): string {
   return `Ready in ${took((start.endedAt ?? start.createdAt) - start.createdAt)}. ${made.length ? `${made.join(', ')} and ${last}` : capital(start)}.`
 }
 
+/** Whether a start's steps stay over the terminal that it opened. Where that is on a machine with no code, nothing was waited for. */
+export const showsSteps = (start: SessionStart): boolean => !start.structured && (start.where === 'vm' || start.steps.some(step => step.name === 'code'))
+
 /** The most a message to a start may have, which is more than a chat's own message box takes. */
 export const START_MESSAGE_BYTES = 8000
 

@@ -132,6 +132,15 @@ test('the ready line of a plain terminal', () => {
   assert.equal(line('vm', ['machine', 'code', 'shell'], 48000), 'Ready in 48 s. microVM, code and the terminal.')
 })
 
+test('whether the steps stay over what opened', () => {
+  const shows = (where, names, over) => s.showsSteps(start({ state: 'started', tool: '', structured: false, where, steps: names.map(name => step(name, 'done')), ...over }))
+  assert.equal(shows('vm', ['machine', 'shell']), true)
+  assert.equal(shows('machine', ['machine', 'code', 'shell']), true)
+  assert.equal(shows('machine', ['machine', 'shell']), false)
+  assert.equal(shows('vm', ['machine', 'code', 'skills', 'agent'], { tool: 'claude' }), true)
+  assert.equal(shows('vm', ['machine', 'code', 'skills', 'agent'], { tool: 'claude', structured: true }), false)
+})
+
 test('what can be done with a start', () => {
   const actions = over => s.startActions(start({ canStop: false, ...over }))
   const failed = over => actions({ state: 'failed', canRetry: true, ...over })

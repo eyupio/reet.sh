@@ -32,7 +32,7 @@
   import StartDetails from './StartDetails.svelte'
   import StartReady from './StartReady.svelte'
   import StartView from './StartView.svelte'
-  import { addedTo, letGo, newerView, projectName, reached, sentAs, sessionRuns, standIn, startRefusal, startRows, startTone, startVMs, startWord, type StartAction, type StartForm, type StartLeft, type StartWriting, wholeOf } from './starts'
+  import { addedTo, letGo, newerView, projectName, reached, sentAs, sessionRuns, showsSteps, standIn, startRefusal, startRows, startTone, startVMs, startWord, type StartAction, type StartForm, type StartLeft, type StartWriting, wholeOf } from './starts'
   import { followStart, machinesFor, pressRefusal, pressStart, retries, setupFor, setupOf, toDraft, Writing, type StartAgain } from './actOnStart.svelte'
   import StatusBar from './StatusBar.svelte'
   import CommandPalette from './CommandPalette.svelte'
@@ -235,8 +235,10 @@
   const machine = $derived(known.find(item=>item.agentId===shownAgent))
   const startProject = $derived(startView && projectName(startView, projects))
   const startRuns = $derived.by(()=>{const start=startView,all=sessions;return !!start&&sessionRuns(start,all)})
-  /** The start that the open session came from, for as long as the listing names it: its line is in the chat. */
-  const opened = $derived.by(()=>{const id=selectedSession,all=starts;return id?all.find(item=>item.state==='started'&&item.session?.id===id):undefined})
+  // The starts whose steps were put away, and whether those of the others are open over the terminal, both until a reload.
+  let putAway=$state.raw<string[]>([]), stepsOpen=$state<Record<string,boolean>>({})
+  /** The start that the open session came from, for as long as the listing names it: its line is in the chat, or over the terminal. */
+  const opened = $derived.by(()=>{const id=selectedSession,all=starts,away=putAway;return id?all.find(item=>item.state==='started'&&item.session?.id===id&&!away.includes(item.requestId)):undefined})
   const startState = $derived(!startView || session ? undefined : { word: startWord(startView), tone: startTone(startView) })
   // How the open session can be continued, by chat history (also for a chat that ended in its TUI) or its terminal resume.
   // A chat or session that ran in a destroyed reet microVM carries on in a new one, fresh: its history went with the disk.
@@ -366,9 +368,9 @@
   $effect(()=>{
     const start=startView,pane=startPane,all=sessions,listed=startListed,writing=startWriting
     if(start?.state!=='started'||!start.session||!start.launch||!pane||unsettled(start.requestId,writing))return
-    if(listed===start.requestId||all.some(item=>item.id===start.session?.id))untrack(()=>becomeSession(start.session!,pane))
+    if(listed===start.requestId||all.some(item=>item.id===start.session?.id))untrack(()=>becomeSession(start,start.session!,pane))
   })
-  function becomeSession(session:Pick<TerminalSession,'id'|'agentId'>,pane:StartView){
+  function becomeSession(from:SessionStart,session:Pick<TerminalSession,'id'|'agentId'>,pane:StartView){
     const left=pane.leave(),focused=!left.focused&&workspace?.querySelector('.start-view')?.contains(document.activeElement)
     const draft=left.text&&restoreDraft(session.id)?.chat
     if(draft){
@@ -379,7 +381,8 @@
     startWriting.text=''
     openSession(session)
     startLeft=left
-    if(focused)void focusPanel('.start-ready button')
+    stepsOpen[from.requestId]=!phone&&innerWidth>650
+    if(focused&&from.structured)void focusPanel('.start-ready button') // a terminal takes the keyboard itself
     void tick().then(()=>{startLeft=undefined}) // only the chat that opens now goes on with it
   }
   // What was written to a start whose page has been left goes to its session's chat once that is there: into its box, or
@@ -433,6 +436,18 @@
     if(focused)void focusPanel('.chat-pane .composer-input') // the line goes, with the button
     return ''
   }
+  /** Puts the steps over the terminal away at once, and back with why when the server did not. */
+  function putStepsAway(id:string){
+    error='';putAway=[...putAway,id];focusShell()
+    void dismissStart(id).catch(e=>{
+      if(e instanceof TerminalError&&e.status===404)return
+      putAway=putAway.filter(item=>item!==id);error=startRefusal(e)
+    })
+  }
+  // On a touch screen the pane has the keyboard and not its input, which would bring the on-screen one up over the shell.
+  function focusShell(){void tick().then(()=>{if(matchMedia('(pointer:coarse)').matches)workspace?.querySelector<HTMLElement>('.stage > .pane')?.focus();else terminal?.focus()})}
+  // The steps went by themselves, as they were put away in another tab, with the keyboard on them.
+  $effect.pre(()=>{if(!opened&&workspace?.querySelector('.start-ready.terminal')?.contains(document.activeElement))focusShell()})
   function openStart(start:SessionStart){if(selectedStart!==start.requestId)startPage++;showStart(start)}
   function showStart(start:SessionStart){
     if(!starts.some(item=>item.requestId===start.requestId))starts=[start,...starts]
@@ -1113,6 +1128,10 @@
               {/if}
 
             {:else}
+              {#if opened && showsSteps(opened)}
+                {@const start = opened}
+                <StartReady {start} project={projectName(start, projects)} terminal bind:open={stepsOpen[start.requestId]} ondismiss={() => putStepsAway(start.requestId)} />
+              {/if}
               <TerminalPane bind:actions={terminal} chrome={phone || 'state'} {keyboard} headerTheatre footnote={phone || !session.tool ? '' : `Approvals: ${session.yolo ? 'YOLO' : 'Ask me'}`} holdSize={sidePanel.resizing || contextResizing} sessionsVisible={shown!=='closed'} onsessions={paneSessions} bind:theatre {session} historySupported={machine?.capabilities?.commandHistory??false} uploadsSupported={machine?.capabilities?.uploads??false} uploadsOff={machine?.capabilities?.uploadsOff??false} host={machine?.host || 'Unavailable machine'} user={machine?.capabilities?.osUser || ''} onrename={() => openAction('rename')} onend={() => openAction('end')} onarchive={() => openAction('archive')} archiveDisabled={actionBusy} actionDisabled={actionBusy || machine?.serverEnabled === false} />
             {/if}
           {/key}
@@ -1183,6 +1202,7 @@ reet agent service install</pre><CopyButton text={'reet agent stop\nreet agent s
   .workspace.theatre .workspace-toolbar{display:none}
   /* Keyboard focus layout (phones only, see keyboardLikelyOpen): the terminal toolbar keeps Show sessions. */
   .workspace.keyboard .workspace-toolbar{display:none}
+  .workspace:is(.theatre,.keyboard) :global(.start-ready.terminal){display:none}
   /* A phone's session screen has its own back arrow in the slim header (held sideways the header gives its rows to the terminal, so the toolbar keeps its arrow). */
   .side-terminal-head { display: flex; align-items: center; gap: 8px; padding: 8px 12px; border-bottom: 1px solid var(--line-soft); background: var(--bg-sunk); }
   .side-terminal-head strong { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 0.875rem; }

@@ -98,7 +98,7 @@ try {
  await terminalDialog.getByLabel('New session name').fill('Configured shell')
  expect(new URL(page.url()).searchParams.get('agent')).toBe(agentA)
  // One start is posted, and its page opens: the steps, in the terminal's frame. The form makes no session.
- const steps=page.locator('.start-steps.terminal'),names=steps.locator('li .name'),says=steps.locator('li .text > :first-child'),startOf=()=>['view','agent','start'].map(name=>new URL(page.url()).searchParams.get(name))
+ const steps=page.locator('.start-view .start-steps.terminal'),names=steps.locator('li .name'),says=steps.locator('li .text > :first-child'),startOf=()=>['view','agent','start'].map(name=>new URL(page.url()).searchParams.get(name))
  const press=()=>terminalDialog.getByRole('button',{name:'New terminal',exact:true}).click()
  const hex=playwrightExpect.stringMatching(/^[0-9a-f]{32}$/)
  await press()
@@ -121,10 +121,11 @@ try {
  await page.reload()
  await expect(says).toHaveText(before)
  expect(posts).toHaveLength(1)
- // The shell opens in its place, with a tab and an address of its own, and the row goes: a plain shell is under its machine.
+ // The shell opens in its place, under the steps, with a tab and an address of its own, and the row goes: a plain shell is under its machine.
  server.step(id,{state:'started',session:{id:shell.id,agentId:agentB,title:shell.title}})
  await live()
  await expect(steps).toHaveCount(0)
+ await expect(page.locator('.stage > .start-ready li .name')).toHaveText(['Machine','Code','Shell'])
  await expect(row).toHaveCount(0)
  await expect(page.getByRole('list',{name:'Shells on build-server'}).getByRole('button',{name:'Open Configured shell'})).toBeVisible()
  await expect(page.locator('.session-tabs').getByText('Configured shell',{exact:true})).toBeVisible()

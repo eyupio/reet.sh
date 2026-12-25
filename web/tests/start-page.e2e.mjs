@@ -2,6 +2,7 @@
 // at phone and desktop widths, light and dark; what its buttons send; that nothing on it moves but its clocks and its bar;
 // the session's page around them, the row in the sidebar, and what is said once reet has let go of a start. Then what a
 // person writes while it starts, and the page becoming the session's: nothing moves, and nothing that was written is lost.
+// Then a terminal, which keeps the steps over its shell until they are put away.
 // Then Change the setup: the form that it opens, and the start that takes the place of the old one with all that it held.
 // REET_E2E_SHOTS names a directory for a picture of each state.
 import { chromium, expect } from '@playwright/test'
@@ -117,6 +118,49 @@ const travelled = page => page.evaluate(() => {
     const from = all[0].split(',').map(Number)
     return [name, Math.max(...all.map(at => at.includes('of them') ? Infinity : Math.max(...at.split(',').map((n, i) => Math.abs(n - from[i])))))]
   }))
+})
+/** Answers for the shell of a session: what is typed in it, and the sizes that it has, the first with its ticket. */
+async function shelled(page) {
+  const shell = { typed: '', sizes: [], drop: undefined }
+  await page.route('**/api/v2/terminal/sessions/*/attachments', route => { shell.sizes.push(route.request().postDataJSON()); return route.fulfill({ json: { ticket: 'start-page-ticket-0001' } }) })
+  await page.context().routeWebSocket('**/api/v2/terminal/socket', socket => socket.onMessage(message => {
+    if (typeof message !== 'string') { shell.typed += message; return }
+    const { type, ticket, ...size } = JSON.parse(message)
+    if (type === 'resize') shell.sizes.push(size)
+    if (ticket) { shell.drop = () => socket.close(); socket.send('{"type":"ready"}'); socket.send(Buffer.from('you@vm-42e0:~/site$ ')) }
+  }))
+  return shell
+}
+/** The steps of a plain terminal's start that began 48 s ago: its shell is about to open, or is open. */
+const ran = (state = 'done', began = Date.now() - 48000) => [['machine', 31], ['code', 16], ['shell', 1]].map(([name, took]) =>
+  name === 'shell' && state === 'running' ? { name, state, stage: 'starting', began } : { name, state: 'done', began, ended: began += took * 1000 })
+const itsShell = { id: 's1', agentId: 'v1', title: 'Terminal · site', state: 'running', createdAt: Date.now(), updatedAt: Date.now(), exitCode: null, tool: '' }
+const plain = over => one('shell', { ...states.shell, title: itsShell.title, vm, steps: ran('running'), ...over })
+const opens = (steps = ran()) => ({ state: 'started', steps, createdAt: steps[0].began, endedAt: steps.at(-1).ended, session: { id: 's1', agentId: 'v1', title: itsShell.title } })
+/** Its page as it stands, or with `opened` once its shell is open: what is over the shell, and the pane that the shell is in. */
+async function terminal(options, opened = false, start = plain()) {
+  let shell
+  const page = await open({ width: 1440, session: itsShell, ...options, routes: { ...there, '/api/v2/terminal/commands': { commands: [] } }, before: async page => { await options.before?.(page); shell = await shelled(page) } }, 'shell', [start])
+  const over = page.page.locator('.stage > .start-ready'), pane = page.page.locator('.stage > .pane')
+  const lives = () => expect(pane).toHaveAttribute('data-connection-state', 'live')
+  if (opened) { page.step('shell', opens(ran().filter(step => start.steps.some(({ name }) => name === step.name)))); await lives(); await steady(shell) }
+  return { ...page, shell, over, pane, lives, show: button(over, 'Show steps'), hide: button(over, 'Hide steps'), away: button(over, 'Put the steps away') }
+}
+/** Waits until no size has been sent for a while, and says how many there were. */
+async function steady({ sizes }) {
+  for (let n = -1; n !== sizes.length;) { n = sizes.length; await new Promise(done => setTimeout(done, 700)) }
+  return sizes.length
+}
+const inShell = page => expect.poll(() => page.evaluate(() => document.activeElement?.matches('.stage > .pane .xterm-helper-textarea'))).toBe(true)
+/** The rows of the shell that are in view. */
+const rowsSeen = page => page.evaluate(() => { const grid = document.querySelector('.xterm-screen').getBoundingClientRect(); return Math.floor(document.querySelector('.screen').clientHeight / (grid.height / document.querySelectorAll('.xterm-rows > div').length) + 0.01) })
+/** The least contrast of a text in `part` with the background of `part`, and that background. */
+const contrastOf = part => part.evaluate(part => {
+  const paint = document.createElement('canvas').getContext('2d', { willReadFrequently: true })
+  const rgb = colour => { paint.clearRect(0, 0, 1, 1); paint.fillStyle = colour; paint.fillRect(0, 0, 1, 1); return [...paint.getImageData(0, 0, 1, 1).data] }
+  const light = colour => rgb(colour).slice(0, 3).map(v => (v /= 255) <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4).reduce((all, v, i) => all + v * [0.2126, 0.7152, 0.0722][i], 0)
+  const ground = getComputedStyle(part).backgroundColor, words = [...part.querySelectorAll('*')].filter(item => [...item.childNodes].some(node => node.nodeType === 3 && node.data.trim()))
+  return { ground: rgb(ground), least: Math.min(...words.map(word => { const [a, b] = [light(getComputedStyle(word).color), light(ground)].sort((a, b) => b - a); return (a + 0.05) / (b + 0.05) })) }
 })
 const sessions = [working('s-tidy', 'Tidy the import screen'), working('s-store', 'Review the store layer', { tool: 'claude', projectId: null, createdAt: Date.now() - 7201000 })] // the older one, so first
 const picture = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==', 'base64')
@@ -1140,6 +1184,9 @@ try {
   // not name the start any more.
   for (const [width, theme] of [[390, 'dark'], [1440, 'light']]) {
     const { context, page, card, step, drop, errors, state } = await open({ ...talk, width, theme, touch: width === 390, session: its({ model: 'deepseek-v4.1-flash' }) }, 'code')
+    await button(card, 'Stop').focus()
+    step('code', { vm, steps: stepsAt('agent') })
+    await expect(card.getByRole('heading', { level: 2 })).toBeFocused()
     step('code', begun())
     await expect(page).toHaveURL(theirAddress)
     await says(page, ...chatOf(), ['chat', { seq: 3, kind: 'agent', messageId: 'm1', text: 'Looking at the date rows now.' }])
@@ -1151,6 +1198,7 @@ try {
       expect(reply.y).toBeGreaterThan(at.y + at.height)
     }
     await after()
+    await expect(show).toBeFocused()
     await expect(pill(page)).toHaveText(/^Working/)
     await expect(page).toHaveTitle(/^\(6\) Fix the flaky importer test · /) // the other starts that failed or ask something
     if (width === 1440) await expect(page.locator('.session-screen .sub')).toHaveText('OpenCode on studio · reet microVM · deepseek-v4.1-flash · started just now')
@@ -1537,21 +1585,221 @@ try {
     await context.close()
   }
 
-  // An agent in a terminal: the steps give way to the terminal, with no line. Its prompt's pictures are nowhere, so they are not read.
+  // A shell that opens while its page is looked at: the steps are over its prompt, where they were, with one row under them,
+  // and what is typed goes to the shell. Folding and opening them, and putting them away, are one size each for the shell.
+  for (const theme of ['light', 'dark']) {
+    const { context, page, card, step, seen, shell, over, pane, lives, show, hide, away, errors, state } = await terminal({ theme }, false, plain(states.shell))
+    await page.getByRole('button', { name: 'Session details panel' }).click()
+    await expect(page.locator('#session-details-panel')).toContainText('vm-42e0')
+    const boxes = () => Promise.all(['.head:has(> .identity-row)', '#terminal-sessions', '#session-details-panel'].map(part => page.locator(part).boundingBox()))
+    const left = async part => (await rows(part).first().locator('.mark').boundingBox()).x
+    const before = [await boxes(), await left(card)]
+    await button(card, 'Stop').focus()
+    step('shell', { vm, steps: ran('running') })
+    await expect(card.getByRole('heading', { level: 2 })).toBeFocused()
+    step('shell', opens())
+    await expect(page).toHaveURL(theirAddress)
+    await lives()
+    await expect(rows(over).locator('.text > :first-child')).toHaveText(['vm-42e0 is running on studio', 'acme/site is cloned', 'The terminal is running'])
+    await expect(rows(over).locator('.time')).toHaveText([/^31\ss$/, /^16\ss$/, /^1\ss$/])
+    await expect(over.getByRole('heading')).toHaveCount(0)
+    await expect(over.locator('.line')).toHaveText('Hide steps ✕')
+    expect(await buttons(over)).toEqual(['Hide steps', '✕'])
+    await inShell(page)
+    await page.keyboard.type('echo hi')
+    await expect.poll(() => shell.typed).toBe('echo hi')
+    expect([await boxes(), await left(over)]).toEqual(before)
+    expect(await steady(shell)).toBe(1)
+    const [first, line, under, last] = await Promise.all([pane, over, hide, rows(over).last()].map(part => part.boundingBox()))
+    expect(line.y + line.height).toBeCloseTo(first.y)
+    expect(under.y).toBeGreaterThan(last.y + last.height)
+    await fits(page, over, `the steps over a shell, ${theme}`)
+    const { ground, least } = await contrastOf(over)
+    expect(ground).toEqual((await contrastOf(pane.locator('.screen-frame'))).ground)
+    expect(least).toBeGreaterThanOrEqual(4.5)
+
+    await hide.click()
+    await expect(rows(over)).toHaveCount(0)
+    await expect(over.locator('p')).toHaveText('Ready in 48 s. microVM, code and the terminal.')
+    await expect(show).toBeFocused()
+    await expect(show).toHaveAttribute('aria-expanded', 'false')
+    expect(await steady(shell)).toBe(2)
+    expect((await contrastOf(over)).least).toBeGreaterThanOrEqual(4.5)
+    await show.press('Enter')
+    await expect(rows(over)).toHaveCount(3)
+    await expect(hide).toBeFocused()
+    expect(await steady(shell)).toBe(3)
+    expect(shell.sizes[2].rows).toBe(shell.sizes[0].rows)
+
+    await away.click()
+    await expect(over).toHaveCount(0)
+    await inShell(page)
+    expect((await pane.boundingBox()).height).toBeCloseTo(first.height + line.height)
+    expect(await steady(shell)).toBe(4)
+    expect(shell.sizes[3].rows).toBeGreaterThan(shell.sizes[1].rows)
+    expect(seen.dismissed).toEqual([idOf('shell')])
+    await page.reload()
+    await lives()
+    await expect(over).toHaveCount(0)
+    expect(errors).toEqual([])
+    expect(state.unexpected).toEqual([])
+    await context.close()
+  }
+
+  // After a reload it is one line, which opens. It is as it was left when the person comes back to it from another session.
+  {
+    const { context, page, shell, over, lives, show, hide, errors } = await terminal({ before: streamed, sessions }, true)
+    const to = async name => { await page.locator('.session-tabs').getByText(name, { exact: true }).click() }
+    await rowOf(page, 'Tidy the import screen').getByRole('button').first().click()
+    await expect(over).toHaveCount(0)
+    await to(itsShell.title)
+    await lives()
+    await expect(rows(over)).toHaveCount(3)
+    await hide.click()
+    await to('Tidy the import screen')
+    await expect(over).toHaveCount(0)
+    await to(itsShell.title)
+    await expect(show).toBeVisible()
+    await show.click()
+    await page.reload()
+    await lives()
+    await expect(over.locator('p')).toHaveText('Ready in 48 s. microVM, code and the terminal.')
+    await expect(rows(over)).toHaveCount(0)
+    await inShell(page)
+    const sent = await steady(shell)
+    await show.click()
+    await expect(rows(over)).toHaveCount(3)
+    expect(await steady(shell)).toBe(sent + 1)
+    expect(errors).toEqual([])
+    await context.close()
+  }
+
+  // A phone has one line from the start, which steps aside for its keyboard. Its ✕ gives the shell the room and does not
+  // bring the keyboard up over it.
+  for (const theme of ['light', 'dark']) {
+    const { context, page, shell, over, pane, show, hide, away, errors } = await terminal({ width: 390, theme, touch: true }, true)
+    await expect(over.locator('p')).toHaveText('Ready in 48 s. microVM, code and the terminal.')
+    await expect(rows(over)).toHaveCount(0)
+    for (const one of [show, away]) { const { width, height } = await one.boundingBox(); expect(Math.min(width, height)).toBeGreaterThanOrEqual(44) }
+    await fits(page, over, `the line on a phone, ${theme}`)
+    expect((await contrastOf(over)).least).toBeGreaterThanOrEqual(4.5)
+    const sent = await steady(shell)
+    await inShell(page)
+    await page.setViewportSize({ width: 390, height: 480 })
+    await expect(page.locator('.site-header')).toBeHidden()
+    await expect(over).toBeHidden()
+    expect(await steady(shell)).toBe(sent + 1)
+    await page.setViewportSize({ width: 390, height: 900 })
+    await expect(over).toBeVisible()
+    await show.tap()
+    await expect(rows(over)).toHaveCount(3)
+    await fits(page, over, `the steps on a phone, ${theme}`)
+    await hide.tap()
+    await expect(rows(over)).toHaveCount(0)
+    const [{ height }, line] = [await pane.boundingBox(), await over.boundingBox()]
+    await away.tap()
+    await expect(over).toHaveCount(0)
+    expect((await pane.boundingBox()).height).toBeCloseTo(height + line.height)
+    await expect(pane).toBeFocused()
+    expect(errors).toEqual([])
+    await context.close()
+  }
+
+  // Theatre view is for the shell alone, and a small window keeps rows for it: there the steps scroll, with their row in view.
+  {
+    const { context, page, shell, over, hide, away, errors } = await terminal({ before: page => page.addInitScript(() => {
+      for (const [side, size] of [['width', 1440], ['height', 900]]) Object.defineProperty(screen, side, { get: () => size }) // whose browser is made smaller
+    }) }, true)
+    await page.getByRole('button', { name: 'Session actions' }).click()
+    await page.getByRole('button', { name: 'Theatre view', exact: true }).click()
+    await expect(over).toBeHidden()
+    await page.getByRole('button', { name: 'Exit theatre view' }).click()
+    await expect(rows(over)).toHaveCount(3)
+    for (const [height, least, whole] of [[600, 8, true], [430, 5, false]]) {
+      await page.setViewportSize({ width: 1024, height })
+      await steady(shell)
+      expect(await rowsSeen(page), `${height} px`).toBeGreaterThanOrEqual(least)
+      expect(await over.locator('.steps').evaluate(node => node.scrollHeight <= node.clientHeight), `${height} px`).toBe(whole)
+      for (const one of [hide, away]) await expect(one).toBeInViewport({ ratio: 1 })
+    }
+    expect(errors).toEqual([])
+    await context.close()
+  }
+
+  // A listing that was asked for before ✕ and answers after it does not bring the steps back. A dismissal that did not come
+  // through does, with why; a start that has gone by then needs none.
+  {
+    const { context, page, seen, over, away, errors } = await terminal({}, true)
+    await page.route(/\/dismiss$/, route => route.fulfill({ status: 503, json: { error: 'down' } }), { times: 1 })
+    await away.click()
+    await expect(page.getByRole('alert')).toContainText('That machine is reconnecting. Try again in a moment.')
+    await expect(rows(over)).toHaveCount(3)
+    let answer
+    const until = new Promise(done => { answer = done }), late = { json: { sessions: [itsShell], starts: [plain(opens())] } }
+    await page.route(/\/terminal\/sessions\?/, async route => { await until; return route.fulfill(late) }, { times: 1 })
+    const asked = page.waitForRequest(/\/terminal\/sessions\?/)
+    await page.getByRole('button', { name: 'Refresh status' }).click()
+    await asked
+    await away.click()
+    await expect(over).toHaveCount(0)
+    await page.evaluate(() => { window.back = 0; new MutationObserver(() => { if (document.querySelector('.start-ready')) window.back++ }).observe(document.querySelector('.stage'), { childList: true, subtree: true }) })
+    answer()
+    await page.waitForTimeout(500)
+    expect(await page.evaluate(() => window.back)).toBe(0)
+    expect(seen.dismissed).toEqual([idOf('shell')])
+    expect(errors).toEqual([])
+    await context.close()
+  }
+
+  // The keyboard stays on the steps when the connection drops and comes back. They are put away in another tab: they go here
+  // with the next listing, and the keyboard is the shell's. ✕ on a start that has gone already says nothing.
+  for (const pressed of [false, true]) {
+    const { context, page, drop, shell, over, pane, lives, hide, away, errors } = await terminal({}, true)
+    await hide.focus()
+    shell.drop()
+    await expect(pane).not.toHaveAttribute('data-connection-state', 'live')
+    await lives()
+    await expect(hide).toBeFocused()
+    drop('shell')
+    if (pressed) {
+      await page.route(/\/dismiss$/, route => route.fulfill({ status: 404, json: { error: 'that start is gone' } }))
+      const answered = page.waitForResponse(/\/dismiss$/)
+      await away.evaluate(node => { document.activeElement.blur(); node.click() }) // as where a click gives a button no focus
+      await answered
+    } else await page.getByRole('button', { name: 'Refresh status' }).evaluate(node => node.click())
+    await expect(over).toHaveCount(0)
+    await inShell(page)
+    await page.waitForTimeout(300)
+    await expect(over).toHaveCount(0)
+    await expect(page.getByRole('alert')).toHaveCount(0)
+    expect(errors).toEqual([])
+    await context.close()
+  }
+
+  // A shell in a machine's home folder: nothing was waited for, so nothing is said of it.
+  {
+    const { context, over } = await terminal({}, true, plain({ where: 'machine', from: undefined, repo: undefined, steps: ran('running').filter(step => step.name !== 'code') }))
+    await expect(over).toHaveCount(0)
+    await context.close()
+  }
+
+  // An agent in a terminal keeps its steps over it as well. Its prompt's pictures are nowhere, so they are not read.
   {
     const pictures = []
     const { context, page, card, step, errors } = await open({ width: 1440, routes: there, session: its({ structured: false }), before: async page => {
       await page.route(/\/images\/\d$/, route => { pictures.push(route.request().url()); return route.fulfill({ contentType: 'image/png', body: picture }) })
-      await page.route('**/api/v2/terminal/sessions/*/attachments', route => route.fulfill({ json: { ticket: 'start-page-ticket-0001' } }))
-      await page.context().routeWebSocket('**/api/v2/terminal/socket', socket => { socket.onMessage(message => { if (typeof message === 'string' && JSON.parse(message).ticket) { socket.send('{"type":"ready"}'); socket.send(Buffer.from('ready> ')) } }) })
+      await shelled(page)
     } }, 'code', [one('code', { structured: false, images: [{ mime: 'image/png', size: 70 }] })])
+    const over = page.locator('.stage > .start-ready')
     await expect(card).toHaveClass(/terminal/)
     await expect(page.getByRole('textbox', { name: /^Message/ })).toHaveCount(0)
     step('code', begun())
     await expect(page).toHaveURL(theirAddress)
     await expect(page.locator('.xterm')).toBeVisible()
-    await expect(card).toHaveCount(0)
-    await expect(page.getByText(/Ready in/)).toHaveCount(0)
+    await expect(rows(over).locator('.text > :first-child')).toHaveText(['vm-42e0 is running on studio', 'acme/site is cloned', 'Your skills are there', 'OpenCode is running'])
+    await inShell(page)
+    await button(over, 'Hide steps').click()
+    await expect(over.locator('p')).toHaveText('Ready in 1 min 12 s. microVM, code, skills and OpenCode.')
     expect(pictures).toEqual([])
     expect(errors).toEqual([])
     await context.close()
@@ -2803,5 +3051,5 @@ try {
     expect(await queued(m(1))).toEqual([409, 'that reet session is not running'])
     await context.close()
   }
-  console.log('Start page passed: every state at 390 and 1440 px, light and dark, both frames; clocks, steps, screen reader, motion, touch, focus, the buttons and lost reads; its session\'s page, its row, trying again and what reet has let go of; what is written to it, and the page becoming its session\'s; changing its setup and starting it again.')
+  console.log('Start page passed: every state at 390 and 1440 px, light and dark, both frames; clocks, steps, screen reader, motion, touch, focus, the buttons and lost reads; its session\'s page, its row, trying again and what reet has let go of; what is written to it, and the page becoming its session\'s; the steps over a shell, folded, opened and put away; changing its setup and starting it again.')
 } finally { await browser.close() }

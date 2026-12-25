@@ -2,7 +2,7 @@
 // in all of them at once. Only the colour theme can differ from one machine to the next.
 import { writable } from 'svelte/store'
 import { FONT_MAX, FONT_MIN } from './sizing'
-import { terminalPalettes, type CursorShape } from './themes'
+import { paletteFor, terminalPalettes, type CursorShape } from './themes'
 
 export type Spacing = 'tight' | 'normal' | 'roomy'
 export const LINE_HEIGHT: Record<Spacing, number> = { tight: 1, normal: 1.1, roomy: 1.3 }
@@ -51,6 +51,15 @@ export function setLook(change: Partial<Look>): void {
 
 /** The theme for a machine: its own, or the one for all of them. */
 export const paletteOn = (l: Look, agentId: string): string => Object.hasOwn(l.machines, agentId) ? l.machines[agentId] : l.palette
+
+/** The colours of a machine's terminal under the page's names, as an inline style, for what stands in its frame. */
+export function terminalPaint(l: Look, agentId: string): string {
+  const theme = paletteOn(l, agentId), light = paletteFor(theme, false), dark = paletteFor(theme, true)
+  const own = (name: 'background' | 'foreground' | 'brightBlack' | 'green' | 'red' | 'yellow' | 'cursor') => `light-dark(${light[name]}, ${dark[name]})`
+  return `--card:${own('background')};--ink:${own('foreground')};--ink-soft:${own('foreground')};--muted:${own('brightBlack')};--good:${own('green')};--bad:${own('red')};--warn:${own('yellow')};`
+    + `--status-starting:${own('cursor')};--accent-text:${own('cursor')};--focus:${own('cursor')};`
+    + '--line-soft:color-mix(in srgb, var(--ink) 16%, var(--card));--line-strong:color-mix(in srgb, var(--ink) 40%, var(--card));'
+}
 
 /** Taller lines pull apart the borders programs draw, so those characters come first from a taller cut of the same font
  *  (app.css, reet box …), in which they meet again. */

@@ -149,7 +149,8 @@ export function readyLine(start: SessionStart): string {
   const made = start.steps.filter(step => step.state !== 'skipped' && (step.name !== 'machine' || start.where === 'vm'))
     .map(step => ({ machine: 'microVM', code: 'code', skills: 'skills', agent: tool(start), shell: tool(start) })[step.name])
   const last = made.pop() ?? tool(start)
-  return `Ready in ${took((start.endedAt ?? start.createdAt) - start.createdAt)}. ${made.length ? `${made.join(', ')} and ${last}` : capital(start)}.`
+  const all = made.length ? `${made.join(', ')} and ${last}` : capital(start)
+  return `Ready in ${took((start.endedAt ?? start.createdAt) - start.createdAt)}. ${all.replace(/^[cs]/, first => first.toUpperCase())}.` // "microVM" keeps its small letter
 }
 
 /** Whether a start's steps stay over the terminal that it opened. Where that is on a machine with no code, nothing was waited for. */

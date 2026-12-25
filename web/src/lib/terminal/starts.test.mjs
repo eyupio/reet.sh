@@ -121,7 +121,7 @@ test('times', () => {
 
 test('the ready line names what was made', () => {
   const done = steps => start({ state: 'started', where: 'machine', endedAt: 22_000, steps })
-  assert.equal(s.readyLine(done([step('machine', 'done'), step('code', 'done'), step('agent', 'done')])), 'Ready in 21 s. code and OpenCode.')
+  assert.equal(s.readyLine(done([step('machine', 'done'), step('code', 'done'), step('agent', 'done')])), 'Ready in 21 s. Code and OpenCode.')
   assert.equal(s.readyLine(done([step('machine', 'done'), step('skills', 'skipped'), step('agent', 'done')])), 'Ready in 21 s. OpenCode.')
 })
 
@@ -129,6 +129,7 @@ test('the ready line of a plain terminal', () => {
   const shell = over => start({ state: 'started', tool: '', ...over })
   const line = (where, names, ms) => s.readyLine(shell({ where, steps: names.map(name => step(name, 'done')), endedAt: 1000 + ms }))
   assert.equal(line('machine', ['machine', 'shell'], 1000), 'Ready in 1 s. The terminal.')
+  assert.equal(line('machine', ['machine', 'code', 'shell'], 1000), 'Ready in 1 s. Code and the terminal.')
   assert.equal(line('vm', ['machine', 'code', 'shell'], 48000), 'Ready in 48 s. microVM, code and the terminal.')
 })
 

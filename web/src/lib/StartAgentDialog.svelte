@@ -102,7 +102,7 @@
  // The project is a required choice. An action that starts from a project opens with it already chosen; every other
  // opening starts on the placeholder, and "No project" is an explicit choice that reveals the folder fields.
  // svelte-ignore state_referenced_locally
- const openingProject = projectId ? projects.find(p => p.id === projectId) : undefined
+ const openingProject = projects.find(p => p.id === (was?.projectId || projectId))
  // svelte-ignore state_referenced_locally
  let projectSel = $state(was ? was.projectId || (was.repo ? GITHUB : NO_PROJECT) : projectId)
  // A repository picked From GitHub that turns out to be a project there, though the page did not know it: the start that
@@ -112,7 +112,9 @@
  const pickedProject = $derived(allProjects.find(p => p.id === projectSel))
  // svelte-ignore state_referenced_locally
  const opening = preselect(machines, openingProject?.host || initialAgent || '')
- let agentId = $state(was?.agentId ?? opening.agentId)
+ // A start on a project is on the machine that the project is on, which may be another than it was for the start before.
+ // svelte-ignore state_referenced_locally
+ let agentId = $state(was ? openingProject?.host ?? was.agentId : opening.agentId)
  const usingProject = $derived(!!pickedProject)
  const folderVisible = $derived(projectSel === NO_PROJECT)
  const githubVisible = $derived(projectSel === GITHUB)
@@ -191,6 +193,7 @@
  let asBefore = $state(!!was)
  // svelte-ignore state_referenced_locally
  let runsFor = was ? agentId + projectSel : ''
+ $effect(() => { const host = pickedProject?.host; if (host && !locked) agentId = host })
  $effect(() => {
   const place = agentId + projectSel
   untrack(() => {
@@ -249,7 +252,8 @@
  })
  // A new machine or agent re-resolves the model and thinking to the defaults: no blank select and no earlier choice coming back
  // for the wrong agent. The folder is the machine's, so it stays when only a new reading of that machine moves the agent.
- let choiceKey = was ? was.agentId + '\u0000' + was.tool : ''
+ // svelte-ignore state_referenced_locally
+ let choiceKey = was ? agentId + '\u0000' + was.tool : ''
  // The resolved agent (not the raw radio) is what re-resolves: a late project or profile read that names a different
  // agent must move the choice too, not only its model.
  const desiredKey = $derived(agentId + '\u0000' + resolvedDefaults.agent)
@@ -312,7 +316,8 @@
  const chatCapable = $derived(!!structuredAgent(machine?.capabilities, chosenTool))
  // OpenCode is a chat by default when the machine offers ACP; the checkbox is
  // the explicit terminal escape hatch. A machine or agent change starts over.
- let chatKey = was ? was.agentId + '\u0000' + was.tool : ''
+ // svelte-ignore state_referenced_locally
+ let chatKey = was ? agentId + '\u0000' + was.tool : ''
  $effect(() => {
   if (!chosenTool) return
   const key = agentId + '\u0000' + chosenTool
@@ -433,11 +438,11 @@
   ]
  })
  // The yes named the machine or its new VM, the agent and the kind of session: another of any of them asks again. While that
- // machine has no agent there, as when it reconnects, none of them is another yet.
- let yesFor: unknown[] = was ? [was.agentId, !was.inVM, was.inVM, was.structured, was.tool] : []
+ // machine has no agent there, as when it reconnects, none of them is another yet, nor is the VM while the list has no such project.
+ let yesFor: unknown[] = was ? [was.agentId, !was.inVM, was.structured, was.tool, was.inVM] : []
  $effect(() => {
-  const now = [agentId, onMachine, inVM, structured, chosenTool]
-  if ((chosenTool ? now : now.slice(0, 2)).every((it, n) => it === yesFor[n])) return
+  const now = [agentId, onMachine, structured, chosenTool, inVM]
+  if (now.slice(0, !chosenTool ? 2 : projectBlocked ? 4 : 5).every((it, n) => it === yesFor[n])) return
   yesFor = now
   yoloChosen = false
  })
@@ -453,7 +458,7 @@
  // The microVM that the code of the start before reached, while the choices are the ones it was made for and the person has not
  // asked for a new one (`afresh`).
  let vmGone = $state(false), afresh = $state(false), codeThere: FolderProject | undefined
- const kept = $derived(asBefore && inVM && !vmGone && !afresh && codeKey === codeBefore ? was?.keptVM : undefined)
+ const kept = $derived(asBefore && inVM && !vmGone && !afresh && agentId === was?.agentId && codeKey === codeBefore ? was.keptVM : undefined)
  const keptName = $derived(kept?.host.split('.')[0] ?? '')
  // A yes that the form was filled in with was given for that code, so any other asks again as well. The project that a press
  // finds its repository to be is the same code. While nothing can be chosen, as when the machine reconnects, none is another yet.

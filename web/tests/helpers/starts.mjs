@@ -9,6 +9,8 @@ const STAGE = { machine: 'vm', code: 'clone', skills: 'skills', shell: 'starting
 const FIELDS = new Set(`agentId requestId title cols rows tool base pullLatest effort provider yolo resume model dir prompt worktree project projectId
   structured trust resumeAcp titleOrigin deskPane with where from repo empty images`.split(/\s+/))
 const MiB = 1 << 20, WORDS = new Set(['claude', 'codex', 'cline']) // the agents whose prompt must be more than a word
+/** What the server says of a start with a yes whose project has other code by now. */
+export const OTHER_CODE = 'This project has other code by now. Change the setup to start again.'
 const LOCKED = 'Locked on the machine. Run `reet agent unlock` there.'
 const PICTURES = { 'image/png': /^\x89PNG\r\n\x1a\n/, 'image/jpeg': /^\xff\xd8\xff/, 'image/gif': /^GIF8[79]a/, 'image/webp': /^RIFF....WEBP/s }
 /** `owner/name` of what is typed for a repository, or '' when it is none. */
@@ -237,6 +239,9 @@ export async function serveStarts(page, { starts = [], onpost, onimage, session,
       if (used.has(body.requestId)) return restarted()
       if (!start) return notHeld()
       if (!start.canRetry || (body.from && !start.canCopy)) return no(409, 'retry_unavailable', "This start can't be tried again.")
+      const { launch, from, repo, askedDir, machine } = start, like = start.where === 'vm' && !start.projectId ? projects.find(p => p.id === launch.projectId) : undefined
+      const other = body.from || like && (like.host !== machine.agentId || (from === 'folder' ? like.dir !== askedDir : (like.origin || like.remote) !== repo))
+      if ((launch.yolo || launch.trust) && other) return no(409, 'other_code', OTHER_CODE)
       held.set(body.requestId, fresh({ ...start, requestId: body.requestId, ...(body.from ? { from: body.from, repo: undefined } : {}) }))
       used.add(body.requestId)
       had.set(body.requestId, had.get(id))

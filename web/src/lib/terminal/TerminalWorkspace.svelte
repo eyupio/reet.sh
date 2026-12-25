@@ -32,7 +32,7 @@
   import StartDetails from './StartDetails.svelte'
   import StartReady from './StartReady.svelte'
   import StartView from './StartView.svelte'
-  import { addedTo, formOf, letGo, newerView, projectName, reached, sentAs, sessionRuns, standIn, startRefusal, startRows, startTone, startVMs, startWord, type StartAction, type StartLeft, type StartWriting, wholeOf } from './starts'
+  import { addedTo, formOf, letGo, newerView, projectName, reached, sentAs, sessionRuns, standIn, startRefusal, startRows, startTone, startVMs, startWord, type StartAction, type StartForm, type StartLeft, type StartWriting, wholeOf } from './starts'
   import { watchStart } from './watchStart'
   import StatusBar from './StatusBar.svelte'
   import CommandPalette from './CommandPalette.svelte'
@@ -481,8 +481,8 @@
     if(writing)moveWriting(id,view.requestId,writing)
     if(selectedStart===id)showStart(view)
   }
-  /** Opens the form over the page of the start `id`, filled in as it was asked for, with what it holds. */
-  async function changeSetup(id:string){
+  /** Opens the form over the page of the start `id`, filled in as it was asked for but for `other`, with what it holds. */
+  async function changeSetup(id:string,other?:Partial<StartForm>){
     if(startBusy||agentStart||accessDenied)return
     // The keyboard goes back there when the form is closed.
     const opener=document.activeElement as HTMLElement|null
@@ -490,8 +490,9 @@
     try{
       const writing=startWriting
       while(unsettled(id,writing))await writing.out
-      // Its row in a listing says nothing of what it was asked with, nor of the messages that it holds by now.
-      await readStart(id).then(holdStart,e=>{if(!startView?.launch&&!(e instanceof TerminalError&&e.status===404))throw e})
+      // Its row in a listing says nothing of what it was asked with, nor of the messages that it holds by now. Its project may
+      // have been edited since the list was read, and the form asks again for other code.
+      await Promise.all([readStart(id).then(holdStart,e=>{if(!startView?.launch&&!(e instanceof TerminalError&&e.status===404))throw e}),folderProjectList().then(next=>{projects=next.projects})])
       // A message that it turns out to have leaves the box.
       await tick()
       if(selectedStart!==id)return
@@ -499,7 +500,7 @@
       const read=(await Promise.all(images.map((_,n)=>startImage(id,n).then(image=>new File([image],`picture ${n+1}`,{type:image.type}),()=>null)))).filter(image=>image!==null)
       if(selectedStart!==id)return
       openAgentStart('',null)
-      agentStart={agent:'',opener,again:{form:formOf(start),images:read,lost:(start.askedImages??0)-read.length,
+      agentStart={agent:'',opener,again:{form:{...formOf(start),...other},images:read,lost:(start.askedImages??0)-read.length,
         messages:messages.filter(message=>!message.failed).map(({id,text})=>({id,text})),old:id,typed:writing.text.trim()?writing.text:''}}
     }catch(e){if(selectedStart===id)error=startRefusal(e)}
     finally{if(selectedStart===id)startBusy=false}
@@ -508,6 +509,8 @@
   function leaveStart(href:string){startBusy=false;location.assign(href)}
   async function actOnStart(action:StartAction){
     if(action==='change'){void changeSetup(selectedStart);return}
+    // The yes was for what is on GitHub, so the person gives it for the folder, on the form.
+    if(action==='copy'&&(startView?.launch?.yolo||startView?.launch?.trust)){void changeSetup(selectedStart,{from:'folder',yolo:false,trust:false});return}
     if(action==='sessions'){location.assign('/sessions?view=terminal');return}
     const id=selectedStart
     startBusy=true;error=''

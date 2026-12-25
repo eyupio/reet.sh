@@ -318,7 +318,7 @@ start was posted, or when it was tried again and got the code anew).
 | `GET {id}` | | 200 the whole start | 404 `start_not_held` |
 | `POST {id}/stop` | | 200 the start | 404 `start_not_held`; 409 `start_ended` (it started or failed), `start_too_late` (its session has been asked for) |
 | `POST {id}/answer` | `pause`: the question it answers, `skills` or `yolo` | 200 the start, which goes on without them | 404 `start_not_held`; 409 `pause_over` |
-| `POST {id}/retry` | `requestId`: a new id; `from`: `folder` to copy the project's folder, when `canCopy` is true. No other choice can be changed | 202 the new start, which replaces the old; 200 when the new id is held already | 404 `start_not_held`; 409 `start_restarted`, `retry_unavailable`, `images_gone`; 429 `start_limit`, `clone_limit`; 500 `server_error`; 503 `server_closing`; the checks below |
+| `POST {id}/retry` | `requestId`: a new id; `from`: `folder` to copy the project's folder, when `canCopy` is true. No other choice can be changed | 202 the new start, which replaces the old; 200 when the new id is held already | 404 `start_not_held`; 409 `start_restarted`, `retry_unavailable`, `other_code`, `images_gone`; 429 `start_limit`, `clone_limit`; 500 `server_error`; 503 `server_closing`; the checks below |
 | `POST {id}/dismiss` | | 204, also when it is not held | 409 `start_running` |
 | `POST {id}/messages` | `id`: 16 to 128 letters, digits, `-` and `_`; `text` | 200 the start; the same `id` again is the same message | 404 `start_not_held`; 409 `chat_only`, `messages_full`, `start_ended` (with the start under `start`: once that is `started`, its session is where to send it) |
 | `PUT {id}/images/{n}` | One image, before the start is posted; `n` counts from 0 | 204 | 408 `upload_slow`; 409 `images_taken`, `start_restarted`; 413 `upload_too_large`, `images_too_large`, `images_full`; 415 `upload_type`; 429 `upload_busy`, `upload_rate_limited`; 500 `images_unkept`, `server_error` |
@@ -502,6 +502,11 @@ the notifications, and none of what is only in memory or in `start-images`.
 - **Another microVM**: a start that failed keeps its microVM once the code is in it, and
   Try again starts there. If its project there has gone, Try again makes a new microVM.
   `vmRemade` says that the first one had gone too.
+- **Other code**: YOLO and the trust in a folder were given for some code. When a try would
+  get other code with them, it is refused with `other_code` and the start stays as it was:
+  its project has another repository (for a copy, another folder) or is on another machine
+  by now, or `from` asks for a copy in place of a clone. The person gives them again on a
+  new start.
 - **YOLO stays off** in every later try, once its person let the start go on without it.
   Skills are looked at again, and may be asked about again.
 - **A microVM can outlive a stop.** A stop removes the one the start made, unless a

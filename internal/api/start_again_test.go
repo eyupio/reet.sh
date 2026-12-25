@@ -1025,6 +1025,139 @@ func TestAStartSaysWhichFolderItWasAskedFor(t *testing.T) {
 	}
 }
 
+// A yes to YOLO and a folder's trust were given for some code. When its project has other code by now, a try that would get that
+// is refused, and the start stays as it was. With neither, the try takes the code as it is.
+func TestTryAgainTakesNoYesToOtherCode(t *testing.T) {
+	for _, from := range []string{"github", "folder"} {
+		for _, yes := range []string{"yolo", "trust", ""} {
+			t.Run(from+" "+yes, func(t *testing.T) {
+				f := serverStarts(t, vmCloneHost{refuse: func(string) terminalproto.Body {
+					return terminalproto.VMMakeResult{Reason: terminalproto.VMMakeFailed}
+				}, caps: func(caps *terminalproto.Capabilities) { copying(caps); takesYOLO(caps) }})
+				b, like := f.browser(), f.savedLike(t, "acme/site")
+				caps := vmCloneCaps()
+				chatting(&caps)
+				copying(&caps)
+				attic, _, err := f.st.EnrollSyncAgentVia(f.uid, "attic", "test", "", store.EnrolledBySession)
+				if err != nil {
+					t.Fatal(err)
+				}
+				f.connect(t, attic.ID, caps)
+				b.allowYOLO(t)
+				ask := map[string]any{"where": "vm", "from": from, "projectId": like.ID, "tool": "opencode", "structured": true, "prompt": launchTestPrompt}
+				if yes != "" {
+					ask[yes] = true
+				}
+				id := b.startBegins(t, "", ask)
+				b.fails(t, id, "vm_failed")
+				type edit struct {
+					what, host, dir, remote string
+					same                    bool
+				}
+				edited := func(c edit) {
+					t.Helper()
+					p := like
+					p.Host, p.Dir = c.host, c.dir
+					if _, err := f.st.UpdateFolderProjectFor(f.uid, p, 0); err != nil {
+						t.Fatal(err)
+					}
+					if err := f.st.SetFolderProjectRemoteFor(f.uid, p.ID, c.host, c.dir, c.remote, time.Now().Unix()); err != nil {
+						t.Fatal(err)
+					}
+				}
+				was := edit{"nothing", like.Host, like.Dir, "acme/site", true}
+				for _, c := range []edit{was,
+					{"its repository", like.Host, like.Dir, "acme/other", from == "folder"},
+					{"its folder", like.Host, browseTestHome + "/other", "Acme/Site", from == "github"},
+					{"its machine", attic.ID, like.Dir, "acme/site", false},
+				} {
+					edited(c)
+					what := c.what
+					if yes != "" && !c.same {
+						next := cloneID()
+						if status, got, raw := b.again(t, id, next, ""); status != http.StatusConflict || got.Code != "other_code" || got.Sentence != "This project has other code by now. Change the setup to start again." {
+							t.Errorf("%s was edited: %d %s", what, status, raw)
+						}
+						if !f.srv.s.startKnown(f.uid, id) || f.srv.s.startKnown(f.uid, next) {
+							t.Fatalf("%s was edited: a refused retry changed what is held", what)
+						}
+						c = was // It can be tried again once the project is back as it was.
+						edited(c)
+					}
+					id = b.triedAgain(t, id, "")
+					got, want := b.fails(t, id, "vm_failed"), c.remote
+					if from == "folder" {
+						want = ""
+					}
+					if got.AskedDir != c.dir || got.Repo != want || got.Machine.AgentID != c.host || got.Launch.Yolo != (yes == "yolo") || got.Launch.Trust != (yes == "trust") {
+						t.Errorf("%s was edited: %+v", what, got)
+					}
+				}
+				if from == "folder" {
+					return
+				}
+				edited(was)
+				if yes == "" {
+					b.triedAgain(t, id, "folder")
+				} else if status, got, raw := b.again(t, id, cloneID(), "folder"); status != http.StatusConflict || got.Code != "other_code" || !f.srv.s.startKnown(f.uid, id) {
+					t.Errorf("a copy in place of the clone: %d %s", status, raw)
+				}
+			})
+		}
+	}
+	// The VM that has the code has the code that the yes was for, whatever the project is by now. One made anew would not.
+	t.Run("in the VM that has the code", func(t *testing.T) {
+		f := serverStarts(t, vmCloneHost{caps: copying, guest: takesYOLO})
+		f.creating(refusesTheLaunch)
+		b, like := f.browser(), f.savedLike(t, "acme/site")
+		b.allowYOLO(t)
+		id := b.startBegins(t, "", map[string]any{"where": "vm", "from": "folder", "projectId": like.ID, "tool": "claude", "yolo": true, "prompt": launchTestPrompt})
+		b.fails(t, id, "folder_unavailable")
+		like.Dir = browseTestHome + "/other"
+		if _, err := f.st.UpdateFolderProjectFor(f.uid, like, 0); err != nil {
+			t.Fatal(err)
+		}
+		id = b.triedAgain(t, id, "")
+		got := b.fails(t, id, "folder_unavailable")
+		if creates := f.createsSent(); len(creates) != 2 || !creates[1].Yolo {
+			t.Errorf("asked for %+v", creates)
+		}
+		if err := f.st.MarkVMGone(f.uid, got.VM.AgentID); err != nil {
+			t.Fatal(err)
+		}
+		if status, got, raw := b.again(t, id, cloneID(), ""); status != http.StatusConflict || got.Code != "other_code" {
+			t.Errorf("once it has gone: %d %s", status, raw)
+		}
+	})
+	// On the machine itself the start names its folder, which its project must still have, yes or no.
+	t.Run("on the machine", func(t *testing.T) {
+		f := serverStarts(t, vmCloneHost{caps: takesYOLO})
+		f.creating(refusesTheLaunch)
+		b, like := f.browser(), f.savedLike(t, "acme/site")
+		b.allowYOLO(t)
+		id := b.startBegins(t, f.agent, map[string]any{"where": "machine", "projectId": like.ID, "dir": like.Dir, "tool": "claude", "yolo": true, "prompt": launchTestPrompt})
+		b.fails(t, id, "folder_unavailable")
+		attic, was := f.addMachine(t, "attic", vmCloneCaps()), like
+		for want, p := range map[string]func(*store.FolderProject){
+			"project_folder_mismatch":  func(p *store.FolderProject) { p.Dir = browseTestHome + "/other" },
+			"project_machine_mismatch": func(p *store.FolderProject) { p.Host = attic },
+		} {
+			like = was
+			p(&like)
+			if _, err := f.st.UpdateFolderProjectFor(f.uid, like, 0); err != nil {
+				t.Fatal(err)
+			}
+			if status, got, raw := b.again(t, id, cloneID(), ""); status != http.StatusUnprocessableEntity || got.Code != want || !f.srv.s.startKnown(f.uid, id) {
+				t.Errorf("%s: %d %s", want, status, raw)
+			}
+		}
+		if _, err := f.st.UpdateFolderProjectFor(f.uid, was, 0); err != nil {
+			t.Fatal(err)
+		}
+		b.triedAgain(t, id, "")
+	})
+}
+
 func TestTryAgainWithTheFolderCopied(t *testing.T) {
 	unreadable := func() terminalproto.Body {
 		return terminalproto.RepoCloneResult{Reason: terminalproto.RepoCloneNoAccess}

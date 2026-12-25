@@ -5,6 +5,7 @@ import (
 	"log"
 	"net/http"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/eyupio/reet.sh/internal/store"
@@ -14,6 +15,8 @@ import (
 // What a person does with a start that has ended. They try a failed one again, from where it got to; or they dismiss it.
 
 var errRetryUnavailable = &projectRefusal{http.StatusConflict, "retry_unavailable", "", "This start can't be tried again.", ""}
+
+var errOtherCode = &projectRefusal{http.StatusConflict, "other_code", "", "This project has other code by now. Change the setup to start again.", ""}
 
 // canRetry reports whether the start h can be tried again. Any caller but the browser asks again by itself.
 func (h *heldStart) canRetry() bool {
@@ -117,7 +120,24 @@ func (s *server) planRetry(uid int64, old *heldStart, requestID, from string) (h
 	h.vmRemade = old.vm != nil && !slices.ContainsFunc(agents, func(a store.SyncAgent) bool { return a.ID == old.vm.AgentID && a.GoneAt == 0 })
 	h.vm, h.project = nil, ""
 	h.plan, err = s.planBrowserStart(uid, ask)
+	if err == nil && (ask.Launch.Yolo || ask.Launch.Trust) && !sameCode(old.plan.job, h.plan.job) {
+		err = errOtherCode // Its person gave that yes for the code that it had.
+	}
 	return h, err
+}
+
+// sameCode reports whether two plans of one start get the same code: on one machine, the same repository, or for a copy
+// the same folder.
+func sameCode(a, b *cloneJob) bool {
+	switch {
+	case a == nil || b == nil:
+		return a == b // Code that is there already: planning the start checks that its project still has that folder.
+	case a.host != b.host || a.copy != b.copy:
+		return false
+	case a.copy:
+		return a.like.Dir == b.like.Dir
+	}
+	return strings.EqualFold(a.owner+"/"+a.repo, b.owner+"/"+b.repo)
 }
 
 // createUnanswered reports whether what became of launch, which has just failed, is not known: its create is on record,

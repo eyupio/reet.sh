@@ -6,7 +6,7 @@
 // REET_E2E_SHOTS names a directory for a picture of each state.
 import { chromium, expect } from '@playwright/test'
 import { openWorkspace, terminalMachine, active } from './helpers/workspace.mjs'
-import { serveStarts, startView, stepsAt } from './helpers/starts.mjs'
+import { OTHER_CODE, serveStarts, startView, stepsAt } from './helpers/starts.mjs'
 const base = process.env.REET_UI_URL || 'http://127.0.0.1:4173'
 const browser = await chromium.launch({ headless: true, executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH || '/usr/bin/chromium', args: ['--no-sandbox'] })
 const shots = process.env.REET_E2E_SHOTS
@@ -1862,29 +1862,34 @@ try {
   }
 
   // The folder of its project is another one by now, and the yes was not for that. As it was, the yes stays, also for a project that
-  // has no repository to clone, whose code would be a copy in a microVM.
-  for (const moved of [false, true]) {
-    const { it, options } = world(), docs = it.projects[1], launch = { ...startView().launch, projectId: docs.id, dir: docs.dir, trust: true, yolo: true }
-    if (moved) it.projects[1] = { ...docs, dir: '/home/dev/docs-2' }
+  // has no repository to clone, whose code would be a copy in a microVM. A project on another machine by now is started there.
+  const attics = { host: 'a2', machine: 'attic' }
+  for (const edit of [{}, { dir: '/home/dev/docs-2' }, attics]) {
+    const moved = Object.keys(edit).length > 0, { it, options } = world(), docs = it.projects[1], launch = { ...startView().launch, projectId: docs.id, dir: docs.dir, trust: true, yolo: true }
+    it.projects[1] = { ...docs, ...edit }
     const { context, page, step, seen, errors } = await open({ width: 1440, ...options }, 'code', [one('code', { where: 'machine', from: undefined, repo: undefined, projectId: docs.id, launch, steps: stepsAt('code', { names: ['machine', 'code', 'agent'] }) })]), form = formOn(page)
     step('code', { state: 'failed', code: 'folder_unavailable', sentence: "That folder isn't available on that machine.", steps: stepsAt('agent', { state: 'failed', names: ['machine', 'code', 'agent'] }) })
     await change(page)
+    await expect(form.select('Machine')).toHaveValue(it.projects[1].host)
+    await expect(form.radio('On the machine')).toBeChecked()
     await expect(form.radio(moved ? 'Ask me' : 'YOLO')).toBeChecked()
     await expect(form.trust).toBeChecked({ checked: !moved })
     await form.trust.check()
     await form.start.click()
     await expect(form.dialog).toHaveCount(0)
-    expect([seen.posts[0].dir, !!seen.posts[0].yolo]).toEqual([it.projects[1].dir, !moved])
+    expect([seen.posts[0].agentId, seen.posts[0].where, seen.posts[0].dir, !!seen.posts[0].yolo]).toEqual([it.projects[1].host, 'machine', it.projects[1].dir, !moved])
     expect(errors).toEqual([])
     await context.close()
   }
 
   // Its project was edited since: the yes, the trust and the microVM are for the code that it had. Another folder of the same
-  // repository is the same clone, and a start of an older server does not say which folder it copied.
+  // repository is the same clone, and a start of an older server does not say which folder it copied. The form is on the machine that
+  // the project is on by now, with all else as it was, and there is no yes for that machine.
   const elsewhere = { dir: '/home/dev/other' }, another = { ...elsewhere, remote: 'acme/other' }
   for (const [from, reached, edit, same, askedDir = site.dir] of [
     ['github', false, another, false], ['github', false, elsewhere, true], ['github', false, {}, true], ['github', true, another, false], ['github', true, elsewhere, true], ['github', true, {}, true],
     ['folder', false, another, false], ['folder', false, {}, true], ['folder', true, another, false], ['folder', true, {}, true], ['folder', true, {}, false, null],
+    ['github', false, attics, false], ['github', true, attics, false], ['folder', false, attics, false], ['folder', true, attics, false],
   ]) {
     const what = JSON.stringify([from, reached, edit, askedDir]), { it, options } = world(), launch = { ...startView().launch, projectId: 'p1', trust: true, yolo: true }
     it.projects[0] = { ...it.projects[0], ...edit }
@@ -1892,6 +1897,8 @@ try {
     fails(step, idOf('code'), reached)
     await change(page)
     const now = it.projects[0], keeps = reached && same
+    await expect(form.select('Machine'), what).toHaveValue(now.host)
+    await expect(form.plan.first(), what).toHaveText(keeps ? 'vm-42e0 on studio' : `New reet microVM on ${now.machine}`)
     await expect(form.plan.nth(1), what).toHaveText(keeps ? 'Already in vm-42e0' : from === 'github' ? `Clone ${now.remote}` : `Copy ${now.dir}`)
     await expect(form.runs, what).toContainText(keeps ? VM_LINE : 'A fresh reet microVM')
     await expect(form.fresh, what).toHaveCount(keeps ? 1 : 0)
@@ -1900,8 +1907,78 @@ try {
     await form.trust.check()
     await form.start.click()
     await expect(form.dialog).toHaveCount(0)
-    const [{ agentId, where, projectId, yolo }] = seen.posts
-    expect([agentId, where, projectId, !!yolo], what).toEqual(keeps ? ['v1', 'machine', 'p-vm', true] : ['a1', 'vm', 'p1', same])
+    const [{ agentId, where, projectId, yolo, model, effort }] = seen.posts
+    expect([agentId, where, projectId, !!yolo, model, effort], what).toEqual([...(keeps ? ['v1', 'machine', 'p-vm', true] : [now.host, 'vm', 'p1', same]), launch.model, launch.effort])
+    expect(errors).toEqual([])
+    await context.close()
+  }
+
+  // The page reads its projects again while the form is open. One that a read is without for a moment changes nothing, and one that is
+  // on another machine by now takes the form there, which has no yes.
+  {
+    const { it, options } = world(), { context, page, step, errors } = await open({ width: 1440, ...options }, 'code', [one('code', { repo: 'acme/shop', askedDir: site.dir, launch: { ...startView().launch, projectId: 'p1', trust: true, yolo: true } })]), form = formOn(page)
+    const all = it.projects, reads = projects => { it.projects = projects; return page.evaluate(() => document.dispatchEvent(new Event('visibilitychange'))) }
+    fails(step, idOf('code'), true)
+    await change(page)
+    await reads(all.slice(1))
+    await expect(form.dialog.getByText('Choose a project.')).toBeVisible()
+    await reads(all)
+    await expect(form.runs).toContainText(VM_LINE)
+    await expect(form.radio('YOLO')).toBeChecked()
+    await expect(form.trust).toBeChecked()
+    await reads([{ ...all[0], ...attics }, ...all.slice(1)])
+    await expect(form.select('Machine')).toHaveValue('a2')
+    await expect(form.plan.first()).toHaveText('New reet microVM on attic')
+    await expect(form.radio('Ask me')).toBeChecked()
+    await expect(form.trust).not.toBeChecked()
+    expect(errors).toEqual([])
+    await context.close()
+  }
+
+  // The card's own buttons carry no yes to other code either. Try again says why it does not start, and Change the setup is there.
+  {
+    const { it, options } = world(), { context, page, card, step, seen, errors } = await open({ width: 1440, ...options }, 'code', [one('code', { repo: 'acme/shop', askedDir: site.dir, launch: { ...startView().launch, projectId: 'p1', trust: true, yolo: true } })]), form = formOn(page)
+    fails(step, idOf('code'))
+    it.projects[0] = { ...it.projects[0], ...another }
+    await button(card, 'Try again').click()
+    await expect(page.getByRole('alert')).toContainText(OTHER_CODE)
+    expect(await buttons(card)).toEqual(['Try again', 'Change the setup', 'Dismiss'])
+    expect([seen.retries.length, page.url()]).toEqual([1, address('code')])
+    await change(page)
+    await expect(form.radio('Ask me')).toBeChecked()
+    await expect(form.trust).not.toBeChecked()
+    expect(errors).toEqual([])
+    await context.close()
+  }
+
+  // What is in the folder is other code than what is on GitHub: with a yes, a copy in place of the clone is chosen on the form, where
+  // the yes is given again or not.
+  for (const yes of ['yolo', 'trust']) {
+    const { options } = world(), { context, page, card, step, seen, errors } = await open({ width: 1440, ...options, before: streamed }, 'code', [one('code', { repo: 'acme/shop', askedDir: site.dir, launch: { ...startView().launch, projectId: 'p1', [yes]: true } })]), form = formOn(page)
+    await boxOf(page).fill('Also the docs')
+    await boxOf(page).press('Enter')
+    await expect(queuedOf(page)).toContainText('Also the docs')
+    await boxOf(page).fill('One more thing')
+    fails(step, idOf('code'))
+    step('code', { canCopy: true })
+    await button(card, 'Copy my folder instead').click()
+    await expect(form.radio('Copy my folder')).toBeChecked()
+    await expect(form.plan.nth(1)).toHaveText(`Copy ${site.dir}`)
+    await expect(form.prompt).toHaveValue(startView().launch.prompt)
+    await expect(form.radio('Ask me')).toBeChecked()
+    await expect(form.trust).not.toBeChecked()
+    await form.start.click()
+    await expect(form.status).toHaveText('Tick “I trust this folder” to start the chat.')
+    await form.trust.check()
+    await form.start.click()
+    await expect(form.dialog).toHaveCount(0)
+    expect(seen.retries).toEqual([])
+    expect(seen.posts).toHaveLength(1)
+    expect(seen.posts[0]).toMatchObject({ agentId: 'a1', where: 'vm', from: 'folder', projectId: 'p1', trust: true })
+    expect(seen.posts[0]).not.toHaveProperty('yolo')
+    await expect(queuedOf(page)).toContainText('Also the docs')
+    await expect(boxOf(page)).toHaveValue('One more thing')
+    expect(seen.dismissed).toEqual([idOf('code')])
     expect(errors).toEqual([])
     await context.close()
   }

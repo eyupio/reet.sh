@@ -61,7 +61,7 @@
   import HealthHistory from './HealthHistory.svelte'
   import { renameTerminal, endTerminal, terminalArchiveBody, archiveTerminal, discardWorktreeBody, unreachableWorktreeBody, terminalClosed, type UnsavedWorktree } from './api'
   import { keepDraft, restoreDraft } from './drafts'
-  import { TerminalError, reattachChat, validTerminalTitle, SESSIONS_PER_MACHINE, SESSIONS_PER_ACCOUNT } from './api'
+  import { NO_SENTENCE, TerminalError, reattachChat, validTerminalTitle, SESSIONS_PER_MACHINE, SESSIONS_PER_ACCOUNT } from './api'
   import TerminalForm from './TerminalForm.svelte'
   import WorkspaceDialog from './WorkspaceDialog.svelte'
   import NewSessionChoice, { type NewSessionKind } from './NewSessionChoice.svelte'
@@ -815,7 +815,7 @@
       if(refusal&&(asked!==shell||[400,422].includes(refusal.status)))settle()
       else unheard={...unheard,[agent]:asked}
       const lost=agent===selectedAgent?'':LOST_SHELL // the machine that is selected has a notice of its own
-      refused(refusal?.message??(e instanceof TerminalError?`${e.message.replace(/\.?$/,'.')} ${lost}`.trim():lost))
+      refused(refusal?.message??(e instanceof TerminalError&&e.message!==NO_SENTENCE?`${e.message.replace(/\.?$/,'.')} ${lost}`.trim():lost))
     }finally{starting=new Set([...starting].filter(id=>id!==agent))}
   }
   // Continue a closed session as a new terminal in the same folder, asking the agent to resume its last conversation there.

@@ -30,11 +30,12 @@
  })
  // svelte-ignore state_referenced_locally
  let onMachine = $state(!project)
- // Keyed by ids, not objects: a fleet refresh hands over a new machine object and must not undo the person's choice.
- const machineId = $derived(machine?.agentId), projectId = $derived(project?.id)
+ // Keyed by ids, not objects: a fleet refresh hands over a new machine object and must not undo the person's choice. Nor must a
+ // project that is moved to another machine, so the machine counts only where there is no project, or while it is not listed.
+ const place = $derived(machine && (project?.id ?? machine.agentId))
  // svelte-ignore state_referenced_locally
  let first = was
- $effect(() => { void machineId; void projectId; untrack(() => { onMachine = first ? !first.inVM : !project; from = first?.from ?? choice?.from ?? 'github'; chosen = false; if (machineId) first = undefined }) })
+ $effect(() => { void place; untrack(() => { onMachine = first ? !first.inVM : !project; from = first?.from ?? choice?.from ?? 'github'; chosen = false; if (place) first = undefined }) })
  // A source that is off, as when the machine reports late, moves to the choice's own: a start never sends one. While no VM is
  // offered none is sent, so what was chosen stays for a machine that is only reconnecting.
  $effect(() => { if (choice?.offer && choice.sources.some(s => s.id === from && s.off)) untrack(() => { from = choice.from }) })

@@ -88,10 +88,12 @@ try {
   expect(creates).toHaveLength(1)
 
   // The answer is lost: that is said, and the link asks for the same shell again, also from a page that was loaded anew. A
-  // locked machine does not say what became of the first ask, so the one after it is the same as well.
+  // locked machine does not say what became of the first ask, so the one after it is the same as well. A proxy that answers for
+  // reet has nothing to say, so nothing is said to be reet's.
   sessions = []
   refusals = [
     { status: 503, json: { error: 'The machine did not answer.' } },
+    { status: 502, json: {} },
     { status: 409, json: { error: 'Locked on the machine. Run `reet agent unlock` there.', code: 'machine_locked' } },
   ]
   await page.goto(`${base}/sessions?agent=a1&open=1`)
@@ -101,25 +103,28 @@ try {
   await expect(page.getByRole('region', { name: 'New terminal session' })).toHaveCount(0)
   expect(sessionParam()).toBeNull()
   await page.goto(`${base}/sessions?agent=a1&open=1`)
+  await expect(notice).toBeVisible()
+  expect(creates).toHaveLength(3)
+  await expect(page.getByRole('alert')).toHaveCount(0)
+  await page.goto(`${base}/sessions?agent=a1&open=1`)
   await expect(page.getByRole('alert')).toContainText('Locked on the machine. Run')
   await page.goto(`${base}/sessions?agent=a1&open=1`)
   await expect.poll(sessionParam).toBe('session-new-0000001')
   await expect(notice).toHaveCount(0)
-  expect(creates).toHaveLength(4)
-  expect(creates[2]).toEqual(creates[1])
-  expect(creates[3]).toEqual(creates[1])
+  expect(creates).toHaveLength(5)
+  for (const create of creates.slice(2)) expect(create).toEqual(creates[1])
   // It is there now, so the next one is another.
   sessions = []
   await page.goto(`${base}/sessions?agent=a1&open=1`)
-  await expect.poll(() => creates.length).toBe(5)
-  expect(creates[4].requestId).not.toBe(creates[3].requestId)
+  await expect.poll(() => creates.length).toBe(6)
+  expect(creates[5].requestId).not.toBe(creates[4].requestId)
 
   // An offline machine is explained instead of showing a blank terminal, and nothing is created.
   machine.ready = false
   sessions = []
   await page.goto(`${base}/sessions?agent=a1&open=1`)
   await expect(page.getByRole('alert')).toContainText('Open terminal needs studio to be online')
-  expect(creates).toHaveLength(5)
+  expect(creates).toHaveLength(6)
 
   expect(errors).toEqual([])
   console.log('Open terminal passed: card link, running and creating reuse, ended ignored, one plain shell, repeat click, a lost answer and offline message.')

@@ -2948,22 +2948,27 @@ try {
     await context.close()
   }
 
-  // Its project was edited since, before the form opened or while it is open: the form is on the machine and the folder that it has now.
+  // Its project was edited since, before the form opened or while it is open: the form is on the machine and the folder that it has now,
+  // and where the shell runs and what its code is stay as they were for the start, or as they were chosen by hand.
   // One that is gone has no code to bring, so what was for a microVM stays for one, also for that from before, and what was for its
   // folder on the machine still is.
-  for (const [now, start, filled, post] of [
-    [{ host: 'a2', machine: 'attic', dir: '/srv/site' }, shellOf({ ...left, vm: undefined, projectId: undefined }), ['a2', '/srv/site'], { agentId: 'a2', where: 'vm', projectId: 'p1', from: 'github' }],
+  const own = shellOf({ ...inMachine, projectId: 'p1', launch: { projectId: 'p1', dir: site.dir } }), onAttic = { host: 'a2', machine: 'attic', dir: '/srv/site' }
+  for (const [now, start, filled, post, choose] of [
+    [onAttic, shellOf({ ...left, vm: undefined, projectId: undefined }), ['a2', '/srv/site'], { agentId: 'a2', where: 'vm', projectId: 'p1', from: 'github' }],
+    [onAttic, own, ['a2', '/srv/site'], { agentId: 'a2', where: 'machine', projectId: 'p1', dir: '/srv/site' }],
+    [onAttic, shellOf({ ...left, vm: undefined, projectId: undefined, from: 'folder', repo: undefined }), ['a2', '/srv/site'], { agentId: 'a2', where: 'vm', projectId: 'p1', from: 'folder' }],
+    [onAttic, shellOf(left), ['a2', '/srv/site'], { agentId: 'a2', where: 'machine', projectId: 'p1', dir: '/srv/site' }, form => form.radio('On the machine').check()],
     [{ dir: '/srv/site' }, shellOf(left), ['a1', '/srv/site'], { agentId: 'a1', where: 'vm', projectId: 'p1', from: 'github' }], // not beside the code of the other folder
-    [{ dir: '/srv/site' }, shellOf({ ...inMachine, projectId: 'p1', launch: { projectId: 'p1', dir: site.dir } }), ['a1', '/srv/site'], { agentId: 'a1', where: 'machine', projectId: 'p1', dir: '/srv/site' }],
+    [{ dir: '/srv/site' }, own, ['a1', '/srv/site'], { agentId: 'a1', where: 'machine', projectId: 'p1', dir: '/srv/site' }],
     [undefined, shellOf({ ...left, vm: undefined, projectId: undefined }), ['a1', ''], { agentId: 'a1', where: 'vm', empty: true, title: 'Terminal' }],
     [undefined, shellOf(left), ['a1', ''], { agentId: 'v1', where: 'machine', projectId: 'p-vm', dir: '/home/ubuntu/reet/repos/acme/site', title: 'Terminal' }],
-    [undefined, shellOf({ ...inMachine, projectId: 'p1', launch: { projectId: 'p1', dir: site.dir } }), ['a1', site.dir], { agentId: 'a1', where: 'machine', dir: site.dir }],
+    [undefined, own, ['a1', site.dir], { agentId: 'a1', where: 'machine', dir: site.dir }],
   ]) for (const open of now ? [false, true] : [false]) {
-    const { it, context, page, form, again, seen, errors } = await setUp(start), what = JSON.stringify([now, start.where, open])
-    if (open) await again()
+    const { it, context, page, form, again, seen, errors } = await setUp(start), what = JSON.stringify([now, start.where, start.from, open, !!choose])
+    if (open) { await again(); await choose?.(form) }
     it.projects = now ? it.projects.with(0, { ...it.projects[0], ...now }) : it.projects.slice(1)
     if (open) await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')))
-    else await again()
+    else { await again(); await choose?.(form) }
     await expect(form.machine, what).toHaveValue(filled[0])
     await expect(form.folder, what).toHaveValue(filled[1])
     await form.start.click()

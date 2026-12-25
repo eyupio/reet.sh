@@ -15,6 +15,7 @@ What changed.
   `TerminalWorkspace`, for each machine): the form no longer does it. Where reet did answer, as for a machine that reconnects, its sentence is
   shown too.
 - A form that was opened on a project goes with it when its folder or machine is changed elsewhere, until another is chosen in the form.
+  **Runs** and **Code** stay as they were, unless its new machine does not offer them.
 - After a restart, whoever started a plain terminal is no longer told that its prompt was not kept: it has none.
 - The page of a failed start said that its microVM "is kept too", next to 24 hours. It says now that it goes about half an hour after it was
   made, for agents as well, and nothing of it where reet lost touch: a session may be running in it, and it stays as long as that does.
@@ -23,7 +24,8 @@ What changed.
 For part 5 (the Factory).
 
 - `postStart` and `startHref` are all that a page needs to post a start and show it. `terminalAsk` makes the post of a shell, with `empty` for
-  a microVM without code, and `terminalFailure` says what a refusal means: `lost` keeps the request, anything `definite` lets go of it.
+  a microVM without code, and `terminalFailure` says what a refusal means: `lost` keeps the request, and anything else lets go of it. After a
+  lost answer that takes a code, as a refusal without one may be a proxy's.
 - `TerminalRuns` takes `was`, `line` and `chosen`, for a form that is filled in from a start.
 - `StartReady` with `terminal` is a band over something that is running, in the colours of that terminal (`terminalPaint` in `appearance.ts`).
 - In the tests, `serveStarts` and `terminalStarts` (`web/tests/helpers/starts.mjs`) answer as the server does.
@@ -56,8 +58,8 @@ browser suites on one build, `start-page`, `vm-start`, `terminal-start`, `home`,
 real server, machine and tmux: a terminal in the home folder, in a folder, and in one that is not there and then set up again; one started from
 Home, its page closed and found again in the panel; a reload while one starts; ✕ and then a reload; `exit` with the steps over the shell; an
 agent in a terminal; and a machine that stopped answering, where **Try again** found the shell that it had made. Light and dark, at 390 px
-and 1440 px, and with reduced motion. After the last review, on a new build: the unit tests, the type check and 16 of the browser suites,
-`vm-start` three times.
+and 1440 px, and with reduced motion. After the reviews that followed, on new builds: the unit tests, the type check and 16 of the
+browser suites, of which 10 again on the last build.
 
 Not checked: real microVMs, as that machine offers none, so nothing here has seen a real one made, left or used again. For a person with one:
 an empty one, one with a project's code, and a page that is closed while they start. Nor a restart of reet while a terminal's microVM is

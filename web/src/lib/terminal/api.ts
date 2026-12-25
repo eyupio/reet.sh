@@ -83,6 +83,8 @@ export function hasHiddenChars(text: string): boolean { return /[\p{Cc}\p{Cf}\u2
 /** The text without any of those characters (for a field as it is typed or pasted). */
 export function stripHiddenChars(text: string): string { return text.replace(/[\p{Cc}\p{Cf}\u2028\u2029]/gu, '') }
 export function validTerminalTitle(title:string):boolean {return !!title.trim()&&Array.from(title).length<=80&&!hasHiddenChars(title)}
+/** The message of a refusal that came without the server's own sentence, as a proxy's does. */
+export const NO_SENTENCE = 'The terminal connection is unavailable.'
 // Interactive terminals intentionally use only the browser cookie, never the
 // generic API helper's localStorage API token or a capability in a URL.
 export async function terminalRequest(path: string, init: RequestInit = {}): Promise<Response> {
@@ -90,7 +92,7 @@ export async function terminalRequest(path: string, init: RequestInit = {}): Pro
   if (init.body) headers.set('Content-Type', 'application/json')
   const response = await fetch(path, { ...init, headers, credentials: 'same-origin', cache: 'no-store' })
   if (!response.ok) {
-    let message = 'The terminal connection is unavailable.', code: string | undefined, detail: string | undefined, field: string | undefined, worktree: UnsavedWorktree | undefined, folder: string | undefined
+    let message = NO_SENTENCE, code: string | undefined, detail: string | undefined, field: string | undefined, worktree: UnsavedWorktree | undefined, folder: string | undefined
     try {
       const body = await response.json()
       if (typeof body?.error === 'string' && body.error) message = body.error
@@ -107,7 +109,7 @@ export async function terminalRequest(path: string, init: RequestInit = {}): Pro
   return response
 }
 async function uploadRefusal(response: Response): Promise<TerminalError> {
-  let message = 'The terminal connection is unavailable.', code: string | undefined, detail: string | undefined, field: string | undefined
+  let message = NO_SENTENCE, code: string | undefined, detail: string | undefined, field: string | undefined
   try {
     const body = await response.json()
     if (typeof body?.error === 'string' && body.error) message = body.error

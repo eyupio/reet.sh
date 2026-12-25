@@ -142,7 +142,8 @@
         <p>{restarted ? 'reet restarted while this was starting.' : 'reet no longer holds this start. If its session began, it is under Sessions.'}</p>
         {#if restarted && start?.by === 'browser'}<button type="button" class="btn primary" onclick={() => onact('change')}>Change the setup</button>
         {:else if start?.session}<a class="btn" href={sessionHref(start.session)} onclick={follow}>Open session</a>
-        {:else}<a class="btn" href="/sessions">Sessions</a>
+        <!-- In a tab of its own beside what 'Change the setup' fills in, which is only on this page. -->
+        {:else}<a class="btn" href="/sessions" target={start?.by === 'browser' ? '_blank' : undefined} rel="noopener">Sessions{#if start?.by === 'browser'}<span class="vh"> (opens in a new tab)</span>{/if}</a>
           {#if start?.by === 'browser'}<button type="button" class="btn quiet" onclick={() => onact('change')}>Change the setup</button>{/if}
         {/if}
       </div>

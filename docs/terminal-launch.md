@@ -317,7 +317,7 @@ start was posted, or when it was tried again and got the code anew).
 
 | Route | Takes | Answers | Refuses with |
 | --- | --- | --- | --- |
-| `POST` | The create route's body, with `where` (`vm` or `machine`), `repo`, `from` (`github` or `folder`), `empty`, and `images`, the number of images sent before it | 202 the start; 200 when the id is held already | 409 `start_restarted`, `images_missing`; 422 `where_unknown`, `not_in_a_new_place` (it continues a session or links other projects), `empty_for_terminal` (an agent in an empty microVM); 429 `start_limit`, `clone_limit`; 500 `server_error`; 503 `server_closing`; the checks below |
+| `POST` | The create route's body, with `where` (`vm` or `machine`), `repo`, `from` (`github` or `folder`), `code` (what the page showed that a saved project's new microVM gets: its repository, or the folder that is copied), `empty`, and `images`, the number of images sent before it | 202 the start; 200 when the id is held already | 409 `start_restarted`, `other_code`, `images_missing`; 422 `where_unknown`, `not_in_a_new_place` (it continues a session or links other projects), `empty_for_terminal` (an agent in an empty microVM); 429 `start_limit`, `clone_limit`; 500 `server_error`; 503 `server_closing`; the checks below |
 | `GET {id}` | | 200 the whole start | 404 `start_not_held` |
 | `POST {id}/stop` | | 200 the start | 404 `start_not_held`; 409 `start_ended` (it started or failed), `start_too_late` (its session has been asked for) |
 | `POST {id}/answer` | `pause`: the question it answers, `skills` or `yolo` | 200 the start, which goes on without them | 404 `start_not_held`; 409 `pause_over` |
@@ -376,7 +376,8 @@ given.
 
 `state` is `starting`, `paused` (`pause` holds the question and until when it is asked),
 `stopping` (the microVM it made is being dealt with), `started`, `failed` or `stopped`.
-`canStop`, `canRetry` and `canCopy` say what can be done now.
+`canStop`, `canRetry` and `canCopy` say what can be done now. `seen` says that its page was
+read since it ended: Home and the bell show a failed start until then.
 
 A start asks `skills` when its microVM has reported none of the library's skills, and
 `yolo` when its microVM, or by now the account, does not take YOLO. It can ask both, one
@@ -391,8 +392,8 @@ it in the 10 seconds after: they may have left while it ran. They get a notifica
 that opens the start's page, never an email ([Notifications](notifications.md)). It names
 the agent and the repository or folder, and not the start's title, which may be the prompt's
 words. Only `GET {id}` counts as the page reading it, and the listing does not. Nobody is
-told of a start that was answered, stopped, dismissed or tried again in that time, of one
-that started, or while the server closes. The other callers' starts tell nobody, as whoever
+told of a start that was answered, stopped, dismissed or tried again in that time, or of one
+that started. The other callers' starts tell nobody, as whoever
 asked reads how they went.
 
 `session` names the session from the moment it is asked for, whatever becomes of it, so
@@ -477,7 +478,9 @@ longer be tried again.
 | What its person is told of it: the agent, the repository or folder, and the start's sentence or question | The database, as a [notification](notifications.md), which stays when the start goes |
 
 A restart takes every start with its prompt, its messages and its images. A session that
-was asked for is still under Sessions. A microVM that has its project is cleaned up as
+was asked for is still under Sessions. A server that closes tells the person of each
+start of theirs that it ends and that no page is showing; one that is killed tells nobody.
+A microVM that has its project is cleaned up as
 any temporary one; one that has none yet is destroyed after an hour, unless something
 uses it. A server that closes while it hands over messages puts the rest in the chat's
 queue.
@@ -509,7 +512,10 @@ the notifications, and none of what is only in memory or in `start-images`.
   get other code with them, it is refused with `other_code` and the start stays as it was:
   its project has another repository (for a copy, another folder) or is on another machine
   by now, the project that its code is in was moved to another folder or machine, or `from`
-  asks for a copy in place of a clone. The person gives them again on a new start.
+  asks for a copy in place of a clone. The person gives them again on a new start. A `POST`
+  with one of them is refused in the same way, and holds nothing, when the project has other
+  code than its `code` says, or is on another machine than its `agentId`. A page reads its
+  projects only every so often. A `POST` with no `code` is not compared.
 - **YOLO stays off** in every later try, once its person let the start go on without it.
   Skills are looked at again, and may be asked about again.
 - **A microVM can outlive a stop.** A stop removes the one the start made, unless a

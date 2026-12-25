@@ -37,7 +37,8 @@ type sessionStartInput struct {
 	// sent, and a VM with no code in it.
 	Launch terminalLaunch
 	Empty  bool
-	Images int // how many images it was sent before it was posted (start_images.go)
+	Images int    // how many images it was sent before it was posted (start_images.go)
+	Code   string // the code that its form showed for a saved project in a new VM: a repository, or the folder that is copied
 }
 
 // sessionStart is what a start says about itself, as MCP and the command read it.
@@ -420,6 +421,11 @@ func (s *server) startFromBrowser(uid int64, in sessionStartInput) (view startVi
 	plan, err := s.planBrowserStart(uid, in)
 	if err != nil {
 		return startView{}, false, err
+	}
+	if in.Launch.Yolo || in.Launch.Trust {
+		if err := codeRefusal(plan, in); err != nil {
+			return startView{}, false, err
+		}
 	}
 	images, key := &s.sessionStarts.images, startKey(uid, in.RequestID)
 	if !images.arrived(key, in.Images) {

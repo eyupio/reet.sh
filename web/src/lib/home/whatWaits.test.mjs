@@ -18,6 +18,10 @@ source = point(source, '../factory/factoryList', listUrl)
 source = point(source, './homeWaiting', waitingUrl)
 source = point(source, './deskSessions', dataUrl(compile('./deskSessions.ts')))
 source = point(source, '../factory/stops', dataUrl(point(compile('../factory/stops.ts'), '../time', dataUrl(compile('../time.ts')))))
+const apiUrl = dataUrl(compile('../terminal/api.ts'))
+const launchUrl = dataUrl(point(point(compile('../agentLaunch.ts'), './catalogue', dataUrl(compile('../catalogue.ts'))), './clineSource', dataUrl(compile('../clineSource.ts'))))
+source = point(source, '../terminal/api', apiUrl)
+source = point(source, '../terminal/starts', dataUrl(point(point(compile('../terminal/starts.ts'), '../agentLaunch', launchUrl), './api', apiUrl)))
 const { whatWaits } = await import(dataUrl(source))
 
 const NOW = 1_800_000_000_000
@@ -169,4 +173,34 @@ test('a pipeline that failed on a machine that is not connected waits for that m
   // A pipeline whose microVM is ready starts there: only that VM being away holds it.
   const inVM = piece('b', { state: 'failed', sessionId: '', vm: { agentId: 'vm1', host: 'vm', state: 'ready' } })
   assert.equal(whatWaits([], NOW, new Map(), [{ agentId: 'a1', host: 'studio', state: 'disconnected' }], [outcome('o1', [inVM])], []).entries[0].item.kind, 'failed')
+})
+
+const begun = (id, over = {}) => ({ requestId: id, state: 'failed', by: 'browser', title: `Start ${id}`, tool: 'claude', where: 'machine', structured: true, machine: { agentId: 'a1', host: 'studio' }, repo: 'acme/site',
+  steps: [], canStop: false, canRetry: true, canCopy: false, createdAt: NOW - 30 * MIN, endedAt: NOW - 20 * MIN, now: NOW, ...over })
+const runStarts = (starts, sessions = []) => whatWaits(sessions, NOW, new Map(), [{ agentId: 'a1', host: 'studio' }], [], undefined, undefined, [], [], starts).entries
+
+test('a start that failed or asks something waits for its person, and leads to its page', () => {
+  const paused = begun('p1', { state: 'paused', endedAt: undefined, steps: [{ name: 'machine', state: 'done', began: NOW - 30 * MIN }, { name: 'agent', state: 'paused', began: NOW - 2 * MIN }], pause: { kind: 'yolo', sentence: 'No YOLO there.', until: NOW + MIN } })
+  const entries = runStarts([paused, begun('f1')])
+  assert.deepEqual(entries.map(e => [e.source, e.id, e.since]), [['session', 'session:start:f1', NOW - 20 * MIN], ['session', 'session:start:p1', NOW - 2 * MIN]])
+  const [failed, asks] = entries.map(e => e.card)
+  assert.deepEqual([failed.kind, failed.label, failed.title, failed.where, failed.age], ['failed', 'Not started', 'Start f1', 'acme/site · studio', '20m'])
+  assert.equal(failed.href, '/sessions?view=terminal&agent=a1&start=f1')
+  assert.deepEqual([asks.kind, asks.label, asks.reasons], ['waiting', 'Needs an answer', ['question']])
+  // Neither is a session that could be marked seen.
+  assert.ok(entries.every(e => e.card.start && !e.card.markSeen))
+  assert.equal(runStarts([begun('u1', { uncertain: true })])[0].card.label, 'Lost touch')
+})
+
+test('a start that needs nobody, or that no browser asked for, does not wait', () => {
+  assert.deepEqual(runStarts(['starting', 'stopping', 'started', 'stopped'].map(state => begun(state, { state }))), [])
+  assert.deepEqual(runStarts([begun('s1', { seen: true })]), []) // its page has shown that it failed
+  assert.deepEqual(runStarts([begun('g1', { by: 'gaffer' }), begun('m1', { by: 'mcp', state: 'paused' })]), [])
+})
+
+test('a start and its session are one thing that waits', () => {
+  const uncertain = begun('u1', { uncertain: true, session: { id: 's1', agentId: 'a1', title: 'Start u1' } })
+  assert.deepEqual(runStarts([uncertain], [session('s1', { state: 'lost', changedSinceSeen: true, attention: 'failed' })]).map(e => e.id), ['session:start:u1'])
+  // Its session turned out to run, and waits for itself.
+  assert.deepEqual(runStarts([uncertain], [waitingOn('s1')]).map(e => e.id), ['session:s1'])
 })

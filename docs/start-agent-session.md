@@ -434,7 +434,8 @@ terminal the steps make way for the terminal.
 ### While it starts
 
 - **Leave.** The start has a row in the sessions panel and on the first page of Sessions, which says the step it is
-  at. If it fails, or needs an answer, while you are away, a [notification](notifications.md) in reet opens its page.
+  at. If it fails, or needs an answer, while you are away, a [notification](notifications.md) in reet opens its page,
+  and it is in the bell and under **Waiting for you** on Home until you have looked at it, or answered.
 - **Stop.** The button is there until the agent itself has been asked for. reet then removes the microVM it made for
   this start, unless something else uses it by now. A clone on the machine itself still finishes, and reet removes it
   once it has been unused for a while. The page says when something is left behind.
@@ -469,12 +470,13 @@ If reet's server restarts while an agent is starting, the start is lost. A page 
 restarted while this was starting." and **Change the setup** still has your choices, but the images have to be attached
 again. When you had not looked at the page for a minute or more, or reet was away that long, the page can't know whether
 the session began before that. It says "reet no longer holds this start. If its session began, it is under Sessions.",
-with **Sessions** and **Change the setup**. Look in Sessions first, or you may start a second agent, and open it in
-another tab: your choices are only on this page. If the machine had been asked for the session by then, the page has
+with **Sessions** and **Change the setup**. Look in Sessions first, or you may start a second agent. It opens in
+another tab, as your choices are only on this page. If the machine had been asked for the session by then, the page has
 **Open session** and nothing else.
 
-A start whose page was closed is not in the sessions panel after a restart, and no notification comes. Its prompt is
-gone, and so is that of a start that had failed.
+A start whose page was closed is not in the sessions panel after a restart. Its prompt is gone, and so is that of a
+start that had failed. A [notification](notifications.md) tells you that the start was lost, unless the server was
+killed rather than stopped: then nothing does.
 
 ### Change the setup
 
@@ -515,6 +517,7 @@ moves focus to the field concerned. Nothing was started, and your next Start is 
 | Machine too old for launch requests (409 `launch_unsupported`) | "Update reet on that machine to start agents." |
 | Machine offline or reconnecting (503 `machine_unavailable`) | "That machine is reconnecting. Try again in a moment." |
 | The same request again after reet let go of it (409 `start_restarted`) | "reet no longer holds this start. If its session began, it is under Sessions." with a link, **Open Sessions**. |
+| YOLO or **I trust this folder** for a project that was edited moments ago, whose code or machine is no longer what the form showed (409 `other_code`) | "The code is now acme/other: press Start again if that is right.", or "The project is now on attic: …" The form shows the project as it is now, and asks for YOLO and the trust again. |
 | Browser terminals switched off on the server (403) | "Browser terminals are switched off on this server." |
 | Signed out (401) | "You've been signed out. Sign in again to continue." On the Machines page the sign-in card then takes over. |
 | Anything else | reet's own sentence for it, or "Something changed. Check again." |
@@ -550,8 +553,8 @@ until the session is there.
 - **While the agent starts.** The server holds the prompt, your choices and the messages that wait in its memory, and
   the images in files that only the server's own user can read. Once the session is there the images are deleted, and
   the messages go to the chat. The rest, and all that a failed start has, is kept for 24 hours at most, or until you
-  dismiss it. A restart of the server drops everything, also the prompt of a start whose page you had closed, and
-  nothing tells you so.
+  dismiss it. A restart of the server drops everything, also the prompt of a start whose page you had closed. A
+  notification tells you that the start was lost, and never has the prompt.
 - **Where the prompt is kept.** It is stored with the session and with the create request in the
   controller's database, capped at 8,000 bytes, and in the machine's private registry file, which only
   its owner can read. Only the session's owner can read it back: the sessions list carries a

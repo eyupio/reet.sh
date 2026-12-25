@@ -54,6 +54,8 @@ export type NeedCard = {
   label: string
   tone: Tone
   sessionId: string
+  /** It is a session that has not started (whatWaits.ts): `sessionId` names no session, so nothing is marked seen. */
+  start?: boolean
   agentId: string
   title: string
   where: string

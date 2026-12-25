@@ -382,7 +382,7 @@ try {
    server.drop(posts[0].requestId)
    await again(dialog).click()
    await expect(status(dialog)).toContainText('reet no longer holds this start. If its session began, it is under Sessions.')
-   const sessions = status(dialog).getByRole('link', {name:'Open Sessions', exact:true})
+   const sessions = status(dialog).getByRole('link', {name:'Open Sessions (opens in a new tab)', exact:true})
    await expect(sessions).toHaveAttribute('href', '/sessions?view=terminal')
    await fingertip(sessions)
    expect(posts[1]).toEqual(posts[0])
@@ -695,7 +695,7 @@ try {
    await say(dialog)
    await start(dialog).click()
    await onItsPage(page, dialog, posts)
-   expect(posts).toEqual([post({where:'vm', projectId:'fp-site', from:'github', base:'develop'})])
+   expect(posts).toEqual([post({where:'vm', projectId:'fp-site', from:'github', code:'acme/site', base:'develop'})])
    expect(errors).toEqual([])
   } finally { await context.close() }
  }
@@ -792,10 +792,56 @@ try {
    await say(dialog)
    await start(dialog).click()
    await onItsPage(page, dialog, posts)
-   expect(posts).toEqual([post({where:'vm', projectId:'fp-site', from:'folder'})])
+   expect(posts).toEqual([post({where:'vm', projectId:'fp-site', from:'folder', code:'/home/u/site'})])
    expect(errors).toEqual([])
   } finally { await context.close() }
  }
+ // The project was edited seconds ago, which the page has not read yet. Its YOLO and trust were given for the code that the form
+ // shows, and on its machine, so the press is refused: the form shows what the project has now, with no yes for it, and nothing
+ // else is lost. What the page reads after that is newer again.
+ const attic = {agentId:'b'.repeat(16), host:'attic', ready:true, serverEnabled:true, capabilities:{...caps, ...able, ...chat, tools:['claude','opencode'], yolo:true, vmHost:{...able.vmHost, copy:true}}}
+ for (const [width, theme, from, edit, shown, now, why] of [
+  [390,'dark','github',{remote:'acme/other'},'Clone acme/site','Clone acme/other','The code is now acme/other'],
+  [1440,'light','folder',{dir:'/home/u/other'},'Copy /home/u/site','Copy /home/u/other','The code is now /home/u/other'],
+  [390,'light','folder',{host:attic.agentId, machine:'attic'},'Copy /home/u/site','Copy /home/u/site','The project is now on attic']]) {
+  const edited = {...site, ...edit}, known = [site, notes], codeOf = p => from === 'folder' ? p.dir : p.remote
+  const {page, context, dialog, posts, errors} = await open({width, theme, extra:attic.capabilities, more:[attic], known,
+   routes:{'/api/v2/folder-projects/fp-site':() => { known[0] = edited; return edited }}, starts:{projects:[edited, notes]}})
+  try {
+   await pick(dialog, 'fp-site')
+   if (from === 'folder') await dialog.getByRole('radio', {name:'Copy my folder', exact:true}).check()
+   await agentIs(dialog, 'opencode')
+   await say(dialog)
+   await attach(dialog, 'one.png')
+   const trust = dialog.getByRole('checkbox', {name:/^I trust this folder/})
+   await trust.check()
+   await yolo(page, dialog)
+   await expect(plan(dialog).nth(1)).toHaveText(shown)
+   await start(dialog).click()
+   await expect(status(dialog)).toHaveText(`${why}: press Start again if that is right.`)
+   await expect(dialog.getByRole('combobox', {name:'Project', exact:true})).toBeFocused()
+   await expect(plan(dialog).nth(1)).toHaveText(now)
+   await expect(dialog.getByRole('radio', {name:'Ask me', exact:true})).toBeChecked()
+   await expect(trust).not.toBeChecked()
+   if (shots) await page.screenshot({path:`${shots}/vm-start-other-code-${width}-${theme}.png`, fullPage:true})
+   await start(dialog).click()
+   await expect(trust).toBeFocused()
+   expect(posts).toHaveLength(1)
+   for (const [then, says] of [[{...edited, dir:`${edited.dir}-2`, remote:'acme/third'}, from === 'folder' ? `${now}-2` : 'Clone acme/third'], [edited, now]]) {
+    known[0] = then
+    await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange'))) // the page reads its projects as it is looked at again
+    await expect(plan(dialog).nth(1)).toHaveText(says)
+   }
+   await trust.check()
+   await start(dialog).click()
+   await onItsPage(page, dialog, posts)
+   const asks = {tool:'opencode', structured:true, trust:true, where:'vm', projectId:'fp-site', from, images:1}
+   expect(posts).toEqual([post({...asks, yolo:true, code:codeOf(site)}), post({...asks, agentId:edited.host, code:codeOf(edited)})])
+   expect(posts[1].requestId).not.toBe(posts[0].requestId)
+   expect(errors.filter(error => !error.includes('409'))).toEqual([])
+  } finally { await context.close() }
+ }
+
  // A plain terminal from the New terminal form: a home-folder shell starts on the machine unless the VM is chosen, and
  // then in an empty reet microVM; a project's folder starts in a reet microVM by default, with that project's code.
  const empty = {...project, id:'fp-empty', dir:'/home/ubuntu', name:'ubuntu', isRepo:false, baseBranch:'', origin:'', cloned:false}

@@ -7,7 +7,7 @@ const TOOK = { machine: 21000, code: 27000, skills: 4000, agent: 9000, shell: 20
 const STAGE = { machine: 'vm', code: 'clone', skills: 'skills', shell: 'starting' }
 // The fields of a post, in the server's order of a launch and then its own; any other is a bad request.
 const FIELDS = new Set(`agentId requestId title cols rows tool base pullLatest effort provider yolo resume model dir prompt worktree project projectId
-  structured trust resumeAcp titleOrigin deskPane with where from repo empty images`.split(/\s+/))
+  structured trust resumeAcp titleOrigin deskPane with where from code repo empty images`.split(/\s+/))
 const MiB = 1 << 20, WORDS = new Set(['claude', 'codex', 'cline']) // the agents whose prompt must be more than a word
 /** What the server says of a start with a yes whose project has other code by now. */
 export const OTHER_CODE = 'This project has other code by now. Change the setup to start again.'
@@ -113,7 +113,7 @@ export async function serveStarts(page, { starts = [], onpost, onimage, session,
   const turned = (start, state, over) => start.steps.map(s => s.state === 'running' || s.state === 'paused' ? { ...s, state, ...over } : s)
   // A start that begins now, at the first step that is not over already: a machine that is there takes no time, nor does
   // what a start that is tried again had in place.
-  const fresh = ({ steps, code, sentence, detail, uncertain, endedAt, canStop, canRetry, canCopy, session, ...from }) => {
+  const fresh = ({ steps, seen, code, sentence, detail, uncertain, endedAt, canStop, canRetry, canCopy, session, ...from }) => {
     const createdAt = Date.now(), first = from.vm || uncertain ? steps.length - 1 : from.where === 'vm' ? 0 : 1
     return startView({ ...from, ...(uncertain ? { session } : {}), state: 'starting', createdAt, steps: steps.map(({ name, state }, i) =>
       i < first ? { name, state: state === 'skipped' ? state : 'done' } : i > first ? { name, state: 'waiting' } : { name, state: 'running', began: createdAt }) })
@@ -192,12 +192,20 @@ export async function serveStarts(page, { starts = [], onpost, onimage, session,
     if (empty && tool) return no(422, 'empty_for_terminal', 'An empty microVM is for a plain terminal. Choose a repository for the agent to work in.', { field: 'empty' })
     return promptRefused(body) ?? launchRefused({ ...body, worktree: !copy && !empty && !!tool })
   }
+  /** Why a yes is not taken for the code that a project has by now, or the machine it is on, when its form showed another. */
+  const codeRefused = ({ agentId, yolo, trust, code, projectId, from }) => {
+    const like = projects.find(p => p.id === projectId), now = what => no(409, 'other_code', `The ${what}: press Start again if that is right.`)
+    if (!(yolo || trust) || !code || !like) return
+    if (like.host !== agentId) return now(`project is now on ${like.machine}`)
+    const gets = from === 'folder' ? like?.dir : repoOf(like?.origin || like?.remote)
+    if (code.toLowerCase() !== gets.toLowerCase()) return now(`code is now ${gets}`)
+  }
   /** Why a post is not taken. What only a machine knows fails the start later. The server can also say chat_off, tool_unavailable,
    *  no_chat_for_tool, project_limit and clone_limit, which are not looked at here: a suite answers those with `onpost`. */
   const postRefused = body => {
     if (body.images !== undefined && !(Number.isInteger(body.images) && body.images >= 0 && body.images <= 20) || body.images && !body.tool) return unfit()
     if (body.where !== 'vm' && body.where !== 'machine') return no(422, 'where_unknown', 'Where is "vm" or "machine".', { field: 'where' })
-    return body.where === 'machine' && !body.repo && !body.from && !body.empty ? createRefused(body) : cloneRefused(body)
+    return body.where === 'machine' && !body.repo && !body.from && !body.empty ? createRefused(body) : cloneRefused(body) ?? codeRefused(body)
   }
   /** Why picture `n` of the start `id` is not kept. */
   const pictureRefused = (id, n, type, data) => {
@@ -284,7 +292,10 @@ export async function serveStarts(page, { starts = [], onpost, onimage, session,
         images.set(key, { contentType: type, body })
         return { status: 204 }
       }
-      if (method === 'GET') return start ? ok(whole(start)) : notHeld()
+      if (method === 'GET') {
+        if (start && ['started', 'failed', 'stopped'].includes(start.state)) held.set(id, { ...start, seen: true })
+        return start ? ok(whole(held.get(id))) : notHeld()
+      }
       const body = request.postDataJSON()
       if (!id) {
         seen.posts.push(body)
@@ -294,7 +305,7 @@ export async function serveStarts(page, { starts = [], onpost, onimage, session,
         if (used.has(body.requestId)) return restarted()
         const refused = postRefused(body), over = refused ?? onpost?.(body)
         if (over?.status) return over
-        const { where, from, repo, empty, images: count = 0, ...launch } = body
+        const { where, from, code: shown, repo, empty, images: count = 0, ...launch } = body
         const { requestId, agentId, tool = '', structured = false, dir, projectId } = body, like = where === 'vm' ? projects.find(p => p.id === projectId) : undefined
         const pictures = Array.from({ length: count }, (_, n) => images.get(`${requestId}/${n}`))
         if (pictures.includes(undefined)) return no(409, 'images_missing', 'Not every image arrived. Attach them again.')

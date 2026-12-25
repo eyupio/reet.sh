@@ -3806,9 +3806,11 @@ try {
     expect(starts.seen.posts).toHaveLength(before + 1)
     return starts.seen.posts.at(-1).requestId
   }
+  /** The agent that has a chat is started as one. */
   const begin = async words => {
     await openForm()
     await startForm.getByRole('textbox', { name: /Opening prompt/ }).fill(words)
+    if (await startForm.getByRole('combobox', { name: 'Agent', exact: true }).inputValue() === 'opencode') await startForm.getByRole('combobox', { name: 'Session', exact: true }).selectOption('reet')
     return send()
   }
   /** What a desk says of the starts that were pressed on one. */
@@ -3841,6 +3843,16 @@ try {
     await agentDesk()
     await openForm()
     await expect(startForm.getByLabel('Project')).toHaveValue('fp-reet')
+    // A desk shows terminals, so that is what the form begins on, for an agent with a chat too. The chat can be chosen.
+    const kind = startForm.getByRole('combobox', { name: 'Session', exact: true }), agentOf = startForm.getByRole('combobox', { name: 'Agent', exact: true })
+    await agentOf.selectOption('opencode')
+    await expect(kind).toHaveValue('terminal')
+    await kind.selectOption('reet')
+    await expect(startForm.getByRole('checkbox', { name: /^I trust this folder/ })).toBeVisible()
+    await agentOf.selectOption('claude')
+    await agentOf.selectOption('opencode')
+    await expect(kind).toHaveValue('terminal')
+    await agentOf.selectOption('claude')
     const requestId = await send()
     expect(creates).toHaveLength(0)
     const { title, deskPane, ...posted } = starts.seen.posts.at(-1)
@@ -4059,7 +4071,7 @@ try {
     await agentDesk()
     // No longer held: its session is known, and is where the line leads and nowhere else. Or a restart of reet ended it, and it can be
     // set up again. Or it was let go of while nobody looked, and either may be so.
-    for (const [how, offers] of Object.entries({ asked: ['Open it', 'Dismiss'], seen: ['Change the setup', 'Dismiss'], unseen: ['Sessions', 'Change the setup', 'Dismiss'] })) {
+    for (const [how, offers] of Object.entries({ asked: ['Open it', 'Dismiss'], seen: ['Change the setup', 'Dismiss'], unseen: ['Sessions(opens in a new tab)', 'Change the setup', 'Dismiss'] })) {
       const id = await begin('Read the docs'), line = startLine('Read the docs')
       if (how === 'asked') {
         starts.step(id, { session: { id: 'sess-new-asked', agentId: agent, title: 'Read the docs' }, steps: stepsAt('agent', { names: three }) })
@@ -4256,7 +4268,8 @@ try {
     for (const next of [true, false]) {
       await expect(sweep).toContainText('reet no longer holds the start of “Sweep the logs”. If its session began, it is in Sessions.')
       await shows(sweep, again)
-      await offers(['Sessions', 'Change the setup', 'Dismiss'])
+      await offers(['Sessions(opens in a new tab)', 'Change the setup', 'Dismiss'])
+      await expect(sweep.getByRole('link', { name: 'Sessions' })).toHaveAttribute('target', '_blank') // its choices are only here
       if (next) await goTo('prod deploy', 'split desk')
     }
     await sweep.getByRole('button', { name: 'Change the setup' }).click()

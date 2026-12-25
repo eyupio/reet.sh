@@ -15,7 +15,7 @@
 </script>
 
 {#if ids.length >= 2}
-  <button type="button" class="all" aria-busy={busy} title={ids.length < entries.length ? `Clears the ${ids.length} that only need a look. The other ${entries.length - ids.length} need an answer.` : undefined} onclick={() => void clear()}>
+  <button type="button" class="all" aria-busy={busy} title={ids.length < entries.length ? `Clears the ${ids.length} that only need a look. The other ${entries.length - ids.length} have to be opened.` : undefined} onclick={() => void clear()}>
     {ids.length === entries.length ? 'Mark all seen' : `Mark ${ids.length} seen`}
   </button>
 {/if}

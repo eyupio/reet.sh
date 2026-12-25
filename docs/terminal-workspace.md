@@ -322,9 +322,10 @@ When the answer to a press is lost, the request keeps its ID and its choices, an
 next press asks about that request and makes no second shell. The shell form keeps it, with its
 fields locked, while the form is open. A press on a machine keeps it per machine while
 the workspace is mounted: "That shell may not have started. Press its machine again to check
-the same request.", and for the selected machine there is **Check again**. Neither is saved in browser
-storage, so after a reload look among the listed sessions and starts first. Only the
-address of **Open terminal** on Machines, while its shell has not opened, asks for one again on a reload.
+the same request.", with what reet answered if it did, and for the selected machine there is **Check
+again**. Neither is saved in browser storage, so after a reload look among the listed sessions and
+starts first. Only the address of **Open terminal** on Machines, while its shell has not opened, asks
+for one again on a reload. That is a new request, so it can make a second shell.
 
 Status fetches have a 10-second deadline; creation requests stop waiting after 15
 seconds and retain the retry operation. A successful mutation invalidates older

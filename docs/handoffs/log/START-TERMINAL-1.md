@@ -11,10 +11,13 @@ What changed.
   too, until they are put away: `StartReady` with `terminal`, `showsSteps`, and `readStarted` in `TerminalWorkspace`, which holds a start
   whose session is there.
 - 'Change the setup' of a terminal opens the terminal's form filled in, and the microVM from before is used while it is there.
-- A quick shell asks again by itself after a lost answer (`unheard` in `TerminalWorkspace`, for each machine): the form no longer does it.
+- A quick shell whose answer was lost is asked about again when its machine or **Check again** is pressed, until a reload (`unheard` in
+  `TerminalWorkspace`, for each machine): the form no longer does it. Where reet did answer, as for a machine that reconnects, its sentence is
+  shown too.
+- A form that was opened on a project goes with it when its folder or machine is changed elsewhere, until another is chosen in the form.
 - After a restart, whoever started a plain terminal is no longer told that its prompt was not kept: it has none.
-- The page of a failed start said that its microVM "is kept too", next to 24 hours. It says now that it stays for about half an hour, or a few
-  minutes when the start itself took longer than that, for agents as well.
+- The page of a failed start said that its microVM "is kept too", next to 24 hours. It says now that it goes about half an hour after it was
+  made, for agents as well, and nothing of it where reet lost touch: a session may be running in it, and it stays as long as that does.
 - The help pages say all this: [A plain terminal](../../start-agent-session.md#a-plain-terminal).
 
 For part 5 (the Factory).
@@ -30,9 +33,11 @@ Worth knowing.
 - A shell's screen is drawn whole when a browser joins it, so nothing can be written into it: the steps stand above it, and the shell gets the
   rows that are left. Putting them away changes its size.
 - A shell on the machine itself with no code has no band, as nothing was waited for. The rule is `showsSteps` and nothing else.
-- `definite` is the one rule for whether a refusal is certain: under 500, or with a code. A new refusal of the server needs a code.
-- The 30 minutes are `temporaryGrace` on the server and `VM_LEFT_MS` in `StartSteps.svelte`. Change them together.
+- `definite` is the rule for whether the refusal of a start is certain: under 500, or with a code. A new refusal of a start needs a code.
+  `quickShell` posts a session and not a start, and has a rule of its own.
 - A microVM with a copied folder goes at the same time as the others, once its work is back beside the folder.
+- `vm-start` failed once beside a build. The page takes its machines in only when all of its reads have been answered, and the suite let a
+  press go on before that. It waits for the form to show them now.
 
 Still open, for a person who uses reet.
 
@@ -43,15 +48,16 @@ Still open, for a person who uses reet.
 - In a form filled in from a start, a project that was deleted meanwhile leaves the folder empty without a word. A new microVM in place of the
   one from before takes **Cancel** and a new form.
 - When the machine of the old start is not listed, **Runs** and **Code** are still filled in from it for whichever machine is chosen.
-- No test covers a lost answer while the form asks whether the shell may open on the machine itself, or a project that is moved or deleted
-  while the form is open.
+- No test covers a lost answer while the form asks whether the shell may open on the machine itself, or a project that is deleted while the
+  form is open.
 
 Checked: the server's 165 tests of starts with `-race` (the whole Go suite is left to CI), the web client's unit tests and type check, and 29
 browser suites on one build, `start-page`, `vm-start`, `terminal-start`, `home`, `desks` and `terminal` among them. By hand, in Chromium against a
 real server, machine and tmux: a terminal in the home folder, in a folder, and in one that is not there and then set up again; one started from
 Home, its page closed and found again in the panel; a reload while one starts; ✕ and then a reload; `exit` with the steps over the shell; an
 agent in a terminal; and a machine that stopped answering, where **Try again** found the shell that it had made. Light and dark, at 390 px
-and 1440 px, and with reduced motion.
+and 1440 px, and with reduced motion. After the last review, on a new build: the unit tests, the type check and 16 of the browser suites,
+`vm-start` three times.
 
 Not checked: real microVMs, as that machine offers none, so nothing here has seen a real one made, left or used again. For a person with one:
 an empty one, one with a project's code, and a page that is closed while they start. Nor a restart of reet while a terminal's microVM is

@@ -260,9 +260,10 @@ nothing uses it.
 reet looks at its VMs every five minutes. One that nothing has used for two looks is destroyed, disk and all: no
 session or terminal runs on it, no pipeline works in it and no start is on its way to it. **Commits that were not
 pushed and changes that were not committed go with it**, and it cannot be undone, so push what you want to keep before
-the last session ends. Ending a session on a VM says so first. A new VM, and one you started again yourself, is given
-30 minutes for a session to begin: one whose start failed goes soon after that, and until then **Try again** and
-**Change the setup** start in it.
+the last session ends. Ending a session on a VM says so first. A VM that reet made for a start, and one you started
+again yourself, is given 30 minutes for a session to begin: one whose start failed goes soon after that, and until then
+**Try again** and **Change the setup** start in it. Where reet lost touch with the machine a session may have begun all
+the same, and the VM then stays as long as that session does.
 
 These are not destroyed that way:
 

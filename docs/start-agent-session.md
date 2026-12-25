@@ -105,8 +105,8 @@ session before pressing **New terminal**. Left empty, the name is Terminal, foll
 part when you chose one (Terminal · api); the field shows it as you type the folder. Changing draft settings or closing the page leaves the current session
 in place. **New terminal** opens the terminal's own page, which shows each step until the shell is there: see
 [A plain terminal](#a-plain-terminal). If the answer to the press is lost, the fields stay as they were sent and the
-next press asks about the same request, so there is no second shell. That holds while the form is open, and on Home
-for as long as Home is.
+next press asks about the same request, so there is no second shell while the form is open. On Home the next press
+for the same machine, project, **Runs** and **Code** does so, until Home is left or reloaded.
 
 ## Who sees it
 
@@ -452,8 +452,8 @@ terminal they stay over it until you put them away, as over [a plain terminal](#
 ### If it does not start
 
 The step that went wrong says why, with what you can do about it. Your prompt, choices and images are kept for 24
-hours, or until reet's server restarts. A microVM that already has the code stays for about half an hour after it was
-made, or a few minutes when the start took longer than that.
+hours, or until reet's server restarts. A microVM that already has the code goes about half an hour after it was made,
+or a few minutes after the start failed if that is later. While a session runs in it, it stays.
 
 | Button | What it does |
 | --- | --- |
@@ -506,8 +506,9 @@ The shell's prompt comes on the same page, without a reload, and what you type g
 
 - On the page that showed the steps they stay above the shell as it opens. **Hide steps** folds them to one line,
   "Ready in 48 s. microVM, code and the terminal.", and **Show steps** opens them again.
-- After the terminal is reloaded or opened from the panel, on a phone and in a window 650 px wide or less, it is that one
-  line from the start.
+- After the page is reloaded, on a phone, in a window 650 px wide or less, and for a terminal that you open from under
+  its machine without having seen it start, it is that one line from the start. Going to another session and back
+  leaves the steps as they were.
 - **✕** puts them away for good and gives the shell their room. They also go when the shell ends, when reet's server
   restarts, and after a day. Theatre view and the on-screen keyboard of a phone or tablet only hide them.
 - A shell in a machine's own home folder has none, as there was nothing to wait for.
@@ -519,7 +520,7 @@ change the machine, the folder, **Runs** or **Code**.
 
 A press on a machine in Sessions, **Open terminal** on Machines, a terminal beside an agent and a desk's shells have no
 such page: you wait where you are. On the machine itself that takes about a second. If the answer to a press on a
-machine is lost, press the machine again: that asks about the same request.
+machine is lost, press the machine again: that asks about the same request, until the page is reloaded.
 
 ## What each state says
 

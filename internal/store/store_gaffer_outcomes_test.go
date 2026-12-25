@@ -1,6 +1,7 @@
 package store
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 )
@@ -75,5 +76,144 @@ func TestMachineForIsTheOutcomesUntilThePipelineHasAVM(t *testing.T) {
 	}
 	if a, p, d := o.MachineFor(vm("ready")); a != "vm1" || p != "p-vm" || d != "/vm/site" {
 		t.Fatalf("ready: got %q %q %q", a, p, d)
+	}
+}
+
+// saysSteps is a VM's steps in a line: "machine done 10-20, code running 20-". A time that the store set is "now".
+func saysSteps(vm *GafferPipelineVM) string {
+	when := func(ms int64) string {
+		switch {
+		case ms == 0:
+			return ""
+		case ms > 1000:
+			return "now"
+		}
+		return fmt.Sprint(ms)
+	}
+	var out []string
+	for _, step := range vm.Steps {
+		line := step.Name + " " + step.State
+		if step.Began != 0 || step.Ended != 0 {
+			line += " " + when(step.Began) + "-" + when(step.Ended)
+		}
+		if step.Stage != "" {
+			line += " (" + step.Stage + ")"
+		}
+		out = append(out, line)
+	}
+	return strings.Join(out, ", ")
+}
+
+func TestGafferVMStepsEndAndBeginAgainWithTheirPipeline(t *testing.T) {
+	s, uid, _, _ := terminalFixture(t)
+	// The steps of a VM that is being made, and of one that is ready, with the step at work as given.
+	making := func(state string, ended int64) []StartStep {
+		return []StartStep{{Name: "machine", State: "done", Began: 10, Ended: 20}, {Name: "code", State: state, Stage: "clone", Began: 20, Ended: ended}, {Name: "skills", State: "waiting"}, {Name: "agent", State: "waiting"}}
+	}
+	ready := func(agent StartStep) []StartStep {
+		agent.Name = "agent"
+		return []StartStep{{Name: "machine", State: "done"}, {Name: "code", State: "done"}, {Name: "skills", State: "skipped"}, agent}
+	}
+	const made = "machine done, code done, skills skipped, "
+	for _, c := range []struct {
+		name           string
+		vm             string // the VM's state
+		steps          []StartStep
+		outcome, state string // what the change makes of the outcome and its pipeline
+		session        string
+		want, wantVM   string
+	}{
+		{"its session is there", "ready", ready(StartStep{State: "running", Began: 30, Stage: "starting"}), "starting", "starting", "s1", made + "agent done 30-now", "ready"},
+		{"its session is there after a stop", "ready", ready(StartStep{State: "stopped", Began: 30, Ended: 40}), "stopped", "unfollowed", "s1", made + "agent done 30-now", "ready"},
+		{"it failed", "failed", making("running", 0), "starting", "failed", "", "machine done 10-20, code failed 20-now (clone), skills waiting, agent waiting", "failed"},
+		{"it failed, with an end", "failed", making("failed", 30), "starting", "failed", "", "machine done 10-20, code failed 20-30 (clone), skills waiting, agent waiting", "failed"},
+		{"it is not followed", "ready", ready(StartStep{State: "running", Began: 30}), "starting", "unfollowed", "", made + "agent failed 30-now", "ready"},
+		{"it failed in a stopped outcome", "failed", making("failed", 30), "stopped", "failed", "", "machine done 10-20, code failed 20-30 (clone), skills waiting, agent waiting", "failed"},
+		{"it was cancelled", "preparing", making("running", 0), "starting", "cancelled", "", "machine done 10-20, code stopped 20-now (clone), skills waiting, agent waiting", "preparing"},
+		{"its outcome was stopped", "preparing", making("running", 0), "stopped", "waiting", "", "machine done 10-20, code stopped 20-now (clone), skills waiting, agent waiting", "preparing"},
+		{"it was stopped before", "preparing", making("stopped", 30), "stopped", "waiting", "", "machine done 10-20, code stopped 20-30 (clone), skills waiting, agent waiting", "preparing"},
+		{"tried again after its agent failed", "ready", ready(StartStep{State: "failed", Began: 30, Ended: 40, Stage: "starting"}), "starting", "waiting", "", made + "agent waiting", "ready"},
+		{"tried again after a stop", "ready", ready(StartStep{State: "stopped", Began: 30, Ended: 40}), "starting", "waiting", "", made + "agent waiting", "ready"},
+		{"its agent is started", "ready", ready(StartStep{State: "waiting"}), "starting", "starting", "", made + "agent running now-", "ready"},
+		{"its agent was at work", "ready", ready(StartStep{State: "running", Began: 30}), "starting", "starting", "", made + "agent running 30-", "ready"},
+		{"its microVM is being made", "preparing", making("running", 0), "starting", "waiting", "", "machine done 10-20, code running 20- (clone), skills waiting, agent waiting", "preparing"},
+		{"tried again after its microVM failed", "failed", making("failed", 30), "starting", "waiting", "", "", "failed"},
+		{"tried again while its microVM is made", "preparing", making("stopped", 30), "starting", "waiting", "", "", "waiting"},
+		{"started again while its microVM is made", "preparing", making("stopped", 30), "starting", "starting", "", "", "waiting"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			// Only three outcomes may start at once.
+			if _, err := s.db.Exec(`DELETE FROM gaffer_outcomes`); err != nil {
+				t.Fatal(err)
+			}
+			o, err := s.CreateGafferOutcomeFor(uid, GafferOutcome{ID: strings.Repeat("1", 32), Objective: "Ship it.", Sessions: []GafferOutcomeSession{{Key: "a", VM: &GafferPipelineVM{Name: "vm-1", State: c.vm, Steps: c.steps}}}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			o, err = s.UpdateGafferOutcomeFor(uid, o.ID, o.Revision, func(o *GafferOutcome) bool {
+				o.State, o.Sessions[0].State, o.Sessions[0].SessionID = c.outcome, c.state, c.session
+				return true
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if o, err = s.GafferOutcomeFor(uid, o.ID); err != nil {
+				t.Fatal(err)
+			}
+			vm := o.Sessions[0].VM
+			if got := saysSteps(vm); got != c.want || vm.State != c.wantVM || vm.Name != "vm-1" {
+				t.Fatalf("%s is %s: %s\nwant %s: %s", vm.Name, vm.State, got, c.wantVM, c.want)
+			}
+		})
+	}
+}
+
+// The page's buttons send the revision they saw, so a step that is saved leaves it alone.
+func TestGafferVMStepsAreSavedWithoutANewRevision(t *testing.T) {
+	s, uid, _, _ := terminalFixture(t)
+	steps := func(code string) []StartStep {
+		return []StartStep{{Name: "machine", State: "done", Began: 10, Ended: 20}, {Name: "code", State: code, Began: 20}}
+	}
+	o, err := s.CreateGafferOutcomeFor(uid, GafferOutcome{ID: strings.Repeat("1", 32), Objective: "Ship it.", Sessions: []GafferOutcomeSession{{Key: "a"}, {Key: "b", VM: &GafferPipelineVM{Name: "vm-1", State: "preparing"}}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// saved is the outcome after a save of code's step, and what pipeline b's VM then says.
+	saved := func(code string) (GafferOutcome, string) {
+		t.Helper()
+		if err := s.SaveGafferVMStepsFor(uid, o.ID, "b", GafferPipelineVM{Repo: "acme/site", Steps: steps(code)}); err != nil {
+			t.Fatal(err)
+		}
+		got, err := s.GafferOutcomeFor(uid, o.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return got, saysSteps(got.Sessions[1].VM)
+	}
+	got, says := saved("running")
+	if vm := got.Sessions[1].VM; says != "machine done 10-20, code running 20-" || vm.Repo != "acme/site" || vm.Name != "vm-1" || vm.State != "preparing" || got.Sessions[0].VM != nil {
+		t.Fatalf("saved %s: %+v", says, vm)
+	}
+	if got.Revision != o.Revision || got.UpdatedAt != o.UpdatedAt {
+		t.Fatalf("a step moved the revision from %d to %d, and when it changed from %d to %d", o.Revision, got.Revision, o.UpdatedAt, got.UpdatedAt)
+	}
+	change := func(change func(*GafferOutcome)) {
+		t.Helper()
+		if o, err = s.UpdateGafferOutcomeFor(uid, o.ID, got.Revision, func(o *GafferOutcome) bool { change(o); return true }); err != nil {
+			t.Fatal(err)
+		}
+	}
+	change(func(o *GafferOutcome) { o.State = "stopped" })
+	if got, says = saved("done"); says != "machine done 10-20, code stopped 20-now" {
+		t.Fatalf("saved for a stopped outcome: %s", says)
+	}
+	change(func(o *GafferOutcome) {
+		o.State, o.Sessions[1].VM.State, o.Sessions[1].VM.Steps = "starting", "ready", steps("running")
+	})
+	if _, says = saved("failed"); says != "machine done 10-20, code running 20-" {
+		t.Fatalf("saved for a VM that is ready: %s", says)
+	}
+	if err := s.SaveGafferVMStepsFor(uid, strings.Repeat("2", 32), "b", GafferPipelineVM{}); err != nil {
+		t.Fatalf("an outcome that is gone: %v", err)
 	}
 }

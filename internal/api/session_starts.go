@@ -626,14 +626,11 @@ func (s *server) runSessionStart(uid int64, key, cloneID string, h heldStart) {
 		unskilled = unskilled || plan.asks && job.withoutSkills
 		s.sessionStarts.update(key, func(held *heldStart) {
 			held.project, held.vm = h.project, h.vm
-			held.marks = append(held.marks, stageMark{"cloned", job.ended})
+			done := job.doneMarks()
 			if held.phase == startStopping || unskilled {
-				return // It came no further: the stop cut the wait for its skills short, or its person is asked first.
+				done = done[:1] // It came no further: the stop cut the wait for its skills short, or its person is asked first.
 			}
-			if job.withoutSkills {
-				held.marks = append(held.marks, stageMark{"noskills", job.ended})
-			}
-			held.marks = append(held.marks, stageMark{"ready", job.ended})
+			held.marks = append(held.marks, done...)
 		})
 	}
 	// mayNotStart ends a start that is no longer starting. Only a stop removes the VM: one that failed, as when nobody

@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/eyupio/reet.sh/internal/gaffer"
 	"github.com/eyupio/reet.sh/internal/store"
@@ -95,7 +96,8 @@ func (s *server) gafferOutcomes(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.Header().Set("Cache-Control", "no-store")
-	writeJSON(w, 200, map[string]any{"outcomes": rows, "queuePaused": paused})
+	// readAt is the server's clock, which the times of a start's steps are read against.
+	writeJSON(w, 200, map[string]any{"outcomes": rows, "queuePaused": paused, "readAt": time.Now().UnixMilli()})
 }
 
 // gafferQueuePause pauses the account's Factory queue, or resumes it.

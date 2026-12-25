@@ -13,9 +13,10 @@ import (
 type PipelineVMs interface {
 	// Make makes a VM for a pipeline of a project on a host. resume is the
 	// name of one an earlier attempt began, which is taken up if it is still
-	// there and replaced if it is not. recorded is told the name as soon as it
-	// is known, so a restart finds it.
-	Make(ctx context.Context, uid int64, host, projectID, resume string, recorded func(name string)) (store.GafferPipelineVM, error)
+	// there and replaced if it is not. progress is told how far it is at every
+	// change, with the VM's name as soon as that is known, so a restart finds
+	// it. With an error, the VM it returns has the steps with the one that failed.
+	Make(ctx context.Context, uid int64, host, projectID, resume string, progress func(store.GafferPipelineVM)) (store.GafferPipelineVM, error)
 	// Free is how many more VMs the host can hold. known is false when the
 	// host has not said.
 	Free(uid int64, host string) (free int, known bool)
@@ -63,13 +64,14 @@ func (s *Service) prepareVM(ctx context.Context, o store.GafferOutcome, item sto
 		set("failed", "Not started: this controller cannot make a microVM for the pipeline.", nil)
 		return o, item, false, true
 	}
-	resume := ""
+	resume, placed := "", false
 	if item.VM != nil {
-		resume = item.VM.Name
+		// One that failed went with its failure, so another needs a place as the first did.
+		resume, placed = item.VM.Name, item.VM.Name != "" && item.VM.State != "failed"
 	}
 	// One VM is made at a time, so the places counted below are not claimed twice.
 	s.vmMake.Lock()
-	if free, known := vms.Free(uid, o.AgentID); known && free < 1 && resume == "" {
+	if free, known := vms.Free(uid, o.AgentID); known && free < 1 && !placed {
 		s.vmMake.Unlock()
 		note := "Waiting for a microVM place: this machine holds no more. This starts when one is free."
 		// Its turn on the machine is given back: the pipeline that frees a VM may be waiting for one.
@@ -91,20 +93,25 @@ func (s *Service) prepareVM(ctx context.Context, o store.GafferOutcome, item sto
 		// Stopped by the person meanwhile, or the store failed.
 		return o, item, false, !wrote
 	}
-	vm, err := vms.Make(ctx, uid, o.AgentID, o.ProjectID, resume, func(name string) {
-		withName := preparing
-		withName.Name = name
+	recorded := resume
+	vm, err := vms.Make(ctx, uid, o.AgentID, o.ProjectID, resume, func(vm store.GafferPipelineVM) {
+		vm.State = "preparing"
+		if vm.Name == "" || vm.Name == recorded {
+			_ = s.store.SaveGafferVMStepsFor(uid, o.ID, item.Key, vm) // a step that is lost is told again with the next
+			return
+		}
 		var named bool
-		s.outcomeStep(uid, o.ID, setOutcomeSession(item.Key, item.State, "Making this pipeline's microVM…", &named, func(row *store.GafferOutcomeSession) { row.VM = &withName }))
+		if _, err := s.outcomeStep(uid, o.ID, setOutcomeSession(item.Key, item.State, "Making this pipeline's microVM…", &named, func(row *store.GafferOutcomeSession) { row.VM = &vm })); err == nil && named {
+			recorded = vm.Name
+		}
 	})
 	if err != nil {
 		if ctx.Err() != nil {
 			// The controller is stopping: it is picked up again by its name.
 			return o, item, false, false
 		}
-		failed := preparing
-		failed.State, failed.Note = "failed", err.Error()
-		set("failed", "Not started: the pipeline's microVM could not be made. "+err.Error(), &failed)
+		vm.State, vm.Note = "failed", err.Error()
+		set("failed", "Not started: the pipeline's microVM could not be made. "+err.Error(), &vm)
 		return o, item, false, true
 	}
 	vm.State = "ready"

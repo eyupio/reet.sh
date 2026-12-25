@@ -8,6 +8,7 @@ import (
 	"reflect"
 	"regexp"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -621,12 +622,145 @@ func TestAPipelineVMWhoseProjectWentIsNotReady(t *testing.T) {
 	}})
 	like := f.savedLike(t, "acme/site")
 	recorded := ""
-	vm, err := pipelineVMs{f.srv.s}.Make(t.Context(), f.uid, f.agent, like.ID, "", func(name string) { recorded = name })
+	vm, err := pipelineVMs{f.srv.s}.Make(t.Context(), f.uid, f.agent, like.ID, "", func(vm store.GafferPipelineVM) { recorded = vm.Name })
 	if err == nil {
 		t.Fatalf("a VM with nothing of its project was made ready: %+v", vm)
 	}
 	// Its name is recorded all the same, so a later attempt can find what is left of it.
-	if recorded != f.vmAsked(t) {
-		t.Fatalf("recorded %q", recorded)
+	if recorded != f.vmAsked(t) || vm.Name != recorded {
+		t.Fatalf("recorded %q, and it came back as %q", recorded, vm.Name)
+	}
+}
+
+// stepStates is the steps of a start in a line, without their times.
+func stepStates(steps []store.StartStep) string {
+	var out []string
+	for _, step := range steps {
+		out = append(out, step.Name+" "+step.State)
+	}
+	return strings.Join(out, ", ")
+}
+
+// ticking has each reading of the clones' clock be a millisecond after the one before it, so that no step is over at once.
+func (f *browseAPI) ticking() {
+	from := time.Now()
+	var ticks atomic.Int64
+	f.srv.s.clones.now = func() time.Time { return from.Add(time.Duration(ticks.Add(1)) * time.Millisecond) }
+}
+
+func TestAPipelineVMSaysHowFarItIs(t *testing.T) {
+	f := skillsVMFixture(t) // its VMs wait for their skills, so that is a step with a time too
+	f.ticking()
+	like := f.savedLike(t, "acme/site")
+	var told []store.GafferPipelineVM
+	vm, err := pipelineVMs{f.srv.s}.Make(t.Context(), f.uid, f.agent, like.ID, "", func(vm store.GafferPipelineVM) {
+		told = append(told, vm)
+		if vm.Steps[2].State == "running" {
+			f.reportsSkills(t, f.onlyVM(t))
+		}
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if first := told[0]; stepStates(first.Steps) != "machine running, code waiting, skills waiting, agent waiting" || first.Name != "" || first.Steps[0].Began == 0 {
+		t.Fatalf("as it began: %+v", first)
+	}
+	if vm.State != "ready" || vm.AgentID != f.onlyVM(t).ID {
+		t.Fatalf("it came back %+v", vm)
+	}
+	for _, vm := range []store.GafferPipelineVM{told[len(told)-1], vm} {
+		if vm.Host != f.agent || vm.Name != f.vmAsked(t) || vm.Repo != "acme/site" {
+			t.Fatalf("the VM: %+v", vm)
+		}
+		if got := stepStates(vm.Steps); got != "machine done, code done, skills done, agent running" {
+			t.Fatal(got)
+		}
+		for i, step := range vm.Steps {
+			if step.Began == 0 || (step.Ended == 0) != (step.Name == "agent") || i > 0 && step.Began != vm.Steps[i-1].Ended {
+				t.Fatalf("the times: %+v", vm.Steps)
+			}
+		}
+	}
+}
+
+func TestAPipelineVMThatFailsSaysWhere(t *testing.T) {
+	f := vmCloneFixture(t, vmCloneHost{clone: func() terminalproto.Body {
+		return terminalproto.RepoCloneResult{Reason: terminalproto.RepoCloneNoAccess}
+	}})
+	like := f.savedLike(t, "acme/site")
+	failed := func() store.GafferPipelineVM {
+		t.Helper()
+		vm, err := pipelineVMs{f.srv.s}.Make(t.Context(), f.uid, f.agent, like.ID, "", func(store.GafferPipelineVM) {})
+		if err == nil {
+			t.Fatalf("made %+v", vm)
+		}
+		return vm
+	}
+	vm := failed()
+	if got := stepStates(vm.Steps); got != "machine done, code failed, skills waiting, agent waiting" || vm.Steps[1].Stage != stageClone {
+		t.Fatal(got, vm.Steps)
+	}
+	if vm.Name != f.vmAsked(t) || vm.Host != f.agent || vm.Repo != "acme/site" {
+		t.Fatalf("the VM: %+v", vm)
+	}
+	// With nothing to clone, none is asked for.
+	f.likeRow(t, like.ID, `remote=''`)
+	if got := stepStates(failed().Steps); got != "machine failed, code waiting, skills waiting, agent waiting" {
+		t.Fatal(got)
+	}
+}
+
+// What is not there is its code, also where its skills came after that.
+func TestAPipelineVMWhoseProjectWentFailsAtItsCode(t *testing.T) {
+	f := skillsVMFixture(t)
+	like := f.savedLike(t, "acme/site")
+	vm, err := pipelineVMs{f.srv.s}.Make(t.Context(), f.uid, f.agent, like.ID, "", func(vm store.GafferPipelineVM) {
+		if vm.Steps[2].State != "running" {
+			return
+		}
+		list, err := f.st.ListFolderProjectsFor(f.uid)
+		for _, p := range list {
+			if err == nil && p.Temporary {
+				err = f.st.DeleteFolderProjectFor(f.uid, p.ID, 0)
+			}
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		f.reportsSkills(t, f.onlyVM(t))
+	})
+	if got := stepStates(vm.Steps); err == nil || got != "machine done, code failed, skills waiting, agent waiting" {
+		t.Fatal(got, err)
+	}
+}
+
+// Nobody measured the steps of a VM that was there already.
+func TestAPipelineVMTakenUpAgainHasNoMadeUpTimes(t *testing.T) {
+	f := vmCloneFixture(t, vmCloneHost{})
+	like := f.savedLike(t, "acme/site")
+	made, err := pipelineVMs{f.srv.s}.Make(t.Context(), f.uid, f.agent, like.ID, "", func(store.GafferPipelineVM) {})
+	if err != nil {
+		t.Fatal(err)
+	}
+	asked, before := len(f.sentRequests()), time.Now().UnixMilli()
+	f.ticking()
+	vm, err := pipelineVMs{f.srv.s}.Make(t.Context(), f.uid, f.agent, like.ID, made.Name, func(vm store.GafferPipelineVM) {
+		if vm.Name != made.Name {
+			t.Errorf("its name went: %+v", vm)
+		}
+	})
+	if err != nil || vm.AgentID != made.AgentID || vm.Name != made.Name || vm.Repo != "acme/site" || len(f.sentRequests()) != asked {
+		t.Fatalf("taken up: %+v %v", vm, err)
+	}
+	if got := stepStates(vm.Steps); got != "machine done, code done, skills done, agent running" {
+		t.Fatal(got)
+	}
+	for _, step := range vm.Steps[:3] {
+		if step.Began != 0 || step.Ended != 0 {
+			t.Fatalf("a time nobody measured: %+v", vm.Steps)
+		}
+	}
+	if agent := vm.Steps[3]; agent.Began < before || agent.Ended != 0 {
+		t.Fatalf("its agent, since %d: %+v", before, agent)
 	}
 }

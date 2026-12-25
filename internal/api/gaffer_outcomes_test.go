@@ -4,8 +4,10 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/eyupio/reet.sh/internal/auth"
 	"github.com/eyupio/reet.sh/internal/gaffer"
@@ -234,8 +236,11 @@ func TestGafferOutcomeRoutesNeedTheOwningBrowserAndRemoteSessions(t *testing.T) 
 	if code, body := gafferClient(t, owner, srv, "POST", "/api/v2/gaffer/outcomes", plan); code != 403 || !strings.Contains(body, "Remote sessions are disabled") {
 		t.Fatalf("remote sessions off: %d %s", code, body)
 	}
+	before := time.Now().UnixMilli()
 	code, body := gafferClient(t, owner, srv, "GET", "/api/v2/gaffer/outcomes", "")
-	if code != 200 || strings.TrimSpace(body) != `{"outcomes":[],"queuePaused":false}` {
+	rest, readAt, _ := strings.Cut(strings.TrimSpace(body), `,"readAt":`)
+	at, _ := strconv.ParseInt(strings.TrimSuffix(readAt, "}"), 10, 64)
+	if code != 200 || rest != `{"outcomes":[],"queuePaused":false` || at < before || at > time.Now().UnixMilli() {
 		t.Fatalf("list: %d %s", code, body)
 	}
 	// Pausing the queue is the owning browser's, and says which way.

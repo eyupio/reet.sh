@@ -2,6 +2,7 @@ package gaffer
 
 import (
 	"context"
+	"errors"
 	"strconv"
 	"strings"
 	"sync"
@@ -54,20 +55,53 @@ type vmsFake struct {
 	// signIns is what the host hands its VMs, when it has said.
 	signIns   []string
 	signKnown bool
+	// hold, when set, keeps Make at each step it tells until it is let go.
+	hold chan struct{}
+	// refuse, when set, is why Make fails at its code.
+	refuse string
+	// on, when set, is the project whose machine stands in for the VMs, so that sessions do start in them.
+	on store.FolderProject
 }
 
-func (f *vmsFake) Make(_ context.Context, _ int64, host, _, resume string, recorded func(string)) (store.GafferPipelineVM, error) {
+func (f *vmsFake) Make(ctx context.Context, _ int64, host, _, resume string, progress func(store.GafferPipelineVM)) (store.GafferPipelineVM, error) {
 	f.mu.Lock()
 	f.made++
 	f.resume = append(f.resume, resume)
-	n := f.made
+	n, refuse := f.made, f.refuse
 	f.mu.Unlock()
 	name := resume
 	if name == "" {
 		name = "vm-" + strconv.Itoa(n)
 	}
-	recorded(name)
-	return store.GafferPipelineVM{Host: host, Name: name, AgentID: "agent-" + name, ProjectID: "project-" + name, Dir: "/work/" + name}, nil
+	// at is the VM with its steps in these states, and the rest waiting.
+	at := func(states ...string) store.GafferPipelineVM {
+		vm := store.GafferPipelineVM{Host: host, Name: name, Repo: "acme/billing"}
+		for i, step := range []string{"machine", "code", "skills", "agent"} {
+			vm.Steps = append(vm.Steps, store.StartStep{Name: step, State: append(states, "waiting", "waiting", "waiting")[i]})
+		}
+		return vm
+	}
+	unnamed := at("running")
+	unnamed.Name = resume
+	for _, vm := range []store.GafferPipelineVM{unnamed, at("running"), at("done", "running")} {
+		progress(vm)
+		if f.hold != nil {
+			select {
+			case <-f.hold:
+			case <-ctx.Done():
+				return vm, ctx.Err()
+			}
+		}
+	}
+	if refuse != "" {
+		return at("done", "failed"), errors.New(refuse)
+	}
+	vm := at("done", "done", "done", "running")
+	vm.AgentID, vm.ProjectID, vm.Dir = "agent-"+name, "project-"+name, "/work/"+name
+	if f.on.ID != "" {
+		vm.AgentID, vm.ProjectID, vm.Dir = f.on.Host, f.on.ID, f.on.Dir
+	}
+	return vm, nil
 }
 
 func (f *vmsFake) Free(int64, string) (int, bool) {
@@ -119,6 +153,92 @@ func TestAPipelineMakesItsOwnVMOnceAndKeepsItForItsStages(t *testing.T) {
 		if !onOwn {
 			t.Fatalf("launched on %s %s, not on a pipeline's VM", launch.AgentID, launch.Dir)
 		}
+	}
+}
+
+// stepsOf is the states of the steps on a pipeline's record.
+func stepsOf(p store.GafferOutcomeSession) string {
+	var states []string
+	if p.VM != nil {
+		for _, step := range p.VM.Steps {
+			states = append(states, step.State)
+		}
+	}
+	return strings.Join(states, " ")
+}
+
+func isNamed(p store.GafferOutcomeSession) bool { return p.VM != nil && p.VM.Name == "vm-1" }
+
+func TestAPipelinesRecordKeepsTheStepsOfItsVM(t *testing.T) {
+	r := outcomeFixture(t)
+	vms := &vmsFake{known: true, free: 5, on: r.project, hold: make(chan struct{})}
+	created := eachInVM(t, r, vms)
+	if p := r.at(t, created.ID, 0, func(p store.GafferOutcomeSession) bool { return stepsOf(p) == "running waiting waiting waiting" }); p.VM.Name != "" || p.VM.State != "preparing" {
+		t.Fatalf("as it began: %+v", p.VM)
+	}
+	vms.hold <- struct{}{}
+	first := r.at(t, created.ID, 0, isNamed)
+	before := mustOutcome(t, r, created.ID).Revision
+	vms.hold <- struct{}{}
+	second := r.at(t, created.ID, 0, func(p store.GafferOutcomeSession) bool { return stepsOf(p) == "done running waiting waiting" })
+	for _, p := range []store.GafferOutcomeSession{first, second} {
+		if p.VM.Name != "vm-1" || p.VM.State != "preparing" || p.VM.Repo != "acme/billing" || p.VM.Host != r.project.Host {
+			t.Fatalf("while it is made: %+v", p.VM)
+		}
+	}
+	if after := mustOutcome(t, r, created.ID).Revision; after != before {
+		t.Fatalf("a step moved the revision from %d to %d", before, after)
+	}
+	close(vms.hold)
+	for _, p := range r.settle(t, created.ID).Sessions {
+		if p.SessionID == "" || p.VM.State != "ready" || p.VM.Repo != "acme/billing" || stepsOf(p) != "done done done done" {
+			t.Fatalf("its session %q is there: %+v", p.SessionID, p.VM)
+		}
+	}
+}
+
+// The name is what finds the VM again, so it is recorded when the outcome was stopped before it was known.
+func TestAVMIsNamedOnTheRecordAfterAStop(t *testing.T) {
+	r := outcomeFixture(t)
+	vms := &vmsFake{known: true, free: 5, on: r.project, hold: make(chan struct{})}
+	created := eachInVM(t, r, vms)
+	r.at(t, created.ID, 0, func(p store.GafferOutcomeSession) bool { return stepsOf(p) != "" })
+	if _, err := r.s.StopOutcome(r.p.UserID, created.ID, mustOutcome(t, r, created.ID).Revision); err != nil {
+		t.Fatal(err)
+	}
+	vms.hold <- struct{}{}
+	if p := r.at(t, created.ID, 0, isNamed); stepsOf(p) != "stopped waiting waiting waiting" {
+		t.Fatalf("after a stop: %+v", p.VM)
+	}
+}
+
+func TestAVMThatFailsKeepsItsStepUntilItIsTriedAgain(t *testing.T) {
+	r := outcomeFixture(t)
+	vms := &vmsFake{known: true, free: 5, on: r.project, refuse: "GitHub said no."}
+	created := eachInVM(t, r, vms)
+	p := r.settle(t, created.ID).Sessions[0]
+	if p.State != "failed" || p.VM.State != "failed" || p.VM.Note != "GitHub said no." || p.VM.Name != "vm-1" || stepsOf(p) != "done failed waiting waiting" || p.VM.Steps[1].Ended == 0 {
+		t.Fatalf("%s: %+v", p.State, p.VM)
+	}
+	// The VM went with its failure, so another needs a place as the first did.
+	vms.mu.Lock()
+	vms.free, vms.refuse = 0, ""
+	vms.mu.Unlock()
+	r.retry(t, created.ID)
+	p = r.at(t, created.ID, 0, func(p store.GafferOutcomeSession) bool {
+		return strings.Contains(p.Note, "Waiting for a microVM place")
+	})
+	if stepsOf(p) != "" {
+		t.Fatalf("the steps of the try before are still there: %+v", p.VM)
+	}
+	vms.mu.Lock()
+	vms.free = 5
+	vms.mu.Unlock()
+	if p = r.settle(t, created.ID).Sessions[0]; p.VM.State != "ready" || stepsOf(p) != "done done done done" {
+		t.Fatalf("tried again: %+v", p.VM)
+	}
+	if last := vms.resume[len(vms.resume)-1]; vms.made != 3 || last != "vm-1" {
+		t.Fatalf("asked %d times, the last to take up %q", vms.made, last)
 	}
 }
 

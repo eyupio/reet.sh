@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -392,17 +393,65 @@ type GafferApprovalAsk struct {
 	At     int64  `json:"at"`
 }
 
+// StartStep is one step of a start, a session's or a pipeline's.
+type StartStep struct {
+	Name  string `json:"name"`            // machine, code, skills, agent, shell
+	State string `json:"state"`           // waiting, running, paused, done, skipped, failed, stopped
+	Stage string `json:"stage,omitempty"` // the newest stage of a step that is not done
+	Began int64  `json:"began,omitempty"` // Unix ms
+	Ended int64  `json:"ended,omitempty"`
+}
+
 // GafferPipelineVM is where a pipeline works when it has a microVM of its own. State is "preparing" while it is made
-// and its repository cloned, "ready" once the pipeline's stages can start in it, or "failed" with Note saying why.
+// and its repository cloned, "ready" once the pipeline's stages can start in it, or "failed" with Note saying why. It is
+// "waiting" when it is to be made, or taken up by its name, and nothing is at work on it.
 // Host is the machine that makes it, Name the VM's name there (recorded as soon as it is known, so a restart finds it).
 type GafferPipelineVM struct {
-	Host      string `json:"host"`
-	Name      string `json:"name,omitempty"`
-	AgentID   string `json:"agentId,omitempty"`
-	ProjectID string `json:"projectId,omitempty"`
-	Dir       string `json:"dir,omitempty"`
-	State     string `json:"state"`
-	Note      string `json:"note,omitempty"`
+	Host      string      `json:"host"`
+	Name      string      `json:"name,omitempty"`
+	AgentID   string      `json:"agentId,omitempty"`
+	ProjectID string      `json:"projectId,omitempty"`
+	Dir       string      `json:"dir,omitempty"`
+	State     string      `json:"state"`
+	Note      string      `json:"note,omitempty"`
+	Repo      string      `json:"repo,omitempty"`  // owner/name of what it clones
+	Steps     []StartStep `json:"steps,omitempty"` // machine, code, skills, agent
+}
+
+// settleSteps ends the step a pipeline's start was at once the start is over, and begins it again on another try. That
+// step is the first that is not done or skipped.
+func (row *GafferOutcomeSession) settleSteps(stopped bool, at int64) {
+	vm := row.VM
+	if vm == nil {
+		return
+	}
+	i := slices.IndexFunc(vm.Steps, func(step StartStep) bool { return step.State != "done" && step.State != "skipped" })
+	if i < 0 {
+		return
+	}
+	step := &vm.Steps[i]
+	switch over := step.State == "failed" || step.State == "stopped"; {
+	case row.SessionID != "":
+		step.State, step.Stage, step.Ended = "done", "", at
+	case row.State == "failed" || row.State == "unfollowed":
+		step.State = "failed"
+		if step.Ended == 0 {
+			step.Ended = at
+		}
+	case stopped || row.State == "cancelled":
+		if !over {
+			step.State, step.Ended = "stopped", at
+		}
+	case over && vm.State == "ready":
+		*step = StartStep{Name: step.Name, State: "waiting"}
+	case over:
+		vm.Steps = nil
+		if vm.State == "preparing" {
+			vm.State = "waiting"
+		}
+	case row.State == "starting" && vm.State == "ready" && step.State == "waiting":
+		step.State, step.Began = "running", at
+	}
 }
 
 // MachineFor is the machine, project and folder a stage of item's pipeline starts on: its microVM's once that is
@@ -1131,6 +1180,7 @@ func (s *Store) updateGafferOutcomeFor(uid int64, id string, revision int64, cha
 	o.UpdatedAt = now()
 	o.ControllerName, o.ControllerClient = "", "" // a view's fields, so a change that copies a view in saves none of them
 	for i := range o.Sessions {
+		o.Sessions[i].settleSteps(o.State == "stopped", o.UpdatedAt)
 		// A pipeline waits on its controller only while it follows the stage that stopped: whoever moved it on, sent it
 		// back or tried it again ended the wait, and its next stop is a new one.
 		if o.Sessions[i].State != "following" {
@@ -1153,6 +1203,44 @@ func (s *Store) updateGafferOutcomeFor(uid int64, id string, revision int64, cha
 		return o, err
 	}
 	return o, tx.Commit()
+}
+
+// SaveGafferVMStepsFor saves how far a pipeline's microVM is, only while its outcome is starting and the VM is
+// "preparing". It leaves the revision alone: a step changes nothing that a person decides on, and their buttons send the
+// revision they saw.
+func (s *Store) SaveGafferVMStepsFor(uid int64, id, key string, vm GafferPipelineVM) error {
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	var raw string
+	err = tx.QueryRow(`SELECT data FROM gaffer_outcomes WHERE user_id=? AND id=? AND json_extract(data,'$.state')='starting'`, uid, id).Scan(&raw)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	o, err := scanOutcome(uid, raw)
+	if err != nil {
+		return err
+	}
+	i := slices.IndexFunc(o.Sessions, func(p GafferOutcomeSession) bool {
+		return p.Key == key && p.VM != nil && p.VM.State == "preparing"
+	})
+	if i < 0 {
+		return nil
+	}
+	o.Sessions[i].VM.Repo, o.Sessions[i].VM.Steps = vm.Repo, vm.Steps
+	next, err := json.Marshal(o)
+	if err != nil {
+		return err
+	}
+	if _, err = tx.Exec(`UPDATE gaffer_outcomes SET data=? WHERE user_id=? AND id=?`, string(next), uid, id); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 // LinkTerminalSessionProjectFor records that a session belongs to a folder

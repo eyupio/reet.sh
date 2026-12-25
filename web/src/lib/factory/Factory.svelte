@@ -177,22 +177,23 @@
   // When the read in hand began, 0 when none is: the timer leaves a read that is still under way alone, since starting
   // another aborts it and a controller slower than the timer would then never be read at all.
   let reading = 0
-  async function load() {
+  async function load(quiet = false) {
     controller?.abort(); controller = new AbortController()
     const current = controller, mine = ++epoch, startedAt = Date.now()
     reading = startedAt
     try {
       // The sessions hold the requests to allow, so they are read with the pipelines that wait on them. Without them the last ones stay.
-      const [{ outcomes: owned, queuePaused: paused }, view, live] = await Promise.all([readGafferFactory(current.signal), listGafferGoals(current.signal), terminalSessions(current.signal).catch(() => undefined)])
+      const [{ outcomes: owned, queuePaused: paused }, view, live] = await Promise.all([readGafferFactory(current.signal, quiet), listGafferGoals(current.signal, quiet).then(view => ({ ...view, ahead: view.readAt - Date.now() })), terminalSessions(current.signal).catch(() => undefined)])
       if (mine !== epoch) return
-      records = owned; queuePaused = !!paused; goals = view.goals; readAt = view.readAt; error = ''
+      // The server's time came with the goals, and has gone on while the slowest of the three was waited for.
+      records = owned; queuePaused = !!paused; goals = view.goals; readAt = Date.now() + view.ahead; error = ''
       if (live) { sessions = live; sessionsFailed = false }
       onread?.(owned, view.goals, startedAt)
     } catch (e) { if (mine === epoch && !current.signal.aborted) error = e instanceof Error ? e.message : 'The factory could not be read.' }
     finally { if (mine === epoch) { loading = false; reading = 0 } }
   }
   // What the timers do: nothing while the page is out of sight, or while something on it would be lost by a read.
-  const refresh = () => { if (!document.hidden && !outcomeOpen && !choices?.holdsRefresh() && !adding && !reporting && !(reading && Date.now() - reading < 30000)) void load() }
+  const refresh = (quiet = false) => { if (!document.hidden && !outcomeOpen && !choices?.holdsRefresh() && !adding && !reporting && !(reading && Date.now() - reading < 30000)) void load(quiet) }
   // A pause starts no new session, not even a next stage; the sessions at work go on.
   async function pauseQueue(paused: boolean) {
     if (pausing) return
@@ -548,11 +549,11 @@
     const start = pipelineStart(record, piece, readAt, machineHosts.get(piece.vm?.host ?? ''))
     return start ? [[`${record.id}.${piece.key}`, start] as const] : []
   }))))
-  // A start goes on faster than a stage, so it is read more often.
+  // A start goes on faster than a stage, so it is read more often, and quietly: the shell shows no progress bar for it.
   const anyStarting = $derived(items.some(item => item.kind === 'starting'))
   $effect(() => {
     if (!anyStarting) return
-    const timer = setInterval(refresh, 2000)
+    const timer = setInterval(() => refresh(true), 2000)
     return () => clearInterval(timer)
   })
   const yoloOwners = $derived(yoloOwnersOf(items))

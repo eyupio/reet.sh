@@ -604,9 +604,12 @@ try {
       piece('d','Export help','starting','Starting the session…'),
     ]},[working,button,docs,help]=record.sessions
     working.stages[0].state='running'
-    // The first server says one time for the whole run: the page counts on by itself.
+    // The first server says its time 1.5 s late in every other answer. `wait` is what an answer of the outcomes waits for.
+    let goalReads=0,wait=()=>{}
     const w=await openWorkspace(browser,{width,height:width<500?844:1100,theme,touch:width<500,terminalMachines:[{agentId:'a1',host:'workshop',ready:true,capabilities:{}}],routes:{...routesFor({who:[]}),
-      '/api/v2/gaffer/goals':()=>({goals:[],readAt:first?at:Date.now()}),'/api/v2/gaffer/outcomes':()=>{reads.push(Date.now());return {outcomes:[record]}}}})
+      '/api/v2/gaffer/goals':()=>({goals:[],readAt:Date.now()-(first&&goalReads++%2?1500:0)}),'/api/v2/gaffer/outcomes':async()=>{reads.push(Date.now());await wait();return {outcomes:[record]}}}})
+    // When the page read its machines.
+    const rails=[];w.page.on('request',request=>{if(request.url().endsWith('/api/v2/project-groups'))rails.push(Date.now())})
     if(off)await w.page.addInitScript(by=>{const real=Date.now;Date.now=()=>real()+by},off)
     try {
       const page=w.page,item=key=>page.locator(`#pipeline-${id}-${key}`),card=item('b'),line=card.locator('.start-line'),said=line.locator('.said'),parts=line.locator('.bar > span')
@@ -627,9 +630,21 @@ try {
       await fits()
       await page.screenshot({path:`${shots}/starting-${width}-${theme}.png`,fullPage:true})
       if(first){
-        // Its clock runs on between the reads, and never goes back.
-        const seen=[];for(let n=0;n<25;n++){seen.push(Number((await said.textContent()).slice(-2)));await page.waitForTimeout(200)}
-        expect(seen).toEqual(seen.toSorted((a,b)=>a-b));expect(seen.at(-1)-seen[0]).toBeGreaterThanOrEqual(4)
+        // A read whose answer is slow is not read over. The clock runs on meanwhile, and never goes back: not by a time
+        // that is said late, nor by what the answer took, nor when the machines are read, 15 s after the last time.
+        const seen=[],look=async until=>{do{const [m,s]=(await said.textContent()).slice(-4).split(':');seen.push(m*60+ +s);await page.waitForTimeout(200)}while(Date.now()<until)}
+        await look(rails[0]+8000)
+        const before=reads.length;let answer;const held=new Promise(done=>{answer=done});wait=()=>held
+        await expect.poll(()=>reads.length).toBeGreaterThan(before)
+        const open=reads.length,from=seen.length;await look(rails[0]+16500)
+        expect(rails.length).toBe(2);expect(reads.length).toBe(open);expect(seen.at(-1)-seen[from]).toBeGreaterThanOrEqual(5)
+        wait=()=>{};answer();await look(Date.now()+3000)
+        expect(reads.length).toBeGreaterThan(open);expect(seen).toEqual(seen.toSorted((a,b)=>a-b))
+        // The reads between the usual ones are quiet: slow ones do not draw the bar at the top of the page.
+        wait=()=>new Promise(done=>setTimeout(done,600))
+        const bars=[];for(let n=0;n<8;n++){const last=reads.length;await expect.poll(()=>reads.length,{intervals:[50]}).toBeGreaterThan(last);await page.waitForTimeout(400);bars.push(await page.locator('.progress').evaluate(el=>el.classList.contains('visible')))}
+        expect(bars).toContain(true);expect(bars.filter(shown=>!shown).length).toBeGreaterThanOrEqual(4)
+        wait=()=>{}
       }
       if(wide){
         // The whole card opens the pipeline. Its name has the sentence, and not the clock, which would be read out each second.
@@ -652,7 +667,13 @@ try {
       Object.assign(button.vm,{repo:`eyupio/${'billing-exports-'.repeat(5)}`,steps:stepsAt('code')})
       await expect(said).toContainText('billing-exports-')
       expect(await said.evaluate(el=>el.scrollWidth<=el.clientWidth&&el.getBoundingClientRect().height>2*parseFloat(getComputedStyle(el).fontSize))).toBe(true);await fits()
-      button.vm={host:'a1',state:'preparing',repo:'eyupio/billing',steps:stepsAt('machine',{began:Date.now()})}
+      // Put back in line with its microVM made, it says why and has nothing at work.
+      const making=button.note,paused='Paused: you paused the Factory queue. This starts by itself after you resume it.'
+      Object.assign(button,{place:'waiting',note:paused,vm:{...button.vm,state:'ready',steps:[...stepsAt('agent').slice(0,3),{name:'agent',state:'waiting'}]}})
+      await expect(card.locator('.chip')).toHaveText('Waiting its turn');await expect(card).toContainText(paused);await expect(line).toHaveCount(0);await fits()
+      if(wide)await expect(opener('Waiting its turn: Export button. '+paused)).toBeVisible()
+      await page.screenshot({path:`${shots}/paused-${width}-${theme}.png`,fullPage:true})
+      Object.assign(button,{place:'',note:making,vm:{host:'a1',state:'preparing',repo:'eyupio/billing',steps:stepsAt('machine',{began:Date.now()})}})
       await expect(said).toHaveText(/^Starting a reet microVM on workshop… · 0:0\d$/)
       if(first){
         // Home says the same of it, in its row and in the row's glance.

@@ -73,7 +73,7 @@ export const blocked = (record: { sessions: { key: string; state: string }[] }, 
 const BLOCKED: Need['choices'] = [{ id: 'start-anyway', label: 'Start it anyway', primary: true }, { id: 'stop-waiting', label: 'Stop it' }]
 
 /** Whether a pipeline's first session is asked for, or its microVM is being made, which its saved state calls `waiting` as well. */
-const starting = (piece: ListRecord['sessions'][number]) => !piece.stage && !piece.sessionId
+export const starting = (piece: ListRecord['sessions'][number]) => !piece.stage && !piece.sessionId
   && (piece.state === 'starting' || piece.state === 'waiting' && (piece.vm?.state === 'preparing' || !!piece.vm?.steps?.some(step => step.state === 'running')))
 
 /** Every pipeline as one item, in record order. `permissions` is the set of session ids that hold a pending permission.

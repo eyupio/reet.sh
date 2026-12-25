@@ -7,7 +7,8 @@ const compile = path => ts.transpileModule(readFileSync(new URL(path, import.met
 const asURL = source => `data:text/javascript;base64,${Buffer.from(source).toString('base64')}`
 const launch = compile('../agentLaunch.ts').replace("from './catalogue'", `from '${asURL(compile('../catalogue.ts'))}'`).replace("from './clineSource'", `from '${asURL(compile('../clineSource.ts'))}'`)
 const { stepText } = await import(asURL(compile('../terminal/starts.ts').replace("from '../agentLaunch'", `from '${asURL(launch)}'`).replace("from './api'", `from '${asURL(compile('../terminal/api.ts'))}'`)))
-const { pipelineStart } = await import(asURL(compile('./pipelineStart.ts')))
+const list = compile('./factoryList.ts').replace("from '../gafferOutcome'", `from '${asURL(compile('../gafferOutcome.ts'))}'`)
+const { pipelineStart } = await import(asURL(compile('./pipelineStart.ts').replace("from './factoryList'", `from '${asURL(list)}'`)))
 
 const steps = [{ name: 'machine', state: 'done', began: 1000, ended: 22000 }, { name: 'code', state: 'running', stage: 'clone', began: 22000 }, { name: 'skills', state: 'waiting' }, { name: 'agent', state: 'waiting' }]
 const vm = { host: 'm1', name: 'vm-42e0', state: 'preparing', repo: 'eyupio/billing', steps }
@@ -35,6 +36,14 @@ test('a failed one says why: the microVM’s reason, or else the pipeline’s', 
   assert.equal(pipelineStart(record, piece({ state: 'failed', note: 'The agent did not answer.', vm: { ...vm, state: 'ready' } }), 1).sentence, 'The agent did not answer.')
   // What an earlier try said is no part of this one.
   assert.equal(pipelineStart(record, piece({ vm: { ...vm, note: 'GitHub refused the clone.' } }), 1).sentence, undefined)
+})
+
+test('a pipeline that waits in line has no start, so its own sentence stays', () => {
+  const paused = { ...vm, state: 'ready', steps: [...steps.slice(0, 3).map(step => ({ ...step, state: 'done' })), steps[3]] }
+  assert.equal(pipelineStart(record, piece({ place: 'waiting', note: 'Paused: you paused the Factory queue.', vm: paused }), 1), undefined)
+  assert.equal(pipelineStart(record, piece({ place: 'waiting', note: 'Waiting for Workshop, which is not connected.', vm: { ...vm, state: 'waiting', steps: undefined } }), 1), undefined)
+  // With its place again, its agent is started.
+  assert.equal(pipelineStart(record, piece({ state: 'starting', place: 'held', vm: { ...paused, steps: [...paused.steps.slice(0, 3), { ...steps[3], state: 'running' }] } }), 1).state, 'starting')
 })
 
 test('there is no start to draw without steps, or once it is past its start', () => {

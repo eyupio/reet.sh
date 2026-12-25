@@ -282,6 +282,11 @@ test('a pipeline is starting while its first session is asked for or its microVM
   // Nothing is at work on it: no microVM yet, or one that is to be made, failed or stands ready.
   for (const vm of [undefined, { state: 'waiting' }, { state: 'failed', steps: at('done', 'failed') }, { state: 'ready' }, { state: 'ready', steps: at('done', 'waiting') }])
     assert.equal(of('waiting', vm).kind, 'queued', JSON.stringify(vm))
+  // Put back in line with its microVM ready, or while it was made, it says why.
+  for (const [note, vm] of [['Paused: you paused the Factory queue.', { state: 'ready', steps: at('done', 'done', 'done', 'waiting') }], ['Waiting for Workshop, which is not connected.', { state: 'waiting', name: 'vm-1' }]]) {
+    const item = of('waiting', vm, { place: 'waiting', note })
+    assert.deepEqual([item.kind, item.chip, item.why], ['queued', 'Waiting its turn', note])
+  }
   // Its microVM is reused by the later stages, and once there is a session the stage is under way.
   assert.equal(of('starting', { state: 'ready', steps: made }, { stage: 1 }).kind, 'running')
   assert.equal(of('waiting', { state: 'ready', steps: made }, { stage: 1 }).kind, 'queued')

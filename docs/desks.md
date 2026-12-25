@@ -478,12 +478,24 @@ A session can be in only one pane across all your desks.
 
 ## Start an agent from a desk
 
-**Start an agent…** in the **+** menu opens the usual Start an agent dialog on the focused pane's machine, with its
-folder project when the pane's folder is one. The session it starts goes into a new tab as an agent's pane. A Gaffer chat
-cannot be a pane: one started from here is left in Sessions and the desk says so. An agent's pane has no history of its
-own. When the agent ends, **Continue** (where the agent's resume is on offer) starts the continued session in the same
-pane, with the session's project; if your projects cannot be read just then, a session in a project is not continued
-and the pane says **Not continued**.
+**Start an agent…** in the **+** menu opens the usual [Start an agent](start-agent-session.md) form on the focused
+pane's machine, with its folder project when the pane's folder is one. After **Start** the steps stand in the form's
+place, with the same buttons as [on the session's page](start-agent-session.md#after-you-press-start): **Stop**, **Try
+again**, **Change the setup** and the rest. Once the agent has started it opens in a new tab as an agent's pane.
+
+**Back** and Escape return you to the desk and stop nothing. A line there says how the start stands, "“Fix the login
+page” is still starting. It will be in Sessions.", with **Open it**, and **Dismiss**, which only takes the line away. An
+agent that starts after you left the steps gets no tab: it is in Sessions. If you leave the desk, the next desk you open
+says how the start stood, and a [notification](notifications.md) tells you if it fails or needs an answer.
+
+A Gaffer chat cannot be a pane, and a desk may have no room for another tab: such a session is left in Sessions and the
+desk says so. The steps on a desk have no message box: to write to a chat while it starts, go **Back** and press **Open
+it**. If you had typed something for a chat before you pressed **Change the setup**, the desk shows that text, and what
+becomes of it, until the chat has it or you dismiss it.
+
+An agent's pane has no history of its own. When the agent ends, **Continue** (where the agent's resume is on offer)
+starts the continued session in the same pane, with the session's project; if your projects cannot be read just then, a
+session in a project is not continued and the pane says **Not continued**.
 
 ## On a phone
 

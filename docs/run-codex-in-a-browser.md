@@ -59,7 +59,7 @@ Use the instance’s readiness instructions to enable browser terminals. Enrolme
 4. Add an opening prompt if useful. Codex prompts must contain at least two words.
 5. Review the available launch settings, then press **Start**.
 
-Reet opens a browser terminal attached to the new session. The browser names the tool and chosen settings; the machine resolves its installed program and supported flags. The normal launch path keeps the coding agent’s approval behavior. Explicitly changing a project’s approval mode is a separate decision with its own controls.
+The session's page opens and shows each step while Codex starts, and then becomes the session. If Codex can't start, the step that failed says why, with **Try again** and **Change the setup** ([what the page shows](start-agent-session.md#after-you-press-start)). The browser names the tool and chosen settings; the machine resolves its installed program and supported flags. The normal launch path keeps the coding agent’s approval behavior. Explicitly changing a project’s approval mode is a separate decision with its own controls.
 
 If Codex is unavailable in the picker, check the installation and machine inventory rather than selecting another tool and trying to turn it into a Codex command.
 

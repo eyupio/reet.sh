@@ -12,8 +12,8 @@ The controller never sends a shell string or a program path. It names a tool id.
 The connector looks that id up in a table built into its own binary and decides
 the program and arguments itself.
 
-This document describes what the code does. The web dialog and the entry points
-that call it are described in [Start an agent session](start-agent-session.md).
+This document describes what the code does. The web form, the page of a start and the
+entry points that lead to them are described in [Start an agent session](start-agent-session.md).
 
 ## Compatible private extension
 
@@ -301,8 +301,11 @@ carry YOLO or trust. The other callers read their own starts in a shorter form, 
 which a stopped start is `failed`.
 
 The create route (`POST /api/v2/terminal/sessions`) and the clone route
-(`POST /api/v2/folder-projects/from-github`) hold no start. The web pages still use
-those two.
+(`POST /api/v2/folder-projects/from-github`) hold no start. **Start an agent** posts a
+start, from every page that opens it and from a desk, and then shows the start's page
+([Start an agent session](start-agent-session.md#after-you-press-start)). Home's launch
+bar and first session guide, the backlog and its composer, plain terminals, a desk's
+shells, **Continue**, and the clone for a Factory outcome still use those two.
 
 ### Routes of a start
 
@@ -550,7 +553,7 @@ access, understands the prompt or is making progress, and it does not show that 
 model name exists; the agent will say so itself. It does not stop a person typing
 something else into the session afterwards.
 
-The web dialog, its entry points (the Terminals workspace and the machine card)
+The web form, its entry points (the Terminals workspace and the machine card)
 and the Activity label for `terminal-launch` are described in
 [Start an agent session](start-agent-session.md).
 

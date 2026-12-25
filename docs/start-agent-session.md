@@ -4,10 +4,11 @@ Home, Machines and the Sessions panel share a full-page **Start an agent**
 workspace. Pick a project and a machine, then an agent and, if
 you like, a model and an opening prompt. Choose **A repository from GitHub…** to start in a repository
 without adding a project first, or **No project — start in a folder** to pick a folder instead. Press **Start**
-and you land in a new browser terminal session with that agent already running, or in Gaffer when you
-choose it. The page is
-`web/src/lib/StartAgentDialog.svelte`. The launch request it sends and how a machine handles it are
-in [Launch requests](terminal-launch.md). The design spec was removed in the docs tidy-up
+and the session's page opens at once. It shows each step while the agent starts, and turns into the session, a
+terminal or a Gaffer chat, when the agent is there: see [After you press Start](#after-you-press-start).
+
+The form is `web/src/lib/StartAgentDialog.svelte`. The request it sends, and what the server and the machine do
+with it, are in [Launch requests](terminal-launch.md). The design spec was removed in the docs tidy-up
 (see git history before bd9e56c).
 
 The browser never sends a command line. It names a tool id (`claude`, `codex`, `opencode`,
@@ -34,10 +35,10 @@ Copilot's own; reet does not install it or sign in for you. Sign in with `copilo
 on that machine first. Copilot's help says it asks, in its own terminal, whether to trust
 a folder it does not yet trust.
 
-Paste an image into the **Opening prompt**, or use **Attach images**, and each file is uploaded to the
-machine before the session starts; its absolute path joins the opening prompt, so the agent starts
-with it in view. At most 20 images and 50 MiB at once. A machine with uploads off, or an older reet,
-says so and Start waits.
+Paste an image into the **Opening prompt**, or use **Attach images**. When you press **Start** the images go to
+reet's server first, one after another, and the form says which one it is sending. The machine gets them once the
+code is there, and their paths join the opening prompt, so the agent starts with them in view. At most 20 images,
+5 MiB each and 50 MiB together. A machine with uploads off, or an older reet, says so and Start waits.
 
 ## Reusable prompts
 
@@ -118,16 +119,18 @@ counts none.
 - **Sessions → New agent session.** It appears under **Your sessions** in the sessions sidebar,
   as **Start an agent…** in a machine's menu, on the start page beside, where the account has Gaffer,
   **New Factory outcome**, and in the [command palette](desks.md#the-command-palette). Each opens a full page with Back and Cancel.
-  The machine you were on is preselected; the project is still a deliberate choice. On success the new
-  session opens in the workspace.
+  The machine you were on is preselected; the project is still a deliberate choice.
 - **Machines → Start an agent** on every enrolled machine's card. While the machine isn't ready the
   button is disabled and the reason is written underneath; a machine the terminal list doesn't know
   yet says "This machine hasn't connected for terminals yet." If its readiness couldn't be read, it says
-  "Couldn't check this machine just now. Try again in a moment." On success you are taken to
-  `/sessions?agent=…&session=…`.
+  "Couldn't check this machine just now. Try again in a moment."
 
-**Cancel**, **Back** and Escape leave the page without sending anything and return focus to the button
-you pressed, except while a request is in flight (see below).
+From these, and from Home, **Start** takes you to the session's page in Sessions. If that page does not come within five
+seconds, the one you are on says that the session is starting and links to it. On a desk you stay on the desk
+([Start an agent from a desk](desks.md#start-an-agent-from-a-desk)).
+
+**Cancel**, **Back** and Escape leave the form without starting anything and return focus to the button
+you pressed, also while images are being sent. They wait only while the start itself is being sent (see below).
 
 Home starts an agent from the rail card's **+** (and **New session here** in the card's menu): the
 same **Start an agent** page that Machines, the Sessions panel and a project list open, with the
@@ -178,7 +181,7 @@ A project whose repository is on GitHub, on a machine that can run reet microVMs
 In a microVM there is no Worktree slot (the microVM works in its own fresh clone), the Branch slot's first choice is
 **the default branch**, and a line under the sentence says "Clones owner/name from GitHub. Work on studio that isn't
 on GitHub is not in it." **Start** has the machine make the microVM and clone the repository there with the project's
-settings (`like`, as [Start an agent](#the-dialog) sends it), then starts the session in that clone with the agent,
+settings (`like`), then starts the session in that clone with the agent,
 model, thinking and branch the sentence said. The bar is busy from the press until then, so a second press makes no
 second microVM, and nothing is asked about the folder on the machine. A YOLO start is asked for again once the microVM
 exists, naming it: a yes given for the machine is not one for its microVM. A microVM without the chosen agent ("The
@@ -270,7 +273,8 @@ group): the project's folder on the machine is copied in, and the work comes bac
   uploaded to the chosen machine before the session starts, and its absolute path is added to the
   opening prompt. At most 20 images and 50 MiB at once, and one project at a time. A machine with
   uploads off, or an older reet, says so and Start waits.
-- **Starting, refusals and lost replies** work as in the dialog: the bar is locked while the request
+- **Starting, refusals and lost replies.** The bar does the waiting itself and does not open the page that
+  shows the steps of a start, so stay until the session is there. It is locked while the request
   is out; a definite refusal unlocks it with its sentence; a lost reply keeps the same request (request
   id, run token and every field) for **Try the same request again**, and **Discard this request**
   drops it.
@@ -322,34 +326,34 @@ clone that the same press makes.
 | **Agent** | Claude Code, Codex, OpenCode and, on a machine with `agents-v2`, Cline, Google Antigravity (AGY) and GitHub Copilot. Only an agent the machine reports as installed can be chosen. Any other is listed but disabled, with the reason "Not installed on <machine>." |
 | **Model** (optional) | The shared picker: **Agent default**, the account's favourites for this agent, the machine's list by provider, reet's suggestions and **Other…** for any model name made of letters, digits and `. _ : / @ + -`, up to 100 characters. A star adds or removes a favourite. A list is only a hint; if a model name doesn't exist, the agent says so itself. Nothing is sent for Agent default. |
 | **Thinking** | Only for an agent that takes an effort level (Claude Code, Codex, Cline, Google Antigravity and GitHub Copilot): **Agent default**, low, medium or high. It opens on the project's effort for the agent, or else the agent's default effort, when there is one ([Agent models](agent-models.md#favourites-and-defaults)). Nothing is sent for Agent default. |
-| **Source** | Only for a Cline Gaffer chat on a machine that negotiated `acp-provider-v1`, or a Cline TUI session on one that negotiated `terminal-provider-v1`: **Cline's own choice**, **Usage-Billing** or **ClinePass**. It opens on your saved default source; a saved source reet has no label for is shown as given and sent, because the dialog cannot know what the machine's Cline offers; Cline's own refusal at launch is what says no. The star saves or clears the default. Nothing is sent for Cline's own choice. If Cline cannot use the chosen source the chat is not started and the dialog says so. A TUI session passes it to Cline as `--provider <id>`; the launch bar and the backlog composer offer a source for a chat only. The default model is offered only while the chosen source is your default source. |
+| **Source** | Only for a Cline Gaffer chat on a machine that negotiated `acp-provider-v1`, or a Cline TUI session on one that negotiated `terminal-provider-v1`: **Cline's own choice**, **Usage-Billing** or **ClinePass**. It opens on your saved default source; a saved source reet has no label for is shown as given and sent, because the dialog cannot know what the machine's Cline offers; Cline's own refusal at launch is what says no. The star saves or clears the default. Nothing is sent for Cline's own choice. If Cline cannot use the chosen source the chat is not started and the session's page says so. A TUI session passes it to Cline as `--provider <id>`; the launch bar and the backlog composer offer a source for a chat only. The default model is offered only while the chosen source is your default source. |
 | **Repository** (only under **A repository from GitHub…**) | The repositories the chosen machine's GitHub sign-in reaches, to search and choose from, or any `owner/name` or github.com link typed ([Choosing from the machine's repositories](projects.md#choosing-from-the-machines-repositories)). The machine must be able to clone: a current reet, git and the GitHub CLI signed in, and terminal access on; otherwise the Machine field says "studio can't clone from GitHub. It needs a current reet, git and the GitHub CLI." Under the field the dialog says what Start will do: "reet clones it to ~/reet/repos/owner/name on studio and starts the agent there. Once its sessions are done reet removes the clone, unless that would lose work.", or, when that repository is already a project on that machine, "Starts in your project name, folder." |
 | **Folder** (only under **No project**) | **Home folder**, the project folders that machine has reported, and **Type a path…**. A machine that reports folder browsing also has **Browse…**, which lists its folders live so a folder is picked rather than typed. A typed path must be absolute. The machine decides whether it may start there: the folder must exist and be inside the home folder it was enrolled with. |
 | **Opening prompt** (optional) | Up to 8,000 bytes, with a byte counter. It can't start with a dash. For Claude Code, Codex and Cline it must be at least two words, because a single word could be read as one of their subcommands. "Secrets don't belong here." |
 
-With **A repository from GitHub…**, **Start** first makes the repository a project. A project already cloned from that
-repository on that machine is used as it is; otherwise the machine clones it into `~/reet/repos/owner/name` and the
-controller saves it as a temporary project, as **Add a project → From GitHub** does ([Adding from GitHub](projects.md#adding-from-github)),
-which reet removes with its clone once its sessions are done and nothing in it would be lost
-([Temporary projects](projects.md#temporary-projects)); the hint under the field says so.
-While it clones the button reads **Cloning…** and the status line "Cloning owner/name on studio… This can take a few
-minutes; the agent starts when it's done." The agent then starts on that project like any other: in its own worktree
-from the repository's default branch when the project and the account ask for one. The dialog can be closed while it
-clones; the clone carries on and the project appears, but no agent starts. A clone that fails says the controller's
-sentence ("studio isn't signed in to GitHub. Run gh auth login there, then try again.") and starts nothing.
+With **A repository from GitHub…**, the repository becomes a project first. A project already cloned from that
+repository on that machine is used as it is, with its own agent, model and thinking. When you press **Start** the
+form looks for one again, and if that changes what you are about to start it stops and says so: "The agent is now
+OpenCode: press Start again if that is right." Otherwise the machine clones the repository into
+`~/reet/repos/owner/name` and the controller saves it as a temporary project, as **Add a project → From GitHub**
+does ([Adding from GitHub](projects.md#adding-from-github)), which reet removes with its clone once its sessions are
+done and nothing in it would be lost ([Temporary projects](projects.md#temporary-projects)); the hint under the field
+says so. The clone is a step on the session's page, and you need not stay for it. The agent then starts on that
+project like any other: in its own worktree from the repository's default branch when the project and the account ask
+for one. If the clone fails, the page says why ("studio isn't signed in to GitHub. Run gh auth login there, then try
+again.") and **Try again** clones it once that is put right.
 
-On a machine that can run reet microVMs, a project whose repository is on GitHub (and **A repository from GitHub…**)
-also has **Runs**: **In a reet microVM**, which is chosen already, or **On the machine**. In a microVM, **Start** has
-the machine make a fresh one, the microVM clones the repository from GitHub, and the agent starts there on a branch
-from the project's base branch, with the project's agent, model and thinking. Work in the project's folder that isn't
-on GitHub is not in the microVM, and the folder's own choices (**Code for this worktree**, **Also in this session**)
-are left out; **On the machine** is the start described above. The status line says each step ("Starting a reet
-microVM on studio…", "Cloning owner/name in the microVM…", "Fetching skills…"). A mistake the dialog can see (a prompt
-too short, a model it cannot take) is said before a microVM is made. A microVM that turns out not to have the chosen
-agent, or whose skills had not arrived, stops with a line saying so, and **Start** again carries on in the same
-microVM. A project with no repository on GitHub says "A reet microVM needs a repository on GitHub. Choose From GitHub
-to start in one." reet destroys the microVM once its sessions are done, unless its clone holds work that isn't on
-GitHub.
+On a machine that can run reet microVMs, a saved project (and **A repository from GitHub…**) also has **Runs**: **In
+a reet microVM**, which is chosen already, or **On the machine**. In a microVM, the machine makes a fresh one, the
+microVM clones the repository from GitHub, and the agent starts there on a branch from the project's base branch,
+with the project's agent, model and thinking. Work in the project's folder that isn't on GitHub is not in the
+microVM, unless you choose **Copy my folder** under **Code**, which is the only choice for a project with no
+repository on GitHub ([A project's code in the VM](reet-microvms.md#a-projects-code-in-the-vm)). The folder's own
+choices (**Code for this worktree**, **Also in this session**) are left out; **On the machine** is the start described
+above. A mistake the form can see (a prompt too short, a model it cannot take) is said before a microVM is made. A
+microVM that turns out not to have the chosen agent, or whose skills had not arrived, says so on the session's page,
+where you choose how to go on. reet destroys the microVM once its sessions are done, unless its clone holds work that
+isn't on GitHub.
 
 When Claude Code is chosen on a machine that has it installed but reports the adapter its Gaffer chat needs as missing, the dialog
 says reet on the machine cannot find the adapter on its `PATH` and shows the install command
@@ -383,8 +387,9 @@ microVM, which gets its skills the way its host is set to) and **Agent**. For ex
 terminal session the form also says "The prompt is kept with the session record and is visible to other users of that
 machine in its process list."
 
-The new session is titled \<Agent\> · \<folder name\>, for example "Claude Code · site". With the
-home folder it is just the agent's name. You can rename it afterwards.
+The new session is titled by the work its prompt asks for, in the way
+[Home's launch bar](#on-home-the-launch-bar) does it. Without a prompt it is \<Agent\> · \<folder name\>, for example
+"Claude Code · site", or just the agent's name in the home folder. You can rename it afterwards.
 
 A start in a saved repository works in a worktree cut from the base branch as GitHub has it, and this
 dialog asks the same question Home's launch bar asks before it sends anything: when the branch on the
@@ -404,56 +409,139 @@ The yes belongs to the start it was given for: the machine, folder, base and age
 whose own are different, or one pressed after the first was refused (the machine stopped taking
 sessions while the question was on screen, say), asks again. The same holds in Home's launch bar.
 
+## After you press Start
+
+The session's page opens in Sessions while reet's server starts the agent. You can watch it, look at something else
+or close the browser: the server carries on without you. The page has its own address, so a reload brings you back to
+it, and it takes the session's address once the session is there.
+
+### The steps
+
+Your prompt stands where the conversation will be. Under it, "Getting Claude Code ready" lists the steps, each with
+how long it took. A step that a start does not need is not shown.
+
+| Step | What happens |
+| --- | --- |
+| **Machine** | reet reaches the machine, or the machine starts a new reet microVM and waits for it to connect. |
+| **Code** | The repository is cloned, your folder is copied, or the folder is opened and a worktree made. |
+| **Skills** | A microVM fetches the skills of your library. |
+| **Agent** | The agent starts, with your prompt and images. |
+
+When the agent is there the page turns into the session without a reload. A chat then says how long it took, "Ready in
+1 min 2 s. microVM, code, skills and Claude Code.", and **Show steps** brings the steps back, for up to a day. In a
+terminal the steps make way for the terminal.
+
+### While it starts
+
+- **Leave.** The start has a row in the sessions panel and on the first page of Sessions, which says the step it is
+  at. If it fails, or needs an answer, while you are away, a [notification](notifications.md) in reet opens its page.
+- **Stop.** The button is there until the agent itself has been asked for. reet then removes the microVM it made for
+  this start, unless something else uses it by now. A clone on the machine itself still finishes, and reet removes it
+  once it has been unused for a while. The page says when something is left behind.
+- **Write to a chat.** The message box is there already. Up to ten messages wait under **Queued**, and the agent gets
+  them after your prompt, in order. One that the chat did not take is shown, with **Send it again**. What you typed
+  and did not send is still in the box when the chat opens. A terminal takes no messages until it is there.
+- **Answer.** An agent in a microVM may ask you something first. If your skills had not arrived, **Start without
+  them** goes on without. If the microVM or your account does not take YOLO, **Start, asking me first** goes on with
+  approvals. After two hours without an answer nothing is started.
+
+### If it does not start
+
+The step that went wrong says why, with what you can do about it. Your prompt, choices and images are kept for 24
+hours, or until reet's server restarts. A microVM that already has the code is kept too.
+
+| Button | What it does |
+| --- | --- |
+| **Try again** | Starts it again with the same choices, in the microVM that has the code if there is one. |
+| **Copy my folder instead** | Copies the project's folder from the machine into the microVM. It is there when the code could not be had from GitHub. If you allowed YOLO or trusted the folder, the form opens first and asks again, as this is other code. |
+| **Change the setup** | Opens the form as you filled it in, images too: see below. |
+| **Dismiss** | Removes the start with its prompt, choices and images. reet removes its microVM later, as any that nothing uses. |
+
+**Try again** is left out where the same choices would only fail again, for example when the agent isn't installed.
+A start that you stopped has **Change the setup** and **Dismiss**.
+
+If reet loses touch with the machine just after it asked for the session, the agent may be running, and the page says
+so. **Try again** then looks for that session and never makes a second agent. If none is running it says that, and the
+next press starts one.
+
+If reet's server restarts while an agent is starting, the start is lost. A page that was open says "reet restarted
+while this was starting." and **Change the setup** still has your choices, but the images have to be attached again. A
+session that the machine had been asked for by then is under Sessions.
+
+### Change the setup
+
+Change what you like and press **Start**. The new start takes the place of the old one, and for a chat the messages
+that waited and the text you had typed go with it. A terminal takes no queued messages, so the form lists them for you
+to copy into the prompt, and the old start stays until you dismiss it.
+
+If a microVM already has the code, the form says "Starts in vm-42e0, which has the code." and starts there. **Use a
+new microVM** makes another, and so does choosing other code.
+
+**YOLO** and **I trust this folder** stand as you gave them for the same agent, machine and code. If the project has
+other code, or is on another machine by now, the form asks for them again.
+
 ## What each state says
 
-The status line at the foot of the dialog is a polite live region. Each message is plain text, not
+The status line at the foot of the form is a polite live region. Each message is plain text, not
 only a colour.
 
 | State | What you see |
 | --- | --- |
-| Starting | **Starting…** on the button and "Starting \<Agent\> on \<machine\>… this can take a few seconds." Every field, **Close** and Escape wait until the request finishes. A request gives up after 15 seconds. |
+| Starting | **Starting…** on the button, and what the form is doing: "Sending picture 2 of 3…", "Checking where this starts on studio…", "Starting Claude Code on studio…". The fields wait until it is done. The last of these gives up after 15 seconds. |
+| Many images | reet takes 20 images a minute. Past that the form waits and goes on by itself. |
+| An image isn't taken | "Picture 2 (login.png) was not sent." with the reason. Nothing was started. Remove it, or press **Start** again. |
 | A field needs fixing | The field's own message, and the same message in the status line, with focus on that field. The status line clears as soon as you edit a field. |
 | Old machine | "Update reet on this machine to start agents." Every agent is disabled and Start is off. |
 | Machine not ready | The existing readiness sentence, for example "The machine is reconnecting. Existing shells will be kept." Start is off. |
 | No agent installed | "None of the agents reet can start is installed on this machine." |
-| Started | The dialog closes and you land in the new session. |
+| Taken | The [session's page](#after-you-press-start) opens. |
 
-When the server refuses a start for certain, the dialog shows its sentence, unlocks the fields and
-moves focus to the field concerned. Your next Start is a new request:
+When the server refuses a start for certain, the form shows its sentence, unlocks the fields and
+moves focus to the field concerned. Nothing was started, and your next Start is a new request:
 
 | Refusal | Sentence |
 | --- | --- |
-| Folder refused by the machine (422 `folder_unavailable`) | "That folder isn't available on that machine." |
+| The folder is no longer the project's (422 `project_folder_mismatch`) | "That isn't the project's folder. Start the session in the project's folder." |
 | Agent not installed (422 `tool_not_installed`) | "That agent isn't installed on that machine." |
 | One-word prompt for Claude Code or Codex (422 `prompt_unsupported`) | "Write the opening prompt as at least two words." |
 | Machine too old for launch requests (409 `launch_unsupported`) | "Update reet on that machine to start agents." |
-| Session limit (409) | "That machine is at its limit of live terminals and chats. End one and try again." It appears when the machine itself refuses: it runs at most 32 live sessions, terminals and chats counted together. |
 | Machine offline or reconnecting (503 `machine_unavailable`) | "That machine is reconnecting. Try again in a moment." |
-| The same request with different details (409) | "That request changed. Start it again." |
+| The same request again after reet let go of it (409 `start_restarted`) | "reet no longer holds this start. If its session began, it is under Sessions." with a link, **Open Sessions**. |
 | Browser terminals switched off on the server (403) | "Browser terminals are switched off on this server." |
 | Signed out (401) | "You've been signed out. Sign in again to continue." On the Machines page the sign-in card then takes over. |
-| Answered, but the machine didn't start it (a 200 whose session is `lost` or `ended`, for example when terminal access was switched off on the machine just before) | "That machine didn't start the agent. Check its terminal settings on that machine and try again." Nothing is running, so you can start again. |
-| Anything else (another 400, 403, 404 or 422) | "Something changed. Check again." |
+| Anything else | reet's own sentence for it, or "Something changed. Check again." |
+
+What only the machine can know comes after that, so the session's page says it, in the step that failed:
+
+| Refusal | Sentence |
+| --- | --- |
+| Folder refused by the machine | "That folder isn't available on that machine." |
+| Session limit | "That machine is at its limit of live terminals and chats. End one and try again." A machine runs at most 32 live sessions, terminals and chats counted together. |
+| The machine answered but didn't start it, for example when terminal access was switched off there just before | "That machine didn't start the agent. Check its terminal settings on that machine and try again." |
 
 ## When the reply is lost
 
 If no answer comes back (the network drops or the 15 seconds run out), or the server gives any
-reply other than a success or one of the definite refusals above (a 400, 401, 403, 404, 409 or 422, or a 5xx with a code),
-the dialog can't know whether the agent started. It says:
+reply other than a success or a definite refusal (a 400, 401, 403, 404, 409 or 422, or a 5xx with a code),
+the form can't know whether the start was taken. It says:
 
 > We didn't hear back, so the agent may have started. Check your sessions before starting another.
 > If you close this and start again, a second agent may start.
 
 The fields stay locked and the button reads **Try the same request again**. It sends the same
-request id with exactly the same details. A start that already happened is returned, not started
-twice. If you close the dialog instead, the request is forgotten with it: the dialog does not keep the prompt
-(a session that did start keeps its own copy; see Safety and privacy). A new dialog sends a new request, so check your sessions first. If the first
-attempt did start, it appears in your sessions list on the next refresh.
+request id with exactly the same details. If the start was taken the first time, its page opens and
+nothing is started twice. If you close the form instead, the request is forgotten with it and a new form
+sends a new one, so check your sessions first: a start that was taken is in the sessions list on the next
+refresh, with its steps until the session is there.
 
 ## Safety and privacy
 
 - **Command line.** The page never sends a program name or a command line. The model and the prompt
   each reach the agent as a single argument, never through a shell.
+- **While the agent starts.** The server holds the prompt, your choices and the messages that wait in its memory, and
+  the images in files that only the server's own user can read. Once the session is there the images are deleted, and
+  the messages go to the chat. The rest, and all that a failed start has, is kept for 24 hours at most, or until you
+  dismiss it. A restart of the server drops everything.
 - **Where the prompt is kept.** It is stored with the session and with the create request in the
   controller's database, capped at 8,000 bytes, and in the machine's private registry file, which only
   its owner can read. Only the session's owner can read it back: the sessions list carries a
@@ -463,7 +551,8 @@ attempt did start, it appears in your sessions list on the next refresh.
 - **Process list.** The prompt is on the agent's command line, so other users of that machine can
   see it in the process list. Secrets don't belong in a prompt.
 - **Browser storage.** Nothing about the session, folder, model or prompt is written there. The
-  prompt lives only in the open dialog and is cleared when it closes.
+  prompt lives only in the open form and is cleared when it closes. What you type for a chat that is still starting
+  is kept in that browser as every chat's draft is: until you send it, for 14 days at most, and not after you sign out.
 - **Activity.** A start writes one audit event, which Activity (in your account) shows as, for example, "Started
   Claude Code with opus in /home/you/work/site on studio". It never includes the prompt.
 
@@ -491,8 +580,8 @@ attempt did start, it appears in your sessions list on the next refresh.
 
 A started session means only that the machine's connector started the program in tmux in that
 folder. It does not show that the agent is signed in, has network access, understands the prompt or
-is making progress, and it does not show that a model name exists. Nothing on screen calls the
-session more than started. After the start, anyone in the session can type anything into it.
+is making progress, and it does not show that a model name exists. "Claude Code is running" and "Ready in …" on the
+session's page say no more than that. After the start, anyone in the session can type anything into it.
 
 ## Checks
 
@@ -504,6 +593,10 @@ session more than started. After the start, anyone in the session can type anyth
 - the lost-reply retry with the same request id and body
 - that nothing is written to storage
 - a layout, focus and motion matrix
+
+`web/src/lib/terminal/starts.test.mjs` covers the words and rules of the session's page while it starts, and
+`web/tests/start-page.e2e.mjs` the page itself. `web/tests/vm-start.e2e.mjs` covers clones, microVMs and **Change the
+setup**, and `web/tests/desks.e2e.mjs` a start from a desk.
 
 `web/src/lib/launchBar.test.mjs` covers the launch bar's rules, and `web/tests/launch.e2e.mjs` the bar
 on Home: the sentence and each slot, the rail card and New session here, the base sent only when

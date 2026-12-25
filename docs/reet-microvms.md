@@ -107,7 +107,9 @@ pull request. Without a sign-in for its agent, the agent in a VM starts signed o
   machine's VMs, each with **Destroy…**, and one that is kept or not answering with **Start it again**.
 - **Start an agent**, Home's launch bar, the planning board and its composer, and the desks. On a machine that can run
   VMs, **Runs** offers **In a reet microVM** and **On the machine**, with the VM chosen first. A project with a GitHub
-  remote, or a folder on the machine, can go in a VM. See [Start an agent session](start-agent-session.md).
+  remote, or a folder on the machine, can go in a VM. After **Start an agent**, the session's page shows the VM, the
+  code, the skills and the agent as they come, and asks you when the skills had not arrived or the VM does not take
+  YOLO. See [After you press Start](start-agent-session.md#after-you-press-start).
 - **New Factory outcome** and **Add to a Factory outcome**: the choice is for each pipeline's VM, and offers
   **Latest from GitHub** only. See [Factory outcomes](#factory-outcomes).
 - **Terminals.** The workspace's **New terminal**, Home's **New terminal**, a desk's **New shell** and **Split on

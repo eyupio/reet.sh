@@ -33,16 +33,18 @@
   let pictures = $state.raw<(StartPicture | null)[]>(), left = false
   let lightbox = $state<{ items: StartPicture[]; index: number } | null>(null)
   // A terminal shows no prompt, and so no pictures of it.
-  const request = $derived(start?.requestId), count = $derived(start?.structured ? start.images?.length ?? 0 : 0)
+  // The server lets go of the pictures of one that is over, but not of those drawn here already.
+  const request = $derived(start?.requestId), count = $derived(start?.structured ? start.images?.length || pictures?.length || 0 : 0)
   // Decoded before it is drawn, so that it has its height at once.
   async function picture(of: string, n: number, signal: AbortSignal): Promise<StartPicture | null> {
     let url = ''
     try {
-      url = URL.createObjectURL(await startImage(of, n, signal))
+      const file = await startImage(of, n, signal)
+      url = URL.createObjectURL(file)
       const image = new Image()
       image.src = url
       await image.decode()
-      return { url, name: `picture ${n + 1}` }
+      return { url, name: `picture ${n + 1}`, file }
     } catch { URL.revokeObjectURL(url); return null }
   }
   $effect(() => {
@@ -140,7 +142,9 @@
         <p>{restarted ? 'reet restarted while this was starting.' : 'reet no longer holds this start. If its session began, it is under Sessions.'}</p>
         {#if restarted && start?.by === 'browser'}<button type="button" class="btn primary" onclick={() => onact('change')}>Change the setup</button>
         {:else if start?.session}<a class="btn" href={sessionHref(start.session)} onclick={follow}>Open session</a>
-        {:else}<a class="btn" href="/sessions">Sessions</a>{/if}
+        {:else}<a class="btn" href="/sessions">Sessions</a>
+          {#if start?.by === 'browser'}<button type="button" class="btn quiet" onclick={() => onact('change')}>Change the setup</button>{/if}
+        {/if}
       </div>
     {:else if lost && !drawn}<p class="lost">{lost}</p>{/if}</div>
   </div>
@@ -169,7 +173,7 @@
   .start-stage > :global(.start-steps), .gone { box-sizing: border-box; margin-top: 12px; }
   .start-stage > :global(.start-steps), .news { flex: none; }
   .news:has(.lost) { margin: auto; }
-  .gone { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 14px; width: 100%; max-width: 704px; padding: 20px clamp(16px, 4%, 22px); border: 1px solid var(--line); border-radius: var(--radius); background: var(--card); }
+  .gone { display: flex; flex-wrap: wrap; align-items: center; gap: 14px; width: 100%; max-width: 704px; padding: 20px clamp(16px, 4%, 22px); border: 1px solid var(--line); border-radius: var(--radius); background: var(--card); }
   .gone p { flex: 1 1 260px; min-width: 0; margin: 0; }
   .gone:focus { outline: none; }
   .lost { margin: 0; max-width: 60ch; color: var(--muted); text-align: center; text-wrap: balance; }

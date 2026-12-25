@@ -79,13 +79,13 @@ The machine dials out to the controller, so you do not need to open an inbound p
 
 When the machine shows as ready:
 
-1. Open **Home** and choose **Start an agent**, or use **New agent session** on the machine's card.
+1. Choose **Start an agent** on Home or on the machine's card.
 2. Choose the VPS, then **Claude Code**.
 3. Pick the folder, or type an absolute path inside the machine's enrolled home folder.
 4. Add an opening prompt if you want one. For Claude Code, the prompt must be at least two words.
 5. Press **Start**.
 
-You land in a terminal attached to the new Claude Code session, in the browser. The machine decides how the agent starts; reet does not invent a command for an agent it cannot see.
+The session's page opens and shows each step while Claude Code starts. Then it becomes the session, a terminal or a chat, in the browser. You can leave the page meanwhile: reet carries on, and tells you if it can't start. The machine decides how the agent starts; reet does not invent a command for an agent it cannot see.
 
 Claude Code's own permissions still apply. Use a dedicated user on the VPS, and review what the agent is allowed to run.
 
@@ -104,7 +104,8 @@ The session workspace beside the terminal has **Overview**, **Changes**, **Files
 - **The machine is not listed.** Check `reet agent status` on the VPS and that `REET_URL` is reachable from it.
 - **Claude Code is disabled in the agent picker.** The machine does not report it as installed. Install and sign in to Claude Code on that machine, then run **Scan all**.
 - **The folder cannot be chosen.** A typed path must be absolute and inside the home folder the agent was enrolled with. Add another project with `--project /absolute/path` when you enrol.
-- **The start is refused.** Read the sentence in the dialog. Common causes are an old agent build, a machine that is reconnecting, or an opening prompt that is too short for Claude Code.
+- **The start is refused.** Read the sentence in the form. Common causes are an old agent build, a machine that is reconnecting, or an opening prompt that is too short for Claude Code.
+- **Claude Code did not start.** The step that failed says why. Put that right and press **Try again**, or press **Change the setup** to change what you chose. See [If it does not start](start-agent-session.md#if-it-does-not-start).
 
 ## Limits
 

@@ -12,8 +12,8 @@ The controller never sends a shell string or a program path. It names a tool id.
 The connector looks that id up in a table built into its own binary and decides
 the program and arguments itself.
 
-This document describes what the code does. The web dialog and the entry points
-that call it are described in [Start an agent session](start-agent-session.md).
+This document describes what the code does. The web form, the page of a start and the
+entry points that lead to them are described in [Start an agent session](start-agent-session.md).
 
 ## Compatible private extension
 
@@ -226,13 +226,14 @@ Both were checked with a real tmux and a recording program.
 | One-word prompt for `claude` or `codex` | 422 | `prompt_unsupported` | "Write the opening prompt as at least two words." |
 | Machine did not negotiate `launch-v1` | 409 | `launch_unsupported` | "Update reet on that machine to start agents." |
 | Connector refused and the tool is not in the machine's reported `tools` | 422 | `tool_not_installed` | "That agent isn't installed on that machine." |
+| Chat with a tool that is not in the machine's reported `tools` | 422 | `tool_not_installed` | "That agent isn't installed on that machine." |
 | Connector refused for any other reason | 422 | `folder_unavailable` | "That folder isn't available on that machine." |
 | Malformed request (unknown field, bad tool, model, folder or prompt) | 400 | the existing invalid-request response | |
 
 On the wire the connector has one new result code, `launch_failed`, for a refused
 folder, a missing binary or a refused prompt. It does not say which, so the
-controller decides between the last two rows from the `tools` the machine
-reported. If a tool listed in `tools` disappears before the start, the person sees
+controller decides between `tool_not_installed` and `folder_unavailable` from the
+`tools` the machine reported. If a tool listed in `tools` disappears before the start, the person sees
 the folder sentence; the session still ends `lost` and is never shown as running.
 A session whose launch was refused is recorded as `lost`, and a replay of that
 request id returns the same refusal without contacting the machine.
@@ -300,14 +301,19 @@ carry YOLO or trust. The other callers read their own starts in a shorter form, 
 which a stopped start is `failed`.
 
 The create route (`POST /api/v2/terminal/sessions`) and the clone route
-(`POST /api/v2/folder-projects/from-github`) hold no start. The web pages still use
-those two.
+(`POST /api/v2/folder-projects/from-github`) hold no start. **Start an agent** posts a
+start, from every page that opens it and from a desk, and then shows the start's page
+([Start an agent session](start-agent-session.md#after-you-press-start)). Home's launch
+bar and first session guide, the backlog and its composer, plain terminals, a desk's
+shells, **Continue**, and the clone for a Factory outcome still use those two.
 
 ### Routes of a start
 
 The routes are under `/api/v2/terminal/starts`. "The start" is its state, its steps and
 what can be done with it. Only `GET {id}` adds `launch` (the prompt and the choices),
-`images` and `messages`.
+`images` (those it still holds), `askedImages` (how many it was posted with), `messages`, and
+`askedDir` (for a saved project in a new microVM: the folder that the project had when the
+start was posted, or when it was tried again and got the code anew).
 
 | Route | Takes | Answers | Refuses with |
 | --- | --- | --- | --- |
@@ -315,7 +321,7 @@ what can be done with it. Only `GET {id}` adds `launch` (the prompt and the choi
 | `GET {id}` | | 200 the whole start | 404 `start_not_held` |
 | `POST {id}/stop` | | 200 the start | 404 `start_not_held`; 409 `start_ended` (it started or failed), `start_too_late` (its session has been asked for) |
 | `POST {id}/answer` | `pause`: the question it answers, `skills` or `yolo` | 200 the start, which goes on without them | 404 `start_not_held`; 409 `pause_over` |
-| `POST {id}/retry` | `requestId`: a new id; `from`: `folder` to copy the project's folder, when `canCopy` is true. No other choice can be changed | 202 the new start, which replaces the old; 200 when the new id is held already | 404 `start_not_held`; 409 `start_restarted`, `retry_unavailable`, `images_gone`; 429 `start_limit`, `clone_limit`; 500 `server_error`; 503 `server_closing`; the checks below |
+| `POST {id}/retry` | `requestId`: a new id; `from`: `folder` to copy the project's folder, when `canCopy` is true. No other choice can be changed | 202 the new start, which replaces the old; 200 when the new id is held already | 404 `start_not_held`; 409 `start_restarted`, `retry_unavailable`, `other_code`, `images_gone`; 429 `start_limit`, `clone_limit`; 500 `server_error`; 503 `server_closing`; the checks below |
 | `POST {id}/dismiss` | | 204, also when it is not held | 409 `start_running` |
 | `POST {id}/messages` | `id`: 16 to 128 letters, digits, `-` and `_`; `text` | 200 the start; the same `id` again is the same message | 404 `start_not_held`; 409 `chat_only`, `messages_full`, `start_ended` (with the start under `start`: once that is `started`, its session is where to send it) |
 | `PUT {id}/images/{n}` | One image, before the start is posted; `n` counts from 0 | 204 | 408 `upload_slow`; 409 `images_taken`, `start_restarted`; 413 `upload_too_large`, `images_too_large`, `images_full`; 415 `upload_type`; 429 `upload_busy`, `upload_rate_limited`; 500 `images_unkept`, `server_error` |
@@ -340,8 +346,9 @@ nothing when they refuse:
   `with_unsupported`, `shell_dir_unsupported`, `acp_unavailable`,
   `acp_history_unsupported`, `chat_off`; 422 `project_machine_mismatch`,
   `project_folder_mismatch`, `with_invalid`, `tool_unavailable`, `no_chat_for_tool`,
-  `tool_not_installed`, `prompt_unsupported`, `prompt_too_long`; 503 with no code when
-  the machine is offline.
+  `tool_not_installed`, `prompt_unsupported`, `prompt_too_long`. Where the create route
+  has only a status, a start has a code: 503 `machine_unavailable` when the machine is
+  offline, 400 `invalid_launch` for a launch that is not well formed.
 - **In a new microVM, or with a repository to clone**, as the clone route does: 404
   `project_not_found`; 409 `project_limit`, `vm_locked`, `machine_offline`,
   `vm_unsupported`, `repo_clone_unsupported`, `vm_copy_unsupported`; 422
@@ -443,7 +450,7 @@ Skills that came while the start asked about them are `done` once it is answered
 | What | At most | Kept |
 | --- | --- | --- |
 | Starts that have not ended | 32 an account, however they were asked for | Until they end |
-| Starts that have ended | 50 an account; those that no browser asked for go first, and of each kind the oldest | A failed one, and one with a message that the chat's queue refused, 24 hours; any other 10 minutes |
+| Starts that have ended | 50 an account; past that, the first to go are the `browser` starts that started more than 10 minutes ago with nothing for their person to see to, then those that no browser asked for, then the other `browser` starts, and of each kind the oldest | A failed one, one with a message that the chat's queue refused, and a `browser` start that started, 24 hours; any other 10 minutes |
 | Clones and new microVMs at work | 5 an account, with those of the clone route | |
 | An unanswered question | | 2 hours, then the start fails with `pause_expired` |
 | Images | 20 a start, 5 MiB each, 50 MiB a start, 200 MiB an account | 1 hour for a start to take them; then until its session has started, it is stopped or it is no longer held |
@@ -498,6 +505,11 @@ the notifications, and none of what is only in memory or in `start-images`.
 - **Another microVM**: a start that failed keeps its microVM once the code is in it, and
   Try again starts there. If its project there has gone, Try again makes a new microVM.
   `vmRemade` says that the first one had gone too.
+- **Other code**: YOLO and the trust in a folder were given for some code. When a try would
+  get other code with them, it is refused with `other_code` and the start stays as it was:
+  its project has another repository (for a copy, another folder) or is on another machine
+  by now, the project that its code is in was moved to another folder or machine, or `from`
+  asks for a copy in place of a clone. The person gives them again on a new start.
 - **YOLO stays off** in every later try, once its person let the start go on without it.
   Skills are looked at again, and may be asked about again.
 - **A microVM can outlive a stop.** A stop removes the one the start made, unless a
@@ -541,7 +553,7 @@ access, understands the prompt or is making progress, and it does not show that 
 model name exists; the agent will say so itself. It does not stop a person typing
 something else into the session afterwards.
 
-The web dialog, its entry points (the Terminals workspace and the machine card)
+The web form, its entry points (the Terminals workspace and the machine card)
 and the Activity label for `terminal-launch` are described in
 [Start an agent session](start-agent-session.md).
 

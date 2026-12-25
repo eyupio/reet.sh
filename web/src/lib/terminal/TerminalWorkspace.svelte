@@ -20,7 +20,7 @@
   import FleetPlanMeters from '../FleetPlanMeters.svelte'
   import { onAttentionChanged } from '../attentionSignal'
   import CopyButton from '../CopyButton.svelte'
-  import { answerStart, chatEnqueue, createTerminal, dismissStart, folderProjectList, machineHealth, messageStart, newStartId, readiness, readStart, retryStart, sessionHref, stopStart, terminalFleet, terminalInventory, updateFolderProject, type FolderProject, type HealthResponse, type LaunchRequest, type SessionStart, type StartMessage, type TerminalMachine, type TerminalSession } from './api'
+  import { chatEnqueue, createTerminal, dismissStart, folderProjectList, machineHealth, messageStart, readiness, readStart, sessionHref, terminalFleet, terminalInventory, updateFolderProject, type FolderProject, type HealthResponse, type LaunchRequest, type SessionStart, type TerminalMachine, type TerminalSession } from './api'
   import type { ProjectColour } from '../projectColour'
   import { projectRunning, sessionTabTitle } from '../home'
   import { offDesks, type DeskRef } from '../home/deskSessions'
@@ -32,8 +32,8 @@
   import StartDetails from './StartDetails.svelte'
   import StartReady from './StartReady.svelte'
   import StartView from './StartView.svelte'
-  import { addedTo, letGo, newerView, projectName, reached, sentAs, sessionRuns, standIn, startRefusal, startRows, startTone, startVMs, startWord, type StartAction, type StartLeft, type StartWriting } from './starts'
-  import { watchStart } from './watchStart'
+  import { addedTo, letGo, newerView, projectName, reached, sentAs, sessionRuns, standIn, startRefusal, startRows, startTone, startVMs, startWord, type StartAction, type StartForm, type StartLeft, type StartWriting, wholeOf } from './starts'
+  import { followStart, machinesFor, pressRefusal, pressStart, retries, setupFor, setupOf, toDraft, Writing, type StartAgain } from './actOnStart.svelte'
   import StatusBar from './StatusBar.svelte'
   import CommandPalette from './CommandPalette.svelte'
   import { toolItems, toolKeys, type PaletteItem } from './palette'
@@ -118,22 +118,13 @@
   let selectedSession = $state(new URLSearchParams(location.search).get('session') || '')
   // A start the server runs (start=<id>), whose steps stand where its session will. A session in the address goes before it.
   let selectedStart = $state(!new URLSearchParams(location.search).get('session') && new URLSearchParams(location.search).get('start') || '')
-  // `startGone` is the last one the server let go of, `startPage` counts those opened, and `retries` has the id of the next try of each.
+  // `startGone` is the last one the server let go of, and `startPage` counts those opened.
   let startLost = $state(''), startBusy = $state(false), startReads = $state(0), startGone = $state(''), startGoneAfter = $state(0), startPage = $state(0)
-  const retries = new Map<string,string>()
   // `startListed` is the last start that had started before a listing was asked for, and `startLeft` what the page of a start
   // left to its session's chat. `startsRead` are those that were read since they started, for only a read has all of one.
   let startPane = $state<StartView>(), startListed = $state(''), startLeft = $state.raw<StartLeft>()
   const startsRead = new Set<string>()
-  // What is written to a start. Its text is kept as any chat's draft is, under the start's id; the rest is in memory alone.
-  class Writing implements StartWriting {
-    #id=''; #text=$state(''); problem=$state(''); message=$state.raw<StartMessage>(); out=$state.raw<Promise<void>>(); unsure=$state(false)
-    constructor(id:string){this.#id=id;this.#text=restoreDraft(id)?.chat??''}
-    get text(){return this.#text}
-    set text(text:string){this.#text=text;keepDraft(this.#id,{chat:text})}
-    moveTo(id:string){keepDraft(this.#id,{chat:''});this.#id=id;keepDraft(id,{chat:this.#text})}
-  }
-  // Those of the starts that were opened here, or whose chats were, by their ids, and the one of the start on this page.
+  // What is written to the starts that were opened here, or whose chats were, by their ids, and to the one on this page.
   const writings = new Map<string,Writing>()
   function writingOf(id:string){const held=writings.get(id);if(held)return held;const made=new Writing(id);writings.set(id,made);return made}
   // svelte-ignore state_referenced_locally
@@ -221,7 +212,9 @@
   // same choice with that project's machine and folder already in hand, so either answer belongs to the project.
   let newSessionOpen=$state(false),newSessionProject=$state<FolderProject|null>(null),newSessionOpener=$state<HTMLElement|null>(null)
   // The Start an agent dialog, with the button that opened it, and the folders the machines have reported (read when it opens).
-  let agentStart=$state<{agent:string;opener:HTMLElement|null;projectId?:string}|null>(null),agentFolders=$state<Machine[]|undefined>(),folderRead=0
+  let agentStart=$state.raw<{agent:string;opener:HTMLElement|null;projectId?:string;again?:StartAgain}|null>(null),agentFolders=$state<Machine[]|undefined>(),folderRead=0
+  // A start on a microVM is set up again there: its form has that one too, which no other form offers.
+  const formMachines=$derived(machinesFor(machines,vmList,agentStart?.again))
   // Add a project from the session panel: the same dialog as Home, without leaving the terminal.
   let addingProject=$state<{opener:HTMLElement|null}|null>(null)
   let action = $state<'rename'|'end'|'archive'|null>(null), actionSession = $state(''), rename = $state(''), actionTitle = $state(''), actionState = $state<TerminalSession['state']>('ended'), actionBusy = $state(false)
@@ -245,6 +238,7 @@
   const resumeSessions = $derived((selectedAgent?listedOwn.filter(item=>['creating','running','end_requested'].includes(item.state)):listedActive)
     .map(item=>({item,status:sessionStatus(item)}))
     .sort((a,b)=>Number(b.status==='waiting')-Number(a.status==='waiting')||b.item.updatedAt-a.item.updatedAt))
+  const resumeStarts = $derived(rows.starts.filter(item=>!selectedAgent||[item.machine.agentId,item.vm?.agentId].includes(selectedAgent)))
   const running = (item: TerminalSession) => ['creating','running','end_requested'].includes(item.state)
   const sessionsOn = (agent: string) => sessions.filter(item => running(item) && (item.agentId === agent || vmList.some(vm => vm.agentId === item.agentId && vm.parentId === agent))).length
   const accountActive = $derived(sessions.filter(item=>['creating','running','end_requested'].includes(item.state)).length)
@@ -300,7 +294,7 @@
   const startWords = $derived(selectedSession
     ? { heading: 'This session has ended', lede: "It's no longer running, so there's nothing to reconnect to. Nothing was started in its place." }
     : selectedAgent && setup ? { heading: machine ? 'Your next shell starts here.' : 'This machine is unavailable', lede: setup }
-    : resumeSessions.length ? { heading: 'Pick up where you left off', lede: '' } : { heading: 'Start a new session', lede: 'Nothing is open right now.' })
+    : resumeSessions.length || resumeStarts.length ? { heading: 'Pick up where you left off', lede: '' } : { heading: 'Start a new session', lede: 'Nothing is open right now.' })
   /** The connection of what is on screen, in the status bar: the terminal's own word, or whether a chat's stream is open. */
   const linkWord = $derived(!session ? '' : presentation==='terminal' ? terminal ? CONNECTION_WORDS[terminal.state] : ''
     : terminalClosed(session.state) || insightChat?.id !== session.id ? '' : { open: 'Live', connecting: 'Connecting', reconnecting: 'Reconnecting' }[insightChat.state.connection])
@@ -378,10 +372,8 @@
     const id=selectedStart
     if(!id)return
     const watching=new AbortController()
-    const watch=(which:string,onview:(view:SessionStart)=>void,ongone:()=>void)=>watchStart(which,{signal:watching.signal,onview:view=>{startLost='';onview(view)},ongone,onlost:e=>{startLost=e instanceof TerminalError&&e.status<500?startRefusal(e):'reet cannot be reached. Trying again…'}})
     const gone=()=>{const last=starts.find(item=>item.requestId===id);startGoneAfter=last?Date.now()-startClock-last.now:0;startGone=id;startLost='';void refresh()}
-    // One that is held no more may have been tried again by a press whose answer was lost.
-    watch(id,holdStart,()=>{const next=retries.get(id);if(next)watch(next,view=>goOn(id,view),gone);else gone()})
+    followStart(id,{signal:watching.signal,onview:view=>{startLost='';holdStart(view)},onnext:view=>{startLost='';goOn(id,view)},ongone:gone,onlost:why=>{startLost=why}})
     return()=>watching.abort()
   })
   // An open start that has started is its session from the moment that is listed. One that a listing asked for later does not
@@ -419,10 +411,6 @@
       else if(chat)untrack(()=>{chat.add(writing.text,sentAs(writing));writing.text=''})
     }
   })
-  function toDraft(session:string,writing:StartWriting){
-    if(writing.text)keepDraft(session,{chat:addedTo(restoreDraft(session)?.chat??'',writing.text)})
-    writing.text=''
-  }
   $effect(()=>{const id=opened?.requestId;if(id)readStarted(id)})
   function readStarted(id:string){
     if(startsRead.has(id))return
@@ -439,8 +427,8 @@
     const message=writing.message!
     writing.unsure=false;writing.problem=''
     return writing.out=messageStart(id,message.id,message.text).then(view=>{
-      const {launch,images,messages=[]}=starts.find(item=>item.requestId===id)??{}
-      holdStart({...view,launch,images,messages:[...messages.filter(item=>item.id!==message.id),message]})
+      const whole=wholeOf(starts.find(item=>item.requestId===id))
+      holdStart({...view,...whole,messages:[...(whole.messages??[]).filter(item=>item.id!==message.id),message]})
       reached(writing)
     },e=>{
       writing.unsure=!again&&!(e instanceof TerminalError&&e.status<500)
@@ -466,21 +454,39 @@
     if(selectedStart!==start.requestId){startLost='';startBusy=false}
     openingTerminal='';selectedSession='';selectedAgent=start.machine.agentId;selectedStart=start.requestId;startWriting=writingOf(start.requestId);error='';folderNote='';remember();sidePanel.closeDrawer()
   }
+  function moveWriting(from:string,to:string,writing:Writing){writings.set(to,writing);writings.delete(from);writing.moveTo(to)}
   // Goes on with a new try of the start `id` in its place. What it was asked with is the same, and only a read has that.
   function goOn(id:string,view:SessionStart){
     inventoryVersion++
-    const {launch,images,messages}=starts.find(item=>item.requestId===id)??{}
+    const whole=wholeOf(starts.find(item=>item.requestId===id))
     // A listing may have gone on with it already when the answer to the press comes, which is older then.
     const held=starts.find(item=>item.requestId===view.requestId)
-    starts=[{launch,images,messages,...newerView(held,view)},...starts.filter(item=>item.requestId!==id&&item.requestId!==view.requestId)]
+    starts=[{...whole,...newerView(held,view)},...starts.filter(item=>item.requestId!==id&&item.requestId!==view.requestId)]
     const writing=writings.get(id)
-    if(writing){writings.set(view.requestId,writing);writings.delete(id);writing.moveTo(view.requestId)}
+    if(writing)moveWriting(id,view.requestId,writing)
     if(selectedStart===id)showStart(view)
+  }
+  /** Opens the form over the page of the start `id`, filled in as it was asked for but for `other`, with what it holds. */
+  async function changeSetup(id:string,other?:Partial<StartForm>){
+    if(startBusy||agentStart||accessDenied)return
+    // The keyboard goes back there when the form is closed.
+    const opener=document.activeElement as HTMLElement|null
+    startBusy=true;error=''
+    try{
+      const writing=startWriting
+      while(unsettled(id,writing))await writing.out
+      const again=await setupOf(id,{other,view:()=>selectedStart===id?startView:undefined,hold:holdStart,onprojects:all=>{inventoryVersion++;projects=all},writing})
+      if(!again)return
+      openAgentStart('',null)
+      agentStart={agent:'',opener,again}
+    }catch(e){if(selectedStart===id)error=startRefusal(e)}
+    finally{if(selectedStart===id)startBusy=false}
   }
   // Back may bring this page as it was left, from the browser's cache, so its buttons must not stay off.
   function leaveStart(href:string){startBusy=false;location.assign(href)}
   async function actOnStart(action:StartAction){
-    if(action==='change')return
+    const other=setupFor(action,startView)
+    if(action==='change'||other){void changeSetup(selectedStart,other);return}
     if(action==='sessions'){location.assign('/sessions?view=terminal');return}
     const id=selectedStart
     startBusy=true;error=''
@@ -492,19 +498,11 @@
       return
     }
     try{
-      if(action==='stop')holdStart(await stopStart(id))
-      else if(action==='answer'){if(startView?.pause)holdStart(await answerStart(id,startView.pause.kind))}
-      else if(action==='dismiss'){await dismissStart(id);writingOf(id).text='';if(selectedStart===id)leaveStart('/sessions?view=terminal');else void refresh();return}
-      else{
-        // Pressed again after an answer that was lost, it asks for the same new start.
-        const next=retries.get(id)??newStartId();retries.set(id,next)
-        goOn(id,await retryStart(id,next,action==='copy'?'folder':undefined))
-        void refresh();return
-      }
-    }catch(e){
-      // One that has moved on meanwhile, as in another tab, is read again and shows what became of it.
-      if(selectedStart===id&&!(e instanceof TerminalError&&['start_not_held','start_ended','start_too_late','pause_over','retry_unavailable'].includes(e.code||'')))error=startRefusal(e)
-    }
+      const view=await pressStart(id,action,startView)
+      if(action==='dismiss'){writingOf(id).text='';if(selectedStart===id)leaveStart('/sessions?view=terminal');else void refresh();return}
+      if(action==='retry'||action==='copy'){goOn(id,view!);void refresh();return}
+      if(view)holdStart(view)
+    }catch(e){const why=pressRefusal(e);if(selectedStart===id&&why)error=why}
     if(selectedStart===id){startBusy=false;startReads++}
   }
   onMount(()=>{
@@ -775,8 +773,13 @@
   // The machine switched a session between Gaffer and the OpenCode TUI (204, also when it was already there): the
   // row follows at once, so the pane swaps, and the listing is read again (an older read in flight is discarded).
   function modeSwitched(id:string,to:'terminal'|'chat'){inventoryVersion++;sessions=sessions.map(item=>item.id===id?{...item,structured:to==='chat'}:item);void refresh()}
-  // A started agent lands exactly as a new shell does: it joins the list and the workspace switches to it.
-  function agentStarted(item:TerminalSession){inventoryVersion++;if(!terminalClosed(item.state))sessions=[item,...sessions.filter(other=>other.id!==item.id)];showCreate=false;chooseSession(item);void refresh()}
+  // A start from the form joins the list as a new shell does, and the workspace switches to its page.
+  function agentStarted(start:SessionStart,unsent=''){
+    // `unsent` is what the start that it takes the place of still held. The form keeps it as a draft, which a browser may not.
+    if(start.structured)writings.delete(agentStart?.again?.old??'')
+    if(unsent)writingOf(start.requestId).text=unsent
+    inventoryVersion++;showCreate=false;openStart(start);void refresh()
+  }
   // The Machine page's Open terminal always starts a new plain shell on the selected machine. It never reuses or selects
   // an agent session already running there, so repeated use keeps adding shells beside the agent's own session.
   // A failed attempt keeps the intent in the address: reloading tries a shell again instead of silently selecting the
@@ -1046,11 +1049,13 @@
       const reserved=document.querySelector<HTMLElement>('[data-gaffer-space]')?.getBoundingClientRect().height??0
       // With the keyboard down the workspace also stops above the home indicator; a keyboard covers that strip itself.
       const safeBottom=keyboard?0:safeProbe?.offsetHeight??0
-      workspaceHeight=Math.max(120,usable.height-Math.max(0,workspace.getBoundingClientRect().top-usable.top)-reserved-safeBottom-(innerWidth<=700?8:0))
+      // A form in the place of the page hides it, and it has no top then. The observer below measures it once it is shown again.
+      if(workspace.getClientRects().length)workspaceHeight=Math.max(120,usable.height-Math.max(0,workspace.getBoundingClientRect().top-usable.top)-reserved-safeBottom-(innerWidth<=700?8:0))
       if(viewportDebug){const visual=window.visualViewport;debugReading=`visualViewport.height ${visual?Math.round(visual.height):'none'} · offsetTop ${visual?Math.round(visual.offsetTop):'none'}\ninnerHeight ${innerHeight} · screen.height ${screen.height}\nused height ${Math.round(usable.height)} · keyboard ${keyboard?'open':'closed'}\ninnerWidth ${innerWidth} · visualViewport.width ${visual?Math.round(visual.width):'none'} · scale ${visual?Math.round(visual.scale*100)/100:'none'} · offsetLeft ${visual?Math.round(visual.offsetLeft):'none'}\nclientWidth ${document.documentElement.clientWidth} · scrollWidth ${document.documentElement.scrollWidth} · screen.width ${screen.width} · dpr ${devicePixelRatio}\nmeta ${viewportMeta?.getAttribute('content')??'none'}`}
     })}
     const observer=new ResizeObserver(measure),header=document.querySelector('.site-header')
     if(header)observer.observe(header)
+    observer.observe(workspace)
     // The shell hides and shows the site's chrome (keyboardChrome) after this measure has set the session focus: measure again
     // whenever it does, so the height is never one taken while the top bar was aside.
     const chrome=new MutationObserver(measure)
@@ -1204,9 +1209,9 @@
       {:else if selectedStart}
         <StartView writing={startWriting} lost={startLost} gone={startGone === selectedStart} onact={action => void actOnStart(action)} onsend={() => sendToStart(selectedStart, startWriting)} />
       {:else}
-        <StartPage heading={startWords.heading} lede={startWords.lede} ondetails={selectedAgent && !selectedSession && setup ? () => detailsOpen = true : undefined} running={resumeSessions} rows={machineList} {machines} {sessionsOn} health={healthIssue ? undefined : health} now={serverNow} {starting}
+        <StartPage heading={startWords.heading} lede={startWords.lede} ondetails={selectedAgent && !selectedSession && setup ? () => detailsOpen = true : undefined} running={resumeSessions} starts={resumeStarts} rows={machineList} {machines} {sessionsOn} health={healthIssue ? undefined : health} now={serverNow} {starting}
           factory={!!$gafferChatEntry} agentOff={accountActive >= SESSIONS_PER_ACCOUNT} hostOf={agent => known.find(item => item.agentId === agent)?.host || 'Unavailable machine'}
-          onopen={chooseSession} onshell={agent => void quickShell(agent)} onagent={opener => openAgentStart(selectedAgent, opener)} />
+          onopen={chooseSession} onstart={openStart} onshell={agent => void quickShell(agent)} onagent={opener => openAgentStart(selectedAgent, opener)} />
       {/if}
     </div>
     </div>
@@ -1234,7 +1239,7 @@
 {#if newSessionOpen}<NewSessionChoice project={newSessionProject?.name ?? ''} machine={newSessionProject ? newSessionProject.machine || startMachine?.host || '' : startMachine?.host || ''} factory={!!$gafferChatEntry}
   onchoose={kind => void chooseNewSession(kind)} onclose={() => { newSessionOpen = false; newSessionProject = null; newSessionOpener = null }} />{/if}
 {#if showCreate}<LaunchPage title="New terminal session" onback={() => showCreate = false}>{#if error}<p class="dialog-copy" role="alert">{error}</p>{/if}{@render createForm()}</LaunchPage>{/if}
-{#if agentStart}<StartAgentDialog {machines} {projects} snapshot={agentFolders} initialAgent={agentStart.agent} projectId={agentStart.projectId ?? ''} opener={agentStart.opener} onstarted={agentStarted} onaddmachine={()=>location.assign('/machines#add-machine')} onclose={closeAgentStart} />{/if}
+{#if agentStart && !(agentStart.again && loading)}<StartAgentDialog machines={formMachines} {projects} snapshot={agentFolders} initialAgent={agentStart.agent} projectId={agentStart.projectId ?? ''} again={agentStart.again} opener={agentStart.opener} onstarted={agentStarted} onaddmachine={()=>location.assign('/machines#add-machine')} onclose={closeAgentStart} />{/if}
 {#if addingProject}<AddProjectDialog {machines} opener={addingProject.opener} onadded={projectAdded} onsignedout={()=>{accessDenied=true;addingProject=null}} onclose={()=>addingProject=null} />{/if}
 {#if keysOpen}<ShortcutsDialog onclose={()=>{keysOpen=false}}/>{/if}
 {#if detailsOpen}<WorkspaceDialog title="Machine & terminal details" onclose={() => detailsOpen = false}>

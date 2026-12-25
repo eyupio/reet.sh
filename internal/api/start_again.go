@@ -5,6 +5,7 @@ import (
 	"log"
 	"net/http"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/eyupio/reet.sh/internal/store"
@@ -14,6 +15,8 @@ import (
 // What a person does with a start that has ended. They try a failed one again, from where it got to; or they dismiss it.
 
 var errRetryUnavailable = &projectRefusal{http.StatusConflict, "retry_unavailable", "", "This start can't be tried again.", ""}
+
+var errOtherCode = &projectRefusal{http.StatusConflict, "other_code", "", "This project has other code by now. Change the setup to start again.", ""}
 
 // canRetry reports whether the start h can be tried again. Any caller but the browser asks again by itself.
 func (h *heldStart) canRetry() bool {
@@ -95,9 +98,12 @@ func (s *server) planRetry(uid int64, old *heldStart, requestID, from string) (h
 		h.marks = append(h.marks, stageMark{"ready", h.created})
 		return h, nil
 	}
+	yes := ask.Launch.Yolo || ask.Launch.Trust // which its person gave for the code that it had
 	if old.plan.job != nil && old.project != "" {
 		p, err := s.st.FolderProjectFor(uid, old.project)
 		switch {
+		case err == nil && yes && !hasItsCode(p):
+			return h, errOtherCode
 		case err == nil:
 			// Its code is in place, so it is planned as a start in that project where it is. What the person chose, and the
 			// VM that was made for it, stay the start's own.
@@ -117,8 +123,29 @@ func (s *server) planRetry(uid int64, old *heldStart, requestID, from string) (h
 	h.vmRemade = old.vm != nil && !slices.ContainsFunc(agents, func(a store.SyncAgent) bool { return a.ID == old.vm.AgentID && a.GoneAt == 0 })
 	h.vm, h.project = nil, ""
 	h.plan, err = s.planBrowserStart(uid, ask)
+	if err == nil && yes && !sameCode(old.plan.job, h.plan.job) {
+		err = errOtherCode
+	}
 	return h, err
 }
+
+// sameCode reports whether two plans of one start get the same code: on one machine, the same repository, or for a copy
+// the same folder.
+func sameCode(a, b *cloneJob) bool {
+	switch {
+	case a == nil || b == nil:
+		return a == b // Code that is there already: planning the start checks that its project still has that folder.
+	case a.host != b.host || a.copy != b.copy:
+		return false
+	case a.copy:
+		return a.like.Dir == b.like.Dir
+	}
+	return strings.EqualFold(a.owner+"/"+a.repo, b.owner+"/"+b.repo)
+}
+
+// hasItsCode reports whether p, a project that reet made for a start's clone or copy, is still where that code is. An edit
+// that moves a project clears both of these, for good. An empty VM's project never had one, and no agent, so no yes, either.
+func hasItsCode(p store.FolderProject) bool { return p.Origin != "" || p.CopiedFrom != "" }
 
 // createUnanswered reports whether what became of launch, which has just failed, is not known: its create is on record,
 // and its machine has not said that no agent runs for it. That is more than the errors terminalbroker.Unheard knows:

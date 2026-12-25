@@ -373,7 +373,8 @@ func TestImagesGoWithTheirStart(t *testing.T) {
 		if sent := there.sent(); len(sent) != 1 || len(f.createsSent()) != 0 {
 			t.Errorf("a stopped start sent %+v and asked for %+v", sent, f.createsSent())
 		}
-		if got := f.browser().startEnds(t, id); got.State != "stopped" || got.Code != "" {
+		// It has none any more, but says how many it was given, to whoever reads it whole.
+		if got := f.browser().startEnds(t, id); got.State != "stopped" || got.Code != "" || got.Images != nil || got.AskedImages != 2 {
 			t.Errorf("the start: %+v", got)
 		}
 	})
@@ -464,7 +465,7 @@ func TestImagesSurviveAFailureForTheRetry(t *testing.T) {
 		if !reflect.DeepEqual(got.Images, []startImage{{"image/png", len(anImage("a zebra"))}, {"image/png", len(anImage("a quokka"))}}) {
 			t.Fatalf("its images: %+v", got.Images)
 		}
-		if _, _, raw := b.do(t, b.cookie, "GET", "/api/v2/terminal/sessions", ""); !strings.Contains(raw, id) || strings.Contains(raw, `"images"`) {
+		if _, _, raw := b.do(t, b.cookie, "GET", "/api/v2/terminal/sessions", ""); !strings.Contains(raw, id) || strings.Contains(raw, `"images"`) || strings.Contains(raw, `"askedImages"`) {
 			t.Errorf("the listing: %s", raw)
 		}
 		if w := b.getImage(t, b.cookie, id, "1"); w.Code != http.StatusOK || !bytes.Equal(w.Body.Bytes(), anImage("a quokka")) {
@@ -472,7 +473,7 @@ func TestImagesSurviveAFailureForTheRetry(t *testing.T) {
 		}
 		first := id
 		id = b.triedAgain(t, id, "")
-		if got := b.fails(t, id, "folder_unavailable"); len(got.Images) != 2 {
+		if got := b.fails(t, id, "folder_unavailable"); len(got.Images) != 2 || got.AskedImages != 2 {
 			t.Fatalf("the start: %+v", got)
 		}
 		f.keeps(t, id, "a zebra", "a quokka")
@@ -638,7 +639,6 @@ func TestAStartNamingAMissingImageIsRefused(t *testing.T) {
 		}
 	}
 	const missing = `{"code":"images_missing","error":"Not every image arrived. Attach them again.","message":"Not every image arrived. Attach them again."}`
-	const invalid = `{"error":"invalid terminal request"}`
 	refused("none came", cloneID(), 1, onStudio(), 409, missing)
 	one := b.attached(t, "a zebra")
 	refused("one of two came", one, 2, onStudio(), 409, missing)
@@ -647,11 +647,11 @@ func TestAStartNamingAMissingImageIsRefused(t *testing.T) {
 	}
 	refused("the middle one is missing", one, 3, onStudio(), 409, missing)
 	refused("two came, and not the first two", one, 2, onStudio(), 409, missing)
-	refused("fewer than none", one, -1, onStudio(), 400, invalid)
-	refused("more than twenty", one, 21, onStudio(), 400, invalid)
+	refused("fewer than none", one, -1, onStudio(), 400, invalidStart)
+	refused("more than twenty", one, 21, onStudio(), 400, invalidStart)
 	shell := map[string]any{"where": "machine", "dir": "/home/tester/site"}
-	refused("a terminal", one, 1, shell, 400, invalid)
-	refused("a terminal in a VM", one, 1, map[string]any{"where": "vm", "empty": true}, 400, invalid)
+	refused("a terminal", one, 1, shell, 400, invalidStart)
+	refused("a terminal in a VM", one, 1, map[string]any{"where": "vm", "empty": true}, 400, invalidStart)
 	if len(f.sentRequests()) != 0 || len(there.sent()) != 0 {
 		t.Fatalf("a machine was asked %+v", f.sentRequests())
 	}
@@ -1000,7 +1000,7 @@ func TestImagesKeepToTheirLimits(t *testing.T) {
 		}
 		// It stays, to be read and dismissed, and cannot be tried again.
 		got := b.startEnds(t, oldest)
-		if got.State != "failed" || got.Code != "folder_unavailable" || got.CanRetry || got.CanCopy || got.Images != nil || got.Launch.Prompt != launchTestPrompt {
+		if got.State != "failed" || got.Code != "folder_unavailable" || got.CanRetry || got.CanCopy || got.Images != nil || got.AskedImages != 1 || got.Launch.Prompt != launchTestPrompt {
 			t.Fatalf("the start: %+v", got)
 		}
 		for _, from := range []string{"", "folder"} {

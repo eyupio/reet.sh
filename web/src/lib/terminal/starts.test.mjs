@@ -216,19 +216,19 @@ test('what is written to a start', () => {
 })
 
 test('a start that the server let go of', () => {
-  const minutes = n => n * 60000
+  const minute = 60000
   const said = (one, ago = 1000) => { const last = s.letGo(one, ago); return [s.startWord(last), s.startTone(last), last.code] }
   assert.deepEqual(said(start()), ['Not started', 'failed', 'start_restarted'])
   assert.deepEqual(said(start({ session: { id: 's1' } })), ['Lost touch', 'failed', undefined])
-  // One that started is let go of after ten minutes: last seen before that, it may be running.
-  assert.deepEqual(said(start(), minutes(10) - 1), ['Not started', 'failed', 'start_restarted'])
-  assert.deepEqual(said(start(), minutes(10)), ['Lost touch', 'failed', undefined])
+  // Last seen a minute ago or more, it may have begun its session since.
+  assert.deepEqual(said(start(), minute - 1), ['Not started', 'failed', 'start_restarted'])
+  assert.deepEqual(said(start(), minute), ['Lost touch', 'failed', undefined])
   const over = start({ state: 'failed', endedAt: 3, code: 'invalid_repo' })
-  assert.equal(s.letGo(over, minutes(20)), over)
+  assert.equal(s.letGo(over, 2 * minute), over)
 })
 
 test('the newer view of a start', () => {
-  const read = start({ now: 5, launch: { prompt: 'Fix it' }, images: [1], messages: [2] }), { launch, images, messages, ...brief } = read
+  const read = start({ now: 5, launch: { prompt: 'Fix it' }, images: [1], askedImages: 2, askedDir: '/home/dev/site', messages: [3] }), { launch, images, askedImages, askedDir, messages, ...brief } = read
   assert.equal(s.newerView(undefined, brief), brief)
   assert.deepEqual(s.newerView(read, { ...brief, now: 6, state: 'stopping' }), { ...read, now: 6, state: 'stopping' })
   assert.equal(s.newerView(read, { ...brief, now: 4 }), read)
@@ -257,6 +257,7 @@ test('why a start was refused', () => {
   assert.equal(refused(429, 'start_limit', 'Too many starts.'), 'Too many starts.')
   assert.equal(refused(503, 'server_closing', 'reet is closing.'), 'reet is closing.')
   assert.equal(refused(409, 'project_limit', 'You have 100 projects.'), 'You have 100 projects.')
+  assert.equal(refused(409, 'other_code', 'This project has other code by now.'), 'This project has other code by now.')
   assert.equal(refused(409, 'launch_unsupported', 'raw'), 'Update reet on that machine to start agents.')
   assert.equal(refused(401, 'start_limit', 'raw'), "You've been signed out. Sign in again to continue.")
   assert.equal(refused(403, undefined, 'terminal access requires an active browser session'), 'Terminal access requires an active browser session.')
@@ -319,6 +320,42 @@ test("a start's pictures go and come as bytes", async () => {
   calls = fetchReplying(200, 'bytes')
   assert.equal(await (await api.startImage('r1', 3)).text(), '"bytes"')
   assert.equal(calls[0].url, '/api/v2/terminal/starts/r1/images/3')
+})
+
+test('the form that a start was asked with', () => {
+  // As the server holds it: every key is there, empty when it was not set.
+  const none = { agentId: 'm1', requestId: 'r1', title: 'Fix it', cols: 100, rows: 30, tool: 'opencode', base: '', pullLatest: null, effort: '', provider: '', yolo: false, resume: false, model: '', dir: '', prompt: 'Fix it', worktree: '', project: '', projectId: '', structured: true, trust: false, resumeAcp: '', titleOrigin: 'prompt', deskPane: '', with: null }
+  const blank = { agentId: 'm1', projectId: '', repo: '', dir: '', inVM: false, from: undefined, keptVM: undefined, tool: 'opencode', structured: true, model: '', effort: '', provider: '', pullLatest: undefined, with: [], prompt: 'Fix it', yolo: false, trust: false }
+  const failed = (launch, over) => start({ state: 'failed', ...over, launch: { ...none, ...launch } })
+  const asked = [
+    ['a saved project in a new microVM', failed({ projectId: 'p1', tool: 'claude', structured: false, model: 'opus', effort: 'high', base: 'develop', pullLatest: true, yolo: true }, { from: 'github', repo: 'acme/site', askedProjectId: 'p1', askedDir: '/home/dev/site' }),
+      { projectId: 'p1', repo: 'acme/site', dir: '/home/dev/site', inVM: true, from: 'github', tool: 'claude', structured: false, model: 'opus', effort: 'high', pullLatest: true, yolo: true }],
+    ['a copy of its folder', failed({ projectId: 'p1' }, { from: 'folder', askedProjectId: 'p1', askedDir: '/home/dev/site' }), { projectId: 'p1', dir: '/home/dev/site', inVM: true, from: 'folder' }],
+    ['a copy that an older server held', failed({ projectId: 'p1' }, { from: 'folder', askedProjectId: 'p1' }), { projectId: 'p1', inVM: true, from: 'folder' }],
+    ['a repository in a microVM', failed({ trust: true, yolo: true }, { from: 'github', repo: 'acme/site' }), { repo: 'acme/site', inVM: true, from: 'github', trust: true, yolo: true }],
+    ['a repository on the machine', failed({ trust: true }, { where: 'machine', from: 'github', repo: 'acme/site' }), { repo: 'acme/site', from: 'github', trust: true }],
+    ['a folder', failed({ dir: '/home/dev/scratch', pullLatest: false }, { where: 'machine' }), { dir: '/home/dev/scratch', pullLatest: false }],
+    ['one whose code reached its microVM', failed({ projectId: 'p1' }, { from: 'github', repo: 'acme/site', vm, projectId: 'p9' }),
+      { projectId: 'p1', repo: 'acme/site', inVM: true, from: 'github', keptVM: { ...vm, projectId: 'p9' } }],
+    ['a repository that did', failed({}, { from: 'github', repo: 'acme/site', vm, projectId: 'p9' }), { repo: 'acme/site', inVM: true, from: 'github', keptVM: { ...vm, projectId: 'p9' } }],
+    ['one whose code did not', failed({ projectId: 'p1' }, { from: 'github', repo: 'acme/site', vm, askedProjectId: 'p1' }), { projectId: 'p1', repo: 'acme/site', inVM: true, from: 'github' }],
+    ['a Cline source', failed({ tool: 'cline', dir: '/home/dev/site', projectId: 'p1', provider: 'cline-pass' }, { tool: 'cline', where: 'machine', projectId: 'p1' }),
+      { tool: 'cline', dir: '/home/dev/site', projectId: 'p1', provider: 'cline-pass' }],
+    ['linked projects', failed({ tool: 'claude', structured: false, dir: '/home/dev/site', projectId: 'p1', with: [{ projectId: 'p2', label: 'reference' }, { projectId: 'p3', label: 'change' }] }, { where: 'machine', projectId: 'p1' }),
+      { tool: 'claude', structured: false, dir: '/home/dev/site', projectId: 'p1', with: [{ projectId: 'p2', label: 'reference' }, { projectId: 'p3', label: 'change' }] }],
+  ]
+  for (const [name, one, form] of asked) assert.deepEqual(s.formOf(one), { ...blank, ...form }, name)
+  // Let go of before it was read whole: what its row said of it is all there is.
+  assert.deepEqual(s.formOf(start({ from: 'github', repo: 'acme/site' })), { ...blank, repo: 'acme/site', inVM: true, from: 'github', prompt: '' })
+})
+
+test('a start that is read whole again says itself what it still has', () => {
+  const images = [{ mime: 'image/png', size: 68 }], launch = { prompt: 'Fix it' }
+  const before = start({ launch, images, askedImages: 1, now: 1 }), after = start({ state: 'stopped', launch, askedImages: 1, now: 2 })
+  assert.equal(s.newerView(before, after), after)
+  // Its row does not say, so what was read stays.
+  const row = s.newerView(before, start({ state: 'stopped', now: 2 }))
+  assert.deepEqual([row.images, row.askedImages], [images, 1])
 })
 
 test('an id and an address', () => {

@@ -60,7 +60,7 @@ Install and authenticate your chosen coding agent on the connected machine. Reet
 
 Add a project with **Add** in the project rail on Home: a folder on a machine, or **From GitHub**, a repository the machine clones for you into `~/reet/repos/owner/name`, chosen from the repositories its GitHub sign-in reaches or typed (that machine needs terminal access on, git and the GitHub CLI signed in with `gh auth login`; see [Projects](projects.md#adding-from-github)).
 
-**Work with an agent.** Start an agent session on Home. Choose your project or **No project — start in a folder**, select the machine and agent, then press **Start**. Try “Which command runs the tests in this folder? Explain it without changing any files.” Read the reply in the session. Return to **Waiting for you** on Home when an agent needs a decision. Your coding tool’s provider access and approval rules still apply.
+**Work with an agent.** Start an agent session on Home. Choose your project or **No project — start in a folder**, select the machine and agent, then press **Start**. The session's page opens at once, shows each step while the agent starts, and then becomes the session. Try “Which command runs the tests in this folder? Explain it without changing any files.” Read the reply in the session. Return to **Waiting for you** on Home when an agent needs a decision. Your coding tool’s provider access and approval rules still apply.
 
 **Deliver a change.** When you want a plan and checks, open [Factory](factory.md) and choose **New Factory outcome**. Try “Fix the failing retry test, run the suite and show me the changes.” Gaffer, reet’s assistant, can draft the steps for your approval. Factory needs a project and a configured Gaffer provider.
 

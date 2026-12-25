@@ -12,12 +12,12 @@ import (
 const (
 	// maxStartsRunning is how many starts one account may have that have not ended, on machines and in VMs alike.
 	maxStartsRunning = 32
-	// maxStartsEnded is how many ended starts one account has held for it. Of more the oldest go, those that no browser
-	// started first.
+	// maxStartsEnded is how many ended starts one account has held for it. Of more the oldest go: first those that are
+	// held past cloneKept with nothing for their person to see to, then those that no browser asked for.
 	maxStartsEnded = 50
-	// startFailedKept is how long a failed start can still be read, and tried again, and one whose chat's queue refused
-	// a message. Any other that ended is kept for cloneKept, as a clone job is.
-	startFailedKept = 24 * time.Hour
+	// startKept is how long a start that waits for its person can still be read, and one that started for a browser,
+	// which reads it only while its page is looked at. Any other that ended is kept for cloneKept, as a clone job is.
+	startKept = 24 * time.Hour
 )
 
 // Where a start is as a whole.
@@ -203,8 +203,8 @@ func (h *heldStart) waits() bool {
 	return (h.phase == startFailed || h.lostMessage()) && !h.dismissed
 }
 
-// forget drops the ended starts whose time is up at now, and the oldest of an account that has too many, a browser's
-// own last. Callers hold mu, and give it back with unlock.
+// forget drops the ended starts whose time is up at now, and those of an account that has too many (maxStartsEnded).
+// Callers hold mu, and give it back with unlock.
 func (r *sessionStarts) forget(now time.Time) {
 	ended := map[string][]string{}
 	for k, h := range r.starts {
@@ -212,8 +212,8 @@ func (r *sessionStarts) forget(now time.Time) {
 			continue
 		}
 		kept := cloneKept
-		if h.waits() {
-			kept = startFailedKept
+		if h.waits() || h.phase == startStarted && h.in.By == "browser" {
+			kept = startKept
 		}
 		account, _, _ := strings.Cut(k, "/")
 		if now.Sub(h.ended) > kept || r.gone[account] {
@@ -223,14 +223,17 @@ func (r *sessionStarts) forget(now time.Time) {
 		ended[account] = append(ended[account], k)
 	}
 	for _, keys := range ended {
-		mine := func(k string) int {
-			if r.starts[k].in.By == "browser" {
+		last := func(k string) int {
+			switch h := r.starts[k]; {
+			case now.Sub(h.ended) > cloneKept && !h.waits():
+				return 0
+			case h.in.By != "browser":
 				return 1
 			}
-			return 0
+			return 2
 		}
 		slices.SortFunc(keys, func(a, b string) int {
-			return cmp.Or(mine(a)-mine(b), r.starts[a].ended.Compare(r.starts[b].ended))
+			return cmp.Or(last(a)-last(b), r.starts[a].ended.Compare(r.starts[b].ended))
 		})
 		for _, k := range keys[:max(0, len(keys)-maxStartsEnded)] {
 			r.letGo(k)

@@ -5,7 +5,7 @@ import { refusalSentence, type SessionStart, type StartMessage, type StartStep, 
 
 export type StartAction = 'retry' | 'copy' | 'change' | 'answer' | 'stop' | 'dismiss' | 'sessions' | 'open'
 
-export type StartPicture = { url: string; name: string }
+export type StartPicture = { url: string; name: string; file?: Blob }
 
 /** What is written to a start and has not reached it. */
 export type StartWriting = {
@@ -100,10 +100,10 @@ export function startWord(start: SessionStart): string {
 /** The colour of its pill and its row, as a session's status. */
 export const startTone = (start: SessionStart) => (({ starting: 'starting', paused: 'waiting', stopping: 'starting', started: 'starting', failed: 'failed', stopped: 'ended' }) as const)[start.state]
 
-// The server lets go of a start this long after it has started.
-const KEPT_MS = 10 * 60_000
-/** A start that the server let go of, as it is shown, last seen `ago` ms before. One that was under way then began its session, or
- *  a restart ended it, which is certain only while the server would still hold one that had started since. */
+// A page that is looked at reads a start every second. One that was last seen longer ago than this may have begun its session since.
+const KEPT_MS = 60_000
+/** A start that the server let go of, as it is shown, last seen `ago` ms before. One that was under way then may have
+ *  begun its session since, unless it was seen a moment ago (KEPT_MS): that one a restart ended. */
 export function letGo(last: SessionStart, ago: number): SessionStart {
   if (last.endedAt !== undefined) return last
   const uncertain = !!last.session || ago >= KEPT_MS
@@ -213,11 +213,33 @@ export function startRows(starts: SessionStart[], sessions: TerminalSession[]): 
   return { starts: shown, sessions: sessions.filter(session => !named.has(session.id)) }
 }
 
-/** The newer of two views of one start. Only `readStart` gives what it was asked with, which the other answers leave as it was. */
+/** What only `readStart` says of a start: what it was asked with, and what is held for it. */
+export const wholeOf = ({ launch, images, askedImages, askedDir, messages }: Partial<SessionStart> = {}) => ({ launch, images, askedImages, askedDir, messages })
+/** The newer of two views of one start. An answer that does not say all of it leaves that as it was. */
 export function newerView(held: SessionStart | undefined, view: SessionStart): SessionStart {
   if (!held) return view
   const [before, after] = view.now < held.now ? [view, held] : [held, view]
-  return after.launch || !before.launch ? after : { ...after, launch: before.launch, images: before.images, messages: before.messages }
+  return !after.launch && before.launch ? { ...after, ...wholeOf(before) } : after
+}
+
+/** What the start form was filled in with for a start. */
+export type StartForm = {
+  agentId: string; projectId: string
+  /** The code it was asked for: a saved project's as well, as it was then, or '' where that is not known. */
+  repo: string; dir: string; inVM: boolean; from?: 'github' | 'folder'
+  /** The microVM that its code reached, with the project that the code is there. */
+  keptVM?: { agentId: string; host: string; projectId: string }
+  tool: string; structured: boolean; model: string; effort: string; provider: string; pullLatest?: boolean
+  with: { projectId: string; label: 'change' | 'reference' }[]; prompt: string; yolo: boolean; trust: boolean
+}
+export function formOf({ launch, machine, vm, projectId, ...start }: SessionStart): StartForm {
+  return {
+    agentId: launch?.agentId || machine.agentId, projectId: launch?.projectId ?? '',
+    repo: start.repo ?? '', dir: (start.where === 'vm' ? start.askedDir : launch?.dir) ?? '', inVM: start.where === 'vm', from: start.from, keptVM: vm && projectId ? { ...vm, projectId } : undefined,
+    tool: launch?.tool || start.tool, structured: launch?.structured ?? start.structured, model: launch?.model ?? '', effort: launch?.effort ?? '', provider: launch?.provider ?? '',
+    pullLatest: launch?.pullLatest ?? undefined, with: (launch?.with ?? []) as StartForm['with'],
+    prompt: launch?.prompt ?? '', yolo: !!launch?.yolo, trust: !!launch?.trust,
+  }
 }
 
 /** What the session page draws from while there is no session yet. */
@@ -235,8 +257,8 @@ export const startVMs = (starts: SessionStart[]): TerminalMachine[] => starts.fi
   .map(start => ({ agentId: standIn(start).agentId, host: start.vm?.host ?? `.${start.machine.host}`, ready: false, parentId: start.machine.agentId }))
 
 // The codes of a start and of its clone whose sentence is the server's; project_limit is here as refusalText's is about Projects.
-const SERVER_WORDS = new Set(`start_restarted start_not_held start_ended start_too_late start_running start_limit pause_over pause_expired
-  retry_unavailable chat_only messages_full images_missing images_gone images_taken images_too_large images_full images_unkept
+const SERVER_WORDS = new Set(`machine_locked start_restarted start_not_held start_ended start_too_late start_running start_limit pause_over pause_expired
+  retry_unavailable other_code chat_only messages_full images_missing images_gone images_taken images_too_large images_full images_unkept
   upload_slow upload_too_large upload_type upload_busy upload_rate_limited uploads_off upload_unsupported
   where_unknown not_in_a_new_place empty_for_terminal empty_needs_vm from_unknown copy_needs_project like_needs_vm no_github invalid_repo
   unknown_machine machine_unavailable machine_offline session_limit server_closing clone_limit project_limit project_not_found

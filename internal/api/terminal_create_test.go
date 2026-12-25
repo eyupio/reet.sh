@@ -53,6 +53,8 @@ func TestTheCreateRouteKeepsItsRefusals(t *testing.T) {
 		`{"code":"yolo_not_allowed","error":"An owner or admin can allow YOLO for this account in Settings.","message":"An owner or admin can allow YOLO for this account in Settings."}`)
 	refuses("an agent not installed", f.agent, map[string]any{"tool": "codex"}, 422,
 		`{"code":"tool_not_installed","error":"That agent isn't installed on that machine.","field":"tool","message":"That agent isn't installed on that machine."}`)
+	refuses("a chat with an agent not installed", f.agent, map[string]any{"tool": "opencode", "structured": true}, 422,
+		`{"code":"tool_not_installed","error":"That agent isn't installed on that machine.","field":"tool","message":"That agent isn't installed on that machine."}`)
 	f.peers[f.agent].Close()
 	refuses("an offline machine", f.agent, nil, 503,
 		`{"error":"terminal machine is reconnecting; retry after it reconnects"}`)
@@ -104,6 +106,7 @@ func TestAFailureReadsAsTheCreateRouteSaysIt(t *testing.T) {
 		{terminalbroker.ErrACPResumeNotFound, "claude", createFailure{Code: "acp_resume_not_found"}},
 		{terminalbroker.ErrChatOff, "claude", createFailure{Code: "chat_off"}},
 		{terminalbroker.ErrACPUnsupported, "claude", createFailure{Code: "acp_unavailable"}},
+		{terminalbroker.ErrACPUnsupported, "opencode", createFailure{Code: "tool_not_installed", Field: "tool"}},
 		{&terminalbroker.ACPVersionError{Detail: "Claude Code 2 or newer is needed."}, "claude", createFailure{Code: "acp_version", Sentence: "Claude Code 2 or newer is needed."}},
 		// The terminal routes' own answers carry a sentence and no code.
 		{terminalbroker.ErrOffline, "claude", createFailure{Sentence: "terminal machine is reconnecting; retry after it reconnects"}},
@@ -127,6 +130,14 @@ func TestAFailureReadsAsTheCreateRouteSaysIt(t *testing.T) {
 		if got := f.srv.s.createFailureOf(tc.err, f.uid, f.agent.ID, tc.tool); got != tc.want {
 			t.Errorf("%v reads as %+v, want %+v", tc.err, got, tc.want)
 		}
+	}
+}
+
+// A reet from before launch-v1 names none of its agents, so it is the one to update.
+func TestAChatOnAnOldMachineAsksForAnUpdate(t *testing.T) {
+	f := launchAPIFixture(t, launchCaps())
+	if got := f.srv.s.createFailureOf(terminalbroker.ErrACPUnsupported, f.uid, f.agent.ID, "opencode"); got.Code != "acp_unavailable" {
+		t.Errorf("reads as %+v", got)
 	}
 }
 

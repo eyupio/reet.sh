@@ -339,8 +339,9 @@ export type SessionStart = { requestId: string; state: 'starting' | 'paused' | '
   code?: string; field?: string; sentence?: string; detail?: string; pause?: StartPause; canStop: boolean; canRetry: boolean; canCopy: boolean; uncertain?: boolean; vmRemade?: boolean; session?: { id: string; agentId: string; title: string }
   /** Unix ms, as every time of a start; `now` is the server's clock, which the steps' times are read against. */
   createdAt: number; endedAt?: number; now: number
-  /** Only `readStart` gives these three. */
-  launch?: StartLaunch; images?: StartImage[]; messages?: StartMessage[] }
+  /** Only `readStart` gives these five. `images` are those that the server still holds, of the `askedImages` it was posted with, and
+   *  `askedDir` is the folder that its saved project had then, for one in a new microVM. */
+  launch?: StartLaunch; images?: StartImage[]; askedImages?: number; askedDir?: string; messages?: StartMessage[] }
 export type StartAsk = LaunchRequest & { agentId: string; requestId: string; title: string; where: 'vm' | 'machine'; repo?: string; from?: 'github' | 'folder'; images?: number }
 const startPath = (id: string): string => `/api/v2/terminal/starts/${encodeURIComponent(id)}`
 // The server takes only a JSON POST, so one with nothing to say sends {}.
@@ -353,7 +354,7 @@ export async function readStart(id: string, signal?: AbortSignal): Promise<Sessi
 export async function stopStart(id: string): Promise<SessionStart> { return (await startPost(`${startPath(id)}/stop`)).json() }
 export async function answerStart(id: string, pause: 'skills' | 'yolo'): Promise<SessionStart> { return (await startPost(`${startPath(id)}/answer`, { pause })).json() }
 export async function retryStart(id: string, requestId: string, from?: 'folder'): Promise<SessionStart> { return (await startPost(`${startPath(id)}/retry`, { requestId, from })).json() }
-export async function dismissStart(id: string): Promise<void> { await startPost(`${startPath(id)}/dismiss`) }
+export async function dismissStart(id: string, signal?: AbortSignal): Promise<void> { await startPost(`${startPath(id)}/dismiss`, {}, signal) }
 export async function messageStart(id: string, messageId: string, text: string): Promise<SessionStart> { return (await startPost(`${startPath(id)}/messages`, { id: messageId, text }, AbortSignal.timeout(15000))).json() }
 /** Picture `n` of a start that is about to be posted. Its bytes go as `launchUpload` sends them. */
 export async function putStartImage(id: string, n: number, image: Blob, signal?: AbortSignal): Promise<void> {

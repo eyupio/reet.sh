@@ -2,16 +2,19 @@
   import Sentence from '../Sentence.svelte'
   import InterfaceMark from '../sessions/InterfaceMark.svelte'
   import { HELD_SENTENCE, STOPPED_LINE, heldWork, statusLabel, stoppedWaiting, type SessionStatus } from '../sessionStatus'
-  import type { HealthResponse, TerminalMachine, TerminalSession } from './api'
+  import type { HealthResponse, SessionStart, TerminalMachine, TerminalSession } from './api'
   import { fresh, percent } from './health'
   import type { MachineRow } from './machineRows'
+  import { startLine, startTone } from './starts'
 
   // Sessions with no session open: what is running, to go back to, then a card for each machine, which opens a shell
   // there in one press. New session, in the row above, is the one filled button.
-  let { heading, lede = '', running, rows, machines, sessionsOn, health, now, starting, factory, agentOff, hostOf, onopen, onshell, onagent, ondetails }: {
+  let { heading, lede = '', running, starts, rows, machines, sessionsOn, health, now, starting, factory, agentOff, hostOf, onopen, onstart, onshell, onagent, ondetails }: {
     heading: string
     lede?: string
     running: { item: TerminalSession; status: SessionStatus }[]
+    /** Those whose session is not there yet, which stand over the running ones; one that failed is in a list under them. */
+    starts: SessionStart[]
     rows: MachineRow[]
     machines: readonly TerminalMachine[]
     /** How many sessions run on a machine, counting those in its microVMs. */
@@ -23,6 +26,7 @@
     agentOff: boolean
     hostOf: (agentId: string) => string
     onopen: (session: TerminalSession) => void
+    onstart: (start: SessionStart) => void
     onshell: (agentId: string) => void
     onagent: (opener: HTMLElement) => void
     /** Machine setup, where the chosen machine needs some. */
@@ -31,6 +35,8 @@
 
   const id = $props.id()
   const SHOWN = 8
+  const failed = $derived(starts.filter(start => start.state === 'failed')), going = $derived(starts.filter(start => start.state !== 'failed'))
+  const live = $derived(running.length + going.length)
   function facts(row: MachineRow) {
     const reading = health?.machines.find(m => m.agentId === row.agentId)
     const memory = fresh(reading, now) ? percent(reading?.connection?.report?.memory.totalBytes, reading?.connection?.report?.memory.availableBytes) : null
@@ -39,15 +45,27 @@
   const count = (n: number) => n === 0 ? 'Nothing running' : n === 1 ? '1 session running' : `${n} sessions running`
 </script>
 
+{#snippet startRows(list: SessionStart[])}
+  {#each list.slice(0, SHOWN) as start (start.requestId)}
+    <li><button type="button" data-status={startTone(start)} onclick={() => onstart(start)}>
+      <span class="dot" aria-hidden="true"></span>
+      <span class="line"><span class="name">{start.title}</span><InterfaceMark session={start} /></span>
+      <span class="where">{start.vm?.host ?? start.machine.host} · {startLine(start)}</span>
+    </button></li>
+  {/each}
+{/snippet}
+{#snippet more(all: number)}{#if all > SHOWN}<p class="more">{all - SHOWN} more in the sessions panel.</p>{/if}{/snippet}
+
 <div class="start">
   <div class="inner">
     <div role="status"><h2>{heading}</h2>{#if lede}<p class="lede"><Sentence text={lede} /></p>{/if}</div>
     {#if ondetails}<button type="button" class="btn" onclick={ondetails}>View setup &amp; connection details</button>{/if}
-    {#if running.length}
+    {#if live}
       <section aria-label="Running sessions">
-        <h3>Running · {running.length}</h3>
+        <h3>Running · {live}</h3>
         <ul class="running">
-          {#each running.slice(0, SHOWN) as { item, status } (item.id)}
+          {@render startRows(going)}
+          {#each running.slice(0, Math.max(0, SHOWN - going.length)) as { item, status } (item.id)}
             <li><button type="button" data-status={status} data-held={heldWork(item) ? '' : undefined} data-stopped={stoppedWaiting(item) ? '' : undefined} onclick={() => onopen(item)}>
               {#if heldWork(item)}<span class="status-ring" aria-hidden="true"></span>{:else if stoppedWaiting(item)}<span class="status-mark" aria-hidden="true"></span>{:else}<span class="dot" aria-hidden="true"></span>{/if}
               <span class="line"><span class="name">{item.title}</span><InterfaceMark session={item} /></span>
@@ -55,7 +73,14 @@
             </button></li>
           {/each}
         </ul>
-        {#if running.length > SHOWN}<p class="more">{running.length - SHOWN} more in the sessions panel.</p>{/if}
+        {@render more(live)}
+      </section>
+    {/if}
+    {#if failed.length}
+      <section aria-labelledby={`${id}-failed`}>
+        <h3 id={`${id}-failed`}>Not started</h3>
+        <ul class="running">{@render startRows(failed)}</ul>
+        {@render more(failed.length)}
       </section>
     {/if}
     <section aria-labelledby={`${id}-shell`}>

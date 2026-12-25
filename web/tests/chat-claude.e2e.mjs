@@ -2,6 +2,7 @@
 // (no OpenCode plugin trust), the session screen's wording, an approval card, and a machine that has not opted in.
 import { chromium, expect } from '@playwright/test'
 import { active, openWorkspace } from './helpers/workspace.mjs'
+import { serveStarts } from './helpers/starts.mjs'
 
 const base = process.env.REET_UI_URL || 'http://127.0.0.1:4173'
 const A = 'connector-laptop000000001', S = 'session-claude0000000000001', SITE = '/home/dev/work/site'
@@ -14,16 +15,14 @@ const browser = await chromium.launch({ headless: true, executablePath: process.
 const { context, page, state, errors } = await openWorkspace(browser, {
   width: 1360, height: 900, touch: false, terminalStatus: active, terminalMachines: [machine],
   routes: {
-    '/api/v2/terminal/sessions': req => {
-      if (req.method() === 'POST') { state.create = req.postDataJSON(); return { ...session, title: state.create.title, state: 'running' } }
-      return { sessions: state.created ? [session] : [] }
-    },
     '/api/v2/folder-projects': { projects: [], savedWaiting: 0 },
     [`/api/v2/machines/${A}/models`]: { tool: 'claude', state: 'unavailable', models: [], more: false, source: '', version: '', fetchedAt: now, checkedAt: now, reason: 'no list', sentence: 'Model list unavailable.' },
     '/api/v2/profile/model-favourites': { version: 1, favourites: [] },
     [`/api/v2/terminal/sessions/${S}/chat/permissions/p1`]: req => { state.answer = req.postDataJSON(); return { answered: true } },
   },
 })
+// Its machine is there, so a start has its session at once.
+const server = await serveStarts(page, { session, machines: [machine], onpost: () => ({ state: 'started', session: { id: S, agentId: A, title: session.title } }) })
 await page.addInitScript(() => {
   class FakeEventSource {
     constructor(url) { this.url = url; this.listeners = {}; this.closed = false; window.__chatStream = this; setTimeout(() => this.onopen?.({}), 0) }
@@ -57,11 +56,10 @@ try {
   await expect(dialog.getByText('.opencode', { exact: false })).toHaveCount(0)
   await dialog.getByRole('textbox', { name: /Opening prompt/ }).fill('fix the failing build')
   await dialog.getByRole('combobox', { name: 'Project', exact: true }).selectOption({ label: 'No project — start in a folder' })
-  state.created = true
   await dialog.getByRole('button', { name: 'Start', exact: true }).click()
   await page.waitForURL(new RegExp(`session=${S}`))
-  expect(state.create).toMatchObject({ structured: true, tool: 'claude', prompt: 'fix the failing build' })
-  expect(state.create.trust).toBeUndefined()
+  expect(server.seen.posts.at(-1)).toMatchObject({ where: 'machine', structured: true, tool: 'claude', prompt: 'fix the failing build' })
+  expect(server.seen.posts.at(-1).trust).toBeUndefined()
 
   // The session screen names Claude Code, not OpenCode, and shows an approval with the usual choices.
   await page.waitForFunction(() => window.__chatStream?.url.endsWith('/chat'))

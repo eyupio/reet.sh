@@ -77,6 +77,9 @@ existing sessions keep running.
 With no session open, the Sessions screen leads with what is running: **Pick up where you left off** lists up to eight
 running sessions, each with its machine and state, anything waiting for you first and then the most recently active.
 With no machine chosen (the Sessions tab on a phone) that is every machine's sessions; with one chosen, that machine's.
+Agents that are still starting stand above them, each with the step it is at, and those that could not start have a list
+of their own, **Not started**. Both are in the sessions panel too, and a row opens the start's page
+([After you press Start](start-agent-session.md#after-you-press-start)).
 **Open a shell on** follows, with a card for each machine: pressing an online one starts a shell there in one press.
 **Start an agent…** and **New Factory outcome** are under them, and a shell in a folder of your choice is in a machine's
 menu or behind **New session**. With nothing running the heading is **Start a new session**.
@@ -308,7 +311,7 @@ last selected session while this workspace is mounted. The selected user/host
 remains visible on phones; moving from desktop to phone closes the panel.
 
 **New session** first asks what to start: an **Agent session** opens the Start an
-agent dialog, a **Terminal session** opens the shell form (asking for a machine
+agent form, a **Terminal session** opens the shell form (asking for a machine
 first when none is selected), and, where the account has Gaffer, a **Factory
 outcome** opens the Factory page with its outcome dialog ready (on the chosen
 project's folder when the session was started from a project). An unconfirmed

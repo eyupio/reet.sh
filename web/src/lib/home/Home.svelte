@@ -10,7 +10,7 @@
   import { FACTORY_SESSION_END_DEFAULT, factoryMembers, factorySessionEndModeOf, offFinishedFactory, type FactoryMember, type FactorySessionEndMode } from '../gafferOutcome'
   import { gafferChatEntry, GAFFER_GOALS_CHANGED } from '../gafferContext'
   import { createTerminal, folderProjectList, listProjectGroups, machineHealth, markSessionSeen, readiness, terminalFleet, folderProjectForLegacy, sessionHref, terminalSessions, TerminalError,
-    refusalSentence, type FolderProject, type MachineHealth, type ProjectGroup, type ProjectWork, listProjectWork, type TerminalMachine, type TerminalSession } from '../terminal/api'
+    refusalSentence, type FolderProject, type MachineHealth, type ProjectGroup, type ProjectWork, listProjectWork, type SessionStart, startHref, type TerminalMachine, type TerminalSession } from '../terminal/api'
   import { notStartedText, refusalText, titleFor } from '../agentLaunch'
   import { hasPending } from '../attention'
   import { sessionMachines, vmChoice, type RunsSource } from '../vmHost'
@@ -564,6 +564,10 @@
     void load(true)
   }
 
+  // Start an agent goes to the page of its start, which has the session once that is there.
+  function agentStarted(start: SessionStart): 'leaving' { location.assign(startHref(start)); return 'leaving' }
+  function agentLeaveFailed(start: SessionStart) { notice = { text: `Starting ${start.title} on ${start.machine.host}.`, href: startHref(start) } }
+
   // A machine's + offers what to start there: a session (which asks which project on it, or a terminal), a new project on
   // it, or a plain terminal. A project then opens Start an agent, so its defaults, refusals and navigation are the same as
   // the modal's Start everywhere else in the app.
@@ -896,7 +900,7 @@
       {#if agentStart && terminals}
         <StartAgentDialog machines={terminals} snapshot={sync?.machines ?? []} projects={projects ?? []}
           initialAgent={agentStart.project?.host ?? agentStart.agentId ?? ''} projectId={agentStart.project?.id ?? ''} initialPrompt={agentStart.prompt ?? ''} delivery={!!accounts} onhandoff={handOn}
-          opener={agentStart.opener} onstarted={started} onleavefailed={leaveFailed}
+          opener={agentStart.opener} onstarted={agentStarted} onleavefailed={agentLeaveFailed}
           onaddmachine={() => location.assign(machinesAt(accounts ? 'add-machine' : 'connect-machine'))}
           onsignedout={() => { life.abort(); onsignedout(new UnauthorizedError()) }}
           onclose={() => (agentStart = null)} />

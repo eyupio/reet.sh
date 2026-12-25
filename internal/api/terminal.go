@@ -506,6 +506,8 @@ func (s *server) terminalCreateError(w http.ResponseWriter, err error, uid int64
 		writeErrCode(w, http.StatusNotFound, "acp_resume_not_found", "", "That reet session's history is no longer available on that machine.", "")
 	case errors.Is(err, terminalbroker.ErrChatOff):
 		writeErrCode(w, http.StatusConflict, "chat_off", "", chatOffMessage, "")
+	case errors.Is(err, terminalbroker.ErrACPUnsupported) && s.terminalToolMissing(uid, agent, tool):
+		writeErrCode(w, http.StatusUnprocessableEntity, "tool_not_installed", "tool", "That agent isn't installed on that machine.", "")
 	case errors.Is(err, terminalbroker.ErrACPUnsupported):
 		writeErrCode(w, http.StatusConflict, "acp_unavailable", "", "Update reet on that machine to use Gaffer chats.", "")
 	case errors.Is(err, terminalbroker.ErrACPVersion):
@@ -532,6 +534,13 @@ func (s *server) terminalAgentsV2(uid int64, agent string) bool {
 func (s *server) terminalToolInstalled(uid int64, agent, tool string) bool {
 	caps, err := s.st.RemoteCapabilitiesFor(uid, agent)
 	return err == nil && slices.Contains(caps.Capabilities.Tools, tool)
+}
+
+// terminalToolMissing reports whether the machine names its agents and tool is not one of them. A reet from before
+// launch-v1 names none, which says nothing.
+func (s *server) terminalToolMissing(uid int64, agent, tool string) bool {
+	caps, err := s.st.RemoteCapabilitiesFor(uid, agent)
+	return err == nil && caps.Capabilities.Launch && tool != "" && !slices.Contains(caps.Capabilities.Tools, tool)
 }
 
 // auditTerminalLaunch records who started which agent where. The opening

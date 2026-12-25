@@ -4,7 +4,7 @@
   import { MediaQuery } from 'svelte/reactivity'
   import { lockedStatus, runningLine, runningOnMachine } from './machineLock'
   import { vmsOf } from './vmHost'
-  import { LOCKED_SENTENCE, cardReadiness, folderProjectList, terminalMachines, terminalSessions, type FolderProject, type HealthResponse, type TerminalMachine, type TerminalSession } from './terminal/api'
+  import { LOCKED_SENTENCE, cardReadiness, folderProjectList, terminalMachines, terminalSessions, startHref, type FolderProject, type HealthResponse, type SessionStart, type TerminalMachine, type TerminalSession } from './terminal/api'
   import { openTerminalHref } from './terminal/openTerminal'
   import StartAgentDialog from './StartAgentDialog.svelte'
   import { getMachineHealth as machineHealth } from './api'
@@ -350,8 +350,6 @@
     if (!terminals) return 'Checking whether this machine is ready for terminals.'
     return cardReadiness(terminals.find((item) => item.agentId === agentId))
   }
-  // The dialog stays Starting… until the Terminals page arrives, and lets go by itself if it never does.
-  const sessionHref = (session: TerminalSession) => `/sessions?agent=${encodeURIComponent(session.agentId)}&session=${encodeURIComponent(session.id)}`
   // The dialog gives focus back to the button that opened it. A window made wider or narrower meanwhile can have moved that
   // button between the row and its panel, so then it goes to the one the machine has now.
   async function startClosed() {
@@ -361,15 +359,13 @@
     await tick()
     list?.querySelector<HTMLElement>(`[data-start="${CSS.escape(from.agent)}"]`)?.focus()
   }
-  function agentStarted(session: TerminalSession): 'leaving' {
-    location.assign(sessionHref(session))
+  // The dialog stays Starting… until the page of its start arrives, and lets go by itself if it never does.
+  function agentStarted(start: SessionStart): 'leaving' {
+    location.assign(startHref(start))
     return 'leaving'
   }
-  // The Terminals page never arrived (the dialog let go after a few seconds): say what started, with the way to it, as Home does.
-  function agentLeaveFailed(session: TerminalSession) {
-    const host = terminals?.find((m) => m.agentId === session.agentId)?.host ?? session.agentId
-    onnotice(`Started ${session.title} on ${host}.`, sessionHref(session))
-  }
+  // That page never arrived (the dialog let go after a few seconds): say what is starting, with the way to it, as Home does.
+  function agentLeaveFailed(start: SessionStart) { onnotice(`Starting ${start.title} on ${start.machine.host}.`, startHref(start)) }
   // From Start an agent, Not listed? closes it and opens Add a machine, which hands focus back to Start an agent's button.
   function addFromStart(source: { opener: HTMLElement | null }): (() => void) | undefined {
     if (!onjoin || !accounts || !canWrite) return undefined

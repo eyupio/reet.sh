@@ -46,7 +46,7 @@ import { planEntries, type MachineAccounts } from '../agentAccounts'
 import { machinePlans, PLAN_REFRESH } from '../planLimits'
 import { applyInvocation, slashQuery, unknownCommand, nameClosed, unlistedLine, type ChatCommand, type SessionSkill, type SessionSkills } from './skills'
 import { offersContinueAfterReattach, offersTrustedReattach, reattachDetail, reattachRetryable } from './reattachState'
- import { loadBinding, loadThumb, makeThumb, saveBinding, saveThumb } from './thumbs'
+ import { loadBinding, loadThumb, makeThumb, rememberUpload, saveBinding, saveThumb } from './thumbs'
  import { chatPromptParts, formatImageSize, imageFiles, MAX_EMBEDDED_IMAGES, MAX_IMAGES } from './upload'
  import { createChatStream } from './chatStream'
  import { admitImages, createEchoes, createExpiry, createPictureHold, createQueueDrain, echoOf, imagesRefusal, MAX_CHAT_BYTES, messageProblem, previewsFor, QUEUE_NOTES, removePicture, revokePictures, shownAttachments, uploadPictures, type Picture } from './chatAttachments'
@@ -520,6 +520,14 @@ const promptBlocked = $derived(!!locked || reattaching || sending || uploading |
   if (item === first && left?.pictures.length) return left.pictures.map((preview, i) => ({ ref: `Picture ${i + 1}`, preview: preview ?? (refs[i] ? previewFor(refs[i]) : null) }))
   return refs.map(ref => ({ ref, preview: previewFor(ref) }))
  }
+ // Where they went is known once the message is there. They are kept as those sent from the box are, for when this chat is opened again.
+ let kept = false
+ $effect(() => {
+  const refs = !kept && left?.pictures.length && first?.kind === 'user' && first.key !== 'opening' ? attachmentsOf(first).refs : []
+  if (!refs.length) return
+  kept = true
+  left!.pictures.forEach((one, i) => rememberUpload(one?.file, one?.name ?? '', refs[i] ?? ''))
+ })
  function noteImages(files: File[]) {
   const admitted = admitImages(images, files, imageLimit, imageSeq)
   imageSeq = admitted.lastId

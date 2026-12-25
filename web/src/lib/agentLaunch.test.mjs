@@ -308,12 +308,17 @@ test('rekey resets the model and folder only when the machine or agent changes, 
 })
 
 test('refusalField names the field a refusal is about', () => {
-  assert.equal(m.refusalField(422, 'folder_unavailable'), 'folder')
-  assert.equal(m.refusalField(422, 'tool_not_installed'), 'tool')
-  assert.equal(m.refusalField(422, 'prompt_unsupported'), 'prompt')
-  assert.equal(m.refusalField(409, 'launch_unsupported'), 'machine')
-  assert.equal(m.refusalField(409, undefined), '')
-  assert.equal(m.refusalField(400, 'folder_unavailable'), '')
+  assert.equal(m.refusalField('folder_unavailable', 'dir'), 'folder')
+  assert.equal(m.refusalField('tool_not_installed', 'tool'), 'tool')
+  assert.equal(m.refusalField('prompt_unsupported', 'prompt'), 'prompt')
+  assert.equal(m.refusalField('invalid_repo', 'repo'), 'repo')
+  assert.equal(m.refusalField('no_github', 'like'), 'project')
+  // One that names none is about the field of its code, if any.
+  assert.equal(m.refusalField('launch_unsupported'), 'machine')
+  assert.equal(m.refusalField('machine_locked'), 'machine')
+  assert.equal(m.refusalField('yolo_not_allowed'), 'yolo')
+  assert.equal(m.refusalField('clone_limit'), '')
+  assert.equal(m.refusalField(undefined), '')
 })
 
 test('a 401 says the person was signed out', () => {

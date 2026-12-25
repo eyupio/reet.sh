@@ -1,11 +1,14 @@
 <script lang="ts">
+ import type { Snippet } from 'svelte'
  import type { RunsSource, VMChoice } from './vmHost'
 
  // The one control for where a session runs: In a reet microVM or On the machine, and for a VM where its code comes from.
- let { id, choice, host, onMachine, from, disabled = false, describedby = '', onchange }: {
+ let { id, choice, host, onMachine, from, disabled = false, describedby = '', more, onchange }: {
   id: string; choice: VMChoice | undefined; host: string; onMachine: boolean; from: RunsSource; disabled?: boolean
   /** Ids of hints the page shows under the Code choice, said with it. */
   describedby?: string
+  /** What stands after the line under Runs, such as a button. */
+  more?: Snippet
   onchange: (next: { onMachine: boolean; from: RunsSource }) => void
  } = $props()
  const inVM = $derived(!!choice?.offer && (!onMachine || !!choice.only))
@@ -20,7 +23,7 @@
    <label class:on={inVM}><input type="radio" name={`${id}-runs`} value="vm" checked={inVM} {disabled} onchange={() => onchange({ onMachine: false, from })} />In a reet microVM</label>
    {#if !choice.only}<label class:on={onMachine}><input type="radio" name={`${id}-runs`} value="machine" checked={onMachine} {disabled} onchange={() => onchange({ onMachine: true, from })} />On the machine</label>{/if}
   </div>
-  <p class="hint" id={`${id}-runs-why`}>{inVM ? choice.line : `Runs on ${host} itself.`}</p>
+  <p class="hint"><span id={`${id}-runs-why`}>{inVM ? choice.line : `Runs on ${host} itself.`}</span>{#if more}{' '}{@render more()}{/if}</p>
  </div>
  <!-- One source is no choice: it stays the value and the group is not drawn. -->
  {#if inVM && choice.sources.length > 1}

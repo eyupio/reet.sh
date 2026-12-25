@@ -212,6 +212,27 @@ func TestAVMIsNamedOnTheRecordAfterAStop(t *testing.T) {
 	}
 }
 
+// Stop and Try again are pressed during one Make: what it tells next brings the steps back.
+func TestAVMThatIsStillMadeShowsItsStepsAgainAfterAnotherTry(t *testing.T) {
+	r := outcomeFixture(t)
+	vms := &vmsFake{known: true, free: 5, on: r.project, hold: make(chan struct{})}
+	created := eachInVM(t, r, vms)
+	vms.hold <- struct{}{}
+	r.at(t, created.ID, 0, isNamed)
+	if _, err := r.s.StopOutcome(r.p.UserID, created.ID, mustOutcome(t, r, created.ID).Revision); err != nil {
+		t.Fatal(err)
+	}
+	r.retry(t, created.ID)
+	if p := mustOutcome(t, r, created.ID).Sessions[0]; p.VM.State != "waiting" || p.VM.Name != "vm-1" || stepsOf(p) != "" {
+		t.Fatalf("as it is tried again: %+v", p.VM)
+	}
+	vms.hold <- struct{}{}
+	p := r.at(t, created.ID, 0, func(p store.GafferOutcomeSession) bool { return stepsOf(p) == "done running waiting waiting" })
+	if p.VM.State != "preparing" || p.VM.Name != "vm-1" {
+		t.Fatalf("at the next step: %+v", p.VM)
+	}
+}
+
 func TestAVMThatFailsKeepsItsStepUntilItIsTriedAgain(t *testing.T) {
 	r := outcomeFixture(t)
 	vms := &vmsFake{known: true, free: 5, on: r.project, refuse: "GitHub said no."}

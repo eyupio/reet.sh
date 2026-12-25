@@ -422,12 +422,17 @@ type GafferPipelineVM struct {
 // step is the first that is not done or skipped.
 func (row *GafferOutcomeSession) settleSteps(stopped bool, at int64) {
 	vm := row.VM
-	if vm == nil {
+	if vm == nil || len(vm.Steps) == 0 {
 		return
 	}
 	i := slices.IndexFunc(vm.Steps, func(step StartStep) bool { return step.State != "done" && step.State != "skipped" })
 	if i < 0 {
-		return
+		if row.Stage > 0 || row.SessionID != "" || vm.State != "ready" || row.State != "waiting" && row.State != "starting" {
+			return
+		}
+		// Its session ended and is asked for afresh: only the agent starts again.
+		i = len(vm.Steps) - 1
+		vm.Steps[i] = StartStep{Name: vm.Steps[i].Name, State: "waiting"}
 	}
 	step := &vm.Steps[i]
 	switch over := step.State == "failed" || step.State == "stopped"; {
@@ -1206,8 +1211,8 @@ func (s *Store) updateGafferOutcomeFor(uid int64, id string, revision int64, cha
 }
 
 // SaveGafferVMStepsFor saves how far a pipeline's microVM is, only while its outcome is starting and the VM is
-// "preparing". It leaves the revision alone: a step changes nothing that a person decides on, and their buttons send the
-// revision they saw.
+// "preparing", or "waiting": it is still being made after a stop and another try, and is "preparing" again. It leaves the
+// revision alone: a step changes nothing that a person decides on, and their buttons send the revision they saw.
 func (s *Store) SaveGafferVMStepsFor(uid int64, id, key string, vm GafferPipelineVM) error {
 	tx, err := s.db.Begin()
 	if err != nil {
@@ -1227,12 +1232,13 @@ func (s *Store) SaveGafferVMStepsFor(uid int64, id, key string, vm GafferPipelin
 		return err
 	}
 	i := slices.IndexFunc(o.Sessions, func(p GafferOutcomeSession) bool {
-		return p.Key == key && p.VM != nil && p.VM.State == "preparing"
+		return p.Key == key && p.VM != nil && (p.VM.State == "preparing" || p.VM.State == "waiting")
 	})
 	if i < 0 {
 		return nil
 	}
-	o.Sessions[i].VM.Repo, o.Sessions[i].VM.Steps = vm.Repo, vm.Steps
+	have := o.Sessions[i].VM
+	have.State, have.Repo, have.Steps = "preparing", vm.Repo, vm.Steps
 	next, err := json.Marshal(o)
 	if err != nil {
 		return err

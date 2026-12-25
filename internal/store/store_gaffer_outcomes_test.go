@@ -140,6 +140,10 @@ func TestGafferVMStepsEndAndBeginAgainWithTheirPipeline(t *testing.T) {
 		{"tried again after its microVM failed", "failed", making("failed", 30), "starting", "waiting", "", "", "failed"},
 		{"tried again while its microVM is made", "preparing", making("stopped", 30), "starting", "waiting", "", "", "waiting"},
 		{"started again while its microVM is made", "preparing", making("stopped", 30), "starting", "starting", "", "", "waiting"},
+		{"tried again after its session ended", "ready", ready(StartStep{State: "done", Began: 30, Ended: 40}), "starting", "waiting", "", made + "agent waiting", "ready"},
+		{"started again after its session ended", "ready", ready(StartStep{State: "done", Began: 30, Ended: 40}), "starting", "starting", "", made + "agent running now-", "ready"},
+		{"its session is still there", "ready", ready(StartStep{State: "done", Began: 30, Ended: 40}), "starting", "starting", "s1", made + "agent done 30-40", "ready"},
+		{"it has no steps", "ready", nil, "starting", "starting", "", "", "ready"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			// Only three outcomes may start at once.
@@ -165,6 +169,15 @@ func TestGafferVMStepsEndAndBeginAgainWithTheirPipeline(t *testing.T) {
 				t.Fatalf("%s is %s: %s\nwant %s: %s", vm.Name, vm.State, got, c.wantVM, c.want)
 			}
 		})
+	}
+}
+
+// Only the first stage's session starts with the microVM. A later one leaves the steps over.
+func TestGafferVMStepsStayOverAtALaterStage(t *testing.T) {
+	row := GafferOutcomeSession{State: "starting", Stage: 1, VM: &GafferPipelineVM{State: "ready", Steps: []StartStep{{Name: "agent", State: "done", Began: 30, Ended: 40}}}}
+	row.settleSteps(false, 50)
+	if got := saysSteps(row.VM); got != "agent done 30-40" {
+		t.Fatal(got)
 	}
 }
 
@@ -207,11 +220,19 @@ func TestGafferVMStepsAreSavedWithoutANewRevision(t *testing.T) {
 	if got, says = saved("done"); says != "machine done 10-20, code stopped 20-now" {
 		t.Fatalf("saved for a stopped outcome: %s", says)
 	}
-	change(func(o *GafferOutcome) {
-		o.State, o.Sessions[1].VM.State, o.Sessions[1].VM.Steps = "starting", "ready", steps("running")
-	})
-	if _, says = saved("failed"); says != "machine done 10-20, code running 20-" {
-		t.Fatalf("saved for a VM that is ready: %s", says)
+	// Tried again after that stop, it waits without steps until the next is told.
+	change(func(o *GafferOutcome) { o.State = "starting" })
+	if vm := o.Sessions[1].VM; vm.State != "waiting" || len(vm.Steps) != 0 {
+		t.Fatalf("tried again: %+v", vm)
+	}
+	if got, says = saved("running"); says != "machine done 10-20, code running 20-" || got.Sessions[1].VM.State != "preparing" || got.Sessions[1].VM.Name != "vm-1" {
+		t.Fatalf("saved %s after another try: %+v", says, got.Sessions[1].VM)
+	}
+	for _, state := range []string{"ready", "failed"} {
+		change(func(o *GafferOutcome) { o.Sessions[1].VM.State = state })
+		if got, says = saved("done"); says != "machine done 10-20, code running 20-" || got.Sessions[1].VM.State != state {
+			t.Fatalf("saved for a VM that is %s: %s", state, says)
+		}
 	}
 	if err := s.SaveGafferVMStepsFor(uid, strings.Repeat("2", 32), "b", GafferPipelineVM{}); err != nil {
 		t.Fatalf("an outcome that is gone: %v", err)

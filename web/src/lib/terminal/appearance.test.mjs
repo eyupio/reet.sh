@@ -8,7 +8,7 @@ const url = text => `data:text/javascript;base64,${Buffer.from(text).toString('b
 const themes = url(js('./themes.ts')), sizing = url(js('./sizing.ts'))
 const kept = new Map()
 globalThis.localStorage = { getItem: key => kept.get(key) ?? null, setItem: (key, value) => kept.set(key, value), removeItem: key => kept.delete(key) }
-const { fontFor, look, LINE_HEIGHT, paletteOn, readLook, setLook } = await import(url(js('./appearance.ts').replaceAll("'./themes'", JSON.stringify(themes)).replaceAll("'./sizing'", JSON.stringify(sizing)).replaceAll("'svelte/store'", JSON.stringify(import.meta.resolve('svelte/store')))))
+const { fontFor, look, LINE_HEIGHT, paletteOn, readLook, setLook, terminalPaint } = await import(url(js('./appearance.ts').replaceAll("'./themes'", JSON.stringify(themes)).replaceAll("'./sizing'", JSON.stringify(sizing)).replaceAll("'svelte/store'", JSON.stringify(import.meta.resolve('svelte/store')))))
 const now = () => { let value; look.subscribe(v => (value = v))(); return value }
 const read = saved => readLook(key => saved[key] ?? null)
 const defaults = { palette: 'system', font: null, cursor: 'bar', spacing: 'normal', copyOnSelect: false, suggest: true, machines: {} }
@@ -36,6 +36,12 @@ test('a machine with a theme of its own has it, and any other has the one for al
   assert.equal(paletteOn(l, 'a1'), 'dusk')
   assert.equal(paletteOn(l, 'a2'), 'midnight')
   assert.equal(paletteOn(l, 'constructor'), 'midnight')
+})
+
+test('what stands in a terminal has the colours of its theme, light and dark', () => {
+  const l = { ...defaults, machines: { a1: 'dusk' } }
+  assert.match(terminalPaint(l, 'a1'), /^--card:light-dark\(#1f1b2e, #1f1b2e\);--ink:light-dark\(#e4def5, #e4def5\);/)
+  assert.match(terminalPaint(l, 'a2'), /^--card:light-dark\(#fbf9f5, #191c18\);--ink:light-dark\(#292621, #e6e8dd\);/)
 })
 
 test('a change is told to every pane and saved, and only what changed is written', () => {

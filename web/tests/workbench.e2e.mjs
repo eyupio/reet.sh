@@ -1,6 +1,7 @@
 import { chromium, expect } from '@playwright/test'
 import { mkdir } from 'node:fs/promises'
 import { openWorkspace } from './helpers/workspace.mjs'
+import { terminalStarts } from './helpers/starts.mjs'
 
 const base = process.env.REET_UI_URL || 'http://127.0.0.1:4173'
 const shots = process.env.REET_UI_SCREENSHOTS || `${process.env.RUNNER_TEMP || '/tmp'}/terminal-browser/workbench`
@@ -282,18 +283,18 @@ try {
       expect(w.writes).toEqual([])
     } finally { await w.context.close() }
   }
-  // The plain-terminal choice still uses the existing terminal create route, not a new agent or Factory request.
+  // The plain-terminal choice posts one start of a shell, not an agent's or a Factory request.
   {
-    const w = await open({ routes: { '/api/v2/terminal/sessions': request => request.method() === 'POST' ? { id: 'created-shell', agentId: 'm1', title: 'Terminal', state: 'running', createdAt: now, updatedAt: now } : { sessions: [] } } })
+    const w = await open()
+    const posts = await terminalStarts(w.page, body => ({ id: 'created-shell', agentId: body.agentId, title: body.title, state: 'running', createdAt: now, updatedAt: now }))
     try {
       await w.page.route(url => new URL(url).pathname === '/sessions', route => route.fulfill({ contentType: 'text/html', body: '<title>Terminal opened</title>' }))
       await w.page.goto(base)
       await workbench(w.page).getByRole('button', { name: 'Open terminal', exact: true }).click()
       await w.page.getByRole('region', { name: 'New terminal session' }).getByRole('button', { name: 'New terminal', exact: true }).click()
-      await expect(w.page).toHaveURL(/session=created-shell/)
-      expect(w.writes).toHaveLength(1)
-      expect(w.writes[0].path).toBe('/api/v2/terminal/sessions')
-      expect(w.writes[0].body.agentId).toBe('m1')
+      await expect(w.page).toHaveURL(/view=terminal&agent=m1&start=[0-9a-f]{32}$/)
+      expect(posts).toEqual([expect.objectContaining({ agentId: 'm1', where: 'machine' })])
+      expect(w.writes.map(write => write.path)).toEqual(['/api/v2/terminal/starts'])
       expect(w.writes[0].body.tool).toBeUndefined()
     } finally { await w.context.close() }
   }

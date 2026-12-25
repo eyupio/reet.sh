@@ -2,41 +2,54 @@
   import { tick } from 'svelte'
   import Sentence from '../Sentence.svelte'
   import type { SessionStart } from './api'
+  import { look, terminalPaint } from './appearance'
   import StartSteps from './StartSteps.svelte'
   import { lostLine, readyLine } from './starts'
 
-  // What is left of a start in the chat that it became, where its steps stood: how long it took, the steps again, and
+  // What is left of a start in the session that it became, where its steps stood: how long it took, the steps again, and
   // the messages that its chat did not take.
-  let { start, project, onagain }: {
+  let { start, project, terminal = false, open = $bindable(), ondismiss, onagain }: {
     start: SessionStart
     /** The name of its project, once that is known. */
     project?: string
+    /** It is over a terminal: in its colours, with the steps first and what there is to press under them. */
+    terminal?: boolean
+    /** Whether the steps are shown. */
+    open?: boolean
+    /** Puts it away for good. */
+    ondismiss?: () => void
     /** Sends those messages again. It answers why that did not work, or ''. */
-    onagain: () => Promise<string>
+    onagain?: () => Promise<string>
   } = $props()
 
   const id = $props.id()
   const line = $derived(readyLine(start)), time = $derived(line.indexOf('. ') + 1)
   const lost = $derived(start.messages?.filter(message => message.failed) ?? [])
-  let shown = $state(false), busy = $state(false), problem = $state(''), button = $state<HTMLButtonElement>()
+  const paint = $derived(terminal ? terminalPaint($look, (start.vm ?? start.machine).agentId) : undefined)
+  let busy = $state(false), problem = $state(''), button = $state<HTMLButtonElement>()
   async function again() {
     const focused = button === document.activeElement
     busy = true; problem = ''
-    problem = await onagain()
+    problem = await onagain!()
     busy = false
     await tick()
     if (focused) button?.focus() // which it lost while it was off
   }
 </script>
 
-<div class="start-ready">
+{#snippet steps()}<div {id} class="steps"><StartSteps {start} frame={terminal ? 'terminal' : 'card'} alone {project} /></div>{/snippet}
+
+<!-- The terminal takes the keyboard as it connects, but not from here (data-keeps-focus). -->
+<div class="start-ready" class:terminal style={paint} data-keeps-focus={terminal || undefined}>
+  {#if open && terminal}{@render steps()}{/if}
   <div class="line">
-    <span class="mark" aria-hidden="true"><span class="status-tick"></span></span>
-    <p><strong>{line.slice(0, time)}</strong>{line.slice(time)}</p>
-    <button type="button" class="show" aria-expanded={shown} aria-controls={shown ? id : undefined} onclick={() => (shown = !shown)}>{shown ? 'Hide steps' : 'Show steps'}</button>
+    {#if !terminal}<span class="mark" aria-hidden="true"><span class="status-tick"></span></span>{/if}
+    {#if !(open && terminal)}<p><strong>{line.slice(0, time)}</strong>{line.slice(time)}</p>{/if}
+    <button type="button" class="show" aria-expanded={!!open} aria-controls={open ? id : undefined} onclick={() => (open = !open)}>{open ? 'Hide steps' : 'Show steps'}</button>
+    {#if ondismiss}<button type="button" class="away" aria-label="Put the steps away" title="Put the steps away" onclick={ondismiss}>✕</button>{/if}
   </div>
-  {#if shown}<div {id} class="steps"><StartSteps {start} frame="plain" {project} /></div>{/if}
-  {#if lost.length}
+  {#if open && !terminal}{@render steps()}{/if}
+  {#if onagain && lost.length}
     <div class="lost" role="group" aria-labelledby={`${id}-lost`}>
       <p id={`${id}-lost`} class="why">{lostLine(start, lost.length)}</p>
       {#each lost as message (message.id)}<p class="text">{message.text}</p>{/each}
@@ -61,5 +74,19 @@
   .why { color: var(--ink); font-weight: 600; }
   .text { box-sizing: border-box; width: 100%; max-height: 15rem; overflow: auto; padding: 8px; border-radius: 6px; background: var(--card); color: var(--ink); white-space: pre-wrap; }
   .problem { color: var(--bad); }
-  @media (pointer: coarse) { .line { min-height: 44px; } }
+
+  /* Over a terminal it is a band across the pane. Its steps stand where they stood in the starting page's frame, and it
+     leaves the shell the most of a low window: they scroll there, over their row. */
+  .terminal { --inset: calc(clamp(12px, 2.4vw, 24px) + 23px); display: flex; flex-direction: column; gap: 4px; max-width: none; max-height: max(45%, 84px); margin: 0; padding: 6px var(--inset); border-width: 0 0 1px; border-color: var(--line-soft); border-radius: 0; font-family: var(--mono); }
+  .terminal > * { box-sizing: border-box; width: 100%; max-width: 704px; }
+  .terminal .line { flex: none; justify-content: flex-end; gap: 4px; }
+  .terminal strong, .terminal .show { font-weight: inherit; }
+  .terminal .show { margin: 0; }
+  .terminal .steps { display: flex; flex-direction: column; min-height: 0; padding: 8px 0 0; }
+  .away { flex: none; align-self: stretch; min-width: 30px; margin-right: -8px; padding: 0; border: 0; border-radius: 6px; background: none; color: var(--ink-soft); font: inherit; cursor: pointer; }
+  .away:hover { color: var(--ink); }
+  .terminal button:focus-visible { outline-color: var(--focus); }
+  .away:focus-visible { outline-offset: -2px; }
+  @media (max-width: 650px) { .terminal { --inset: 12px; } }
+  @media (pointer: coarse) { .line { min-height: 44px; } .away { min-width: 44px; } }
 </style>

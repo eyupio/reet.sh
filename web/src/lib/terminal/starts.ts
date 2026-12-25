@@ -1,5 +1,5 @@
-import { refusalText, toolName } from '../agentLaunch'
-import { refusalSentence, type SessionStart, type StartMessage, type StartStep, type TerminalMachine, type TerminalSession } from './api'
+import { refusalText, titleFor, toolName } from '../agentLaunch'
+import { refusalSentence, TerminalError, type FolderProject, type SessionStart, type StartAsk, type StartMessage, type StartStep, type TerminalMachine, type TerminalSession } from './api'
 
 // The words and rules of a start's page and its row in the sidebar. Pure: no DOM, no fetch.
 
@@ -149,8 +149,12 @@ export function readyLine(start: SessionStart): string {
   const made = start.steps.filter(step => step.state !== 'skipped' && (step.name !== 'machine' || start.where === 'vm'))
     .map(step => ({ machine: 'microVM', code: 'code', skills: 'skills', agent: tool(start), shell: tool(start) })[step.name])
   const last = made.pop() ?? tool(start)
-  return `Ready in ${took((start.endedAt ?? start.createdAt) - start.createdAt)}. ${made.length ? `${made.join(', ')} and ` : ''}${last}.`
+  const all = made.length ? `${made.join(', ')} and ${last}` : capital(start)
+  return `Ready in ${took((start.endedAt ?? start.createdAt) - start.createdAt)}. ${all.replace(/^[cs]/, first => first.toUpperCase())}.` // "microVM" keeps its small letter
 }
+
+/** Whether a start's steps stay over the terminal that it opened. Where that is on a machine with no code, nothing was waited for. */
+export const showsSteps = (start: SessionStart): boolean => !start.structured && (start.where === 'vm' || start.steps.some(step => step.name === 'code'))
 
 /** The most a message to a start may have, which is more than a chat's own message box takes. */
 export const START_MESSAGE_BYTES = 8000
@@ -224,6 +228,8 @@ export function newerView(held: SessionStart | undefined, view: SessionStart): S
 
 /** What the start form was filled in with for a start. */
 export type StartForm = {
+  /** '' for the name that a terminal without one gets by its folder. */
+  title: string
   agentId: string; projectId: string
   /** The code it was asked for: a saved project's as well, as it was then, or '' where that is not known. */
   repo: string; dir: string; inVM: boolean; from?: 'github' | 'folder'
@@ -233,13 +239,24 @@ export type StartForm = {
   with: { projectId: string; label: 'change' | 'reference' }[]; prompt: string; yolo: boolean; trust: boolean
 }
 export function formOf({ launch, machine, vm, projectId, ...start }: SessionStart): StartForm {
+  const dir = (start.where === 'vm' ? start.askedDir : launch?.dir) ?? ''
   return {
+    title: start.title === titleFor('', dir) ? '' : start.title,
     agentId: launch?.agentId || machine.agentId, projectId: launch?.projectId ?? '',
-    repo: start.repo ?? '', dir: (start.where === 'vm' ? start.askedDir : launch?.dir) ?? '', inVM: start.where === 'vm', from: start.from, keptVM: vm && projectId ? { ...vm, projectId } : undefined,
+    repo: start.repo ?? '', dir, inVM: start.where === 'vm', from: start.from, keptVM: vm && projectId ? { ...vm, projectId } : undefined,
     tool: launch?.tool || start.tool, structured: launch?.structured ?? start.structured, model: launch?.model ?? '', effort: launch?.effort ?? '', provider: launch?.provider ?? '',
     pullLatest: launch?.pullLatest ?? undefined, with: (launch?.with ?? []) as StartForm['with'],
     prompt: launch?.prompt ?? '', yolo: !!launch?.yolo, trust: !!launch?.trust,
   }
+}
+
+/** What a plain terminal's form asks for. In a new microVM the server gets the code of its project, or none where it has no project;
+ *  one from before, `kept`, has that already, in a project of its own. */
+export function terminalAsk({ agentId, title, dir, project, vm, from, kept }: { agentId: string; title: string; dir: string; project?: FolderProject; vm: boolean; from: 'github' | 'folder'; kept?: { agentId: string; project: FolderProject } }, requestId: string): StartAsk {
+  if (kept) return { agentId: kept.agentId, requestId, title, where: 'machine', projectId: kept.project.id, dir: kept.project.dir }
+  const ask = { agentId, requestId, title }
+  if (vm) return project ? { ...ask, where: 'vm', projectId: project.id, from } : { ...ask, where: 'vm', empty: true }
+  return { ...ask, where: 'machine', ...(dir.trim() ? { dir: dir.trim() } : {}), ...(project ? { projectId: project.id } : {}) }
 }
 
 /** What the session page draws from while there is no session yet. */
@@ -255,6 +272,20 @@ export function standIn(start: SessionStart): TerminalSession {
 /** The microVMs of starts, for the names of their machines: also of one that is not made yet, so that the name never changes. */
 export const startVMs = (starts: SessionStart[]): TerminalMachine[] => starts.filter(start => start.where === 'vm')
   .map(start => ({ agentId: standIn(start).agentId, host: start.vm?.host ?? `.${start.machine.host}`, ready: false, parentId: start.machine.agentId }))
+
+/** A refusal that the server gave for certain: nothing started. One without a code may be a proxy's, which does not know what the server did. */
+export const definite = (e: unknown): e is TerminalError => e instanceof TerminalError && (e.status < 500 || !!e.code)
+/** Whether a start in the microVM from before was refused because that, or its project, is not there any more. */
+export const keptGone = (e: unknown): boolean => definite(e) && ['project_not_found', 'project_folder_mismatch', 'project_machine_mismatch', 'vm_destroyed'].includes(e.code ?? '')
+/** What a form says where it was to start in that microVM. */
+export const VM_GONE = "The microVM from before can't be used, so reet makes another."
+/** The answer to a plain terminal's start was lost. */
+export const LOST_TERMINAL = "We didn't hear back, so the terminal may have started. Choosing New terminal again asks about the same request."
+/** What a plain terminal's post that threw means: what to say, and whether the ask is `lost`, to be posted again as it is.
+ *  `again` is that it was lost before: a refusal without a code may then be a proxy's, which says nothing of the first. */
+export function terminalFailure(e: unknown, again: boolean): { lost: boolean; say: string } {
+  return definite(e) && (e.code || !again) ? { lost: false, say: startRefusal(e) } : { lost: true, say: LOST_TERMINAL }
+}
 
 // The codes of a start and of its clone whose sentence is the server's; project_limit is here as refusalText's is about Projects.
 const SERVER_WORDS = new Set(`machine_locked start_restarted start_not_held start_ended start_too_late start_running start_limit pause_over pause_expired

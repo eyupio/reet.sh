@@ -64,6 +64,9 @@ func (s *server) tellOfStart(uid int64, key string) {
 		title, body := "“"+name+"” could not start", firstOf(h.failure.Sentence, "Open it to see why.")
 		if restarted {
 			body = "reet restarted before it had started. Its prompt was not kept, so start it again."
+			if h.plan.launch.Tool == "" { // A plain terminal has no prompt to lose.
+				body = "reet restarted before it had started, so start it again."
+			}
 		}
 		switch {
 		case h.pause != nil:

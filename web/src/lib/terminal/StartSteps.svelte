@@ -2,15 +2,15 @@
   import { tick, untrack } from 'svelte'
   import Sentence from '../Sentence.svelte'
   import type { SessionStart, StartStep } from './api'
-  import { look, paletteOn } from './appearance'
-  import { paletteFor } from './themes'
+  import { look, terminalPaint } from './appearance'
   import { clock, startActions, startHeading, stepText, stepTime, took, vmName, type StartAction } from './starts'
 
-  // The steps of a start, with what can be done about it. The frame changes how they look and nothing else, but that a
-  // `plain` one is the steps alone, for what has its own frame and heading.
-  let { start, frame, runs = false, project, busy = false, lost = '', onact }: {
+  // The steps of a start, with what can be done about it. The frame changes how they look and nothing else.
+  let { start, frame, alone = false, runs = false, project, busy = false, lost = '', onact }: {
     start: SessionStart
-    frame: 'card' | 'terminal' | 'plain'
+    frame: 'card' | 'terminal'
+    /** The steps and no more, for what has its own frame and heading. In a terminal's frame the start is over, and they scroll. */
+    alone?: boolean
     /** `sessionRuns` of it. */
     runs?: boolean
     /** The name of its project, once that is known. */
@@ -19,7 +19,8 @@
     busy?: boolean
     /** Why the last read of it did not come through, if it did not. */
     lost?: string
-    onact?: (action: StartAction) => void
+    /** `from` is the button. */
+    onact?: (action: StartAction, from: HTMLElement) => void
   } = $props()
 
   const id = $props.id()
@@ -36,9 +37,9 @@
   const foot = $derived.by(() => {
     if (lost && !over) return lost
     switch (start.state) {
-      case 'starting': return `You can leave this page. reet carries on${start.by === 'browser' ? ", and tells you if it can't start" : ''}.`
+      case 'starting': return `${start.tool ? '' : "The shell's prompt appears here. "}You can leave this page. reet carries on${start.by === 'browser' ? ", and tells you if it can't start" : ''}.`
       case 'stopping': return 'You can leave this page. reet carries on.'
-      case 'failed': return start.by === 'browser' ? `Your prompt and choices are kept for 24 hours, or until reet restarts.${start.vm ? ` ${vmName(start)} is kept too.` : ''}` : ''
+      case 'failed': return start.by === 'browser' ? `Your ${start.tool ? 'prompt and ' : ''}choices are kept for 24 hours, or until reet restarts.${start.vm && !start.uncertain ? ` ${vmName(start)} goes about half an hour after it was made.` : ''}` : ''
       case 'stopped': return start.sentence ?? ''
       default: return ''
     }
@@ -71,15 +72,9 @@
     })
   })
 
-  // The terminal's own colours under the page's names, so that one set of rules draws both frames.
-  const paint = $derived.by(() => {
-    if (frame !== 'terminal') return undefined
-    const theme = paletteOn($look, (start.vm ?? start.machine).agentId), light = paletteFor(theme, false), dark = paletteFor(theme, true)
-    const own = (name: 'background' | 'foreground' | 'brightBlack' | 'green' | 'red' | 'yellow' | 'cursor') => `light-dark(${light[name]}, ${dark[name]})`
-    return `--card:${own('background')};--ink:${own('foreground')};--ink-soft:${own('foreground')};--muted:${own('brightBlack')};--good:${own('green')};--bad:${own('red')};--warn:${own('yellow')};`
-      + `--status-starting:${own('cursor')};--accent-text:${own('cursor')};--focus:${own('cursor')};`
-      + '--line-soft:color-mix(in srgb, var(--ink) 16%, var(--card));--line-strong:color-mix(in srgb, var(--ink) 40%, var(--card));'
-  })
+  const scrolls = $derived(alone && frame === 'terminal')
+  // One set of rules draws both frames.
+  const paint = $derived(frame === 'terminal' ? terminalPaint($look, (start.vm ?? start.machine).agentId) : undefined)
 
   // Every sentence a step can have on its way to the end of it, at each stage that has its own and before its microVM has a
   // name. Its row keeps room for all of them, as which of them takes the most lines depends on the width.
@@ -98,22 +93,23 @@
     })
   })
   let pressed = $state<StartAction>()
-  function act(action: StartAction) {
+  function act(action: StartAction, from: HTMLElement) {
     pressed = action
     heading?.focus({ preventScroll: true }) // The button is disabled from here on, which would lose the focus too.
-    onact?.(action)
+    onact?.(action, from)
   }
 </script>
 
 {#snippet buttons()}
   {#each actions as action, i (action)}
     <button type="button" class="btn" class:primary={asks && !i && action !== 'dismiss'} class:quiet={i > 0 && action !== 'copy' && action !== 'stop'} class:stop={start.state === 'starting'}
-      disabled={busy} aria-busy={(busy && pressed === action) || undefined} onclick={() => act(action)}>{LABELS[action]}</button>
+      disabled={busy} aria-busy={(busy && pressed === action) || undefined} onclick={event => act(action, event.currentTarget)}>{LABELS[action]}</button>
   {/each}
 {/snippet}
 
-<section bind:this={card} class="start-steps {frame}" data-state={start.state} style={paint} aria-labelledby={frame === 'plain' ? undefined : id} aria-label={frame === 'plain' ? 'Steps' : undefined}>
-  {#if frame !== 'plain'}
+<!-- svelte-ignore a11y_no_noninteractive_tabindex (steps that scroll must be reachable by keyboard) -->
+<section bind:this={card} class="start-steps {frame}" class:alone tabindex={scrolls ? 0 : undefined} data-state={start.state} style={paint} aria-labelledby={alone ? undefined : id} aria-label={alone ? 'Steps' : undefined}>
+  {#if !alone}
     <div class="head">
       <h2 {id} tabindex="-1" bind:this={heading}>{startHeading(start)}</h2>
       <span class="whole">{start.state === 'started' ? '\u200b' : unsent ? 'Nothing was sent to it' : start.endedAt ? took(start.endedAt - start.createdAt) : clock(now - start.createdAt)}</span>
@@ -126,7 +122,7 @@
         <span class="mark" aria-hidden="true">{#if step.state === 'done'}<span class="status-tick"></span>{:else}{step.state === 'failed' || step.state === 'paused' ? '!' : step.state === 'skipped' ? '·' : i + 1}{/if}</span>
         <span class="name">{NAMES[step.name]}</span>
         <span class="text"><span id={`${id}-${step.name}`}><Sentence text={stepText(start, step, project)} /></span>
-          {#if !asks || step !== at}{#each sentences(step) as text (text)}<span class="room" data-text={text}></span>{/each}{/if}
+          {#if !scrolls && (!asks || step !== at)}{#each sentences(step) as text (text)}<span class="room" data-text={text}></span>{/each}{/if}
           {#if step.name === 'machine' && start.vmRemade}<span class="note">The microVM from before had gone, so reet made another.</span>{/if}
           {#if step.state === 'failed' && start.detail}<code>{start.detail}</code>{/if}</span>
         {#if time}<span class="time">{time.replace(/ (?=[a-z])/g, '\u00a0')}</span>{/if}
@@ -136,10 +132,10 @@
     {/each}
   </ol>
   <!-- One that has started is about to give way, and stays as high as it was. -->
-  {#if foot || (!asks && actions.length) || (start.state === 'started' && frame !== 'plain')}
+  {#if foot || (!asks && actions.length) || (start.state === 'started' && !alone)}
     <div class="foot">{#if foot}<p>{foot}</p>{/if}{#if !asks && actions.length}<div class="buttons">{@render buttons()}</div>{/if}</div>
   {/if}
-  {#if frame !== 'plain'}<p class="vh" role="status">{said}</p>{/if}
+  {#if !alone}<p class="vh" role="status">{said}</p>{/if}
 </section>
 
 <style>
@@ -210,7 +206,7 @@
     h2 { font-size: 1rem; }
   }
 
-  .plain { padding: 0; border: 0; background: none; }
+  .alone { padding: 0; border: 0; background: none; }
 
   /* The mono face has one weight, so ink alone tells the step that runs. All of it stays at the top, as output does and
      clear of what floats over the corner, and no wider than the card, so that a time is beside its row. */
@@ -224,6 +220,12 @@
   .terminal .done .mark { --status: var(--good); }
   .terminal :is(.failed, .paused) .mark { color: var(--tone); }
   .terminal .name { width: 72px; }
+  /* Each end that hides steps is shaded: the ground that covers the shade scrolls away with them. */
+  .terminal.alone {
+    flex: 0 1 auto; min-height: 0; border-radius: 0; overflow: auto; overscroll-behavior: contain;
+    background: linear-gradient(var(--card), var(--card)) top / 100% 8px no-repeat local, linear-gradient(var(--card), var(--card)) bottom / 100% 8px no-repeat local,
+      linear-gradient(var(--line-strong), transparent) top / 100% 8px no-repeat, linear-gradient(transparent, var(--line-strong)) bottom / 100% 8px no-repeat;
+  }
 
   @media (prefers-reduced-motion: reduce) {
     /* It is there and still: a part of it would say how far the step has come. */

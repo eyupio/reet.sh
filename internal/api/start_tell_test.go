@@ -345,6 +345,18 @@ func TestAStartThatARestartEndsTellsItsPerson(t *testing.T) {
 		_ = f.srv.Close()
 		f.tells(t, "“Claude Code · site” could not start | "+lost+" | "+sessions)
 	})
+	t.Run("of a plain terminal, which has no prompt", func(t *testing.T) {
+		tellsAfter(t, soon)
+		f := serverStarts(t, vmCloneHost{caps: vmReady, silent: true})
+		f.browser().startBegins(t, f.agent, map[string]any{"where": "vm", "empty": true, "tool": "", "prompt": ""})
+		for deadline := time.Now().Add(5 * time.Second); len(f.vmMakesSent()) == 0; time.Sleep(time.Millisecond) {
+			if time.Now().After(deadline) {
+				t.Fatal("studio was not asked for a microVM")
+			}
+		}
+		_ = f.srv.Close()
+		f.tells(t, "“Terminal · ubuntu” could not start | reet restarted before it had started, so start it again. | "+sessions)
+	})
 	t.Run("once its session was asked for", func(t *testing.T) {
 		tellsAfter(t, soon)
 		f := serverStarts(t, vmCloneHost{})

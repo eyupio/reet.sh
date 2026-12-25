@@ -1,5 +1,6 @@
 import {chromium,expect} from '@playwright/test'
 import {mkdir} from 'node:fs/promises'
+import {terminalStarts} from './helpers/starts.mjs'
 const base=process.env.REET_UI_URL||'http://127.0.0.1:4173'
 const browser=await chromium.launch({headless:true,executablePath:process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH||'/usr/bin/chromium',args:['--no-sandbox']})
 const context=await browser.newContext({viewport:{width:1440,height:1000},permissions:['clipboard-read','clipboard-write']})
@@ -190,7 +191,7 @@ try{
  await page.getByRole('complementary',{name:'Session rail'}).getByRole('button',{name:'Close session navigation',exact:true}).click()
  await page.reload();await live();await expect(sidebar).toHaveCount(0);await expect(page.getByRole('complementary',{name:'Session rail'})).toHaveCount(0)
  await showSidebar();await expect(sidebar.locator('.session-row')).toHaveCount(3)
- // Machine quick actions include empty machines and preserve ambiguous-create IDs.
+ // Machine quick actions include empty machines.
  await viewOptions();await sidebar.getByLabel('Group sessions').selectOption('machine')
  const laptopGroup=sidebar.locator('.session-group').filter({has:page.getByRole('heading',{name:/^Laptop/})})
  const builderGroup=sidebar.locator('.session-group').filter({has:page.getByRole('heading',{name:/^Builder/})})
@@ -201,20 +202,28 @@ try{
  await laptopGroup.getByRole('button',{name:'Actions for machine Laptop',exact:true}).click()
  await expect(menu).toHaveAccessibleName('Actions for machine Laptop')
  await menu.press('Escape');expect(tickets.length).toBe(beforeQuickTickets)
+ // A press on a machine makes one shell, also where its answer was lost: the same press asks for the same one.
+ const newShell=sidebar.getByRole('button',{name:'New shell on New machine',exact:true}),creates=()=>mutations.filter(item=>item.kind==='create')
+ await newShell.click()
+ await expect(page.getByRole('alert')).toContainText('Creation unconfirmed. That shell may not have started. Press its machine again to check the same request.')
+ await expect(page.getByRole('region',{name:'New terminal session'})).toHaveCount(0)
+ expect(tickets.length).toBe(beforeQuickTickets)
+ await newShell.click()
+ await expect.poll(()=>tickets.at(-1)).toBe([...creations.values()][0].id)
+ await live()
+ expect(creates()).toHaveLength(2);expect(creates()[0].agentId).toBe(c);expect(creates()[0].title).toBe('Terminal');expect(creates()[1]).toEqual(creates()[0]);expect(creations.size).toBe(1)
+ // The menu's Terminal opens the form on that machine, which starts one there.
+ const posts=await terminalStarts(page,body=>{const item={...sessions.at(-1),id:'organisation-form-session1',title:body.title};sessions.push(item);return item})
  await emptyGroup.getByRole('button',{name:'New terminal on New machine',exact:true}).click()
  await page.getByRole('menuitem',{name:'Terminal',exact:true}).click()
  await expect(page.getByRole('region',{name:'New terminal session'})).toBeVisible()
  await expect(page.getByLabel('Machine',{exact:true})).toHaveValue(c)
- expect(mutations.filter(item=>item.kind==='create')).toHaveLength(0)
+ expect(posts).toHaveLength(0)
  await page.getByRole('button',{name:'New terminal',exact:true}).click()
- await expect(page.getByRole('alert')).toContainText('Creation unconfirmed')
- expect(tickets.length).toBe(beforeQuickTickets)
- await page.getByRole('button',{name:'Retry creation',exact:true}).click()
  await expect(page.getByRole('region',{name:'New terminal session'})).toHaveCount(0)
+ await expect.poll(()=>tickets.at(-1)).toBe('organisation-form-session1')
  await live()
- const creates=mutations.filter(item=>item.kind==='create')
- expect(creates).toHaveLength(2);expect(creates[0].agentId).toBe(c);expect(creates[0].title).toBe('Terminal');expect(creates[1]).toEqual(creates[0]);expect(creations.size).toBe(1)
- expect(tickets.at(-1)).toBe([...creations.values()][0].id)
+ expect(posts).toHaveLength(1);expect(posts[0]).toMatchObject({agentId:c,title:'Terminal',where:'machine'});expect(creates()).toHaveLength(2)
  // The collapsed sidebar can be reopened beside the terminal, theatre view gives it back, and a maximised terminal has its own way there.
  await sidebar.getByRole('button',{name:'Shrink sessions to a mini rail',exact:true}).click()
  await page.getByRole('complementary',{name:'Session rail'}).getByRole('button',{name:'Close session navigation',exact:true}).click()

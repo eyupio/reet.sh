@@ -86,12 +86,6 @@ await page.route('**/api/**',async route=>{
  else if(path==='/api/v2/notifications/count')data={unread:0}
  else if(path==='/api/version')data={version:'v1.2.3',commit:'fixture'}
  else if(path==='/api/events')data={events:[launchEvent]}
- // Only a plain terminal is still made here.
- else if(path==='/api/v2/terminal/sessions'&&method==='POST'){
-  const b=req.postDataJSON()
-  data={id:`session-${b.requestId.replaceAll('-','').slice(0,20)}`,agentId:b.agentId,title:b.title,state:'running',createdAt:Date.now(),updatedAt:Date.now(),exitCode:null}
-  sessions.push(data)
- }
  else if(path.endsWith('/attachments'))data={ticket:'fixture-ticket00000000000'}
  else if(path.endsWith('/history'))return route.fulfill({body:''})
  else if(path.endsWith('/command-history'))data={entries:[],sources:[],truncated:false,skipped:0}
@@ -412,7 +406,7 @@ try{
  await expect(d).toHaveCount(0)
  await expect(sidebarEntry()).toBeFocused()
 
- // A plain new terminal is unchanged: none of the launch keys.
+ // A plain new terminal is a start as well, with none of an agent's keys.
  await page.locator('#terminal-sessions').getByRole('button',{name:'New terminal on dev-laptop',exact:true}).first().click()
  await page.getByRole('menuitem',{name:'Terminal',exact:true}).click()
  await expect(page.getByRole('region',{name:'New terminal session'})).toBeVisible()
@@ -420,9 +414,9 @@ try{
  await page.getByRole('button',{name:'New terminal',exact:true}).click()
  await expect.poll(()=>posts.length).toBe(2)
  const plain=body(1)
- expect(Object.keys(plain)).toEqual(['agentId','requestId','title','cols','rows'])
- expect(posts[1]).toBe(JSON.stringify({agentId:A,requestId:plain.requestId,title:'Terminal',cols:100,rows:30}))
- await expect(page).toHaveURL(new RegExp(`session=session-${plain.requestId.replaceAll('-','').slice(0,20)}`))
+ expect(posts[1]).toBe(JSON.stringify({agentId:A,requestId:plain.requestId,title:'Terminal',cols:100,rows:30,where:'machine'}))
+ expect(server.seen.posts).toHaveLength(2)
+ await landed()
 
  // ── A held first Start: every field locked, Close and Escape wait, a second submit sends nothing. ──
  d=await openFromSidebar();p=parts(d)

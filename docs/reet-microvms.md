@@ -246,6 +246,11 @@ Home, a desk's **New shell** and **Split on another machine** all offer **In a r
 - A shell in the machine's home folder gets an **empty** VM, with **On the machine** chosen first, since a
   home-folder shell is often for work on the machine itself, such as `reet agent vm prepare`.
 
+**New terminal** opens the terminal's page at once, which shows the VM, the code and the shell as they come. You can
+leave it or close the browser: reet's server makes the VM and opens the shell. See
+[A plain terminal](start-agent-session.md#a-plain-terminal). A desk's shell has no such page, so keep the desk open
+until its VM is there.
+
 What ends the VM is the same as for an agent: when no session or terminal uses it, reet destroys it, or brings a
 copy's work back first and keeps it if that fails. An empty VM holds nothing to bring back and is simply removed when
 nothing uses it.
@@ -255,8 +260,10 @@ nothing uses it.
 reet looks at its VMs every five minutes. One that nothing has used for two looks is destroyed, disk and all: no
 session or terminal runs on it, no pipeline works in it and no start is on its way to it. **Commits that were not
 pushed and changes that were not committed go with it**, and it cannot be undone, so push what you want to keep before
-the last session ends. Ending a session on a VM says so first. A VM you started again yourself is given 30 minutes for
-a session to begin.
+the last session ends. Ending a session on a VM says so first. A VM that reet made for a start, and one you started
+again yourself, is given 30 minutes for a session to begin: one whose start failed goes soon after that, and until then
+**Try again** and **Change the setup** start in it. Where reet lost touch with the machine a session may have begun all
+the same, and the VM then stays as long as that session does.
 
 These are not destroyed that way:
 

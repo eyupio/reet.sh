@@ -23,10 +23,12 @@
     {/each}
   </dl>
 </section>
-<section>
-  <h3>Changed files</h3>
-  <p>Shown once the code is there.</p>
-</section>
+{#if start.steps.some(step => step.name === 'code')}
+  <section>
+    <h3>Changed files</h3>
+    <p>Shown once the code is there.</p>
+  </section>
+{/if}
 
 <style>
   section { margin-bottom: 20px; }

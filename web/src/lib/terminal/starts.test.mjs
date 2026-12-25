@@ -121,8 +121,25 @@ test('times', () => {
 
 test('the ready line names what was made', () => {
   const done = steps => start({ state: 'started', where: 'machine', endedAt: 22_000, steps })
-  assert.equal(s.readyLine(done([step('machine', 'done'), step('code', 'done'), step('agent', 'done')])), 'Ready in 21 s. code and OpenCode.')
+  assert.equal(s.readyLine(done([step('machine', 'done'), step('code', 'done'), step('agent', 'done')])), 'Ready in 21 s. Code and OpenCode.')
   assert.equal(s.readyLine(done([step('machine', 'done'), step('skills', 'skipped'), step('agent', 'done')])), 'Ready in 21 s. OpenCode.')
+})
+
+test('the ready line of a plain terminal', () => {
+  const shell = over => start({ state: 'started', tool: '', ...over })
+  const line = (where, names, ms) => s.readyLine(shell({ where, steps: names.map(name => step(name, 'done')), endedAt: 1000 + ms }))
+  assert.equal(line('machine', ['machine', 'shell'], 1000), 'Ready in 1 s. The terminal.')
+  assert.equal(line('machine', ['machine', 'code', 'shell'], 1000), 'Ready in 1 s. Code and the terminal.')
+  assert.equal(line('vm', ['machine', 'code', 'shell'], 48000), 'Ready in 48 s. microVM, code and the terminal.')
+})
+
+test('whether the steps stay over what opened', () => {
+  const shows = (where, names, over) => s.showsSteps(start({ state: 'started', tool: '', structured: false, where, steps: names.map(name => step(name, 'done')), ...over }))
+  assert.equal(shows('vm', ['machine', 'shell']), true)
+  assert.equal(shows('machine', ['machine', 'code', 'shell']), true)
+  assert.equal(shows('machine', ['machine', 'shell']), false)
+  assert.equal(shows('vm', ['machine', 'code', 'skills', 'agent'], { tool: 'claude' }), true)
+  assert.equal(shows('vm', ['machine', 'code', 'skills', 'agent'], { tool: 'claude', structured: true }), false)
 })
 
 test('what can be done with a start', () => {
@@ -265,6 +282,43 @@ test('why a start was refused', () => {
   assert.equal(s.startRefusal(new TypeError('failed to fetch')), "That didn't reach reet. Check your connection, then try again.")
 })
 
+test('what a plain terminal is asked for', () => {
+  const project = { id: 'p1', name: 'site', host: 'm1', dir: '/work/site' }
+  const form = over => ({ agentId: 'm1', title: 'Terminal', dir: '', project: undefined, vm: false, from: 'github', ...over })
+  const asked = over => s.terminalAsk(form(over), 'r1'), base = { agentId: 'm1', requestId: 'r1', title: 'Terminal' }
+  assert.deepEqual(asked(), { ...base, where: 'machine' })
+  assert.deepEqual(asked({ dir: ' /srv/app ' }), { ...base, where: 'machine', dir: '/srv/app' })
+  assert.deepEqual(asked({ dir: '/work/site', project }), { ...base, where: 'machine', dir: '/work/site', projectId: 'p1' })
+  assert.deepEqual(asked({ dir: '/work/site', project, vm: true, from: 'folder' }), { ...base, where: 'vm', projectId: 'p1', from: 'folder' })
+  assert.deepEqual(asked({ vm: true }), { ...base, where: 'vm', empty: true })
+  // In the microVM that a start before left, whose project says what its folder is there: that of the code, or its home.
+  const kept = dir => ({ agentId: 'v1', project: { id: 'p9', name: 'site', host: 'v1', dir } })
+  assert.deepEqual(asked({ title: 'Logs', dir: '/work/site', project, vm: true, kept: kept('/home/ubuntu/reet/repos/acme/site') }),
+    { ...base, title: 'Logs', agentId: 'v1', where: 'machine', projectId: 'p9', dir: '/home/ubuntu/reet/repos/acme/site' })
+  assert.deepEqual(asked({ vm: true, kept: kept('/home/ubuntu') }), { ...base, agentId: 'v1', where: 'machine', projectId: 'p9', dir: '/home/ubuntu' })
+})
+
+test('whether the microVM that a start left is there', () => {
+  const gone = (status, code) => s.keptGone(new api.TerminalError(status, 'raw', code))
+  for (const [status, code] of [[409, 'vm_destroyed'], [404, 'project_not_found'], [422, 'project_folder_mismatch'], [422, 'project_machine_mismatch']]) assert.equal(gone(status, code), true, code)
+  // A proxy's 404 says nothing of it, nor does an answer that was lost.
+  assert.deepEqual([gone(404), gone(409, 'machine_offline'), s.keptGone(new TypeError('failed to fetch'))], [false, false, false])
+})
+
+test('whether the server decided', () => {
+  const decided = (status, code) => s.definite(new api.TerminalError(status, 'raw', code))
+  assert.deepEqual([decided(409, 'machine_offline'), decided(403), decided(503, 'server_closing'), decided(503), s.definite(new TypeError('failed to fetch'))], [true, true, true, false, false])
+})
+
+test('what a terminal’s post that did not come back with a start means', () => {
+  const failed = (status, code, again = false) => s.terminalFailure(new api.TerminalError(status, 'raw', code), again)
+  assert.deepEqual(failed(409, 'machine_offline'), { lost: false, say: s.startRefusal(new api.TerminalError(409, 'raw', 'machine_offline')) })
+  assert.equal(failed(403).lost, false)
+  assert.equal(failed(409, 'machine_offline', true).lost, false)
+  // A proxy's answer says nothing of the start; nor does one without a code where the same start was asked for before.
+  for (const it of [failed(502), failed(404, undefined, true), s.terminalFailure(new TypeError('failed to fetch'), false)]) assert.deepEqual(it, { lost: true, say: s.LOST_TERMINAL })
+})
+
 // fetchReplying stubs fetch with one answer and records every request.
 function fetchReplying(status, body) {
   const calls = []
@@ -289,6 +343,12 @@ test('the calls of a start', async () => {
   await api.postStart({ agentId: 'm1', requestId: 'r1', title: 'T', where: 'vm', repo: 'a/b', from: 'github', images: 2, tool: 'claude', prompt: 'two words', dir: '', yolo: false, structured: true })
   assert.equal(calls[0].url, '/api/v2/terminal/starts')
   assert.deepEqual(JSON.parse(calls[0].init.body), { agentId: 'm1', requestId: 'r1', title: 'T', cols: 100, rows: 30, tool: 'claude', prompt: 'two words', structured: true, where: 'vm', repo: 'a/b', from: 'github', images: 2 })
+  // `empty` goes only when it is so.
+  for (const empty of [true, false]) {
+    calls = fetchReplying(202, {})
+    await api.postStart({ agentId: 'm1', requestId: 'r1', title: 'T', where: 'vm', empty })
+    assert.equal(JSON.parse(calls[0].init.body).empty, empty || undefined)
+  }
   const sent = async (run, method, path, body) => {
     calls = fetchReplying(200, {})
     await run()
@@ -325,7 +385,7 @@ test("a start's pictures go and come as bytes", async () => {
 test('the form that a start was asked with', () => {
   // As the server holds it: every key is there, empty when it was not set.
   const none = { agentId: 'm1', requestId: 'r1', title: 'Fix it', cols: 100, rows: 30, tool: 'opencode', base: '', pullLatest: null, effort: '', provider: '', yolo: false, resume: false, model: '', dir: '', prompt: 'Fix it', worktree: '', project: '', projectId: '', structured: true, trust: false, resumeAcp: '', titleOrigin: 'prompt', deskPane: '', with: null }
-  const blank = { agentId: 'm1', projectId: '', repo: '', dir: '', inVM: false, from: undefined, keptVM: undefined, tool: 'opencode', structured: true, model: '', effort: '', provider: '', pullLatest: undefined, with: [], prompt: 'Fix it', yolo: false, trust: false }
+  const blank = { title: 'Fix it', agentId: 'm1', projectId: '', repo: '', dir: '', inVM: false, from: undefined, keptVM: undefined, tool: 'opencode', structured: true, model: '', effort: '', provider: '', pullLatest: undefined, with: [], prompt: 'Fix it', yolo: false, trust: false }
   const failed = (launch, over) => start({ state: 'failed', ...over, launch: { ...none, ...launch } })
   const asked = [
     ['a saved project in a new microVM', failed({ projectId: 'p1', tool: 'claude', structured: false, model: 'opus', effort: 'high', base: 'develop', pullLatest: true, yolo: true }, { from: 'github', repo: 'acme/site', askedProjectId: 'p1', askedDir: '/home/dev/site' }),
@@ -347,6 +407,11 @@ test('the form that a start was asked with', () => {
   for (const [name, one, form] of asked) assert.deepEqual(s.formOf(one), { ...blank, ...form }, name)
   // Let go of before it was read whole: what its row said of it is all there is.
   assert.deepEqual(s.formOf(start({ from: 'github', repo: 'acme/site' })), { ...blank, repo: 'acme/site', inVM: true, from: 'github', prompt: '' })
+  // A name that the form gives by itself for that folder was not typed.
+  const named = (title, over, launch) => s.formOf(failed({ tool: '', prompt: '', structured: false, ...launch }, { title, tool: '', structured: false, ...over })).title
+  const there = { where: 'machine' }, inSite = { dir: '/work/site' }, inVM = { askedDir: '/work/site', askedProjectId: 'p1' }
+  assert.deepEqual([named('Release notes', there, inSite), named('Terminal · site', there, inSite), named('Terminal · site', inVM), named('Terminal', {}), named('Terminal', there)], ['Release notes', '', '', '', ''])
+  assert.equal(named('Terminal · docs', there, inSite), 'Terminal · docs')
 })
 
 test('a start that is read whole again says itself what it still has', () => {

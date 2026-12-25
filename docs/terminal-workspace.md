@@ -77,8 +77,8 @@ existing sessions keep running.
 With no session open, the Sessions screen leads with what is running: **Pick up where you left off** lists up to eight
 running sessions, each with its machine and state, anything waiting for you first and then the most recently active.
 With no machine chosen (the Sessions tab on a phone) that is every machine's sessions; with one chosen, that machine's.
-Agents that are still starting stand above them, each with the step it is at, and those that could not start have a list
-of their own, **Not started**. Both are in the sessions panel too, and a row opens the start's page
+Agents and terminals that are still starting stand above them, each with the step it is at, and those that could not
+start have a list of their own, **Not started**. Both are in the sessions panel too, and a row opens the start's page
 ([After you press Start](start-agent-session.md#after-you-press-start)).
 **Open a shell on** follows, with a card for each machine: pressing an online one starts a shell there in one press.
 **Start an agent…** and **New Factory outcome** are under them, and a shell in a folder of your choice is in a machine's
@@ -314,16 +314,18 @@ remains visible on phones; moving from desktop to phone closes the panel.
 agent form, a **Terminal session** opens the shell form (asking for a machine
 first when none is selected), and, where the account has Gaffer, a **Factory
 outcome** opens the Factory page with its outcome dialog ready (on the chosen
-project's folder when the session was started from a project). An unconfirmed
-creation skips the question and opens its own retry instead.
+project's folder when the session was started from a project). The shell form posts
+a start, as the agent form does, and the terminal's page opens at once with its steps
+([A plain terminal](start-agent-session.md#a-plain-terminal)).
 
-Each unconfirmed creation keeps its immutable request ID and original title per
-machine while the workspace is mounted. Switching machines cannot discard or
-retarget that retry. **Review creation** or **New session** opens the original retry;
-its title is locked until the controller confirms the result. These pending
-operations are in memory, not terminal output saved in browser storage. After
-reloading, use the reported session inventory to continue existing work; the app
-never automatically creates a replacement shell.
+When the answer to a press is lost, the request keeps its ID and its choices, and the
+next press asks about that request and makes no second shell. The shell form keeps it, with its
+fields locked, while the form is open. A press on a machine keeps it per machine while
+the workspace is mounted: "That shell may not have started. Press its machine again to check
+the same request.", with what reet answered if it did, and for the selected machine there is **Check
+again**. Neither is saved in browser storage, so after a reload look among the listed sessions and
+starts first. Only the address of **Open terminal** on Machines, while its shell has not opened, asks
+for one again on a reload. That is a new request, so it can make a second shell.
 
 Status fetches have a 10-second deadline; creation requests stop waiting after 15
 seconds and retain the retry operation. A successful mutation invalidates older

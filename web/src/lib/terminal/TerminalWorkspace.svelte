@@ -1,7 +1,7 @@
 <script lang="ts">
   import Sentence from '../Sentence.svelte'
   import { SESSION_LOCKED } from '../machineLock'
-  import { sessionMachines, vmEndWarning, type RunsSource } from '../vmHost'
+  import { sessionMachines, vmEndWarning } from '../vmHost'
   import { listGafferOutcomes } from '../api'
   import { followTarget, readFollow, FOLLOW_KEY } from '../factory/follow'
   import { FACTORY_SESSION_END_DEFAULT, factoryEndWarning, factoryMembers, factorySessionEndModeOf, factorySessionEndRequest, offFinishedFactory, type FactoryMember, type FactorySessionEndMode } from '../gafferOutcome'
@@ -12,7 +12,7 @@
   import { nativeTerminalView, type NativeViewInfo } from './api'
   import { onMount, tick, untrack } from 'svelte'
   import {getProfile,getSyncState,saveProfile,type Machine} from '../api'
-  import { titleFor, toolName, validateDir } from '../agentLaunch'
+  import { titleFor, toolName } from '../agentLaunch'
   import { usageUpdateNote } from '../chatUsage'
   import StartAgentDialog from '../StartAgentDialog.svelte'
   import AddProjectDialog from '../home/AddProjectDialog.svelte'
@@ -32,7 +32,7 @@
   import StartDetails from './StartDetails.svelte'
   import StartReady from './StartReady.svelte'
   import StartView from './StartView.svelte'
-  import { addedTo, letGo, newerView, projectName, reached, sentAs, sessionRuns, standIn, startRefusal, startRows, startTone, startVMs, startWord, type StartAction, type StartForm, type StartLeft, type StartWriting, wholeOf } from './starts'
+  import { addedTo, letGo, newerView, projectName, reached, sentAs, sessionRuns, showsSteps, standIn, startRefusal, startRows, startTone, startVMs, startWord, type StartAction, type StartForm, type StartLeft, type StartWriting, wholeOf } from './starts'
   import { followStart, machinesFor, pressRefusal, pressStart, retries, setupFor, setupOf, toDraft, Writing, type StartAgain } from './actOnStart.svelte'
   import StatusBar from './StatusBar.svelte'
   import CommandPalette from './CommandPalette.svelte'
@@ -55,15 +55,14 @@
   import PanelResizer from '../shell/PanelResizer.svelte'
   import { sessionStatus } from '../sessionStatus'
   import { canReattachChat, closeTab, continuationFor, newVMContinuation, openTab } from '../sessions'
-  import { cloneForStart, vmForTerminal, vmGone, type TerminalVM } from '../cloneForStart'
-  import TerminalRuns from '../TerminalRuns.svelte'
+  import { cloneForStart } from '../cloneForStart'
   import { continuationFailureInPane, offersContinueAfterReattach, quietReattachRefusal, reattachTrust, recoveryInFlight, shouldAutoReattach } from './reattachState'
   import ConfirmDialog from '../ConfirmDialog.svelte'
   import HealthHistory from './HealthHistory.svelte'
   import { renameTerminal, endTerminal, terminalArchiveBody, archiveTerminal, discardWorktreeBody, unreachableWorktreeBody, terminalClosed, type UnsavedWorktree } from './api'
   import { keepDraft, restoreDraft } from './drafts'
-  import { TerminalError, reattachChat, validTerminalTitle, SESSIONS_PER_MACHINE, SESSIONS_PER_ACCOUNT } from './api'
-  import LaunchPage from '../LaunchPage.svelte'
+  import { NO_SENTENCE, TerminalError, reattachChat, validTerminalTitle, SESSIONS_PER_MACHINE, SESSIONS_PER_ACCOUNT } from './api'
+  import TerminalForm from './TerminalForm.svelte'
   import WorkspaceDialog from './WorkspaceDialog.svelte'
   import NewSessionChoice, { type NewSessionKind } from './NewSessionChoice.svelte'
   import { gafferChatEntry } from '../gafferContext'
@@ -148,11 +147,10 @@
   let chatBusy = $state<{ id: string; busy: boolean | undefined } | null>(null)
   let health = $state<HealthResponse>({ serverNow:Date.now(),machines:[] })
   let receivedAt = performance.now(), elapsed = $state(0)
-  let loading = $state(true), busy = $state(false), error = $state(''), title = $state('')
-  // `vm`: the shell starts in a new reet microVM, with that project's code or none. `made`: the VM, once it is made, so a
-  // retry starts in that same VM and never makes a second.
-  type Creation = { requestId: string; title: string; dir: string; projectId?: string; error: string; vm?: { from: RunsSource; project?: FolderProject }; made?: TerminalVM }
-  let creations = $state<Record<string, Creation>>({})
+  let loading = $state(true), error = $state('')
+  // The quick shells whose answer was lost, by machine. Each may be running, so the same press asks for the same one again.
+  type Shell = { requestId: string; title: string; dir: string }
+  let unheard = $state<Record<string, Shell>>({})
   // A continuation whose reply was lost keeps its request id and launch, so Continue again replays the same operation.
   type Continuation = { requestId: string; title: string; launch: LaunchRequest; vm?: { host: string; hostName: string; repo: string } }
   let continuations = $state<Record<string, Continuation>>({})
@@ -176,21 +174,7 @@
     return !reconnectable(target) || offersContinueAfterReattach(reattach[target.id])
   }
   const reconnecting = $derived(new Set(Object.entries(reattach).filter(([, item]) => item.phase === 'pending').map(([id]) => id)))
-  const pendingCreation = $derived(creations[selectedAgent])
-  // Draft settings do not switch the workspace behind the dialog.
-  let terminalAgent=$state(''),terminalDir=$state(''),terminalProjectId=$state('')
-  // A shell started without a name is called what the controller would call it: Terminal, and its folder when it has one.
-  const autoName=$derived(titleFor('',terminalDir.trim()))
-  const createMachine=$derived(machines.find(item=>item.agentId===terminalAgent))
-  const formCreation=$derived(creations[terminalAgent])
-  const requestId=$derived(formCreation?.requestId || '')
-  const createActive=$derived(sessions.filter(item=>item.agentId===terminalAgent&&['creating','running','end_requested'].includes(item.state)).length)
-  const dirError=$derived(terminalDir ? validateDir(terminalDir) : null)
-  // The project the form's shell is in: the one it was opened on, or the one whose folder on that machine was typed.
-  const terminalProject=$derived(projects?.find(p=>p.id===terminalProjectId)??projects?.find(p=>p.host===terminalAgent&&!!terminalDir.trim()&&p.dir===terminalDir.trim()))
-  let terminalVM=$state(false),terminalFrom=$state<RunsSource>('github'),vmLine=$state('')
   let accessDenied=$state(false)
-  let creationRequest:AbortController|undefined
   let statusError = $state('')
   const headerHeight = () => document.querySelector('.site-header')?.getBoundingClientRect().height ?? 56
   let workspace = $state<HTMLElement>(), workspaceHeight = $state(Math.max(120, innerHeight - headerHeight() - (innerWidth <= 700 ? 8 : 0)))
@@ -207,21 +191,23 @@
   // phone (app.css). A phone's shell does the same through keyboardChrome; both may be set at once.
   $effect(()=>{const root=document.documentElement;root.toggleAttribute('data-session-typing',keyboard);return()=>root.removeAttribute('data-session-typing')})
   let detailsOpen = $state(false)
-  let healthIssue=$state(''),showCreate=$state(false)
+  let healthIssue=$state('')
+  // The New terminal page, with the machine and the project that it opens on. One that is filled in from a start has the button too.
+  let terminalForm=$state.raw<{agent:string;project?:FolderProject;again?:StartAgain;opener?:HTMLElement}|null>(null)
   // New session asks what to start before showing either form: an agent session, or a plain shell. A project's + opens the
   // same choice with that project's machine and folder already in hand, so either answer belongs to the project.
   let newSessionOpen=$state(false),newSessionProject=$state<FolderProject|null>(null),newSessionOpener=$state<HTMLElement|null>(null)
   // The Start an agent dialog, with the button that opened it, and the folders the machines have reported (read when it opens).
   let agentStart=$state.raw<{agent:string;opener:HTMLElement|null;projectId?:string;again?:StartAgain}|null>(null),agentFolders=$state<Machine[]|undefined>(),folderRead=0
   // A start on a microVM is set up again there: its form has that one too, which no other form offers.
-  const formMachines=$derived(machinesFor(machines,vmList,agentStart?.again))
+  const formMachines=$derived(machinesFor(machines,vmList,(agentStart??terminalForm)?.again))
   // Add a project from the session panel: the same dialog as Home, without leaving the terminal.
   let addingProject=$state<{opener:HTMLElement|null}|null>(null)
   let action = $state<'rename'|'end'|'archive'|null>(null), actionSession = $state(''), rename = $state(''), actionTitle = $state(''), actionState = $state<TerminalSession['state']>('ended'), actionBusy = $state(false)
   let removeOnClose=$state(false),removeDefault=$state(false),defaultOn=$state(false),defaultEdited=$state(false),preferenceError=$state('')
   let factoryEndDefault=$state<FactorySessionEndMode>(FACTORY_SESSION_END_DEFAULT),factoryMode=$state<FactorySessionEndMode>(FACTORY_SESSION_END_DEFAULT),factoryEndMember=$state<FactoryMember|undefined>()
   const endKeys = new Map<string,{key:string;remove:boolean;factory:FactorySessionEndMode}>()
-  let refreshing = false, refreshAgain = false, disposed = false, inventoryVersion = 0
+  let refreshing = false, refreshAgain = false, disposed = false, inventoryVersion = 0, listedFor = ''
   let refreshRequest: AbortController | undefined
   // What a new session would start on: never a VM, so a control that starts something names a machine or none.
   const startMachine = $derived(machines.find(item=>item.agentId===selectedAgent))
@@ -242,7 +228,6 @@
   const running = (item: TerminalSession) => ['creating','running','end_requested'].includes(item.state)
   const sessionsOn = (agent: string) => sessions.filter(item => running(item) && (item.agentId === agent || vmList.some(vm => vm.agentId === item.agentId && vm.parentId === agent))).length
   const accountActive = $derived(sessions.filter(item=>['creating','running','end_requested'].includes(item.state)).length)
-  const createAtQuota=$derived(createActive>=SESSIONS_PER_MACHINE||accountActive>=SESSIONS_PER_ACCOUNT)
   const session = $derived.by(()=>{const id=selectedSession;return ownSessions.find(item=>item.id===id)})
   /** What the session screen draws: the open session, or what stands in for the one that is starting. */
   const onScreen = $derived.by(()=>{const start=startView;return session ?? (start && standIn(start))})
@@ -250,8 +235,12 @@
   const machine = $derived(known.find(item=>item.agentId===shownAgent))
   const startProject = $derived(startView && projectName(startView, projects))
   const startRuns = $derived.by(()=>{const start=startView,all=sessions;return !!start&&sessionRuns(start,all)})
-  /** The start that the open session came from, for as long as the listing names it: its line is in the chat. */
-  const opened = $derived.by(()=>{const id=selectedSession,all=starts;return id?all.find(item=>item.state==='started'&&item.session?.id===id):undefined})
+  // The starts whose steps were put away, and whether those of the others are open over the terminal, both until a reload.
+  let putAway=$state.raw<string[]>([]), stepsOpen=$state<Record<string,boolean>>({})
+  /** The start that the open session came from, for as long as the listing names it: its line is in the chat, or over the terminal. */
+  const opened = $derived.by(()=>{const id=selectedSession,all=starts,away=putAway;return id?all.find(item=>item.state==='started'&&item.session?.id===id&&!away.includes(item.requestId)):undefined})
+  /** The one whose steps are over the terminal, which are not true any more once that has ended. */
+  const overShell = $derived(opened && session && showsSteps(opened) && !terminalClosed(session.state) ? opened : undefined)
   const startState = $derived(!startView || session ? undefined : { word: startWord(startView), tone: startTone(startView) })
   // How the open session can be continued, by chat history (also for a chat that ended in its TUI) or its terminal resume.
   // A chat or session that ran in a destroyed reet microVM carries on in a new one, fresh: its history went with the disk.
@@ -381,9 +370,9 @@
   $effect(()=>{
     const start=startView,pane=startPane,all=sessions,listed=startListed,writing=startWriting
     if(start?.state!=='started'||!start.session||!start.launch||!pane||unsettled(start.requestId,writing))return
-    if(listed===start.requestId||all.some(item=>item.id===start.session?.id))untrack(()=>becomeSession(start.session!,pane))
+    if(listed===start.requestId||all.some(item=>item.id===start.session?.id))untrack(()=>becomeSession(start,start.session!,pane))
   })
-  function becomeSession(session:Pick<TerminalSession,'id'|'agentId'>,pane:StartView){
+  function becomeSession(from:SessionStart,session:Pick<TerminalSession,'id'|'agentId'>,pane:StartView){
     const left=pane.leave(),focused=!left.focused&&workspace?.querySelector('.start-view')?.contains(document.activeElement)
     const draft=left.text&&restoreDraft(session.id)?.chat
     if(draft){
@@ -394,7 +383,8 @@
     startWriting.text=''
     openSession(session)
     startLeft=left
-    if(focused)void focusPanel('.start-ready button')
+    stepsOpen[from.requestId]=!phone&&innerWidth>650
+    if(focused&&from.structured)void focusPanel('.start-ready button') // a terminal takes the keyboard itself
     void tick().then(()=>{startLeft=undefined}) // only the chat that opens now goes on with it
   }
   // What was written to a start whose page has been left goes to its session's chat once that is there: into its box, or
@@ -415,8 +405,9 @@
   function readStarted(id:string){
     if(startsRead.has(id))return
     startsRead.add(id)
-    // One that cannot be read now is tried again with the next listing.
-    void readStart(id).then(holdStart,e=>{if(!(e instanceof TerminalError&&e.status===404))startsRead.delete(id)})
+    // One that has not started is held only for what was written to it. One that cannot be read now is tried again with the
+    // next listing if its session is the open one or something is written to it.
+    void readStart(id).then(view=>{if(view.state==='started'||writings.get(id)?.text)holdStart(view)},e=>{if(!(e instanceof TerminalError&&e.status===404))startsRead.delete(id)})
   }
   /** What has to end before it is known where the text belongs, if anything does. A message whose answer was lost is sent once
    *  more under its id, for the start says whether it ever had it. */
@@ -448,6 +439,25 @@
     if(focused)void focusPanel('.chat-pane .composer-input') // the line goes, with the button
     return ''
   }
+  /** Puts the steps over the terminal away at once, and back with why when the server did not. */
+  function putStepsAway(id:string){
+    error='';putAway=[...putAway,id];focusShell()
+    void dismissStart(id).catch(e=>{
+      if(e instanceof TerminalError&&e.status===404)return
+      putAway=putAway.filter(item=>item!==id)
+      if(opened?.requestId===id)error=e instanceof TerminalError&&e.code?startRefusal(e):'The steps could not be put away. Try again in a moment.'
+    })
+  }
+  // On a touch screen the pane has the keyboard and not its input, which would bring the on-screen one up over the shell.
+  function focusShell(){void tick().then(()=>{if(matchMedia('(pointer:coarse)').matches)workspace?.querySelector<HTMLElement>('.stage > .pane')?.focus();else terminal?.focus()})}
+  // The steps go by themselves (put away in another tab, or the shell ended), or are hidden, with the keyboard on them. Where
+  // the on-screen one hides them it is up already, and stays.
+  $effect.pre(()=>{
+    if((theatre||keyboard||!overShell)&&workspace?.querySelector('.start-ready.terminal')?.contains(document.activeElement)){if(keyboard)void tick().then(()=>terminal?.focus());else focusShell()}
+  })
+  // The terminal knows that its shell has ended before the next listing does.
+  const shellEnded=$derived(!!overShell&&['ended','lost'].includes(terminal?.state??''))
+  $effect(()=>{if(shellEnded)untrack(()=>void refresh())})
   function openStart(start:SessionStart){if(selectedStart!==start.requestId)startPage++;showStart(start)}
   function showStart(start:SessionStart){
     if(!starts.some(item=>item.requestId===start.requestId))starts=[start,...starts]
@@ -467,7 +477,7 @@
     if(selectedStart===id)showStart(view)
   }
   /** Opens the form over the page of the start `id`, filled in as it was asked for but for `other`, with what it holds. */
-  async function changeSetup(id:string,other?:Partial<StartForm>){
+  async function changeSetup(id:string,other?:Partial<StartForm>,from?:HTMLElement){
     if(startBusy||agentStart||accessDenied)return
     // The keyboard goes back there when the form is closed.
     const opener=document.activeElement as HTMLElement|null
@@ -477,6 +487,11 @@
       while(unsettled(id,writing))await writing.out
       const again=await setupOf(id,{other,view:()=>selectedStart===id?startView:undefined,hold:holdStart,onprojects:all=>{inventoryVersion++;projects=all},writing})
       if(!again)return
+      if(!again.form.tool){
+        const {agentId,projectId}=again.form,project=projects?.find(item=>item.id===projectId)
+        terminalForm??={agent:project?.host??agentId,project,again,opener:from} // its project may be on another machine by now
+        return
+      }
       openAgentStart('',null)
       agentStart={agent:'',opener,again}
     }catch(e){if(selectedStart===id)error=startRefusal(e)}
@@ -484,9 +499,9 @@
   }
   // Back may bring this page as it was left, from the browser's cache, so its buttons must not stay off.
   function leaveStart(href:string){startBusy=false;location.assign(href)}
-  async function actOnStart(action:StartAction){
+  async function actOnStart(action:StartAction,from?:HTMLElement){
     const other=setupFor(action,startView)
-    if(action==='change'||other){void changeSetup(selectedStart,other);return}
+    if(action==='change'||other){void changeSetup(selectedStart,other,from);return}
     if(action==='sessions'){location.assign('/sessions?view=terminal');return}
     const id=selectedStart
     startBusy=true;error=''
@@ -528,7 +543,10 @@
     if(sessionLive(selectedSession)){followSeen=selectedSession;return}
     if(followOn&&follow&&followSeen===selectedSession)goFollow()
   })
-  function openSession(item: Pick<TerminalSession,'id'|'agentId'>) { openingTerminal='';selectedStart='';startLost='';selectedAgent=item.agentId;selectedSession=item.id;title=creations[selectedAgent]?.title||'Shell';error='';folderNote='';remember() }
+  // Only a listing for a session names the start that it came from, or no longer does as its steps were put away in another
+  // tab. A session that is opened here asks for its own, and does not wait for the poll.
+  $effect(()=>{const id=selectedSession;if(!loading&&id&&id!==listedFor)untrack(()=>void refresh())})
+  function openSession(item: Pick<TerminalSession,'id'|'agentId'>) { openingTerminal='';selectedStart='';startLost='';selectedAgent=item.agentId;selectedSession=item.id;error='';folderNote='';remember() }
   function chooseSession(item: TerminalSession) { openSession(item);sidePanel.closeDrawer() }
   // Open terminal on a machine (?open=1) is one action: join a usable session, or start one plain shell. It runs once,
   // after the first listing read, and never on a deep link that already names a session.
@@ -551,9 +569,7 @@
     }
     if(!current||current.serverEnabled===false||!current.ready||readiness(current)){error=current?.locked?readiness(current):`Open terminal needs ${current?.host||'that machine'} to be online. ${readiness(current)||'It is reconnecting. Try again when it is ready.'}`;return}
     if(!canCreateFor(agent)){error=accountActive>=SESSIONS_PER_ACCOUNT?`Open terminal could not start a shell: your account already has ${SESSIONS_PER_ACCOUNT} active sessions. End one and try again.`:'Open terminal could not start a shell on this machine. Try again in a moment.';return}
-    selectTerminalMachine(agent)
-    creations={...creations,[agent]:{requestId:openTerminalRequestId(agent),title:autoName,dir:'',projectId:undefined,error:''}}
-    void create()
+    void quickShell(agent,{requestId:openTerminalRequestId(agent),title:titleFor('',''),dir:''})
   }
   async function refresh(signal?: AbortSignal) {
     if(disposed)return
@@ -564,7 +580,7 @@
     if(signal?.aborted)request.abort()
     signal?.addEventListener('abort',stop,{once:true})
     const timeout=setTimeout(stop,10000)
-    const firstLoad=loading, askedFor=selectedSession, begun=startView?.state==='started'?selectedStart:''
+    const firstLoad=loading, askedFor=listedFor=selectedSession, begun=startView?.state==='started'?selectedStart:''
     // The Factory read is a helper: bounded on its own, so a slow one cannot hold up the sessions or fail the refresh.
     const factorySignal=AbortSignal.any([request.signal,AbortSignal.timeout(4000)])
     try {
@@ -577,7 +593,11 @@
       const selectionBeforeRefresh=selectedSession
       const removedAfterClose=sessions.find(item=>item.id===selectedSession)?.removeHistory&&!nextSessions.some(item=>item.id===selectedSession)
       if(firstLoad&&fromPush&&selectedSession&&!nextSessions.some(item=>item.id===selectedSession)){location.replace('/sessions?view=list&gone=1');return}
-      machines=nextMachines.machines;vmList=nextMachines.vms;sessions=nextSessions;starts=[...next.starts.map(view=>newerView(starts.find(item=>item.requestId===view.requestId),view)),...starts.filter(item=>(item.requestId===selectedStart||(item.state==='started'&&item.session?.id!==askedFor&&next.sessions.some(their=>their.id===item.session?.id)))&&!next.starts.some(view=>view.requestId===item.requestId))];startListed=begun;listingLoaded=true;for(const [id,{text}] of writings)if(text&&!starts.some(item=>item.requestId===id))readStarted(id) // a listing for another session does not say that it has started
+      const ran=starts.filter(item=>['starting','paused','stopping'].includes(item.state)).map(item=>item.requestId)
+      machines=nextMachines.machines;vmList=nextMachines.vms;sessions=nextSessions;starts=[...next.starts.map(view=>newerView(starts.find(item=>item.requestId===view.requestId),view)),...starts.filter(item=>(item.requestId===selectedStart||(item.state==='started'&&item.session?.id!==askedFor&&next.sessions.some(their=>their.id===item.session?.id)))&&!next.starts.some(view=>view.requestId===item.requestId))];startListed=begun;listingLoaded=true
+      // A listing for another session does not say that a start has started: it only stops naming it.
+      for(const [id,{text}] of writings)if(text)ran.push(id)
+      for(const id of ran)if(!starts.some(item=>item.requestId===id))readStarted(id)
       healthIssue=nextHealth.error;now=Date.now()
       // The session says which machine it is on, not the link: a Factory link names a microVM's host, a Usage link none.
       selectedAgent=sessions.find(item=>item.id===selectedSession)?.agentId??selectedAgent
@@ -609,26 +629,23 @@
       if(refreshAgain&&!disposed){refreshAgain=false;void refresh(signal)}
     }
   }
-  function canCreateFor(agent:string){return !busy&&!actionBusy&&!accessDenied&&!!machines.find(m=>m.agentId===agent&&m.serverEnabled!==false)?.ready&&(!!creations[agent]||accountActive<SESSIONS_PER_ACCOUNT&&sessions.filter(s=>s.agentId===agent&&['creating','running','end_requested'].includes(s.state)).length<SESSIONS_PER_MACHINE)}
-  function selectTerminalMachine(agent:string){
-    terminalAgent=agent
-    const pending=creations[agent]
-    title=pending?.title||'';terminalDir=pending?.dir||'';terminalProjectId=pending?.projectId||'';error=''
+  function canCreateFor(agent:string){return !actionBusy&&!accessDenied&&!!machines.find(m=>m.agentId===agent&&m.serverEnabled!==false)?.ready&&accountActive<SESSIONS_PER_ACCOUNT&&sessions.filter(s=>s.agentId===agent&&['creating','running','end_requested'].includes(s.state)).length<SESSIONS_PER_MACHINE}
+  function openTerminalStart(agent=selectedAgent,project?:FolderProject){
+    if(accessDenied||!machines.length)return
+    terminalForm={agent,project};error='';sidePanel.closeDrawer()
   }
-  function openTerminalStart(agent=selectedAgent){
-    if(accessDenied||!machines.length||busy)return
-    selectTerminalMachine(agent);showCreate=true;sidePanel.closeDrawer()
+  function closeTerminalStart(){
+    const opener=terminalForm?.opener
+    terminalForm=null;void refresh()
+    if(opener)void tick().then(()=>opener.focus({preventScroll:true}))
   }
-  function quickCreate(agent:string){openTerminalStart(agent)}
   function newSession(opener?:HTMLElement){
-    if(!machines.length||busy||accessDenied)return
-    // An unconfirmed creation keeps its own retry: New session opens that, never a second choice.
-    if(pendingCreation){openTerminalStart();return}
+    if(!machines.length||accessDenied)return
     newSessionProject=null;newSessionOpener=opener??null
     newSessionOpen=true
   }
   function newSessionInProject(project:FolderProject,opener:HTMLElement){
-    if(!machines.length||busy||accessDenied)return
+    if(!machines.length||accessDenied)return
     newSessionProject=project;newSessionOpener=opener;newSessionOpen=true
   }
   async function chooseNewSession(kind:NewSessionKind){
@@ -641,10 +658,8 @@
       if(project){openAgentStart(project.host,opener);agentStart={agent:project.host,opener,projectId:project.id};return}
       openAgentStart(selectedAgent,opener);return
     }
-    if(project){selectTerminalMachine(project.host);terminalDir=project.dir||'';terminalProjectId=project.id;showCreate=true;sidePanel.closeDrawer();return}
-    openTerminalStart()
+    openTerminalStart(project?.host,project??undefined)
   }
-  function submitCreate(){void create()}
   // The command palette: what this page and the open session can do, with the code their buttons run.
   let palette=$state(false),keysOpen=$state(false)
   $effect(()=>{paletteHost.open=()=>{palette=true};return()=>{paletteHost.open=null}})
@@ -684,54 +699,6 @@
     const to=row.kind==='session'?sessions.find(item=>sessionHref(item)===row.href):undefined
     if(to)chooseSession(to)
     return !!to
-  }
-  async function create() {
-    if(busy||accessDenied||!createMachine?.ready||createMachine.serverEnabled===false||!validTerminalTitle(title.trim()||autoName)||dirError||createAtQuota&&!requestId)return
-    busy=true;error=''
-    // One immutable retry operation per machine, including its original title. A project launch keeps its projectId only
-    // while the folder is the project's; editing the folder clears it, and a validation refusal (422) puts the form back so
-    // the person can correct the folder instead of retrying an invalid request forever.
-    const agent=terminalAgent,machine=createMachine
-    const originAgent=selectedAgent,origin=selectedSession||selectedStart
-    const operation=creations[agent] || {requestId:crypto.randomUUID(),title:title.trim()||autoName,dir:terminalDir,projectId:terminalProjectId||undefined,error:'',...(terminalVM?{vm:{from:terminalFrom,project:terminalProject}}:{})}
-    creations={...creations,[agent]:{...operation,error:''}}
-    const forget=()=>{const next={...creations};delete next[agent];creations=next;clearOpenTerminalRequestId(agent)}
-    let timeout:ReturnType<typeof setTimeout>|undefined
-    try {
-      if(operation.vm&&!operation.made){
-        const ready=await vmForTerminal(machine,operation.vm.project,operation.vm.from,projects??[],AbortSignal.timeout(300000),line=>{vmLine=line})
-        if(disposed)return
-        if('signedout' in ready){forget();accessDenied=true;return}
-        if('sentence' in ready){forget();if(terminalAgent===agent)error=ready.sentence||'The new microVM took too long. A microVM may still have been made; reet removes an unused one after about half an hour.';return}
-        projectAdded(ready.project)
-        operation.made=ready
-        creations={...creations,[agent]:{...operation,error:''}}
-      }
-      const request=new AbortController();creationRequest=request
-      timeout=setTimeout(()=>request.abort(),operation.made?60000:15000)
-      const launch=operation.made?.launch??((operation.dir||operation.projectId)?{...(operation.dir?{dir:operation.dir}:{}),...(operation.projectId?{projectId:operation.projectId}:{})}:undefined)
-      const created=await createTerminal(operation.made?.agentId??agent,operation.requestId,operation.title,100,30,request.signal,launch)
-      if(disposed)return
-      inventoryVersion++
-      // A retry can resolve to an old closed record; let the filtered history list
-      // determine visibility instead of reintroducing an archived session locally.
-      if(!terminalClosed(created.state))sessions=[created,...sessions.filter(item=>item.id!==created.id)]
-      if(creations[agent]?.requestId===operation.requestId){const next={...creations};delete next[agent];creations=next}
-      clearOpenTerminalRequestId(agent)
-      if(selectedAgent===originAgent&&(selectedSession||selectedStart)===origin){showCreate=false;chooseSession(created)}
-      await refresh()
-    } catch(e){
-      if(disposed)return
-      // A microVM that is gone is not asked for again: retrying makes a fresh one.
-      if(operation.made&&vmGone(e)){forget();if(terminalAgent===agent)error=(e as TerminalError).message}
-      else if(e instanceof TerminalError&&[400,422].includes(e.status)){
-        // A refusal once the microVM is made keeps it, with a new request: retrying starts there, not in a second one.
-        if(operation.made){creations={...creations,[agent]:{...operation,requestId:crypto.randomUUID(),error:''}};clearOpenTerminalRequestId(agent)}
-        else forget()
-        if(e.status===422)terminalProjectId='';if(terminalAgent===agent)error=e.message
-      }
-      else creations={...creations,[agent]:{...operation,error:e instanceof TerminalError?e.message:'Creation could not be confirmed. Retry the same operation.'}}
-    } finally{clearTimeout(timeout);busy=false;vmLine=''}
   }
   function openAgentStart(agent:string,opener:HTMLElement|null){
     if(accessDenied||!machines.length||agentStart)return
@@ -773,12 +740,12 @@
   // The machine switched a session between Gaffer and the OpenCode TUI (204, also when it was already there): the
   // row follows at once, so the pane swaps, and the listing is read again (an older read in flight is discarded).
   function modeSwitched(id:string,to:'terminal'|'chat'){inventoryVersion++;sessions=sessions.map(item=>item.id===id?{...item,structured:to==='chat'}:item);void refresh()}
-  // A start from the form joins the list as a new shell does, and the workspace switches to its page.
+  // A start from a form joins the list as a new shell does, and the workspace switches to its page.
   function agentStarted(start:SessionStart,unsent=''){
     // `unsent` is what the start that it takes the place of still held. The form keeps it as a draft, which a browser may not.
     if(start.structured)writings.delete(agentStart?.again?.old??'')
     if(unsent)writingOf(start.requestId).text=unsent
-    inventoryVersion++;showCreate=false;openStart(start);void refresh()
+    inventoryVersion++;terminalForm=null;openStart(start);void refresh()
   }
   // The Machine page's Open terminal always starts a new plain shell on the selected machine. It never reuses or selects
   // an agent session already running there, so repeated use keeps adding shells beside the agent's own session.
@@ -817,21 +784,24 @@
   // What cannot be done is said over the terminal, so a drawer in front of it goes.
   function refused(why:string){error=why;if(shown==='drawer')dismissDrawer()}
   const lastFolder=(agent:string)=>sessions.filter(item=>item.agentId===agent&&!item.tool&&!item.structured&&item.dir).sort((a,b)=>b.createdAt-a.createdAt)[0]?.dir??''
-  async function quickShell(agent:string){
+  const LOST_SHELL='That shell may not have started. Press its machine again to check the same request.'
+  async function quickShell(agent:string,shell:Shell|undefined=unheard[agent]){
     if(accessDenied||starting.has(agent))return
-    // One whose reply was lost may be running: it is asked about again before another starts.
-    if(creations[agent]){openTerminalStart(agent);return}
     starting=new Set([...starting,agent]);error='';folderNote=''
     const origin=selectedSession||selectedStart
-    let dir=lastFolder(agent),note='',requestId=crypto.randomUUID()
-    const start=()=>createTerminal(agent,requestId,titleFor('',dir),100,30,AbortSignal.timeout(15000),dir?{dir}:undefined)
+    const fresh=(dir:string):Shell=>({requestId:crypto.randomUUID(),title:titleFor('',dir),dir})
+    let asked=shell??fresh(lastFolder(agent)),note=''
+    const start=()=>createTerminal(agent,asked.requestId,asked.title,100,30,AbortSignal.timeout(15000),asked.dir?{dir:asked.dir}:undefined)
+    // It is there or it was refused: the next press makes another.
+    const settle=()=>{const next={...unheard};delete next[agent];unheard=next;clearOpenTerminalRequestId(agent)}
     try{
       let created:TerminalSession
       try{created=await start()}
       catch(e){
-        if(!dir||!noFolder(e))throw e
-        dir='';requestId=crypto.randomUUID();created=await start();note=HOME_INSTEAD
+        if(!asked.dir||!noFolder(e))throw e
+        asked=fresh('');created=await start();note=HOME_INSTEAD
       }
+      settle()
       if(disposed)return
       inventoryVersion++
       if(!terminalClosed(created.state))sessions=[created,...sessions.filter(item=>item.id!==created.id)]
@@ -840,9 +810,12 @@
       await refresh()
     }catch(e){
       if(disposed)return
-      if(e instanceof TerminalError&&[400,401,403,409,422].includes(e.status)){refused(e.message);return}
-      creations={...creations,[agent]:{requestId,title:titleFor('',dir),dir,error:e instanceof TerminalError?e.message:'Creation could not be confirmed. Retry the same operation.'}}
-      if((selectedSession||selectedStart)===origin)openTerminalStart(agent);else refused('That shell may not have started. Press its machine again to check the same request.')
+      const refusal=e instanceof TerminalError&&[400,401,403,409,422].includes(e.status)?e:undefined
+      // Asked about again, only 400 and 422 end it: a locked machine and a proxy refuse before the first ask is looked up.
+      if(refusal&&(asked!==shell||[400,422].includes(refusal.status)))settle()
+      else unheard={...unheard,[agent]:asked}
+      const lost=agent===selectedAgent?'':LOST_SHELL // the machine that is selected has a notice of its own
+      refused(refusal?.message??(e instanceof TerminalError&&e.message!==NO_SENTENCE?`${e.message.replace(/\.?$/,'.')} ${lost}`.trim():lost))
     }finally{starting=new Set([...starting].filter(id=>id!==agent))}
   }
   // Continue a closed session as a new terminal in the same folder, asking the agent to resume its last conversation there.
@@ -1074,40 +1047,12 @@
     document.addEventListener('visibilitychange',wake);window.addEventListener('online',wake)
     // An answer made anywhere reloads this list now, through the same fenced refresh as the poll.
     const offAttention=onAttentionChanged(()=>{void refresh(abort.signal)})
-    return()=>{offAttention();disposed=true;abort.abort();refreshRequest?.abort();creationRequest?.abort();clearInterval(poll);clearInterval(clock);document.removeEventListener('visibilitychange',wake);window.removeEventListener('online',wake)}
+    return()=>{offAttention();disposed=true;abort.abort();refreshRequest?.abort();clearInterval(poll);clearInterval(clock);document.removeEventListener('visibilitychange',wake);window.removeEventListener('online',wake)}
   })
 </script>
 
-{#snippet createForm()}
-  <form class="create-form" onsubmit={event => { event.preventDefault(); submitCreate() }}>
-    {#if formCreation?.error}<p class="creation-error" role="alert">{formCreation.error} The creation is unconfirmed. Retry checks the original operation.</p>{/if}
-    <div class="terminal-fields">
-      <h2>Where should the shell open?</h2>
-    <label>Machine<select aria-label="Machine" value={terminalAgent} disabled={busy} required onchange={event=>selectTerminalMachine(event.currentTarget.value)}>
-      <option value="" disabled>Choose a machine…</option>
-      {#each machines as item (item.agentId)}<option value={item.agentId}>{item.host}{item.ready?'':' · Unavailable'}</option>{/each}
-    </select></label>
-    <label>Folder<input bind:value={terminalDir} disabled={busy || !!requestId} oninput={()=>{terminalProjectId=''}} placeholder="Home folder (default)" aria-invalid={!!dirError} aria-describedby="terminal-folder-help" /></label>
-    <p id="terminal-folder-help">{dirError || 'Leave empty for the machine’s home folder, or enter a full path starting with /.'}</p>
-    <label>New session name<input bind:value={title} disabled={busy || !!requestId} maxlength="80" placeholder={autoName} aria-describedby="terminal-name-help" /></label>
-    <p id="terminal-name-help">Optional. Left empty, the session is called {autoName}.</p>
-    </div>
-    <aside class="terminal-fields configuration">
-      <h2>Configuration</h2>
-    <TerminalRuns id="terminal-create" machine={createMachine} project={terminalProject} folder={terminalDir} disabled={busy || !!requestId} bind:vm={terminalVM} bind:from={terminalFrom} />
-    {#if busy && vmLine}<p role="status">{vmLine}</p>{/if}
-    {#if !createMachine?.ready || createMachine.serverEnabled===false}<p class="create-reason" role="status">{#if readiness(createMachine)}<Sentence text={readiness(createMachine)} />{:else}Choose a machine before creating a shell.{/if}</p>{/if}
-    <p>{createActive} / {SESSIONS_PER_MACHINE} active on this machine · {accountActive} / {SESSIONS_PER_ACCOUNT} across your account{createAtQuota ? ' · Session limit reached' : ''}. Existing shells keep running when you switch or disconnect.</p>
-    </aside>
-    <div class="terminal-actions">
-      <button type="button" class="btn quiet" onclick={() => showCreate = false}>{busy ? 'Back to sessions' : 'Cancel'}</button>
-    <button class="btn primary" disabled={busy || !validTerminalTitle(title.trim()||autoName) || !!dirError || !createMachine?.ready || createMachine.serverEnabled===false || createAtQuota && !requestId} aria-busy={busy}>{busy ? 'Creating…' : requestId ? 'Retry creation' : 'New terminal'}</button>
-    </div>
-  </form>
-{/snippet}
-
 {#snippet machinesSection(mini: boolean)}
-  <MachineList {mini} rows={machineList} {starting} current={selectedSession} onshell={agent=>void quickShell(agent)} onfolder={openTerminalStart} onagent={openAgentStart} onopen={chooseSession} onrefused={refused} />
+  <MachineList {mini} rows={machineList} {starting} current={selectedSession} onshell={agent=>void quickShell(agent)} onfolder={agent=>openTerminalStart(agent)} onagent={openAgentStart} onopen={chooseSession} onrefused={refused} />
 {/snippet}
 {#snippet startedLine()}{#if opened}{@const start = opened}<StartReady {start} project={projectName(start, projects)} onagain={() => sendLost(start)} />{/if}{/snippet}
 {#snippet startPanel()}{#if startView}<StartDetails start={startView} project={startProject} />{/if}{/snippet}
@@ -1125,7 +1070,7 @@
 <i class="safe-probe" bind:this={safeProbe} aria-hidden="true"></i>
 <section class="workspace" class:theatre class:keyboard class:resizing={sidePanel.resizing} bind:this={workspace} style={`--workspace-height:${workspaceHeight}px;--sidebar-width:${sidePanel.wanted}px;--panel-width:${shown==='mini'?MINI_WIDTH:sidePanel.width}px`} aria-label="Remote terminal workspace">
   <div class="workspace-body" class:docked={shown==='docked'||shown==='mini'} bind:clientWidth={sidePanel.bodyWidth}>
-    {#if shown!=='closed' && !unread}<SessionSidebar bind:this={sessionPanel} {factory} {machines} {known} sessions={listed} starts={rows.starts} {reconnecting} {projects} projectRunning={runningByProject} currentProject={currentProjectId} onprojectstart={startInProject} onprojectnew={newSessionInProject} onprojectadd={openAddProject} onprojectcolour={saveProjectColour} {serverNow} {selectedAgent} {selectedSession} {selectedStart} layout={shown} collapseLabel={phone?'Close session navigation':'Shrink sessions to a mini rail'} pinnable={!phone&&sidePanel.viewport<ALWAYS_DOCKED} pinned={sidePanel.keptOpen} onpin={()=>sidePanel.togglePin()} onexpand={expand} onfind={findSessions} onnewsession={newSession} preferenceKey={`${preferenceKey}:sessions`} onnew={quickCreate} cancreate={canCreateFor} onselect={chooseSession} onstart={openStart} onclose={chevron} onrefresh={()=>void refresh()} onagent={openAgentStart} onaction={openAction} ondisconnect={()=>terminal?.disconnect()} busy={actionBusy} {machinesSection} ondismiss={dismissDrawer} />{/if}
+    {#if shown!=='closed' && !unread}<SessionSidebar bind:this={sessionPanel} {factory} {machines} {known} sessions={listed} starts={rows.starts} {reconnecting} {projects} projectRunning={runningByProject} currentProject={currentProjectId} onprojectstart={startInProject} onprojectnew={newSessionInProject} onprojectadd={openAddProject} onprojectcolour={saveProjectColour} {serverNow} {selectedAgent} {selectedSession} {selectedStart} layout={shown} collapseLabel={phone?'Close session navigation':'Shrink sessions to a mini rail'} pinnable={!phone&&sidePanel.viewport<ALWAYS_DOCKED} pinned={sidePanel.keptOpen} onpin={()=>sidePanel.togglePin()} onexpand={expand} onfind={findSessions} onnewsession={newSession} preferenceKey={`${preferenceKey}:sessions`} onnew={openTerminalStart} cancreate={canCreateFor} onselect={chooseSession} onstart={openStart} onclose={chevron} onrefresh={()=>void refresh()} onagent={openAgentStart} onaction={openAction} ondisconnect={()=>terminal?.disconnect()} busy={actionBusy} {machinesSection} ondismiss={dismissDrawer} />{/if}
     {#if shown==='drawer'}<div class="drawer-scrim" aria-hidden="true" onclick={dismissDrawer}></div>{/if}
     {#if (shown==='docked'||shown==='mini')&&!unread}
       <!-- A focusable window splitter: drag (pointer capture), Left/Right 16 px, Home the mini rail, End the widest, double-click 248 px. -->
@@ -1144,8 +1089,8 @@
     </header>
     {#if preferenceError}<p class="workspace-notice bad" role="status">{preferenceError}</p>{/if}
     {#if statusError && listingLoaded}<p class="workspace-notice bad" role="status">{statusError} <button onclick={()=>void refresh()}>Retry status</button></p>{/if}
-    {#if pendingCreation && !showCreate}<p class="workspace-notice" role="status">A creation on this machine is unconfirmed. <button onclick={()=>openTerminalStart()}>Review creation</button></p>{/if}
-    {#if error && !showCreate}<p class="workspace-notice bad" role="alert"><Sentence text={error} /> <button onclick={() => void refresh()}>Retry status</button></p>{/if}
+    {#if unheard[selectedAgent]}<p class="workspace-notice" role="status">{LOST_SHELL} <button class="check" aria-busy={starting.has(selectedAgent)} onclick={()=>void quickShell(selectedAgent)}>{starting.has(selectedAgent)?'Checking…':'Check again'}</button></p>{/if}
+    {#if error}<p class="workspace-notice bad" role="alert"><Sentence text={error} /> <button onclick={() => void refresh()}>Retry status</button></p>{/if}
     {#if folderNote}<p class="workspace-notice" role="status">{folderNote}</p>{/if}
     <div class="terminal-stage">
       {#if accessDenied}<div class="empty"><h2>Terminal access unavailable</h2><p>Your account no longer has terminal access. Sign in again or ask the owner to check your permissions. Existing shells were not ended.</p><button class="btn" onclick={()=>void refresh()}>Check access again</button></div>
@@ -1183,10 +1128,10 @@
             {/if}
           {/snippet}
           {#if !session}
-            {#key startPage}<StartView bind:this={startPane} start={startView} writing={startWriting} runs={startRuns} project={startProject} busy={startBusy} lost={startLost} gone={startGone === selectedStart} onact={action => void actOnStart(action)} onsend={() => sendToStart(selectedStart, startWriting)} />{/key}
+            {#key startPage}<StartView bind:this={startPane} start={startView} writing={startWriting} runs={startRuns} project={startProject} busy={startBusy} lost={startLost} gone={startGone === selectedStart} onact={actOnStart} onsend={() => sendToStart(selectedStart, startWriting)} />{/key}
           {:else}
           {#if setup || session.state === 'end_requested'}<div class="workspace-notice" role="status">{#if session.state === 'end_requested'}End requested. Waiting for this machine to confirm; the shell still counts towards its limit.{:else}<Sentence text={setup} />{/if}<button onclick={() => detailsOpen = true}>View details</button></div>{/if}
-          {#if terminalClosed(session.state) && reattach[session.id]?.phase !== 'pending'}<div class="workspace-notice ended-banner" role="status"><span>This session has ended. Its output stays below.</span><span class="ended-banner-actions">{#if !session.structured}<button type="button" disabled={!machines.length || accountActive>=SESSIONS_PER_ACCOUNT} onclick={event=>openAgentStart(session.agentId,event.currentTarget)}>Start a new agent session</button>{/if}<button type="button" disabled={!machines.length || busy} onclick={()=>openTerminalStart()}>New terminal</button></span></div>{/if}
+          {#if terminalClosed(session.state) && reattach[session.id]?.phase !== 'pending'}<div class="workspace-notice ended-banner" role="status"><span>This session has ended. Its output stays below.</span><span class="ended-banner-actions">{#if !session.structured}<button type="button" disabled={!machines.length || accountActive>=SESSIONS_PER_ACCOUNT} onclick={event=>openAgentStart(session.agentId,event.currentTarget)}>Start a new agent session</button>{/if}<button type="button" disabled={!machines.length} onclick={()=>openTerminalStart()}>New terminal</button></span></div>{/if}
           <!-- Keyed by the session and its mode, so a switch between Gaffer and the OpenCode TUI mounts the other pane. -->
           {#key session.id + ':' + (session.structured ? 'chat' : 'term')}
             {#if session.structured}
@@ -1201,13 +1146,17 @@
               {/if}
 
             {:else}
+              {#if overShell}
+                {@const start = overShell}
+                <StartReady {start} project={projectName(start, projects)} terminal bind:open={stepsOpen[start.requestId]} ondismiss={() => putStepsAway(start.requestId)} />
+              {/if}
               <TerminalPane bind:actions={terminal} chrome={phone || 'state'} {keyboard} headerTheatre footnote={phone || !session.tool ? '' : `Approvals: ${session.yolo ? 'YOLO' : 'Ask me'}`} holdSize={sidePanel.resizing || contextResizing} sessionsVisible={shown!=='closed'} onsessions={paneSessions} bind:theatre {session} historySupported={machine?.capabilities?.commandHistory??false} uploadsSupported={machine?.capabilities?.uploads??false} uploadsOff={machine?.capabilities?.uploadsOff??false} host={machine?.host || 'Unavailable machine'} user={machine?.capabilities?.osUser || ''} onrename={() => openAction('rename')} onend={() => openAction('end')} onarchive={() => openAction('archive')} archiveDisabled={actionBusy} actionDisabled={actionBusy || machine?.serverEnabled === false} />
             {/if}
           {/key}
           {/if}
         </SessionScreen>
       {:else if selectedStart}
-        <StartView writing={startWriting} lost={startLost} gone={startGone === selectedStart} onact={action => void actOnStart(action)} onsend={() => sendToStart(selectedStart, startWriting)} />
+        <StartView writing={startWriting} lost={startLost} gone={startGone === selectedStart} onact={actOnStart} onsend={() => sendToStart(selectedStart, startWriting)} />
       {:else}
         <StartPage heading={startWords.heading} lede={startWords.lede} ondetails={selectedAgent && !selectedSession && setup ? () => detailsOpen = true : undefined} running={resumeSessions} starts={resumeStarts} rows={machineList} {machines} {sessionsOn} health={healthIssue ? undefined : health} now={serverNow} {starting}
           factory={!!$gafferChatEntry} agentOff={accountActive >= SESSIONS_PER_ACCOUNT} hostOf={agent => known.find(item => item.agentId === agent)?.host || 'Unavailable machine'}
@@ -1238,7 +1187,7 @@
 {#if palette}<CommandPalette actions={paletteItems} oninsert={command=>openTerminalPane?.insert(command)} insertOff={openTerminalPane?.live?'':NO_TERMINAL} own={openPlace} onclose={()=>{palette=false}} />{/if}
 {#if newSessionOpen}<NewSessionChoice project={newSessionProject?.name ?? ''} machine={newSessionProject ? newSessionProject.machine || startMachine?.host || '' : startMachine?.host || ''} factory={!!$gafferChatEntry}
   onchoose={kind => void chooseNewSession(kind)} onclose={() => { newSessionOpen = false; newSessionProject = null; newSessionOpener = null }} />{/if}
-{#if showCreate}<LaunchPage title="New terminal session" onback={() => showCreate = false}>{#if error}<p class="dialog-copy" role="alert">{error}</p>{/if}{@render createForm()}</LaunchPage>{/if}
+{#if terminalForm}<TerminalForm machines={formMachines} {projects} {sessions} agent={terminalForm.agent} project={terminalForm.project} again={terminalForm.again} onstarted={agentStarted} onsignedout={()=>{accessDenied=true;terminalForm=null}} onclose={closeTerminalStart} />{/if}
 {#if agentStart && !(agentStart.again && loading)}<StartAgentDialog machines={formMachines} {projects} snapshot={agentFolders} initialAgent={agentStart.agent} projectId={agentStart.projectId ?? ''} again={agentStart.again} opener={agentStart.opener} onstarted={agentStarted} onaddmachine={()=>location.assign('/machines#add-machine')} onclose={closeAgentStart} />{/if}
 {#if addingProject}<AddProjectDialog {machines} opener={addingProject.opener} onadded={projectAdded} onsignedout={()=>{accessDenied=true;addingProject=null}} onclose={()=>addingProject=null} />{/if}
 {#if keysOpen}<ShortcutsDialog onclose={()=>{keysOpen=false}}/>{/if}
@@ -1271,6 +1220,7 @@ reet agent service install</pre><CopyButton text={'reet agent stop\nreet agent s
   .workspace.theatre .workspace-toolbar{display:none}
   /* Keyboard focus layout (phones only, see keyboardLikelyOpen): the terminal toolbar keeps Show sessions. */
   .workspace.keyboard .workspace-toolbar{display:none}
+  .workspace:is(.theatre,.keyboard) :global(.start-ready.terminal){display:none}
   /* A phone's session screen has its own back arrow in the slim header (held sideways the header gives its rows to the terminal, so the toolbar keeps its arrow). */
   .side-terminal-head { display: flex; align-items: center; gap: 8px; padding: 8px 12px; border-bottom: 1px solid var(--line-soft); background: var(--bg-sunk); }
   .side-terminal-head strong { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 0.875rem; }
@@ -1286,35 +1236,23 @@ reet agent service install</pre><CopyButton text={'reet agent stop\nreet agent s
   .workspace-actions{display:flex;align-items:center;gap:8px;margin-left:auto;flex-shrink:0}.workspace-actions .btn{font-size:14px;padding:4px 12px;min-height:30px}
   .details-toggle{display:inline-flex;align-items:center;gap:7px;min-height:30px;padding:4px 10px;font-size:14px;border-color:var(--line-soft);background:none;color:var(--muted)}.details-toggle[aria-expanded=true]{color:var(--ink);background:var(--tint)}
   .link::before{content:'';display:inline-block;width:7px;height:7px;margin-right:6px;border-radius:50%;background:var(--muted)}.link[data-live]::before{background:var(--status-working)}.approvals.yolo{color:var(--warn)}
-  .workspace-body{display:grid;grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(0,1fr);flex:1;min-height:0;position:relative}.workspace-body.docked{grid-template-columns:var(--panel-width) 8px minmax(0,1fr)}.workspace-body.docked .workspace-main{border-left:1px solid var(--line-soft)}.terminal-stage{flex:1;min-height:0;min-width:0;display:flex;flex-direction:column;overflow:hidden}.terminal-stage :global(.pane:not(.maximised)){flex:1;min-height:0;border:0;border-radius:0;box-shadow:none}.empty{display:flex;flex-direction:column;align-items:center;justify-content:safe center;text-align:center;padding:24px;flex:1;min-height:0;overflow:auto;color:var(--muted)}.empty-icon{font:500 2.2rem var(--mono);color:var(--accent-text)}.empty .unread-why{color:var(--bad);overflow-wrap:anywhere}.empty[role=status] p{max-width:60ch}.empty h2{font:500 1.6rem var(--serif);color:var(--ink);margin:12px 0}.empty>p{font-size:0.875rem;max-width:55ch;margin:0 0 20px}.create-form{display:grid;grid-template-columns:minmax(0,1fr);gap:20px;width:100%;text-align:left;align-items:start}.create-form label{display:grid;gap:6px;font-size:0.875rem}.create-form input,.create-form select{width:100%;min-width:0}.create-form p{grid-column:1/-1;font-size:0.875rem;color:var(--muted);line-height:1.5;margin:0 0 16px;font-variant-numeric:tabular-nums}.workspace-notice{margin:0;padding:8px 12px;background:var(--tint);font-size:0.875rem;flex-shrink:0;display:flex;align-items:center;gap:8px;justify-content:space-between}.workspace-notice button{border:0;background:none;text-decoration:underline;cursor:pointer;white-space:nowrap;color:inherit;font:inherit}.bad{color:var(--bad)}.dialog-copy,.setup-notice p,.shortcut-help p{font-size:0.875rem;color:var(--muted);line-height:1.6;margin:0}.setup-notice{border:1px solid var(--line);border-left:3px solid var(--accent);padding:12px;border-radius:8px}.setup-notice pre{font-size:0.875rem;white-space:pre-wrap;overflow-wrap:anywhere}h3{font-size:0.875rem;margin:0 0 8px}.shortcut-help p+p{margin-top:8px}
-  .creation-error{color:var(--bad)!important}
-
+  .workspace-body{display:grid;grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(0,1fr);flex:1;min-height:0;position:relative}.workspace-body.docked{grid-template-columns:var(--panel-width) 8px minmax(0,1fr)}.workspace-body.docked .workspace-main{border-left:1px solid var(--line-soft)}.terminal-stage{flex:1;min-height:0;min-width:0;display:flex;flex-direction:column;overflow:hidden}.terminal-stage :global(.pane:not(.maximised)){flex:1;min-height:0;border:0;border-radius:0;box-shadow:none}.empty{display:flex;flex-direction:column;align-items:center;justify-content:safe center;text-align:center;padding:24px;flex:1;min-height:0;overflow:auto;color:var(--muted)}.empty-icon{font:500 2.2rem var(--mono);color:var(--accent-text)}.empty .unread-why{color:var(--bad);overflow-wrap:anywhere}.empty[role=status] p{max-width:60ch}.empty h2{font:500 1.6rem var(--serif);color:var(--ink);margin:12px 0}.empty>p{font-size:0.875rem;max-width:55ch;margin:0 0 20px}.workspace-notice{margin:0;padding:8px 12px;background:var(--tint);font-size:0.875rem;flex-shrink:0;display:flex;align-items:center;gap:8px;justify-content:space-between}.workspace-notice button{border:0;background:none;text-decoration:underline;cursor:pointer;white-space:nowrap;color:inherit;font:inherit}.bad{color:var(--bad)}.dialog-copy,.setup-notice p,.shortcut-help p{font-size:0.875rem;color:var(--muted);line-height:1.6;margin:0}.setup-notice{border:1px solid var(--line);border-left:3px solid var(--accent);padding:12px;border-radius:8px}.setup-notice pre{font-size:0.875rem;white-space:pre-wrap;overflow-wrap:anywhere}h3{font-size:0.875rem;margin:0 0 8px}.shortcut-help p+p{margin-top:8px}
   .end-options{display:grid;gap:12px;margin-top:16px;font-size:0.875rem}.end-options .option{display:grid;gap:4px}.end-options label{display:flex;align-items:flex-start;gap:8px;line-height:1.5;cursor:pointer}.end-options input{flex:none;width:16px;height:16px;min-height:0;margin:2px 0 0;padding:0;border:0;background:none;accent-color:var(--accent)}.end-options p,.end-options a{margin:0;font-size:0.875rem;line-height:1.6;color:var(--muted)}.end-options p{margin-left:24px}.end-options a{justify-self:start;color:var(--accent-text)}.factory-end{margin:0;padding:10px 12px;border:1px solid var(--line);border-radius:8px}.factory-end legend{padding:0 4px;font-size:0.875rem;font-weight:600;overflow-wrap:anywhere}.factory-end .option+.option{margin-top:8px}
   .mobile-label{display:none}
   .viewport-debug{position:fixed;top:4px;right:4px;z-index:200;margin:0;padding:4px 6px;max-width:calc(100vw - 8px);white-space:pre-wrap;font:14px/1.3 var(--mono);color:#fff;background:rgb(0 0 0 / .72);border-radius:4px;pointer-events:none;user-select:none}
   .workspace.resizing{cursor:col-resize;user-select:none}
   .plan-slot{display:inline-flex;align-items:center;min-width:0}.plan-slot:empty{display:none}
-  @media(max-width:650px){.workspace-actions .wide-label{display:none}.workspace-actions .mobile-label{display:inline}.empty{padding:20px 14px}.empty h2{font-size:1.35rem}.create-form{grid-template-columns:minmax(0,1fr)}.create-form p{grid-column:1}.workspace-notice{padding:5px 8px}}
+  @media(max-width:650px){.workspace-actions .wide-label{display:none}.workspace-actions .mobile-label{display:inline}.empty{padding:20px 14px}.empty h2{font-size:1.35rem}.workspace-notice{padding:5px 8px}}
   /* Gaffer's super focus on a phone, held upright or sideways: even the workspace frame and toolbar give their room to
      the conversation. */
   @media (max-width:650px), (max-height:500px) and (pointer:coarse) and (orientation:landscape){
     .workspace:has(:global(.session-screen.focus)){border:0;border-radius:0;background:var(--bg)}
     .workspace:has(:global(.session-screen.focus)) .workspace-toolbar{display:none}
   }
-  @media(pointer:coarse){.panel-toggle{width:44px;height:44px}.workspace-actions .btn{min-height:44px;min-width:44px}}
+  @media(pointer:coarse){.panel-toggle{width:44px;height:44px}.workspace-actions .btn{min-height:44px;min-width:44px}.check{min-height:44px}}
 
   /* Under 700 px of row the icon stands for the word. */
   @container session-head (max-width:700px){.details-toggle{min-width:36px;padding:0;justify-content:center}.details-toggle span{display:none}}
   @media(max-width:650px){.details-toggle{padding:0;justify-content:center}.details-toggle span{display:none}}
   @media(pointer:coarse){.details-toggle{min-height:44px;min-width:44px}}
-
-  .terminal-fields { display:grid; min-width:0; gap:10px }
-  .terminal-fields.configuration { padding:18px; border-radius:12px; background:var(--card) }
-  .terminal-fields h2 { margin:0; font:600 1.125rem/1.4 var(--sans) }
-  .terminal-fields :is(input,select),.terminal-actions button { min-height:44px }
-  .terminal-actions { grid-column:1/-1; display:flex; justify-content:space-between; gap:8px; border-top:1px solid var(--line); padding-top:16px }
-  @media(min-width:900px) {
-    .create-form { grid-template-columns:minmax(0,1.85fr) minmax(360px,1fr) }
-    .terminal-actions { padding-right:64px }
-  }
 </style>

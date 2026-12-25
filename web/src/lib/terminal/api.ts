@@ -339,8 +339,9 @@ export type SessionStart = { requestId: string; state: 'starting' | 'paused' | '
   code?: string; field?: string; sentence?: string; detail?: string; pause?: StartPause; canStop: boolean; canRetry: boolean; canCopy: boolean; uncertain?: boolean; vmRemade?: boolean; session?: { id: string; agentId: string; title: string }
   /** Unix ms, as every time of a start; `now` is the server's clock, which the steps' times are read against. */
   createdAt: number; endedAt?: number; now: number
-  /** Only `readStart` gives these four. `images` are those that the server still holds, of the `askedImages` it was posted with. */
-  launch?: StartLaunch; images?: StartImage[]; askedImages?: number; messages?: StartMessage[] }
+  /** Only `readStart` gives these five. `images` are those that the server still holds, of the `askedImages` it was posted with, and
+   *  `askedDir` is the folder that its saved project had then, for one in a new microVM. */
+  launch?: StartLaunch; images?: StartImage[]; askedImages?: number; askedDir?: string; messages?: StartMessage[] }
 export type StartAsk = LaunchRequest & { agentId: string; requestId: string; title: string; where: 'vm' | 'machine'; repo?: string; from?: 'github' | 'folder'; images?: number }
 const startPath = (id: string): string => `/api/v2/terminal/starts/${encodeURIComponent(id)}`
 // The server takes only a JSON POST, so one with nothing to say sends {}.

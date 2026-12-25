@@ -116,7 +116,7 @@
  const usingProject = $derived(!!pickedProject)
  const folderVisible = $derived(projectSel === NO_PROJECT)
  const githubVisible = $derived(projectSel === GITHUB)
- let ghRepo = $state(was?.repo ?? ''), ghLeft = $state(false)
+ let ghRepo = $state(was && !was.projectId ? was.repo : ''), ghLeft = $state(false)
  const ghParsed = $derived(parseGitHubRepo(ghRepo))
  const ghProblem = $derived(githubVisible && ghLeft && ghRepo.trim() !== '' && !ghParsed ? 'Write the repository as owner/name, or paste its github.com link.' : '')
  // A folder that its machine did not report was typed, and can be mended.
@@ -204,11 +204,6 @@
  const pickOff = $derived(runs?.sources.find(s => s.id === from && s.off)?.off)
  $effect(() => { if (pickOff) untrack(() => { if (!locked && runs && !(asBefore && from === was?.from)) from = runs.from }) })
  const inVM = $derived(!!runs?.offer && (!onMachine || !!runs.only))
- // The microVM that the code of the start before reached, while the choices are the ones it was made for and the person has not
- // asked for a new one (`afresh`).
- let vmGone = $state(false), afresh = $state(false), codeThere: FolderProject | undefined
- const kept = $derived(asBefore && inVM && !vmGone && !afresh && from === was?.from && (!githubVisible || !!ghParsed && `${ghParsed.owner}/${ghParsed.repo}` === was.repo) ? was.keptVM : undefined)
- const keptName = $derived(kept?.host.split('.')[0] ?? '')
  // A saved project started in a VM is cloned afresh there, so nothing about its folder on the machine applies.
  const savedInVM = $derived(inVM && !githubVisible)
  const choices = $derived(toolChoices(machine))
@@ -446,11 +441,20 @@
   yesFor = now
   yoloChosen = false
  })
- // Which code the agent works on: of what project, folder or repository, and for a microVM whether it is a clone or a copy.
- const codeOf = (dir: string, repo: string, vm: boolean) => JSON.stringify([projectSel, dir, repo, vm && from])
- const codeKey = $derived(codeOf(dir, githubVisible ? ghRepo.trim() : '', inVM))
+ // Which code the agent works on: of what project, for a microVM whether it is a clone or a copy, and then the repository that is
+ // cloned, in whatever way it is written, or else the folder. A project may have been edited since the start before.
+ const codeOf = (dir: string, repo: string, vm: boolean) => {
+  const clone = projectSel === GITHUB || vm && from === 'github', parsed = parseGitHubRepo(repo)
+  return JSON.stringify([projectSel, vm && from, !clone ? dir : parsed ? `${parsed.owner}/${parsed.repo}`.toLowerCase() : repo])
+ }
+ const codeKey = $derived(codeOf(dir, githubVisible ? ghRepo : projectRepo, inVM))
  // svelte-ignore state_referenced_locally
- const codeBefore = was && codeOf(was.inVM ? dir : was.dir, was.repo, was.inVM)
+ const codeBefore = was && codeOf(was.dir, was.repo, was.inVM)
+ // The microVM that the code of the start before reached, while the choices are the ones it was made for and the person has not
+ // asked for a new one (`afresh`).
+ let vmGone = $state(false), afresh = $state(false), codeThere: FolderProject | undefined
+ const kept = $derived(asBefore && inVM && !vmGone && !afresh && codeKey === codeBefore ? was?.keptVM : undefined)
+ const keptName = $derived(kept?.host.split('.')[0] ?? '')
  // A yes that the form was filled in with was given for that code, so any other asks again as well. The project that a press
  // finds its repository to be is the same code. While nothing can be chosen, as when the machine reconnects, none is another yet.
  let yesCode = was?.yolo ? codeBefore : ''

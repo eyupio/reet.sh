@@ -228,7 +228,7 @@ test('a start that the server let go of', () => {
 })
 
 test('the newer view of a start', () => {
-  const read = start({ now: 5, launch: { prompt: 'Fix it' }, images: [1], askedImages: 2, messages: [3] }), { launch, images, askedImages, messages, ...brief } = read
+  const read = start({ now: 5, launch: { prompt: 'Fix it' }, images: [1], askedImages: 2, askedDir: '/home/dev/site', messages: [3] }), { launch, images, askedImages, askedDir, messages, ...brief } = read
   assert.equal(s.newerView(undefined, brief), brief)
   assert.deepEqual(s.newerView(read, { ...brief, now: 6, state: 'stopping' }), { ...read, now: 6, state: 'stopping' })
   assert.equal(s.newerView(read, { ...brief, now: 4 }), read)
@@ -327,16 +327,17 @@ test('the form that a start was asked with', () => {
   const blank = { agentId: 'm1', projectId: '', repo: '', dir: '', inVM: false, from: undefined, keptVM: undefined, tool: 'opencode', structured: true, model: '', effort: '', provider: '', pullLatest: undefined, with: [], prompt: 'Fix it', yolo: false, trust: false }
   const failed = (launch, over) => start({ state: 'failed', ...over, launch: { ...none, ...launch } })
   const asked = [
-    ['a saved project in a new microVM', failed({ projectId: 'p1', tool: 'claude', structured: false, model: 'opus', effort: 'high', base: 'develop', pullLatest: true, yolo: true }, { from: 'github', repo: 'acme/site', askedProjectId: 'p1' }),
-      { projectId: 'p1', inVM: true, from: 'github', tool: 'claude', structured: false, model: 'opus', effort: 'high', pullLatest: true, yolo: true }],
-    ['a copy of its folder', failed({ projectId: 'p1' }, { from: 'folder', askedProjectId: 'p1' }), { projectId: 'p1', inVM: true, from: 'folder' }],
+    ['a saved project in a new microVM', failed({ projectId: 'p1', tool: 'claude', structured: false, model: 'opus', effort: 'high', base: 'develop', pullLatest: true, yolo: true }, { from: 'github', repo: 'acme/site', askedProjectId: 'p1', askedDir: '/home/dev/site' }),
+      { projectId: 'p1', repo: 'acme/site', dir: '/home/dev/site', inVM: true, from: 'github', tool: 'claude', structured: false, model: 'opus', effort: 'high', pullLatest: true, yolo: true }],
+    ['a copy of its folder', failed({ projectId: 'p1' }, { from: 'folder', askedProjectId: 'p1', askedDir: '/home/dev/site' }), { projectId: 'p1', dir: '/home/dev/site', inVM: true, from: 'folder' }],
+    ['a copy that an older server held', failed({ projectId: 'p1' }, { from: 'folder', askedProjectId: 'p1' }), { projectId: 'p1', inVM: true, from: 'folder' }],
     ['a repository in a microVM', failed({ trust: true, yolo: true }, { from: 'github', repo: 'acme/site' }), { repo: 'acme/site', inVM: true, from: 'github', trust: true, yolo: true }],
     ['a repository on the machine', failed({ trust: true }, { where: 'machine', from: 'github', repo: 'acme/site' }), { repo: 'acme/site', from: 'github', trust: true }],
     ['a folder', failed({ dir: '/home/dev/scratch', pullLatest: false }, { where: 'machine' }), { dir: '/home/dev/scratch', pullLatest: false }],
     ['one whose code reached its microVM', failed({ projectId: 'p1' }, { from: 'github', repo: 'acme/site', vm, projectId: 'p9' }),
-      { projectId: 'p1', inVM: true, from: 'github', keptVM: { ...vm, projectId: 'p9' } }],
+      { projectId: 'p1', repo: 'acme/site', inVM: true, from: 'github', keptVM: { ...vm, projectId: 'p9' } }],
     ['a repository that did', failed({}, { from: 'github', repo: 'acme/site', vm, projectId: 'p9' }), { repo: 'acme/site', inVM: true, from: 'github', keptVM: { ...vm, projectId: 'p9' } }],
-    ['one whose code did not', failed({ projectId: 'p1' }, { from: 'github', repo: 'acme/site', vm, askedProjectId: 'p1' }), { projectId: 'p1', inVM: true, from: 'github' }],
+    ['one whose code did not', failed({ projectId: 'p1' }, { from: 'github', repo: 'acme/site', vm, askedProjectId: 'p1' }), { projectId: 'p1', repo: 'acme/site', inVM: true, from: 'github' }],
     ['a Cline source', failed({ tool: 'cline', dir: '/home/dev/site', projectId: 'p1', provider: 'cline-pass' }, { tool: 'cline', where: 'machine', projectId: 'p1' }),
       { tool: 'cline', dir: '/home/dev/site', projectId: 'p1', provider: 'cline-pass' }],
     ['linked projects', failed({ tool: 'claude', structured: false, dir: '/home/dev/site', projectId: 'p1', with: [{ projectId: 'p2', label: 'reference' }, { projectId: 'p3', label: 'change' }] }, { where: 'machine', projectId: 'p1' }),

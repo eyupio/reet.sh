@@ -308,7 +308,9 @@ those two.
 
 The routes are under `/api/v2/terminal/starts`. "The start" is its state, its steps and
 what can be done with it. Only `GET {id}` adds `launch` (the prompt and the choices),
-`images` (those it still holds), `askedImages` (how many it was posted with) and `messages`.
+`images` (those it still holds), `askedImages` (how many it was posted with), `messages`, and
+`askedDir` (for a saved project in a new microVM: the folder that the project had when the
+start was posted, or when it was tried again and got the code anew).
 
 | Route | Takes | Answers | Refuses with |
 | --- | --- | --- | --- |

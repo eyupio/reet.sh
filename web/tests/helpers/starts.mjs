@@ -96,7 +96,7 @@ export async function serveStarts(page, { starts = [], onpost, onimage, session,
   const begun = () => there ||= !!session && [...held.values()].some(start => start.session?.id === session.id)
   const running = start => ['starting', 'paused', 'stopping'].includes(start.state)
   const whole = start => ({ ...start, now: Date.now() })
-  const brief = ({ launch, images, askedImages, messages, ...start }) => whole(start)
+  const brief = ({ launch, images, askedImages, askedDir, messages, ...start }) => whole(start)
   const ok = (json, status = 200) => ({ status, json })
   const no = (status, code, message, more) => ({ status, json: { error: message, code, message, ...more } })
   const GONE = 'reet no longer holds this start. If its session began, it is under Sessions.'
@@ -300,7 +300,7 @@ export async function serveStarts(page, { starts = [], onpost, onimage, session,
         used.add(requestId)
         held.set(requestId, fresh({ requestId, title, tool, where, structured, machine: { agentId: at, host: machines.find(m => m.agentId === at)?.host },
           from: where === 'vm' && !empty ? copy ? 'folder' : 'github' : undefined, repo: copy || empty ? undefined : repoOf(like ? like.origin || like.remote : repo) || undefined,
-          ...(where === 'vm' ? { askedProjectId: projectId } : { projectId }), ...(count ? { images: pictures.map(p => ({ mime: p.contentType, size: p.body.length })) } : {}),
+          ...(where === 'vm' ? { askedProjectId: projectId, askedDir: like?.dir } : { projectId }), ...(count ? { images: pictures.map(p => ({ mime: p.contentType, size: p.body.length })) } : {}),
           steps: names.map(name => ({ name })), launch: { ...startView().launch, agentId: '', prompt: '', tool: '', model: '', effort: '', structured: false, ...launch } }))
         if (over) step(requestId, over)
         return ok(brief(held.get(body.requestId)), 202)

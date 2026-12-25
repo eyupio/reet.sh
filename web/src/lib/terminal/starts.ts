@@ -214,7 +214,7 @@ export function startRows(starts: SessionStart[], sessions: TerminalSession[]): 
 }
 
 /** What only `readStart` says of a start: what it was asked with, and what is held for it. */
-export const wholeOf = ({ launch, images, askedImages, messages }: Partial<SessionStart> = {}) => ({ launch, images, askedImages, messages })
+export const wholeOf = ({ launch, images, askedImages, askedDir, messages }: Partial<SessionStart> = {}) => ({ launch, images, askedImages, askedDir, messages })
 /** The newer of two views of one start. An answer that does not say all of it leaves that as it was. */
 export function newerView(held: SessionStart | undefined, view: SessionStart): SessionStart {
   if (!held) return view
@@ -224,7 +224,9 @@ export function newerView(held: SessionStart | undefined, view: SessionStart): S
 
 /** What the start form was filled in with for a start. */
 export type StartForm = {
-  agentId: string; projectId: string; repo: string; dir: string; inVM: boolean; from?: 'github' | 'folder'
+  agentId: string; projectId: string
+  /** The code it was asked for: a saved project's as well, as it was then, or '' where that is not known. */
+  repo: string; dir: string; inVM: boolean; from?: 'github' | 'folder'
   /** The microVM that its code reached, with the project that the code is there. */
   keptVM?: { agentId: string; host: string; projectId: string }
   tool: string; structured: boolean; model: string; effort: string; provider: string; pullLatest?: boolean
@@ -233,9 +235,7 @@ export type StartForm = {
 export function formOf({ launch, machine, vm, projectId, ...start }: SessionStart): StartForm {
   return {
     agentId: launch?.agentId || machine.agentId, projectId: launch?.projectId ?? '',
-    // That of a saved project follows from the project.
-    repo: launch?.projectId ? '' : start.repo ?? '',
-    dir: launch?.dir ?? '', inVM: start.where === 'vm', from: start.from, keptVM: vm && projectId ? { ...vm, projectId } : undefined,
+    repo: start.repo ?? '', dir: (start.where === 'vm' ? start.askedDir : launch?.dir) ?? '', inVM: start.where === 'vm', from: start.from, keptVM: vm && projectId ? { ...vm, projectId } : undefined,
     tool: launch?.tool || start.tool, structured: launch?.structured ?? start.structured, model: launch?.model ?? '', effort: launch?.effort ?? '', provider: launch?.provider ?? '',
     pullLatest: launch?.pullLatest ?? undefined, with: (launch?.with ?? []) as StartForm['with'],
     prompt: launch?.prompt ?? '', yolo: !!launch?.yolo, trust: !!launch?.trust,

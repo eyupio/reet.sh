@@ -59,6 +59,8 @@ type startView struct {
 	Messages  []startMessage  `json:"messages,omitempty"` // those its chat's queue does not have, with Launch
 	// AskedImages is how many images it was posted with, with Launch, whether it holds them yet or not.
 	AskedImages int `json:"askedImages,omitempty"`
+	// AskedDir is the folder of the saved project it was asked for in a new VM, with Launch, as it was at the time.
+	AskedDir string `json:"askedDir,omitempty"`
 }
 
 // startViewOf is h, a copy of a held start of uid's, as the browser reads it. whole adds what the start was asked with,
@@ -96,6 +98,9 @@ func (s *server) startViewOf(uid int64, h *heldStart, whole bool) startView {
 	}
 	if whole {
 		view.Launch, view.AskedImages, view.Messages = &launch, h.in.Images, h.unsentMessages()
+		if job != nil {
+			view.AskedDir = job.like.Dir
+		}
 	}
 	return view
 }

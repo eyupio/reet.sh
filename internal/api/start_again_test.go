@@ -986,6 +986,45 @@ func TestTryAgainGoesOnWithoutTheYOLOThatWasLetGo(t *testing.T) {
 	}
 }
 
+// A start in a VM says which folder its project had at the post, whatever the project is by now. A try in the VM that has that
+// code says the same, and one that gets the code anew says the folder that it gets it from.
+func TestAStartSaysWhichFolderItWasAskedFor(t *testing.T) {
+	for _, from := range []string{"github", "folder"} {
+		t.Run(from, func(t *testing.T) {
+			f := serverStarts(t, vmCloneHost{caps: copying})
+			f.creating(refusesTheLaunch)
+			b, like := f.browser(), f.savedLike(t, "acme/site")
+			id := b.startBegins(t, "", map[string]any{"where": "vm", "from": from, "projectId": like.ID, "tool": "claude", "prompt": launchTestPrompt})
+			first := b.fails(t, id, "folder_unavailable")
+			was := like.Dir
+			like.Dir = browseTestHome + "/other"
+			if _, err := f.st.UpdateFolderProjectFor(f.uid, like, 0); err != nil {
+				t.Fatal(err)
+			}
+			if err := f.st.SetFolderProjectRemoteFor(f.uid, like.ID, like.Host, like.Dir, "acme/site", time.Now().Unix()); err != nil {
+				t.Fatal(err)
+			}
+			if got := b.startEnds(t, id); first.AskedDir != was || got.AskedDir != was {
+				t.Errorf("it was asked for %q, and once the project is another for %q", first.AskedDir, got.AskedDir)
+			}
+			id = b.triedAgain(t, id, "")
+			got := b.fails(t, id, "folder_unavailable")
+			if got.AskedDir != was {
+				t.Errorf("a try in its VM: %q", got.AskedDir)
+			}
+			if err := f.st.MarkVMGone(f.uid, got.VM.AgentID); err != nil {
+				t.Fatal(err)
+			}
+			if got = b.fails(t, b.triedAgain(t, id, ""), "folder_unavailable"); got.AskedDir != like.Dir {
+				t.Errorf("a try in another VM: %q", got.AskedDir)
+			}
+			if got := b.listed(t); len(got) != 1 || got[0].AskedDir != "" {
+				t.Errorf("the listing: %+v", got)
+			}
+		})
+	}
+}
+
 func TestTryAgainWithTheFolderCopied(t *testing.T) {
 	unreadable := func() terminalproto.Body {
 		return terminalproto.RepoCloneResult{Reason: terminalproto.RepoCloneNoAccess}

@@ -960,7 +960,8 @@ try {
     if (shots) await page.screenshot({ path: `${shots}/start-first-page-${width}.png` })
     // Its session takes the row's place.
     step('code', begun())
-    await expect(list.getByRole('button', { name: /^Fix the flaky importer test/ })).toHaveAttribute('data-status', 'working', { timeout: 15000 })
+    await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange'))) // the page reads by itself only every 15 s
+    await expect(list.getByRole('button', { name: /^Fix the flaky importer test/ })).toHaveAttribute('data-status', 'working')
     await expect(list.getByRole('button')).toHaveCount(2)
     await failed.getByRole('button').click()
     await expect(page).toHaveURL(address('failed'))
@@ -1874,6 +1875,33 @@ try {
     await form.start.click()
     await expect(form.dialog).toHaveCount(0)
     expect([seen.posts[0].dir, !!seen.posts[0].yolo]).toEqual([it.projects[1].dir, !moved])
+    expect(errors).toEqual([])
+    await context.close()
+  }
+
+  // Its project was edited since: the yes, the trust and the microVM are for the code that it had. Another folder of the same
+  // repository is the same clone, and a start of an older server does not say which folder it copied.
+  const elsewhere = { dir: '/home/dev/other' }, another = { ...elsewhere, remote: 'acme/other' }
+  for (const [from, reached, edit, same, askedDir = site.dir] of [
+    ['github', false, another, false], ['github', false, elsewhere, true], ['github', false, {}, true], ['github', true, another, false], ['github', true, elsewhere, true], ['github', true, {}, true],
+    ['folder', false, another, false], ['folder', false, {}, true], ['folder', true, another, false], ['folder', true, {}, true], ['folder', true, {}, false, null],
+  ]) {
+    const what = JSON.stringify([from, reached, edit, askedDir]), { it, options } = world(), launch = { ...startView().launch, projectId: 'p1', trust: true, yolo: true }
+    it.projects[0] = { ...it.projects[0], ...edit }
+    const { context, page, step, seen, errors } = await open({ width: 1440, ...options }, 'code', [one('code', { from, repo: from === 'github' ? 'acme/shop' : undefined, askedDir: askedDir ?? undefined, launch })]), form = formOn(page)
+    fails(step, idOf('code'), reached)
+    await change(page)
+    const now = it.projects[0], keeps = reached && same
+    await expect(form.plan.nth(1), what).toHaveText(keeps ? 'Already in vm-42e0' : from === 'github' ? `Clone ${now.remote}` : `Copy ${now.dir}`)
+    await expect(form.runs, what).toContainText(keeps ? VM_LINE : 'A fresh reet microVM')
+    await expect(form.fresh, what).toHaveCount(keeps ? 1 : 0)
+    await expect(form.radio(same ? 'YOLO' : 'Ask me'), what).toBeChecked()
+    await expect(form.trust, what).toBeChecked({ checked: same })
+    await form.trust.check()
+    await form.start.click()
+    await expect(form.dialog).toHaveCount(0)
+    const [{ agentId, where, projectId, yolo }] = seen.posts
+    expect([agentId, where, projectId, !!yolo], what).toEqual(keeps ? ['v1', 'machine', 'p-vm', true] : ['a1', 'vm', 'p1', same])
     expect(errors).toEqual([])
     await context.close()
   }

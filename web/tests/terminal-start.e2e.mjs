@@ -172,6 +172,20 @@ try {
  expect(startOf()).toEqual(['terminal',agentA,asked[0].requestId])
  await expect(nav.getByRole('button',{name:/^Terminal · again/})).toHaveCount(1)
  server.step(asked[0].requestId,{state:'stopped'})
+ // Cancelled after a lost answer: the list is read at once, so the start is in the sidebar and nobody starts a second. The
+ // polls, which would show it in the end, are stopped until the page is loaded again.
+ await openForm()
+ await page.evaluate(()=>{for(let id=setTimeout(()=>{});id>0;id--)clearInterval(id)})
+ await fields[0].selectOption(agentA)
+ await fields[2].fill('Unheard shell')
+ server.lose('post')
+ await press()
+ await expect(terminalDialog.getByRole('alert')).toHaveText(LOST)
+ await page.getByRole('button',{name:'Cancel'}).click()
+ await expect(terminalDialog).toHaveCount(0)
+ await expect(nav.getByRole('button',{name:/^Unheard shell/})).toBeVisible()
+ server.step(posts.at(-1).requestId,{state:'stopped'})
+ await page.reload()
  // Signed out meanwhile: the workspace says so, in place of the form.
  await openForm()
  await fields[0].selectOption(agentA)
@@ -254,11 +268,15 @@ try {
  await page.unroute('**/api/v2/terminal/sessions',cardRoute)
 
  // The answer to such a press is lost: that is said, and the same press asks for the same shell again. The form is not opened.
- const lostCreates=[]
+ // A locked machine and a proxy refuse before anyone looks up what became of the first ask, so the press after them asks
+ // for that shell too.
+ const lostCreates=[],locked='Locked on the machine. Run `reet agent unlock` there.'
  const lostRoute=async route=>{
   if(route.request().method()==='GET')return route.fallback()
   const body=route.request().postDataJSON();lostCreates.push(body)
   if(lostCreates.length===1)return route.abort()
+  if(lostCreates.length===2)return route.fulfill({status:409,json:{error:locked,code:'machine_locked'}})
+  if(lostCreates.length===3)return route.fulfill({status:403,body:'Blocked'})
   const created={id:'lost-shell-00000000001',agentId:body.agentId,title:body.title,dir:body.dir,state:'running',createdAt:Date.now(),updatedAt:now,exitCode:null}
   sessions.push(created)
   return route.fulfill({json:created})
@@ -269,10 +287,14 @@ try {
  await expect(page.getByText('That shell may not have started. Press its machine again to check the same request.',{exact:false})).toBeVisible()
  await expect(terminalDialog).toHaveCount(0)
  await cards.filter({hasText:'build-server'}).click()
+ await expect(page.getByRole('alert')).toContainText('Locked on the machine. Run')
+ await cards.filter({hasText:'build-server'}).click()
+ await expect(page.getByRole('alert')).toContainText('The terminal connection is unavailable.')
+ await cards.filter({hasText:'build-server'}).click()
  await live()
  expect(new URL(page.url()).searchParams.get('session')).toBe('lost-shell-00000000001')
- expect(lostCreates).toHaveLength(2)
- expect(lostCreates[1]).toEqual(lostCreates[0])
+ expect(lostCreates).toHaveLength(4)
+ for(const body of lostCreates)expect(body).toEqual(lostCreates[0])
  await page.unroute('**/api/v2/terminal/sessions',lostRoute)
 
  // A failed Open terminal says so and keeps the intent in the address: reloading retries a shell, never the running agent session.

@@ -46,6 +46,7 @@ await page.route('**/api/**',async route=>{
   if(denied)return route.fulfill({status:403,json:{error:'Account terminal access revoked'}})
   if(method==='POST'){
    const operation=request.postDataJSON();operations.push(operation)
+   const gate=pendingMutation;pendingMutation=null;if(gate){gate.mark();await gate.wait}
    let item=receipts.get(operation.requestId)
    if(!item){item=makeSession(operation.agentId,operation.title);receipts.set(operation.requestId,item)}
    if(failFirstCreate){failFirstCreate=false;return route.fulfill({status:503,json:{error:'Creation response interrupted'}})}
@@ -138,7 +139,10 @@ try{
  await page.getByRole('button',{name:'Terminal session',exact:true}).click()
  await expect(page.getByLabel('New session name')).toBeEnabled()
  await page.getByRole('button',{name:'Cancel'}).click()
- await notice.getByRole('button',{name:'Check again',exact:true}).click()
+ const asking=holdNextMutation()
+ await notice.getByRole('button',{name:'Check again',exact:true}).click();await asking.entered
+ await expect(notice.getByRole('button')).toHaveText('Checking…')
+ asking.release()
  await expect.poll(selected).toMatch(/^new-session-/)
  await live();await expect(title).toHaveText('Terminal');await expect(notice).toHaveCount(0)
  expect(operations[2]).toEqual(originalOperation)

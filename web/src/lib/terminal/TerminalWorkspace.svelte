@@ -768,9 +768,11 @@
       await refresh()
     }catch(e){
       if(disposed)return
-      if(e instanceof TerminalError&&[400,401,403,409,422].includes(e.status)){settle();refused(e.message);return}
-      unheard={...unheard,[agent]:asked}
-      refused(agent===selectedAgent?'':LOST_SHELL) // the machine that is selected has a notice of its own
+      const refusal=e instanceof TerminalError&&[400,401,403,409,422].includes(e.status)?e:undefined
+      // Asked about again, only 400 and 422 end it: a locked machine and a proxy refuse before the first ask is looked up.
+      if(refusal&&(asked!==shell||[400,422].includes(refusal.status)))settle()
+      else unheard={...unheard,[agent]:asked}
+      refused(refusal?.message??(agent===selectedAgent?'':LOST_SHELL)) // the machine that is selected has a notice of its own
     }finally{starting=new Set([...starting].filter(id=>id!==agent))}
   }
   // Continue a closed session as a new terminal in the same folder, asking the agent to resume its last conversation there.
@@ -1044,7 +1046,7 @@
     </header>
     {#if preferenceError}<p class="workspace-notice bad" role="status">{preferenceError}</p>{/if}
     {#if statusError && listingLoaded}<p class="workspace-notice bad" role="status">{statusError} <button onclick={()=>void refresh()}>Retry status</button></p>{/if}
-    {#if unheard[selectedAgent]}<p class="workspace-notice" role="status">{LOST_SHELL} <button class="check" aria-busy={starting.has(selectedAgent)} onclick={()=>void quickShell(selectedAgent)}>Check again</button></p>{/if}
+    {#if unheard[selectedAgent]}<p class="workspace-notice" role="status">{LOST_SHELL} <button class="check" aria-busy={starting.has(selectedAgent)} onclick={()=>void quickShell(selectedAgent)}>{starting.has(selectedAgent)?'Checking…':'Check again'}</button></p>{/if}
     {#if error}<p class="workspace-notice bad" role="alert"><Sentence text={error} /> <button onclick={() => void refresh()}>Retry status</button></p>{/if}
     {#if folderNote}<p class="workspace-notice" role="status">{folderNote}</p>{/if}
     <div class="terminal-stage">
@@ -1138,7 +1140,7 @@
 {#if palette}<CommandPalette actions={paletteItems} oninsert={command=>openTerminalPane?.insert(command)} insertOff={openTerminalPane?.live?'':NO_TERMINAL} own={openPlace} onclose={()=>{palette=false}} />{/if}
 {#if newSessionOpen}<NewSessionChoice project={newSessionProject?.name ?? ''} machine={newSessionProject ? newSessionProject.machine || startMachine?.host || '' : startMachine?.host || ''} factory={!!$gafferChatEntry}
   onchoose={kind => void chooseNewSession(kind)} onclose={() => { newSessionOpen = false; newSessionProject = null; newSessionOpener = null }} />{/if}
-{#if terminalForm}<TerminalForm {machines} {projects} {sessions} agent={terminalForm.agent} project={terminalForm.project} onstarted={agentStarted} onsignedout={()=>{accessDenied=true;terminalForm=null}} onclose={()=>terminalForm=null} />{/if}
+{#if terminalForm}<TerminalForm {machines} {projects} {sessions} agent={terminalForm.agent} project={terminalForm.project} onstarted={agentStarted} onsignedout={()=>{accessDenied=true;terminalForm=null}} onclose={()=>{terminalForm=null;void refresh()}} />{/if}
 {#if agentStart && !(agentStart.again && loading)}<StartAgentDialog machines={formMachines} {projects} snapshot={agentFolders} initialAgent={agentStart.agent} projectId={agentStart.projectId ?? ''} again={agentStart.again} opener={agentStart.opener} onstarted={agentStarted} onaddmachine={()=>location.assign('/machines#add-machine')} onclose={closeAgentStart} />{/if}
 {#if addingProject}<AddProjectDialog {machines} opener={addingProject.opener} onadded={projectAdded} onsignedout={()=>{accessDenied=true;addingProject=null}} onclose={()=>addingProject=null} />{/if}
 {#if keysOpen}<ShortcutsDialog onclose={()=>{keysOpen=false}}/>{/if}

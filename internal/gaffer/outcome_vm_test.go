@@ -471,6 +471,30 @@ func TestNoStepIsAtWorkWhileAPipelineWithItsMicroVMIsHeldUp(t *testing.T) {
 	}
 }
 
+// The worker of a first stage that is replaced, as after a usage limit, starts from "starting". With no room to follow the
+// new one the pipeline waits, and no later write of its outcome sets its agent's step to work.
+func TestAReplacedFirstWorkerWithNoRoomHasNoStepAtWork(t *testing.T) {
+	r := outcomeFixture(t)
+	r.s.StartGoalSupervisor()
+	r.follow(t, store.MaxActiveGafferGoals-1)
+	r.in.Sessions = r.in.Sessions[:1]
+	id := eachInVM(t, r, &vmsFake{known: true, free: 5, on: r.project}).ID
+	p := r.at(t, id, 0, isFollowed)
+	r.atRest(t, id)
+	r.needsThePerson(t, p.ConversationID)
+	r.follow(t, 1) // takes the room that its goal gave up
+	r.change(t, id, func(o *store.GafferOutcome) {
+		row := &o.Sessions[0]
+		row.Retire(row.ConversationID)
+		row.ConversationID, row.SessionID, row.State, row.RequestID, o.State = "", "", "starting", strings.Repeat("7", 32), "starting"
+	})
+	r.s.wakeOutcomes()
+	r.at(t, id, 0, func(p store.GafferOutcomeSession) bool { return strings.HasPrefix(p.Note, "Waiting for room") })
+	if p = r.change(t, id, func(*store.GafferOutcome) {}).Sessions[0]; p.State != "waiting" || stepsOf(p) != "done done done waiting" {
+		t.Fatalf("held up: %s, %q, %+v", p.State, p.Note, p.VM)
+	}
+}
+
 // In line again, after another pipeline or on another try: for a microVM only where it has none yet.
 func TestAPipelineInLineAgainSaysWhichTurnIsNext(t *testing.T) {
 	r := outcomeFixture(t)

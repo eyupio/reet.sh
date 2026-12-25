@@ -488,8 +488,8 @@ func TestAnAnswerAnswersOnlyItsOwnPause(t *testing.T) {
 	}
 }
 
-// Nothing the clean-up does to a VM is done while a start in it waits for its person: not a destroy, not a shut down
-// with the disk kept, and no work is brought back from it. Once nobody answered, the VM is the clean-up's as any other.
+// Nothing the clean-up does to a VM is done while a start in it waits for its person: not a destroy, and no work is
+// brought back from it. Once nobody answered, the VM is the clean-up's as any other.
 func TestAPausedStartsVMOutlivesTheCleanUp(t *testing.T) {
 	for _, c := range []struct {
 		name  string
@@ -498,7 +498,7 @@ func TestAPausedStartsVMOutlivesTheCleanUp(t *testing.T) {
 		end   terminalproto.VMEnd // what studio is asked once nobody answered, but for the name
 	}{
 		{"a clone with nothing in it to lose", func(*browseAPI) map[string]any { return inVM() }, cleanClone(), terminalproto.VMEnd{}},
-		{"a clone that holds work", func(*browseAPI) map[string]any { return inVM() }, unpushedClone(), terminalproto.VMEnd{Keep: true}},
+		{"a clone that holds work", func(*browseAPI) map[string]any { return inVM() }, unpushedClone(), terminalproto.VMEnd{}},
 		{"a copied folder", func(f *browseAPI) map[string]any {
 			return map[string]any{"where": "vm", "projectId": f.savedLike(t, "").ID, "from": "folder", "tool": "claude", "prompt": launchTestPrompt}
 		}, terminalproto.RepoCloneState{}, terminalproto.VMEnd{Bring: &terminalproto.VMBring{Dir: browseTestHome + "/site"}}},
@@ -562,6 +562,7 @@ func TestAPausedStartsVMOutlivesTheCleanUp(t *testing.T) {
 		id := f.browser().startBegins(t, vm.ID, ask)
 		f.browser().pausesOn(t, id, "yolo", noYOLOThere, "machine done, code done, agent paused")
 		f.srv.s.sweepTemporaryProjects(later())
+		f.srv.s.sweepTemporaryProjects(later().Add(time5))
 		if ended := f.ended(); len(ended) != 0 {
 			t.Fatalf("studio was asked %+v", ended)
 		}

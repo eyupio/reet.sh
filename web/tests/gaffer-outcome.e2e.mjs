@@ -930,6 +930,70 @@ try {
       await expect(outcome.getByRole('button',{name:/^Review [0-9]+ pipeline/})).toBeDisabled()
     } finally { await w.context.close() }
   }
+  // A microVM that is shut down takes no place on its machine, so it does not hold a plan back.
+  {
+    const f=fixture()
+    const host={...machines[0],capabilities:{...machines[0].capabilities,repoClone:true,worktree:true,vmMake:true,vmEnd:true,vmHost:{maxVMs:2,cpus:2,memoryMiB:4096,diskGiB:20,signIns:['GH_TOKEN']}}}
+    f.routes['/api/v2/folder-projects']=()=>({projects:[{...folder('p-billing','billing','a1','workshop'),origin:'acme/billing'}],savedWaiting:0})
+    const down=['vm-1','vm-2'].map(name=>({agentId:`${name}-agent`,host:`${name}.workshop`,parentId:'a1',ready:false,kept:true}))
+    f.routes['/api/v2/terminal/machines']=()=>({machines:[host],vms:down})
+    const w=await openWorkspace(browser,{width:1440,height:1000,theme:'light',routes:f.routes})
+    try {
+      const {outcome}=await openOutcome(w)
+      await outcome.locator('details.advanced > summary').click()
+      await outcome.getByRole('textbox',{name:'Outcome',exact:true}).fill(objective)
+      await outcome.getByRole('combobox',{name:'Project',exact:true}).selectOption({label:'billing · workshop'})
+      await outcome.getByRole('button',{name:'Ask Gaffer for a plan',exact:true}).click()
+      await expect.poll(()=>f.box.plans.length,{timeout:15000}).toBe(1);await fullPlan(outcome)
+      await expect(outcome.getByRole('button',{name:'Review 2 pipelines',exact:true})).toBeEnabled()
+      await expect(outcome.getByText('no free microVM place',{exact:false})).toHaveCount(0)
+    } finally { await w.context.close() }
+  }
+  // A machine whose places are taken holds the plan, and the way out is beside the reason: run on the machine itself, or
+  // clean up. On the machine stays chosen through Back and through each new read of the machines.
+  for(const [width,theme] of [[1440,'light'],[390,'dark']]){
+    const f=fixture()
+    const host={...machines[0],capabilities:{...machines[0].capabilities,repoClone:true,worktree:true,vmMake:true,vmEnd:true,vmHost:{maxVMs:1,cpus:2,memoryMiB:4096,diskGiB:20,signIns:['GH_TOKEN']}}}
+    f.routes['/api/v2/folder-projects']=()=>({projects:[{...folder('p-billing','billing','a1','workshop'),origin:'acme/billing'}],savedWaiting:0})
+    let reads=0
+    f.routes['/api/v2/terminal/machines']=()=>{reads++;return {machines:[structuredClone(host)],vms:[{agentId:'vm-1-agent',host:'vm-1.workshop',parentId:'a1',ready:true}]}}
+    const w=await openWorkspace(browser,{width,height:1000,theme,touch:width<1000,routes:f.routes})
+    try {
+      const {outcome}=await openOutcome(w)
+      await outcome.locator('details.advanced > summary').click()
+      await outcome.getByRole('textbox',{name:'Outcome',exact:true}).fill(objective)
+      await outcome.getByRole('combobox',{name:'Project',exact:true}).selectOption({label:'billing · workshop'})
+      await outcome.getByRole('button',{name:'Ask Gaffer for a plan',exact:true}).click()
+      await expect.poll(()=>f.box.plans.length,{timeout:15000}).toBe(1)
+      const held=outcome.getByText('workshop has no free microVM place',{exact:false}).first()
+      await expect(held).toBeVisible()
+      await expect(outcome.getByRole('link',{name:'Clean up microVMs (opens a new tab)',exact:true})).toHaveAttribute('href','/account/maintenance')
+      expect(await outcome.evaluate(el=>el.scrollWidth<=el.clientWidth)).toBe(true)
+      await outcome.screenshot({path:`${shots}/gaffer-outcome-microvm-full-${width}-${theme}.png`})
+      await outcome.getByRole('button',{name:'Back',exact:true}).click()
+      const runs=outcome.getByRole('radiogroup',{name:'Runs',exact:true})
+      await outcome.locator('details.advanced > summary').click()
+      await runs.getByRole('radio',{name:'On the machine',exact:true}).check()
+      const before=reads
+      await outcome.getByRole('button',{name:'Resume pipeline edits'}).click()
+      await expect.poll(()=>reads).toBeGreaterThan(before)
+      const review=outcome.getByRole('button',{name:'Review 2 pipelines',exact:true})
+      await expect(review).toBeEnabled();await expect(held).toHaveCount(0)
+      // The other way there, from the plan itself.
+      await outcome.getByRole('button',{name:'Back',exact:true}).click()
+      await outcome.locator('details.advanced > summary').click()
+      await expect(runs.getByRole('radio',{name:'On the machine',exact:true})).toBeChecked()
+      await runs.getByRole('radio',{name:'In a reet microVM',exact:true}).check()
+      await outcome.getByRole('button',{name:'Resume pipeline edits'}).click()
+      await expect(held).toBeVisible();await expect(review).toBeDisabled()
+      await outcome.getByRole('button',{name:'Run on workshop itself',exact:true}).click()
+      await expect(held).toHaveCount(0);await review.click()
+      await outcome.getByRole('button',{name:/^Approve and start/}).click()
+      await expect.poll(()=>f.box.approved.length,{timeout:15000}).toBe(1)
+      expect(f.box.approved[0].eachInVm??false).toBe(false)
+      expect(w.errors).toEqual([])
+    } finally { await w.context.close() }
+  }
   // A repository already cloned there is used as it is: nothing is cloned again.
   {
     const f=fixture()

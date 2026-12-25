@@ -15,81 +15,105 @@ import (
 	"github.com/eyupio/reet.sh/internal/terminalproto"
 )
 
-// Machine maintenance: housekeeping that is safe to repeat. Today it has one
-// task, cleaning up the worktrees of finished sessions; each task has its own
-// settings and last-run summary so others (log pruning, update checks) can sit
-// beside it. A manual sweep shows what it found and removes only what the
+// Machine maintenance: housekeeping that is safe to repeat. It has two tasks,
+// cleaning up the worktrees of finished sessions and the microVMs nothing uses
+// (maintenance_vms.go); each has its own settings and last-run summary so
+// others (log pruning, update checks) can sit beside them. A manual worktree
+// sweep shows what it found and removes only what the
 // person picked. The scheduled sweep is a safety net and removes only a
 // worktree that holds nothing the person has not already saved: no
 // uncommitted changes, no commits on no branch, no hidden edits and no nested
 // repository. Anything else is left for a person to review.
 const (
-	maintWorktreeEnabledKey  = "maintenance_worktrees_enabled"
-	maintWorktreeIntervalKey = "maintenance_worktrees_interval_hours"
-	maintWorktreeAgeKey      = "maintenance_worktrees_min_age_days"
-	maintWorktreeLastKey     = "maintenance_worktrees_last_run"
-	maintWorktreeByKey       = "maintenance_worktrees_changed_by"
-
 	maintDefaultIntervalHours = 24
-	maintDefaultMinAgeDays    = 1
 	maintMaxCandidates        = 100
 	maintMaxClean             = 50
 	maintSweepTimeout         = 10 * time.Minute
 	maintCheckEvery           = 15 * time.Minute
 )
 
-type worktreeMaintenanceSettings struct {
+// maintTask is one scheduled task: name starts its settings' keys and its settings events, and minAgeDays is what it
+// waits when nobody chose.
+type maintTask struct {
+	name       string
+	minAgeDays int
+}
+
+var (
+	maintWorktrees = maintTask{"worktrees", 1}
+	maintVMs       = maintTask{"vms", 7}
+)
+
+func (t maintTask) key(setting string) string { return "maintenance_" + t.name + "_" + setting }
+
+type maintSettings struct {
 	Enabled       bool   `json:"enabled"`
 	IntervalHours int    `json:"intervalHours"`
 	MinAgeDays    int    `json:"minAgeDays"`
 	ChangedBy     string `json:"changedBy,omitempty"`
 }
 
-// worktreeSweepSummary is what the last scheduled sweep did.
-type worktreeSweepSummary struct {
+// sweepSummary is what a task's last scheduled run did.
+type sweepSummary struct {
 	At          int64 `json:"at"`
 	Removed     int   `json:"removed"`
 	Review      int   `json:"review"`
 	Unreachable int   `json:"unreachable"`
 	Failed      int   `json:"failed"`
+	// Due is how many the first run of the microVM task found and left for the next.
+	Due int `json:"due,omitempty"`
 }
 
-func (s *server) worktreeMaintenanceSettings() worktreeMaintenanceSettings {
+func (s *server) maintSettings(t maintTask) maintSettings {
 	// On unless an admin turned it off: a finished session's clean worktree
 	// must not be left behind for want of a setting nobody saved.
-	out := worktreeMaintenanceSettings{Enabled: true, IntervalHours: maintDefaultIntervalHours, MinAgeDays: maintDefaultMinAgeDays}
-	if v, _ := s.st.GetSetting(maintWorktreeEnabledKey); v == "0" {
-		out.Enabled = false
-	}
-	if n, err := strconv.Atoi(settingOr(s, maintWorktreeIntervalKey)); err == nil && n >= 1 && n <= 24*30 {
+	out := maintSettings{Enabled: settingOr(s, t.key("enabled")) != "0", IntervalHours: maintDefaultIntervalHours, MinAgeDays: t.minAgeDays}
+	if n, err := strconv.Atoi(settingOr(s, t.key("interval_hours"))); err == nil && n >= 1 && n <= 24*30 {
 		out.IntervalHours = n
 	}
-	if n, err := strconv.Atoi(settingOr(s, maintWorktreeAgeKey)); err == nil && n >= 0 && n <= 365 {
+	if n, err := strconv.Atoi(settingOr(s, t.key("min_age_days"))); err == nil && n >= 0 && n <= 365 {
 		out.MinAgeDays = n
 	}
-	out.ChangedBy, _ = s.st.GetSetting(maintWorktreeByKey)
+	out.ChangedBy = settingOr(s, t.key("changed_by"))
 	return out
 }
 
 func settingOr(s *server, key string) string { v, _ := s.st.GetSetting(key); return v }
 
-func (s *server) worktreeSweepLast() *worktreeSweepSummary {
-	raw, _ := s.st.GetSetting(maintWorktreeLastKey)
+func (s *server) lastSweep(t maintTask) *sweepSummary {
+	raw := settingOr(s, t.key("last_run"))
 	if raw == "" {
 		return nil
 	}
-	var out worktreeSweepSummary
+	var out sweepSummary
 	if json.Unmarshal([]byte(raw), &out) != nil {
 		return nil
 	}
 	return &out
 }
 
-func (s *server) maintenanceGet(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, http.StatusOK, map[string]any{"worktrees": s.worktreeMaintenanceSettings(), "lastRun": s.worktreeSweepLast()})
+// sweepDue reports whether t is on and its interval has passed since last.
+func (s *server) sweepDue(t maintTask, last *sweepSummary, now time.Time) bool {
+	cfg := s.maintSettings(t)
+	return cfg.Enabled && (last == nil || now.Sub(time.UnixMilli(last.At)) >= time.Duration(cfg.IntervalHours)*time.Hour)
 }
 
-func (s *server) maintenancePut(w http.ResponseWriter, r *http.Request) {
+func (s *server) saveSweep(t maintTask, sum sweepSummary) {
+	if raw, err := json.Marshal(sum); err == nil {
+		_ = s.st.SetSetting(t.key("last_run"), string(raw))
+	}
+}
+
+func (s *server) maintenanceGet(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, http.StatusOK, map[string]any{"worktrees": s.maintSettings(maintWorktrees), "lastRun": s.lastSweep(maintWorktrees),
+		"vms": s.maintSettings(maintVMs), "vmsLastRun": s.lastSweep(maintVMs)})
+}
+
+func (s *server) maintenancePut(t maintTask) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) { s.changeMaintenance(w, r, t) }
+}
+
+func (s *server) changeMaintenance(w http.ResponseWriter, r *http.Request, t maintTask) {
 	var in struct {
 		Enabled       *bool `json:"enabled"`
 		IntervalHours *int  `json:"intervalHours"`
@@ -110,17 +134,17 @@ func (s *server) maintenancePut(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "minAgeDays must be between 0 and 365")
 		return
 	}
-	set := map[string]string{maintWorktreeByKey: s.currentUser(r).Name}
+	set := map[string]string{t.key("changed_by"): s.currentUser(r).Name}
 	action := "maintenance-settings"
 	if in.Enabled != nil {
-		set[maintWorktreeEnabledKey] = map[bool]string{true: "1", false: "0"}[*in.Enabled]
-		action = map[bool]string{true: "maintenance-worktrees-on", false: "maintenance-worktrees-off"}[*in.Enabled]
+		set[t.key("enabled")] = map[bool]string{true: "1", false: "0"}[*in.Enabled]
+		action = "maintenance-" + t.name + map[bool]string{true: "-on", false: "-off"}[*in.Enabled]
 	}
 	if in.IntervalHours != nil {
-		set[maintWorktreeIntervalKey] = strconv.Itoa(*in.IntervalHours)
+		set[t.key("interval_hours")] = strconv.Itoa(*in.IntervalHours)
 	}
 	if in.MinAgeDays != nil {
-		set[maintWorktreeAgeKey] = strconv.Itoa(*in.MinAgeDays)
+		set[t.key("min_age_days")] = strconv.Itoa(*in.MinAgeDays)
 	}
 	if err := s.st.SetSettings(set); err != nil {
 		writeErr(w, http.StatusInternalServerError, err.Error())
@@ -324,7 +348,7 @@ func (s *server) maintenanceWorktreeScan(w http.ResponseWriter, r *http.Request)
 	if !terminalOptionalJSON(w, r, &in) {
 		return
 	}
-	age := s.worktreeMaintenanceSettings().MinAgeDays
+	age := s.maintSettings(maintWorktrees).MinAgeDays
 	if in.MinAgeDays != nil {
 		if *in.MinAgeDays < 0 || *in.MinAgeDays > 365 {
 			writeErr(w, http.StatusBadRequest, "minAgeDays must be between 0 and 365")
@@ -394,7 +418,7 @@ func (s *server) maintenanceWorktreeClean(w http.ResponseWriter, r *http.Request
 }
 
 // maintenanceWorker runs the scheduled sweeps. It wakes every few minutes and
-// sweeps only when the setting is on and the interval has passed.
+// runs each only when it is on and its interval has passed.
 func (s *server) maintenanceWorker() {
 	ticker := time.NewTicker(maintCheckEvery)
 	defer ticker.Stop()
@@ -419,25 +443,27 @@ func (s *server) runScheduledMaintenance(now time.Time) {
 	if s.st.Fenced() {
 		return
 	}
-	cfg := s.worktreeMaintenanceSettings()
-	if !cfg.Enabled {
-		return
+	if s.sweepDue(maintWorktrees, s.lastSweep(maintWorktrees), now) {
+		s.runWorktreeSweep(now)
 	}
-	if last := s.worktreeSweepLast(); last != nil && now.Sub(time.UnixMilli(last.At)) < time.Duration(cfg.IntervalHours)*time.Hour {
-		return
+	if last := s.lastSweep(maintVMs); s.sweepDue(maintVMs, last, now) {
+		s.runVMSweep(now, last == nil)
 	}
+}
+
+func (s *server) runWorktreeSweep(now time.Time) {
 	users, err := s.st.ListUsers()
 	if err != nil {
 		return
 	}
 	ctx, cancel := context.WithTimeout(s.baseContext(), maintSweepTimeout)
 	defer cancel()
-	sum := worktreeSweepSummary{At: now.UnixMilli()}
+	sum := sweepSummary{At: now.UnixMilli()}
 	for _, u := range users {
 		if u.DisabledAt != 0 || u.Role == "viewer" {
 			continue
 		}
-		items, _, err := s.sweepWorktrees(ctx, u.ID, cfg.MinAgeDays, true, true)
+		items, _, err := s.sweepWorktrees(ctx, u.ID, s.maintSettings(maintWorktrees).MinAgeDays, true, true)
 		if err != nil {
 			sum.Failed++
 			continue
@@ -456,9 +482,7 @@ func (s *server) runScheduledMaintenance(now time.Time) {
 			s.event(u.ID, "maintenance", "worktree-sweep", "", map[string]int{"removed": countRemoved(items), "needsReview": len(items) - countRemoved(items)})
 		}
 	}
-	if raw, err := json.Marshal(sum); err == nil {
-		_ = s.st.SetSetting(maintWorktreeLastKey, string(raw))
-	}
+	s.saveSweep(maintWorktrees, sum)
 }
 
 func countRemoved(items []sweepItem) int {

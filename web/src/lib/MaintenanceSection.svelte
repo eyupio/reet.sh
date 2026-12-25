@@ -1,14 +1,15 @@
 <script lang="ts">
   import { onMount } from 'svelte'
-  import { cleanWorktrees, maintenanceState, scanWorktrees, setWorktreeMaintenance, TerminalError, type MaintenanceState, type SweepItem } from './terminal/api'
+  import { cleanWorktrees, maintenanceState, scanWorktrees, setMaintenance, TerminalError, type MaintenanceRun, type MaintenanceState, type MaintenanceTask, type SweepItem } from './terminal/api'
   import { cleanable, itemKey, needsReview, sweepReason } from './maintenance'
-  import { elapsed } from './time'
+  import { agoLabel, elapsed } from './time'
+  import MaintenanceVMs from './MaintenanceVMs.svelte'
   import WorktreeDialog from './WorktreeDialog.svelte'
   import type { RunMember } from './projects'
 
-  // Machine maintenance. Today: the worktrees of finished sessions. A sweep lists them with what the machine found; Clean
+  // Machine maintenance: the microVMs there are (MaintenanceVMs) and the worktrees of finished sessions. A sweep lists the worktrees with what the machine found; Clean
   // removes the ones with nothing unsaved. Worktrees with unsaved work are never removed here: Review opens the worktree's own
-  // dialog, which warns about the changes and whether a pull request exists. The schedule is a safety net with the same rule.
+  // dialog, which warns about the changes and whether a pull request exists. Each has a schedule, a safety net with its own rule.
   let { admin = false, onsignedout }: { admin?: boolean; onsignedout?: (e: unknown) => void } = $props()
 
   let settings = $state<MaintenanceState | null>(null)
@@ -16,7 +17,7 @@
   let more = $state(false)
   let picked = $state<Record<string, boolean>>({})
   let busy = $state<'' | 'loading' | 'scanning' | 'cleaning' | 'saving'>('loading')
-  let message = $state(''), failed = $state(false)
+  let message = $state(''), failed = $state(false), saved = $state('')
   let reviewing = $state<{ item: SweepItem; opener: HTMLElement | null } | null>(null)
   const life = new AbortController()
 
@@ -62,10 +63,10 @@
     } catch (e) { fail(e, "Couldn't clean up just now.") } finally { if (!life.signal.aborted) busy = '' }
   }
 
-  async function save(change: Parameters<typeof setWorktreeMaintenance>[0]) {
+  async function save(task: 'worktrees' | 'vms', change: Partial<MaintenanceTask>) {
     if (busy) return
-    busy = 'saving'; failed = false
-    try { settings = await setWorktreeMaintenance(change, life.signal); message = 'Saved.' } catch (e) { fail(e, "Couldn't save that.") } finally { if (!life.signal.aborted) busy = '' }
+    busy = 'saving'; failed = false; saved = ''
+    try { settings = await setMaintenance(task, change, life.signal); saved = 'Saved.' } catch (e) { fail(e, "Couldn't save that.") } finally { if (!life.signal.aborted) busy = '' }
   }
 
   const memberOf = (i: SweepItem): RunMember => ({ position: 0, host: i.agentId, dir: '', tool: '', model: '', state: 'started', code: '', sentence: '', sessionId: i.sessionId,
@@ -73,9 +74,26 @@
   const age = (i: SweepItem) => i.endedAt ? `ended ${elapsed(i.endedAt)}` : ''
 </script>
 
+{#snippet schedule(task: 'worktrees' | 'vms', now: MaintenanceTask, last: MaintenanceRun | null, label: string, since: string, what: string)}
+  <fieldset class="task" aria-label={label} disabled={!admin || !!busy}>
+    <label class="line"><input type="checkbox" checked={now.enabled} onchange={e => void save(task, { enabled: e.currentTarget.checked })} /> <span>{label}</span></label>
+    <p>{what}</p>
+    <div class="line">
+      <label>Every <select value={String(now.intervalHours)} onchange={e => void save(task, { intervalHours: Number(e.currentTarget.value) })}>
+        {#each [[6, '6 hours'], [24, 'day'], [168, 'week']] as [h, name] (h)}<option value={String(h)}>{name}</option>{/each}</select></label>
+      <label>{since} <select value={String(now.minAgeDays)} onchange={e => void save(task, { minAgeDays: Number(e.currentTarget.value) })}>
+        {#each [[0, 'any time'], [1, '1 day'], [7, '7 days'], [30, '30 days']] as [d, name] (d)}<option value={String(d)}>{name} ago</option>{/each}</select></label>
+    </div>
+    {#if last}<p class="hint">Last run {agoLabel(last.at)}: removed {last.removed}{last.review ? `, ${last.review} to review` : ''}{last.due ? `, ${last.due} to go at the next run` : ''}{last.failed && task === 'vms' ? `, ${last.failed} could not be destroyed` : ''}{last.unreachable ? `, ${last.unreachable} on machines that were offline` : ''}.</p>
+    {:else if now.enabled}<p class="hint">It hasn't run yet.</p>{/if}
+  </fieldset>
+{/snippet}
+
 <section class="maint" aria-labelledby="maint-title">
   <h2 id="maint-title">Maintenance</h2>
-  <p class="lede">Housekeeping for your machines. It removes only what you have already saved, and keeps every branch.</p>
+  <p class="lede">Housekeeping for your machines. A worktree goes only when its work is saved, and every branch is kept. A microVM goes with what is in it.</p>
+
+  <MaintenanceVMs {onsignedout} />
 
   <div class="card">
     <h3>Worktrees</h3>
@@ -109,18 +127,12 @@
 
   <div class="card">
     <h3>Scheduled clean-up</h3>
-    <p>A safety net. On a schedule, reet removes the worktrees of finished sessions that hold nothing unsaved. Anything with uncommitted changes, unreferenced commits or other doubts is left for you to review. Every removal is in Activity.</p>
+    <p>A safety net for what was left behind. Every removal is in Activity.</p>
     {#if settings}
-      <label class="line"><input type="checkbox" checked={settings.worktrees.enabled} disabled={!admin || !!busy} onchange={e => void save({ enabled: e.currentTarget.checked })} /> <span>Clean up worktrees automatically</span></label>
-      <div class="line">
-        <label>Every <select disabled={!admin || !!busy} value={String(settings.worktrees.intervalHours)} onchange={e => void save({ intervalHours: Number(e.currentTarget.value) })}>
-          {#each [[6, '6 hours'], [24, 'day'], [168, 'week']] as [h, label] (h)}<option value={String(h)}>{label}</option>{/each}</select></label>
-        <label>for sessions finished over <select disabled={!admin || !!busy} value={String(settings.worktrees.minAgeDays)} onchange={e => void save({ minAgeDays: Number(e.currentTarget.value) })}>
-          {#each [[0, 'any time'], [1, '1 day'], [7, '7 days'], [30, '30 days']] as [d, label] (d)}<option value={String(d)}>{label} ago</option>{/each}</select></label>
-      </div>
+      {@render schedule('worktrees', settings.worktrees, settings.lastRun, 'Clean up worktrees automatically', 'for sessions finished over', 'Removes the worktrees of finished sessions that hold nothing unsaved. Anything with uncommitted changes, unreferenced commits or other doubts is left for you to review.')}
+      {@render schedule('vms', settings.vms, settings.vmsLastRun, 'Clean up microVMs automatically', 'when last used over', 'Destroys the microVMs reet made that nothing uses, with any work in them that isn’t on GitHub. One you made by hand, one whose project you kept and a copied folder that has not come back are left for you.')}
       {#if !admin}<p class="hint">Only an owner or admin can change the schedule.</p>{/if}
-      {#if settings.lastRun}<p class="hint">Last run {elapsed(settings.lastRun.at)}: removed {settings.lastRun.removed}, {settings.lastRun.review} to review{settings.lastRun.unreachable ? `, ${settings.lastRun.unreachable} on machines that were offline` : ''}.</p>
-      {:else if settings.worktrees.enabled}<p class="hint">It hasn't run yet.</p>{/if}
+      <p class="hint" role="status">{saved}</p>
     {/if}
   </div>
 </section>
@@ -132,22 +144,24 @@
 <style>
   .maint { display: grid; gap: 16px; }
   h2 { margin: 0; font: 500 1.5rem/1.2 var(--serif); }
-  h3 { margin: 0 0 6px; font-size: 1.05rem; }
+  .maint :global(h3) { margin: 0 0 6px; font-size: 1.05rem; }
   h4 { margin: 14px 0 6px; font-size: .9rem; color: var(--muted); }
-  .lede, .card p { color: var(--muted); font-size: .88rem; line-height: 1.5; margin: 0 0 10px; }
-  .card { padding: 18px; border: 1px solid var(--line); border-radius: 12px; background: var(--card); }
-  .row, .line { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; margin: 8px 0; }
+  .lede, .maint :global(.card p) { color: var(--muted); font-size: .88rem; line-height: 1.5; margin: 0 0 10px; }
+  .maint :global(.card) { padding: 18px; border: 1px solid var(--line); border-radius: 12px; background: var(--card); }
+  .maint :global(.row), .line { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; margin: 8px 0; }
   .line select { margin: 0 4px; }
-  .status { min-height: 1.4em; }
-  .bad { color: var(--bad); }
+  .task { margin: 14px 0 0; padding: 14px 0 0; border: 0; border-top: 1px solid var(--line); min-width: 0; }
+  @media (pointer: coarse) { label.line { min-height: 44px; margin: 0; } }
+  .maint :global(.status) { min-height: 1.4em; }
+  .maint :global(.bad) { color: var(--bad); }
   .hint { font-size: 0.875rem; }
-  .list { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
-  .list li { padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); }
-  .list label { display: flex; gap: 10px; align-items: flex-start; cursor: pointer; }
-  .list input { margin-top: 3px; }
+  .maint :global(.list) { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+  .maint :global(.list li) { padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); }
+  .maint :global(.list label) { display: flex; gap: 10px; align-items: flex-start; cursor: pointer; }
+  .maint :global(.list input) { margin-top: 3px; }
   .review { display: flex; justify-content: space-between; gap: 12px; align-items: flex-start; }
-  .list span { display: grid; gap: 2px; min-width: 0; overflow-wrap: anywhere; }
-  .list small { color: var(--muted); font-size: 0.875rem; }
-  .list small.bad { color: var(--bad); }
+  .maint :global(.list span) { display: grid; gap: 2px; min-width: 0; overflow-wrap: anywhere; }
+  .maint :global(.list small) { color: var(--muted); font-size: 0.875rem; }
+  .maint :global(.list small.bad) { color: var(--bad); }
   .mono { font-family: var(--mono); }
 </style>

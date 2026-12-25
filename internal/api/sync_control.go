@@ -370,7 +370,7 @@ func (s *server) startVMAgain(w http.ResponseWriter, r *http.Request, id string)
 		return
 	}
 	s.clearVMKept(uid, vm, host)
-	vmUsed(id)
+	s.vmStartedAgain(uid, id, time.Now())
 	s.eventRequest(r, "vm-start", "", map[string]string{"agent": id, "vm": name, "host": host.Host})
 	s.syncState(w, r)
 }
@@ -414,6 +414,12 @@ func (s *server) wakeKeptVM(ctx context.Context, uid int64, id string) string {
 	vmUsed(id)
 	s.event(uid, "ui", "vm-start", "", map[string]string{"agent": id, "vm": name, "host": host.Host, "because": "a session was started on it"})
 	return ""
+}
+
+// vmWaking reports whether the kept VM id is being started again for a session.
+func (s *server) vmWaking(id string) bool {
+	lock, ok := s.vmWakes.Load(id)
+	return ok && len(lock.(chan struct{})) > 0
 }
 
 // workIsBack is why host's VM name is not started again: its work came back, and what is done there next would not

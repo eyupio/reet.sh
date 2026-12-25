@@ -122,7 +122,7 @@ try {
    await expect(runs(dialog).getByRole('radio', {name:'On the machine', exact:true})).not.toBeChecked()
    await expect(runs(dialog).getByText(FRESH, {exact:true})).toBeVisible()
    await dialog.getByRole('combobox', {name:'Repository', exact:true}).fill('acme/site')
-   await expect(dialog.getByText("reet destroys the microVM once its sessions are done, unless its clone holds work that isn't on GitHub.", {exact:true})).toBeVisible()
+   await expect(dialog.getByText("reet destroys the microVM once its sessions are done, with anything in it that isn't on GitHub.", {exact:true})).toBeVisible()
    await expect(plan(dialog)).toHaveText(['New reet microVM on studio', 'Clone acme/site', 'As set for studio', 'Claude Code, in a terminal'])
    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), 'no sideways scroll').toBe(true)
    if (shots) await page.screenshot({path:`${shots}/vm-start-${width}-${theme}.png`})
@@ -673,7 +673,7 @@ try {
  }
  // A saved project with a repository on GitHub is offered the microVM too, and it is the choice already made. The start names
  // the project, which is how its clone gets the project's settings, and the branch it starts from.
- const SAVED_LINE = "The agent works on a branch from develop. Work in /home/u/site that isn't on GitHub is not in the clone. reet destroys the microVM once its sessions are done, unless the clone holds work that isn't on GitHub."
+ const SAVED_LINE = "The agent works on a branch from develop. Work in /home/u/site that isn't on GitHub is not in the clone. reet destroys the microVM once its sessions are done, with anything in it that isn't on GitHub."
  for (const [width, theme] of [[390,'dark'],[1440,'light']]) {
   const {page, context, dialog, posts, errors} = await open({width, theme, extra:able, ...saved})
   try {

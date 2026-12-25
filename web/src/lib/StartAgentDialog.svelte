@@ -1135,7 +1135,7 @@
     <div class="field">
      <label for={`${id}-gh-repo`}>Repository</label>
      <RepoField id={`${id}-gh-repo`} {machine} bind:value={ghRepo} problem={ghProblem} disabled={locked} onleave={() => (ghLeft = true)} onsignedout={(e) => onsignedout?.(e)} />
-     {#if inVM && ghParsed && machine}<p class="hint">reet destroys the microVM once its sessions are done, unless its clone holds work that isn't on GitHub.</p>
+     {#if inVM && ghParsed && machine}<p class="hint">reet destroys the microVM once its sessions are done, with anything in it that isn't on GitHub.</p>
      {:else if known}<p class="hint">Starts in your project {known.name}, {known.dir}.</p>
      {:else if ghParsed && machine}<p class="hint">reet clones it to {cloneFolder(ghParsed)} on {machine.host} and starts the agent there. Once its sessions are done reet removes the clone, unless that would lose work.</p>{/if}
     </div>
@@ -1166,7 +1166,7 @@
     </div>
    {/if}
    <RunsChoice {id} choice={blocked && !runs?.offer ? undefined : kept && runs ? { ...runs, line: `Starts in ${keptName}, which has the code.` } : runs} describedby={savedInVM && from === 'github' ? `${id}-clone-hint` : ''} host={machine?.host ?? ''} {onMachine} {from} disabled={locked} onchange={next => { onMachine = next.onMachine; from = next.from; edited() }} more={kept ? newVM : undefined} />
-   {#if savedInVM && pickedProject && from === 'github'}<p class="hint" id={`${id}-clone-hint`}>{pickedProject.baseBranch ? `The agent works on a branch from ${pickedProject.baseBranch}. ` : ''}Work in {pickedProject.dir} that isn't on GitHub is not in the clone. reet destroys the microVM once its sessions are done, unless the clone holds work that isn't on GitHub.</p>{/if}
+   {#if savedInVM && pickedProject && from === 'github'}<p class="hint" id={`${id}-clone-hint`}>{pickedProject.baseBranch ? `The agent works on a branch from ${pickedProject.baseBranch}. ` : ''}Work in {pickedProject.dir} that isn't on GitHub is not in the clone. reet destroys the microVM once its sessions are done, with anything in it that isn't on GitHub.</p>{/if}
    {#if launchesInWorktree && !savedInVM}
     <LatestCodeChoice agentId={machine!.agentId} host={machine!.host} dir={pickedProject!.dir} base={launchBranch}
       value={latestChoice} disabled={locked}

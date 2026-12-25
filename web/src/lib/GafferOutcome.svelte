@@ -280,20 +280,19 @@
   // for the machine. The controller makes each one when its pipeline's first stage starts. Only the way that plans
   // with Gaffer asks: a work order names its project and a template its own launch.
   let onMachine = $state(false)
-  // Back to the VM, which is offered first, when the machine or project changes.
-  $effect(() => { void machine?.agentId; void project?.id; void github; untrack(() => { onMachine = false }) })
   const projectRepo = $derived(project?.origin || project?.remote || '')
   const runs = $derived(route === 'gaffer' && !pastedOrder && !addTo && !template
     ? vmChoice(machine ?? undefined, { repo: github ? 'github' : projectRepo, folder: false, pipelines: true, project: project?.name }) : undefined)
   const inVM = $derived(!!runs?.offer && (!onMachine || !!runs.only))
   const hasMerge = $derived(pathway ? pathway.stages.some(stage => stage.kind === 'merge') : sessions.some(item => item.stages?.includes('merge')))
-  // The host's live VMs, as the machine list leaves them out: only these count against the free microVM places.
-  const hostVMs = $derived(machine ? vms.filter(vm => vm.parentId === machine!.agentId && !vm.gone) : [])
+  // The host's VMs that take a place, as the controller counts them: a kept one is shut down and takes none.
+  const hostVMs = $derived(machine ? vms.filter(vm => vm.parentId === machine!.agentId && !vm.gone && !vm.kept) : [])
   const vmFree = $derived(inVM && machine?.capabilities?.vmHost ? Math.max(0, machine.capabilities.vmHost.maxVMs - hostVMs.length) : null)
+  const vmFull = $derived(sessions.length > 0 && vmFree !== null && vmFree < sessions.length)
   const vmBlocker = $derived.by(() => {
     if (!inVM || !machine) return ''
-    if (sessions.length && vmFree !== null && vmFree < sessions.length) {
-      return `The machine has ${vmFree} free microVM ${vmFree === 1 ? 'place' : 'places'} and this plan has ${sessions.length} ${sessions.length === 1 ? 'pipeline' : 'pipelines'}. Remove some pipelines, or free a place on Machines.`
+    if (vmFull) {
+      return `${machine.host} has ${vmFree || 'no'} free microVM ${vmFree && vmFree > 1 ? 'places' : 'place'} and this plan needs ${sessions.length}. Free a place${vmFree ? ', or plan fewer pipelines' : ''}.`
     }
     if (hasMerge && machine.capabilities?.vmHost && !(machine.capabilities.vmHost.signIns ?? []).includes('GH_TOKEN')) {
       return 'A microVM merges with a GitHub sign-in, and the machine hands none to its VMs. Set one with reet agent vm signin set GH_TOKEN there, or remove the merge stage.'
@@ -1957,7 +1956,7 @@
       </div>
       <aside class="work-side" aria-label="Launch choices">
       {#if sessions.length && (vmBlocker || launch.ready + launch.look + launch.blocked + launch.reading)}<section class="sheet-row" aria-labelledby={`${formId}-sheet-ready`}><h4 id={`${formId}-sheet-ready`}>Ready</h4><div>
-        {#if vmBlocker}<p class="launch stop"><span aria-hidden="true">✕</span> <Sentence text={vmBlocker} /></p>{/if}
+        {#if vmBlocker}<p class="launch stop"><span aria-hidden="true">✕</span> <Sentence text={vmBlocker} /></p>{@render vmWayOut()}{/if}
         {#if launch.ready + launch.look + launch.blocked + launch.reading}<p class="launch" class:look={launch.look > 0 || launch.waiting > 0} class:ok={!launch.look && !launch.waiting && !launch.reading}><span aria-hidden="true">{launch.waiting ? '!' : launch.look ? '!' : launch.reading ? '…' : '✓'}</span> On {machine?.host || 'the machine'}: {launch.text}</p>{/if}
       </div></section>{/if}
       {#if sessions.length}<section class="sheet-row" aria-labelledby={`${formId}-sheet-access`}><h4 id={`${formId}-sheet-access`}>Access</h4><div>
@@ -2024,12 +2023,19 @@
           <textarea id={`${formId}-objective`} aria-label={label} bind:value={objective} rows="4" maxlength="65536" {placeholder} disabled={planning || reading} onpaste={pasted} oninput={() => { orderProblems = [] }} bind:this={objectiveBox}></textarea>
           {#if orderProblems.length}<ul class="warning order-problems" aria-label="Problems in the work order" tabindex="-1" bind:this={problemList}>{#each orderProblems as problem, at (at)}<li>{problem.line ? `Line ${problem.line}: ` : ''}{problem.text}</li>{/each}</ul>{/if}
 {/snippet}
+<!-- What a plan held for want of a place can do about it. The list opens in a new tab: this page keeps the plan, and reads the places again by itself. -->
+{#snippet vmWayOut()}
+          {#if vmFull}<p class="way-out">
+            {#if !runs?.only}<button class="btn" type="button" disabled={busy} onclick={() => { onMachine = true }}>Run on {machine?.host} itself</button>{/if}
+            <a class="btn" href="/account/maintenance" target="_blank" rel="noopener">Clean up microVMs<span class="sr-only"> (opens a new tab)</span></a>
+          </p>{/if}
+{/snippet}
 {#snippet runsChoice()}
           {#if runs}
             <RunsChoice id={formId} choice={runs} host={machine?.host ?? ''} {onMachine} from="github" disabled={planning || cloning} onchange={next => { onMachine = next.onMachine }} />
             {#if runs.offer && inVM}
               <p class="hint">Each pipeline gets one of its own when its first stage starts, and only the agents in its template are there.</p>
-              <p class="hint">Each microVM clones {github && ghParsed ? `${ghParsed.owner}/${ghParsed.repo}` : projectRepo} from GitHub, so work in {project?.dir ?? 'the project’s folder'} that isn’t on GitHub is not in it. reet destroys a microVM some time after its pipeline is done, unless its clone holds work that isn’t on GitHub.</p>
+              <p class="hint">Each microVM clones {github && ghParsed ? `${ghParsed.owner}/${ghParsed.repo}` : projectRepo} from GitHub, so work in {project?.dir ?? 'the project’s folder'} that isn’t on GitHub is not in it. reet destroys a microVM once its pipeline is done, with anything in it that isn’t on GitHub.</p>
             {/if}
           {/if}
 {/snippet}
@@ -2053,13 +2059,13 @@
 {/snippet}
 {#snippet where(part: '' | 'project' | 'rest' = '')}
           <div class="where"><div class="pair" class:full={part === ''}>
-            {#if part !== 'rest'}<div class="field f-project"><label>Project<select aria-label="Project" bind:value={projectId} bind:this={projectSelect} disabled={planning || cloning} aria-describedby={unmatched && step === 'objective' ? `${formId}-unmatched` : undefined}>
+            {#if part !== 'rest'}<div class="field f-project"><label>Project<select aria-label="Project" bind:value={projectId} onchange={() => { onMachine = false }} bind:this={projectSelect} disabled={planning || cloning} aria-describedby={unmatched && step === 'objective' ? `${formId}-unmatched` : undefined}>
               <option value="">Choose a project…</option>
               {#each projects as item (item.id)}<option value={item.id}>{item.name}{item.machine ? ` · ${item.machine}` : ''}</option>{/each}
               {#if !template && step === 'objective'}<option value={GITHUB}>A repository from GitHub…</option>{/if}
             </select></label>
             {#if unmatched && step === 'objective'}<p class="warning" id={`${formId}-unmatched`} role="status">The work order names “{unmatched}”, which does not match exactly one of your projects. Choose the project it should run in, then read the work order again.</p>{/if}</div>
-            {#if github}<label class="f-machine">Machine<select aria-label="Machine" bind:value={ghHost} disabled={planning || cloning || !cloners.length}>
+            {#if github}<label class="f-machine">Machine<select aria-label="Machine" bind:value={ghHost} onchange={() => { onMachine = false }} disabled={planning || cloning || !cloners.length}>
               {#if !ghHost}<option value="" disabled>{cloners.length ? 'Choose a machine…' : 'None can clone'}</option>{/if}
               {#each cloners as item (item.agentId)}<option value={item.agentId}>{item.host}</option>{/each}
             </select></label>{/if}{#if part === ''}{@render sessionsField()}{/if}{/if}
@@ -2108,7 +2114,7 @@
 <!-- What each stage would run on, before the person starts. A blocker here holds the start, for a template as for a plan, and opens the crew editor. -->
 {#snippet readinessPanel()}
       {#if vmBlocker || (!(pathway && crewRead === 'reading') && launch.ready + launch.look + launch.blocked + launch.reading)}<section class="readiness" aria-label="Launch readiness">
-        {#if vmBlocker}<p class="launch stop"><strong>MicroVM.</strong> <span aria-hidden="true">✕</span> <Sentence text={vmBlocker} /></p>{/if}
+        {#if vmBlocker}<p class="launch stop"><strong>MicroVM.</strong> <span aria-hidden="true">✕</span> <Sentence text={vmBlocker} /></p>{@render vmWayOut()}{/if}
         {#if !(pathway && crewRead === 'reading') && launch.ready + launch.look + launch.blocked + launch.reading}<p class="launch" class:ok={!launch.blocked && !launch.waiting && !launch.look && !launch.reading} class:look={(launch.look > 0 && !launch.blocked) || (launch.blocked > 0 && launch.waiting === launch.blocked)} class:stop={launch.blocked > launch.waiting}><strong>Launch readiness{machine ? ` on ${machine.host}` : ''}.</strong> <span aria-hidden="true">{launch.blocked > launch.waiting ? '✕' : launch.waiting ? '!' : launch.look ? '!' : launch.reading ? '…' : '✓'}</span> {launch.text}</p>
         {#if launch.causes.length}<ul>{#each launch.causes as cause (cause.text)}<li class={cause.waiting ? 'waiting' : cause.level}>
           <span class="mark" aria-hidden="true">{cause.waiting ? '!' : cause.level === 'blocked' ? '✕' : cause.level === 'look' ? '!' : '·'}</span>
@@ -2263,6 +2269,7 @@
   @media(max-width:479px){.saved-crew-list>div{grid-template-columns:4.5rem minmax(0,1fr)}}
   .permissions .runs dd{display:flex;align-items:flex-start;gap:8px}.vm-badge{flex:none;display:inline-grid;place-items:center;width:26px;height:26px;margin-top:-2px;border:1px solid color-mix(in srgb,var(--repo) 45%,var(--line));border-radius:8px;background:color-mix(in srgb,var(--repo) 14%,var(--card));color:var(--repo)}.vm-badge svg{width:16px;height:16px;display:block}
   .launch{--tone:var(--info);margin:0;padding:10px 12px;border:1px solid color-mix(in srgb,var(--tone) 42%,var(--line));border-radius:10px;background:color-mix(in srgb,var(--tone) 9%,var(--card));color:var(--ink-soft);line-height:1.45;overflow-wrap:anywhere}.launch strong{color:var(--ink)}.launch span{color:var(--tone);font-weight:700}.launch.ok{--tone:var(--good)}.launch.look{--tone:var(--warn)}.launch.stop{--tone:var(--bad)}
+  .way-out{display:flex;flex-wrap:wrap;gap:8px;margin:0}
   /* Each cause is a row like a stage line: a fixed-width mark, then the text, with its button after it (under it on narrow widths). */
   .readiness{display:grid;gap:6px;min-width:0}.readiness ul{list-style:none;margin:0;padding:0;display:grid;gap:6px}
   .readiness li{display:grid;grid-template-columns:1.5em minmax(0,1fr) auto;gap:2px 10px;align-items:start;min-width:0;font-size:0.875rem;color:var(--muted)}

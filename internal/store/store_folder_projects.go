@@ -92,9 +92,9 @@ type FolderProject struct {
 	CopiedFrom string
 	// Temporary marks a project reet made for one start: a repository picked
 	// From GitHub in Start an agent or a Factory outcome, cloned for it, or a
-	// project's folder copied into a VM. reet
-	// removes it, and deletes its clone, once nothing uses it and nothing in
-	// the clone would be lost. Set only on create; KeepFolderProjectFor (the
+	// project's folder copied into a VM. reet removes it once nothing uses it:
+	// a clone on a machine only when nothing in it would be lost, a VM with
+	// what is in it. Set only on create; KeepFolderProjectFor (the
 	// person keeping it) clears it, and so does moving it to another folder.
 	Temporary bool
 	// KeptBecause is why reet last left a temporary project and its clone in

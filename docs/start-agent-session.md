@@ -352,7 +352,7 @@ repository on GitHub ([A project's code in the VM](reet-microvms.md#a-projects-c
 choices (**Code for this worktree**, **Also in this session**) are left out; **On the machine** is the start described
 above. A mistake the form can see (a prompt too short, a model it cannot take) is said before a microVM is made. A
 microVM that turns out not to have the chosen agent, or whose skills had not arrived, says so on the session's page,
-where you choose how to go on. reet destroys the microVM once its sessions are done, unless its clone holds work that
+where you choose how to go on. reet destroys the microVM once its sessions are done, with anything in it that
 isn't on GitHub.
 
 When Claude Code is chosen on a machine that has it installed but reports the adapter its Gaffer chat needs as missing, the dialog

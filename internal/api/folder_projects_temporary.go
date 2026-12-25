@@ -23,10 +23,11 @@ import (
 // with the same checks Remove from reet makes. While something would be lost
 // it stays, and the project says why.
 //
-// A temporary project in a VM is the VM's reason to be: when its clone could
-// be deleted, the VM is destroyed on its host in place of that, disk and all.
-// A VM that holds a copy of a project's folder is ended by bringing its work
-// back beside that folder instead (bringWork), and is never simply destroyed.
+// A temporary project in a VM is the VM's reason to be: once nothing uses it,
+// the VM is destroyed on its host, disk and all, with whatever its clone still
+// holds. A VM that holds a copy of a project's folder is ended by bringing its
+// work back beside that folder instead (bringWork), and is never simply
+// destroyed.
 
 var (
 	// temporaryCheckEvery is how often temporary projects are looked at.
@@ -76,6 +77,16 @@ func vmUsed(id string) {
 	delete(vmIdle.since, id)
 }
 
+// vmStartedAgain gives the VM id, which a person started again, the wait of a new one before it counts as idle: the
+// session they started it for may be a while in coming, and what the VM holds goes with it.
+func (s *server) vmStartedAgain(uid int64, id string, now time.Time) {
+	newest, err := s.st.NewestTerminalSessionOn(uid, id)
+	vmUsed(id)
+	if err == nil {
+		vmIdleFor(id, newest, now.Add(temporaryGrace-temporaryCheckEvery))
+	}
+}
+
 // vmIdleFor is how long the clean-up has seen a VM with nothing using it, counted from its first such look.
 // newest is when a session on it last changed: a session that came and went between two looks changes it, and
 // the count starts again.
@@ -91,16 +102,6 @@ func vmIdleFor(id string, newest int64, now time.Time) time.Duration {
 		return 0
 	}
 	return now.Sub(mark.at)
-}
-
-// cloneAnswerStands says the machine answered about the clone itself: busy, timed out, failed and denied say
-// nothing of what the clone holds, and nothing is done to a VM on the strength of them.
-func cloneAnswerStands(state terminalproto.RepoCloneState) bool {
-	switch state.Reason {
-	case "", terminalproto.RepoCloneNotRemovable, terminalproto.RepoCloneExists:
-		return true
-	}
-	return false
 }
 
 // keepVM asks host to shut its VM name down and keep its disk, and records the VM as kept, with why and what
@@ -356,11 +357,12 @@ func (s *server) temporaryInUse(uid int64, p store.FolderProject) bool {
 
 // vmInUse reports whether anything but the temporary project p uses the VM p
 // is on: a session that has not stopped, anywhere on it, a start that has not
-// ended, as one that waits for its person's answer, or another project.
+// ended, as one that waits for its person's answer, a wake of it, or another
+// project.
 // A list that cannot be read counts as in use.
 func (s *server) vmInUse(uid int64, p store.FolderProject) bool {
-	// Before the sessions: a start holds the VM until its session is there to be seen.
-	if s.sessionStarts.holdsVM(uid, p.Host, "") {
+	// Before the sessions: a start holds the VM until its session is there to be seen, and so does whoever wakes it.
+	if s.sessionStarts.holdsVM(uid, p.Host, "") || s.vmWaking(p.Host) {
 		return true
 	}
 	// Not the account's own list of sessions, which leaves out a viewer's, the archived and all past the first hundred.
@@ -377,6 +379,73 @@ func (s *server) vmInUse(uid int64, p store.FolderProject) bool {
 		}
 	}
 	return false
+}
+
+// vmKeptToRetry is why a VM is shut down with its disk kept rather than destroyed: Try again starts it again.
+const vmKeptToRetry = "A Factory pipeline that stopped in it can still be tried again."
+
+// mayTryAgain reports whether a Factory pipeline that works in p stopped short and can still be tried again there:
+// neither it nor its outcome was put away.
+func (s *server) mayTryAgain(uid int64, p store.FolderProject) (bool, error) {
+	outcomes, err := s.st.GafferOutcomesFor(uid)
+	if err != nil {
+		return false, err
+	}
+	for _, o := range outcomes {
+		for _, piece := range o.Sessions {
+			inP := o.ProjectID == p.ID
+			if piece.VM != nil {
+				inP = piece.VM.ProjectID == p.ID
+			}
+			if inP && o.ArchivedAt == 0 && piece.ArchivedAt == 0 && slices.Contains([]string{"failed", "unfollowed", "cancelled"}, piece.State) {
+				return true, nil
+			}
+		}
+	}
+	return false, nil
+}
+
+// endIdleVM runs end under p's mark, if what was read before it still holds: p is still this temporary project, the
+// controller is not fenced and nothing uses the VM p is on. A VM is not put back.
+func (s *server) endIdleVM(uid int64, p store.FolderProject, end func()) {
+	if !claimTemporary(uid, p) {
+		return
+	}
+	defer releaseTemporary(uid, p.ID)
+	current, err := s.st.FolderProjectFor(uid, p.ID)
+	if err == nil && current.Temporary && current.Version == p.Version && !s.st.Fenced() && !s.temporaryInUse(uid, p) && !s.vmInUse(uid, p) {
+		end()
+	}
+}
+
+// sweepDoneVM ends the VM vm, on host, which nothing uses now. It was made for p alone, so once nothing has used it
+// for two looks it is destroyed, and what its clone holds is not asked. While its pipeline can still be tried again it
+// is shut down with its disk instead, after a longer wait, which gives its place on the host back. One that was
+// shut down for another reason was promised its disk: only the scheduled clean-up or a person ends it.
+func (s *server) sweepDoneVM(uid int64, p store.FolderProject, vm, host store.SyncAgent, now time.Time, keep func(string)) {
+	newest, err := s.st.NewestTerminalSessionOn(uid, vm.ID)
+	if err != nil || !s.terminals.Ready(uid, host.ID) {
+		return
+	}
+	idle := vmIdleFor(vm.ID, newest, now)
+	retry, err := s.mayTryAgain(uid, p)
+	switch {
+	case err != nil:
+	case retry && vm.KeptAt == 0 && idle >= temporaryGrace:
+		s.endIdleVM(uid, p, func() {
+			name, _, _ := strings.Cut(vm.Host, ".")
+			if !s.keepVM(uid, vm, host, name, vmKeptToRetry) {
+				return
+			}
+			names, _ := s.machineNames(uid)
+			detail := folderAuditDetail(p, names)
+			detail["agent"], detail["vm"], detail["host"], detail["because"] = vm.ID, name, host.Host, vmKeptToRetry
+			s.event(uid, "system", "vm-keep", "", detail)
+			keep(vmKeptToRetry + " reet shut " + name + " down and kept its disk for that.")
+		})
+	case !retry && (vm.KeptAt == 0 || vm.KeptBecause == vmKeptToRetry) && idle >= temporaryCheckEvery:
+		s.endIdleVM(uid, p, func() { s.destroyDoneVM(uid, p, vm, host, keep) })
+	}
 }
 
 // sweepTemporaryProject removes one temporary project with its clone when it
@@ -398,7 +467,8 @@ func (s *server) sweepTemporaryProject(uid int64, p store.FolderProject, now tim
 	// down. It is a VM like any other again, with the whole wait before it.
 	if onVM && vm.KeptAt != 0 && s.cloneReachable(uid, p.Host) {
 		s.clearVMKept(uid, vm, vmHost)
-		vmUsed(vm.ID)
+		vm.KeptAt, vm.KeptBecause = 0, ""
+		s.vmStartedAgain(uid, vm.ID, now)
 	}
 	if s.temporaryInUse(uid, p) || onVM && s.vmInUse(uid, p) {
 		if onVM {
@@ -412,35 +482,17 @@ func (s *server) sweepTemporaryProject(uid int64, p store.FolderProject, now tim
 	// for its owner to start it again.
 	if p.CopiedFrom != "" {
 		newest, err := s.st.NewestTerminalSessionOn(uid, p.Host)
-		if err == nil && onVM && vm.KeptAt == 0 && s.terminals.Ready(uid, vmHost.ID) &&
-			vmIdleFor(vm.ID, newest, now) >= temporaryCheckEvery && claimTemporary(uid, p) {
-			defer releaseTemporary(uid, p.ID)
-			// What uses it, and the fence, are looked at once more, under the mark.
-			current, err := s.st.FolderProjectFor(uid, p.ID)
-			if err == nil && current.Temporary && current.Version == p.Version && !s.st.Fenced() && !s.temporaryInUse(uid, p) && !s.vmInUse(uid, p) {
-				_, _ = s.bringWork(uid, p, vm, vmHost)
-			}
+		if err == nil && onVM && vm.KeptAt == 0 && s.terminals.Ready(uid, vmHost.ID) && vmIdleFor(vm.ID, newest, now) >= temporaryCheckEvery {
+			s.endIdleVM(uid, p, func() { _, _ = s.bringWork(uid, p, vm, vmHost) })
 		}
+		return
+	}
+	if onVM {
+		s.sweepDoneVM(uid, p, vm, vmHost, now, keep)
 		return
 	}
 	names, err := s.machineNames(uid)
 	if err != nil {
-		return
-	}
-	// An empty VM holds no code to look at or bring back: it is destroyed once nothing uses it, as a clone's VM is once
-	// its clone could be deleted. The VM must be answering, as a clone's must, or it is not idle.
-	if onVM && p.Origin == "" && p.Dir == terminalproto.VMGuestHome {
-		if !s.terminals.Ready(uid, p.Host) {
-			vmUsed(vm.ID)
-			return
-		}
-		if !claimTemporary(uid, p) {
-			return
-		}
-		defer releaseTemporary(uid, p.ID)
-		if current, err := s.st.FolderProjectFor(uid, p.ID); err == nil && current.Temporary && current.Version == p.Version {
-			s.destroyDoneVM(uid, p, vm, vmHost, names, keep)
-		}
 		return
 	}
 	machine := machineLabel(names, p.Host)
@@ -450,10 +502,6 @@ func (s *server) sweepTemporaryProject(uid int64, p store.FolderProject, now tim
 		return
 	}
 	if !s.cloneReachable(uid, p.Host) {
-		// A VM that is away is not idle: back, it has the whole wait before it.
-		if onVM {
-			vmUsed(vm.ID)
-		}
 		return
 	}
 	if s.cloneHeldBack(uid, p, machine) != "" {
@@ -495,24 +543,7 @@ func (s *server) sweepTemporaryProject(uid int64, p store.FolderProject, now tim
 		return
 	}
 	if !state.Removable() {
-		because := s.cloneStateSentence(uid, p, machine, state)
-		// A VM that holds work and that nothing has used for a while is shut down with its disk kept: it gives
-		// its place on its host back and loses nothing. What uses it, and the fence, are looked at once more.
-		if onVM && cloneAnswerStands(state) && vmIdleFor(vm.ID, newest, now) >= temporaryGrace &&
-			!s.st.Fenced() && !s.temporaryInUse(uid, p) && !s.vmInUse(uid, p) {
-			name, _, _ := strings.Cut(vm.Host, ".")
-			if s.keepVM(uid, vm, vmHost, name, because) {
-				detail := folderAuditDetail(p, names)
-				detail["agent"], detail["vm"], detail["host"], detail["because"] = vm.ID, name, vmHost.Host, because
-				s.event(uid, "system", "vm-keep", "", detail)
-				because += " reet shut " + name + " down and kept its disk. Start it again on Machines."
-			}
-		}
-		keep(because)
-		return
-	}
-	if onVM {
-		s.destroyDoneVM(uid, p, vm, vmHost, names, keep)
+		keep(s.cloneStateSentence(uid, p, machine, state))
 		return
 	}
 	// A copy of it in a VM brings its work back to this folder, and only here: it stays until that work is back.
@@ -543,25 +574,23 @@ func (s *server) sweepTemporaryProject(uid int64, p store.FolderProject, now tim
 	s.event(uid, "system", "project-remove", "", detail)
 }
 
-// destroyDoneVM destroys the VM vm, on host, whose temporary project p nothing uses any more, and records it; a VM it
-// could not destroy keeps p, which says why. It is the caller's to hold p's mark.
-func (s *server) destroyDoneVM(uid int64, p store.FolderProject, vm, host store.SyncAgent, names map[string]string, keep func(string)) {
-	// What uses it, and the fence, are looked at once more: the look before took a while, and a VM is not put back.
-	if s.st.Fenced() || s.temporaryInUse(uid, p) || s.vmInUse(uid, p) {
-		return
-	}
+// destroyDoneVM destroys the VM vm, on host, whose temporary project p nothing uses any more, and records it. A VM it
+// could not destroy keeps p, which says why. It is called from endIdleVM.
+func (s *server) destroyDoneVM(uid int64, p store.FolderProject, vm, host store.SyncAgent, keep func(string)) (gone bool) {
 	// A VM is named NAME.HOST, and its host knows it as NAME. Its projects go with its record.
 	name, _, _ := strings.Cut(vm.Host, ".")
 	if sentence := s.removeVM(uid, vm.ID, name, host); sentence != "" {
 		// The host's sentence was written for the person who pressed Destroy. Here nobody did, and a host
 		// that did not answer may have destroyed it all the same: say what was tried and what they can do.
 		keep("reet could not destroy " + name + " by itself: " + sentence + " If " + name + " is still listed on Machines, you can destroy it there.")
-		return
+		return false
 	}
+	names, _ := s.machineNames(uid)
 	detail := folderAuditDetail(p, names)
 	detail["origin"], detail["cloned"], detail["temporary"] = p.Origin, p.Cloned, true
 	detail["agent"], detail["vm"], detail["host"] = vm.ID, name, host.Host
 	s.event(uid, "system", "vm-destroy", "", detail)
+	return true
 }
 
 // bringWork ends the copied VM vm, on host, by having host bring its work back beside the folder of the project p was

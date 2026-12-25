@@ -71,13 +71,13 @@ func emptyVM(t *testing.T) (*browseAPI, store.SyncAgent, store.FolderProject) {
 func TestTheSweepDestroysAnEmptyVMOnceItsTerminalIsDone(t *testing.T) {
 	running, vm, _ := emptyVM(t)
 	running.openSession(t, vm.ID, terminalproto.VMGuestHome, terminalproto.Running, "")
-	running.srv.s.sweepTemporaryProjects(later())
+	running.idleTwice(t)
 	if sent := running.sentRequests(); len(sent) != 0 {
 		t.Fatalf("asked while its terminal runs: %+v", sent)
 	}
 	f, vm, p := emptyVM(t)
 	f.openSession(t, vm.ID, terminalproto.VMGuestHome, terminalproto.Exited, "")
-	f.srv.s.sweepTemporaryProjects(later())
+	f.idleTwice(t)
 	if sent := f.vmEndsSent(); len(sent) != 1 || sent[0] != (terminalproto.VMEnd{Name: "vm-1"}) {
 		t.Fatalf("the host was asked %+v", f.sentRequests())
 	}

@@ -1,6 +1,14 @@
 # Machine maintenance
 
-Housekeeping for your machines, in **Account → Maintenance**. It removes only what you have already saved, and it keeps every branch. Today it has one task, cleaning up worktrees. The page is built so other tasks (log pruning, update warnings) can sit beside it with their own settings and last-run line.
+Housekeeping for your machines, in **Account → Maintenance**. It has two tasks, each with its own schedule and last-run line: the reet microVMs that were left behind, and the worktrees of finished sessions. A worktree is removed only when its work is saved, and every branch is kept. A microVM goes with what is in it.
+
+## MicroVMs
+
+reet makes a [microVM](reet-microvms.md) for one session or one Factory pipeline and [destroys it once that is done](reet-microvms.md#a-vm-ends-when-its-work-is-done). The list here is every one reet has a record of, on all your machines, the longest unused first. Each says its machine, whether it is running, shut down or not answering, its project, when it was last used, its disk's size if it is shut down, and what uses it or why it is still there.
+
+Tick the ones to remove and press **Destroy … selected…**. Ticked to begin with are the ones the schedule would take in time. One in use cannot be ticked. The list is read again just before anything is destroyed, so one that came into use since is left, and one that could not be destroyed says why on its row. **Work in a microVM that is not on GitHub is lost.** A copied folder's work is brought back first, and the microVM stays if that fails.
+
+The schedule is on unless an owner or admin turns it off. Every day (or 6 hours, or week) it destroys the microVMs reet made that nothing uses and that were last used longer ago than the age you pick (7 days unless changed). It leaves one made by hand, one whose project you kept, and a copied folder's whose work has not come back. A machine that is offline is asked at a later run. The first run after an upgrade destroys nothing: it counts what it would take, and says so, which leaves you until the next run to look.
 
 ## Worktrees
 
@@ -22,14 +30,15 @@ Maintenance never deletes a repository. The clone reet makes for a project added
 
 ## Scheduled clean-up
 
-On unless an owner or admin turns it off. On a schedule (every 6 hours, day or week) it does a scan for every account and removes only the **safe** group, for sessions finished longer ago than the age you pick (1 day unless changed). The rest is left for you. Each removal is in Activity, marked automatic, and the page shows the last run's counts.
+For worktrees. On unless an owner or admin turns it off. On a schedule (every 6 hours, day or week) it does a scan for every account and removes only the **safe** group, for sessions finished longer ago than the age you pick (1 day unless changed). The rest is left for you. Each removal is in Activity, marked automatic, and the page shows the last run's counts.
 
-`REET_MAINTENANCE=off` stops the scheduler from starting at all.
+`REET_MAINTENANCE=off` stops both schedules from starting at all.
 
 ## API
 
-- `GET /api/v2/maintenance`: the settings and the last scheduled run.
-- `PUT /api/v2/maintenance/worktrees` (admin): `{enabled, intervalHours, minAgeDays}`, each optional.
+- `GET /api/v2/maintenance`: the settings and the last scheduled run of each task, `{worktrees, lastRun, vms, vmsLastRun}`.
+- `PUT /api/v2/maintenance/worktrees` and `PUT /api/v2/maintenance/vms` (admin): `{enabled, intervalHours, minAgeDays}`, each optional.
+- `GET /api/v2/maintenance/vms`: every microVM, `{items: [{id, name, host, hostId, state, project, usedBy, because, lastUsed, diskBytes, automatic}]}`. One is destroyed with `PATCH /api/v2/sync/agents` `{id, action: "destroy"}`, as on Machines.
 - `POST /api/v2/maintenance/worktrees/scan`: `{minAgeDays?}` returns `{items, more}`.
 - `POST /api/v2/maintenance/worktrees/clean`: `{items: [{agentId, project, repo, run}]}` (1 to 50) returns each item's outcome.
 

@@ -220,7 +220,7 @@ func TestAVMThatIsDownIsStartedAgain(t *testing.T) {
 
 // A host whose connection went after it was asked may have shut the VM down, as one that ran out of time may have.
 func TestAVMWhoseHostWentWhileItWasAskedIsKept(t *testing.T) {
-	f, vm, _ := vmHoldingWork(t, vmEndCaps(), terminalproto.VMEndResult{})
+	f, vm, _, _ := vmToRetry(t, terminalproto.VMEndResult{})
 	f.srv.s.sweepTemporaryProjects(later())
 	f.answering(func(body terminalproto.Body) terminalproto.Body {
 		if _, ok := body.(terminalproto.VMEnd); ok {

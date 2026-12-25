@@ -28,6 +28,8 @@ Only what the code does not show. How to build, test and open a pull request is 
   reaches a server deployed that way, and nothing says so.
 - **A feature added to the terminal protocol is stripped for older peers** by its negotiated feature name. Add the name
   to the feature lists in `internal/api/private_control.go` and the worktree test that lists them.
+- **A style selector with several steps can take minutes to compile** in a component with many snippets: one in
+  `GafferOutcome.svelte` took 200 s of every type check and build. Write `>` where the parent is direct.
 - **Browser suites** run against a built UI: `cd web && npm run build`, then
   `npx vite preview --host 127.0.0.1 --port N --strictPort` and
   `REET_UI_URL=http://127.0.0.1:N node tests/<name>.e2e.mjs`. Stop a preview by its PID; never `pkill`, which kills

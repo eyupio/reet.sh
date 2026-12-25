@@ -2267,10 +2267,10 @@
   .readiness{display:grid;gap:6px;min-width:0}.readiness ul{list-style:none;margin:0;padding:0;display:grid;gap:6px}
   .readiness li{display:grid;grid-template-columns:1.5em minmax(0,1fr) auto;gap:2px 10px;align-items:start;min-width:0;font-size:0.875rem;color:var(--muted)}
   .readiness .mark{font-weight:700}.readiness li.blocked .mark{color:var(--bad)}.readiness li.look .mark{color:var(--warn)}.readiness li.waiting .mark,.readiness li.waiting strong{color:var(--muted)}.readiness strong{font-weight:600}.readiness li.blocked strong{color:var(--bad)}
-  .readiness li .btn{align-self:center}
+  .readiness li>.btn{align-self:center}
   .status:empty{position:absolute;width:0;height:0;overflow:hidden}
   .sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap;border:0}
-  @media(max-width:559px){.readiness li{grid-template-columns:1.5em minmax(0,1fr)}.readiness li .btn{grid-column:2;justify-self:start}}.stage-splitter{font-size:0.875rem;white-space:nowrap}
+  @media(max-width:559px){.readiness li{grid-template-columns:1.5em minmax(0,1fr)}.readiness li>.btn{grid-column:2;justify-self:start}}.stage-splitter{font-size:0.875rem;white-space:nowrap}
   .crew-rows{display:grid;gap:10px;padding-top:6px}.crew-row{display:grid;grid-template-columns:5.5rem minmax(0,1fr) minmax(0,1.25fr) minmax(0,1.05fr);gap:8px 10px;align-items:start}.crew-row+.crew-row{padding-top:12px;border-top:1px solid var(--line)}.crew-source{grid-column:2/-1}.crew-role{grid-column:1/-1;display:flex;flex-wrap:wrap;align-items:baseline;gap:2px 8px;min-width:0}.crew-role span{font-size:0.875rem;color:var(--muted);font-weight:400}
   .stage-pick{display:flex;flex-wrap:wrap;gap:6px}.stage-chip{font:inherit;font-size:0.875rem;min-height:36px;padding:4px 12px;border-radius:999px;border:1px solid var(--line);background:var(--bg);color:var(--muted);cursor:pointer}.stage-chip[aria-pressed=true]{background:var(--tint);border-color:var(--accent);color:var(--ink);font-weight:600}
   /* Each chosen stage with its tier and who that means. One the plan or the person moved off its default is marked, with why. */
@@ -2459,7 +2459,7 @@
   .work-foot button.primary { order:1 }
   .work-side .sheet-row { grid-template-columns:minmax(0,1fr) }
   .work-side .readiness li { grid-template-columns:1.5em minmax(0,1fr) }
-  .work-side .readiness li .btn { grid-column:2; justify-self:start; margin-top:4px }
+  .work-side .readiness li>.btn { grid-column:2; justify-self:start; margin-top:4px }
   .work-side .sheet-row:first-child { padding:0; border:0 }
   .sheet-launch { display:grid; gap:12px }
   @media(min-width:900px) {

@@ -392,7 +392,7 @@ try {
  }
  if (run('a lost terminal reply is retried with the same request id')) {
   const {context,page,errors,reads,box,server} = await home()
-  await page.addInitScript(() => navigation.addEventListener('navigate', event => { if (new URL(event.destination.url).pathname === '/sessions') event.preventDefault() })) // Home stays
+  await page.addInitScript(() => { window.went = 0; navigation.addEventListener('navigate', event => { if (new URL(event.destination.url).pathname === '/sessions') { event.preventDefault(); window.went++ } }) }) // Home stays
   // A proxy's 502; then a refusal without a code, which may be a proxy's too; then reet's own.
   const answers = [{status:502,json:{error:'bad gateway'}}, {status:404,json:{error:'not found'}}, {status:429,json:{error:'That machine is full.',code:'session_limit'}}]
   box.onpost = () => answers.shift()
@@ -402,16 +402,18 @@ try {
    await page.getByRole('menu',{name:'studio'}).getByRole('menuitem',{name:'New terminal'}).click()
    await expect.poll(() => server.seen.posts.length).toBe(n)
   }
-  const lost = page.getByText("We didn't hear back, so the terminal may have started. Choosing New terminal again asks about the same request.")
+  const went = n => expect.poll(() => page.evaluate(() => window.went)).toBe(n) // until then a press does nothing
+  const full = page.getByText('That machine is full.'), lost = page.getByText("We didn't hear back, so the terminal may have started. Choosing New terminal again asks about the same request.")
   await press(1)
   await expect(lost).toBeVisible()
   await press(2)
   await expect(lost).toBeVisible()
   await press(3)
-  await expect(page.getByText('That machine is full.')).toBeVisible()
+  await expect(full).toBeVisible()
   await press(4)
-  // The page it went to did not take over, as on Back: the answered request is gone, and the next press is a new one.
-  await expect(lost).toHaveCount(0)
+  // It was taken: nothing is said any more, and Home goes to its page, which is stopped here, as Back does. So the next is new.
+  await went(1)
+  await expect(lost.or(full)).toHaveCount(0)
   await press(5)
   const ids = server.seen.posts.map(post => post.requestId)
   expect(ids.slice(1,3)).toEqual([ids[0], ids[0]])

@@ -405,8 +405,9 @@
   function readStarted(id:string){
     if(startsRead.has(id))return
     startsRead.add(id)
-    // One that cannot be read now is tried again with the next listing.
-    void readStart(id).then(holdStart,e=>{if(!(e instanceof TerminalError&&e.status===404))startsRead.delete(id)})
+    // One that has not started is held only for what was written to it. One that cannot be read now is tried again with the
+    // next listing if its session is the open one or something is written to it.
+    void readStart(id).then(view=>{if(view.state==='started'||writings.get(id)?.text)holdStart(view)},e=>{if(!(e instanceof TerminalError&&e.status===404))startsRead.delete(id)})
   }
   /** What has to end before it is known where the text belongs, if anything does. A message whose answer was lost is sent once
    *  more under its id, for the start says whether it ever had it. */
@@ -449,10 +450,10 @@
   }
   // On a touch screen the pane has the keyboard and not its input, which would bring the on-screen one up over the shell.
   function focusShell(){void tick().then(()=>{if(matchMedia('(pointer:coarse)').matches)workspace?.querySelector<HTMLElement>('.stage > .pane')?.focus();else terminal?.focus()})}
-  // The steps go by themselves (put away in another tab, or the shell ended), or are hidden, with the keyboard on them.
+  // The steps go by themselves (put away in another tab, or the shell ended), or are hidden, with the keyboard on them. Where
+  // the on-screen one hides them it is up already, and stays.
   $effect.pre(()=>{
-    const hidden=theatre||keyboard
-    if((hidden||!overShell)&&workspace?.querySelector('.start-ready.terminal')?.contains(document.activeElement)){if(hidden)void tick().then(()=>terminal?.focus());else focusShell()}
+    if((theatre||keyboard||!overShell)&&workspace?.querySelector('.start-ready.terminal')?.contains(document.activeElement)){if(keyboard)void tick().then(()=>terminal?.focus());else focusShell()}
   })
   // The terminal knows that its shell has ended before the next listing does.
   const shellEnded=$derived(!!overShell&&['ended','lost'].includes(terminal?.state??''))

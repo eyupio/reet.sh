@@ -24,6 +24,7 @@
   } = $props()
 
   const id = $props.id()
+  const VM_LEFT_MS = 1_800_000 // The server leaves a new microVM alone for that long, and one that nothing uses goes soon after.
   const NAMES = { machine: 'Machine', code: 'Code', skills: 'Skills', agent: 'Agent', shell: 'Shell' }
   const over = $derived(start.endedAt !== undefined)
   // The step that asks for the person: its box has the buttons.
@@ -39,7 +40,7 @@
     switch (start.state) {
       case 'starting': return `${start.tool ? '' : "The shell's prompt appears here. "}You can leave this page. reet carries on${start.by === 'browser' ? ", and tells you if it can't start" : ''}.`
       case 'stopping': return 'You can leave this page. reet carries on.'
-      case 'failed': return start.by === 'browser' ? `Your ${start.tool ? 'prompt and ' : ''}choices are kept for 24 hours, or until reet restarts.${start.vm ? ` ${vmName(start)} is kept too.` : ''}` : ''
+      case 'failed': return start.by === 'browser' ? `Your ${start.tool ? 'prompt and ' : ''}choices are kept for 24 hours, or until reet restarts.${start.vm ? ` ${vmName(start)} stays for ${(start.endedAt ?? start.now) - start.createdAt > VM_LEFT_MS ? 'a few minutes' : 'about half an hour'}.` : ''}` : ''
       case 'stopped': return start.sentence ?? ''
       default: return ''
     }

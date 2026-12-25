@@ -925,7 +925,7 @@ try {
   let over = {status:502, json:{error:'bad gateway'}}
   const {page, context, posts, seen, errors} = await open({width:1440, theme:'light', extra:{...able, vmHost:{...able.vmHost, copy:true}}, terminal:true, known:[siteProject], starts:{onpost:() => { const answer = over; over = undefined; return answer }}})
   try {
-   await page.addInitScript(() => navigation.addEventListener('navigate', event => { if (new URL(event.destination.url).pathname === '/sessions') event.preventDefault() })) // Home stays
+   await page.addInitScript(() => { window.went = 0; navigation.addEventListener('navigate', event => { if (new URL(event.destination.url).pathname === '/sessions') { event.preventDefault(); window.went++ } }) }) // Home stays
    await page.addInitScript(() => localStorage.setItem('reet.rail.collapsed', '0'))
    await page.goto(base)
    const press = async (n, source) => {
@@ -940,6 +940,7 @@ try {
    await press(1)
    await expect(page.getByText("We didn't hear back, so the terminal may have started.", {exact:false})).toBeVisible()
    await press(2, 'Copy my folder')
+   await expect.poll(() => page.evaluate(() => window.went)).toBe(1) // until then a press does nothing
    await press(3)
    const its = from => ({agentId:A, requestId:hex, title:'Terminal · site', cols:100, rows:30, where:'vm', projectId:'fp-site', from})
    expect(posts).toEqual([its('github'), its('folder'), its('github')])

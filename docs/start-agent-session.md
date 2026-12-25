@@ -449,7 +449,8 @@ terminal the steps make way for the terminal.
 ### If it does not start
 
 The step that went wrong says why, with what you can do about it. Your prompt, choices and images are kept for 24
-hours, or until reet's server restarts. A microVM that already has the code is kept too.
+hours, or until reet's server restarts. A microVM that already has the code stays for about half an hour after it was
+made, or a few minutes when the start took longer than that.
 
 | Button | What it does |
 | --- | --- |

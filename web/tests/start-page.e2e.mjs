@@ -23,6 +23,7 @@ const states = {
   skills: { state: 'paused', vm, steps: stepsAt('skills', { state: 'paused' }), pause: { kind: 'skills', sentence: 'Its skills had not arrived.', until } },
   yolo: { state: 'paused', vm, steps: stepsAt('agent', { state: 'paused' }), pause: { kind: 'yolo', sentence: "That machine doesn't accept YOLO sessions.", until } },
   uncertain: { state: 'failed', vm, uncertain: true, steps: stepsAt('agent', { state: 'failed' }), sentence: 'reet lost touch with that machine and does not know what became of the session. Try again finds out.', session: { id: 's1', agentId: 'v1', title: 'Fix the flaky importer test' } },
+  expired: { state: 'failed', vm, createdAt: Date.now() - 7252000, steps: stepsAt('skills', { state: 'failed' }), code: 'pause_expired', sentence: 'Nobody answered within two hours, so nothing was started.' },
   stopped: { state: 'stopped', vm, steps: stepsAt('skills', { state: 'stopped' }), sentence: "vm-42e0 is still on studio: destroy it on Machines." },
   trust: { state: 'failed', vm, steps: stepsAt('agent', { state: 'failed' }), code: 'acp_trust_required', sentence: 'This folder has OpenCode plugins. Start only in a folder you trust.', detail: '.opencode/plugins/a-plugin-with-a-long-name/and-a-long-path-below-it/index.js' },
   remade: { vmRemade: true, steps: stepsAt('machine') },
@@ -294,7 +295,11 @@ try {
     await heading('reet lost touch with studio', '1 min 1 s')
     await expect(card).not.toContainText('Nothing was sent to it')
     expect(await buttons(card)).toEqual(['Try again', 'Sessions', 'Dismiss'])
-    await expect(card.locator('.foot')).toHaveText('Your prompt and choices are kept for 24 hours, or until reet restarts. vm-42e0 is kept too.')
+    await expect(card.locator('.foot')).toHaveText('Your prompt and choices are kept for 24 hours, or until reet restarts. vm-42e0 stays for about half an hour.')
+
+    // reet leaves a microVM alone for the half hour after it was made, and this one is older.
+    await see('expired')
+    await expect(card.locator('.foot')).toHaveText('Your prompt and choices are kept for 24 hours, or until reet restarts. vm-42e0 stays for a few minutes.')
 
     await see('stopped')
     await heading('Stopped before OpenCode started', '52 s')
@@ -1214,7 +1219,7 @@ try {
     await after()
     await expect(show).toBeFocused()
     await expect(pill(page)).toHaveText(/^Working/)
-    await expect(page).toHaveTitle(/^\(6\) Fix the flaky importer test · /) // the other starts that failed or ask something
+    await expect(page).toHaveTitle(/^\(7\) Fix the flaky importer test · /) // the other starts that failed or ask something
     if (width === 1440) await expect(page.locator('.session-screen .sub')).toHaveText('OpenCode on studio · reet microVM · deepseek-v4.1-flash · started just now')
     const at = await line.boundingBox()
     await show.click()
@@ -1599,6 +1604,21 @@ try {
     await context.close()
   }
 
+  // A start that a machine made failed and was put away elsewhere. It is read as the listing stops naming it, and stays away.
+  {
+    const { context, page, step, errors } = await open({ width: 1440, sessions }, 'code', [one('code'), one('agent', { ...states.agent, title: 'Asked for by a machine' })])
+    const row = rowOf(page, 'Asked for by a machine')
+    await expect(row).toBeVisible()
+    step('agent', { state: 'failed', steps: stepsAt('agent', { state: 'failed' }), sentence: 'It did not start.' })
+    await page.route(/\/terminal\/sessions(\?|$)/, route => route.fulfill({ json: { sessions, starts: [one('code')] } }))
+    const read = page.waitForResponse(answer => answer.url().endsWith(`/terminal/starts/${idOf('agent')}`))
+    await page.getByRole('button', { name: 'Refresh status' }).click()
+    await taken(page, read)
+    expect(await row.count()).toBe(0)
+    expect(errors).toEqual([])
+    await context.close()
+  }
+
   // A shell that opens while its page is looked at: the steps are over its prompt, where they were, with one row under them,
   // and what is typed goes to the shell. Folding and opening them, and putting them away, are one size each for the shell.
   {
@@ -1749,6 +1769,20 @@ try {
     expect((await pane.boundingBox()).height).toBeCloseTo(height + line.height)
     await expect(pane).toBeFocused()
     await lives()
+    expect(errors).toEqual([])
+    await context.close()
+  }
+
+  // Theatre view on a touch screen: the pane has the keyboard, as its input would bring the on-screen one up over the shell.
+  {
+    const { context, page, over, pane, hide, errors } = await terminal({ width: 1024, touch: true }, true)
+    await hide.focus()
+    await page.keyboard.press('Alt+Shift+P')
+    await page.keyboard.type('Theatre')
+    await expect(page.getByRole('option', { name: /^Theatre view/ })).toBeVisible()
+    await page.keyboard.press('Enter')
+    await expect(over).toBeHidden()
+    await expect(pane).toBeFocused()
     expect(errors).toEqual([])
     await context.close()
   }

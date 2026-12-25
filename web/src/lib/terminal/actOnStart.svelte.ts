@@ -46,7 +46,7 @@ export function setupFor(action: StartAction, start?: SessionStart): Partial<Sta
 }
 
 /** Does what a button says to the start `id`. Its view after that, or for another try the view of the new one. */
-export async function pressStart(id: string, action: StartAction, start?: SessionStart): Promise<SessionStart | void> {
+export async function pressStart(id: string, action: Exclude<StartAction, 'change' | 'sessions' | 'open'>, start?: SessionStart): Promise<SessionStart | void> {
   if (action === 'stop') return stopStart(id)
   if (action === 'answer') return start?.pause && answerStart(id, start.pause.kind)
   if (action === 'dismiss') return dismissStart(id)

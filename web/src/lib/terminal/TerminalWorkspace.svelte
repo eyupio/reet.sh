@@ -486,7 +486,7 @@
   function leaveStart(href:string){startBusy=false;location.assign(href)}
   async function actOnStart(action:StartAction){
     const other=setupFor(action,startView)
-    if(other){void changeSetup(selectedStart,other);return}
+    if(action==='change'||other){void changeSetup(selectedStart,other);return}
     if(action==='sessions'){location.assign('/sessions?view=terminal');return}
     const id=selectedStart
     startBusy=true;error=''

@@ -10,7 +10,7 @@
   import { createTerminal, endTerminal, listFolderProjects, markSessionSeen, renameTerminal, SESSIONS_PER_ACCOUNT, SESSIONS_PER_MACHINE, sessionHref, startHref, TerminalError, terminalClosed, terminalInventory, validTerminalTitle, type FolderProject, type HealthResponse, type SessionStart, type TerminalMachine, type TerminalSession } from '../terminal/api'
   import { followStart, machinesFor, pressRefusal, pressStart, setupFor, setupOf, toDraft, Writing, type StartAgain } from '../terminal/actOnStart.svelte'
   import { restoreDraft } from '../terminal/drafts'
-  import { letGo, newerView, projectName, sessionRuns, startHeading, startRefusal, type StartAction, type StartForm, wholeOf } from '../terminal/starts'
+  import { letGo, newerView, projectName, sessionRuns, startActions, startHeading, startRefusal, type StartAction, type StartForm, wholeOf } from '../terminal/starts'
   import StartSteps from '../terminal/StartSteps.svelte'
   import LaunchPage from '../LaunchPage.svelte'
   import Sentence from '../Sentence.svelte'
@@ -535,7 +535,7 @@
   let startOpener = $state.raw<HTMLElement>()
   async function openAgent(opener: HTMLElement, on = '') {
     const projects = await folderProjects() ?? []
-    if (!desk || template) return
+    if (!desk || template || agentStart || stepsOf) return // one that was opened while the projects were read stays
     const host = on || startAgent, dir = on ? '' : startDir
     startOpener = opener
     agentStart = { host, projects, projectId: projects.find(p => p.host === host && !!dir && p.dir === dir)?.id ?? '' }
@@ -551,16 +551,28 @@
   let agentStarts = $state.raw<DeskStart[]>([]), startProjects = $state.raw<FolderProject[]>([])
   // Those of the desk before this one, as they stood when it was left.
   let leftStarts = $state.raw<DeskStart[]>([])
-  // The one whose steps are open. The others have a line, but for one that its person stopped.
+  // The one whose steps are open. The others have a line, but for one that its person stopped and that leaves nothing behind.
   let openStart = $state('')
   const stepsOf = $derived(agentStarts.find(item => item.start.requestId === openStart))
-  const startLines = $derived([...leftStarts, ...agentStarts].filter(({ start }) => start.requestId !== openStart && start.state !== 'stopping' && start.state !== 'stopped'))
+  const stoppedStart = (start: SessionStart) => start.state === 'stopping' || start.state === 'stopped'
+  const startLines = $derived([...leftStarts, ...agentStarts].filter(({ start, unsent }) => start.requestId !== openStart && (!!unsent || !stoppedStart(start))))
   function startStands({ start, said }: DeskStart) {
     const name = `“${start.title}”`
     if (said) return said
     if (start.state === 'paused') return `${name} needs an answer before it goes on.`
     if (start.state === 'failed') return `${name}: ${startHeading(start)}. ${start.sentence ?? ''} It is in Sessions.`
+    if (stoppedStart(start)) return start.state === 'stopped' ? `${name} was stopped.` : `${name} is being stopped.`
     return start.state === 'started' ? `${name} has started. It is in Sessions.` : `${name} is still starting. It will be in Sessions.`
+  }
+  /** What becomes of the text that a start was left with, from where it stands. */
+  function unsentStands(item: DeskStart) {
+    const { start, said, restarted, unkept } = item, can = startActions(start, sessionRuns(start, sessions))
+    if (unkept) return 'This was not sent, and this browser cannot keep it. Copy it before you leave.'
+    if (restarted || stoppedStart(start) || can.includes('retry') || can.includes('change')) return 'Not sent. It goes along when you start again.'
+    if (can.includes('open')) return 'Not sent yet. Open it to send it.'
+    if (said || start.state === 'failed') return 'This was not sent. Copy it if you still need it.'
+    // Nobody here reads one of the desk before, so its chat is given the text where it is opened.
+    return leftStarts.includes(item) ? 'Not sent yet. Open it to send it.' : 'Not sent yet. It goes into the chat’s box once the chat has started.'
   }
   const startOf = (id: string) => [...agentStarts, ...leftStarts].find(item => item.start.requestId === id)
   /** Changes what is known of a start, wherever it is by now. */
@@ -599,23 +611,23 @@
   }
   /** Goes on with another try of the start `id` in its place. */
   function nextTry(id: string, view: SessionStart) {
-    const item = startOf(id), next = view.requestId
+    const item = startOf(id), next = view.requestId, writing = writtenTo(id)
+    if (writing.text) writing.moveTo(next) // told twice of one try, it has moved already
     if (!item) return
     startReads.get(id)?.abort()
-    writtenTo(item).moveTo(next)
     putStart(id, { start: { ...wholeOf(item.start), ...view }, seen: Date.now(), busy: false, problem: '', lost: '' })
     if (openStart === id) openStart = next
     if (agentStarts.some(item => item.start.requestId === next)) watchAgent(next)
   }
-  function writtenTo({ start, unsent, unkept }: DeskStart) {
-    const writing = new Writing(start.requestId)
-    if (unkept) writing.text = unsent!
+  function writtenTo(id: string) {
+    const writing = new Writing(id), item = startOf(id)
+    if (item?.unkept) writing.text = item.unsent!
     return writing
   }
   /** Gives the chat of a start the text that it was left with, as far as this browser can. */
   function passText(item: DeskStart) {
     if (!item.unsent) return
-    const writing = writtenTo(item), { text } = writing, chat = item.start.session!.id
+    const writing = writtenTo(item.start.requestId), { text } = writing, chat = item.start.session!.id
     toDraft(chat, writing)
     const kept = !text || !!restoreDraft(chat)?.chat?.endsWith(text)
     putStart(item.start.requestId, kept ? { unsent: '', unkept: false } : { unsent: text, unkept: true })
@@ -660,25 +672,25 @@
     putStart(id, { busy: true, problem: '' })
     let projects: FolderProject[] = []
     try {
-      const again = await setupOf(id, { other, view: () => signal.aborted || openStart !== from ? undefined : startOf(id)?.start, hold: holdStart, onprojects: all => { projects = all }, writing: writtenTo(startOf(id)!) })
+      const again = await setupOf(id, { other, view: () => signal.aborted || openStart !== from ? undefined : startOf(id)?.start, hold: holdStart, onprojects: all => { projects = all }, writing: writtenTo(id) })
       if (again && !agentStart) { agentStart = { host: '', projects, projectId: '', again }; startProjects = projects }
     } catch (e) { putStart(id, { problem: startRefusal(e) }) }
     putStart(id, { busy: false })
   }
   async function actOnAgent(action: StartAction) {
     const item = stepsOf!, { start } = item, id = start.requestId, other = setupFor(action, start)
-    if (other) { void changeSetup(id, other); return }
+    if (action === 'change' || other) { void changeSetup(id, other); return }
     if (action === 'sessions') { location.assign(startHref(start)); return }
     if (action === 'open') { passText(item); location.assign(sessionHref(start.session!)); return }
     putStart(id, { busy: true, problem: '' })
     try {
       const view = await pressStart(id, action, start)
-      if (action === 'dismiss') { writtenTo(item).text = ''; endStart(id, {}); return }
+      if (action === 'dismiss') { writtenTo(id).text = ''; endStart(id, {}); return }
       if (action === 'retry' || action === 'copy') { nextTry(id, view!); return }
       if (view) holdStart(view)
     } catch (e) { putStart(id, { problem: pressRefusal(e) }) }
     putStart(id, { busy: false })
-    if (agentStarts.some(item => item.start.requestId === id)) watchAgent(id)
+    if (agentStarts.some(item => item.start.requestId === id && !item.said)) watchAgent(id)
   }
 
   // Add a running session…: written straight to the saved desk (not through autosave, so a session the controller says
@@ -1360,8 +1372,8 @@
 
 <svelte:window onkeydowncapture={onKey} />
 
-{#snippet unsentText({ unsent, unkept }: DeskStart)}
-  <div class="unsent"><p>{unkept ? 'This was not sent, and this browser cannot keep it. Copy it before you leave.' : 'Not sent yet. It goes into the chat’s box once the chat has started.'}</p><p class="text">{unsent}</p></div>
+{#snippet unsentText(item: DeskStart)}
+  <div class="unsent"><p>{unsentStands(item)}</p><p class="text">{item.unsent}</p></div>
 {/snippet}
 
 <section class="desk-screen" class:phone class:typing bind:this={section} aria-label={desk ? `Desk ${desk.name}` : 'Desk'}>
@@ -1442,9 +1454,9 @@
     {#each startLines as item (item.start.requestId)}
       {@const { start, said, problem, busy, restarted } = item}{@const bad = !!said || start.state === 'failed'}
       <div class="notice of-start" class:bad role={bad ? 'alert' : 'status'}><span>{startStands(item)}{#if problem}{' '}<Sentence text={problem} />{/if}</span>
-        {#if restarted}<button type="button" class="btn quiet" disabled={busy} aria-busy={busy || undefined} onclick={() => void changeSetup(start.requestId)}>Change the setup</button>{:else if !said || item.href}<a href={item.href ?? startHref(start)}>Open it</a>{/if}
+        {#if restarted || stoppedStart(start)}<button type="button" class="btn quiet" disabled={busy} aria-busy={busy || undefined} onclick={() => void changeSetup(start.requestId)}>Change the setup</button>{:else if !said || item.href}<a href={item.href ?? startHref(start)}>Open it</a>{/if}
         <button type="button" class="btn quiet" onclick={() => dropStart(start.requestId)}>Dismiss</button>
-        {#if item.unkept}{@render unsentText(item)}{/if}</div>
+        {#if item.unsent}{@render unsentText(item)}{/if}</div>
     {/each}
     {#if notice}<p class="notice bad" role="alert">{notice} <button type="button" class="btn quiet" onclick={() => (notice = '')}>Dismiss</button></p>{/if}
     {#if typeAll}<p class="stripe" role="status">Typing in {typeAll.set.length} panes on this tab. Turns off when you change tab.</p>{/if}
@@ -1696,9 +1708,9 @@
   .notice.of-start { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
   .steps { display: grid; gap: 14px; }
   .refused { box-sizing: border-box; max-width: 704px; margin: 0; padding: 8px 10px; border-left: 2px solid var(--bad); border-radius: 0 8px 8px 0; background: var(--bg-sunk); color: var(--bad); }
-  .unsent { box-sizing: border-box; flex: 1 0 100%; max-width: 704px; }
+  .unsent { flex: 1 0 100%; }
   .unsent p { margin: 0; }
-  .unsent .text { margin-top: 4px; padding: 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--card); white-space: pre-wrap; overflow-wrap: anywhere; }
+  .unsent .text { box-sizing: border-box; max-width: 704px; max-height: 15rem; overflow: auto; margin-top: 4px; padding: 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--card); white-space: pre-wrap; overflow-wrap: anywhere; }
   .notice a { flex: none; }
   @media (pointer: coarse) { .notice a { display: grid; place-items: center; min-width: 44px; min-height: 44px; } }
   .notice.tpl { display: flex; align-items: center; gap: 8px 12px; flex-wrap: wrap; }

@@ -230,15 +230,16 @@ try {
    const reads = page.waitForResponse(response => response.url().endsWith('/api/v2/terminal/machines'))
    await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')))
    await reads
-   const it = dialog.getByRole(role, {name, exact:true})
-   if (sentence) await expect(it).toHaveCount(1)
+   const it = dialog.getByRole(role, {name, exact:true}), old = dialog.getByText('Update reet on this machine to start agents.', {exact:true})
+   // The page takes its machines in with its other reads. Until the form shows them, the press would still be for what it was.
+   await expect(sentence ? it : old).toHaveCount(1)
    if (then.tool) await expect(it).toHaveValue(then.tool)
    answer()
    await expect(status(dialog)).toHaveText(sentence)
    await expect(it).toBeFocused()
    expect(posts, 'nothing is posted that was not pressed for').toEqual([])
    if (!sentence) {
-    await expect(dialog.getByText('Update reet on this machine to start agents.', {exact:true})).toBeVisible()
+    await expect(old).toBeVisible()
     for (const machine of [listed[0], machines[0]]) machine.capabilities.launch = true
     await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')))
    }
@@ -874,7 +875,7 @@ try {
   } finally { await context.close() }
  }
  {
-  const {page, context, dialog, posts, server, seen, errors} = await open({width:1440, theme:'light', extra:able, terminal:true, known:[siteProject]})
+  const known = [siteProject], {page, context, dialog, posts, server, seen, errors} = await open({width:1440, theme:'light', extra:able, terminal:true, known})
   try {
    await folder(dialog).fill(siteProject.dir)
    await dialog.getByRole('button', {name:'New terminal', exact:true}).click()
@@ -895,9 +896,13 @@ try {
    await page.getByRole('region', {name:'New session in site', exact:true}).getByRole('button', {name:'Terminal session', exact:true}).click()
    await expect(folder(dialog)).toHaveValue(siteProject.dir)
    await onMachine(dialog)
+   // Its folder is changed elsewhere before the press: the form goes with it.
+   known[0] = {...siteProject, dir:'/home/dev/shop'}
+   await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')))
+   await expect(folder(dialog)).toHaveValue('/home/dev/shop')
    await dialog.getByRole('button', {name:'New terminal', exact:true}).click()
    await onItsPage(page, dialog, posts)
-   expect(posts[1]).toEqual({agentId:A, requestId:hex, title:'Terminal · site', cols:100, rows:30, where:'machine', dir:siteProject.dir, projectId:'fp-site'})
+   expect(posts[1]).toEqual({agentId:A, requestId:hex, title:'Terminal · shop', cols:100, rows:30, where:'machine', dir:'/home/dev/shop', projectId:'fp-site'})
    expect([seen.clones, seen.creates]).toEqual([[], []])
    expect(errors).toEqual([])
   } finally { await context.close() }

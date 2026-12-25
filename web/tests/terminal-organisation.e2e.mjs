@@ -205,7 +205,7 @@ try{
  // A press on a machine makes one shell, also where its answer was lost: the same press asks for the same one.
  const newShell=sidebar.getByRole('button',{name:'New shell on New machine',exact:true}),creates=()=>mutations.filter(item=>item.kind==='create')
  await newShell.click()
- await expect(page.getByRole('alert')).toContainText('That shell may not have started. Press its machine again to check the same request.')
+ await expect(page.getByRole('alert')).toContainText('Creation unconfirmed. That shell may not have started. Press its machine again to check the same request.')
  await expect(page.getByRole('region',{name:'New terminal session'})).toHaveCount(0)
  expect(tickets.length).toBe(beforeQuickTickets)
  await newShell.click()

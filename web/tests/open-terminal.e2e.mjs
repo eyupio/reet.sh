@@ -97,6 +97,7 @@ try {
   await page.goto(`${base}/sessions?agent=a1&open=1`)
   const notice = page.getByRole('status').filter({ hasText: 'That shell may not have started. Press its machine again to check the same request.' })
   await expect(notice).toBeVisible()
+  await expect(page.getByRole('alert')).toContainText('The machine did not answer.')
   await expect(page.getByRole('region', { name: 'New terminal session' })).toHaveCount(0)
   expect(sessionParam()).toBeNull()
   await page.goto(`${base}/sessions?agent=a1&open=1`)

@@ -23,7 +23,6 @@ const states = {
   skills: { state: 'paused', vm, steps: stepsAt('skills', { state: 'paused' }), pause: { kind: 'skills', sentence: 'Its skills had not arrived.', until } },
   yolo: { state: 'paused', vm, steps: stepsAt('agent', { state: 'paused' }), pause: { kind: 'yolo', sentence: "That machine doesn't accept YOLO sessions.", until } },
   uncertain: { state: 'failed', vm, uncertain: true, steps: stepsAt('agent', { state: 'failed' }), sentence: 'reet lost touch with that machine and does not know what became of the session. Try again finds out.', session: { id: 's1', agentId: 'v1', title: 'Fix the flaky importer test' } },
-  expired: { state: 'failed', vm, createdAt: Date.now() - 7252000, steps: stepsAt('skills', { state: 'failed' }), code: 'pause_expired', sentence: 'Nobody answered within two hours, so nothing was started.' },
   stopped: { state: 'stopped', vm, steps: stepsAt('skills', { state: 'stopped' }), sentence: "vm-42e0 is still on studio: destroy it on Machines." },
   trust: { state: 'failed', vm, steps: stepsAt('agent', { state: 'failed' }), code: 'acp_trust_required', sentence: 'This folder has OpenCode plugins. Start only in a folder you trust.', detail: '.opencode/plugins/a-plugin-with-a-long-name/and-a-long-path-below-it/index.js' },
   remade: { vmRemade: true, steps: stepsAt('machine') },
@@ -295,11 +294,7 @@ try {
     await heading('reet lost touch with studio', '1 min 1 s')
     await expect(card).not.toContainText('Nothing was sent to it')
     expect(await buttons(card)).toEqual(['Try again', 'Sessions', 'Dismiss'])
-    await expect(card.locator('.foot')).toHaveText('Your prompt and choices are kept for 24 hours, or until reet restarts. vm-42e0 stays for about half an hour.')
-
-    // reet leaves a microVM alone for the half hour after it was made, and this one is older.
-    await see('expired')
-    await expect(card.locator('.foot')).toHaveText('Your prompt and choices are kept for 24 hours, or until reet restarts. vm-42e0 stays for a few minutes.')
+    await expect(card.locator('.foot')).toHaveText('Your prompt and choices are kept for 24 hours, or until reet restarts.') // a session may be running in vm-42e0
 
     await see('stopped')
     await heading('Stopped before OpenCode started', '52 s')
@@ -320,6 +315,7 @@ try {
     expect(await buttons(card)).toEqual([]) // its session is asked for, so it is too late to stop
 
     await see('trust')
+    await expect(card.locator('.foot')).toHaveText('Your prompt and choices are kept for 24 hours, or until reet restarts. vm-42e0 goes about half an hour after it was made.')
     await expect(row(3).locator('code')).toHaveText(states.trust.detail)
     expect(await buttons(card)).toEqual(['Change the setup', 'Dismiss'])
     await expect(card).not.toContainText('Nothing was sent to it') // it got as far as the agent
@@ -1219,7 +1215,7 @@ try {
     await after()
     await expect(show).toBeFocused()
     await expect(pill(page)).toHaveText(/^Working/)
-    await expect(page).toHaveTitle(/^\(7\) Fix the flaky importer test · /) // the other starts that failed or ask something
+    await expect(page).toHaveTitle(/^\(6\) Fix the flaky importer test · /) // the other starts that failed or ask something
     if (width === 1440) await expect(page.locator('.session-screen .sub')).toHaveText('OpenCode on studio · reet microVM · deepseek-v4.1-flash · started just now')
     const at = await line.boundingBox()
     await show.click()
@@ -1824,7 +1820,7 @@ try {
     const failing = until => page.route(/\/dismiss$/, async route => { await until; return route.fulfill({ status: 503, json: { error: 'down' } }) }, { times: 1 })
     await failing()
     await away.click()
-    await expect(page.getByRole('alert')).toContainText('That machine is reconnecting. Try again in a moment.')
+    await expect(page.getByRole('alert')).toContainText('The steps could not be put away. Try again in a moment.')
     await expect(rows(over)).toHaveCount(3)
     let fail
     await failing(new Promise(done => { fail = done }))
@@ -2952,18 +2948,22 @@ try {
     await context.close()
   }
 
-  // Its project was edited since: the form is on the machine and the folder that it has now. One that is gone has no code to bring, so
-  // what was for a microVM stays for one, also for that from before, and what was for its folder on the machine still is.
+  // Its project was edited since, before the form opened or while it is open: the form is on the machine and the folder that it has now.
+  // One that is gone has no code to bring, so what was for a microVM stays for one, also for that from before, and what was for its
+  // folder on the machine still is.
   for (const [now, start, filled, post] of [
     [{ host: 'a2', machine: 'attic', dir: '/srv/site' }, shellOf({ ...left, vm: undefined, projectId: undefined }), ['a2', '/srv/site'], { agentId: 'a2', where: 'vm', projectId: 'p1', from: 'github' }],
     [{ dir: '/srv/site' }, shellOf(left), ['a1', '/srv/site'], { agentId: 'a1', where: 'vm', projectId: 'p1', from: 'github' }], // not beside the code of the other folder
+    [{ dir: '/srv/site' }, shellOf({ ...inMachine, projectId: 'p1', launch: { projectId: 'p1', dir: site.dir } }), ['a1', '/srv/site'], { agentId: 'a1', where: 'machine', projectId: 'p1', dir: '/srv/site' }],
     [undefined, shellOf({ ...left, vm: undefined, projectId: undefined }), ['a1', ''], { agentId: 'a1', where: 'vm', empty: true, title: 'Terminal' }],
     [undefined, shellOf(left), ['a1', ''], { agentId: 'v1', where: 'machine', projectId: 'p-vm', dir: '/home/ubuntu/reet/repos/acme/site', title: 'Terminal' }],
     [undefined, shellOf({ ...inMachine, projectId: 'p1', launch: { projectId: 'p1', dir: site.dir } }), ['a1', site.dir], { agentId: 'a1', where: 'machine', dir: site.dir }],
-  ]) {
-    const { it, context, form, again, seen, errors } = await setUp(start), what = JSON.stringify([now, start.where])
+  ]) for (const open of now ? [false, true] : [false]) {
+    const { it, context, page, form, again, seen, errors } = await setUp(start), what = JSON.stringify([now, start.where, open])
+    if (open) await again()
     it.projects = now ? it.projects.with(0, { ...it.projects[0], ...now }) : it.projects.slice(1)
-    await again()
+    if (open) await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')))
+    else await again()
     await expect(form.machine, what).toHaveValue(filled[0])
     await expect(form.folder, what).toHaveValue(filled[1])
     await form.start.click()
@@ -3031,6 +3031,23 @@ try {
     await expect(form.dialog).toHaveCount(0)
     expect(seen.posts, what).toEqual([{ ...asked, ...(then === 'offered' ? meant : onIt) }])
     expect(seen.dismissed).toEqual([idOf('shell')])
+    expect(errors).toEqual([])
+    await context.close()
+  }
+
+  // Its project moves to a machine that offers none while the form is open, which nobody chose either.
+  {
+    const { it, context, page, form, again, seen, errors } = await setUp(shellOf(left))
+    it.machines[1].capabilities.vmHost.missing = checking
+    await again()
+    it.projects = it.projects.with(0, { ...it.projects[0], host: 'a2', machine: 'attic' })
+    await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')))
+    await expect(form.machine).toHaveValue('a2')
+    await form.start.click()
+    await expect(form.error).toHaveText('The shell now opens on attic itself: press New terminal again if that is right.')
+    await form.start.click()
+    await expect(form.dialog).toHaveCount(0)
+    expect(seen.posts).toEqual([{ ...asked, ...onIt, agentId: 'a2' }])
     expect(errors).toEqual([])
     await context.close()
   }

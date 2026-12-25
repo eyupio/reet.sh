@@ -37,6 +37,8 @@
   let unheard = $state.raw<StartAsk>()
   const locked = $derived(busy || !!unheard)
   const machine = $derived(machines.find(item => item.agentId === agentId))
+  // The form's own project may be edited elsewhere meanwhile: until a machine or a folder is chosen here, the form goes with it.
+  $effect(() => { const p = projects?.find(p => p.id === projectId); if (p && !locked) { agentId = p.host; dir = p.dir } })
   // The one the form was opened on, or the one whose folder on that machine was typed.
   const its = $derived(projects?.find(p => p.id === projectId) ?? projects?.find(p => p.host === agentId && !!dir.trim() && p.dir === dir.trim()))
   // The microVM that the start before left, while nothing is chosen that it was not made for, and `kept` while it can be used too.
@@ -48,7 +50,7 @@
   })
   // The machine that the shell would open on itself although the start before was in a microVM and nobody chose otherwise: it may
   // offer none for a while. The first press says so, and the next one means it.
-  const strayed = $derived(was?.inVM && !vm && !chosen && agentId === first.agent && dir.trim() === first.dir ? machine?.host : undefined)
+  const strayed = $derived(was?.inVM && !vm && !chosen && (projectId || agentId === first.agent && dir.trim() === first.dir) ? machine?.host : undefined)
   let told = $state(false)
   $effect(() => { if (!strayed) told = false })
   const said = $derived(error || (strayed && told && !busy ? `The shell now opens on ${strayed} itself: press New terminal again if that is right.` : ''))

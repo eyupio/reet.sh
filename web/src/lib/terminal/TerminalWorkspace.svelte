@@ -445,7 +445,7 @@
     void dismissStart(id).catch(e=>{
       if(e instanceof TerminalError&&e.status===404)return
       putAway=putAway.filter(item=>item!==id)
-      if(opened?.requestId===id)error=startRefusal(e)
+      if(opened?.requestId===id)error=e instanceof TerminalError&&e.code?startRefusal(e):'The steps could not be put away. Try again in a moment.'
     })
   }
   // On a touch screen the pane has the keyboard and not its input, which would bring the on-screen one up over the shell.
@@ -814,7 +814,8 @@
       // Asked about again, only 400 and 422 end it: a locked machine and a proxy refuse before the first ask is looked up.
       if(refusal&&(asked!==shell||[400,422].includes(refusal.status)))settle()
       else unheard={...unheard,[agent]:asked}
-      refused(refusal?.message??(agent===selectedAgent?'':LOST_SHELL)) // the machine that is selected has a notice of its own
+      const lost=agent===selectedAgent?'':LOST_SHELL // the machine that is selected has a notice of its own
+      refused(refusal?.message??(e instanceof TerminalError?`${e.message.replace(/\.?$/,'.')} ${lost}`.trim():lost))
     }finally{starting=new Set([...starting].filter(id=>id!==agent))}
   }
   // Continue a closed session as a new terminal in the same folder, asking the agent to resume its last conversation there.

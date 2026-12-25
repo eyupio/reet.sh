@@ -433,6 +433,44 @@ func TestNoStepIsAtWorkWhileAPipelineWaitsForAPlace(t *testing.T) {
 	}
 }
 
+// Held up once its microVM is made, by a paused queue or for want of a goal to follow it, a pipeline says why and has no
+// step at work. Its agent starts when it can.
+func TestNoStepIsAtWorkWhileAPipelineWithItsMicroVMIsHeldUp(t *testing.T) {
+	for _, c := range []struct{ name, note string }{{"paused", "Paused:"}, {"no room", "Waiting for room"}} {
+		t.Run(c.name, func(t *testing.T) {
+			r := outcomeFixture(t)
+			r.s.StartGoalSupervisor()
+			var goal string
+			if c.name == "no room" {
+				goal = r.follow(t, store.MaxActiveGafferGoals)[0]
+				r.control(t, goal, "pause")
+			}
+			hold := func(held bool) {
+				t.Helper()
+				if goal != "" {
+					r.control(t, goal, map[bool]string{true: "resume", false: "pause"}[held])
+				} else if err := r.s.PauseQueue(r.p.UserID, held); err != nil {
+					t.Fatal(err)
+				}
+			}
+			r.in.Sessions = r.in.Sessions[:1]
+			vms := &vmsFake{known: true, free: 5, on: r.project, hold: make(chan struct{})}
+			id, asked := eachInVM(t, r, vms).ID, len(r.starter.asked())
+			r.at(t, id, 0, func(p store.GafferOutcomeSession) bool { return stepsOf(p) != "" })
+			hold(true)
+			close(vms.hold)
+			p := r.at(t, id, 0, func(p store.GafferOutcomeSession) bool { return strings.HasPrefix(p.Note, c.note) })
+			if p.State != "waiting" || p.VM.State != "ready" || stepsOf(p) != "done done done waiting" || len(r.starter.asked()) != asked {
+				t.Fatalf("held up: %s, %q, %+v", p.State, p.Note, p.VM)
+			}
+			hold(false)
+			if p = r.at(t, id, 0, isFollowed); stepsOf(p) != "done done done done" || p.VM.Steps[3].Began == 0 || vms.made != 1 {
+				t.Fatalf("started: %+v, made %d", p.VM, vms.made)
+			}
+		})
+	}
+}
+
 // In line again, after another pipeline or on another try: for a microVM only where it has none yet.
 func TestAPipelineInLineAgainSaysWhichTurnIsNext(t *testing.T) {
 	r := outcomeFixture(t)

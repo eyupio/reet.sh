@@ -418,8 +418,8 @@ type GafferPipelineVM struct {
 	Steps     []StartStep `json:"steps,omitempty"` // machine, code, skills, agent
 }
 
-// settleSteps ends the step a pipeline's start was at once the start is over, and begins it again on another try. That
-// step is the first that is not done or skipped.
+// settleSteps ends the step a pipeline's start was at once the start is over, and begins it again on another try, or
+// once a pipeline that was put back in line has its place. That step is the first that is not done or skipped.
 func (row *GafferOutcomeSession) settleSteps(stopped bool, at int64) {
 	vm := row.VM
 	if vm == nil || len(vm.Steps) == 0 {
@@ -434,7 +434,7 @@ func (row *GafferOutcomeSession) settleSteps(stopped bool, at int64) {
 		i = len(vm.Steps) - 1
 		vm.Steps[i] = StartStep{Name: vm.Steps[i].Name, State: "waiting"}
 	}
-	step := &vm.Steps[i]
+	step, inLine := &vm.Steps[i], row.Place == "waiting"
 	switch over := step.State == "failed" || step.State == "stopped"; {
 	case row.SessionID != "":
 		step.State, step.Stage, step.Ended = "done", "", at
@@ -447,9 +447,9 @@ func (row *GafferOutcomeSession) settleSteps(stopped bool, at int64) {
 		if !over {
 			step.State, step.Ended = "stopped", at
 		}
-	case over && vm.State == "ready":
+	case (over || inLine) && vm.State == "ready":
 		*step = StartStep{Name: step.Name, State: "waiting"}
-	case over:
+	case over || inLine:
 		vm.Steps = nil
 		if vm.State == "preparing" {
 			vm.State = "waiting"

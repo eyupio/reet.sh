@@ -157,10 +157,14 @@ func (s *server) ticketDetail(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"ticket": t, "messages": messages})
 }
 
-// ticketKind says how a reply from this person reads: an instance admin is
-// support, a group owner/manager is the team, and everybody else is the
-// requester.
+// ticketKind says how a reply from this person reads: whoever opened the
+// ticket is the requester, whatever their role, so their reply reopens it and
+// tells those who answer. Otherwise an instance admin is support, a group
+// owner/manager is the team, and everybody else is the requester.
 func (s *server) ticketKind(t store.Ticket, u store.User, role string) string {
+	if t.UserID == u.ID {
+		return "user"
+	}
 	if role == "owner" || role == "admin" {
 		return "admin"
 	}

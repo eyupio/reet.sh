@@ -1,8 +1,9 @@
 // What waits for the person, by one rule for every page: Home's Waiting for you, the bell, the tab title. It takes what
 // the pages read (sessions, the Factory's outcomes, Gaffer's goals) and gives the entries; each page only draws them.
 import type { GafferGoalOverview, GafferOutcome, NewSkill } from '../api'
-import type { MachineHealth, ProjectWork, TerminalSession } from '../terminal/api'
-import { approvalOf, foldGafferGoals, needsYou, type NeedCard, type SessionOwner } from '../home'
+import { startHref, type MachineHealth, type ProjectWork, type SessionStart, type TerminalSession } from '../terminal/api'
+import { startRows, startWord } from '../terminal/starts'
+import { approvalOf, foldGafferGoals, needsYou, shortAge, type NeedCard, type SessionOwner } from '../home'
 import { factoryItems, type FactoryItem } from '../factory/factoryList'
 import { homeWaiting, type GoalNeed, type WaitingEntry } from './homeWaiting'
 import { offDesks, type DeskRef } from './deskSessions'
@@ -16,9 +17,11 @@ const sessionHref = (agentId: string, id: string) => `/sessions?agent=${encodeUR
  *  (`desks`) never waits here, in any state, nor does a Gaffer goal on one: a desk recovers its sessions itself. A
  *  pipeline's session shows as its pipeline's item, on a desk or not.
  *  `newSkills` are the skills New on a machine (the Skills page's newOnMachines): one entry for them all, opening their
- *  review on the Skills page. `work` is what reet microVMs brought back, one entry each, `since` its createdAt (ms). */
+ *  review on the Skills page. `work` is what reet microVMs brought back, one entry each, `since` its createdAt (ms).
+ *  `starts` are the account's starts of a session: one from the browser waits here while it asks something, or when it
+ *  failed and its page has not shown that yet, in place of the session it names. */
 export function whatWaits(
-  sessions: TerminalSession[],
+  listed: TerminalSession[],
   now: number,
   owners: ReadonlyMap<string, SessionOwner>,
   machines: readonly (Pick<MachineHealth, 'agentId' | 'host'> & { state?: string })[],
@@ -27,7 +30,9 @@ export function whatWaits(
   desks?: readonly DeskRef[],
   newSkills: readonly NewSkill[] = [],
   work: readonly ProjectWork[] = [],
+  starts: readonly SessionStart[] = [],
 ): WhatWaits {
+  const { starts: begun, sessions } = startRows(starts.filter(start => start.by === 'browser'), listed)
   const floor = outcomes.filter(record => !record.archivedAt)
   const byConversation = new Map((goals ?? []).map(row => [row.goal.conversationId, row]))
   const held = new Map(sessions.flatMap(s => s.pendingPermission?.permissionId ? [[s.id, s.pendingPermission] as const] : []))
@@ -38,7 +43,7 @@ export function whatWaits(
   const off = offDesks(sessions, desks)
   const offIds = new Set(off.map(s => s.id))
   // A goal on a session that already has a card is that card's second reason.
-  const cards = foldGafferGoals(needsYou(off, now, owners, machines), goals).cards
+  const cards = [...foldGafferGoals(needsYou(off, now, owners, machines), goals).cards, ...startCards(begun, now)]
   // A pipeline's own goals (each stage's conversation, and the ones it retired) are its item, never a goal entry; an
   // archived pipeline's goals are not entries either.
   const piped = new Set(outcomes.flatMap(record => record.sessions.flatMap(piece => [piece.conversationId, ...(piece.stages ?? []).map(stage => stage.conversationId), ...(piece.retired ?? [])])).filter((id): id is string => !!id))
@@ -67,6 +72,19 @@ export function whatWaits(
   entries.push(...work.map((item): WaitingEntry => ({ source: 'work', id: `work:${item.id}`, since: item.createdAt, work: item })))
   entries.sort((a, b) => a.since - b.since || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
   return { entries, items, cards }
+}
+
+/** A start that failed unseen or asks something, as the card of a session that does. */
+function startCards(starts: SessionStart[], now: number): NeedCard[] {
+  return starts.filter(start => start.state === 'failed' && !start.seen || start.state === 'paused').map(start => {
+    const failed = start.state === 'failed'
+    const at = (failed ? start.endedAt : start.steps.find(step => step.state === 'paused')?.began) ?? start.createdAt
+    return {
+      kind: failed ? 'failed' : 'waiting', reasons: [failed ? 'failed' : 'question'], label: startWord(start), tone: failed ? 'bad' : 'warn',
+      sessionId: `start:${start.requestId}`, start: true, agentId: start.machine.agentId, title: start.title, where: [start.repo, start.machine.host].filter(Boolean).join(' · '),
+      href: startHref(start), at, age: shortAge(Math.max(0, now - at)), markSeen: false, worktreeTarget: null,
+    }
+  })
 }
 
 /** One entry for every skill New on a machine: "2 new skills on Elitebook", or on how many machines. */

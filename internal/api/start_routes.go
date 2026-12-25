@@ -50,6 +50,7 @@ type startView struct {
 	CanCopy   bool            `json:"canCopy"`             // it can be tried again with the project's folder in place of GitHub's code
 	Uncertain bool            `json:"uncertain,omitempty"` // its machine was asked for the session and never said what became of it
 	VMRemade  bool            `json:"vmRemade,omitempty"`  // the VM of the start it tries again had gone, so it makes another
+	Seen      bool            `json:"seen,omitempty"`      // its page was read since it ended
 	Session   *startSession   `json:"session,omitempty"`
 	CreatedAt int64           `json:"createdAt"`         // Unix ms, as every time here
 	EndedAt   int64           `json:"endedAt,omitempty"` // of a started one, when its session was there; the messages that waited went after that
@@ -77,6 +78,7 @@ func (s *server) startViewOf(uid int64, h *heldStart, whole bool) startView {
 		CanCopy:   s.canCopy(h),
 		Uncertain: h.unanswered != nil,
 		VMRemade:  h.vmRemade,
+		Seen:      !h.ended.IsZero() && h.read.After(h.ended),
 		CreatedAt: h.created.UnixMilli(), Now: time.Now().UnixMilli()}
 	if !h.ended.IsZero() {
 		view.EndedAt = h.ended.UnixMilli()
@@ -138,12 +140,13 @@ func (s *server) terminalStart(w http.ResponseWriter, r *http.Request) {
 		Repo   string `json:"repo"`
 		Empty  bool   `json:"empty"`
 		Images int    `json:"images"`
+		Code   string `json:"code"`
 	}
 	if !terminalJSON(w, r, &in) {
 		return
 	}
 	uid := s.uid(r)
-	view, fresh, err := s.startFromBrowser(uid, sessionStartInput{RequestID: in.RequestID, Where: in.Where, From: in.From, Repo: in.Repo, Empty: in.Empty, Images: in.Images,
+	view, fresh, err := s.startFromBrowser(uid, sessionStartInput{RequestID: in.RequestID, Where: in.Where, From: in.From, Repo: in.Repo, Empty: in.Empty, Images: in.Images, Code: in.Code,
 		By: "browser", Launch: in.terminalLaunch})
 	if err != nil {
 		s.refuseStart(w, err, uid, &in.terminalLaunch)

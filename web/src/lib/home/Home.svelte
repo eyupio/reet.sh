@@ -9,7 +9,7 @@
   import { ApiError, getProfile, loadMachineState, listGafferGoals, listGafferOutcomes, loadNewSkills, UnauthorizedError, type NewSkill, type SyncState, type GafferGoalOverviewView } from '../api'
   import { FACTORY_SESSION_END_DEFAULT, factoryMembers, factorySessionEndModeOf, offFinishedFactory, type FactoryMember, type FactorySessionEndMode } from '../gafferOutcome'
   import { gafferChatEntry, GAFFER_GOALS_CHANGED } from '../gafferContext'
-  import { createTerminal, folderProjectList, listProjectGroups, machineHealth, markSessionSeen, readiness, terminalFleet, folderProjectForLegacy, sessionHref, terminalSessions, TerminalError,
+  import { createTerminal, folderProjectList, listProjectGroups, machineHealth, markSessionSeen, readiness, terminalFleet, folderProjectForLegacy, sessionHref, terminalInventory, TerminalError,
     refusalSentence, type FolderProject, type MachineHealth, type ProjectGroup, type ProjectWork, listProjectWork, type SessionStart, startHref, type TerminalMachine, type TerminalSession } from '../terminal/api'
   import { notStartedText, refusalText, titleFor } from '../agentLaunch'
   import { hasPending } from '../attention'
@@ -89,6 +89,7 @@
 
   let health = $state<MachineHealth[] | undefined>()
   let sessions = $state<HomeSession[] | undefined>()
+  let starts = $state.raw<SessionStart[]>([])
   let sync = $state<SyncState | undefined>()
   let projects = $state<FolderProject[] | undefined>()
   // The rail's groups, in their saved order; a project names its group by id.
@@ -178,7 +179,7 @@
   const machineReporting = $derived(new Map(cards.map(c => [c.agentId, reporting(c)])))
   // What waits for the person, by the one rule every page uses (whatWaits): Factory items, sessions and Gaffer's goals
   // together, oldest first. The bell and the title count all of it; the page shows what is in the chosen project or group.
-  const waits = $derived(whatWaits(sessions ?? [], now, owners, named, factoryRecords, followups?.goals, desks, newSkills, projectWork))
+  const waits = $derived(whatWaits(sessions ?? [], now, owners, named, factoryRecords, followups?.goals, desks, newSkills, projectWork, starts))
   // Home's session lists leave desk sessions out, and the stages the Factory has finished with: their pipeline is the item
   // that says what became of them. A desk session leaves the lists even while its Factory pipeline is working; the
   // pipeline itself still shows as a Factory item.
@@ -190,7 +191,7 @@
   const allWaiting = $derived(waits.entries)
   const byConversation = $derived(new Map((followups?.goals ?? []).map(row => [row.goal.conversationId, row])))
   const pairs = $derived(new Map<string, { record: Outcome; piece: GafferOutcomeSession }>(factoryRecords.flatMap(record => record.sessions.map(piece => [`${record.id}.${piece.key}`, { record, piece }] as const))))
-  const sessionProject = $derived(new Map((sessions ?? []).map(s => [s.id, s.projectId ?? ''])))
+  const sessionProject = $derived(new Map([...(sessions ?? []).map(s => [s.id, s.projectId ?? ''] as const), ...starts.map(s => [`start:${s.requestId}`, s.projectId ?? s.askedProjectId ?? ''] as const)]))
   const projectOf = (entry: WaitingEntry) => entry.source === 'factory' ? entry.item.projectId : entry.source === 'skills' ? '' : entry.source === 'work' ? entry.work.projectId : sessionProject.get(entry.source === 'session' ? entry.card.sessionId : entry.goal.sessionId) ?? ''
   const inScope = (projectId: string) => scopedIds === undefined || scopedIds.includes(projectId)
   // New skills belong to no project: their entry shows whatever the page is narrowed to.
@@ -365,7 +366,7 @@
       const [h, y, s, p, g, t, f, o, d, n, w] = await Promise.allSettled([
         healthReadable ? machineHealth(bounded()) : Promise.resolve(undefined),
         loadMachineState(bounded()),
-        writer ? terminalSessions(bounded()) : Promise.resolve(undefined),
+        writer ? terminalInventory(bounded()) : Promise.resolve(undefined),
         writer ? folderProjectList(bounded()) : Promise.resolve(undefined),
         writer ? listProjectGroups(bounded()) : Promise.resolve(undefined),
         // The launch bar's machines: readiness and launch capabilities change while Home stays open, so they are read with the rest.
@@ -401,7 +402,7 @@
           if (o.status === 'fulfilled' && o.value) { const floor = o.value.filter(record => !record.archivedAt); factory = factoryMembers(o.value); factoryRecords = floor; onoutcomes?.(o.value) }
           factoryFailed = missed(f) || missed(o)
         }
-        if (s.status === 'fulfilled' && s.value) { sessions = s.value; sessionsFailed = false } else { failed = true; sessionsFailed = sessions === undefined }
+        if (s.status === 'fulfilled' && s.value) { sessions = s.value.sessions; starts = s.value.starts; sessionsFailed = false } else { failed = true; sessionsFailed = sessions === undefined }
         if (p.status === 'fulfilled' && p.value) { projects = p.value.projects; savedWaiting = p.value.savedWaiting ?? 0; projectsFailed = false } else { failed = true; projectsFailed = projects === undefined }
         if (g.status === 'fulfilled' && g.value) { groups = g.value; groupsFailed = false } else { failed = true; groupsFailed = groups === undefined }
         if (t.status === 'fulfilled' && t.value) { terminals = t.value.machines; vmList = t.value.vms } else failed = true

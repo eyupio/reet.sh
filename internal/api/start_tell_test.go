@@ -303,7 +303,7 @@ func TestOtherEndsTellNobody(t *testing.T) {
 		ends(t, f, id, startFailed)
 		f.tells(t)
 	})
-	// One that waits has two waits to end: for its question, and for its failure as the server closed.
+	// One that waits has two waits to end: for its question, and for its failure as the server closed. Its page was open.
 	t.Run("as the server closes", func(t *testing.T) {
 		tellsAfter(t, time.Hour)
 		f, id := pausedOnYOLO(t)
@@ -316,5 +316,58 @@ func TestOtherEndsTellNobody(t *testing.T) {
 		}
 		ends(t, f, id, startFailed)
 		f.tells(t)
+	})
+}
+
+// A server that closes takes its starts with it. Whoever is not looking at one is told, as nothing is there of it afterwards:
+// the link goes to Sessions, not to the start.
+func TestAStartThatARestartEndsTellsItsPerson(t *testing.T) {
+	const soon = 20 * time.Millisecond
+	const sessions = "/sessions | warning"
+	const lost = "reet restarted before it had started. Its prompt was not kept, so start it again."
+	t.Run("while it waited for an answer", func(t *testing.T) {
+		tellsAfter(t, soon)
+		f, id := asksTwice(t)
+		f.asksUnread(t, id, pauseSkills)
+		var asked []string
+		for deadline := time.Now().Add(5 * time.Second); len(asked) == 0; time.Sleep(2 * time.Millisecond) {
+			if asked = f.toldOf(t); time.Now().After(deadline) {
+				t.Fatal("nobody was told of its question")
+			}
+		}
+		_ = f.srv.Close()
+		f.tells(t, asked[0], "“Claude Code · site” could not start | "+lost+" | "+sessions)
+	})
+	t.Run("before its question was told", func(t *testing.T) {
+		tellsAfter(t, time.Hour)
+		f, id := asksTwice(t)
+		f.asksUnread(t, id, pauseSkills)
+		_ = f.srv.Close()
+		f.tells(t, "“Claude Code · site” could not start | "+lost+" | "+sessions)
+	})
+	t.Run("once its session was asked for", func(t *testing.T) {
+		tellsAfter(t, soon)
+		f := serverStarts(t, vmCloneHost{})
+		f.creating(func(terminalproto.Create) terminalproto.Body { return nil })
+		f.browser().startBegins(t, f.agent, onStudio())
+		f.waitCreates(t, 1)
+		_ = f.srv.Close()
+		f.tells(t, "“Claude Code · site” may not have started | reet restarted while it was starting. If its session began, it is under Sessions. | "+sessions)
+	})
+	// Why it failed is still what its person is told, though the start itself has gone. Its page was open until a while before.
+	t.Run("just after it failed", func(t *testing.T) {
+		tellsAfter(t, time.Hour)
+		f := serverStarts(t, vmCloneHost{})
+		f.creating(refusesTheLaunch)
+		id := f.browser().startBegins(t, f.agent, onStudio())
+		f.srv.s.sessionStarts.active.Wait()
+		r := &f.srv.s.sessionStarts
+		h, _ := r.get(startKey(f.uid, id))
+		r.mu.Lock()
+		r.starts[startKey(f.uid, id)].read = h.ended.Add(50*time.Millisecond - time.Hour)
+		r.mu.Unlock()
+		time.Sleep(100 * time.Millisecond)
+		_ = f.srv.Close()
+		f.tells(t, "“Claude Code · site” could not start | "+h.failure.Sentence+" | "+sessions)
 	})
 }

@@ -601,6 +601,41 @@ try{
    expect(w.errors).toEqual([])
   }finally{await w.context.close()}
  }
+ // An agent that did not start, and one whose start asks something, wait as a session does, on Home and in the bell. Each leads to
+ // the start's page. Neither is a session, so nothing is marked seen. One that Gaffer started is Gaffer's.
+ for(const [width,theme] of [[1440,'light'],[1440,'dark'],[390,'dark']]){
+  const begun=(id,over)=>({requestId:id,state:'failed',by:'browser',title:'Tidy the readme',tool:'claude',where:'machine',structured:true,projectId:'p2',machine:{agentId:'a1',host:'studio'},repo:'acme/site',steps:[],canStop:false,canRetry:true,canCopy:false,createdAt:now-95*MIN,endedAt:now-90*MIN,now,...over})
+  const seen=[]
+  const w=await open(width,theme,f=>{
+   const starts=[begun('5ta27fa11ed'),begun('5ta27a5c5',{state:'paused',title:'Sort the fixtures',projectId:undefined,endedAt:undefined,steps:[{name:'agent',state:'paused',began:now-80*MIN}],pause:{kind:'yolo',sentence:'No YOLO there.',until:now+MIN}}),begun('5ta27643f',{by:'gaffer',title:'By Gaffer'})]
+   f.routes['/api/v2/terminal/sessions']=()=>({sessions:f.box.sessions,starts})
+  }),page=w.page
+  page.on('request',request=>{if(request.url().endsWith('/seen'))seen.push(request.url())})
+  try{
+   await expect(entries(page)).toHaveCount(7)
+   const failed=entries(page).filter({hasText:'Tidy the readme'}),asks=entries(page).filter({hasText:'Sort the fixtures'})
+   await expect(failed).toContainText('Not started');await expect(failed).toContainText('acme/site · studio')
+   await expect(asks).toContainText('Needs an answer')
+   const link=failed.getByRole('link').last(),href='/sessions?view=terminal&agent=a1&start=5ta27fa11ed'
+   await expect(link).toHaveAttribute('href',href)
+   if(width===390)expect((await link.boundingBox()).height).toBeGreaterThanOrEqual(44)
+   expect(await noSideways(page)).toBe(true)
+   await page.screenshot({path:`${shots}/home-starts-${width}-${theme}.png`,fullPage:true})
+   await expect.poll(()=>page.title()).toBe('(7) Home · reet.sh')
+   await page.getByRole('button',{name:'Needs you: 7',exact:true}).click()
+   const pop=page.getByRole('banner').getByRole('region',{name:'Needs you'})
+   await expect(pop.locator('.item')).toHaveCount(7)
+   await page.screenshot({path:`${shots}/home-starts-bell-${width}-${theme}.png`})
+   const way=pop.locator('.item',{hasText:'Tidy the readme'}).getByRole('link').last()
+   await expect(way).toHaveAttribute('href',href)
+   await way.click()
+   await expect(page).toHaveURL(new RegExp('start=5ta27fa11ed$'))
+   await page.goBack()
+   await entries(page).filter({hasText:'Tidy the readme'}).getByRole('link').last().click()
+   await expect(page).toHaveURL(new RegExp('start=5ta27fa11ed$'))
+   expect(seen).toEqual([])
+  }finally{await w.context.close()}
+ }
   // A worker that ran out of its plan: the entry explains it from the stage's own record, and both recovery actions are
  // offered in place (the backup, and another model in the same dialog the Factory uses), on a desktop row and a phone card.
  for(const width of [1440,390]){

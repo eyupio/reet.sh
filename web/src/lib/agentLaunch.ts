@@ -372,7 +372,7 @@ const REFUSED_FIELDS: Record<string, RefusedField> = {
 }
 const REFUSED_CODES: Record<string, RefusedField> = {
   machine_locked: 'machine', vm_locked: 'machine', machine_offline: 'machine', machine_unavailable: 'machine', launch_unsupported: 'machine', vm_unsupported: 'machine',
-  vm_copy_unsupported: 'machine', repo_clone_unsupported: 'machine', uploads_off: 'machine', upload_unsupported: 'machine', yolo_not_allowed: 'yolo', yolo_refused: 'yolo',
+  vm_copy_unsupported: 'machine', repo_clone_unsupported: 'machine', uploads_off: 'machine', upload_unsupported: 'machine', yolo_not_allowed: 'yolo', yolo_refused: 'yolo', other_code: 'project',
 }
 /** Which field of the form a definite refusal is about, so focus can go there: the one the server names, else its code's. */
 export function refusalField(code = '', field = ''): '' | RefusedField {

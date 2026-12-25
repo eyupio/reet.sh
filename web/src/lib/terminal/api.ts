@@ -336,19 +336,20 @@ export type StartMachine = { agentId: string; host: string }
 /** What a start was asked with, as the server holds it: every key is there, empty when it was not set. */
 export type StartLaunch = { agentId: string; requestId: string; title: string; cols: number; rows: number; tool: string; base: string; pullLatest: boolean | null; effort: string; provider: string; yolo: boolean; resume: boolean; model: string; dir: string; prompt: string; worktree: string; project: string; projectId: string; structured: boolean; trust: boolean; resumeAcp: string; titleOrigin: string; deskPane: string; with: { projectId: string; label: string }[] | null }
 export type SessionStart = { requestId: string; state: 'starting' | 'paused' | 'stopping' | 'started' | 'failed' | 'stopped'; by: 'mcp' | 'gaffer' | 'machine' | 'browser'; title: string; tool: string; where: 'vm' | 'machine'; from?: 'github' | 'folder'; repo?: string; structured: boolean; machine: StartMachine; vm?: StartMachine; projectId?: string; askedProjectId?: string; steps: StartStep[]
-  code?: string; field?: string; sentence?: string; detail?: string; pause?: StartPause; canStop: boolean; canRetry: boolean; canCopy: boolean; uncertain?: boolean; vmRemade?: boolean; session?: { id: string; agentId: string; title: string }
+  code?: string; field?: string; sentence?: string; detail?: string; pause?: StartPause; canStop: boolean; canRetry: boolean; canCopy: boolean; uncertain?: boolean; vmRemade?: boolean; seen?: boolean; session?: { id: string; agentId: string; title: string }
   /** Unix ms, as every time of a start; `now` is the server's clock, which the steps' times are read against. */
   createdAt: number; endedAt?: number; now: number
   /** Only `readStart` gives these five. `images` are those that the server still holds, of the `askedImages` it was posted with, and
    *  `askedDir` is the folder that its saved project had then, for one in a new microVM. */
   launch?: StartLaunch; images?: StartImage[]; askedImages?: number; askedDir?: string; messages?: StartMessage[] }
-export type StartAsk = LaunchRequest & { agentId: string; requestId: string; title: string; where: 'vm' | 'machine'; repo?: string; from?: 'github' | 'folder'; images?: number }
+/** `code` is what the form showed that a saved project's new microVM gets: its repository, or the folder that is copied. */
+export type StartAsk = LaunchRequest & { agentId: string; requestId: string; title: string; where: 'vm' | 'machine'; repo?: string; from?: 'github' | 'folder'; code?: string; images?: number }
 const startPath = (id: string): string => `/api/v2/terminal/starts/${encodeURIComponent(id)}`
 // The server takes only a JSON POST, so one with nothing to say sends {}.
 async function startPost(path: string, body: unknown = {}, signal?: AbortSignal): Promise<Response> { return terminalRequest(path, { method: 'POST', body: JSON.stringify(body), signal }) }
 export async function postStart(ask: StartAsk, signal?: AbortSignal): Promise<SessionStart> {
-  const { agentId, requestId, title, where, repo, from, images } = ask
-  return (await startPost('/api/v2/terminal/starts', { agentId, requestId, title, cols: 100, rows: 30, ...launchBody(ask), where, ...(repo ? { repo } : {}), ...(from ? { from } : {}), ...(images ? { images } : {}) }, signal)).json()
+  const { agentId, requestId, title, where, repo, from, code, images } = ask
+  return (await startPost('/api/v2/terminal/starts', { agentId, requestId, title, cols: 100, rows: 30, ...launchBody(ask), where, ...(repo ? { repo } : {}), ...(from ? { from } : {}), ...(code ? { code } : {}), ...(images ? { images } : {}) }, signal)).json()
 }
 export async function readStart(id: string, signal?: AbortSignal): Promise<SessionStart> { return (await terminalRequest(startPath(id), { signal })).json() }
 export async function stopStart(id: string): Promise<SessionStart> { return (await startPost(`${startPath(id)}/stop`)).json() }

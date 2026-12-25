@@ -82,6 +82,24 @@ func (f *launchAPI) listed(t *testing.T) []startView {
 	return all.Starts
 }
 
+// Home and the bell show a start that failed until its person has seen that on its page, also when the page was open before.
+func TestAFailedStartIsSeenOnceItsPageIsRead(t *testing.T) {
+	f := serverStarts(t, vmCloneHost{})
+	goOn := f.createsWait(t, refusesTheLaunch)
+	b := f.browser()
+	id := b.startBegins(t, f.agent, onStudio())
+	f.waitCreates(t, 1)
+	b.do(t, b.cookie, "GET", startsPath+"/"+id, "")
+	goOn()
+	f.srv.s.sessionStarts.active.Wait()
+	for _, seen := range []bool{false, true} {
+		if all := b.listed(t); len(all) != 1 || all[0].State != "failed" || all[0].Seen != seen {
+			t.Errorf("listed as seen, want %v: %+v", seen, all)
+		}
+		b.do(t, b.cookie, "GET", startsPath+"/"+id, "")
+	}
+}
+
 // stepsOf is each step and its state, with "timed" for a step whose beginning and end are known.
 func stepsOf(view startView) string {
 	var out []string

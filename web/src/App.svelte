@@ -9,7 +9,7 @@
   import { PAGE_GROUP } from './lib/shell/pageNav'
   import { paletteHost } from './lib/shell/paletteHost.svelte'
   import { onAttentionChanged, signalAttentionChanged } from './lib/attentionSignal'
-  import { listFolderProjects, markSessionSeen, sessionHref, terminalMachines, terminalSessions, listProjectWork, type FolderProject, type ProjectWork } from './lib/terminal/api'
+  import { listFolderProjects, markSessionSeen, sessionHref, terminalInventory, terminalMachines, terminalSessions, listProjectWork, type FolderProject, type ProjectWork } from './lib/terminal/api'
   import { sessionOwners, titleWithAttention } from './lib/home'
   import { whatWaits } from './lib/home/whatWaits'
     import type { WaitingEntry } from './lib/home/homeWaiting'
@@ -424,12 +424,12 @@
     const fromFactory = poll && isFactory && startedAt - factoryReadAt < 15000
     try {
       // A background read: like the terminal reads, it does not drive the progress bar.
-      const [read, outcomes, goals, desks, fresh, work] = await Promise.allSettled([terminalSessions(),
+      const [read, outcomes, goals, desks, fresh, work] = await Promise.allSettled([terminalInventory(),
         fromFactory ? Promise.resolve(lastOutcomes) : listGafferOutcomes(undefined, true),
         fromFactory ? Promise.resolve({ goals: lastGoals }) : listGafferGoals(undefined, true), listDesks(), loadNewSkills(), listProjectWork()])
       if (mine !== attentionGeneration) return
       if (read.status === 'rejected') return
-      const sessions = read.value
+      const { sessions, starts } = read.value
       if (outcomes.status === 'fulfilled') { lastOutcomes = outcomes.value; applyFinished(outcomes.value) }
       if (goals.status === 'fulfilled') lastGoals = goals.value.goals
       if (!fromFactory && outcomes.status === 'fulfilled' && goals.status === 'fulfilled') ownReadAt = Math.max(ownReadAt, startedAt)
@@ -446,7 +446,7 @@
       }
       if (mine !== attentionGeneration) return
       const owners = sessionOwners(sessions, projects), at = Date.now()
-      waitingEntries = whatWaits(sessions, at, owners, hosts, lastOutcomes, lastGoals, lastDesks, lastNewSkills, lastWork).entries
+      waitingEntries = whatWaits(sessions, at, owners, hosts, lastOutcomes, lastGoals, lastDesks, lastNewSkills, lastWork, starts).entries
       onAnswered = () => loadAttention()
       onMarkSeen = async (...sessionIds: string[]) => {
         try {

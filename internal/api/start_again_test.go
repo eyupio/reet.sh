@@ -1026,6 +1026,54 @@ func TestAStartSaysWhichFolderItWasAskedFor(t *testing.T) {
 	}
 }
 
+// A page reads its projects every so often, so its form can show code that the project no longer has, or a machine it is no longer
+// on. A yes was given for what the form showed, which the post names: with anything else by now it is refused, and nothing is held.
+func TestAStartTakesNoYesToCodeThatItsFormDidNotShow(t *testing.T) {
+	for _, from := range []string{"github", "folder"} {
+		for _, yes := range []string{"yolo", "trust", ""} {
+			t.Run(from+" "+yes, func(t *testing.T) {
+				f := serverStarts(t, vmCloneHost{refuse: func(string) terminalproto.Body {
+					return terminalproto.VMMakeResult{Reason: terminalproto.VMMakeFailed}
+				}, caps: func(caps *terminalproto.Capabilities) { copying(caps); takesYOLO(caps) }})
+				b, like := f.browser(), f.savedLike(t, "acme/site")
+				attic, _, err := f.st.EnrollSyncAgentVia(f.uid, "attic", "test", "", store.EnrolledBySession)
+				if err != nil {
+					t.Fatal(err)
+				}
+				b.allowYOLO(t)
+				gets, shown, other := "acme/site", "https://github.com/Acme/Site", "acme/other"
+				if from == "folder" {
+					gets, shown, other = like.Dir, like.Dir, like.Dir+"-other"
+				}
+				for _, c := range []struct {
+					code    any
+					machine string
+					now     string // what refuses a yes
+				}{
+					{shown, f.agent, ""}, {other, f.agent, "The code is now " + gets},
+					{shown, attic.ID, "The project is now on " + f.srv.s.machineHost(f.uid, f.agent)}, // which the form showed on the other
+					{"", attic.ID, ""}, {nil, f.agent, ""}, // A page from before this names no code.
+				} {
+					ask := map[string]any{"where": "vm", "from": from, "projectId": like.ID, "tool": "opencode", "structured": true, "prompt": launchTestPrompt}
+					if yes != "" {
+						ask[yes] = true
+					}
+					if c.code != nil {
+						ask["code"] = c.code
+					}
+					id := cloneID()
+					status, out, raw := b.do(t, b.cookie, "POST", startsPath, launchBody(c.machine, id, ask))
+					if taken := yes == "" || c.now == ""; taken && status == http.StatusAccepted {
+						b.fails(t, id, "vm_failed")
+					} else if taken || status != http.StatusConflict || out["code"] != "other_code" || out["error"] != c.now+": press Start again if that is right." || f.srv.s.startKnown(f.uid, id) {
+						t.Errorf("shown %v on %s: %d %s", c.code, c.machine, status, raw)
+					}
+				}
+			})
+		}
+	}
+}
+
 // A yes to YOLO and a folder's trust were given for some code. When its project has other code by now, a try that would get that
 // is refused, and the start stays as it was. With neither, the try takes the code as it is.
 func TestTryAgainTakesNoYesToOtherCode(t *testing.T) {

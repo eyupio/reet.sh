@@ -27,11 +27,16 @@ func (h *heldStart) needs() string {
 
 // tellOfStart is called as uid's start under key fails or pauses, by the start's own goroutine, and returns at once.
 // It tells them when startUnread has passed, if the start needs them for the same yet and its page has not read it
-// since. Whoever starts one outside the browser asks for the outcome themselves, and a server that closes tells nobody.
+// since. Whoever starts one outside the browser asks for the outcome themselves.
+//
+// A server that closes takes every start with it, so it tells of the failed ones at once.
+//
+// shortcut: a server that is killed tells nobody; keep the running starts in the store if that is ever wanted.
 func (s *server) tellOfStart(uid int64, key string) {
 	r, since := &s.sessionStarts, time.Now()
+	closing := func() bool { return s.baseContext().Err() != nil }
 	h, _ := r.get(key)
-	need := h.needs()
+	need, restarted := h.needs(), closing()
 	if need == "" || h.in.By != "browser" {
 		return
 	}
@@ -39,8 +44,15 @@ func (s *server) tellOfStart(uid int64, key string) {
 		wait, stop := context.WithTimeout(s.baseContext(), startUnread)
 		defer stop()
 		<-wait.Done()
+		over := closing()
+		if over {
+			if need != startFailed {
+				return // It fails now, which is told in its turn.
+			}
+			since = time.Now().Add(-startUnread) // A page that is open read it a moment ago, and says itself that reet restarted.
+		}
 		h, _ := r.get(key)
-		if s.baseContext().Err() != nil || h.needs() != need || !h.read.Before(since) {
+		if h.needs() != need || !h.read.Before(since) {
 			return
 		}
 		u, ok, err := s.st.UserByID(uid)
@@ -50,15 +62,25 @@ func (s *server) tellOfStart(uid int64, key string) {
 		// Not its title, which is mostly made from its prompt: a start's prompt stays in memory, and this is stored.
 		name := terminalproto.AutoTitle(h.plan.launch.Tool, "", h.dir())
 		title, body := "“"+name+"” could not start", firstOf(h.failure.Sentence, "Open it to see why.")
+		if restarted {
+			body = "reet restarted before it had started. Its prompt was not kept, so start it again."
+		}
 		switch {
 		case h.pause != nil:
 			title, body = "“"+name+"” is waiting for an answer", h.pause.Sentence
 		case h.unanswered != nil: // Its agent may be running.
 			title = "“" + name + "” may not have started"
+			if restarted {
+				body = "reet restarted while it was starting. If its session began, it is under Sessions."
+			}
+		}
+		link := "/sessions?view=terminal&agent=" + url.QueryEscape(h.plan.agent) + "&start=" + h.in.RequestID
+		if over { // There is no start to open after that, and its machine alone would open another session there.
+			link = "/sessions"
 		}
 		s.emit(notify.Event{
 			Type: "session_not_started", Key: "start:" + h.in.RequestID + ":" + need, Title: title, Body: body,
-			Link: "/sessions?view=terminal&agent=" + url.QueryEscape(h.plan.agent) + "&start=" + h.in.RequestID, Tone: "warning",
+			Link: link, Tone: "warning",
 			To: []notify.Recipient{{UserID: u.ID, Role: u.Role}},
 		})
 	})

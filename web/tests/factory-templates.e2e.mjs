@@ -1,6 +1,6 @@
 import {chromium,expect} from '@playwright/test'
 import {mkdir} from 'node:fs/promises'
-import {openWorkspace} from './helpers/workspace.mjs'
+import {openWorkspace,startedOn} from './helpers/workspace.mjs'
 
 // Private Factory templates: saving a finished outcome's plan, the list and a template's page, using one (the changes
 // since the last use, an older version, skills that are no longer approved), what the launch sends, and the line on a
@@ -50,7 +50,6 @@ function fixture(over={}){
     '/api/v2/gaffer/conversations':{conversation:{id:'f'.repeat(32),sessionId:'',providerId:pid,model:'',revision:1,createdAt:now,updatedAt:now},turns:[]},
     '/api/v2/gaffer/goals':()=>({goals:[],readAt:Date.now()}),
     '/api/v2/gaffer/outcomes':()=>({outcomes}),
-    [`/api/v2/gaffer/outcomes/${started}`]:()=>({...mk(started),sessions:[{key:'a',title:'Export API',prompt:'p',state:'following',note:'The code stage is under way.',updatedAt:now}]}),
     '/api/v2/terminal/status':{configured:true,available:true,reason:''},
     '/api/v2/terminal/sessions':{sessions:[]},
     '/api/v2/terminal/machines':()=>({machines:box.codex&&!box.codexGone?withCodex:machines}),
@@ -92,7 +91,9 @@ function fixture(over={}){
       const b=body(r);box.launches.push(b)
       if(box.launchFail==='skills'){box.launchFail='';box.gaps=box.gapsAfter;return{status:409,json:{error:'The approved skills changed.',code:'template_skills_changed',gaps:box.gapsAfter}}}
       if(box.fail502>0){box.fail502--;return{status:502,json:{error:'502 Bad Gateway'}}}
-      return{status:201,json:{...mk(started),state:'starting',templateId:tid,templateVersion:b.version,sessions:[{key:'a',title:'Export API',prompt:'p',state:'starting',note:'Starting.',updatedAt:now}]}}
+      const run={...mk(started),state:'starting',templateId:tid,templateVersion:b.version,sessions:[{key:'a',title:'Export API',prompt:'p',state:'starting',note:'Starting.',updatedAt:now}]}
+      outcomes.unshift(run)
+      return{status:201,json:run}
     },
     [`/api/v2/gaffer/templates/${gone}`]:{status:404,json:{error:'That template or outcome is not available.'}},
     [`/api/v2/gaffer/templates/${gone}/versions/1`]:{status:404,json:{error:'That template or outcome is not available.'}},
@@ -388,14 +389,21 @@ try{
         const start=outcome.getByRole('button',{name:'Review 2 pipelines',exact:true})
         await expect(start).toBeEnabled()
         await start.click()
+        await noOverflow(page);await dialogFits(page)
         await outcome.getByRole('button',{name:'Start template',exact:true}).click()
         await expect.poll(()=>f.box.launches.length).toBe(1)
         const sent=f.box.launches[0]
         expect(sent.requestId).toMatch(/^[0-9a-f]{32}$/)
         expect(sent).toEqual({requestId:sent.requestId,version:3,projectId:'p1',tool:'claude',model:'',provider:'',trust:false,yolo:false,autoReport:true,automation:true,balanceBelow:20,crew:{light:{tool:'claude'},standard:{tool:'claude'},heavy:{tool:'claude'}},confirmed:true})
         // The plan is the template's: no objective, sessions or limits travel with the launch, and the approval route was not used.
-        await expect(outcome.getByRole('status').filter({hasText:/Starting|under way|started/}).first()).toBeVisible()
-        await noOverflow(page);await dialogFits(page)
+        // The Factory opens on the first pipeline of the run, and the next form begins without the template.
+        await startedOn(page,'Export API',`${started}.a`)
+        await noOverflow(page)
+        await shot(page,'started',width,theme)
+        if(!wide)await page.getByRole('button',{name:'‹ Factory',exact:true}).click()
+        await expect(page.locator(`#pipeline-${started}-a`)).toBeInViewport()
+        await page.getByRole('button',{name:'New Factory outcome',exact:true}).click()
+        await expect(outcome.getByRole('textbox',{name:'Outcome',exact:true})).toHaveValue('')
       }finally{await w.context.close()}
     }
     // 4. An older version is used as it was, with the changes since the last use read against it.
@@ -639,10 +647,10 @@ try{
         await expect(start).toBeEnabled()
         await shot(page,'crew-fixed',width,theme)
         await start.click()
+        await noOverflow(page);await dialogFits(page)
         await outcome.getByRole('button',{name:'Start template',exact:true}).click()
         await expect.poll(()=>f.box.launches.length).toBe(1)
         expect(f.box.launches[0].crew).toEqual({light:{tool:'claude'},standard:{tool:'claude'},heavy:{tool:'claude'}})
-        await noOverflow(page);await dialogFits(page)
       }finally{await w.context.close()}
     }
     // 10. The version last used is no longer kept: the changes start at the oldest kept, and say older ones are not shown.

@@ -2,7 +2,7 @@ import { chromium, expect } from '@playwright/test'
 import { mkdir } from 'node:fs/promises'
 import { contrastOf } from './helpers/contrast.mjs'
 import { stepsAt } from './helpers/starts.mjs'
-import { openWorkspace } from './helpers/workspace.mjs'
+import { openWorkspace, startedOn } from './helpers/workspace.mjs'
 
 // The Factory page: Gaffer's outcomes drawn as production lines, with the numbers that say how each is going, the merge
 // decision that is the person's, and the setup a new installation still needs. Reading it starts nothing.
@@ -844,6 +844,42 @@ try {
       await expect(band.getByText('Starting the session…',{exact:true})).toBeVisible();await expect(region('Export help').getByText('Starting the session…')).toHaveCount(1);await expect(steps).toHaveCount(0);await expect(band.getByRole('list')).toHaveCount(0)
       await expect(band).not.toContainText('microVM');await expect(stops).toBeVisible();await expect(brief).toContainText('p');await expect(brief.getByRole('button')).toHaveCount(0);await fits()
       await page.screenshot({path:`${shots}/band-machine-${width}-${theme}.png`,fullPage:true})
+      expect(w.errors).toEqual([])
+    } finally { await w.context.close() }
+  }
+  // The whole way from the form: Start opens the page on the first pipeline, and what the person sees there is its start.
+  for(const [width,theme] of [[1440,'light'],[390,'dark']]){
+    const id='6'.repeat(32),record=fourStarting(id,Date.now()),wide=width>=1100
+    record.sessions.shift()
+    const [button]=record.sessions,{vm,note}=button;let release,started=false;const read=new Promise(done=>release=done)
+    const w=await openWorkspace(browser,{width,height:width<500?844:1100,theme,touch:width<500,terminalMachines:machines,routes:{...routesFor({who:[]}),
+      '/api/v2/gaffer/goals':()=>({goals:[],readAt:Date.now()}),'/api/v2/gaffer/outcomes/check':{pipelines:[]},
+      // The answer of Start is of before the controller took the first pipeline up.
+      '/api/v2/gaffer/outcomes':async request=>{
+        if(request.method()==='POST'){started=true;return {status:201,json:{...record,sessions:[{...button,vm:undefined,note:'Waiting its turn.'},...record.sessions.slice(1)]}}}
+        if(started)await read
+        return {outcomes:started?[record,...outcomes]:outcomes}
+      }}})
+    try {
+      const page=w.page,outcome=page.getByRole('region',{name:'New Factory outcome',exact:true}),detail=page.getByRole('region',{name:'Export button',exact:true}),band=page.getByRole('region',{name:'Getting ready for Code',exact:true})
+      await page.goto(base+'/factory')
+      await page.getByRole('button',{name:'New Factory outcome',exact:true}).first().click()
+      await outcome.getByRole('textbox',{name:'Outcome',exact:true}).fill('Ship CSV export for billing.')
+      await outcome.getByRole('combobox',{name:'Project',exact:true}).selectOption('p1')
+      await outcome.getByRole('button',{name:'Write the plan myself',exact:true}).click()
+      await outcome.getByRole('textbox',{name:'Pipeline 1 title',exact:true}).fill('Export button')
+      await outcome.getByRole('textbox',{name:'Pipeline 1 prompt',exact:true}).fill('Add the export button. Do not merge.')
+      await outcome.getByRole('button',{name:'Review 1 pipeline',exact:true}).click()
+      await outcome.getByRole('button',{name:/^Approve and start/}).click()
+      await startedOn(page,'Export button',`${id}.b`)
+      await expect(detail).toContainText('Waiting its turn.');await expect(band).toHaveCount(0)
+      button.vm=vm;button.note=note;release()
+      await expect(band.getByRole('listitem')).toHaveCount(4);await expect(band).toBeInViewport({ratio:1})
+      await expect(band.getByRole('listitem').nth(1)).toContainText('Cloning eyupio/billing from GitHub…')
+      await expect(page.getByRole('heading',{name:'Export button',exact:true,level:2})).toBeFocused()
+      if(wide)await expect(page.locator(`#pipeline-${id}-b .start-line`)).toBeInViewport()
+      expect((await contrastOf(band)).least).toBeGreaterThanOrEqual(4.5)
+      await page.screenshot({path:`${shots}/from-the-form-${width}-${theme}.png`})
       expect(w.errors).toEqual([])
     } finally { await w.context.close() }
   }

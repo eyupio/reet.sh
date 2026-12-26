@@ -245,15 +245,34 @@
       history.back()
     } else void closeOutcome()
   }
-  async function closeOutcome() {
+  // The form goes, and its entry in the history is the page's own from here on.
+  function dropOutcomeForm() {
     openedHere = false
-    const opener = outcomeOpener
     outcomeOpen = false; outcomeTemplate = undefined; outcomeAddTo = undefined; outcomeOpener = null; floorKey++
     const state = { ...history.state }
     delete state.fromHome
     delete state.outcomeTemplate
     history.replaceState(state, '', addressed({ outcome: null, project: null }))
-    await Promise.all([load(), loadSetup(), loadRail(true)]); await tick()
+  }
+  const readAgain = () => Promise.all([load(), loadSetup(), loadRail(true)])
+  // Start in the form opens the page on the first pipeline it started, from the answer: the read that follows may be slow.
+  // `problem` is what could not go with it.
+  function openStarted(record: Outcome, key: string, problem: string) {
+    const id = `${record.id}.${key}`
+    dropOutcomeForm()
+    records = records.some(item => item.id === record.id) ? records.map(item => item.id === record.id ? record : item) : [record, ...records]
+    loading = false; wanted = ''
+    // Narrowed to where it is not, the page would hide it. A project that the page has not read yet ends the scope.
+    if (!inScope(record)) scope = { kind: 'project', id: record.projectId }
+    pushed = false
+    select(id); showInList(id); focusTitle()
+    notice = problem; bad = !!problem
+    void readAgain()
+  }
+  async function closeOutcome() {
+    const opener = outcomeOpener
+    dropOutcomeForm()
+    await readAgain(); await tick()
     if (opener?.isConnected) opener.focus({ preventScroll: true }); else if (outcomeButton?.isConnected) outcomeButton.focus({ preventScroll: true }); else welcome?.focus()
   }
   async function stop(record: Outcome) {
@@ -420,12 +439,7 @@
     if (!record || !piece) return
     if (record.archivedAt || piece.archivedAt) showArchived = true
     select(`${record.id}.${piece.key}`)
-    // Its section opens so the item can be seen in the list, and the detail's title takes the focus.
-    void tick().then(() => {
-      const item = byId.get(`${record.id}.${piece.key}`)
-      if (item && !opened[item.section]) opened = { ...opened, [item.section]: true }
-      void tick().then(() => { if (!narrow) document.getElementById(id)?.scrollIntoView({ block: 'nearest' }) })
-    })
+    showInList(`${record.id}.${piece.key}`)
     focusTitle()
   })
   const pipelineOf = (event: ActivityEvent) => { try { return String(JSON.parse(event.detail || '{}').pipeline ?? '') } catch { return '' } }
@@ -616,6 +630,13 @@
   const selectedPair = $derived(selectedId ? pairs.get(selectedId) : undefined)
   const detailOpen = $derived(narrow && !!selected)
   const place = $derived(selected ? waitingItems.findIndex(item => item.id === selected.id) : -1)
+  // Its section opens so the item can be seen in the list.
+  const showInList = (id: string) => void tick().then(() => {
+    const item = byId.get(id)
+    if (!item) return
+    if (!opened[item.section]) opened = { ...opened, [item.section]: true }
+    void tick().then(() => { if (!narrow) document.getElementById(pipelineAnchor(item.outcomeId, item.key))?.scrollIntoView({ block: 'nearest' }) })
+  })
   // The detail's title takes the focus when the detail opens as a screen of its own or from a link.
   const focusTitle = () => void tick().then(() => pane?.querySelector<HTMLElement>('h2')?.focus({ preventScroll: true }))
   function select(id: string) {
@@ -828,7 +849,7 @@
 {#if stagePanel}{@const panel = stagePanel}{@const live = records.find(item => item.id === panel.record.id) ?? panel.record}{@const livePiece = live.sessions.find(row => row.key === panel.piece.key) ?? panel.piece}<StagePanel record={live} pipelineKey={panel.piece.key} at={panel.at} onchanged={next => actions.changed(next)} onclose={() => (stagePanel = null)} onrestart={() => { stagePanel = null; choose({ id: 'restart', label: 'Try again' }, live, livePiece) }} />{/if}
 {#if templatesOpen}<Templates openId={templateWanted} {timeZone} {dateFormat} onuse={(id, version) => { templatesOpen = false; address({ template: null }); outcomeTemplate = { id, version }; openOutcome() }} onclose={() => { templatesOpen = false; address({ template: null }); void tick().then(() => templatesButton?.focus({ preventScroll: true })) }}/>{/if}
 {#if savingTemplate}<TemplateSave record={savingTemplate} onclose={() => (savingTemplate = null)} onsaved={saved => { savingTemplate = null; notice = `Saved as template “${saved.content.name}”, version ${saved.version}.`; savedTemplate = { id: saved.id, notice }; bad = false }}/>{/if}
-{#if outcomeOpen}<GafferOutcome bind:this={wizard} page={!outcomeAddTo} template={outcomeTemplate} addTo={outcomeAddTo} {timeZone} {dateFormat} projectId={outcomeProject} initialObjective={outcomeObjective} room={floorRoom(goals.map(row => row.goal))} {userId} onstarted={load} onclose={leaveWizard}/>{/if}
+{#if outcomeOpen}<GafferOutcome bind:this={wizard} page={!outcomeAddTo} template={outcomeTemplate} addTo={outcomeAddTo} {timeZone} {dateFormat} projectId={outcomeProject} initialObjective={outcomeObjective} room={floorRoom(goals.map(row => row.goal))} {userId} onstarted={load} onopen={openStarted} onclose={leaveWizard}/>{/if}
 <PipelineChoices bind:this={choices} bind:busy {userId} {timeZone} {dateFormat} goals={byConversation} {latest} onchanged={load} onnotice={(text, failed = false) => { notice = text; bad = failed }} {onsignedout}/>
 {#if reportShown}<CopyByHand title="Work report" text={reportShown} opener={reportOpener} onclose={() => (reportShown = '')}/>{/if}
 {#if deleting}<ConfirmDialog title={`Delete “${short(deleting.objective)}”?`} body="This erases the outcome, its report and its totals from reet for good. The sessions and pull requests it started are not touched. To keep the record out of sight instead, archive it." confirmLabel="Delete outcome" danger oncancel={() => deleting = null} onconfirm={() => deleting && void putAway(deleting, 'delete')}/>{/if}

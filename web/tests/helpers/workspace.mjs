@@ -152,6 +152,15 @@ export async function fullPlan(outcome) {
   await expect(full).toBeVisible()
 }
 
+// Start leaves the form for the Factory, on the first pipeline it started: `id` is <outcome>.<key>. The address names it
+// and its title has the focus.
+export async function startedOn(page, title, id) {
+  await expect(page.getByRole('heading', {name:title, exact:true, level:2})).toBeFocused()
+  await expect(page.locator('.launch-page, dialog[open]')).toHaveCount(0)
+  expect(await page.evaluate(() => location.pathname + location.search + location.hash)).toBe(`/factory?pipeline=${id}`)
+  expect(await page.evaluate(() => history.state?.fromHome ?? history.state?.outcomeTemplate)).toBeUndefined()
+}
+
 /** Opens a machine's row on the Machines page, unless it is the open one, and shows the tab whose name starts with `tab`. */
 export async function openMachine(card, tab) {
   const name = card.locator('[data-row]')

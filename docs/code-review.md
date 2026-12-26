@@ -270,3 +270,313 @@ behaviour).
 - List/group/folder/project ownership queries are generally scoped by
   `user_id`/`owner_id`, and sensitive mutations use optimistic versions or
   store-level transactions.
+
+# Pass B: maintainability, hygiene and coverage
+
+## Findings (ordered by severity)
+
+### Minor
+
+#### 9. MCP documentation has drifted from the embedded tool contract
+
+**Where:** `docs/mcp.md:443-448`, `docs/mcp.md:329`, `mcp/README.md:74-77`; compare `internal/api/mcp_tools.json`, `internal/api/mcp_test.go:337`, and `mcp/src/server.ts`
+
+**What is wrong:** `docs/mcp.md` still says there are "65 tool definitions",
+"all sixty-four" for management connections and "twenty-two Factory tools
+(seven reads and fifteen management-only controls)". The embedded contract
+contains 68 tools and the Factory lists seven reads plus eighteen controls in
+the very table above that sentence. `mcp/README.md`'s tool table omits ten
+exported tools (`answer_pipeline_agent`, `check_pipeline_launch`,
+`check_work_order`, `decide_delivery`, `get_work_report`, `list_pathways`,
+`load_skill`, `request_approval`, `start_agent_session`,
+`stop_pipeline_worker`). Two README rows also state the opposite of the
+current rules: `set_pipeline_stage` says a stage split into parts is refused
+(parts are now supported with `part`), and `choose_stage_skill` says a stage in
+hand is refused (the stage in hand now accepts the change for its next start).
+
+**Why it matters:** People and agents rely on these pages to choose tools and
+arguments. Stale counts and refusal rules send callers down wrong paths and
+make the documentation look authoritative while contradicting the code. The
+drift already exists because the human-maintained tables and counts are
+separate from the generated contract.
+
+**Suggested fix:** Update both documents from the current tool definitions and
+add a check (for example in `mcp/test/export-tools.mjs` or a Go test reading
+`mcp_tools.json`) that every exported tool is named in `mcp/README.md` and that
+the counts in `docs/mcp.md` match the contract, or generate those counts.
+
+#### 10. `writeJSON` silently returns an empty body when marshalling fails
+
+**Where:** `internal/api/http_helpers.go:9-18`
+
+**What is wrong:** `writeJSON` calls `json.Marshal(v)` first. When marshal
+fails (for example a `NaN`/`Inf` float or another unencodable value in a
+handler's response), `err != nil`, `data` stays `nil`, the handler still calls
+`WriteHeader(code)`, and nothing is written or logged. The caller receives the
+success status with an empty body, which contradicts the comment's promise
+that a failure never leaves half an object on the wire.
+
+**Why it matters:** A server-side encoding bug becomes an opaque client-side
+JSON parse error with a 2xx status, and the server log has no trace of it.
+
+**Suggested fix:** On a marshal error, log the error and write a deliberate
+`500` JSON error instead of `WriteHeader(code)` with no body; add a unit test
+using a value that cannot be marshalled.
+
+#### 11. Two JSON decoders with different validation and body limits
+
+**Where:** `internal/api/http_helpers.go:65-73` (`decode`); compare
+`internal/api/decode_json.go:9-35` (`decodeStrictJSON`/`decodeAgentJSON`).
+Around 90 non-test handlers call `decode`, including
+`internal/api/admin_settings.go:103`, `internal/api/tags.go:26`,
+`internal/api/mail.go:143`, `internal/api/lists.go:83`,
+`internal/api/auth_handlers.go:73`, and `internal/api/profile.go:77`.
+
+**What is wrong:** `decode` accepts unknown fields, decodes only the first
+JSON value and ignores trailing data, and applies a fixed 16 MiB body limit to
+every route that uses it. The newer `decodeStrictJSON` rejects unknown fields
+and trailing data and takes a per-route limit, but it is used in fewer
+handlers. The two conventions coexist without the legacy helper being marked
+as such.
+
+**Why it matters:** Input validation and resource limits depend on which
+helper a handler happened to copy. New handlers can silently pick the weaker
+one, and clients get different behaviour for malformed or oversized bodies on
+otherwise similar endpoints.
+
+**Suggested fix:** Move the remaining callers to `decodeStrictJSON` with
+route-appropriate limits (or rename the permissive helper and document why a
+route needs it), and add a test that trailing JSON is rejected.
+
+#### 12. Security-sensitive quoting and escaping helpers are duplicated
+
+**Where:** POSIX single-quote helpers:
+`internal/terminalhost/desk_shell.go:91-93`,
+`internal/terminalhost/gh_credentials.go:77-79`,
+`internal/lifecycle/cli.go:344`, `internal/scan/backups.go:482`, and
+`internal/cliui/home.go:344-349`. Service-file helpers:
+`internal/lifecycle/service.go:43-52` and
+`internal/terminalhost/service.go:224-235` (`systemdQuote` and `xmlEscape`).
+
+**What is wrong:** The same single-quote escaping expression is copied five
+times across packages (twice inside `internal/terminalhost`), and the exact
+`systemdQuote` and `xmlEscape` implementations are copied in both the
+lifecycle and terminal-host packages.
+
+**Why it matters:** These functions sit on shell and service-file boundaries.
+A hardening fix or bug fix applied to one copy leaves the others diverged, and
+reviewers must remember to inspect every copy.
+
+**Suggested fix:** Put the shell-quoting helper and the systemd/XML escaping
+helpers in small shared packages (or one existing utility package) with
+table-driven tests, and replace the copies.
+
+#### 13. Factory MCP permissions and tool metadata are re-listed by name in several places
+
+**Where:** `internal/api/gaffer_factory_mcp.go:24-52` (`mcpFactoryReads`,
+`mcpFactoryWrites`, `mcpCrewChanges`, `mcpFactoryDecisions`),
+`internal/api/gaffer_factory_mcp.go:642-1217` (`runMCPFactory`, 576 lines),
+`internal/api/gaffer_factory_mcp.go:592-640` (access checks),
+`internal/api/gaffer_factory_mcp.go:787` (confirmation list) and `:809`
+(YOLO/steering list), `internal/api/mcp_server.go:63-82`
+(`mcpToolsFor`), and `internal/api/gaffer_tools.go:25-51`
+(`gafferToolGroup`/`gafferToolOffered`).
+
+**What is wrong:** A tool's read/write classification is kept in hand-written
+maps, while confirmation, YOLO restrictions, remote-terminal exceptions,
+viewer visibility and Gaffer exposure are checked again through separate
+string comparisons and lists. `runMCPFactory` then dispatches the controls in
+one long `if`/`switch` chain. Adding or renaming a tool requires finding and
+updating every list; missing one silently changes permission or confirmation
+behaviour.
+
+**Why it matters:** The same hand-maintained metadata has already drifted in
+the user-facing docs (finding 9). In Go the consequence is worse: a missed
+list can admit a write without confirmation or expose a viewer-only refusal
+path incorrectly.
+
+**Suggested fix:** Describe each tool once with declarative metadata (read
+only, write, confirm required, YOLO allowed, remote terminals required, viewer
+visible, permission switch), or derive the Go-side classification from the
+embedded `mcp_tools.json` plus a small exceptions table. Split `runMCPFactory`
+into per-tool or per-group handlers, and add a test that every name in
+`mcp_tools.json` has exactly one classification.
+
+#### 14. Several core orchestration functions are 300 to 600 lines long
+
+**Where:** `internal/gaffer/outcome_runs.go:1900-2522`
+(`runOutcomeSession`, 623 lines), `internal/scan/agent_vm.go:1344-1948`
+(`agentVM`, 605 lines), `internal/scan/agent.go:256-681`
+(`runAgentInput`, 426 lines), and `internal/acpagent/session.go:215-532`
+(`Start`, 318 lines).
+
+**What is wrong:** Each of these functions mixes argument/flag handling,
+state transitions, store updates, process or session calls and error
+reporting in one body with many early returns and deferred actions. The
+`gaffer` and `scan` files already carry substantial test suites, but the
+functions are difficult to reason about as a whole.
+
+**Why it matters:** Large mixed-responsibility functions make review of one
+change incomplete and raise the chance of a missing cleanup path or an
+inconsistent state transition when a new branch is added.
+
+**Suggested fix:** Extract named phases (for example validation, launch,
+persist, report/rollback) into helpers on the same package type, keeping the
+existing tests running throughout, and add focused tests for each extracted
+phase before changing behaviour.
+
+#### 15. `GafferOutcome.svelte` has grown into a 2,500-line multi-feature component
+
+**Where:** `web/src/lib/GafferOutcome.svelte:1-2500`; around 250 top-level
+state, derived-value, effect and function declarations (props and state at
+lines 56-125, derived/effects through line 713, markup from line 1309).
+
+**What is wrong:** One component owns the objective form, pasted work-order
+reading and steering, pathway choice, template launch, crew/backup editing,
+GitHub clone setup, image upload, start submission and result display. Only
+the pure helpers moved into `web/src/lib/gafferOutcome.ts` are unit-tested;
+the component's state transitions and effects are exercised only through
+browser end-to-end flows.
+
+**Why it matters:** Changes to one flow (for example image upload or template
+handling) are made inside the same file and reactive graph as unrelated
+flows, making regressions harder to see in review and slower to type-check.
+The component is also the largest file in `web/src`.
+
+**Suggested fix:** Split the dialog into the existing child-component pattern
+under `web/src/lib/factory/` (work-order panel, template panel, launch
+options, crew editor, results), passing state and callbacks; move pure
+derivations into `gafferOutcome.ts`-style modules covered by the existing
+node unit tests.
+
+#### 16. Fifteen of the sixteen email templates have no render test
+
+**Where:** `internal/mail/templates.go:90-97` (`Templates`) and `:99-414`
+(`messages`); `internal/mail/config_test.go:78-88` exercises only
+`TplPasswordReset`.
+
+**What is wrong:** Only the password-reset template is rendered by a test.
+Invite, welcome, team membership/role/list, ticket (opened/replied/assigned),
+staff new account, backup failed, machine offline, delivery accepted and test
+messages are never composed or checked for a subject, link or HTML escaping.
+
+**Why it matters:** These are user-facing operational and security notices.
+A typo in a template key, a missing `Link`, a subject that is empty, or an
+unescaped user-supplied name in HTML would only be discovered in a live
+instance.
+
+**Suggested fix:** Add a table-driven test that loops over `Templates()`,
+supplies representative `Data` containing a `Link` and HTML-sensitive
+characters, calls `Compose`, and asserts a non-empty subject and both bodies,
+the link in each body, and that `<script>` is escaped in HTML.
+
+#### 17. Most handlers bypass `writeFault` and return raw store errors
+
+**Where:** `internal/api/http_helpers.go:27-30` defines `writeFault`, which
+logs the error and returns a safe message. It has 25 non-test callers, while
+173 non-test handlers still call `writeErr(w, 500, err.Error())` or
+`writeErr(w, http.StatusInternalServerError, err.Error())` (for example
+`internal/api/admin_settings.go:46,51,56,133`, `internal/api/api_tokens.go:22,41`,
+`internal/api/tags.go:14,35,43,49,55,81,106,122`, and
+`internal/api/export.go:44,55,67`).
+
+**What is wrong:** The codebase has a deliberate fault-response convention,
+but most handlers do not use it. Unexpected database/store errors are put
+directly into the JSON response without a log line carrying the operation
+context, while the few using `writeFault` produce a generic sentence.
+
+**Why it matters:** Error handling and client wording vary arbitrarily between
+endpoints, server-side failures are not consistently logged, and the bypass
+pattern is easy to copy into new handlers.
+
+**Suggested fix:** Use `writeFault` for unexpected store/internal failures and
+reserve `writeErr` for intentional caller-facing refusals; consider a small
+test or static check that rejects `writeErr(..., err.Error())` in new code.
+
+#### 18. Benchmark gate installs `benchstat@latest` on every run
+
+**Where:** `.github/workflows/benchmarks.yml:42-44`
+
+**What is wrong:** The workflow runs
+`go install golang.org/x/perf/cmd/benchstat@latest` before comparing paired
+benchmarks. The tool that decides pass/fail is therefore not pinned to a
+version in the repository.
+
+**Why it matters:** A new `benchstat` release can change parsing, output or
+statistics without any change here, making the performance gate
+non-reproducible and capable of failing or passing PRs for reasons unrelated
+to their diff.
+
+**Suggested fix:** Pin a specific `benchstat` version (and update it
+deliberately), as the other workflow actions are pinned.
+
+## Scope of the second pass
+
+Read in this pass: `docs/mcp.md`, `docs/cli-reference.md` and the top-level
+configuration files (`Dockerfile`, `docker-compose.yml`, `.env.example`,
+`go.mod`, `mcp/package.json`, `web/package.json`, `.gitignore`,
+`.dockerignore`, `mkdocs.yml`); the MCP reference package (`mcp/README.md`,
+`mcp/src/*.ts`, `mcp/test/*`, `mcp/evaluations/README.md`); the web client's
+API/state modules and the largest components (`web/src/lib/api.ts`,
+`terminal/api.ts`, `desks/api.ts`, `gafferOutcome.ts`, `GafferOutcome.svelte`,
+plus test inventory and the node test runner); CI workflows under
+`.github/workflows/`, the Python hooks in `hooks/`, and the helper scripts in
+`scripts/`; and the internal packages not covered in depth by Pass A:
+`internal/mail`, `internal/notify`, `internal/oidc`, `internal/privateconn`,
+`internal/webpush`, `internal/terminalcontrol`, `internal/lifecycle`,
+`internal/agentaccounts`, `internal/agenthealth`, `internal/acpagent`,
+`internal/vmhost`, `internal/vmegress`, `internal/scan`,
+`internal/terminalhost`, `internal/terminalbroker`, `internal/clineusage`,
+`internal/opencodeusage`, `internal/ollamacloud`, `internal/setup`, and the
+supporting helper/store boundaries. I also re-read the API helper files
+(`http_helpers.go`, `decode_json.go`, `compress.go`) and representative route
+registrations from Pass A only to cross-check conventions, not to re-litigate
+Pass A findings.
+
+Skipped: generated or vendored content (`web/dist`, `web/node_modules`,
+`mcp/dist`, `mcp/node_modules`, `internal/api/mcp_tools.json` beyond counting
+its entries, `docs/assets`, `internal/api/builtin_skills` data, `CHANGELOG.md`,
+`docs/handoffs/archive.md`, `docs/superpowers` historical plans/specs, and
+lockfiles beyond confirming they exist); probe scripts that need real agent
+binaries or external network services; and live/browser integration flows. The
+Go toolchain is not installed in this environment and `web/node_modules` is
+absent, so `go vet`, `go test`, `npm run check` and the MCP/browser suites were
+not run; findings are from reading and static cross-checking. No source,
+test, configuration or dependency file was changed; this report is the only
+edit.
+
+## Things checked and found sound (second pass)
+
+- The MCP contract is generated from `mcp/src/server.ts` into
+  `internal/api/mcp_tools.json` (`mcp/test/export-tools.mjs --check`, and a Go
+  test asserts the 68-tool total); hosted HTTP, browser WebMCP and the stdio
+  bridge share that contract, and the bridge rejects redirects, bounds bodies
+  and caps responses.
+- CI covers the main suites: `image.yml` runs `npm run check`, MCP tests,
+  `go vet` and race tests; the Go suite is sharded by `scripts/ci-go-shard.sh`;
+  `docs.yml` builds docs strictly, runs hook unit tests and rendered-link and
+  browser checks; `notes.yml` enforces the handoff/changelog-fragment rule.
+- Configuration invariants are test-enforced: `REET_*` settings are checked
+  against the backup checklist, lifecycle `serverEnv`, compose and
+  `.env.example`; the Dockerfile builds static binaries with pinned builder
+  images, runs non-root and has matching healthchecks.
+- No `TODO`, `FIXME`, `HACK` or `XXX` markers were found in Go, TypeScript or
+  Svelte source. A scan found no unreferenced exported top-level Go functions
+  or types. Platform-specific files use consistent build tags.
+- The mail package centralises templates and outbox queuing, redacts
+  `Secret` values from formatting/JSON/`slog`, bounds message headers and
+  implements retry/backoff with tests; notification preferences and catalogue
+  locking are exercised through the API tests.
+- Lifecycle, OIDC, private-connection, web-push, terminal-control and
+  agent-health packages have substantial focused tests for configuration
+  refusal, secret redaction, TLS/identity handling, reconnection/fencing and
+  error propagation.
+- The web client centralises cookie-only terminal/desk requests, handles
+  `401`/error JSON consistently per client, keeps pure Factory/session logic in
+  TypeScript modules with node unit tests, and the e2e suite covers the primary
+  user flows; `web/src` contains 167 node test files, alongside the browser
+  suites under `web/tests/`.
+- The Python docs hooks have unit tests, and the release/notes helper scripts
+  are exercised by Go-driven tests (`scripts/check_notes_test.go`,
+  `scripts/bench_gate_test.go`, `scripts/init_env_test.go`, and the install
+  and publish-release tests).

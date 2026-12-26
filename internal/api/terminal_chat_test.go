@@ -3,6 +3,7 @@ package api
 import (
 	"bufio"
 	"context"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -359,19 +360,27 @@ func modeCaps() terminalproto.Capabilities {
 }
 
 // modeChat starts an OpenCode chat that carries an OpenCode session id.
-func modeChat(t *testing.T, f *launchAPI) string {
+func modeChat(t *testing.T, f *launchAPI, extra ...map[string]any) string {
 	t.Helper()
 	f.reply = func(terminalproto.Create) terminalproto.Body {
 		return terminalproto.SessionChanged{State: terminalproto.Running, ACPSessionID: modeTestACPID}
 	}
-	code, out, body := f.create(t, launchBody(f.agent.ID, terminalbroker.ID(), map[string]any{
-		"tool": "opencode", "structured": true, "trust": true, "dir": "/tmp",
-	}))
+	launch := map[string]any{"tool": "opencode", "structured": true, "trust": true, "dir": "/tmp"}
+	for _, e := range extra {
+		maps.Copy(launch, e)
+	}
+	code, out, body := f.create(t, launchBody(f.agent.ID, terminalbroker.ID(), launch))
 	if code != 200 {
 		t.Fatalf("create: %d %s", code, body)
 	}
 	return out["id"].(string)
 }
+
+// lostWorktree launches a chat in a worktree. modeChat's machine does not name its folder, as when that was lost with a
+// connection that dropped.
+var lostWorktree = map[string]any{"worktree": worktreeTestRun, "project": worktreeTestProject}
+
+func chatWorktrees(c *terminalproto.Capabilities) { c.Worktree, c.ACPWorktree = true, true }
 
 func modePath(session string) string { return "/api/v2/terminal/sessions/" + session + "/mode" }
 
@@ -450,6 +459,8 @@ func TestSessionModeEndpointMapsRefusals(t *testing.T) {
 		wire bool
 		// noID starts a chat whose OpenCode session id was never recorded.
 		noID bool
+		// noFolder starts a chat in a worktree its machine has not named.
+		noFolder bool
 		// yolo marks the row YOLO; the account does not allow YOLO.
 		yolo bool
 		// ends is true when the machine ended the session: the row closes.
@@ -463,6 +474,7 @@ func TestSessionModeEndpointMapsRefusals(t *testing.T) {
 		{name: "failed", wire: true, target: "terminal", reply: terminalproto.Result{Code: terminalproto.LaunchFailed}, status: 502, code: "session_mode_failed"},
 		{name: "ended", wire: true, ends: true, target: "terminal", reply: terminalproto.SessionChanged{State: terminalproto.Exited}, status: 409, code: "session_mode_ended"},
 		{name: "no conversation", noID: true, target: "terminal", status: 409, code: "session_mode_no_conversation"},
+		{name: "folder unknown", noFolder: true, caps: chatWorktrees, target: "terminal", status: 409, code: "session_mode_folder_unknown"},
 		{name: "yolo not allowed", yolo: true, target: "terminal", status: 403, code: "yolo_not_allowed"},
 		{name: "not recorded", wire: true, target: "terminal", reply: terminalproto.Result{Code: terminalproto.ACPUnavailable, Detail: notRecorded}, status: 422, code: "acp_unavailable"},
 	}
@@ -486,6 +498,8 @@ func TestSessionModeEndpointMapsRefusals(t *testing.T) {
 					t.Fatalf("create: %d %s", code, body)
 				}
 				session = out["id"].(string)
+			} else if c.noFolder {
+				session = modeChat(t, f, lostWorktree)
 			} else {
 				session = modeChat(t, f)
 			}
@@ -695,9 +709,9 @@ func reattachPath(session string) string {
 }
 
 // lostChat starts a chat with an OpenCode session id and marks its row lost.
-func lostChat(t *testing.T, f *launchAPI) string {
+func lostChat(t *testing.T, f *launchAPI, extra ...map[string]any) string {
 	t.Helper()
-	session := modeChat(t, f)
+	session := modeChat(t, f, extra...)
 	if err := f.st.ObserveTerminalStateFor(f.uid, f.agent.ID, session, f.peer.Generation, terminalproto.Lost, nil); err != nil {
 		t.Fatal(err)
 	}
@@ -730,6 +744,7 @@ func TestReattachRouteErrorCodes(t *testing.T) {
 		caps   func(*terminalproto.Capabilities)
 		ended  bool
 		noID   bool
+		launch []map[string]any
 		reply  terminalproto.Body
 		wire   bool
 		id     string // overrides the session id
@@ -739,6 +754,7 @@ func TestReattachRouteErrorCodes(t *testing.T) {
 		{name: "unsupported", caps: func(c *terminalproto.Capabilities) { c.ChatReattach = false }, status: 409, code: "chat_reattach_unsupported"},
 		{name: "not closed", ended: true, status: 409, code: "chat_reattach_not_closed"},
 		{name: "no conversation", noID: true, status: 409, code: "chat_reattach_no_conversation"},
+		{name: "folder unknown", caps: chatWorktrees, launch: []map[string]any{lostWorktree}, status: 409, code: "chat_reattach_folder_unknown"},
 		{name: "conflict", wire: true, reply: terminalproto.Result{Code: terminalproto.Conflict}, status: 409, code: "chat_reattach_conflict"},
 		{name: "failed", wire: true, reply: terminalproto.Result{Code: terminalproto.LaunchFailed}, status: 502, code: "chat_reattach_failed"},
 		{name: "trust", wire: true, reply: terminalproto.Result{Code: terminalproto.ACPTrustRequired, Detail: ".opencode/plugins/x.js"}, status: 409, code: "chat_reattach_trust"},
@@ -763,7 +779,7 @@ func TestReattachRouteErrorCodes(t *testing.T) {
 					t.Fatal(err)
 				}
 			} else {
-				session = lostChat(t, f)
+				session = lostChat(t, f, c.launch...)
 			}
 			if c.ended {
 				if err := f.st.ObserveTerminalStateFor(f.uid, f.agent.ID, session, f.peer.Generation, terminalproto.Running, nil); err != nil {

@@ -88,6 +88,10 @@ func (e launchUnknown) Is(target error) bool { return target == ErrLaunchUnknown
 // the machine. Its text is shown to the person as it is.
 func LaunchUnknown(message string) error { return launchUnknown{message} }
 
+// ErrFolderUnknown is a session that runs in a worktree its machine has not
+// named. The project's own folder is not that worktree, so nothing is taken up.
+var ErrFolderUnknown = LaunchUnknown("That machine has not said which folder the session works in. If that stays so, end the session first.")
+
 // ErrEffortNotOffered marks a launch the machine refused because the agent
 // did not confirm the chosen effort for the model. Nothing was started and no
 // prompt was sent, so the launch may be asked for again without the effort.
@@ -2221,7 +2225,10 @@ func (s *Service) runOutcomeSession(ctx context.Context, o store.GafferOutcome, 
 				// started a session, so its record decides, not the refusal.
 				if op, opErr := s.store.TerminalOperationFor(uid, agentID, "create", unsure); opErr == nil && op.State != "failed" {
 					held, heldErr := s.store.TerminalSessionFor(uid, op.SessionID)
+					unplaced := held.WorktreePath == "" && op.Create != nil && op.Create.Worktree != ""
 					switch {
+					case heldErr == nil && unplaced && s.sessionRunning(uid, held.ID):
+						unknown, err = true, ErrFolderUnknown
 					case heldErr == nil && s.sessionRunning(uid, held.ID):
 						started, workDir, err, launchedYolo = held.ID, held.WorktreePath, nil, held.Yolo
 						if workDir == "" {

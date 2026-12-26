@@ -83,8 +83,9 @@ type chatSession struct {
 	// controller's ring, shedding old output before current approval state.
 	outbox      []terminalproto.ACPEvent
 	outboxBytes int
-	// unannounced is a chat opened from the TUI that no connection has been
-	// told of yet: the next one is told before its buffered replay.
+	// unannounced is a chat to be told as running before its buffered replay:
+	// one opened from the TUI that no connection has been told of yet, or one
+	// whose folder a new connection has not been told (attach).
 	unannounced bool
 }
 
@@ -337,6 +338,12 @@ func (s *chatSupervisor) attach(ctx context.Context, generation int64, send func
 			}
 		}
 		seedRecoveredChatEvents(cs, link.questions)
+		// The reconcile's snapshot does not name the folder a chat works in, and
+		// what named it as the chat started is lost with a connection that
+		// dropped then: each new connection is told it.
+		if cs.state == terminalproto.Running && cs.worktreePath != "" && !cs.quiet {
+			cs.unannounced = true
+		}
 	}
 	s.mu.Unlock()
 	for _, question := range cancelled {
@@ -389,6 +396,12 @@ func (s *chatSupervisor) flush(h *chatHost) {
 			}
 			s.mu.Unlock()
 			return
+		}
+		if cs.unannounced && cs.state != terminalproto.Running {
+			// It ended while another was told: the reconcile says so.
+			cs.unannounced = false
+			s.mu.Unlock()
+			continue
 		}
 		if cs.unannounced {
 			s.mu.Unlock()

@@ -1,6 +1,7 @@
 package terminalbroker
 
 import (
+	"context"
 	"errors"
 	"strings"
 	"sync"
@@ -406,6 +407,35 @@ func TestWorktreeCreateRecordsWhereTheMachineMadeIt(t *testing.T) {
 	}
 	got, _ := f.st.TerminalSessionFor(f.uid, late.ID)
 	t.Fatal("a late create reply did not record the worktree", got)
+}
+
+// Where the machine's word on the folder was lost with its connection, what it
+// says on the next one (chatSupervisor.attach) is recorded, however often.
+func TestWorktreeFolderToldOnTheNextConnectionIsRecorded(t *testing.T) {
+	f := launchFixture(t, worktreeCapabilities("claude"))
+	s, _, err := f.b.CreateSession(t.Context(), f.uid, f.agent, ID(), worktreeCreate())
+	if err != nil || s.WorktreePath != "" {
+		t.Fatal("the fixture's machine named a folder", s, err)
+	}
+	record, err := f.st.BeginRemoteConnectionFor(f.uid, f.agent, ID(), worktreeCapabilities("claude"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, err := f.b.Connect(f.uid, f.agent, record.Generation, true, func(context.Context, terminalproto.Message) error { return nil })
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := "/home/test/.reet/worktrees/my-project/site/" + testRun
+	for range 2 {
+		if err := p.Receive(terminalproto.Message{Version: terminalproto.Version, RequestID: ID(), SessionID: s.ID, Generation: record.Generation,
+			Body: &terminalproto.SessionChanged{State: terminalproto.Running, WorktreePath: path, WorktreeRepo: "site"}}); err != nil {
+			t.Fatal(err)
+		}
+		p.settleObservations(5 * time.Second)
+		if got, err := f.st.TerminalSessionFor(f.uid, s.ID); err != nil || got.State != terminalproto.Running || got.WorktreePath != path || got.WorktreeRepo != "site" {
+			t.Fatal("the folder was not recorded", got, err)
+		}
+	}
 }
 
 // Where a worktree started from is told to the server wherever it is first

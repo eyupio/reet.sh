@@ -1207,6 +1207,15 @@ func (o outcomeStarter) StartOutcomeSession(ctx context.Context, uid int64, in g
 	}
 	// Where the session works: its own worktree in a git project, else the folder asked for.
 	workDir := session.WorktreePath
+	if workDir == "" && create.Worktree != "" {
+		// It has a worktree the machine has not named here. The project's own
+		// folder is not that worktree: later stages would start there without
+		// this one's work.
+		if session.State.Closed() {
+			return "", "", errors.New("The session ended before that machine said which folder it worked in.")
+		}
+		return "", "", gaffer.ErrFolderUnknown
+	}
 	if workDir == "" {
 		workDir = in.Dir
 	}

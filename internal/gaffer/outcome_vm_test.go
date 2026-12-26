@@ -760,6 +760,44 @@ func TestALaunchRefusedAfterAStopSaysThatItDidNotStart(t *testing.T) {
 	}
 }
 
+// An error that the machine did not give, such as a folder it reports that does not match, says nothing about the session.
+func TestALaunchThatFailedAfterAStopMayStillHaveStarted(t *testing.T) {
+	for _, record := range []string{"succeeded", "pending"} {
+		t.Run(record, func(t *testing.T) {
+			r := outcomeFixture(t)
+			id := r.inHand(t, &vmsFake{}).ID
+			r.change(t, id, func(o *store.GafferOutcome) { o.EachInVM = false })
+			entered, release := make(chan struct{}), make(chan struct{})
+			var request string
+			r.starter.refusal = func(_ int, in OutcomeLaunch) error {
+				request = in.RequestID
+				row, _, err := r.st.ReserveTerminalCreateFor(r.p.UserID, in.AgentID, request, r.starter.gen, terminalproto.Create{Title: in.Title, Tool: in.Tool, Structured: true, Dir: in.Dir, Prompt: in.Prompt, Cols: 100, Rows: 30})
+				if err == nil && record == "succeeded" {
+					err = r.st.ObserveTerminalStateFor(r.p.UserID, in.AgentID, row.ID, r.starter.gen, terminalproto.Running, nil)
+				}
+				if op, opErr := r.st.TerminalOperationFor(r.p.UserID, in.AgentID, "create", request); err != nil || opErr != nil || op.State != record {
+					t.Errorf("the launch's record: %+v %v %v", op, err, opErr)
+				}
+				close(entered)
+				<-release
+				return errors.New("That machine's answer did not match the request. Check again.")
+			}
+			o, ran := mustOutcome(t, r, id), make(chan struct{})
+			go func() { r.s.runOutcomeSession(t.Context(), o, o.Sessions[0]); close(ran) }()
+			<-entered
+			r.stop(t, id)
+			if _, err := r.s.RetryPipeline(r.p.UserID, id, "b", mustOutcome(t, r, id).Revision); err != nil {
+				t.Fatal(err)
+			}
+			close(release)
+			<-ran
+			if p := mustOutcome(t, r, id).Sessions[0]; p.State != "cancelled" || p.UnsureRequest != request || !strings.HasSuffix(p.Note, "it may still start.") {
+				t.Fatalf("%s %q, unanswered %q", p.State, p.Note, p.UnsureRequest)
+			}
+		})
+	}
+}
+
 func TestAStopJustBeforeTheLaunchStartsNothing(t *testing.T) {
 	r := outcomeFixture(t)
 	vms := &vmsFake{known: true, free: 5, on: r.project, hold: make(chan struct{})}

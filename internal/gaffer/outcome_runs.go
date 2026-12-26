@@ -2331,7 +2331,8 @@ func (s *Service) runOutcomeSession(ctx context.Context, o store.GafferOutcome, 
 			if stepErr == nil && wrote {
 				s.auditPipeline(after, item.Key)
 			}
-			if stepErr == nil && !wrote && unsure == "" {
+			// Its record decides, not the error: a session may have started all the same.
+			if stepErr == nil && !wrote && unsure == "" && !s.launchSent(uid, agentID, launch.RequestID) {
 				stepErr = s.startedNothing(uid, o.ID, item.Key, launch.RequestID)
 			}
 			return stepErr == nil

@@ -216,6 +216,19 @@ func (s *server) worktreeInPipeline(uid int64, project, run string) bool {
 	return false
 }
 
+// worktreeInUse says who still works in the worktree of that project and run,
+// as a sweep's reason, or "" when nobody does. A folder in use is never
+// removed, whatever its state.
+func (s *server) worktreeInUse(uid int64, agent, project, run string) string {
+	switch {
+	case s.worktreeInPipeline(uid, project, run):
+		return "in_pipeline"
+	case s.st.WorktreeInSession(uid, agent, run):
+		return "in_session"
+	}
+	return ""
+}
+
 // classifyWorktree says what may be done with a worktree whose state the
 // machine reported.
 func classifyWorktree(st terminalproto.WorktreeState) (string, string) {
@@ -289,9 +302,9 @@ func (s *server) sweepWorktrees(ctx context.Context, uid int64, minAgeDays int, 
 				item.Path = state.Path
 			}
 		}
-		if s.worktreeInPipeline(uid, project, run) {
-			// Listed as kept whatever its state: a Factory pipeline still works there.
-			item.Status, item.Reason = sweepBlocked, "in_pipeline"
+		if use := s.worktreeInUse(uid, c.AgentID, project, run); use != "" {
+			// Listed as kept whatever its state: a Factory pipeline or another session still works there.
+			item.Status, item.Reason = sweepBlocked, use
 		}
 		if apply && item.Status == sweepSafe {
 			item = s.removeSwept(ctx, uid, item, automatic)
@@ -305,10 +318,10 @@ func (s *server) sweepWorktrees(ctx context.Context, uid int64, minAgeDays int, 
 // made in between is refused by the machine rather than lost. The branch is
 // kept. A failure leaves the item as it was, with the reason.
 func (s *server) removeSwept(ctx context.Context, uid int64, item sweepItem, automatic bool) sweepItem {
-	if s.worktreeInPipeline(uid, item.Project, item.Run) {
+	if use := s.worktreeInUse(uid, item.AgentID, item.Project, item.Run); use != "" {
 		// Checked at the moment of removal, on every path that cleans: a
-		// pipeline may have started since the list was read.
-		item.Status, item.Reason = sweepBlocked, "in_pipeline"
+		// pipeline or a session may have started there since the list was read.
+		item.Status, item.Reason = sweepBlocked, use
 		return item
 	}
 	shown := terminalbroker.WorktreeCounts{Changed: item.Changed, Unpushed: item.Unpushed}

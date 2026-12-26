@@ -503,7 +503,7 @@ func (s *server) terminalCreateError(w http.ResponseWriter, err error, uid int64
 	case errors.Is(err, terminalbroker.ErrACPHistoryUnsupported):
 		writeErrCode(w, http.StatusConflict, "acp_history_unsupported", "", "Update reet on that machine to reopen reet sessions with their history.", "")
 	case errors.Is(err, terminalbroker.ErrACPResumeNotFound):
-		writeErrCode(w, http.StatusNotFound, "acp_resume_not_found", "", "That reet session's history is no longer available on that machine.", "")
+		writeErrCode(w, http.StatusNotFound, "acp_resume_not_found", "", "That chat can't be continued: reet no longer has its history, or the folder it worked in, on that machine.", "")
 	case errors.Is(err, terminalbroker.ErrChatOff):
 		writeErrCode(w, http.StatusConflict, "chat_off", "", chatOffMessage, "")
 	case errors.Is(err, terminalbroker.ErrACPUnsupported) && s.terminalToolMissing(uid, agent, tool):

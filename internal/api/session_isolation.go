@@ -218,6 +218,9 @@ func (s *server) releaseSessionWorktree(ctx context.Context, uid int64, sess sto
 	if s.goneVM(uid, sess.AgentID) != "" || !s.agentEnrolled(uid, sess.AgentID) {
 		return nil
 	}
+	if hold := s.worktreeSessionHold(uid, sess.AgentID, run); hold != nil {
+		return hold
+	}
 	// The worktrees made for the session's extra folders go first, so a
 	// session is never left with its own gone and one of theirs unmanaged.
 	if hold := s.releaseExtraWorktrees(ctx, uid, sess, project, run, c); hold != nil {
@@ -250,6 +253,10 @@ func (s *server) releaseSessionWorktree(ctx context.Context, uid int64, sess sto
 	default:
 		return &worktreeHold{Status: http.StatusConflict, Code: "worktree_blocked", Msg: "This session's worktree can't be removed safely (" + reason + "). The session is kept; sort the worktree out first."}
 	}
+	// Again, now that the machine has been waited for: a chat may have been continued there since.
+	if hold := s.worktreeSessionHold(uid, sess.AgentID, run); hold != nil {
+		return hold
+	}
 	removed, err := s.terminals.WorktreeRemove(ctx, uid, sess.AgentID, project, sess.WorktreeRepo, run, shown)
 	switch {
 	case errors.Is(err, terminalbroker.ErrWorktreeNotFound):
@@ -265,6 +272,14 @@ func (s *server) releaseSessionWorktree(ctx context.Context, uid int64, sess sto
 	s.recordRunWorktreeRemoved(uid, sess.AgentID, sess.WorktreeRepo, run)
 	s.autoPruneAfterWorktree(uid, sess.AgentID, run)
 	return nil
+}
+
+// worktreeSessionHold keeps the worktrees of a run that a session still works in.
+func (s *server) worktreeSessionHold(uid int64, agent, run string) *worktreeHold {
+	if !s.st.WorktreeInSession(uid, agent, run) {
+		return nil
+	}
+	return &worktreeHold{Status: http.StatusConflict, Code: "worktree_in_session", Msg: "Another session still works in this session's worktree, so the session and the worktree are kept. End that one first, then remove this one."}
 }
 
 // releaseExtraWorktrees removes, as releaseSessionWorktree does the session's
@@ -294,6 +309,9 @@ func (s *server) releaseExtraWorktrees(ctx context.Context, uid int64, sess stor
 			return &worktreeHold{Status: http.StatusConflict, Code: "worktree_extra_unsaved", Msg: "The worktree this session made in " + w.Repo + " has unsaved work (" + reason + "), so the session is kept. Commit or sort it out there first."}
 		}
 		shown := terminalbroker.WorktreeCounts{Changed: state.Changed, Unpushed: state.Unpushed}
+		if hold := s.worktreeSessionHold(uid, sess.AgentID, run); hold != nil {
+			return hold
+		}
 		removed, err := s.terminals.WorktreeRemove(ctx, uid, sess.AgentID, project, w.Repo, run, shown)
 		if err != nil && !errors.Is(err, terminalbroker.ErrWorktreeNotFound) {
 			return &worktreeHold{Status: http.StatusConflict, Code: "worktree_not_removed", Msg: "The worktree in " + w.Repo + " couldn't be removed (it may have changed just now). The session is kept; check again."}

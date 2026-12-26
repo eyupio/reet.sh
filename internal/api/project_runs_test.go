@@ -88,6 +88,11 @@ func runMachineFixture(t *testing.T) *runMachine {
 				return nil // the agent started; the answer never arrives
 			}
 			reply.Body = body
+		case terminalproto.End:
+			f.mu.Lock()
+			delete(f.running, m.SessionID)
+			f.mu.Unlock()
+			reply.Body = terminalproto.SessionChanged{State: terminalproto.Ended}
 		case terminalproto.WorktreeStatus:
 			f.mu.Lock()
 			path := f.worktrees[op.Project+"/"+op.Repo+"/"+op.Run]
@@ -762,6 +767,14 @@ func TestProjectRunResumeWatcherEndsWhenTheServerCloses(t *testing.T) {
 	}
 }
 
+// endMember ends a run member's session: its worktree is kept while it runs.
+func (f *runMachine) endMember(t *testing.T, member map[string]any) {
+	t.Helper()
+	if code, _, raw := f.do(t, f.cookie, "POST", "/api/v2/terminal/sessions/"+member["sessionId"].(string)+"/end", map[string]string{"requestId": terminalbroker.ID()}); code != 200 {
+		t.Fatal("end", code, raw)
+	}
+}
+
 func TestProjectRunMemberBecomesRemovedWhenItsWorktreeIsRemoved(t *testing.T) {
 	f := runMachineFixture(t)
 	id := f.project(t)
@@ -779,6 +792,7 @@ func TestProjectRunMemberBecomesRemovedWhenItsWorktreeIsRemoved(t *testing.T) {
 	if code, _, _ := f.do(t, terminalLogin(t, f.st, other.ID), "POST", "/api/v2/terminal/worktrees/remove", target); code < 400 {
 		t.Fatal("another account removed it", code)
 	}
+	f.endMember(t, m)
 	if code, _, raw := f.do(t, f.cookie, "POST", "/api/v2/terminal/worktrees/remove", target); code != 200 {
 		t.Fatal(code, raw)
 	}

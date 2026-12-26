@@ -105,6 +105,7 @@ func TestOldProjectRunStillStartsAfterMigration(t *testing.T) {
 	_, view, _ := f.do(t, f.cookie, "GET", "/api/v2/project-runs/"+runID, nil)
 	m := view["members"].([]any)[0].(map[string]any)
 	target := map[string]any{"agentId": m["host"], "project": m["worktreeProject"], "repo": m["worktreeRepo"], "run": m["worktreeRun"], "changed": 0, "unpushed": 0}
+	f.endMember(t, m)
 	if code, _, raw := f.do(t, f.cookie, "POST", "/api/v2/terminal/worktrees/remove", target); code != 200 {
 		t.Fatal("remove", code, raw)
 	}

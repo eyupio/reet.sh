@@ -85,6 +85,16 @@ func (s *Store) worktreeGone(uid int64, agent, path string) bool {
 	return s.db.QueryRow(`SELECT 1 FROM worktree_cleanups WHERE user_id=? AND agent_id=? AND path=?`, uid, agent, path).Scan(&one) == nil
 }
 
+// WorktreeInSession reports whether a session that is not closed works in the
+// worktrees of that run: the one they were made for, or a later one continued
+// there. A record that cannot be read keeps them.
+func (s *Store) WorktreeInSession(uid int64, agent, run string) bool {
+	var used bool
+	err := s.db.QueryRow(`SELECT EXISTS(SELECT 1 FROM terminal_sessions WHERE user_id=? AND agent_id=? AND state NOT IN ('ended','exited','lost')
+		AND instr(CASE WHEN worktree_path<>'' THEN worktree_path ELSE dir END||'/','/'||?||'/')>0)`, uid, agent, run).Scan(&used)
+	return used || err != nil
+}
+
 // terminalCreateFor reads the create a session was started with.
 func (s *Store) terminalCreateFor(uid int64, agent, session string) (terminalproto.Create, bool) {
 	var raw string

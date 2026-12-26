@@ -244,6 +244,26 @@ func TestTerminalProjectNeedsItsFolder(t *testing.T) {
 	if all, _ := s.TerminalSessionsFor(uid); len(all) != 0 {
 		t.Fatal("a refused create reserved a session", all)
 	}
+	// The worktree of a session listed under the project is the project's too, and no other project's.
+	tree := "/home/tester/.reet/worktrees/site/site/0123456789abcdef01234567"
+	in := terminalproto.Create{Title: "Agent", Cols: 80, Rows: 24, Tool: "claude", Dir: "/home/tester/site", ProjectID: here.ID, Worktree: "0123456789abcdef01234567", Project: "site"}
+	first, _, err := s.ReserveTerminalCreateFor(uid, a.ID, syncID(), c.Generation, in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.TerminalProjectCheckFor(uid, a.ID, here.ID, tree); !errors.Is(err, ErrProjectFolderMismatch) {
+		t.Fatal("a worktree not on record", err)
+	}
+	if err := s.RecordTerminalWorktreeFor(uid, a.ID, first.ID, tree, "site"); err != nil {
+		t.Fatal(err)
+	}
+	other := mustFP(t, s, uid, fp(a.ID, "/home/tester/api"))
+	if err := s.TerminalProjectCheckFor(uid, a.ID, other.ID, tree); !errors.Is(err, ErrProjectFolderMismatch) {
+		t.Fatal("another project's worktree", err)
+	}
+	if err := s.TerminalProjectCheckFor(uid, a.ID, here.ID, tree); err != nil {
+		t.Fatal("its own worktree", err)
+	}
 	// The same folder, spelt with a trailing slash, is the project's folder.
 	for _, dir := range []string{"/home/tester/site", "/home/tester/site/"} {
 		in := terminalproto.Create{Title: "Agent", Cols: 80, Rows: 24, Tool: "claude", Dir: dir, ProjectID: here.ID}

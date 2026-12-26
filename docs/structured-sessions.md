@@ -548,9 +548,10 @@ header menu offers **Continue in Gaffer with history…** again. A manual **Reco
 
 **An ended chat starts a new session.** A chat that a person ended (`ended`, or refused as ended) keeps **Continue in Gaffer with history…**. That
 creates a **new** reet session row with `resumeAcp` set to the old id; the old row stays in history. The machine runs
-`session/load` with the same folder, checks mode `build`, and replays OpenCode's stored conversation before the new Gaffer
+`session/load` with the same folder (its worktree, for a chat given one, which is kept while the new row works in it), checks mode `build`, and replays OpenCode's stored conversation before the new Gaffer
 is ready; the replay is read from OpenCode, so a machine whose OpenCode store is gone cannot be continued with history.
 A continuation row whose create operation failed cannot itself be continued, so repeated clicks no longer pile up rows.
+Nor can a chat given a worktree its machine never named: the only folder on record is the person's own checkout.
 
 **Older connectors keep the manual path.** A connector that did not negotiate `chat-reattach-v1` is never sent
 `chat_reattach`. For lost, exited and ended chats with a saved id and history support, the ended-chat notice offers

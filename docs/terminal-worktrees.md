@@ -335,6 +335,11 @@ A remove is refused, and nothing is touched, when:
 | The check was incomplete (for example more than 200,000 entries) | `check_incomplete` | 422 | reet couldn't check all of this worktree. Remove it yourself. |
 | git refused (a lock, for example) | `git_failed` | 422 | Git couldn't remove that worktree. (`detail`: git's first line) |
 
+Before any of these, the controller refuses without asking the machine while someone
+works there: a Factory pipeline (`worktree_in_pipeline`, 409), or a session that has not
+ended, whether the worktree was made for it or it is a chat continued there
+(`worktree_in_session`, 409). A clean-up lists such a worktree as kept.
+
 The checks run in that order. Only `unpushed` can be shown and then removed with:
 those commits stay on the branch.
 
@@ -532,10 +537,9 @@ Projects PR 2 adds the controller code that starts a run (`internal/projectrun`)
 - Nothing has been run on macOS outside CI. The tests resolve `/tmp` symlinks and
   do not depend on the shell's name, but the process-group kill, the porcelain
   output of the macOS git and the APFS file names are covered only by CI.
-- An agent still running in the worktree is not checked. A remove that passes every
-  check deletes the folder under it (its uncommitted work is still protected by the
-  checks, and its commits by the branch). The page should offer *Remove worktree*
-  only for sessions that have ended.
+- The machine does not check for an agent still running in the worktree. The
+  controller does, from its own records, before it asks: it does not see a terminal
+  or an editor that a person opened there by other means.
 - Helpers that daemonize escape the process-group kill on timeout.
 - If a worktree create's reply is lost entirely (the connection drops), the
   controller learns the session's state by reconciling, which does not carry the

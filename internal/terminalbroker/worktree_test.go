@@ -581,7 +581,7 @@ func TestWorktreeAnswersMustMatchTheRequest(t *testing.T) {
 			t.Fatal(name, err)
 		}
 	}
-	// A create whose reply names a folder that is not this run's is not recorded.
+	// A create whose reply names a folder that is not this run's: the folder is not recorded, but that the agent runs is.
 	f.reply = func(terminalproto.Create) terminalproto.Body {
 		return terminalproto.SessionChanged{State: terminalproto.Running, WorktreePath: "/home/test/elsewhere", WorktreeRepo: "site"}
 	}
@@ -589,8 +589,8 @@ func TestWorktreeAnswersMustMatchTheRequest(t *testing.T) {
 	if !errors.Is(err, ErrWorktreeMismatch) {
 		t.Fatal("create with a mismatched folder", err)
 	}
-	if got, _ := f.st.TerminalSessionFor(f.uid, s.ID); got.WorktreePath != "" {
-		t.Fatal("a mismatched folder was recorded", got)
+	if got, _ := f.st.TerminalSessionFor(f.uid, s.ID); got.WorktreePath != "" || got.State != terminalproto.Running {
+		t.Fatal("after a mismatched folder", got)
 	}
 }
 

@@ -2281,6 +2281,12 @@ func (s *Service) runOutcomeSession(ctx context.Context, o store.GafferOutcome, 
 					started, workDir, err, unknown = ask(launch.RequestID)
 				}
 			}
+			if err != nil && !unknown {
+				// An error can come after the session started: reet's own, or a refusal of a request asked again.
+				// The launch's record decides, so that Try again takes that session up and starts no second one.
+				open, openErr := s.store.TerminalCreateOpenFor(uid, agentID, launch.RequestID)
+				unknown = open || openErr != nil
+			}
 			if unknown {
 				unsure = launch.RequestID
 			}

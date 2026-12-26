@@ -455,25 +455,67 @@ func TestABalancedStageThatCannotReachTheMachineStartsOnItsBackupWhenTriedAgain(
 // lostReply is the machine as the real starter reports a create whose reply
 // was lost after it was sent: the session starts, and the controller is told
 // only LaunchUnknown (internal/api/gaffer_outcomes.go maps a lost reply and a
-// deadline to it).
+// deadline to it), or the error in say. With ended the session has closed by then.
 type lostReply struct {
 	*outcomeStarterFake
-	lose atomic.Int32
+	lose  atomic.Int32
+	say   error
+	ended bool
 }
 
 func (l *lostReply) StartOutcomeSession(ctx context.Context, uid int64, in OutcomeLaunch) (string, string, error) {
 	id, dir, err := l.outcomeStarterFake.StartOutcomeSession(ctx, uid, in)
 	if err == nil && l.lose.Add(-1) >= 0 {
+		if l.ended {
+			if err = l.EndOutcomeSession(ctx, uid, id); err != nil {
+				return "", "", err
+			}
+		}
+		if l.say != nil {
+			return "", "", l.say
+		}
 		return "", "", LaunchUnknown("That machine is offline.")
 	}
 	return id, dir, err
 }
 
 // Launch, reply lost after the machine started the session: the pipeline
-// says it cannot tell, and Try again takes that session up.
+// says it cannot tell, and Try again takes that session up. So it does where
+// the reply came and reet then met an error: the launch's record decides.
 func TestALaunchWhoseReplyWasLostIsNotStartedTwiceWhenTriedAgain(t *testing.T) {
+	for name, say := range map[string]error{"no reply": nil, "an error after the start": errors.New("That machine's answer did not match the request. Check again.")} {
+		t.Run(name, func(t *testing.T) {
+			r := outcomeFixture(t)
+			machine := &lostReply{outcomeStarterFake: r.starter, say: say}
+			machine.lose.Store(1)
+			r.s.SetSessionStarter(machine)
+			r.in.Sessions = r.in.Sessions[:1]
+			r.s.StartGoalSupervisor()
+			created, err := r.s.CreateOutcome(r.p.UserID, r.in)
+			if err != nil {
+				t.Fatal(err)
+			}
+			failed := r.piece(t, created.ID, func(p store.GafferOutcomeSession) bool { return p.State == "failed" })
+			if r.starter.sessions() != 1 {
+				t.Fatalf("the machine did not start the first session: %d", r.starter.sessions())
+			}
+			if failed.UnsureRequest != r.starter.asked()[0].RequestID || strings.HasPrefix(failed.Note, "Not started") || !strings.Contains(failed.Note, "cannot tell") {
+				t.Fatalf("after the lost reply: unsure=%q note=%q", failed.UnsureRequest, failed.Note)
+			}
+			r.retry(t, created.ID)
+			again := r.piece(t, created.ID, func(p store.GafferOutcomeSession) bool { return p.State == "following" })
+			if n := r.starter.sessions(); n != 1 || again.UnsureRequest != "" {
+				t.Fatalf("Try again started a second session beside the one whose reply was lost: %d sessions, %+v", n, again)
+			}
+		})
+	}
+}
+
+// Launch, an error, and its session closed by then: nothing runs that could
+// be taken up, so it is an ordinary failure and one Try again starts afresh.
+func TestALaunchThatFailedWithItsSessionEndedIsStartedAfreshWhenTriedAgain(t *testing.T) {
 	r := outcomeFixture(t)
-	machine := &lostReply{outcomeStarterFake: r.starter}
+	machine := &lostReply{outcomeStarterFake: r.starter, say: errors.New("That machine didn't start the agent."), ended: true}
 	machine.lose.Store(1)
 	r.s.SetSessionStarter(machine)
 	r.in.Sessions = r.in.Sessions[:1]
@@ -483,16 +525,13 @@ func TestALaunchWhoseReplyWasLostIsNotStartedTwiceWhenTriedAgain(t *testing.T) {
 		t.Fatal(err)
 	}
 	failed := r.piece(t, created.ID, func(p store.GafferOutcomeSession) bool { return p.State == "failed" })
-	if r.starter.sessions() != 1 {
-		t.Fatalf("the machine did not start the first session: %d", r.starter.sessions())
-	}
-	if failed.UnsureRequest != r.starter.asked()[0].RequestID || strings.HasPrefix(failed.Note, "Not started") || !strings.Contains(failed.Note, "cannot tell") {
-		t.Fatalf("after the lost reply: unsure=%q note=%q", failed.UnsureRequest, failed.Note)
+	if failed.UnsureRequest != "" || !strings.HasPrefix(failed.Note, "Not started") {
+		t.Fatalf("after the error: unsure=%q note=%q", failed.UnsureRequest, failed.Note)
 	}
 	r.retry(t, created.ID)
-	again := r.piece(t, created.ID, func(p store.GafferOutcomeSession) bool { return p.State == "following" })
-	if n := r.starter.sessions(); n != 1 || again.UnsureRequest != "" {
-		t.Fatalf("Try again started a second session beside the one whose reply was lost: %d sessions, %+v", n, again)
+	r.piece(t, created.ID, func(p store.GafferOutcomeSession) bool { return p.State == "following" })
+	if n := r.starter.sessions(); n != 2 {
+		t.Fatalf("sessions after Try again: %d", n)
 	}
 }
 

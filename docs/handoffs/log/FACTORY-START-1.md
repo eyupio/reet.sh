@@ -57,9 +57,12 @@ closed during each clone). The lists of what each part left are in [START-PAGE-4
 Checked.
 
 - Each task's own tests as it was built, nearly all seen to fail first. The first five tasks had an independent review each, and the whole
-  branch had one after the sixth: what matters is fixed, and some small things were left. The fixes after that last one had one too.
+  branch had one after the sixth: what matters is fixed, and some small things were left. The fixes after that had one too. The one
+  change that it asked for (`launchSent` before `startedNothing`) was tried by its reviewer, and not read again.
 - With `-race`: all of `internal/store` and `internal/gaffer`, and the tests of `internal/api` with Start, VM, Pipeline, Outcome or Factory in
-  their name, again after the last fixes but for `internal/store`, which they do not touch. The unit tests of the web client and the type check.
+  their name, again after the last fixes but for `internal/store`, which they do not touch. `TestAVMDestroyedWhileItsStartWaits` failed once
+  there; it does on `main` too, and is in the [list of unstable tests](../flaky-tests.md) with its cause.
+- The unit tests of the web client and the type check.
 - 24 browser suites on one build, in Chromium: those of the Factory and its form, Home, desks, and a session's and a terminal's start. After
   the last fixes nine of them again, on one build of the last code: `start-page`, `gaffer-factory`, `gaffer-outcome`, `factory-delivery`,
   `factory-templates`, `work-order`, `terminal-start`, `vm-start` and `home`. `desks` fails at its command bar when `REET_UI_SCREENSHOTS` is

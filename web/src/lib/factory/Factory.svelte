@@ -760,7 +760,7 @@
 <ProjectRailHost rail={!narrow} {projects} {groups} failed={projectsFailed} {savedWaiting} {sessions} {sessionsFailed} reporting={machineReporting} {running} detail={railDetail} known={sessions !== undefined} {worktrees}
   chosen={scope?.kind === 'project' ? scope.id : ''} {scope} onscope={next => (scope = next)} onchoose={() => {}} onnew={project => openOutcome(project.id)} startWord="New outcome"
   collapsed={railCollapsed} oncollapsed={setRailCollapsed} {userId} width={railWidth} onwidth={setRailWidth} onwidthcommit={commitRailWidth}
-  signal={bounded} onsettle={settle} onsettlegroups={settleGroups} onwaiting={n => (savedWaiting = n)} onnotice={n => (notice = n?.text ?? '')} onreload={() => void loadRail(true)}
+  signal={bounded} onsettle={settle} onsettlegroups={settleGroups} onwaiting={n => (savedWaiting = n)} onnotice={n => { notice = n?.text ?? ''; bad = !!n?.bad }} onreload={() => void loadRail(true)}
   onsignedout={() => { life.abort(); onsignedout?.(new UnauthorizedError()) }}/>
 <div class="factory" class:split={board && !narrow} class:reading={detailOpen}>
   {#if !detailOpen}

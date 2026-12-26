@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { untrack } from 'svelte'
   import type { GafferOutcomeSession } from '../api'
   import type { SessionStart } from '../terminal/api'
   import StartSteps from '../terminal/StartSteps.svelte'
@@ -25,7 +26,7 @@
   } = $props()
 
   const id = $props.id()
-  let heading = $state<HTMLElement>(), text = $state<HTMLElement>(), long = $state(false)
+  let heading = $state<HTMLElement>(), text = $state<HTMLElement>(), long = $state(untrack(() => whole))
   // Its three lines have words in them: they leave out the blank ones.
   const brief = $derived(whole ? piece.prompt : piece.prompt.split('\n').filter(line => line.trim()).join('\n'))
   // Its button is there only while its three lines hide some of the brief.

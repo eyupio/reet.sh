@@ -800,7 +800,9 @@ try {
       await more.click();await expect(more).toHaveText('Show less')
       moves({state:'failed',note:refused,steps:stepsAt('code',{state:'failed'})},{state:'failed',note:`Not started: the pipeline's microVM could not be made. ${refused}`})
       await expect(off).toBeVisible();await expect(band).toHaveCount(0);await at(0,'done','','Machine','vm-42e0 is running on workshop','21 s');await at(1,'failed','!','Code',refused,'27 s');await at(2,'waiting','3','Skills','Fetch your skills')
-      expect(await heard()).toEqual([`Claude Code did not start. ${refused}`]);await expect(more).toHaveText('Show less');expect(await text.innerText()).toBe(told);await more.click()
+      expect(await heard()).toEqual([`Claude Code did not start. ${refused}`]);await expect(more).toHaveText('Show less');expect(await text.innerText()).toBe(told)
+      // Closed again from the keyboard, its button keeps the focus.
+      await more.focus();await page.keyboard.press('Enter');await expect(more).toHaveText('Read the whole brief');await expect(more).toBeFocused()
       const waits=await region('What is waiting').boundingBox();expect((await off.boundingBox()).y).toBeGreaterThanOrEqual(waits.y+waits.height)
       await expect(off.getByRole('button')).toHaveCount(0);await expect(off).not.toContainText('is kept with its code');await expect(off).not.toContainText('Later stages reuse this microVM');await expect(brief).toBeVisible()
       expect((await contrastOf(off)).least).toBeGreaterThanOrEqual(4.5);await fits()
@@ -842,6 +844,27 @@ try {
       await expect(band.getByText('Starting the session…',{exact:true})).toBeVisible();await expect(region('Export help').getByText('Starting the session…')).toHaveCount(1);await expect(steps).toHaveCount(0);await expect(band.getByRole('list')).toHaveCount(0)
       await expect(band).not.toContainText('microVM');await expect(stops).toBeVisible();await expect(brief).toContainText('p');await expect(brief.getByRole('button')).toHaveCount(0);await fits()
       await page.screenshot({path:`${shots}/band-machine-${width}-${theme}.png`,fullPage:true})
+      expect(w.errors).toEqual([])
+    } finally { await w.context.close() }
+  }
+  // What the project list has to say is said by the page: a refusal is an alert in the colour of a problem, and what works
+  // after it is neither.
+  {
+    const refused='That project changed. Reload it before trying again.',group={id:'g1',name:'Client work',colour:'',position:0,version:1,createdAt:now,updatedAt:now}
+    const w=await openWorkspace(browser,{width:1440,height:1100,terminalMachines:machines,routes:{...routesFor({who:[]}),
+      '/api/v2/folder-projects/p1':{status:409,json:{error:refused}},'/api/v2/project-groups':request=>request.method()==='POST'?group:{groups:[]}}})
+    try {
+      const page=w.page,rail=page.getByRole('complementary',{name:'Projects'}),notice=page.locator('.notice')
+      await page.goto(base+'/factory')
+      await rail.getByRole('button',{name:'More for billing',exact:true}).click()
+      await page.getByRole('menu',{name:'billing',exact:true}).getByRole('menuitemradio',{name:'Blue',exact:true}).click()
+      await expect(page.getByRole('alert')).toHaveText(refused);await expect(notice).toHaveClass(/\bbad\b/)
+      await notice.getByRole('button',{name:'Dismiss this message',exact:true}).click();await expect(notice).toHaveCount(0)
+      await rail.getByRole('button',{name:'Projects menu',exact:true}).click()
+      await page.getByRole('menuitem',{name:'New group',exact:true}).click()
+      const dialog=page.getByRole('dialog',{name:'New group',exact:true})
+      await dialog.getByLabel('Group name',{exact:true}).fill('Client work');await dialog.getByRole('button',{name:'Create group',exact:true}).click()
+      await expect(notice.getByRole('status')).toHaveText('Group “Client work” is ready. Drag projects into it.');await expect(notice).not.toHaveClass(/\bbad\b/)
       expect(w.errors).toEqual([])
     } finally { await w.context.close() }
   }

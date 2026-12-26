@@ -876,7 +876,8 @@ func (s *Store) ReserveTerminalCreateFor(uid int64, agentID, requestID string, g
 
 // projectOnMachine checks that a folder project is the account's own, on the
 // session's machine and in the session's folder (dir, cleaned; a session with
-// no folder starts in the home folder, which is not the project's). An unknown
+// no folder starts in the home folder, which is not the project's), or that dir
+// is the worktree of a session already listed under it. An unknown
 // id and another account's id give the same ErrFolderProjectNotFound, so the
 // reply never says whether an id exists.
 func projectOnMachine(q interface {
@@ -894,7 +895,15 @@ func projectOnMachine(q interface {
 	if !same {
 		return ErrProjectMachineMismatch
 	}
-	if dir == "" || path.Clean(dir) != folder {
+	if dir != "" && path.Clean(dir) == folder {
+		return nil
+	}
+	// A chat continued in the worktree it was given stays in its project.
+	err = q.QueryRow(`SELECT EXISTS(SELECT 1 FROM terminal_sessions WHERE user_id=? AND agent_id=? AND project_id=? AND worktree_path<>'' AND worktree_path=?)`, uid, agentID, projectID, dir).Scan(&same)
+	if err != nil {
+		return err
+	}
+	if !same {
 		return ErrProjectFolderMismatch
 	}
 	return nil
@@ -1248,6 +1257,9 @@ func (s *Store) FailTerminalCreateWithResultFor(uid int64, agentID, requestID st
 
 // CanResumeACPToolSessionFor binds a native history handle to the tool as well
 // as the account, machine, folder and closed structured session that owns it.
+// The folder is the one the session worked in (terminalSessionCols). One given
+// a worktree its machine never named has none: the folder its launch named is
+// the person's checkout.
 func (s *Store) CanResumeACPToolSessionFor(uid int64, agentID, tool, acpSessionID, dir string) (bool, error) {
 	validAgent := terminalproto.ValidID(agentID)
 	validACP := terminalproto.ValidACPSessionIDFor(tool, acpSessionID)
@@ -1259,7 +1271,7 @@ func (s *Store) CanResumeACPToolSessionFor(uid int64, agentID, tool, acpSessionI
 	// A row whose create operation failed is a continuation that never
 	// started; resuming from it would pile up sessions, so it is excluded.
 	var ok bool
-	err := s.db.QueryRow(`SELECT EXISTS(SELECT 1 FROM terminal_sessions WHERE user_id=? AND agent_id=? AND tool=? AND state IN ('ended','exited','lost') AND acp_session_id=? AND dir=? AND NOT EXISTS(SELECT 1 FROM terminal_operations o WHERE o.session_id=terminal_sessions.id AND o.user_id=terminal_sessions.user_id AND o.kind='create' AND o.state='failed'))`, uid, agentID, tool, acpSessionID, dir).Scan(&ok)
+	err := s.db.QueryRow(`SELECT EXISTS(SELECT 1 FROM terminal_sessions WHERE user_id=? AND agent_id=? AND tool=? AND state IN ('ended','exited','lost') AND acp_session_id=? AND CASE WHEN worktree_path<>'' THEN worktree_path ELSE dir END=? AND NOT EXISTS(SELECT 1 FROM terminal_operations o WHERE o.session_id=terminal_sessions.id AND o.user_id=terminal_sessions.user_id AND o.kind='create' AND (o.state='failed' OR terminal_sessions.worktree_path='' AND json_extract(o.parameters,'$.worktree')<>'')))`, uid, agentID, tool, acpSessionID, dir).Scan(&ok)
 	return ok, err
 }
 

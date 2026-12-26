@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/eyupio/reet.sh/internal/store"
 	"github.com/eyupio/reet.sh/internal/terminalbroker"
 	"github.com/eyupio/reet.sh/internal/terminalproto"
 )
@@ -279,6 +280,107 @@ func TestChatResumeNeedsAClosedChatOwnedHere(t *testing.T) {
 	}))
 	if code != http.StatusNotFound || out["code"] != "acp_resume_not_found" {
 		t.Fatalf("crafted: %d %v %s", code, out, body)
+	}
+}
+
+// Continue with history sends the folder and the project the page shows for the chat. For one given a worktree that is
+// the worktree, which is not the folder its launch named. The new chat works there, still listed under the project, and
+// nothing removes the worktree while it does.
+func TestAChatContinuesInTheWorktreeItWorkedIn(t *testing.T) {
+	caps := chatCaps()
+	chatWorktrees(&caps)
+	f := launchAPIFixture(t, caps)
+	if _, err := f.st.CreateFolderProjectFor(f.uid, store.FolderProject{Host: f.agent.ID, Dir: "/home/tester/site", Name: "Site", IsRepo: true}); err != nil {
+		t.Fatal(err)
+	}
+	f.answer(func(body terminalproto.Body) terminalproto.Body {
+		if _, ok := body.(terminalproto.WorktreeRemove); ok {
+			return terminalproto.WorktreeResult{Code: terminalproto.OK, Path: worktreeTestPath, Branch: worktreeTestBranch}
+		}
+		return terminalproto.WorktreeState{Path: worktreeTestPath, Branch: worktreeTestBranch}
+	})
+	chat := func(dir string, extra map[string]any) (int, map[string]any, string) {
+		launch := map[string]any{"tool": "opencode", "structured": true, "trust": true, "dir": dir}
+		maps.Copy(launch, extra)
+		return f.create(t, launchBody(f.agent.ID, terminalbroker.ID(), launch))
+	}
+	end := func(id any) {
+		t.Helper()
+		if code, _, body := f.do(t, f.cookie, "POST", "/api/v2/terminal/sessions/"+id.(string)+"/end", map[string]string{"requestId": terminalbroker.ID()}); code != 200 {
+			t.Fatalf("end: %d %s", code, body)
+		}
+	}
+	f.reply = func(terminalproto.Create) terminalproto.Body {
+		return terminalproto.SessionChanged{State: terminalproto.Running, ACPSessionID: modeTestACPID, WorktreePath: worktreeTestPath, WorktreeRepo: "site"}
+	}
+	code, first, body := chat("/home/tester/site", lostWorktree)
+	if code != 200 || first["dir"] != worktreeTestPath {
+		t.Fatalf("create: %d %s", code, body)
+	}
+	project, _, err := f.st.RepoProjectForDir(f.uid, f.agent.ID, "/home/tester/site")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.st.LinkTerminalSessionProjectFor(f.uid, first["id"].(string), project.ID); err != nil {
+		t.Fatal(err)
+	}
+	end(first["id"])
+	f.reply = func(in terminalproto.Create) terminalproto.Body {
+		return terminalproto.SessionChanged{State: terminalproto.Running, ACPSessionID: in.ResumeACP}
+	}
+	history := map[string]any{"resumeAcp": modeTestACPID, "projectId": project.ID}
+	if code, out, body := chat("/home/tester/site", history); code != http.StatusNotFound || out["code"] != "acp_resume_not_found" {
+		t.Fatalf("continued in the person's checkout: %d %s", code, body)
+	}
+	code, next, body := chat(worktreeTestPath, history)
+	if code != 200 || next["dir"] != worktreeTestPath || next["projectId"] != project.ID {
+		t.Fatalf("continue: %d %s", code, body)
+	}
+	if sent := f.sent(); len(sent) != 2 || sent[1].Dir != worktreeTestPath || sent[1].Worktree != "" {
+		t.Fatalf("the machine was sent %+v", sent)
+	}
+	remove := func() (int, map[string]any, string) {
+		return f.do(t, f.cookie, "POST", "/api/v2/terminal/worktrees/remove", worktreeRequest(f.agent.ID, map[string]any{"changed": 0, "unpushed": 0}))
+	}
+	archive := func() (int, map[string]any, string) {
+		return f.do(t, f.cookie, "POST", "/api/v2/terminal/sessions/"+first["id"].(string)+"/archive", map[string]any{})
+	}
+	if code, out, body := remove(); code != 409 || out["code"] != "worktree_in_session" {
+		t.Fatalf("removed under the running chat: %d %s", code, body)
+	}
+	if code, out, body := archive(); code != 409 || out["code"] != "worktree_in_session" {
+		t.Fatalf("removed with the first session: %d %s", code, body)
+	}
+	code, out, body := f.do(t, f.cookie, "POST", "/api/v2/maintenance/worktrees/clean", map[string]any{"items": []map[string]any{{"agentId": f.agent.ID, "project": worktreeTestProject, "repo": "site", "run": worktreeTestRun}}})
+	if items, _ := out["items"].([]any); code != 200 || len(items) != 1 || items[0].(map[string]any)["reason"] != "in_session" {
+		t.Fatalf("cleaned under the running chat: %d %s", code, body)
+	}
+	for _, sent := range f.worktreeSent() {
+		if _, ok := sent.(terminalproto.WorktreeRemove); ok {
+			t.Fatal("the machine was asked to remove a worktree in use")
+		}
+	}
+	end(next["id"])
+	if code, _, body := archive(); code != 200 {
+		t.Fatalf("remove once nothing works there: %d %s", code, body)
+	}
+}
+
+// A chat whose machine never named the worktree it made is not continued: the only folder on record is the person's
+// checkout.
+func TestAChatWhoseWorktreeIsUnknownIsNotContinued(t *testing.T) {
+	caps := chatCaps()
+	chatWorktrees(&caps)
+	f := launchAPIFixture(t, caps)
+	session := modeChat(t, f, lostWorktree)
+	if code, _, body := f.do(t, f.cookie, "POST", "/api/v2/terminal/sessions/"+session+"/end", map[string]string{"requestId": terminalbroker.ID()}); code != 200 {
+		t.Fatalf("end: %d %s", code, body)
+	}
+	code, out, body := f.create(t, launchBody(f.agent.ID, terminalbroker.ID(), map[string]any{
+		"tool": "opencode", "structured": true, "trust": true, "resumeAcp": modeTestACPID, "dir": "/tmp",
+	}))
+	if code != http.StatusNotFound || out["code"] != "acp_resume_not_found" || len(f.sent()) != 1 {
+		t.Fatalf("continue: %d %s", code, body)
 	}
 }
 

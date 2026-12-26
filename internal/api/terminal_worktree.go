@@ -183,8 +183,12 @@ func (s *server) terminalWorktreeRemove(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	uid := s.uid(r)
-	if s.worktreeInPipeline(uid, in.Project, in.Run) {
+	switch s.worktreeInUse(uid, in.AgentID, in.Project, in.Run) {
+	case "in_pipeline":
 		writeErrCode(w, http.StatusConflict, "worktree_in_pipeline", "", "A Factory pipeline still works in this worktree, so it is kept. Let the pipeline finish, or stop following its outcome and archive or delete it, then remove the worktree.", "")
+		return
+	case "in_session":
+		writeErrCode(w, http.StatusConflict, "worktree_in_session", "", "A session still works in this worktree, so it is kept. End that session, then remove the worktree.", "")
 		return
 	}
 	removed, err := s.terminals.WorktreeRemove(r.Context(), uid, in.AgentID, in.Project, in.Repo, in.Run, shown)

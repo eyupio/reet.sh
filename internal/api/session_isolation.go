@@ -218,6 +218,9 @@ func (s *server) releaseSessionWorktree(ctx context.Context, uid int64, sess sto
 	if s.goneVM(uid, sess.AgentID) != "" || !s.agentEnrolled(uid, sess.AgentID) {
 		return nil
 	}
+	if s.st.WorktreeInSession(uid, sess.AgentID, run) {
+		return &worktreeHold{Status: http.StatusConflict, Code: "worktree_in_session", Msg: "Another session still works in this session's worktree, so the session and the worktree are kept. End that one first, then remove this one."}
+	}
 	// The worktrees made for the session's extra folders go first, so a
 	// session is never left with its own gone and one of theirs unmanaged.
 	if hold := s.releaseExtraWorktrees(ctx, uid, sess, project, run, c); hold != nil {

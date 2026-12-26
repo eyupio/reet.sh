@@ -38,7 +38,8 @@ Adding to an existing outcome keeps its own decision and approval settings.
    sentence naming it. Approving is refused when the machine has fewer free places than the plan has pipelines, or
    when a stage merges and the machine hands its VMs no `GH_TOKEN`. A pipeline waits, and says so, if the places are
    taken by the time it starts. YOLO keeps the same gates in a microVM, which follows its host's YOLO setting.
-   Work-order and MCP outcomes do not offer the choice yet.
+   An outcome started here from a work order or a template runs on the machine itself. One started over MCP can
+   [ask for microVMs](reet-microvms.md#from-claude).
 2. Choose **Ask Gaffer for a plan**. Gaffer's default provider is sent what you typed and the project's name, nothing
    else, and proposes the pipelines. **Write the plan myself** skips this.
 3. Review the plan. It opens on a short sheet: the pipelines, whether they can start, and what they may do. If it is
@@ -60,6 +61,31 @@ Adding to an existing outcome keeps its own decision and approval settings.
 
 Nothing starts until you approve. After that the controller does the starting and the moving on, so you can close the
 browser.
+
+The Factory then opens on the outcome's first pipeline. If an image could not be attached, it says which. **Start
+template** opens it in the same way, and so does a work order that only adds pipelines, on the first one you added. Two
+kinds show a page of their own before that: an outcome that [your agent
+controls](#review-before-handing-over-to-an-mcp-agent), with the prompt to copy, and a work order that tells an agent
+something or sends a stage back, with what was done line by line.
+
+### While a pipeline starts
+
+From its turn until its first session is there, a pipeline is **Starting**, under **Working**. Its detail says **Getting
+ready for Code**, or whatever its first stage is.
+
+- In a [reet microVM](reet-microvms.md#factory-outcomes) it goes through four steps: **Machine** makes the microVM,
+  **Code** clones the repository, **Skills** fetches yours and **Agent** starts the agent. Each says what it does and how
+  long it took. In the list, a bar with a part for each step and the sentence of the one at work stand in place of the
+  stages. The pipeline's later stages use the same microVM.
+- reet makes one microVM at a time, for every outcome. A pipeline that has to wait for that says **Waiting for its turn to
+  make a microVM.**
+- On the machine itself a start takes a few seconds and has no steps.
+- Under it is what the agent will be told first: the pipeline's brief, as you approved it. **Read the whole brief** opens
+  all of a longer one.
+- **Stop starting sessions** is there as well as in the outcome's menu.
+
+A pipeline that did not start is **Failed**, under **Waiting for you**, and says why; one in a microVM marks the step that
+failed. **Try again** is described under [Stopping, retrying and sending back](#stopping-retrying-and-sending-back).
 
 ### Before you approve
 
@@ -394,7 +420,7 @@ until you close it, so answering the last one does not close it under you. A clo
 it: how long the oldest has waited, or the first titles.
 
 A pipeline's status is **Decision**, **Approval**, **Delivery review**, **Ready to merge**, **Agent stopped** or **Failed** while it waits
-for you, **Running** or **Waiting its turn** while it works, and **Finished** or **Stopped** once it ends. Each item in
+for you, **Starting**, **Running** or **Waiting its turn** while it works, and **Finished** or **Stopped** once it ends. Each item in
 the list shows its status, its title, the outcome it is for and its stages.
 
 - On a wide screen, 1100 pixels and over, an item is one button with its stages as dots and a caption such as
@@ -556,8 +582,10 @@ starts on **No limit**. Set it to 1 and the Factory works through what you appro
   pipeline's Details puts it before the others whose work has not begun. **Stop it** there takes out that one pipeline.
 - A launch reet is **Not sure** started keeps its place until you choose **Check the machine**.
 - Answering an agent's question lets it carry on at once, so for a while one more pipeline than your limit may work.
-- Pipelines in microVMs count against the machine that hosts them.
-- **Stop starting sessions** takes an outcome's waiting pipelines out of the queue.
+- Pipelines in microVMs count against the machine that hosts them. One that has its place can still wait for [its turn to
+  make a microVM](#while-a-pipeline-starts).
+- **Stop starting sessions** takes an outcome's waiting pipelines out of the queue, and the one whose microVM is being
+  made.
 
 ### Pause the queue, and machines that are away
 
@@ -858,9 +886,13 @@ outcome** says which.
   reason. Nothing already committed is undone.
 - **Try again** is offered on a pipeline that did not start or has stopped, in its detail and, for one that did not
   start, on its item on a tablet or phone. A session that did start is followed again; otherwise the stage starts in a
-  new session. A pipeline that was waiting at Ready to merge waits there again. Nothing is retried on its own.
+  new session. A pipeline whose microVM was ready when its start failed or was stopped goes on in that one; if it was not
+  ready, reet makes another. A pipeline that was waiting at Ready to merge waits there again. Nothing is retried on its
+  own.
 - **Stop starting sessions**, in the outcome's menu while it is still starting, leaves what has not started unstarted.
-  Sessions already started keep running.
+  That goes for a pipeline whose microVM is being made too: no agent starts in it, and once it is made it is
+  [kept for Try again](reet-microvms.md#a-vm-ends-when-its-work-is-done). An agent that the machine was already asked to
+  start may still start. Sessions already started keep running.
 - **Stop following**, in the outcome's menu, ends every unfinished pipeline of an outcome: Gaffer and the controller
   stop looking after them and start nothing more. Sessions that still exist keep running, and nothing is merged or
   closed. A stopped pipeline can be tried again, one at a time.

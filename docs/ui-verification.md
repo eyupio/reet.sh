@@ -1,5 +1,22 @@
 # UI verification — 4 November 2026
 
+## A Factory outcome's start (26 December 2026)
+
+What changed is in [the handoff entry](handoffs/log/FACTORY-START-1.md) (FACTORY-START-1); what a person sees is in
+[Factory](factory.md#while-a-pipeline-starts). After **Approve and start** the Factory opens on the outcome's first
+pipeline, where the form had a page of results. That page is left for an outcome that an agent controls and for a work
+order that did more than add pipelines.
+
+`web/tests/gaffer-factory.e2e.mjs` draws an outcome of four that is starting: one works, one's microVM is cloning, one
+waits for its turn to make one, and one starts on the machine itself. At 1440 and 390 px, light and dark, it checks the
+bar and its sentence in the list, the four steps and the brief in the detail, a step that failed, a microVM that is kept,
+a stop that is refused, a clock that never goes back, bars that stand still with reduced motion, and that each step is
+said once to a screen reader. `gaffer-outcome.e2e.mjs`, `factory-templates.e2e.mjs` and `work-order.e2e.mjs` check where
+Start leads, and where Back goes from there.
+
+![A pipeline's start in its detail](images/ui/factory-start-1440-light.png)
+![The same on a phone, dark](images/ui/factory-start-390-dark.png)
+
 ## A Factory decision in its session (20 November 2026)
 
 What changed is in [handoff.md](../handoff.md) (FACTORY-DECISION-1); what a person sees is in
@@ -816,6 +833,7 @@ it run**, **Stop starting sessions**) and the floor shows the record's planned
 sessions. The objective gained **Choose a model**, the plan a plugin-trust tick for
 OpenCode and Antigravity, and the floor **Pause all following** / **Stop all
 goals**. `gaffer-outcome.e2e.mjs` and `gaffer-floor.e2e.mjs` cover these.
+Since 26 December the Factory opens in place of these results, except as said [above](#a-factory-outcomes-start-26-december-2026).
 
 ![Outcome objective](images/ui/gaffer-outcome-objective-1440-light.png)
 ![Outcome results read from the controller](images/ui/gaffer-outcome-results-1440-light.png)

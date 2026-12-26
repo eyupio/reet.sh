@@ -713,7 +713,8 @@ project, choose Gaffer's model. Each step links to where it is done and ticks of
 7. Choose **Approve and start**. The controller starts each pipeline's first stage as
    an ordinary chat in the project, with ordinary approvals unless you chose YOLO
    for the outcome, in its own worktree in a git
-   project.
+   project. The Factory opens on the first of them and shows
+   [how far its start is](factory.md#while-a-pipeline-starts).
 
 How a pipeline moves on: Gaffer follows the stage in hand like any session it looks
 after. When the working agent's own reports show the stage's deliverable is done,
@@ -724,7 +725,8 @@ told not to merge.
 
 The controller does the starting and the moving on, so you can close the browser. A
 restart carries on without starting a session twice. **Stop starting sessions**
-leaves what has not started unstarted. Restoring a controller from a copy stops any
+leaves what has not started unstarted, also a pipeline whose microVM is still
+being made. Restoring a controller from a copy stops any
 outcome that was still starting. Nothing is retried on its own: a stage that could
 not start says why, and its session is left for you to look after.
 

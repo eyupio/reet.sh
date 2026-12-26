@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/eyupio/reet.sh/internal/store"
+	"github.com/eyupio/reet.sh/internal/terminalproto"
 )
 
 func TestAStageOfAPipelineWithAVMStartsOnTheVM(t *testing.T) {
@@ -713,6 +714,49 @@ func TestALaunchThatWasSentIsTakenUpAfterAStop(t *testing.T) {
 	}
 	if p := view.Sessions[0]; view.State != "stopped" || !isFollowed(p) || r.starter.sessions() != 1 {
 		t.Fatalf("%d sessions, and its pipeline is %s %q", r.starter.sessions(), p.State, p.Note)
+	}
+}
+
+// The machine refuses a launch after a stop, and after a press on another pipeline put the stop's words on the record.
+func TestALaunchRefusedAfterAStopSaysThatItDidNotStart(t *testing.T) {
+	for _, askedAgain := range []bool{false, true} {
+		t.Run(map[bool]string{false: "asked for", true: "asked for again"}[askedAgain], func(t *testing.T) {
+			r := outcomeFixture(t)
+			id := r.inHand(t, &vmsFake{}).ID
+			r.change(t, id, func(o *store.GafferOutcome) { o.EachInVM = false })
+			if askedAgain {
+				r.starter.unanswered = "Export API"
+				o := mustOutcome(t, r, id)
+				r.s.runOutcomeSession(t.Context(), o, o.Sessions[0])
+				r.change(t, id, func(o *store.GafferOutcome) { o.State = "settled" })
+				r.retry(t, id)
+			}
+			entered, release := make(chan struct{}), make(chan struct{})
+			r.starter.refusal = func(_ int, in OutcomeLaunch) error {
+				close(entered)
+				<-release
+				if err := r.st.FailTerminalCreateFor(r.p.UserID, in.AgentID, in.RequestID, r.starter.gen, terminalproto.Capacity); askedAgain && err != nil {
+					t.Error(err)
+				}
+				return errors.New("That machine could not start the session.")
+			}
+			o, ran := mustOutcome(t, r, id), make(chan struct{})
+			go func() { r.s.runOutcomeSession(t.Context(), o, o.Sessions[0]); close(ran) }()
+			<-entered
+			r.stop(t, id)
+			after, err := r.s.RetryPipeline(r.p.UserID, id, "b", mustOutcome(t, r, id).Revision)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if p := after.Sessions[0]; p.State != "cancelled" || p.UnsureRequest == "" || !strings.HasSuffix(p.Note, "it may still start.") {
+				t.Fatalf("until its machine answers: %s %q", p.State, p.Note)
+			}
+			close(release)
+			<-ran
+			if p := mustOutcome(t, r, id).Sessions[0]; p.State != "cancelled" || p.UnsureRequest != "" || p.Note != "Not started: this outcome was stopped first." {
+				t.Fatalf("once it was refused: %s %q, unanswered %q", p.State, p.Note, p.UnsureRequest)
+			}
+		})
 	}
 }
 

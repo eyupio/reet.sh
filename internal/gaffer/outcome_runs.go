@@ -1024,6 +1024,8 @@ func (s *Service) outcomeView(o store.GafferOutcome) store.GafferOutcome {
 	return o
 }
 
+const stoppedFirstNote = "Not started: this outcome was stopped first."
+
 // settleStoppedOutcome gives every pipeline of an outcome the controller is
 // no longer starting the state the person is shown for it. It is applied to
 // the saved record before an outcome is set going again (a retry, an added
@@ -1040,7 +1042,7 @@ func settleStoppedOutcome(o *store.GafferOutcome) (changed bool) {
 		case item.State == "advancing":
 			item.State, item.Note = "unfollowed", "Stopped before its next stage. Its session keeps running; look after it from the floor."
 		case (item.State == "waiting" || item.State == "starting") && item.SessionID == "":
-			item.State, item.Note = "cancelled", "Not started: this outcome was stopped first."
+			item.State, item.Note = "cancelled", stoppedFirstNote
 			if item.UnsureRequest != "" {
 				item.Note = "Stopped, but its machine was already asked to start this session, so it may still start."
 			}
@@ -2256,6 +2258,9 @@ func (s *Service) runOutcomeSession(ctx context.Context, o store.GafferOutcome, 
 				// round again with nothing in flight, so the merge gate and
 				// balancing it was spared are run before anything new is sent.
 				_, stepErr := s.outcomeStep(uid, o.ID, setOutcomeSession(item.Key, "starting", "Starting the session…", &wrote, func(row *store.GafferOutcomeSession) { row.UnsureRequest = "" }))
+				if stepErr == nil && !wrote {
+					stepErr = s.startedNothing(uid, o.ID, item.Key, unsure)
+				}
 				return stepErr == nil
 			}
 		}
@@ -2327,18 +2332,7 @@ func (s *Service) runOutcomeSession(ctx context.Context, o store.GafferOutcome, 
 				s.auditPipeline(after, item.Key)
 			}
 			if stepErr == nil && !wrote && unsure == "" {
-				// Stopped by the person meanwhile: the launch is still known to
-				// have started nothing, so Try again does not take it for one
-				// that may have.
-				_, stepErr = s.outcomeStep(uid, o.ID, func(o *store.GafferOutcome) bool {
-					for i := range o.Sessions {
-						if row := &o.Sessions[i]; row.Key == item.Key && row.SessionID == "" && row.UnsureRequest == launch.RequestID {
-							row.UnsureRequest = ""
-							return true
-						}
-					}
-					return false
-				})
+				stepErr = s.startedNothing(uid, o.ID, item.Key, launch.RequestID)
 			}
 			return stepErr == nil
 		}
@@ -2511,6 +2505,25 @@ func (s *Service) runOutcomeSession(ctx context.Context, o store.GafferOutcome, 
 		case <-time.After(outcomeFollowEvery):
 		}
 	}
+}
+
+// startedNothing records on a pipeline that the person stopped meanwhile that
+// its launch is known to have started nothing, so neither its sentence nor
+// Try again takes it for one that may have.
+func (s *Service) startedNothing(uid int64, id, key, request string) error {
+	_, err := s.outcomeStep(uid, id, func(o *store.GafferOutcome) bool {
+		for i := range o.Sessions {
+			if row := &o.Sessions[i]; row.Key == key && row.SessionID == "" && row.UnsureRequest == request {
+				row.UnsureRequest = ""
+				if row.State == "cancelled" {
+					row.Note = stoppedFirstNote
+				}
+				return true
+			}
+		}
+		return false
+	})
+	return err
 }
 
 // launchSent reports whether a launch request may have started a session.

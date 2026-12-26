@@ -671,9 +671,15 @@ func TestALaunchThatWasSentIsTakenUpAfterAStop(t *testing.T) {
 	// The stop comes after the controller read the outcome, and before it asks again.
 	read := mustOutcome(t, r, id)
 	r.stop(t, id)
-	r.s.runOutcomeSession(t.Context(), read, read.Sessions[0])
 	view, err := r.s.Outcome(r.p.UserID, id)
 	if err != nil {
+		t.Fatal(err)
+	}
+	if p := view.Sessions[0]; p.State != "cancelled" || p.Note != "Stopped, but its machine was already asked to start this session, so it may still start." {
+		t.Fatalf("until its machine answers: %s %q", p.State, p.Note)
+	}
+	r.s.runOutcomeSession(t.Context(), read, read.Sessions[0])
+	if view, err = r.s.Outcome(r.p.UserID, id); err != nil {
 		t.Fatal(err)
 	}
 	if p := view.Sessions[0]; view.State != "stopped" || !isFollowed(p) || r.starter.sessions() != 1 {

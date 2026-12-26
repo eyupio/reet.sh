@@ -1041,6 +1041,9 @@ func settleStoppedOutcome(o *store.GafferOutcome) (changed bool) {
 			item.State, item.Note = "unfollowed", "Stopped before its next stage. Its session keeps running; look after it from the floor."
 		case (item.State == "waiting" || item.State == "starting") && item.SessionID == "":
 			item.State, item.Note = "cancelled", "Not started: this outcome was stopped first."
+			if item.UnsureRequest != "" {
+				item.Note = "Stopped, but its machine was already asked to start this session, so it may still start."
+			}
 		case item.State == "starting":
 			item.State, item.Note = "unfollowed", "Started, but not followed: this outcome was stopped first. Look after it from the floor."
 		default:

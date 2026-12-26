@@ -1242,7 +1242,7 @@ reet agent service install</pre><CopyButton text={'reet agent stop\nreet agent s
   .viewport-debug{position:fixed;top:4px;right:4px;z-index:200;margin:0;padding:4px 6px;max-width:calc(100vw - 8px);white-space:pre-wrap;font:14px/1.3 var(--mono);color:#fff;background:rgb(0 0 0 / .72);border-radius:4px;pointer-events:none;user-select:none}
   .workspace.resizing{cursor:col-resize;user-select:none}
   .plan-slot{display:inline-flex;align-items:center;min-width:0}.plan-slot:empty{display:none}
-  @media(max-width:650px){.workspace-actions .wide-label{display:none}.workspace-actions .mobile-label{display:inline}.empty{padding:20px 14px}.empty h2{font-size:1.35rem}.workspace-notice{padding:5px 8px}}
+  @media(max-width:650px){.workspace-toolbar{height:auto;min-height:44px;flex-wrap:wrap;padding:0 6px}.workspace-actions{flex-wrap:wrap;justify-content:flex-end}.workspace-actions .wide-label{display:none}.workspace-actions .mobile-label{display:inline}.empty{padding:20px 14px}.empty h2{font-size:1.35rem}.workspace-notice{padding:5px 8px}}
   /* Gaffer's super focus on a phone, held upright or sideways: even the workspace frame and toolbar give their room to
      the conversation. */
   @media (max-width:650px), (max-height:500px) and (pointer:coarse) and (orientation:landscape){

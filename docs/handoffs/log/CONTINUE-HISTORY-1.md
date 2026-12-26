@@ -25,6 +25,8 @@ What changed.
 Left as it is.
 
 - A chat whose worktree has been removed is still offered Continue with history. The machine refuses it, because the folder is not there.
+- Use is checked again just before the machine is asked to remove. A chat continued in the moment that the machine is removing the folder can still lose
+  it. Only a worktree the machine finds unchanged from what the person was shown goes, so no work is lost.
 - A continued chat works in its own worktree only. Extra folders the first one was given (`with`) are not named again, as before.
 - **Reconnect** (in place) was not affected: it does not go through these checks.
 
@@ -33,6 +35,7 @@ Checked.
 - `TestAChatContinuesInTheWorktreeItWorkedIn` goes through the routes as the page does: it failed at each cause in turn, then at each removal.
   `TestAChatWhoseWorktreeIsUnknownIsNotContinued` failed by starting in the checkout. `TestTerminalProjectNeedsItsFolder` holds that no other project
   can claim the worktree.
+- `TestAWorktreeTakenUpWhileItIsCheckedIsKept`, after the pull request's review: removing a session looked only before it asked the machine.
 - All of `internal/store` with `-race`, and the route tests for worktrees, sessions, projects, runs and chats. The whole suite is left to the pull
   request's runs.
 - Not checked: a real machine and agent, and the page itself, which needed no change but the words for a kept worktree.

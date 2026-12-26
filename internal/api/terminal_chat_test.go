@@ -366,6 +366,26 @@ func TestAChatContinuesInTheWorktreeItWorkedIn(t *testing.T) {
 	}
 }
 
+// A session continued there while the machine is being asked about the worktree keeps it too.
+func TestAWorktreeTakenUpWhileItIsCheckedIsKept(t *testing.T) {
+	f := launchAPIFixture(t, worktreeCaps("claude"))
+	id := endedWorktreeSession(t, f)
+	f.answer(func(body terminalproto.Body) terminalproto.Body {
+		if _, ok := body.(terminalproto.WorktreeRemove); ok {
+			return terminalproto.WorktreeResult{Code: terminalproto.OK, Path: worktreeTestPath, Branch: worktreeTestBranch}
+		}
+		again := terminalproto.Create{Title: "Again", Cols: 80, Rows: 24, Tool: "claude", Dir: worktreeTestPath}
+		if _, _, err := f.st.ReserveTerminalCreateFor(f.uid, f.agent.ID, terminalbroker.ID(), f.peer.Generation, again); err != nil {
+			t.Error(err)
+		}
+		return terminalproto.WorktreeState{Path: worktreeTestPath, Branch: worktreeTestBranch}
+	})
+	code, out, body := f.do(t, f.cookie, "POST", "/api/v2/terminal/sessions/"+id+"/archive", map[string]any{})
+	if code != 409 || out["code"] != "worktree_in_session" {
+		t.Fatalf("remove: %d %s", code, body)
+	}
+}
+
 // A chat whose machine never named the worktree it made is not continued: the only folder on record is the person's
 // checkout.
 func TestAChatWhoseWorktreeIsUnknownIsNotContinued(t *testing.T) {

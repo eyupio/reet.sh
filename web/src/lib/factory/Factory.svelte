@@ -664,11 +664,12 @@
   }
   // Back to the list, at the item that was open, with the focus on its Details button.
   const returnTo = (item: FactoryItem | undefined) => {
-    if (item) void tick().then(() => {
+    // A frame later: after Back the browser first puts the list where it was, which for a pipeline just started is not at it.
+    if (item) void tick().then(() => requestAnimationFrame(() => {
       const card = document.getElementById(pipelineAnchor(item.outcomeId, item.key))
       card?.scrollIntoView({ block: 'center' })
       card?.querySelector<HTMLElement>('button[aria-label^="Details"]')?.focus({ preventScroll: true })
-    })
+    }))
   }
   function back() {
     if (pushed) { history.back(); return }

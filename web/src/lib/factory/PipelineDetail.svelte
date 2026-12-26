@@ -76,6 +76,7 @@
   import StagePipeline from './StagePipeline.svelte'
   import StagePanel from './StagePanel.svelte'
   import PipelineStart from './PipelineStart.svelte'
+  import StartSaid from '../terminal/StartSaid.svelte'
   import DeliveryReview from './DeliveryReview.svelte'
   import TemplateLine from './TemplateLine.svelte'
   import { canSaveAsTemplate } from './templates'
@@ -336,8 +337,10 @@
   </header>
 
   <StagePipeline {nodes} at={item.at} size="labelled" waiting={item.section === 'waiting'} {selected} yolo={stageYolo} onselect={index => { chosen = { id: item.id, index }; stagePanel = true }} label={`Choose a stage of ${piece.title}`}/>
+  <!-- One for as long as the pipeline is chosen: the band is drawn anew when its start fails or is tried again. -->
+  <StartSaid start={locked ? undefined : start}/>
   {#snippet firstSteps()}{#if begins}<div class="first-steps" bind:this={band}>
-    <PipelineStart {piece} stage={nodes[item.at]?.label ?? piece.title} agent={chatToolName(inHand?.tool ?? record.tool)} later={nodes.length > 1 && !!piece.vm && piece.vm.state !== 'failed'} {start} note={item.why} failed={start?.state === 'failed'} {busy} onstop={record.state === 'starting' ? () => actions.stop(record) : undefined}/>
+    <PipelineStart {piece} stage={nodes[item.at]?.label ?? piece.title} agent={chatToolName(inHand?.tool ?? record.tool)} later={nodes.length > 1 && !!piece.vm && piece.vm.state !== 'failed'} {start} note={item.why} failed={start?.state === 'failed'} {busy} whole={!!expanded[`brief-${item.id}`]} onwhole={whole => expanded = { ...expanded, [`brief-${item.id}`]: whole }} onstop={record.state === 'starting' ? () => actions.stop(record) : undefined}/>
   </div>{/if}{/snippet}
   {#if item.section !== 'waiting'}{@render firstSteps()}{/if}
   <p class="run-mode"><span>Run mode: <strong class:on={mode !== 'ask'}>{runModeLabel(record)}</strong>{#if ownModes}<span class="why"> · {ownModes} {ownModes === 1 ? 'stage has its' : 'stages have their'} own mode</span>{/if}</span>

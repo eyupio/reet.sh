@@ -51,6 +51,9 @@ export const vmName = (start: SessionStart): string => start.vm?.host.split('.')
 export const projectName = (start: SessionStart, projects: { id: string; name: string }[] = []): string =>
   [start.projectId, start.askedProjectId, start.launch?.projectId].map(id => projects.find(p => p.id === id)).find(Boolean)?.name ?? start.repo?.split('/')[1] ?? ''
 
+/** The step at work, or the one that failed or asks. */
+export const stepAt = (start: SessionStart) => start.steps.find(step => step.state === 'running' || step.state === 'failed' || step.state === 'paused')
+
 export function stepText(start: SessionStart, step: StartStep, project?: string): string {
   if (step.state === 'failed' && start.sentence) return start.sentence
   if (step.state === 'paused' && start.pause) return start.pause.sentence

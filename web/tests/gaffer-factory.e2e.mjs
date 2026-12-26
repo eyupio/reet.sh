@@ -707,8 +707,8 @@ try {
     const making={state:'waiting',note:button.note},moves=(vm,over)=>Object.assign(button,over,{vm:{...button.vm,...vm}})
     const w=await openWorkspace(browser,{width,height:width<500?844:1100,theme,touch:width<500,terminalMachines:[{agentId:'a1',host:'workshop',ready:true,capabilities:{}}],routes:{...routesFor({who:[]}),
       '/api/v2/gaffer/goals':()=>({goals:[],readAt:Date.now()}),'/api/v2/gaffer/outcomes':()=>{box.reads++;return {outcomes:[record]}},
-      // The first press comes after a change that the page has not read. A stop leaves what has not begun as the server says it.
-      [`/api/v2/gaffer/outcomes/${id}/stop`]:request=>{box.stops.push(request.postDataJSON());if(box.stops.length===1)return {status:409,json:{error:busy}};record.state='stopped';for(const one of [button,docs,help])Object.assign(one,{state:'cancelled',note:'Not started: this outcome was stopped first.'});return record},
+      // The first press, and on a phone the first three, comes after a change that the page has not read. A stop leaves what has not begun as the server says it.
+      [`/api/v2/gaffer/outcomes/${id}/stop`]:request=>{box.stops.push(request.postDataJSON());if(box.stops.length<=(wide?1:3))return {status:409,json:{error:busy}};record.state='stopped';for(const one of [button,docs,help])Object.assign(one,{state:'cancelled',note:'Not started: this outcome was stopped first.'});return record},
       // One whose microVM is there has only its agent to start again; another gets a new one, from the first step.
       [`/api/v2/gaffer/outcomes/${id}/sessions/b/retry`]:()=>{box.retries++;moves(button.vm.state==='ready'?{steps:stepsAt('agent')}:{state:'preparing',note:'',steps:stepsAt('machine',{began:Date.now()})},making);return record}}})
     try {
@@ -753,58 +753,80 @@ try {
         const read=await band.getByRole('list').ariaSnapshot();for(const name of ['Machine','Code','Skills','Agent'])expect(read).toMatch(new RegExp(`listitem.*: ${name}`))
         for(const one of [stops,brief.getByRole('button',{name:'Read the whole brief',exact:true})])expect((await one.boundingBox()).height).toBeGreaterThanOrEqual(44)
       }
-      // The brief is there in three lines. All of it opens, as it was written, and a read of the page leaves it open.
-      expect(await lines()).toBe(3)
+      // The brief is there in three lines, none of them blank. All of it opens, as it was written, and a read of the page
+      // leaves it open.
+      const short=told.replaceAll('\n\n','\n');expect(await lines()).toBe(3);expect(await text.innerText()).toBe(short)
       const added=brief.getByText('reet adds what the Code stage covers and when to stop.',{exact:true}),more=brief.getByRole('button')
       await expect(added).toHaveCount(0);await expect(more).toHaveText('Read the whole brief');await expect(more).toHaveAttribute('aria-expanded','false');await more.click()
       await expect(added).toBeVisible();await expect(more).toHaveText('Show less');await expect(more).toHaveAttribute('aria-expanded','true')
       expect(await text.innerText()).toBe(told);expect(await text.evaluate(el=>el.scrollHeight<=el.clientHeight+1)).toBe(true);await fits()
       const reads=box.reads;await expect.poll(()=>box.reads).toBeGreaterThan(reads+1);await expect(more).toHaveText('Show less')
-      await more.click();await expect(added).toHaveCount(0);expect(await lines()).toBe(3)
+      await more.click();await expect(added).toHaveCount(0);expect(await lines()).toBe(3);expect(await text.innerText()).toBe(short)
+      // One line of the page says each step once, whatever its clock and the reads do. It is there for as long as the pipeline
+      // is chosen: a line that comes with its text is not read out.
+      const said=detail.getByRole('status'),heard=async()=>{expect(await page.evaluate(()=>window.said.isConnected),'the same line').toBe(true);return page.evaluate(()=>window.heard.splice(0))}
+      await expect(said).toHaveCount(1);await expect(said).toHaveText('Cloning eyupio/billing from GitHub…')
+      await said.evaluate(el=>{window.said=el;window.heard=[];new MutationObserver(()=>window.heard.push(el.textContent)).observe(el,{childList:true,characterData:true,subtree:true})})
       if(first){
-        // A step is said once, whatever its clock and the reads do, and nothing moves as one gives way to the next.
-        const said=band.getByRole('status'),calm=async()=>[(await band.boundingBox()).height,(await places()).map(({step,mark,name:{x,y},text})=>({step,mark,name:{x,y},text}))]
-        await expect(said).toHaveCount(1);await expect(said).toHaveText('Cloning eyupio/billing from GitHub…')
-        await said.evaluate(el=>{window.heard=[];new MutationObserver(()=>window.heard.push(el.textContent)).observe(el,{childList:true,characterData:true,subtree:true})})
-        const still=await calm(),from=box.reads;await expect.poll(()=>box.reads).toBeGreaterThan(from+1);expect(await page.evaluate(()=>window.heard)).toEqual([])
+        // Nothing moves as one step gives way to the next.
+        const calm=async()=>[(await band.boundingBox()).height,(await places()).map(({step,mark,name:{x,y},text})=>({step,mark,name:{x,y},text}))]
+        const still=await calm(),from=box.reads;await expect.poll(()=>box.reads).toBeGreaterThan(from+1);expect(await heard()).toEqual([])
+        const slow=name=>{const all=stepsAt(name,{began:Date.now()-148000});all[0].ended+=100000;all[1].began+=100000;all[1].ended+=100000;all[2].began+=100000;return all}
         // A step that took over a minute may have a time of two lines, which stays clear of the bar.
         for(const [name,began] of [['skills',48000],['agent',48000],['skills',148000],['machine',5000],['code',48000]]){
-          const next=stepsAt(name,{began:Date.now()-began});if(began===148000)next[0].ended+=100000,next[1].began+=100000,next[1].ended+=100000,next[2].began+=100000
-          button.vm.steps=next;await expect(steps.nth(['machine','code','skills','agent'].indexOf(name))).toHaveAttribute('aria-current','step')
+          button.vm.steps=began===148000?slow(name):stepsAt(name,{began:Date.now()-began});await expect(steps.nth(['machine','code','skills','agent'].indexOf(name))).toHaveAttribute('aria-current','step')
           if(began===148000){
             await expect(steps.first().locator('.time')).toHaveText('2 min 1 s')
             const [time,text]=await Promise.all(['.time','.text'].map(part=>steps.first().locator(part).boundingBox()));expect(time.y+time.height).toBeLessThanOrEqual(text.y-12)
           }
           expect(await calm(),name).toEqual(still)
         }
-        expect(await page.evaluate(()=>window.heard)).toEqual(['Fetching your skills…','Starting Claude Code…','Fetching your skills…','Starting a reet microVM on workshop…','Cloning eyupio/billing from GitHub…'])
+        expect(await heard()).toEqual(['Fetching your skills…','Starting Claude Code…','Fetching your skills…','Starting a reet microVM on workshop…','Cloning eyupio/billing from GitHub…'])
         // A brief that fits has no button, and one stage has no later ones.
         const rest=button.stages.splice(1);button.prompt='Add an Export CSV button.'
         await expect(more).toHaveCount(0);await expect(band.getByText('Later stages reuse this microVM',{exact:true})).toHaveCount(0)
         button.stages.push(...rest);button.prompt=told;await expect(more).toHaveCount(1)
-        // Where there is no room for the columns the steps are rows.
-        await page.setViewportSize({width:1250,height:1100});await expect.poll(async()=>new Set((await places()).map(({step})=>step.y)).size).toBe(4)
-        await page.setViewportSize({width:1440,height:1100});await expect.poll(async()=>new Set((await places()).map(({step})=>step.y)).size).toBe(1)
+        // The columns begin at 600 px, where a name still has room beside a time of two lines. With less the steps are rows.
+        const room=()=>page.locator('.start-steps').evaluate(el=>Math.floor(el.getBoundingClientRect().width)),lined=()=>expect.poll(async()=>new Set((await places()).map(({step})=>step.y)).size)
+        button.vm.steps=slow('skills');await expect(steps.first().locator('.time')).toHaveText('2 min 1 s')
+        await page.setViewportSize({width:1379,height:1100});await expect.poll(room).toBe(600);await lined().toBe(1)
+        expect(await steps.evaluateAll(all=>all.map(step=>{const range=document.createRange(),time=step.querySelector('.time')?.getBoundingClientRect(),{right}=step.getBoundingClientRect();range.selectNodeContents(step.querySelector('.name'));return range.getBoundingClientRect().right<=(time?.left??right)&&(time?.right??0)<=right+.5}))).toEqual([true,true,true,true])
+        await page.screenshot({path:`${shots}/band-600.png`})
+        await page.setViewportSize({width:1378,height:1100});await expect.poll(room).toBe(599);await lined().toBe(4)
+        await page.setViewportSize({width:1440,height:1100});await lined().toBe(1);button.vm.steps=stepsAt('code');await expect(steps.nth(1)).toHaveClass(/^running/);await heard()
       }
-      // The clone fails: it waits for the person, its step says why, and what there is to press is where it was.
+      // The clone fails: it waits for the person, its step says why, and what there is to press is where it was. A brief that
+      // was open stays open.
+      await more.click();await expect(more).toHaveText('Show less')
       moves({state:'failed',note:refused,steps:stepsAt('code',{state:'failed'})},{state:'failed',note:`Not started: the pipeline's microVM could not be made. ${refused}`})
       await expect(off).toBeVisible();await expect(band).toHaveCount(0);await at(0,'done','','Machine','vm-42e0 is running on workshop','21 s');await at(1,'failed','!','Code',refused,'27 s');await at(2,'waiting','3','Skills','Fetch your skills')
+      expect(await heard()).toEqual([`Claude Code did not start. ${refused}`]);await expect(more).toHaveText('Show less');expect(await text.innerText()).toBe(told);await more.click()
       const waits=await region('What is waiting').boundingBox();expect((await off.boundingBox()).y).toBeGreaterThanOrEqual(waits.y+waits.height)
       await expect(off.getByRole('button')).toHaveCount(0);await expect(off).not.toContainText('is kept with its code');await expect(off).not.toContainText('Later stages reuse this microVM');await expect(brief).toBeVisible()
       expect((await contrastOf(off)).least).toBeGreaterThanOrEqual(4.5);await fits()
       if(wide)expect((await places())[1].rest.colour).toBe(await token('--bad'))
       await page.screenshot({path:`${shots}/band-failed-${width}-${theme}.png`,fullPage:true})
       const again=page.getByRole('group',{name:'What do you want to do?',exact:true}).getByRole('button',{name:'Try again',exact:true})
-      await again.click();await expect(band).toBeVisible();await expect(steps.nth(0)).toHaveClass(/^running/);for(const i of [1,2,3])await expect(steps.nth(i)).toHaveClass(/^waiting/);await expect(steps.nth(0).locator('.time')).toHaveText(/^0:0\d$/);expect(box.retries).toBe(1)
+      await again.click();await expect(band).toBeVisible();await expect(steps.nth(0)).toHaveClass(/^running/);for(const i of [1,2,3])await expect(steps.nth(i)).toHaveClass(/^waiting/);await expect(steps.nth(0).locator('.time')).toHaveText(/^0:0\d$/);expect(box.retries).toBe(1);expect(await heard()).toEqual(['Starting a reet microVM on workshop…'])
       // The microVM is there and its agent does not start: it is kept, and only the agent starts again.
       moves({state:'ready',steps:stepsAt('agent',{state:'failed'})},{state:'failed',note:missing})
-      await expect(off).toBeVisible();await at(2,'done','','Skills','Your skills are there','4 s');await at(3,'failed','!','Agent',missing,'9 s')
+      await expect(off).toBeVisible();await at(2,'done','','Skills','Your skills are there','4 s');await at(3,'failed','!','Agent',missing,'9 s');expect(await heard()).toEqual([`Claude Code did not start. ${missing}`])
       await expect(off.getByText('vm-42e0 is kept with its code, and Try again uses it.',{exact:true})).toBeVisible();expect((await contrastOf(off)).least).toBeGreaterThanOrEqual(4.5);await fits()
       await page.screenshot({path:`${shots}/band-kept-${width}-${theme}.png`,fullPage:true})
-      await again.click();await expect(band).toBeVisible();for(const i of [0,1,2])await expect(steps.nth(i)).toHaveClass(/^done/);await expect(steps.nth(3)).toHaveClass(/^running/);expect(box.retries).toBe(2)
-      // Stop starting sessions, from the keyboard: refused, the band stays and says why; taken, it goes, and the title has the focus.
-      await stops.focus();await page.keyboard.press('Enter')
-      await expect(page.getByRole('alert')).toHaveText(busy);await expect(band).toBeVisible();expect(await band.evaluate(el=>el.contains(document.activeElement))).toBe(true);await expect(stops).toBeEnabled()
+      // What the page says of a press that worked leaves it where it is read.
+      if(!wide)await page.evaluate(()=>scrollTo(0,600))
+      await again.click();await expect(band).toBeVisible();await expect(page.getByText('Trying “Export button” again.',{exact:true})).toHaveCount(1);if(!wide)expect(await page.evaluate(()=>scrollY)).toBeGreaterThan(200)
+      for(const i of [0,1,2])await expect(steps.nth(i)).toHaveClass(/^done/);await expect(steps.nth(3)).toHaveClass(/^running/);expect(box.retries).toBe(2);expect(await heard()).toEqual(['Starting Claude Code…'])
+      // Stop starting sessions, from the keyboard: refused, the band stays, and the page brings why into view, wherever it is
+      // read, and leaves the focus; taken, it goes, and the title has the focus.
+      const why=page.getByRole('alert'),kept=async()=>{await expect(why).toHaveText(busy);await expect(stops).toBeEnabled();await expect(why).toBeInViewport({ratio:1});await expect(band).toBeVisible();expect(await band.evaluate(el=>el.contains(document.activeElement))).toBe(true)}
+      for(const height of wide?[1100]:[844,664]){
+        await page.setViewportSize({width,height});await stops.evaluate(el=>el.scrollIntoView({block:'center'}))
+        await stops.focus();if(!wide)expect(await page.evaluate(()=>scrollY)).toBeGreaterThan(200);await page.keyboard.press('Enter');await kept()
+        await page.screenshot({path:`${shots}/band-refused-${width}x${height}-${theme}.png`})
+      }
+      // One that is in view as it comes scrolls nothing.
+      if(!wide){await page.evaluate(()=>scrollTo(0,0));await stops.evaluate(el=>{el.focus({preventScroll:true});el.click()});await expect.poll(()=>box.stops.length).toBe(3);await kept();expect(await page.evaluate(()=>scrollY)).toBe(0)}
       if(first){
         await stops.focus();await page.keyboard.press('Enter')
         await expect(page.getByText('Stopped. Sessions not yet started stay unstarted; the ones already started keep running.',{exact:true})).toBeVisible()
@@ -814,6 +836,7 @@ try {
       // Once its session is there the band is gone, and it takes the keyboard's place on the page with it no more than that.
       await stops.focus();Object.assign(button,{state:'following',sessionId:'s2',conversationId:'2'.repeat(32),note:'The code stage is under way.'})
       await expect(band).toHaveCount(0);await expect(brief).toHaveCount(0);await expect(detail.getByRole('heading',{name:'Export button',level:2,exact:true})).toBeFocused()
+      expect((await heard()).at(-1)).toBe('')
       // One on the machine itself has its sentence and its brief, and no steps and no microVM.
       await page.goto(`${base}/factory?pipeline=${id}.d`);await expect(band).toBeVisible()
       await expect(band.getByText('Starting the session…',{exact:true})).toBeVisible();await expect(region('Export help').getByText('Starting the session…')).toHaveCount(1);await expect(steps).toHaveCount(0);await expect(band.getByRole('list')).toHaveCount(0)

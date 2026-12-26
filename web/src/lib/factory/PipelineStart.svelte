@@ -6,7 +6,7 @@
 
   // What a pipeline needs before its first stage: every step of its start, or its sentence where it has none, and under
   // that what its agent will be told first.
-  let { piece, stage, agent, later, start, note, failed, busy, onstop }: {
+  let { piece, stage, agent, later, start, note, failed, busy, whole, onwhole, onstop }: {
     piece: GafferOutcomeSession
     stage: string
     /** The name of its first agent. */
@@ -18,12 +18,16 @@
     note: string
     failed: boolean
     busy: boolean
+    /** All of the brief is shown. */
+    whole: boolean
+    onwhole: (whole: boolean) => void
     onstop?: () => void
   } = $props()
 
   const id = $props.id()
-  let heading = $state<HTMLElement>(), text = $state<HTMLElement>(), whole = $state(false), long = $state(false)
-  const brief = $derived(piece.prompt)
+  let heading = $state<HTMLElement>(), text = $state<HTMLElement>(), long = $state(false)
+  // Its three lines have words in them: they leave out the blank ones.
+  const brief = $derived(whole ? piece.prompt : piece.prompt.split('\n').filter(line => line.trim()).join('\n'))
   // Its button is there only while its three lines hide some of the brief.
   $effect(() => {
     const el = text
@@ -50,7 +54,7 @@
   <h3 id={`${id}-brief`}>What {agent} will be told first</h3>
   <p class="text" class:whole bind:this={text}>{brief}</p>
   {#if (whole || !long) && piece.stages?.length}<p class="hint">reet adds what the {stage} stage covers and when to stop.</p>{/if}
-  {#if whole || long}<button type="button" class="more" aria-expanded={whole} onclick={() => (whole = !whole)}>{whole ? 'Show less' : 'Read the whole brief'}</button>{/if}
+  {#if whole || long}<button type="button" class="more" aria-expanded={whole} onclick={() => onwhole(!whole)}>{whole ? 'Show less' : 'Read the whole brief'}</button>{/if}
 </section>
 
 <style>

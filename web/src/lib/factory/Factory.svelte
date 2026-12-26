@@ -61,6 +61,9 @@
   let dialogError = $state('')
   // What went wrong is said where the person is, in the colour of a problem, and announced.
   const fail = (e: unknown, fallback: string) => { notice = e instanceof Error ? e.message : fallback; bad = true }
+  // The press may have been far down the page: what failed is brought into view, and the focus stays where it is.
+  let noticeBox = $state<HTMLElement>()
+  $effect(() => { if (notice && bad) noticeBox?.scrollIntoView({ block: 'nearest' }) })
   // Asking Gaffer for a report on an outcome, and approving pipelines it proposed. `picked` holds the ticked proposals per outcome.
   let reporting = $state(''), picked = $state<Record<string, string[]>>({}), adding = $state<Outcome | null>(null), clock = $state(Date.now())
   let controller: AbortController | undefined, epoch = 0
@@ -775,7 +778,7 @@
     {#if narrow && (projects ?? []).length}<div class="projects"><ProjectPicker projects={projects ?? []} counts={projectCounts} chosen={scope?.kind === 'project' ? scope.id : ''} group={scope?.kind === 'group' ? scopeName : ''} onchoose={id => (scope = id ? { kind: 'project', id } : null)}/></div>{/if}
     {#if scope}<p class="scope"><span>Showing <strong>{scopeName}</strong>{scope.kind === 'project' ? '. A new outcome starts in this project.' : '.'}</span> <button type="button" class="btn quiet" onclick={() => (scope = null)}>Show all projects</button></p>{/if}
   {/if}
-  {#if notice}<div class="notice" class:bad><p role={bad ? 'alert' : 'status'}>{notice}{#if savedTemplate?.notice === notice}{' '}<button class="inline" type="button" onclick={() => { templateWanted = savedTemplate!.id; templatesOpen = true }}>Open it in Templates</button>{/if}</p><button class="inline" type="button" aria-label="Dismiss this message" onclick={() => notice = ''}>Dismiss</button></div>{/if}
+  {#if notice}<div class="notice" class:bad bind:this={noticeBox}><p role={bad ? 'alert' : 'status'}>{notice}{#if savedTemplate?.notice === notice}{' '}<button class="inline" type="button" onclick={() => { templateWanted = savedTemplate!.id; templatesOpen = true }}>Open it in Templates</button>{/if}</p><button class="inline" type="button" aria-label="Dismiss this message" onclick={() => notice = ''}>Dismiss</button></div>{/if}
   {#if queuePaused}<section class="notice" aria-label="Queue paused"><p><strong>The queue is paused.</strong> No new pipeline or stage starts until you resume it. Agents already at work go on.</p><button class="btn" type="button" disabled={pausing} onclick={() => void pauseQueue(false)}>Resume queue</button></section>{/if}
   {#if error && records.length}<p role="alert" class="warning">{error} Showing the last successful read.</p>{/if}
 
@@ -853,7 +856,7 @@
   .top{display:flex;align-items:center;justify-content:space-between;gap:12px 20px;flex-wrap:wrap}.identity{display:flex;align-items:baseline;flex-wrap:wrap;gap:4px 18px;min-width:0;flex:1 1 320px}.counts{font-size:0.9375rem}
   .top-actions{display:flex;gap:8px;flex-wrap:wrap}.top-actions .btn{min-height:44px;text-decoration:none;display:inline-flex;align-items:center}
   /* What an action did, in the flow under the head: it never covers what it is about. */
-  .notice{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;padding:10px 14px;border:1px solid var(--line);border-radius:10px;background:var(--card);box-shadow:var(--shadow)}.notice.bad{border-color:var(--bad);color:var(--bad)}.notice p{min-width:0}.notice .inline,.notice .btn{flex:none}@media(pointer:coarse){.notice .btn{min-height:44px}}
+  .notice{scroll-margin-top:calc(16px + env(safe-area-inset-top,0px));display:flex;align-items:flex-start;justify-content:space-between;gap:12px;padding:10px 14px;border:1px solid var(--line);border-radius:10px;background:var(--card);box-shadow:var(--shadow)}.notice.bad{border-color:var(--bad);color:var(--bad)}.notice p{min-width:0}.notice .inline,.notice .btn{flex:none}@media(pointer:coarse){.notice .btn{min-height:44px}}
   .setup{display:grid;grid-template-columns:auto 1fr;gap:16px;padding:16px;border:1px solid var(--line);border-radius:14px;background:var(--tint)}.setup-body{display:grid;gap:12px;min-width:0}.setup ol{list-style:none;margin:0;padding:0;display:grid;gap:10px}.setup li{display:grid;grid-template-columns:auto 1fr;gap:10px;align-items:start}.setup li p{color:var(--muted)}.tick{display:inline-grid;place-items:center;width:24px;height:24px;border-radius:50%;border:1px solid var(--line-strong);font-size:0.875rem;font-variant-numeric:tabular-nums}.setup li.done .tick{background:var(--accent);border-color:var(--accent);color:var(--accent-ink)}.setup a{color:var(--accent-text);font-weight:600}
   .empty{padding:28px 20px;border:1px dashed var(--line-strong);border-radius:14px;display:grid;gap:8px;text-align:center;justify-items:center}.empty p{color:var(--muted);max-width:56ch}
   /* The list, and beside it on a wide screen the chosen pipeline. Each scrolls by itself within the window, so the

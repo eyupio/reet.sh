@@ -1,10 +1,11 @@
 <script lang="ts">
-  import { tick, untrack } from 'svelte'
+  import { tick } from 'svelte'
   import Sentence from '../Sentence.svelte'
+  import StartSaid from './StartSaid.svelte'
   import type { SessionStart, StartStep } from './api'
   import { look, terminalPaint } from './appearance'
   import { serverClock } from './serverClock.svelte'
-  import { clock, startActions, startHeading, stepText, stepTime, took, vmName, type StartAction } from './starts'
+  import { clock, startActions, startHeading, stepAt, stepText, stepTime, took, vmName, type StartAction } from './starts'
 
   // The steps of a start, with what can be done about it. The frame changes how they look and nothing else.
   let { start, frame, alone = false, columns = false, runs = false, project, busy = false, lost = '', onact }: {
@@ -12,7 +13,7 @@
     frame: 'card' | 'terminal'
     /** The steps and no more, for what has its own frame and heading. In a terminal's frame the start is over, and they scroll. */
     alone?: boolean
-    /** With `alone`: a column for each step where there is room for them, and a line that says each step once. */
+    /** With `alone`: a column for each step where there is room for them. */
     columns?: boolean
     /** `sessionRuns` of it. */
     runs?: boolean
@@ -52,16 +53,7 @@
   const server = serverClock(() => start.now, () => over)
   const now = $derived(server.now)
 
-  // Said once a step, whatever its clock and its stage do meanwhile.
-  const at = $derived(start.steps.find(step => step.state === 'running' || step.state === 'failed' || step.state === 'paused'))
-  const moment = $derived(`${start.requestId} ${start.state} ${at?.name}`)
-  const said = $derived.by(() => {
-    void moment
-    return untrack(() => {
-      if (at && (start.state === 'starting' || start.state === 'paused')) return stepText(start, at, project)
-      return startHeading(start) + (start.sentence ? `. ${start.sentence}` : '')
-    })
-  })
+  const at = $derived(stepAt(start))
 
   const scrolls = $derived(alone && frame === 'terminal')
   // One set of rules draws both frames.
@@ -126,7 +118,7 @@
   {#if foot || (!asks && actions.length) || (start.state === 'started' && !alone)}
     <div class="foot">{#if foot}<p>{foot}</p>{/if}{#if !asks && actions.length}<div class="buttons">{@render buttons()}</div>{/if}</div>
   {/if}
-  {#if !alone || columns}<p class="vh" role="status">{said}</p>{/if}
+  {#if !alone}<StartSaid {start} {project} />{/if}
 </section>
 
 <style>
@@ -202,7 +194,7 @@
   /* All columns are of one width, so that none of them moves as the next step begins. Each has its bar under its mark and
      name, and its sentence under that. A time of two lines grows up, into the space over its row. */
   .columns { max-width: none; }
-  @container (min-width: 640px) {
+  @container (min-width: 600px) {
     .columns ol { grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 14px; }
     .columns li { --mark: 24px; display: grid; grid-template: 'mark name time' var(--mark) 'bar bar bar' 4px 'text text text' auto / auto 1fr auto; align-items: center; gap: 8px; margin: 0; padding: 0; background: none; }
     .columns li > :is(.name, .time) { width: auto; padding: 0; overflow-wrap: normal; }

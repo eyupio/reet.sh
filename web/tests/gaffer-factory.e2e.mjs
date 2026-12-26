@@ -1,6 +1,8 @@
 import { chromium, expect } from '@playwright/test'
 import { mkdir } from 'node:fs/promises'
-import { openWorkspace } from './helpers/workspace.mjs'
+import { contrastOf } from './helpers/contrast.mjs'
+import { stepsAt } from './helpers/starts.mjs'
+import { openWorkspace, startedOn } from './helpers/workspace.mjs'
 
 // The Factory page: Gaffer's outcomes drawn as production lines, with the numbers that say how each is going, the merge
 // decision that is the person's, and the setup a new installation still needs. Reading it starts nothing.
@@ -591,6 +593,318 @@ try {
       await expect(finished.locator('article.item')).toHaveCount(0)
     } finally { await w.context.close() }
   }
+  // An outcome of four that is being started: one works, one's microVM is cloning, one waits for its turn to make one, and
+  // one starts on the machine itself, which has no steps.
+  const fourStarting=(id,at)=>{
+    const piece=(key,title,state,note,extra)=>({key,title,prompt:'p',state,note,updatedAt:at,stage:0,stages:['code','review','test','pr','merge'].map(kind=>st(kind,'claude','','pending')),...extra})
+    const record={...structuredClone(outcomes[0]),id,revision:2,state:'starting',eachInVm:true,decisions:[],report:undefined,createdAt:at-48000,sessions:[
+      piece('a','Export API','following','The code stage is under way.',{sessionId:'s1',conversationId:'1'.repeat(32)}),
+      piece('b','Export button','waiting',"Making this pipeline's microVM…",{vm:{host:'a1',name:'vm-42e0',state:'preparing',repo:'eyupio/billing',steps:stepsAt('code')}}),
+      piece('c','Export docs','waiting','Waiting for its turn to make a microVM.'),
+      piece('d','Export help','starting','Starting the session…'),
+    ]}
+    record.sessions[0].stages[0].state='running'
+    return record
+  }
+  // The second computer's clock is an hour fast, the third's an hour slow.
+  for(const [width,theme,off] of [[1440,'light',0],[390,'dark',3600000],[390,'light',-3600000],[1440,'dark',0]]){
+    const wide=width>=1100,first=!off&&theme==='light',at=Date.now(),reads=[],id='7'.repeat(32),record=fourStarting(id,at),[,button,docs,help]=record.sessions
+    // The first server says its time 1.5 s late in every other answer. `wait` is what an answer of the outcomes waits for.
+    let goalReads=0,wait=()=>{}
+    const w=await openWorkspace(browser,{width,height:width<500?844:1100,theme,touch:width<500,terminalMachines:[{agentId:'a1',host:'workshop',ready:true,capabilities:{}}],routes:{...routesFor({who:[]}),
+      '/api/v2/gaffer/goals':()=>({goals:[],readAt:Date.now()-(first&&goalReads++%2?1500:0)}),'/api/v2/gaffer/outcomes':async()=>{reads.push(Date.now());await wait();return {outcomes:[record]}}}})
+    // When the page read its machines.
+    const rails=[];w.page.on('request',request=>{if(request.url().endsWith('/api/v2/project-groups'))rails.push(Date.now())})
+    if(off)await w.page.addInitScript(by=>{const real=Date.now;Date.now=()=>real()+by},off)
+    try {
+      const page=w.page,item=key=>page.locator(`#pipeline-${id}-${key}`),card=item('b'),line=card.locator('.start-line'),said=line.locator('.said'),parts=line.locator('.bar > span')
+      const opener=name=>page.getByRole('button',{name,exact:true}),fits=async()=>expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(width)
+      const isStarting=async chip=>{await expect(chip).toHaveText('Starting');expect(await chip.evaluate(el=>{const own=getComputedStyle(el).color;el.style.color='var(--status-starting)';const token=getComputedStyle(el).color;el.style.color='';return own===token})).toBe(true)}
+      await page.goto(base+'/factory')
+      await expect(page.getByText('0 waiting for you · 4 working · 0 finished',{exact:true})).toBeVisible()
+      await page.getByRole('button',{name:/^Working/}).click()
+      await isStarting(card.locator('.chip'))
+      await expect(parts).toHaveClass([/^done/,/^running/,/^waiting/,/^waiting/])
+      await expect(said).toHaveText(/^Cloning eyupio\/billing from GitHub… · 0:(2[789]|3\d)$/)
+      await expect(card).not.toContainText('Making this pipeline')
+      await expect(card.getByRole('list')).toHaveCount(0)
+      // One that has no steps says what it waits for or does, and has no empty bar.
+      await expect(item('c').locator('.chip')).toHaveText('Waiting its turn');await expect(item('c')).toContainText('Waiting for its turn to make a microVM.')
+      await isStarting(item('d').locator('.chip'));await expect(item('d')).toContainText('Starting the session…')
+      await expect(page.locator('.start-line')).toHaveCount(1)
+      await fits()
+      await page.screenshot({path:`${shots}/starting-${width}-${theme}.png`,fullPage:true})
+      if(first){
+        // A read whose answer is slow is not read over. The clock runs on meanwhile, and never goes back: not by a time
+        // that is said late, nor by what the answer took, nor when the machines are read, 15 s after the last time.
+        const seen=[],look=async until=>{do{const [m,s]=(await said.textContent()).slice(-4).split(':');seen.push(m*60+ +s);await page.waitForTimeout(200)}while(Date.now()<until)}
+        await look(rails[0]+8000)
+        const before=reads.length;let answer;const held=new Promise(done=>{answer=done});wait=()=>held
+        await expect.poll(()=>reads.length).toBeGreaterThan(before)
+        const open=reads.length,from=seen.length;await look(rails[0]+16500)
+        expect(rails.length).toBe(2);expect(reads.length).toBe(open);expect(seen.at(-1)-seen[from]).toBeGreaterThanOrEqual(5)
+        wait=()=>{};answer();await look(Date.now()+3000)
+        expect(reads.length).toBeGreaterThan(open);expect(seen).toEqual(seen.toSorted((a,b)=>a-b))
+        // The reads between the usual ones are quiet: slow ones do not draw the bar at the top of the page.
+        wait=()=>new Promise(done=>setTimeout(done,600))
+        const bars=[];for(let n=0;n<8;n++){const last=reads.length;await expect.poll(()=>reads.length,{intervals:[50]}).toBeGreaterThan(last);await page.waitForTimeout(400);bars.push(await page.locator('.progress').evaluate(el=>el.classList.contains('visible')))}
+        expect(bars).toContain(true);expect(bars.filter(shown=>!shown).length).toBeGreaterThanOrEqual(4)
+        wait=()=>{}
+      }
+      if(wide){
+        // The whole card opens the pipeline. Its name has the sentence, and not the clock, which would be read out each second.
+        await parts.first().click()
+        await expect(opener('Starting: Export button. Cloning eyupio/billing from GitHub…')).toHaveAttribute('aria-pressed','true')
+        await isStarting(page.getByRole('region',{name:'Export button',exact:true}).locator('.name .chip'))
+        await expect(opener('Waiting its turn: Export docs. Waiting for its turn to make a microVM.')).toBeVisible();await expect(opener('Starting: Export help. Starting the session…')).toBeVisible()
+        await expect(opener('Running: Export API')).toBeVisible()
+      }
+      // The bar moves, but not for someone who asked for less motion.
+      const moving=()=>card.evaluate(el=>el.getAnimations({subtree:true}).filter(one=>one.playState==='running').length)
+      expect(await moving()).toBe(1)
+      await page.emulateMedia({reducedMotion:'reduce'});expect(await moving()).toBe(0);await page.emulateMedia({reducedMotion:null})
+      // The time between reads: two seconds while something is starting.
+      const gaps=async count=>{const from=reads.length;await expect.poll(()=>reads.length,{timeout:20000}).toBeGreaterThan(from+count);return reads.slice(from+1).map((time,n)=>time-reads[from+n])}
+      if(first)expect(Math.max(...await gaps(3))).toBeLessThanOrEqual(2500)
+      // The next step, on a phone with a name that takes more than its line; then another try, which has no microVM yet.
+      button.vm.steps=stepsAt('skills')
+      await expect(said).toHaveText(/^Fetching your skills… · 0:0\d$/);await expect(parts).toHaveClass([/^done/,/^done/,/^running/,/^waiting/])
+      Object.assign(button.vm,{repo:`eyupio/${'billing-exports-'.repeat(5)}`,steps:stepsAt('code')})
+      await expect(said).toContainText('billing-exports-')
+      expect(await said.evaluate(el=>el.scrollWidth<=el.clientWidth&&el.getBoundingClientRect().height>2*parseFloat(getComputedStyle(el).fontSize))).toBe(true);await fits()
+      // Put back in line with its microVM made, it says why and has nothing at work.
+      const making=button.note,paused='Paused: you paused the Factory queue. This starts by itself after you resume it.'
+      Object.assign(button,{place:'waiting',note:paused,vm:{...button.vm,state:'ready',steps:[...stepsAt('agent').slice(0,3),{name:'agent',state:'waiting'}]}})
+      await expect(card.locator('.chip')).toHaveText('Waiting its turn');await expect(card).toContainText(paused);await expect(line).toHaveCount(0);await fits()
+      if(wide)await expect(opener('Waiting its turn: Export button. '+paused)).toBeVisible()
+      await page.screenshot({path:`${shots}/paused-${width}-${theme}.png`,fullPage:true})
+      Object.assign(button,{place:'',note:making,vm:{host:'a1',state:'preparing',repo:'eyupio/billing',steps:stepsAt('machine',{began:Date.now()})}})
+      await expect(said).toHaveText(/^Starting a reet microVM on workshop… · 0:0\d$/)
+      if(first){
+        // Home says the same of it, in its row and in the row's glance.
+        await page.goto(base+'/')
+        const row=page.getByRole('region',{name:'Factory, working without you',exact:true}).getByRole('link',{name:/^Export button, starting: Code · 1 of 5/})
+        await isStarting(row.locator('.chip'));await row.focus()
+        await isStarting(page.getByRole('group',{name:'Details for Export button',exact:true}).locator('.chip'))
+        await page.goto(base+'/factory')
+      }
+      // Once every one has its session or only waits, the page reads as seldom as before. A sentence that only repeats the
+      // chip is not said again.
+      for(const one of [button,help])Object.assign(one,{state:'following',sessionId:'s2',note:'The code stage is under way.'})
+      docs.note='Waiting its turn.'
+      await expect(card.locator('.chip')).toHaveText('Running');await expect(page.locator('.start-line')).toHaveCount(0)
+      if(wide){await expect(opener('Waiting its turn: Export docs')).toBeVisible();await expect(item('c')).not.toContainText('Waiting its turn.')}
+      if(first)expect(Math.min(...await gaps(2))).toBeGreaterThanOrEqual(4500)
+      expect(w.errors).toEqual([])
+    } finally { await w.context.close() }
+  }
+  // The one that is chosen shows all the steps of its start, and what its agent will be told first.
+  for(const [width,theme] of [[1440,'light'],[390,'light'],[390,'dark'],[1440,'dark']]){
+    const wide=width>=1100,first=wide&&theme==='light',id='8'.repeat(32),record=fourStarting(id,Date.now()),[,button,docs,help]=record.sessions,box={reads:0,stops:[],retries:0}
+    const told='Add an Export CSV button to the billing page, beside the filter of its dates. It calls the new endpoint and shows progress while the file is made.\n\nKeep the <table> as it is, and say so plainly when there is nothing to export.\n\n- Use the button that the page has.\n- Do not merge.'
+    const refused="GitHub has no eyupio/billing that workshop's sign-in can read.",missing='Not started: Claude Code is not installed on vm-42e0.',busy='That outcome changed. Reload it before trying again.'
+    button.prompt=told
+    const making={state:'waiting',note:button.note},moves=(vm,over)=>Object.assign(button,over,{vm:{...button.vm,...vm}})
+    const w=await openWorkspace(browser,{width,height:width<500?844:1100,theme,touch:width<500,terminalMachines:[{agentId:'a1',host:'workshop',ready:true,capabilities:{}}],routes:{...routesFor({who:[]}),
+      '/api/v2/gaffer/goals':()=>({goals:[],readAt:Date.now()}),'/api/v2/gaffer/outcomes':()=>{box.reads++;return {outcomes:[record]}},
+      // The first press, and on a phone the first three, comes after a change that the page has not read. A stop leaves what has not begun as the server says it.
+      [`/api/v2/gaffer/outcomes/${id}/stop`]:request=>{box.stops.push(request.postDataJSON());if(box.stops.length<=(wide?1:3))return {status:409,json:{error:busy}};record.state='stopped';for(const one of [button,docs,help])Object.assign(one,{state:'cancelled',note:'Not started: this outcome was stopped first.'});return record},
+      // One whose microVM is there has only its agent to start again; another gets a new one, from the first step.
+      [`/api/v2/gaffer/outcomes/${id}/sessions/b/retry`]:()=>{box.retries++;moves(button.vm.state==='ready'?{steps:stepsAt('agent')}:{state:'preparing',note:'',steps:stepsAt('machine',{began:Date.now()})},making);return record}}})
+    try {
+      const page=w.page,region=name=>page.getByRole('region',{name,exact:true}),detail=region('Export button'),band=region('Getting ready for Code'),off=region('Code did not start'),steps=page.locator('.start-steps').getByRole('listitem')
+      const brief=region('What Claude Code will be told first'),text=brief.locator('.text'),lines=()=>text.evaluate(el=>Math.round(el.getBoundingClientRect().height/parseFloat(getComputedStyle(el).lineHeight)))
+      const fits=async()=>expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(width),stops=band.getByRole('button',{name:'Stop starting sessions',exact:true})
+      const at=async(i,state,mark,name,sentence,time)=>{const step=steps.nth(i);await expect(step).toHaveClass(new RegExp(`^${state}\\b`));if(mark)await expect(step.locator('.mark')).toHaveText(mark);else await expect(step.locator('.mark .status-tick')).toBeVisible();await expect(step.locator('.name')).toHaveText(name);await expect(step.locator('.text')).toHaveText(sentence);if(time)await expect(step.locator('.time')).toHaveText(time);else await expect(step.locator('.time')).toHaveCount(0)}
+      // Where each step and its parts are, and the bar of one that is not at work: how long it is, and its colour.
+      const places=()=>steps.evaluateAll(all=>all.map(step=>{const at=item=>{const {x,y,width,height}=item.getBoundingClientRect();return {x:Math.round(x),y:Math.round(y),right:Math.round(x+width),bottom:Math.round(y+height)}},bar=step.querySelector('.bar'),rest=getComputedStyle(step,'::after')
+        return {step:at(step),mark:at(step.querySelector('.mark')),name:at(step.querySelector('.name')),text:at(step.querySelector('.text')),bar:bar&&at(bar),rest:rest.content==='none'?null:{long:Math.round(parseFloat(rest.width)),high:rest.height,colour:rest.backgroundColor}}}))
+      const token=name=>page.evaluate(name=>{const probe=document.body.appendChild(document.createElement('i'));probe.style.color=`var(${name})`;const {color}=getComputedStyle(probe);probe.remove();return color},name)
+      await page.goto(`${base}/factory?pipeline=${id}.b`)
+      await expect(band).toBeVisible();await page.evaluate(()=>document.fonts.ready)
+      await expect(steps).toHaveCount(4)
+      await at(0,'done','','Machine','vm-42e0 is running on workshop','21 s')
+      await at(1,'running','2','Code','Cloning eyupio/billing from GitHub…',/^0:(2[789]|3\d)$/)
+      await at(2,'waiting','3','Skills','Fetch your skills')
+      await at(3,'waiting','4','Agent','Start Claude Code')
+      // It is directly under the stages, and says in their place what the page said of it in one sentence.
+      const stages=await detail.getByRole('list',{name:'Choose a stage of Export button',exact:true}).boundingBox(),place=await band.boundingBox()
+      expect(place.y-stages.y-stages.height).toBeGreaterThan(0);expect(place.y-stages.y-stages.height).toBeLessThanOrEqual(24)
+      await expect(detail).not.toContainText('Nothing is needed from you.');await expect(detail).not.toContainText(making.note)
+      await expect(detail.locator('.meta')).toHaveText(/[AP]M · the controller is starting sessions$/)
+      await expect(band.getByText('Later stages reuse this microVM',{exact:true})).toBeVisible();await expect(band.getByText('The controller carries on if you close this page.',{exact:true})).toBeVisible()
+      await fits()
+      for(const part of [band,brief])expect((await contrastOf(part)).least).toBeGreaterThanOrEqual(4.5)
+      await page.screenshot({path:`${shots}/band-${width}-${theme}.png`,fullPage:true})
+      const seen=await places(),tops=seen.map(({step})=>step.y),lefts=seen.map(({step})=>step.x)
+      if(wide){
+        // Four columns of one width on one line: the mark, the name and the time, then the bar across, then the sentence.
+        expect(new Set(tops).size).toBe(1);expect(lefts).toEqual(lefts.toSorted((a,b)=>a-b));expect(new Set(lefts).size).toBe(4)
+        const wides=seen.map(({step})=>step.right-step.x);expect(Math.max(...wides)-Math.min(...wides)).toBeLessThanOrEqual(1)
+        expect(new Set(seen.map(({text})=>text.y)).size).toBe(1)
+        const {step,mark,name,bar,text}=seen[1]
+        expect([bar.x,bar.right,text.x]).toEqual([step.x,step.right,step.x]);expect(mark.x).toBe(step.x);expect(name.x).toBeGreaterThan(mark.right);expect(bar.y).toBeGreaterThanOrEqual(mark.bottom);expect(text.y).toBeGreaterThanOrEqual(bar.bottom)
+        // One that is done has a full bar, and one to come an empty one.
+        const [good,empty]=[await token('--good'),await token('--line-soft')]
+        expect(seen.map(({rest})=>rest)).toEqual([good,null,empty,empty].map((colour,i)=>colour&&{long:wides[i],high:'4px',colour}))
+      }else{
+        // One under the other, without the names, which are still read out. Every button is large enough for a finger.
+        expect(tops).toEqual(tops.toSorted((a,b)=>a-b));expect(new Set(tops).size).toBe(4);expect(new Set(lefts).size).toBe(1);expect(seen.map(({rest})=>rest)).toEqual([null,null,null,null])
+        for(const {name} of seen)expect(name.right-name.x).toBeLessThanOrEqual(1)
+        const read=await band.getByRole('list').ariaSnapshot();for(const name of ['Machine','Code','Skills','Agent'])expect(read).toMatch(new RegExp(`listitem.*: ${name}`))
+        for(const one of [stops,brief.getByRole('button',{name:'Read the whole brief',exact:true})])expect((await one.boundingBox()).height).toBeGreaterThanOrEqual(44)
+      }
+      // The brief is there in three lines, none of them blank. All of it opens, as it was written, and a read of the page
+      // leaves it open.
+      const short=told.replaceAll('\n\n','\n');expect(await lines()).toBe(3);expect(await text.innerText()).toBe(short)
+      const added=brief.getByText('reet adds what the Code stage covers and when to stop.',{exact:true}),more=brief.getByRole('button')
+      await expect(added).toHaveCount(0);await expect(more).toHaveText('Read the whole brief');await expect(more).toHaveAttribute('aria-expanded','false');await more.click()
+      await expect(added).toBeVisible();await expect(more).toHaveText('Show less');await expect(more).toHaveAttribute('aria-expanded','true')
+      expect(await text.innerText()).toBe(told);expect(await text.evaluate(el=>el.scrollHeight<=el.clientHeight+1)).toBe(true);await fits()
+      const reads=box.reads;await expect.poll(()=>box.reads).toBeGreaterThan(reads+1);await expect(more).toHaveText('Show less')
+      await more.click();await expect(added).toHaveCount(0);expect(await lines()).toBe(3);expect(await text.innerText()).toBe(short)
+      // One line of the page says each step once, whatever its clock and the reads do. It is there for as long as the pipeline
+      // is chosen: a line that comes with its text is not read out.
+      const said=detail.getByRole('status'),heard=async()=>{expect(await page.evaluate(()=>window.said.isConnected),'the same line').toBe(true);return page.evaluate(()=>window.heard.splice(0))}
+      await expect(said).toHaveCount(1);await expect(said).toHaveText('Cloning eyupio/billing from GitHub…')
+      await said.evaluate(el=>{window.said=el;window.heard=[];new MutationObserver(()=>window.heard.push(el.textContent)).observe(el,{childList:true,characterData:true,subtree:true})})
+      if(first){
+        // Nothing moves as one step gives way to the next.
+        const calm=async()=>[(await band.boundingBox()).height,(await places()).map(({step,mark,name:{x,y},text})=>({step,mark,name:{x,y},text}))]
+        const still=await calm(),from=box.reads;await expect.poll(()=>box.reads).toBeGreaterThan(from+1);expect(await heard()).toEqual([])
+        const slow=name=>{const all=stepsAt(name,{began:Date.now()-148000});all[0].ended+=100000;all[1].began+=100000;all[1].ended+=100000;all[2].began+=100000;return all}
+        // A step that took over a minute may have a time of two lines, which stays clear of the bar.
+        for(const [name,began] of [['skills',48000],['agent',48000],['skills',148000],['machine',5000],['code',48000]]){
+          button.vm.steps=began===148000?slow(name):stepsAt(name,{began:Date.now()-began});await expect(steps.nth(['machine','code','skills','agent'].indexOf(name))).toHaveAttribute('aria-current','step')
+          if(began===148000){
+            await expect(steps.first().locator('.time')).toHaveText('2 min 1 s')
+            const [time,text]=await Promise.all(['.time','.text'].map(part=>steps.first().locator(part).boundingBox()));expect(time.y+time.height).toBeLessThanOrEqual(text.y-12)
+          }
+          expect(await calm(),name).toEqual(still)
+        }
+        expect(await heard()).toEqual(['Fetching your skills…','Starting Claude Code…','Fetching your skills…','Starting a reet microVM on workshop…','Cloning eyupio/billing from GitHub…'])
+        // A brief that fits has no button, and one stage has no later ones.
+        const rest=button.stages.splice(1);button.prompt='Add an Export CSV button.'
+        await expect(more).toHaveCount(0);await expect(band.getByText('Later stages reuse this microVM',{exact:true})).toHaveCount(0)
+        button.stages.push(...rest);button.prompt=told;await expect(more).toHaveCount(1)
+        // The columns begin at 600 px, where a name still has room beside a time of two lines. With less the steps are rows.
+        const room=()=>page.locator('.start-steps').evaluate(el=>Math.floor(el.getBoundingClientRect().width)),lined=()=>expect.poll(async()=>new Set((await places()).map(({step})=>step.y)).size)
+        button.vm.steps=slow('skills');await expect(steps.first().locator('.time')).toHaveText('2 min 1 s')
+        await page.setViewportSize({width:1379,height:1100});await expect.poll(room).toBe(600);await lined().toBe(1)
+        expect(await steps.evaluateAll(all=>all.map(step=>{const range=document.createRange(),time=step.querySelector('.time')?.getBoundingClientRect(),{right}=step.getBoundingClientRect();range.selectNodeContents(step.querySelector('.name'));return range.getBoundingClientRect().right<=(time?.left??right)&&(time?.right??0)<=right+.5}))).toEqual([true,true,true,true])
+        await page.screenshot({path:`${shots}/band-600.png`})
+        await page.setViewportSize({width:1378,height:1100});await expect.poll(room).toBe(599);await lined().toBe(4)
+        await page.setViewportSize({width:1440,height:1100});await lined().toBe(1);button.vm.steps=stepsAt('code');await expect(steps.nth(1)).toHaveClass(/^running/);await heard()
+      }
+      // The clone fails: it waits for the person, its step says why, and what there is to press is where it was. A brief that
+      // was open stays open.
+      await more.click();await expect(more).toHaveText('Show less')
+      moves({state:'failed',note:refused,steps:stepsAt('code',{state:'failed'})},{state:'failed',note:`Not started: the pipeline's microVM could not be made. ${refused}`})
+      await expect(off).toBeVisible();await expect(band).toHaveCount(0);await at(0,'done','','Machine','vm-42e0 started on workshop','21 s');await at(1,'failed','!','Code',refused,'27 s');await at(2,'waiting','3','Skills','Fetch your skills')
+      expect(await heard()).toEqual([`Claude Code did not start. ${refused}`]);await expect(more).toHaveText('Show less');expect(await text.innerText()).toBe(told)
+      // Closed again from the keyboard, its button keeps the focus.
+      await more.focus();await page.keyboard.press('Enter');await expect(more).toHaveText('Read the whole brief');await expect(more).toBeFocused()
+      const waits=await region('What is waiting').boundingBox();expect((await off.boundingBox()).y).toBeGreaterThanOrEqual(waits.y+waits.height)
+      await expect(off.getByRole('button')).toHaveCount(0);await expect(off).not.toContainText('is kept with its code');await expect(off).not.toContainText('Later stages reuse this microVM');await expect(brief).toBeVisible()
+      expect((await contrastOf(off)).least).toBeGreaterThanOrEqual(4.5);await fits()
+      if(wide)expect((await places())[1].rest.colour).toBe(await token('--bad'))
+      await page.screenshot({path:`${shots}/band-failed-${width}-${theme}.png`,fullPage:true})
+      const again=page.getByRole('group',{name:'What do you want to do?',exact:true}).getByRole('button',{name:'Try again',exact:true})
+      await again.click();await expect(band).toBeVisible();await expect(steps.nth(0)).toHaveClass(/^running/);for(const i of [1,2,3])await expect(steps.nth(i)).toHaveClass(/^waiting/);await expect(steps.nth(0).locator('.time')).toHaveText(/^0:0\d$/);expect(box.retries).toBe(1);expect(await heard()).toEqual(['Starting a reet microVM on workshop…'])
+      // The microVM is there and its agent does not start: it is kept, and only the agent starts again.
+      moves({state:'ready',steps:stepsAt('agent',{state:'failed'})},{state:'failed',note:missing})
+      await expect(off).toBeVisible();await at(2,'done','','Skills','Your skills are there','4 s');await at(3,'failed','!','Agent',missing,'9 s');expect(await heard()).toEqual([`Claude Code did not start. ${missing}`])
+      await expect(off.getByText('vm-42e0 is kept with its code, and Try again uses it.',{exact:true})).toBeVisible();expect((await contrastOf(off)).least).toBeGreaterThanOrEqual(4.5);await fits()
+      await page.screenshot({path:`${shots}/band-kept-${width}-${theme}.png`,fullPage:true})
+      // What the page says of a press that worked leaves it where it is read.
+      if(!wide)await page.evaluate(()=>scrollTo(0,600))
+      await again.click();await expect(band).toBeVisible();await expect(page.getByText('Trying “Export button” again.',{exact:true})).toHaveCount(1);if(!wide)expect(await page.evaluate(()=>scrollY)).toBeGreaterThan(200)
+      for(const i of [0,1,2])await expect(steps.nth(i)).toHaveClass(/^done/);await expect(steps.nth(3)).toHaveClass(/^running/);expect(box.retries).toBe(2);expect(await heard()).toEqual(['Starting Claude Code…'])
+      // Stop starting sessions, from the keyboard: refused, the band stays, and the page brings why into view, wherever it is
+      // read, and leaves the focus; taken, it goes, and the title has the focus.
+      const why=page.getByRole('alert'),kept=async()=>{await expect(why).toHaveText(busy);await expect(stops).toBeEnabled();await expect(why).toBeInViewport({ratio:1});await expect(band).toBeVisible();expect(await band.evaluate(el=>el.contains(document.activeElement))).toBe(true)}
+      for(const height of wide?[1100]:[844,664]){
+        await page.setViewportSize({width,height});await stops.evaluate(el=>el.scrollIntoView({block:'center'}))
+        await stops.focus();if(!wide)expect(await page.evaluate(()=>scrollY)).toBeGreaterThan(200);await page.keyboard.press('Enter');await kept()
+        await page.screenshot({path:`${shots}/band-refused-${width}x${height}-${theme}.png`})
+      }
+      // One that is in view as it comes scrolls nothing.
+      if(!wide){await page.evaluate(()=>scrollTo(0,0));await stops.evaluate(el=>{el.focus({preventScroll:true});el.click()});await expect.poll(()=>box.stops.length).toBe(3);await kept();expect(await page.evaluate(()=>scrollY)).toBe(0)}
+      if(first){
+        await stops.focus();await page.keyboard.press('Enter')
+        await expect(page.getByText('Stopped. Sessions not yet started stay unstarted; the ones already started keep running.',{exact:true})).toBeVisible()
+        await expect(band).toHaveCount(0);await expect(detail.getByRole('heading',{name:'Export button',level:2,exact:true})).toBeFocused();expect(box.stops).toEqual([{revision:2},{revision:2}])
+        record.state='starting';Object.assign(help,{state:'starting',note:'Starting the session…'});Object.assign(button,making);await expect(band).toBeVisible()
+      }
+      // Once its session is there the band is gone, and it takes the keyboard's place on the page with it no more than that.
+      await stops.focus();Object.assign(button,{state:'following',sessionId:'s2',conversationId:'2'.repeat(32),note:'The code stage is under way.'})
+      await expect(band).toHaveCount(0);await expect(brief).toHaveCount(0);await expect(detail.getByRole('heading',{name:'Export button',level:2,exact:true})).toBeFocused()
+      expect((await heard()).at(-1)).toBe('')
+      // One on the machine itself has its sentence and its brief, and no steps and no microVM.
+      await page.goto(`${base}/factory?pipeline=${id}.d`);await expect(band).toBeVisible()
+      await expect(band.getByText('Starting the session…',{exact:true})).toBeVisible();await expect(region('Export help').getByText('Starting the session…')).toHaveCount(1);await expect(steps).toHaveCount(0);await expect(band.getByRole('list')).toHaveCount(0)
+      await expect(band).not.toContainText('microVM');await expect(stops).toBeVisible();await expect(brief).toContainText('p');await expect(brief.getByRole('button')).toHaveCount(0);await fits()
+      await page.screenshot({path:`${shots}/band-machine-${width}-${theme}.png`,fullPage:true})
+      expect(w.errors).toEqual([])
+    } finally { await w.context.close() }
+  }
+  // The whole way from the form: Start opens the page on the first pipeline, and what the person sees there is its start.
+  for(const [width,theme] of [[1440,'light'],[390,'dark']]){
+    const id='6'.repeat(32),record=fourStarting(id,Date.now()),wide=width>=1100
+    record.sessions.shift()
+    const [button]=record.sessions,{vm,note}=button;let release,started=false;const read=new Promise(done=>release=done)
+    const w=await openWorkspace(browser,{width,height:width<500?844:1100,theme,touch:width<500,terminalMachines:machines,routes:{...routesFor({who:[]}),
+      '/api/v2/gaffer/goals':()=>({goals:[],readAt:Date.now()}),'/api/v2/gaffer/outcomes/check':{pipelines:[]},
+      // The answer of Start is of before the controller took the first pipeline up.
+      '/api/v2/gaffer/outcomes':async request=>{
+        if(request.method()==='POST'){started=true;return {status:201,json:{...record,sessions:[{...button,vm:undefined,note:'Waiting its turn.'},...record.sessions.slice(1)]}}}
+        if(started)await read
+        return {outcomes:started?[record,...outcomes]:outcomes}
+      }}})
+    try {
+      const page=w.page,outcome=page.getByRole('region',{name:'New Factory outcome',exact:true}),detail=page.getByRole('region',{name:'Export button',exact:true}),band=page.getByRole('region',{name:'Getting ready for Code',exact:true})
+      await page.goto(base+'/factory')
+      await page.getByRole('button',{name:'New Factory outcome',exact:true}).first().click()
+      await outcome.getByRole('textbox',{name:'Outcome',exact:true}).fill('Ship CSV export for billing.')
+      await outcome.getByRole('combobox',{name:'Project',exact:true}).selectOption('p1')
+      await outcome.getByRole('button',{name:'Write the plan myself',exact:true}).click()
+      await outcome.getByRole('textbox',{name:'Pipeline 1 title',exact:true}).fill('Export button')
+      await outcome.getByRole('textbox',{name:'Pipeline 1 prompt',exact:true}).fill('Add the export button. Do not merge.')
+      await outcome.getByRole('button',{name:'Review 1 pipeline',exact:true}).click()
+      await outcome.getByRole('button',{name:/^Approve and start/}).click()
+      await startedOn(page,'Export button',`${id}.b`)
+      await expect(detail).toContainText('Waiting its turn.');await expect(band).toHaveCount(0)
+      button.vm=vm;button.note=note;release()
+      await expect(band.getByRole('listitem')).toHaveCount(4);await expect(band).toBeInViewport({ratio:1})
+      await expect(band.getByRole('listitem').nth(1)).toContainText('Cloning eyupio/billing from GitHub…')
+      await expect(page.getByRole('heading',{name:'Export button',exact:true,level:2})).toBeFocused()
+      if(wide)await expect(page.locator(`#pipeline-${id}-b .start-line`)).toBeInViewport()
+      expect((await contrastOf(band)).least).toBeGreaterThanOrEqual(4.5)
+      await page.screenshot({path:`${shots}/from-the-form-${width}-${theme}.png`})
+      expect(w.errors).toEqual([])
+    } finally { await w.context.close() }
+  }
+  // What the project list has to say is said by the page: a refusal is an alert in the colour of a problem, and what works
+  // after it is neither.
+  {
+    const refused='That project changed. Reload it before trying again.',group={id:'g1',name:'Client work',colour:'',position:0,version:1,createdAt:now,updatedAt:now}
+    const w=await openWorkspace(browser,{width:1440,height:1100,terminalMachines:machines,routes:{...routesFor({who:[]}),
+      '/api/v2/folder-projects/p1':{status:409,json:{error:refused}},'/api/v2/project-groups':request=>request.method()==='POST'?group:{groups:[]}}})
+    try {
+      const page=w.page,rail=page.getByRole('complementary',{name:'Projects'}),notice=page.locator('.notice')
+      await page.goto(base+'/factory')
+      await rail.getByRole('button',{name:'More for billing',exact:true}).click()
+      await page.getByRole('menu',{name:'billing',exact:true}).getByRole('menuitemradio',{name:'Blue',exact:true}).click()
+      await expect(page.getByRole('alert')).toHaveText(refused);await expect(notice).toHaveClass(/\bbad\b/)
+      await notice.getByRole('button',{name:'Dismiss this message',exact:true}).click();await expect(notice).toHaveCount(0)
+      await rail.getByRole('button',{name:'Projects menu',exact:true}).click()
+      await page.getByRole('menuitem',{name:'New group',exact:true}).click()
+      const dialog=page.getByRole('dialog',{name:'New group',exact:true})
+      await dialog.getByLabel('Group name',{exact:true}).fill('Client work');await dialog.getByRole('button',{name:'Create group',exact:true}).click()
+      await expect(notice.getByRole('status')).toHaveText('Group “Client work” is ready. Drag projects into it.');await expect(notice).not.toHaveClass(/\bbad\b/)
+      expect(w.errors).toEqual([])
+    } finally { await w.context.close() }
+  }
   // A finished outcome's pipelines sit in Finished or stopped, and the outcome can be archived (kept, hidden, restorable) or deleted (after a confirmation); the account's default only picks which comes first.
   for(const [width,mode] of [[1280,'archive'],[390,'delete']]){
     const box={writes:[],merges:[],reviews:[],added:[],retries:[],moved:[],modes:[],told:[],back:[],who:[]}
@@ -943,5 +1257,5 @@ try {
       expect(w.errors).toEqual([])
     } finally { await w.context.close() }
   }
-  console.log('Factory page: a navigation tab, one line of counts, sections that open, close and are remembered, pipelines with every stage and who does it, a question waiting on the person, a finished pipeline, other sessions without the pipelines’ own goals, the merge decision asked for and sent once, usage and remaining budgets without prices, a stopped pipeline tried again, Gaffer’s report across an outcome with a proposal approved, setup guidance for a new installation and the account’s two Gaffer defaults passed on desktop, phone and dark.')
+  console.log('Factory page: a navigation tab, one line of counts, sections that open, close and are remembered, pipelines with every stage and who does it, a question waiting on the person, a finished pipeline, other sessions without the pipelines’ own goals, the merge decision asked for and sent once, usage and remaining budgets without prices, a stopped pipeline tried again, the step and clock of a pipeline that is starting, all the steps of the chosen one with its brief, Gaffer’s report across an outcome with a proposal approved, setup guidance for a new installation and the account’s two Gaffer defaults passed on desktop, phone and dark.')
 } finally { await browser.close() }

@@ -1,6 +1,10 @@
 package api
 
-import "time"
+import (
+	"time"
+
+	"github.com/eyupio/reet.sh/internal/store"
+)
 
 // stageMark is one stage of a start and when the server noted it. The stages
 // are the clone's, the machine's, and the server's own "there" (the machine
@@ -19,12 +23,15 @@ type startShape struct {
 	Shell  bool // ends at a plain shell, not an agent
 }
 
-type startStep struct {
-	Name  string `json:"name"`            // machine, code, skills, agent, shell
-	State string `json:"state"`           // waiting, running, paused, done, skipped, failed, stopped
-	Stage string `json:"stage,omitempty"` // the newest stage of a step that is not done
-	Began int64  `json:"began,omitempty"` // Unix ms
-	Ended int64  `json:"ended,omitempty"`
+type startStep = store.StartStep
+
+// doneMarks are the server's own marks of a clone that is done: its code is in place, and what the agent needs is there.
+func (j cloneJob) doneMarks() []stageMark {
+	marks := []stageMark{{"cloned", j.ended}}
+	if j.withoutSkills {
+		marks = append(marks, stageMark{"noskills", j.ended})
+	}
+	return append(marks, stageMark{"ready", j.ended})
 }
 
 // startSteps turns the stages of a start into its steps. state is where the

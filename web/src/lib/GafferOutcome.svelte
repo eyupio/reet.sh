@@ -1,8 +1,9 @@
 <script lang="ts">
   import Sentence from './Sentence.svelte'
   // Gaffer proposes the sessions, the person edits and approves the plan, and only then does the
-  // controller start each session through the ordinary launch and put it in Gaffer's care. This dialog only watches:
-  // the work carries on if it is closed. Nothing starts on the model's say-so: a proposed session is text until Approve.
+  // controller start each session through the ordinary launch and put it in Gaffer's care. The page then opens on what was
+  // started; only a handover to an agent, and what a work order's actions came to, are shown here, and the work carries on
+  // if this is closed. Nothing starts on the model's say-so: a proposed session is text until Approve.
   import { onMount, tick, untrack } from 'svelte'
   import { ApiError, addGafferPipelines, checkGafferOutcome, checkWorkOrder, sendGafferPipelineBack, tellGafferPipelineAgent, type WorkOrderSteer, getGafferCrewOptions, getMCPAccess, createGafferOutcome, diffGafferTemplate, getGafferCrew, getGafferTemplate, launchGafferTemplate, type Template, type TemplateDiff, type TemplateLaunchInput, type GafferOutcomeInput, type GafferPlanSkills, saveGafferCrew, type GafferCrew, getGafferOutcome, getGafferSettings, getProfile, getYoloSetting, listGafferPathways, listGafferPathwaySkills, listModelFavourites, planGafferOutcome, type GafferOutcomePlan, type Pathway, type PathwaySkill, type GafferPlanPhase, stopGafferOutcome, type GafferOutcome, type GafferProvider, type YoloSetting } from './api'
   import { chatToolName, launchUpload, listFolderProjects, machineAccounts, machineModels, structuredAgent, terminalFleet, type FolderProject, type TerminalMachine } from './terminal/api'
@@ -52,14 +53,16 @@
   import { vmChoice } from './vmHost'
   import RunsChoice from './RunsChoice.svelte'
 
-  let { page = false, room, userId = 0, projectId: wantedProject = '', initialObjective = '', template: initialTemplate, addTo, timeZone = '', dateFormat = 'locale', onclose, onstarted }: { page?: boolean; room: number; userId?: number; timeZone?: string; dateFormat?: string;
+  let { page = false, room, userId = 0, projectId: wantedProject = '', initialObjective = '', template: initialTemplate, addTo, timeZone = '', dateFormat = 'locale', onclose, onstarted, onopen }: { page?: boolean; room: number; userId?: number; timeZone?: string; dateFormat?: string;
     /** The outcome the dialog was opened on to paste a work order for: one without continues: adds to it, and one that
      *  continues another outcome is refused. */
     addTo?: GafferOutcome;
     /** A template to start from: the dialog opens on its plan, read only, with the launch choices still open. */
     template?: { id: string; version: number };
     /** The project the page had chosen when the dialog opened; it starts selected and can be changed. */
-    projectId?: string; initialObjective?: string; onclose: (cancel?: boolean) => void; onstarted: () => void | Promise<void> } = $props()
+    projectId?: string; initialObjective?: string; onclose: (cancel?: boolean) => void; onstarted: () => void | Promise<void>;
+    /** What was started, for the page to open: its first new pipeline, and which images did not go with it, or nothing. */
+    onopen: (record: GafferOutcome, key: string, problem: string) => void } = $props()
   const formId = $props.id()
   const life = new AbortController()
   let step = $state<'objective' | 'plan' | 'results'>(untrack(() => initialTemplate ? 'plan' : 'objective'))
@@ -241,7 +244,6 @@
   let uploaded = $state<{ file: File; host: string; path: string }[]>([])
   let counter = 0
   const key = () => `plan-${++counter}`
-  function clearImages() { images = []; uploaded = []; imageError = '' }
   // Every image on the clipboard is added at once, and another paste adds to them.
   function addImages(found: File[], rejected: AttachmentReason[] = []) {
     const room = Math.max(0, MAX_ATTACHMENTS - images.length)
@@ -827,9 +829,9 @@
         return { title: item.title.trim(), prompt: cleanPrompt(item.prompt), ...(after ? { after } : {}), ...(cleanCriteria(item.criteria).length ? { criteria: cleanCriteria(item.criteria) } : {}), ...(pathway ? (overrides ? { stageOverrides: overrides } : {}) : { stages: sentStages[at] }) }
       })
       if (ticked.length) { await applySteering(now, added()); return }
-      record = await addGafferPipelines(now, added(), life.signal, pathway?.id)
-      step = 'results'; watch(record.id)
-      await onstarted()
+      const mine = added(), grown = await addGafferPipelines(now, mine, life.signal, pathway?.id)
+      // By its title, which no other pipeline of an outcome has: somebody else may have added one in the same moment.
+      onopen(grown, grown.sessions.find(item => item.title === mine[0].title)!.key, '')
     } catch (e) {
       if (life.signal.aborted) return
       startError = e instanceof ApiError && e.status === 409 ? `${e.message} Nothing was added.` : e instanceof Error ? e.message : 'The pipelines were not added. Nothing was started.'
@@ -1010,7 +1012,7 @@
     }, 1500)
   }
   // Uploads every selected image by itself. One that fails keeps the others:
-  // what uploaded travels with the outcome, and the rest is named on the result.
+  // what uploaded travels with the outcome, and the rest is named on the page that opens.
   async function uploadImages(): Promise<{ paths: string[]; failed: string[] } | null> {
     const host = project?.host
     if (!host) return null
@@ -1142,11 +1144,13 @@
     try {
       const requestId = managerId ? revision.slice(0, 32) : createIds.idFor(JSON.stringify(body))
       if (managerId) body.managerReview = { connection: managerId, nonce: managerNonce, revision }
-      record = await createGafferOutcome({ ...body, requestId }, life.signal)
-      createIds.clear(); step = 'results'
-      const failed = upload.failed.length ? `${upload.failed.join(', ')} could not be uploaded; ${upload.paths.length === 1 ? 'the other image was' : `the other ${upload.paths.length} images were`} attached.` : ''
-      clearImages()
-      imageError = failed
+      const started = await createGafferOutcome({ ...body, requestId }, life.signal)
+      createIds.clear()
+      if (!managerId) {
+        openStarted(started, upload.failed.length ? `${upload.failed.join(', ')} could not be uploaded; ${upload.paths.length === 1 ? 'the other image was' : `the other ${upload.paths.length} images were`} attached.` : '')
+        return
+      }
+      record = started; step = 'results'
       watch(record.id)
       await onstarted()
     } catch (e) {
@@ -1164,8 +1168,8 @@
     const crewChosen = { light: tierCrew(sentFor('light')), standard: tierCrew(sentFor('standard')), heavy: tierCrew(sentFor('heavy')) }
     const body: Omit<TemplateLaunchInput, 'requestId'> = { version: one.version, projectId: project.id, tool, model: model.trim(), ...(effort ? { effort } : {}), provider: sourceShown ? chosenSource : '', trust: trust && needsTrust, yolo: yolo && !yoloWhy, autoReport, automation, balanceBelow: balancePercent(balanceBelow), crew: crewChosen, confirmed: true, ...(skipped.length ? { skippedSkills: skipped } : {}), ...(latestOverride === null ? {} : { pullLatest: latestOverride ? 'yes' as const : 'no' as const }) }
     try {
-      record = await launchGafferTemplate(one.id, { ...body, requestId: launchIds.idFor(JSON.stringify(body)) }, life.signal)
-      launchIds.clear(); step = 'results'; watch(record.id); await onstarted()
+      const started = await launchGafferTemplate(one.id, { ...body, requestId: launchIds.idFor(JSON.stringify(body)) }, life.signal)
+      launchIds.clear(); openStarted(started)
     } catch (e) {
       if (life.signal.aborted) return
       const code = e instanceof ApiError ? e.code : ''
@@ -1235,11 +1239,14 @@
     else returnButton?.closest('[data-shell-body]')?.scrollTo(0, returnScroll)
     returnButton?.focus({ preventScroll: true })
   }
+  // The page opens on the first pipeline, and this form is gone: there is no plan to go back to.
+  let opened = false
+  function openStarted(started: GafferOutcome, problem = '') { opened = true; onopen(started, started.sessions[0].key, problem) }
   async function launchReviewed() {
     if (!confirming || busy || approveBlocker || managerBlocked) return
     if (template) await startFromTemplate()
     else await approve()
-    if (managerId && !record) return
+    if (opened || (managerId && !record)) return
     await editAgain()
   }
   let paused = $state<{ text: string; objective: string; project: string; route: string; scroll: number }>()
@@ -1720,7 +1727,6 @@
         {#if (record.images ?? []).length}<ul class="outcome-images" aria-label="Images attached to the outcome">
           {#each record.images ?? [] as path (path)}<li title={path}>{path.split('/').filter(Boolean).at(-1) || path}</li>{/each}
         </ul>{/if}
-        {#if imageError}<p class="warning" role="alert">{imageError}</p>{/if}
         {#if record.state === 'stopped' && record.note}<p class="hint">{record.note}</p>{/if}
         {#if watchError}<p class="warning" role="alert">{watchError}</p>{/if}
         <ul class="results" aria-label="Outcome sessions">

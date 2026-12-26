@@ -347,7 +347,7 @@ func (s *server) temporaryInUse(uid int64, p store.FolderProject) bool {
 		}
 		// A pipeline's own VM is its project, kept while the pipeline is at work.
 		for _, piece := range o.Sessions {
-			if piece.VM != nil && piece.VM.ProjectID == p.ID && piece.Moving() {
+			if piece.VM != nil && piece.VM.ProjectID == p.ID && piece.Moving() && !o.LeftUnstarted(piece) {
 				return true
 			}
 		}
@@ -397,7 +397,8 @@ func (s *server) mayTryAgain(uid int64, p store.FolderProject) (bool, error) {
 			if piece.VM != nil {
 				inP = piece.VM.ProjectID == p.ID
 			}
-			if inP && o.ArchivedAt == 0 && piece.ArchivedAt == 0 && slices.Contains([]string{"failed", "unfollowed", "cancelled"}, piece.State) {
+			stopped := slices.Contains([]string{"failed", "unfollowed", "cancelled"}, piece.State) || piece.VM != nil && o.LeftUnstarted(piece)
+			if inP && o.ArchivedAt == 0 && piece.ArchivedAt == 0 && stopped {
 				return true, nil
 			}
 		}

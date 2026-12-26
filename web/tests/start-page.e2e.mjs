@@ -6,6 +6,7 @@
 // Then Change the setup: the form that it opens, and the start that takes the place of the old one with all that it held.
 // REET_E2E_SHOTS names a directory for a picture of each state.
 import { chromium, expect } from '@playwright/test'
+import { contrastOf } from './helpers/contrast.mjs'
 import { openWorkspace, terminalMachine, active } from './helpers/workspace.mjs'
 import { OTHER_CODE, serveStarts, startView, stepsAt } from './helpers/starts.mjs'
 const base = process.env.REET_UI_URL || 'http://127.0.0.1:4173'
@@ -161,14 +162,6 @@ async function shaded(page, steps) {
   const { x, y, width, height } = await steps.boundingBox(), strip = x => page.screenshot({ clip: { x, y: y + height - 2, width: 20, height: 2 } })
   return !(await strip(x + width - 130)).equals(await strip(x + width + 10))
 }
-/** The least contrast of a text in `part` with the background of `part`, and that background. */
-const contrastOf = part => part.evaluate(part => {
-  const paint = document.createElement('canvas').getContext('2d', { willReadFrequently: true })
-  const rgb = colour => { paint.clearRect(0, 0, 1, 1); paint.fillStyle = colour; paint.fillRect(0, 0, 1, 1); return [...paint.getImageData(0, 0, 1, 1).data] }
-  const light = colour => rgb(colour).slice(0, 3).map(v => (v /= 255) <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4).reduce((all, v, i) => all + v * [0.2126, 0.7152, 0.0722][i], 0)
-  const ground = getComputedStyle(part).backgroundColor, words = [...part.querySelectorAll('*')].filter(item => [...item.childNodes].some(node => node.nodeType === 3 && node.data.trim()))
-  return { ground: rgb(ground), least: Math.min(...words.map(word => { const [a, b] = [light(getComputedStyle(word).color), light(ground)].sort((a, b) => b - a); return (a + 0.05) / (b + 0.05) })) }
-})
 /** Light and dark: the ground of what is over a shell is the shell's, and all of its text is read easily on it. */
 async function readable(page, over) {
   for (const theme of ['dark', 'light']) {
@@ -266,9 +259,18 @@ try {
     await expect(card.locator('.foot')).toContainText("You can leave this page. reet carries on, and tells you if it can't start.")
     expect(await buttons(card)).toEqual(['Stop'])
     if (!phone) expect((await card.boundingBox()).width).toBe(704)
+    // Wide enough for the columns of a pipeline's start, which it does not ask for, it keeps its rows: from its left, the
+    // places of each row's mark, name, sentence and time, and the bar under the row at work.
+    if (!phone) expect(await card.locator('ol').evaluate(list => {
+      const { x, y } = list.getBoundingClientRect(), at = (item, side) => Math.round(item.getBoundingClientRect()[side])
+      return [...list.children].map(row => [at(row, 'y') - Math.round(y), at(row, 'width'), at(row, 'height'), getComputedStyle(row, '::after').content, ...[...row.children].map(item => `${item.className.split(' ')[0]} ${at(item, 'x') - Math.round(x)}`)])
+    })).toEqual([
+      [0, 658, 28, 'none', 'mark 0', 'name 42', 'text 116', 'time 566'], [46, 658, 28, 'none', 'mark 0', 'name 42', 'text 116', 'time 566', 'bar 42'],
+      [92, 658, 28, 'none', 'mark 0', 'name 42', 'text 116'], [138, 658, 28, 'none', 'mark 0', 'name 42', 'text 116']])
 
     await see('failed')
     await heading('OpenCode did not start', 'Nothing was sent to it')
+    await at(0, '✓', 'A reet microVM started on studio', '21 s')
     await at(1, '!', refused, '27 s')
     await at(2, '3', 'Fetch your skills')
     await expect(card.getByText(refused)).toHaveCount(2) // on the card, and once for a screen reader
@@ -298,6 +300,7 @@ try {
 
     await see('stopped')
     await heading('Stopped before OpenCode started', '52 s')
+    await at(0, '✓', 'vm-42e0 started on studio', '21 s')
     await expect(card.locator('.foot')).toContainText('vm-42e0 is still on studio: destroy it on Machines.')
     expect(await buttons(card)).toEqual(['Change the setup', 'Dismiss'])
 

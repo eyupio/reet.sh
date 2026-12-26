@@ -719,6 +719,9 @@ func (s *Service) planOutcome(uid int64, in OutcomeInput) (o store.GafferOutcome
 	} else if in.VMIfRoom && s.vmRoom(uid, project, sessions) == nil {
 		in.EachInVM = true
 	}
+	for i := range sessions {
+		sessions[i].Note = turnNote(in.EachInVM)
+	}
 	if !validBalanceBelow(in.BalanceBelow) {
 		return o, false, invalid("balance", "Choose between 5 and 90 percent for when a backup takes over.")
 	}
@@ -818,7 +821,7 @@ func outcomePieces(items []OutcomeSession, tool, model, effort, provider string,
 		if err != nil {
 			return nil, err
 		}
-		piece := store.GafferOutcomeSession{Key: string(rune('a' + from + i)), Title: title, Prompt: prompt, RequestID: request, Note: "Waiting its turn.", AutoMerge: autoMerge}
+		piece := store.GafferOutcomeSession{Key: string(rune('a' + from + i)), Title: title, Prompt: prompt, RequestID: request, Note: turnNote(false), AutoMerge: autoMerge}
 		if item.AutoMerge != nil {
 			piece.AutoMerge = *item.AutoMerge
 		}
@@ -1021,6 +1024,8 @@ func (s *Service) outcomeView(o store.GafferOutcome) store.GafferOutcome {
 	return o
 }
 
+const stoppedFirstNote = "Not started: this outcome was stopped first."
+
 // settleStoppedOutcome gives every pipeline of an outcome the controller is
 // no longer starting the state the person is shown for it. It is applied to
 // the saved record before an outcome is set going again (a retry, an added
@@ -1037,7 +1042,10 @@ func settleStoppedOutcome(o *store.GafferOutcome) (changed bool) {
 		case item.State == "advancing":
 			item.State, item.Note = "unfollowed", "Stopped before its next stage. Its session keeps running; look after it from the floor."
 		case (item.State == "waiting" || item.State == "starting") && item.SessionID == "":
-			item.State, item.Note = "cancelled", "Not started: this outcome was stopped first."
+			item.State, item.Note = "cancelled", stoppedFirstNote
+			if item.UnsureRequest != "" {
+				item.Note = "Stopped, but its machine was already asked to start this session, so it may still start."
+			}
 		case item.State == "starting":
 			item.State, item.Note = "unfollowed", "Started, but not followed: this outcome was stopped first. Look after it from the floor."
 		default:
@@ -1439,6 +1447,16 @@ func setOutcomeSession(key, state, note string, wrote *bool, more func(*store.Ga
 			}
 		}
 		return false
+	}
+}
+
+// setUnlessStopped is setOutcomeSession for what comes before a launch is sent: once the person has stopped the outcome
+// it writes nothing, so nothing more is started. What a launch that was sent leads to is written after a stop too.
+func setUnlessStopped(key, state, note string, wrote *bool, more func(*store.GafferOutcomeSession)) func(*store.GafferOutcome) bool {
+	change := setOutcomeSession(key, state, note, wrote, more)
+	return func(o *store.GafferOutcome) bool {
+		*wrote = false
+		return o.State != "stopped" && change(o)
 	}
 }
 
@@ -1882,7 +1900,7 @@ func (s *Service) runOutcomeSession(ctx context.Context, o store.GafferOutcome, 
 	}
 	// A pipeline that works in a microVM of its own gets it before its first session starts.
 	if o.EachInVM && item.SessionID == "" && item.UnsureRequest == "" {
-		if item.VM == nil || item.VM.State != "ready" {
+		if needsVM(o, item) {
 			// Making a VM is the machine's work too, so it waits for the pipeline's turn.
 			placed, proceed := s.takePlace(ctx, o, item)
 			if !placed {
@@ -1907,7 +1925,7 @@ func (s *Service) runOutcomeSession(ctx context.Context, o store.GafferOutcome, 
 	}
 	// A pipeline that works in a microVM of its own never starts on the machine itself, whatever else its record says:
 	// without a VM that is ready, it is not started at all.
-	if o.EachInVM && (item.VM == nil || item.VM.State != "ready") {
+	if needsVM(o, item) {
 		return fail("failed", "Not started: this pipeline works in a microVM of its own and has none ready, so it was not started on the machine itself. Try again to make its VM.")
 	}
 	launch := OutcomeLaunch{AgentID: agentID, RequestID: item.RequestID, Title: item.Title, Tool: o.Tool, Model: o.Model, Provider: o.Provider, Trust: o.Trust, Yolo: o.Yolo, PullLatest: o.PullLatest, Dir: dir, ProjectID: projectID, Prompt: item.Prompt, Images: append([]string(nil), o.Images...)}
@@ -2123,7 +2141,12 @@ func (s *Service) runOutcomeSession(ctx context.Context, o store.GafferOutcome, 
 		if active, err := s.store.ActiveGafferGoalsFor(uid); err == nil && active >= store.MaxActiveGafferGoals {
 			note := "Waiting for room: Gaffer follows at most " + strconv.Itoa(store.MaxActiveGafferGoals) + " sessions at once. This starts when one of them is finished, stopped or paused."
 			if item.Note != note {
-				if _, err := s.outcomeStep(uid, o.ID, setOutcomeSession(item.Key, item.State, note, &wrote, nil)); err != nil {
+				if _, err := s.outcomeStep(uid, o.ID, setOutcomeSession(item.Key, "waiting", note, &wrote, func(row *store.GafferOutcomeSession) {
+					// The agent of a microVM that was just made is not started yet: its step waits again, as after a stop.
+					if vm := row.VM; row.Stage == 0 && vm != nil && len(vm.Steps) > 0 {
+						vm.Steps[len(vm.Steps)-1].State = "stopped"
+					}
+				})); err != nil {
 					return false
 				}
 			}
@@ -2142,11 +2165,12 @@ func (s *Service) runOutcomeSession(ctx context.Context, o store.GafferOutcome, 
 	if sessionID == "" {
 		// The request is recorded before it is sent: a lost answer or a restart
 		// then takes this request up instead of starting a second session.
-		inFlight := item.UnsureRequest
+		inFlight, set := item.UnsureRequest, setOutcomeSession
 		if inFlight == "" {
-			inFlight = launch.RequestID
+			// Nothing was sent yet, so a stop holds. One that was sent is taken up all the same: its session may be running.
+			inFlight, set = launch.RequestID, setUnlessStopped
 		}
-		if _, err := s.outcomeStep(uid, o.ID, setOutcomeSession(item.Key, "starting", "Starting the session…", &wrote, func(row *store.GafferOutcomeSession) { row.UnsureRequest = inFlight })); err != nil {
+		if _, err := s.outcomeStep(uid, o.ID, set(item.Key, "starting", "Starting the session…", &wrote, func(row *store.GafferOutcomeSession) { row.UnsureRequest = inFlight })); err != nil {
 			return false
 		}
 		if !wrote {
@@ -2234,6 +2258,9 @@ func (s *Service) runOutcomeSession(ctx context.Context, o store.GafferOutcome, 
 				// round again with nothing in flight, so the merge gate and
 				// balancing it was spared are run before anything new is sent.
 				_, stepErr := s.outcomeStep(uid, o.ID, setOutcomeSession(item.Key, "starting", "Starting the session…", &wrote, func(row *store.GafferOutcomeSession) { row.UnsureRequest = "" }))
+				if stepErr == nil && !wrote {
+					stepErr = s.startedNothing(uid, o.ID, item.Key, unsure)
+				}
 				return stepErr == nil
 			}
 		}
@@ -2304,19 +2331,9 @@ func (s *Service) runOutcomeSession(ctx context.Context, o store.GafferOutcome, 
 			if stepErr == nil && wrote {
 				s.auditPipeline(after, item.Key)
 			}
-			if stepErr == nil && !wrote && unsure == "" {
-				// Stopped by the person meanwhile: the launch is still known to
-				// have started nothing, so Try again does not take it for one
-				// that may have.
-				_, stepErr = s.outcomeStep(uid, o.ID, func(o *store.GafferOutcome) bool {
-					for i := range o.Sessions {
-						if row := &o.Sessions[i]; row.Key == item.Key && row.SessionID == "" && row.UnsureRequest == launch.RequestID {
-							row.UnsureRequest = ""
-							return true
-						}
-					}
-					return false
-				})
+			// Its record decides, not the error: a session may have started all the same.
+			if stepErr == nil && !wrote && unsure == "" && !s.launchSent(uid, agentID, launch.RequestID) {
+				stepErr = s.startedNothing(uid, o.ID, item.Key, launch.RequestID)
 			}
 			return stepErr == nil
 		}
@@ -2489,6 +2506,25 @@ func (s *Service) runOutcomeSession(ctx context.Context, o store.GafferOutcome, 
 		case <-time.After(outcomeFollowEvery):
 		}
 	}
+}
+
+// startedNothing records on a pipeline that the person stopped meanwhile that
+// its launch is known to have started nothing, so neither its sentence nor
+// Try again takes it for one that may have.
+func (s *Service) startedNothing(uid int64, id, key, request string) error {
+	_, err := s.outcomeStep(uid, id, func(o *store.GafferOutcome) bool {
+		for i := range o.Sessions {
+			if row := &o.Sessions[i]; row.Key == key && row.SessionID == "" && row.UnsureRequest == request {
+				row.UnsureRequest = ""
+				if row.State == "cancelled" {
+					row.Note = stoppedFirstNote
+				}
+				return true
+			}
+		}
+		return false
+	})
+	return err
 }
 
 // launchSent reports whether a launch request may have started a session.

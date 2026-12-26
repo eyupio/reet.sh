@@ -5,7 +5,7 @@
   import { onMount, tick } from 'svelte'
   import { addGafferPipelines, pauseGafferQueue, readGafferFactory, getWorkReport, listGafferOutcomeHistory, type Event as ActivityEvent, sendGafferPipelineBack, setGafferPipelineAutoMerge, getGafferSettings, getProfile, getYoloSetting, archiveGafferOutcome, restoreGafferOutcome, deleteGafferOutcome, archiveGafferPipeline, restoreGafferPipeline, deleteGafferPipeline, listGafferGoals, reviewGafferOutcome, setGafferOutcomeAutomation, setGafferOutcomeYolo, answerGafferApproval, stopGafferOutcome, type GafferGoalOverview, type GafferOutcome as Outcome, type GafferOutcomeSession, type YoloSetting } from '../api'
   import { CATALOGUE } from '../catalogue'
-  import { chatAnswer, chatToolName, folderProjectList, listFolderProjects, listProjectGroups, machineHealth, terminalMachines, terminalSessions, TerminalError, type FolderProject, type ProjectGroup, type TerminalSession } from '../terminal/api'
+  import { chatAnswer, chatToolName, folderProjectList, listFolderProjects, listProjectGroups, machineHealth, terminalMachines, terminalSessions, TerminalError, type FolderProject, type ProjectGroup, type SessionStart, type TerminalSession } from '../terminal/api'
   import { UnauthorizedError } from '../api'
   import { projectRunning, projectWorktrees } from '../home'
   import { clampRailWidth, RAIL_DEFAULT, readWidth } from '../shell/workspaceLayout'
@@ -36,6 +36,7 @@
   import StagePanel from './StagePanel.svelte'
   import PipelineChoices, { mergesByItself, sessionHref, short, usable } from './PipelineChoices.svelte'
   import { factoryItems, inSection, unwatched, sectionSummary, yoloOwners as yoloOwnersOf, type FactoryItem, type FactorySection } from './factoryList'
+  import { pipelineStart } from './pipelineStart'
   import { readSections, writeSections } from './sectionMemory'
 
   // onread hands each fresh read to the app shell, whose bell would otherwise read the same outcomes and goals again.
@@ -60,6 +61,9 @@
   let dialogError = $state('')
   // What went wrong is said where the person is, in the colour of a problem, and announced.
   const fail = (e: unknown, fallback: string) => { notice = e instanceof Error ? e.message : fallback; bad = true }
+  // The press may have been far down the page: what failed is brought into view, and the focus stays where it is.
+  let noticeBox = $state<HTMLElement>()
+  $effect(() => { if (notice && bad) noticeBox?.scrollIntoView({ block: 'nearest' }) })
   // Asking Gaffer for a report on an outcome, and approving pipelines it proposed. `picked` holds the ticked proposals per outcome.
   let reporting = $state(''), picked = $state<Record<string, string[]>>({}), adding = $state<Outcome | null>(null), clock = $state(Date.now())
   let controller: AbortController | undefined, epoch = 0
@@ -83,7 +87,7 @@
   // The project rail, as on Home: the same projects and groups, the same fold and width (kept in this browser). Choosing a
   // project or group narrows the page to its outcomes, and a project is also where the next outcome starts.
   let projects = $state<FolderProject[] | undefined>(), groups = $state<ProjectGroup[] | undefined>(), sessions = $state<TerminalSession[] | undefined>()
-  let projectsFailed = $state(false), sessionsFailed = $state(false), savedWaiting = $state(0), machineReporting = $state(new Map<string, boolean>()), machinesAway = $state(new Map<string, string>())
+  let projectsFailed = $state(false), sessionsFailed = $state(false), savedWaiting = $state(0), machineReporting = $state(new Map<string, boolean>()), machinesAway = $state(new Map<string, string>()), machineHosts = $state(new Map<string, string>())
   let scope = $state<{ kind: 'project' | 'group'; id: string } | null>(null), outcomeProject = $state('')
   const stored = (key: string) => { try { return localStorage.getItem(key) } catch { return null } }
   let railCollapsed = $state(stored('reet.rail.collapsed') === '1')
@@ -136,6 +140,7 @@
       // Only the health report says a machine is not connected: without it nothing is taken to be away.
       if (h.status === 'fulfilled') machinesAway = new Map((h.value.machines ?? []).filter(item => item.state !== 'connected').map(item => [item.agentId, item.host]))
       else if (m.status === 'fulfilled') machineReporting = new Map(m.value.map(item => [item.agentId, item.ready]))
+      if (m.status === 'fulfilled') machineHosts = new Map(m.value.map(item => [item.agentId, item.host]))
       if (m.status === 'fulfilled') planMachines = new Map(m.value.filter(item => item.capabilities?.agentAccounts === true).map(item => [item.agentId, item.host]))
     } finally { if (mine === railGeneration) railLoading = false }
   }
@@ -175,20 +180,23 @@
   // When the read in hand began, 0 when none is: the timer leaves a read that is still under way alone, since starting
   // another aborts it and a controller slower than the timer would then never be read at all.
   let reading = 0
-  async function load() {
+  async function load(quiet = false) {
     controller?.abort(); controller = new AbortController()
     const current = controller, mine = ++epoch, startedAt = Date.now()
     reading = startedAt
     try {
       // The sessions hold the requests to allow, so they are read with the pipelines that wait on them. Without them the last ones stay.
-      const [{ outcomes: owned, queuePaused: paused }, view, live] = await Promise.all([readGafferFactory(current.signal), listGafferGoals(current.signal), terminalSessions(current.signal).catch(() => undefined)])
+      const [{ outcomes: owned, queuePaused: paused }, view, live] = await Promise.all([readGafferFactory(current.signal, quiet), listGafferGoals(current.signal, quiet).then(view => ({ ...view, ahead: view.readAt - Date.now() })), terminalSessions(current.signal).catch(() => undefined)])
       if (mine !== epoch) return
-      records = owned; queuePaused = !!paused; goals = view.goals; readAt = view.readAt; error = ''
+      // The server's time came with the goals, and has gone on while the slowest of the three was waited for.
+      records = owned; queuePaused = !!paused; goals = view.goals; readAt = Date.now() + view.ahead; error = ''
       if (live) { sessions = live; sessionsFailed = false }
       onread?.(owned, view.goals, startedAt)
     } catch (e) { if (mine === epoch && !current.signal.aborted) error = e instanceof Error ? e.message : 'The factory could not be read.' }
     finally { if (mine === epoch) { loading = false; reading = 0 } }
   }
+  // What the timers do: nothing while the page is out of sight, or while something on it would be lost by a read.
+  const refresh = (quiet = false) => { if (!document.hidden && !outcomeOpen && !choices?.holdsRefresh() && !adding && !reporting && !(reading && Date.now() - reading < 30000)) void load(quiet) }
   // A pause starts no new session, not even a next stage; the sessions at work go on.
   async function pauseQueue(paused: boolean) {
     if (pausing) return
@@ -217,7 +225,7 @@
     if (new URLSearchParams(location.search).get('outcome') === '1') openOutcome(wanted, initialObjective)
     const named = new URLSearchParams(location.search).get('template')
     if (named) { templateWanted = named; templatesOpen = true }
-    const timer = setInterval(() => { clock = Date.now(); if (!document.hidden && !outcomeOpen && !choices?.holdsRefresh() && !adding && !reporting && !(reading && clock - reading < 30000)) void load() }, 5000)
+    const timer = setInterval(() => { clock = Date.now(); refresh() }, 5000)
     const changed = () => void load()
     window.addEventListener(GAFFER_GOALS_CHANGED, changed)
     // Something was answered or done elsewhere (the bell, another surface): the list and the sessions' approvals are read
@@ -237,15 +245,35 @@
       history.back()
     } else void closeOutcome()
   }
-  async function closeOutcome() {
+  // The form goes, and its entry in the history is the page's own from here on.
+  function dropOutcomeForm() {
     openedHere = false
-    const opener = outcomeOpener
     outcomeOpen = false; outcomeTemplate = undefined; outcomeAddTo = undefined; outcomeOpener = null; floorKey++
     const state = { ...history.state }
     delete state.fromHome
     delete state.outcomeTemplate
     history.replaceState(state, '', addressed({ outcome: null, project: null }))
-    await Promise.all([load(), loadSetup(), loadRail(true)]); await tick()
+  }
+  const readAgain = () => Promise.all([load(), loadSetup(), loadRail(true)])
+  // Start in the form opens the page on the first pipeline it started, from the answer: the read that follows may be slow.
+  // `problem` is what could not go with it.
+  function openStarted(record: Outcome, key: string, problem: string) {
+    const id = `${record.id}.${key}`
+    // The form's own entry in the history becomes the pipeline's. Where the list is what is under it, ‹ Factory goes back to it.
+    if (openedHere) pushed = !new URLSearchParams(location.search).get('pipeline')
+    dropOutcomeForm()
+    records = records.some(item => item.id === record.id) ? records.map(item => item.id === record.id ? record : item) : [record, ...records]
+    loading = false; wanted = ''
+    // Narrowed to where it is not, the page would hide it. A project that the page has not read yet ends the scope.
+    if (!inScope(record)) scope = { kind: 'project', id: record.projectId }
+    select(id); showInList(id); focusTitle()
+    notice = problem; bad = !!problem
+    void readAgain()
+  }
+  async function closeOutcome() {
+    const opener = outcomeOpener
+    dropOutcomeForm()
+    await readAgain(); await tick()
     if (opener?.isConnected) opener.focus({ preventScroll: true }); else if (outcomeButton?.isConnected) outcomeButton.focus({ preventScroll: true }); else welcome?.focus()
   }
   async function stop(record: Outcome) {
@@ -412,12 +440,7 @@
     if (!record || !piece) return
     if (record.archivedAt || piece.archivedAt) showArchived = true
     select(`${record.id}.${piece.key}`)
-    // Its section opens so the item can be seen in the list, and the detail's title takes the focus.
-    void tick().then(() => {
-      const item = byId.get(`${record.id}.${piece.key}`)
-      if (item && !opened[item.section]) opened = { ...opened, [item.section]: true }
-      void tick().then(() => { if (!narrow) document.getElementById(id)?.scrollIntoView({ block: 'nearest' }) })
-    })
+    showInList(`${record.id}.${piece.key}`)
     focusTitle()
   })
   const pipelineOf = (event: ActivityEvent) => { try { return String(JSON.parse(event.detail || '{}').pipeline ?? '') } catch { return '' } }
@@ -539,6 +562,18 @@
   })
   const railDetail = $derived(new Map((projects ?? []).map(p => [p.id, `${projectCounts.get(p.id)?.waiting ?? 0} waiting · ${projectCounts.get(p.id)?.working ?? 0} working`] as const)))
   const items = $derived(factoryItems(listed, byConversation, new Set(held.keys()), machinesAway).map((item): FactoryItem => item.archived ? { ...item, section: 'finished' } : item).filter(item => showArchived || !item.archived))
+  // How far each pipeline's start is, by its item, against the server's clock of the same read.
+  const starts = $derived(new Map<string, SessionStart>(listed.flatMap(record => record.sessions.flatMap(piece => {
+    const start = pipelineStart(record, piece, readAt, machineHosts.get(piece.vm?.host ?? ''))
+    return start ? [[`${record.id}.${piece.key}`, start] as const] : []
+  }))))
+  // A start goes on faster than a stage, so it is read more often, and quietly: the shell shows no progress bar for it.
+  const anyStarting = $derived(items.some(item => item.kind === 'starting'))
+  $effect(() => {
+    if (!anyStarting) return
+    const timer = setInterval(() => refresh(true), 2000)
+    return () => clearInterval(timer)
+  })
   const yoloOwners = $derived(yoloOwnersOf(items))
   const pairs = $derived(new Map<string, { record: Outcome; piece: GafferOutcomeSession }>(listed.flatMap(record => record.sessions.map(piece => [`${record.id}.${piece.key}`, { record, piece }] as const))))
   const byId = $derived(new Map(items.map(item => [item.id, item])))
@@ -596,6 +631,13 @@
   const selectedPair = $derived(selectedId ? pairs.get(selectedId) : undefined)
   const detailOpen = $derived(narrow && !!selected)
   const place = $derived(selected ? waitingItems.findIndex(item => item.id === selected.id) : -1)
+  // Its section opens so the item can be seen in the list.
+  const showInList = (id: string) => void tick().then(() => {
+    const item = byId.get(id)
+    if (!item) return
+    if (!opened[item.section]) opened = { ...opened, [item.section]: true }
+    void tick().then(() => { if (!narrow) document.getElementById(pipelineAnchor(item.outcomeId, item.key))?.scrollIntoView({ block: 'nearest' }) })
+  })
   // The detail's title takes the focus when the detail opens as a screen of its own or from a link.
   const focusTitle = () => void tick().then(() => pane?.querySelector<HTMLElement>('h2')?.focus({ preventScroll: true }))
   function select(id: string) {
@@ -622,11 +664,12 @@
   }
   // Back to the list, at the item that was open, with the focus on its Details button.
   const returnTo = (item: FactoryItem | undefined) => {
-    if (item) void tick().then(() => {
+    // A frame later: after Back the browser first puts the list where it was, which for a pipeline just started is not at it.
+    if (item) void tick().then(() => requestAnimationFrame(() => {
       const card = document.getElementById(pipelineAnchor(item.outcomeId, item.key))
       card?.scrollIntoView({ block: 'center' })
       card?.querySelector<HTMLElement>('button[aria-label^="Details"]')?.focus({ preventScroll: true })
-    })
+    }))
   }
   function back() {
     if (pushed) { history.back(); return }
@@ -708,7 +751,7 @@
 </script>
 
 {#snippet entry(item: FactoryItem)}{@const pair = pairs.get(item.id)}{#if pair}{@const record = pair.record}{@const piece = pair.piece}
-  <WaitingItem {item} layout={narrow ? 'card' : 'compact'} pipeline={narrow ? (item.section === 'finished' ? 'dots' : phone ? 'circles' : 'labelled') : 'dots'} selected={!narrow && item.id === selectedId} {busy}
+  <WaitingItem {item} start={starts.get(item.id)} layout={narrow ? 'card' : 'compact'} pipeline={narrow ? (item.section === 'finished' ? 'dots' : phone ? 'circles' : 'labelled') : 'dots'} selected={!narrow && item.id === selectedId} {busy}
     yolo={record.state !== 'stopped' && yoloOwners.get(record.id) === item.id ? yoloFor(record) : undefined}
     permission={approvalFor(piece.sessionId)} sessionId={piece.sessionId ?? ''} sessionHref={piece.sessionId ? sessionHref(record, piece.sessionId) : ''} sessionLabel={sessionWord(piece)} putaway={putawayFor(record, piece)} usable={choice => usable(choice, piece)} onchoose={choice => choose(choice, record, piece)}
     ondetails={() => open(item.id)} onanswered={answered} onselectstage={index => (stagePanel = { record, piece, at: index })} id={pipelineAnchor(record.id, piece.key)}/>
@@ -740,7 +783,7 @@
 <ProjectRailHost rail={!narrow} {projects} {groups} failed={projectsFailed} {savedWaiting} {sessions} {sessionsFailed} reporting={machineReporting} {running} detail={railDetail} known={sessions !== undefined} {worktrees}
   chosen={scope?.kind === 'project' ? scope.id : ''} {scope} onscope={next => (scope = next)} onchoose={() => {}} onnew={project => openOutcome(project.id)} startWord="New outcome"
   collapsed={railCollapsed} oncollapsed={setRailCollapsed} {userId} width={railWidth} onwidth={setRailWidth} onwidthcommit={commitRailWidth}
-  signal={bounded} onsettle={settle} onsettlegroups={settleGroups} onwaiting={n => (savedWaiting = n)} onnotice={n => (notice = n?.text ?? '')} onreload={() => void loadRail(true)}
+  signal={bounded} onsettle={settle} onsettlegroups={settleGroups} onwaiting={n => (savedWaiting = n)} onnotice={n => { notice = n?.text ?? ''; bad = !!n?.bad }} onreload={() => void loadRail(true)}
   onsignedout={() => { life.abort(); onsignedout?.(new UnauthorizedError()) }}/>
 <div class="factory" class:split={board && !narrow} class:reading={detailOpen}>
   {#if !detailOpen}
@@ -758,7 +801,7 @@
     {#if narrow && (projects ?? []).length}<div class="projects"><ProjectPicker projects={projects ?? []} counts={projectCounts} chosen={scope?.kind === 'project' ? scope.id : ''} group={scope?.kind === 'group' ? scopeName : ''} onchoose={id => (scope = id ? { kind: 'project', id } : null)}/></div>{/if}
     {#if scope}<p class="scope"><span>Showing <strong>{scopeName}</strong>{scope.kind === 'project' ? '. A new outcome starts in this project.' : '.'}</span> <button type="button" class="btn quiet" onclick={() => (scope = null)}>Show all projects</button></p>{/if}
   {/if}
-  {#if notice}<div class="notice" class:bad><p role={bad ? 'alert' : 'status'}>{notice}{#if savedTemplate?.notice === notice}{' '}<button class="inline" type="button" onclick={() => { templateWanted = savedTemplate!.id; templatesOpen = true }}>Open it in Templates</button>{/if}</p><button class="inline" type="button" aria-label="Dismiss this message" onclick={() => notice = ''}>Dismiss</button></div>{/if}
+  {#if notice}<div class="notice" class:bad bind:this={noticeBox}><p role={bad ? 'alert' : 'status'}>{notice}{#if savedTemplate?.notice === notice}{' '}<button class="inline" type="button" onclick={() => { templateWanted = savedTemplate!.id; templatesOpen = true }}>Open it in Templates</button>{/if}</p><button class="inline" type="button" aria-label="Dismiss this message" onclick={() => notice = ''}>Dismiss</button></div>{/if}
   {#if queuePaused}<section class="notice" aria-label="Queue paused"><p><strong>The queue is paused.</strong> No new pipeline or stage starts until you resume it. Agents already at work go on.</p><button class="btn" type="button" disabled={pausing} onclick={() => void pauseQueue(false)}>Resume queue</button></section>{/if}
   {#if error && records.length}<p role="alert" class="warning">{error} Showing the last successful read.</p>{/if}
 
@@ -790,7 +833,7 @@
         {#if !narrow}{@render foot()}{/if}
       </div>{/if}
       {#if selected && selectedPair}{@const record = selectedPair.record}{@const piece = selectedPair.piece}<div class="pane" bind:this={pane}>
-        {#key selected.id}<PipelineDetail {record} {piece} item={selected} goal={piece.conversationId ? byConversation.get(piece.conversationId) : undefined} goals={byConversation} {busy} {reporting} {copying} {clock} {planClock}
+        {#key selected.id}<PipelineDetail {record} {piece} item={selected} start={starts.get(selected.id)} goal={piece.conversationId ? byConversation.get(piece.conversationId) : undefined} goals={byConversation} {busy} {reporting} {copying} {clock} {planClock}
           timeline={timeline[record.id]} ticked={ticked(record)} bind:expanded {narrow} reviewShown={reviewFor === selected.id} {removeMode} position={place >= 0 ? { at: place + 1, of: waitingItems.length } : undefined} {actions} {helpers}
           permission={approvalFor(piece.sessionId)} onanswered={answered}
           onback={back} onprev={() => step(-1)} onnext={() => step(1)}/>{/key}
@@ -808,7 +851,7 @@
 {#if stagePanel}{@const panel = stagePanel}{@const live = records.find(item => item.id === panel.record.id) ?? panel.record}{@const livePiece = live.sessions.find(row => row.key === panel.piece.key) ?? panel.piece}<StagePanel record={live} pipelineKey={panel.piece.key} at={panel.at} onchanged={next => actions.changed(next)} onclose={() => (stagePanel = null)} onrestart={() => { stagePanel = null; choose({ id: 'restart', label: 'Try again' }, live, livePiece) }} />{/if}
 {#if templatesOpen}<Templates openId={templateWanted} {timeZone} {dateFormat} onuse={(id, version) => { templatesOpen = false; address({ template: null }); outcomeTemplate = { id, version }; openOutcome() }} onclose={() => { templatesOpen = false; address({ template: null }); void tick().then(() => templatesButton?.focus({ preventScroll: true })) }}/>{/if}
 {#if savingTemplate}<TemplateSave record={savingTemplate} onclose={() => (savingTemplate = null)} onsaved={saved => { savingTemplate = null; notice = `Saved as template “${saved.content.name}”, version ${saved.version}.`; savedTemplate = { id: saved.id, notice }; bad = false }}/>{/if}
-{#if outcomeOpen}<GafferOutcome bind:this={wizard} page={!outcomeAddTo} template={outcomeTemplate} addTo={outcomeAddTo} {timeZone} {dateFormat} projectId={outcomeProject} initialObjective={outcomeObjective} room={floorRoom(goals.map(row => row.goal))} {userId} onstarted={load} onclose={leaveWizard}/>{/if}
+{#if outcomeOpen}<GafferOutcome bind:this={wizard} page={!outcomeAddTo} template={outcomeTemplate} addTo={outcomeAddTo} {timeZone} {dateFormat} projectId={outcomeProject} initialObjective={outcomeObjective} room={floorRoom(goals.map(row => row.goal))} {userId} onstarted={load} onopen={openStarted} onclose={leaveWizard}/>{/if}
 <PipelineChoices bind:this={choices} bind:busy {userId} {timeZone} {dateFormat} goals={byConversation} {latest} onchanged={load} onnotice={(text, failed = false) => { notice = text; bad = failed }} {onsignedout}/>
 {#if reportShown}<CopyByHand title="Work report" text={reportShown} opener={reportOpener} onclose={() => (reportShown = '')}/>{/if}
 {#if deleting}<ConfirmDialog title={`Delete “${short(deleting.objective)}”?`} body="This erases the outcome, its report and its totals from reet for good. The sessions and pull requests it started are not touched. To keep the record out of sight instead, archive it." confirmLabel="Delete outcome" danger oncancel={() => deleting = null} onconfirm={() => deleting && void putAway(deleting, 'delete')}/>{/if}
@@ -836,7 +879,7 @@
   .top{display:flex;align-items:center;justify-content:space-between;gap:12px 20px;flex-wrap:wrap}.identity{display:flex;align-items:baseline;flex-wrap:wrap;gap:4px 18px;min-width:0;flex:1 1 320px}.counts{font-size:0.9375rem}
   .top-actions{display:flex;gap:8px;flex-wrap:wrap}.top-actions .btn{min-height:44px;text-decoration:none;display:inline-flex;align-items:center}
   /* What an action did, in the flow under the head: it never covers what it is about. */
-  .notice{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;padding:10px 14px;border:1px solid var(--line);border-radius:10px;background:var(--card);box-shadow:var(--shadow)}.notice.bad{border-color:var(--bad);color:var(--bad)}.notice p{min-width:0}.notice .inline,.notice .btn{flex:none}@media(pointer:coarse){.notice .btn{min-height:44px}}
+  .notice{scroll-margin-top:calc(16px + env(safe-area-inset-top,0px));display:flex;align-items:flex-start;justify-content:space-between;gap:12px;padding:10px 14px;border:1px solid var(--line);border-radius:10px;background:var(--card);box-shadow:var(--shadow)}.notice.bad{border-color:var(--bad);color:var(--bad)}.notice p{min-width:0}.notice .inline,.notice .btn{flex:none}@media(pointer:coarse){.notice .btn{min-height:44px}}
   .setup{display:grid;grid-template-columns:auto 1fr;gap:16px;padding:16px;border:1px solid var(--line);border-radius:14px;background:var(--tint)}.setup-body{display:grid;gap:12px;min-width:0}.setup ol{list-style:none;margin:0;padding:0;display:grid;gap:10px}.setup li{display:grid;grid-template-columns:auto 1fr;gap:10px;align-items:start}.setup li p{color:var(--muted)}.tick{display:inline-grid;place-items:center;width:24px;height:24px;border-radius:50%;border:1px solid var(--line-strong);font-size:0.875rem;font-variant-numeric:tabular-nums}.setup li.done .tick{background:var(--accent);border-color:var(--accent);color:var(--accent-ink)}.setup a{color:var(--accent-text);font-weight:600}
   .empty{padding:28px 20px;border:1px dashed var(--line-strong);border-radius:14px;display:grid;gap:8px;text-align:center;justify-items:center}.empty p{color:var(--muted);max-width:56ch}
   /* The list, and beside it on a wide screen the chosen pipeline. Each scrolls by itself within the window, so the

@@ -62,9 +62,9 @@
 <script lang="ts">
   // One pipeline, all of it: where it stands, what waits on the person, the facts of the stage they pick, the rest in
   // rows that open, and one bar of what can be done. Every action is the page's own; this only draws and asks.
-  import type { Snippet } from 'svelte'
+  import { tick, type Snippet } from 'svelte'
   import { changedAfterAccept, DEFAULT_STAGES, GOAL_ACCESS_NOTE, MAX_STAGE_DECISIONS, agentActivity, agentTokensText, ago, contextLeft, decisionText, outcomeAgentUsage, outcomeFinished, outcomeUsage, pipelineAgentUsage, pipelineFinished, pipelineStatus, pipelineUsage, runMode, runModeLabel, sessionLost, stageChoice, stageOnYolo, stageKey, stageLabel, timeLeft, tokensText } from '../gafferOutcome'
-  import { chatToolName } from '../terminal/api'
+  import { chatToolName, type SessionStart } from '../terminal/api'
   import { sourceLabel } from '../clineSource'
   import { eventLabel } from '../events'
   import { checkLabel, checkTone, safeInsightURL } from '../sessionInsights'
@@ -75,16 +75,20 @@
   import Approval from '../shell/Approval.svelte'
   import StagePipeline from './StagePipeline.svelte'
   import StagePanel from './StagePanel.svelte'
+  import PipelineStart from './PipelineStart.svelte'
+  import StartSaid from '../terminal/StartSaid.svelte'
   import DeliveryReview from './DeliveryReview.svelte'
   import TemplateLine from './TemplateLine.svelte'
   import { canSaveAsTemplate } from './templates'
   import { ciRun, ciWord, gafferFixes } from './githubFacts'
   import type { FactoryItem } from './factoryList'
 
-  let { record, piece, item, goal, goals, busy, reporting, copying = '', clock, planClock, timeline, ticked, expanded = $bindable(), narrow = false, reviewShown = false, removeMode = 'archive', position, permission, onanswered, actions, helpers, onback, onprev, onnext }: {
+  let { record, piece, item, start, goal, goals, busy, reporting, copying = '', clock, planClock, timeline, ticked, expanded = $bindable(), narrow = false, reviewShown = false, removeMode = 'archive', position, permission, onanswered, actions, helpers, onback, onprev, onnext }: {
     record: Outcome
     piece: GafferOutcomeSession
     item: FactoryItem
+    /** How far its start is, for one that has steps to show. */
+    start?: SessionStart
     goal: GafferGoalOverview | undefined
     goals: ReadonlyMap<string, GafferGoalOverview>
     busy: boolean
@@ -144,7 +148,18 @@
   const ownModes = $derived((piece.stages ?? []).filter(stage => stage.stageMode).length)
   const hasMerge = $derived(nodes.some(node => node.kind === 'merge'))
   const auto = $derived(helpers.mergesByItself(record, piece))
-  const tone = $derived(item.section === 'waiting' ? 'you' : item.kind === 'running' || item.kind === 'controller' ? 'good' : 'plain')
+  const tone = $derived(item.section === 'waiting' ? 'you' : item.kind === 'starting' ? 'starting' : item.kind === 'running' || item.kind === 'controller' ? 'good' : 'plain')
+
+  // A pipeline on its way to its first session has its start above everything else. It goes by itself once that is there,
+  // and must not take the keyboard's place on the page with it.
+  const begins = $derived(!locked && (item.kind === 'starting' || !!start))
+  let band = $state<HTMLElement>(), heading = $state<HTMLElement>()
+  $effect.pre(() => {
+    void [begins, item.section]
+    const held = document.activeElement
+    if (!band?.contains(held)) return
+    void tick().then(() => { if (!held?.isConnected && document.activeElement === document.body) heading?.focus({ preventScroll: true }) })
+  })
 
   // GitHub is read from the session in hand, whose folder and branch the whole pipeline shares. The store keeps one
   // observation per session, so every surface asking about this pipeline shares it.
@@ -292,8 +307,8 @@
   <header class="head">
     <div class="title">
       <p class="eyebrow">{objectiveText}{item.of > 1 ? ` · pipeline ${item.index} of ${item.of}` : ''}{#if objectiveLong}{' '}<button class="inline" type="button" aria-expanded={objectiveWhole} onclick={() => expanded = { ...expanded, [`objective-${record.id}`]: !objectiveWhole }}>{objectiveWhole ? 'Show less' : 'Read all of it'}</button>{/if}</p>
-      <div class="name"><h2 id={`${uid}-title`} tabindex="-1">{piece.title}</h2><span class="chip {tone}">{item.chip}</span></div>
-      <p class="meta">{record.projectName || 'Project'} · started {helpers.when(record.createdAt)}{#if record.state === 'starting'} · <span class="live">the controller is starting sessions</span>{:else if record.state === 'stopped'} · stopped{/if}{#if record.archivedAt} · archived {helpers.when(record.archivedAt)}{:else if piece.archivedAt} · archived {helpers.when(piece.archivedAt)}{/if}</p>
+      <div class="name"><h2 id={`${uid}-title`} tabindex="-1" bind:this={heading}>{piece.title}</h2><span class="chip {tone}">{item.chip}</span></div>
+      <p class="meta">{record.projectName || 'Project'} · started {helpers.when(record.createdAt)}{#if record.state === 'starting'}{' · '}<span class="live">the controller is starting sessions</span>{:else if record.state === 'stopped'}{' · '}stopped{/if}{#if record.archivedAt}{' · '}archived {helpers.when(record.archivedAt)}{:else if piece.archivedAt}{' · '}archived {helpers.when(piece.archivedAt)}{/if}</p>
       {#if controller}<p class="controller">Controlled by <strong>{controller}</strong>{record.controllerClient ? ` (${record.controllerClient})` : ''} · {record.controllerSeenAt ? `last acted ${ago(record.controllerSeenAt, clock)} ago` : 'has not acted yet'}{#if !locked}{' '}<button class="inline" type="button" disabled={busy} onclick={takeControl}>Take control</button>{/if}</p>{/if}
       {#if controller && record.approvalAsk && !locked}<div class="ask" role="group" aria-label={`${controller} asks you to approve YOLO`}><p><strong>{controller}</strong> asks to put this run on YOLO: {record.approvalAsk.reason}</p><p class="hint">Its agents then act without asking you. {controller} keeps deciding when a stage stops.</p><div class="row"><button class="btn primary" type="button" disabled={busy} onclick={() => actions.answerApproval(record, true)}>Approve YOLO</button><button class="btn" type="button" disabled={busy} onclick={() => actions.answerApproval(record, false)}>Decline</button></div></div>{/if}
       {#if record.templateId && record.templateVersion}{#key record.templateId + record.templateVersion}<TemplateLine id={record.templateId} version={record.templateVersion} name={record.templateName} onopen={actions.openTemplate}/>{/key}{/if}
@@ -322,13 +337,19 @@
   </header>
 
   <StagePipeline {nodes} at={item.at} size="labelled" waiting={item.section === 'waiting'} {selected} yolo={stageYolo} onselect={index => { chosen = { id: item.id, index }; stagePanel = true }} label={`Choose a stage of ${piece.title}`}/>
+  <!-- One for as long as the pipeline is chosen: the band is drawn anew when its start fails or is tried again. -->
+  <StartSaid start={locked ? undefined : start}/>
+  {#snippet firstSteps()}{#if begins}<div class="first-steps" bind:this={band}>
+    <PipelineStart {piece} stage={nodes[item.at]?.label ?? piece.title} agent={chatToolName(inHand?.tool ?? record.tool)} later={nodes.length > 1 && !!piece.vm && piece.vm.state !== 'failed'} {start} note={item.why} failed={start?.state === 'failed'} {busy} whole={!!expanded[`brief-${item.id}`]} onwhole={whole => expanded = { ...expanded, [`brief-${item.id}`]: whole }} onstop={record.state === 'starting' ? () => actions.stop(record) : undefined}/>
+  </div>{/if}{/snippet}
+  {#if item.section !== 'waiting'}{@render firstSteps()}{/if}
   <p class="run-mode"><span>Run mode: <strong class:on={mode !== 'ask'}>{runModeLabel(record)}</strong>{#if ownModes}<span class="why"> · {ownModes} {ownModes === 1 ? 'stage has its' : 'stages have their'} own mode</span>{/if}</span>
     {#if !locked && !finished}<button class="inline" type="button" disabled={busy} aria-label={mode === 'yolo' ? 'Make this whole run ask me' : 'Put this whole run on YOLO'} onclick={() => actions.setYolo(record, mode !== 'yolo')}>{mode === 'yolo' ? 'Make it ask me' : 'Switch run to YOLO…'}</button>
     <span class="why">Choose a stage to give it its own mode.</span>{/if}</p>
 
   <!-- What waits for the person comes first: on a phone the skill suggestions would push it off the screen. -->
   {#snippet skills()}{#if node && selected >= 0}<SkillBuddy compact={item.section !== 'waiting'} context={{outcomeId: record.id, pipeline: piece.key, stage: selected}} disabled={locked} sessionHref={piece.stages?.[selected]?.sessionId ? helpers.sessionHref(record, piece.stages[selected].sessionId!) : ''}/>{/if}{/snippet}
-  {#if item.section !== 'waiting' && item.why}<p class="note">{#if item.section === 'working'}<strong>Nothing is needed from you.</strong>{' '}{/if}{item.why}</p>{/if}
+  {#if item.section !== 'waiting' && item.why && !begins}<p class="note">{#if item.section === 'working'}<strong>Nothing is needed from you.</strong>{' '}{/if}{item.why}</p>{/if}
 
   {#if item.section === 'waiting'}<section class="waits" aria-label="What is waiting">
     <p class="waits-head">{usageLimited ? 'Worker usage limit reached' : 'Waiting for you'}</p>
@@ -343,7 +364,7 @@
     {#if stuckRestart}<p class="hint">If its agent is stuck, <button class="inline" type="button" disabled={busy} onclick={() => actions.choose(stuckRestart, record, piece, goal)}>{stuckRestart.label}</button> ends its session and runs the stage again in a new one. It asks first.</p>{/if}
     {#if item.kind === 'delivery'}<p class="hint">{changedAfterAccept(piece.note) ? 'The work changed after you accepted it, so your acceptance and any merge approval were withdrawn. Review what is there now.' : 'The pipeline’s work is ready to be checked against the criteria you agreed.'} The delivery review is below. Accepting the delivery is not approving the merge.</p>{/if}
     {#if lost}<p class="hint">A new session works in the same folder and branch. Moving on starts the next stage in a session of its own.</p>{/if}
-  </section>{@render skills()}{/if}
+  </section>{@render firstSteps()}{@render skills()}{/if}
 
   {#if piece.criteria?.length || hadCriteria}<DeliveryReview {record} {piece} archived={locked} {reviewShown} when={helpers.when} onchanged={actions.changed} bind:decision/>{/if}
 
@@ -552,7 +573,7 @@
   @media(pointer:coarse){div.ask button{min-height:44px}}
   .controller{font-size:0.875rem;color:var(--muted)}.controller strong{color:var(--ink);font-weight:600}
   .chip{padding:2px 10px;border-radius:999px;border:1px solid var(--line-strong);font-size:0.875rem;font-weight:600;white-space:nowrap}
-  .chip.you{border-color:var(--accent);color:var(--accent-text)}.chip.good{border-color:var(--good);color:var(--good)}
+  .chip.you{border-color:var(--accent);color:var(--accent-text)}.chip.good{border-color:var(--good);color:var(--good)}.chip.starting{border-color:var(--status-starting);color:var(--status-starting)}
   .head-actions{display:flex;align-items:center;gap:8px}
   .head-actions .btn{min-height:44px;text-decoration:none}
   .menu{position:relative}
@@ -569,6 +590,7 @@
   .waits-head{font-weight:600}
   .advice{overflow-wrap:anywhere}.said{color:var(--muted);overflow-wrap:anywhere}
   .note{color:var(--ink)}
+  .first-steps{display:grid;gap:16px;min-width:0}
   h2:focus{outline:none}h2:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
   .stage{display:grid;gap:10px;padding:12px 16px;border:1px solid var(--line);border-radius:10px;background:var(--card);min-width:0}
   .github{display:grid;gap:10px;padding:12px 16px;border:1px solid var(--line);border-radius:10px;background:var(--card);min-width:0}

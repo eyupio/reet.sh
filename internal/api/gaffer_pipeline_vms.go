@@ -5,6 +5,7 @@ import (
 	"errors"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/eyupio/reet.sh/internal/store"
 	"github.com/eyupio/reet.sh/internal/terminalproto"
@@ -40,47 +41,64 @@ func (p pipelineVMs) SignIns(uid int64, host string) ([]string, bool) {
 
 // Make takes up the VM named resume when it and its clone are still there, and
 // otherwise makes one, removing what an earlier attempt left of it.
-func (p pipelineVMs) Make(ctx context.Context, uid int64, host, projectID, resume string, recorded func(string)) (store.GafferPipelineVM, error) {
+func (p pipelineVMs) Make(ctx context.Context, uid int64, host, projectID, resume string, progress func(store.GafferPipelineVM)) (store.GafferPipelineVM, error) {
 	s := p.s
+	began := s.clones.clock()
+	vm := store.GafferPipelineVM{Host: host, Name: resume}
+	// at is the VM with the steps that marks have brought it to.
+	at := func(marks []stageMark, state string, ended time.Time) store.GafferPipelineVM {
+		vm.Steps = startSteps(startShape{Code: true, Clone: true, Skills: true}, began, marks, state, ended)
+		return vm
+	}
 	like, err := s.st.FolderProjectFor(uid, projectID)
 	if err != nil {
-		return store.GafferPipelineVM{}, errors.New("Its project is gone.")
+		return at(nil, startFailed, s.clones.clock()), errors.New("Its project is gone.")
 	}
 	owner, repo, ok := terminalproto.ParseGitHubRepo(firstOf(like.Origin, like.Remote))
 	if !ok {
-		return store.GafferPipelineVM{}, errors.New("A reet microVM needs a repository on GitHub.")
+		return at(nil, startFailed, s.clones.clock()), errors.New("A reet microVM needs a repository on GitHub.")
 	}
+	vm.Repo = owner + "/" + repo
+	progress(at(nil, startStarting, time.Time{}))
 	if resume != "" {
-		if vm, found := p.resumable(uid, host, resume); found {
-			return vm, nil
+		if there, found := p.resumable(uid, host, resume); found {
+			// Nobody measured its first steps here, so they have no times.
+			now := s.clones.clock()
+			began = time.Time{}
+			there.Repo, there.Steps = vm.Repo, at([]stageMark{{"there", now}, {"cloned", now}, {"ready", now}}, startStarting, time.Time{}).Steps
+			return there, nil
 		}
 		p.removeLeft(uid, host, resume)
 	}
 	job := cloneJob{uid: uid, agent: host, owner: owner, repo: repo, temporary: true, vm: true, host: host, like: like}
 	id, _, fresh, err := s.clones.start(job)
 	if err != nil || !fresh {
-		return store.GafferPipelineVM{}, errors.New("reet could not start the clone just now.")
+		return at(nil, startFailed, s.clones.clock()), errors.New("reet could not start the clone just now.")
 	}
 	go s.runClone(id, job)
-	named := false
-	record := func(j cloneJob) {
-		if j.vmName != "" && !named {
-			named = true
-			recorded(j.vmName)
-		}
-	}
 	// The VM is named before it connects, so every step after the first can record it.
-	j, err := s.awaitClone(ctx, uid, id, record)
-	record(j)
+	reached := func(j cloneJob) {
+		vm.Name = firstOf(j.vmName, vm.Name)
+		progress(at(j.marks, startStarting, time.Time{}))
+	}
+	j, err := s.awaitClone(ctx, uid, id, reached)
+	marks := j.marks
+	if err == nil {
+		j.marks = append(marks, j.doneMarks()...)
+	}
+	reached(j)
 	if err != nil {
 		// On ctx's end the clone runs on under the server; a restart finds it by its name.
-		return store.GafferPipelineVM{}, err
+		return at(marks, startFailed, j.ended), err
 	}
-	vm, found := p.resumable(uid, host, j.vmName)
+	there, found := p.resumable(uid, host, j.vmName)
 	if !found {
-		return store.GafferPipelineVM{}, errors.New("The microVM was made, but its project is gone.")
+		// It is its code that is not there, whatever came after that.
+		cloning := slices.IndexFunc(marks, func(m stageMark) bool { return m.Stage == stageClone })
+		return at(marks[:cloning+1], startFailed, j.ended), errors.New("The microVM was made, but its project is gone.")
 	}
-	return vm, nil
+	there.Repo, there.Steps = vm.Repo, vm.Steps
+	return there, nil
 }
 
 // resumable is the VM called name on host with the clone of its project, when

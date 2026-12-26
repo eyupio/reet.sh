@@ -89,6 +89,15 @@ try{
         const copied=await page.evaluate(()=>navigator.clipboard.readText())
         expect(copied).toContain(`${new URL(base).origin}/eyupio/factory-controller`)
         expect(copied).toContain(`Task:\nCarry on as the controller of the outcome “Ship CSV export for billing.” (id ${oid}).`)
+        // A browser that does not let reet copy it is said where the person is, each time it is pressed.
+        if(phone){
+          await page.evaluate(()=>{navigator.clipboard.writeText=()=>Promise.reject(new Error('no'));document.execCommand=()=>false})
+          const refused=page.getByRole('alert').filter({hasText:'This browser did not let reet copy the controller prompt.'})
+          for(let press=0;press<2;press++){
+            await page.evaluate(()=>scrollTo(0,document.documentElement.scrollHeight));if(press)await expect(refused).not.toBeInViewport()
+            await detail.getByRole('button',{name:'Copy controller prompt',exact:true}).evaluate(el=>el.click());await expect(refused).toBeInViewport({ratio:1})
+          }
+        }
         // Take control asks who decides from now on; Gaffer decides is there while its provider is on.
         await detail.getByRole('button',{name:'Take control',exact:true}).first().click()
         const ask=page.getByRole('dialog',{name:'Take “Ship CSV export for billing.” back from Night agent?',exact:true})

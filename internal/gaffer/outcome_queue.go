@@ -146,7 +146,7 @@ func (s *Service) QueuePipeline(uid int64, id, key string, revision int64, choic
 			now := time.Now().UnixMilli()
 			switch {
 			case choice == "start" && row.Place == "after":
-				row.After, row.Place, row.Note = "", "", "Waiting its turn."
+				row.After, row.Place, row.Note = "", "", turnNote(needsVM(*o, *row))
 			case choice == "next" && row.Place == "waiting":
 				row.Next = now
 			case choice == "stop" && (row.Place == "after" || row.Place == "waiting" && !begun(*row)):

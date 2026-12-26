@@ -3,7 +3,10 @@
   import type { NeedCard } from '../home'
   import AgentControl from '../AgentControl.svelte'
   import Approval from '../shell/Approval.svelte'
+  import type { SessionStart } from '../terminal/api'
+  import { stepText } from '../terminal/starts'
   import StagePipeline from './StagePipeline.svelte'
+  import StartLine from './StartLine.svelte'
   import { evidenceLine } from './stops'
   import type { FactoryItem } from './factoryList'
 
@@ -16,8 +19,10 @@
   // With `sessionHref`, a card that waits on the person also links to the stage's session, so what the agent did can be read before choosing.
   // With `sessionLabel` too, every other card links there under that label: the session is where the work is.
   // `putaway` is the one way to clear a finished outcome from the list itself; `note` says why a card cannot be cleared yet.
-  let { item, layout, pipeline, selected = false, busy = false, permission, sessionId = '', sessionHref = '', sessionLabel = '', putaway, note = '', yolo, usable, onchoose, ondetails, detailsHref = '', onanswered, onselectstage, ...rest }: {
+  let { item, start, layout, pipeline, selected = false, busy = false, permission, sessionId = '', sessionHref = '', sessionLabel = '', putaway, note = '', yolo, usable, onchoose, ondetails, detailsHref = '', onanswered, onselectstage, ...rest }: {
     item: FactoryItem
+    /** How far its start is, for one that has steps to show. */
+    start?: SessionStart
     layout: 'card' | 'row' | 'compact'
     pipeline: 'labelled' | 'circles' | 'dots'
     selected?: boolean
@@ -61,7 +66,11 @@
     const offered = item.need?.choices.find(choice => choice.id === 'open' && !choice.primary && usable(choice))?.label
     return offered ?? (filled?.id === 'open' || filled?.id === 'answer' ? '' : sessionLabel)
   })
-  const tone = $derived(item.kind === 'failed' || (item.section === 'waiting' && item.need?.problem) ? 'bad' : item.section === 'waiting' ? 'you' : item.kind === 'running' || item.kind === 'controller' ? 'good' : 'plain')
+  const tone = $derived(item.kind === 'failed' || (item.section === 'waiting' && item.need?.problem) ? 'bad' : item.section === 'waiting' ? 'you' : item.kind === 'starting' ? 'starting' : item.kind === 'running' || item.kind === 'controller' ? 'good' : 'plain')
+  // A starting one shows the step it is at in place of its stages and of its note, which says less.
+  const step = $derived(item.kind === 'starting' ? start?.steps.find(step => step.state === 'running') : undefined)
+  // What a pipeline that has not begun waits for or does, unless its chip says that already.
+  const doing = $derived(step ? stepText(start!, step) : (item.kind === 'queued' || item.kind === 'starting') && item.why !== `${item.chip}.` ? item.why : '')
   // What the stage's agent is doing, so the person can judge before opening its session.
   const activity = $derived.by(() => { const text = item.agent ? agentActivity(item.agent, Date.now()).text : ''; return text ? `Agent: ${text[0].toLowerCase()}${text.slice(1)}` : '' })
   // What the stop rests on and how old it is, or that it is not verified.
@@ -83,13 +92,14 @@
   {#if item.orchestrator}<span class="orch"><AgentControl name={item.orchestrator} client={item.orchestratorClient} /></span>{/if}
 {/snippet}
 {#snippet stages(size: 'labelled' | 'circles' | 'dots' = pipeline)}
-  <StagePipeline nodes={item.nodes} at={item.at} {size} waiting={item.section === 'waiting'} note={item.caption} onselect={item.archived ? undefined : onselectstage} label={`Stages of ${item.title}`} />
+  {#if step}<StartLine start={start!} />
+  {:else}<StagePipeline nodes={item.nodes} at={item.at} {size} waiting={item.section === 'waiting'} note={item.caption} onselect={item.archived ? undefined : onselectstage} label={`Stages of ${item.title}`} />{/if}
 {/snippet}
 
 {#snippet why()}
   {#if advised}<p class="why"><strong>Gaffer recommends: {advised.label.replace(/…$/, '')}.</strong> {advised.why}</p>
   {:else if item.need?.problem}<p class="why problem"><span class="mark" aria-hidden="true">!</span><span>{item.why}</span></p>
-  {:else if item.why}<p class="why">{item.why}</p>{/if}
+  {:else if item.why && !step}<p class="why">{item.why}</p>{/if}
   {#if evidence}<p class="activity">{evidence}</p>{/if}
   {#if activity}<p class="activity">{activity}</p>{/if}
 {/snippet}
@@ -134,10 +144,11 @@
 {/snippet}
 
 {#if layout === 'compact'}
-  <!-- The title opens the detail; each stage in the line is its own button, so a stage can be opened on its own. -->
+  <!-- The title opens the detail; each stage in the line is its own button, so a stage can be opened on its own. The
+       opener's name says what a starting one is doing, but not its clock, which would be read out as it runs. -->
   <div class="item compact" class:selected {...rest}>
-    <button type="button" class="opener" aria-pressed={selected} aria-label={`${item.chip}: ${item.title}`} onclick={ondetails}>{@render head(false)}</button>
-    {@render stages()}
+    <button type="button" class="opener" aria-pressed={selected} aria-label={`${item.chip}: ${item.title}${doing ? `. ${doing}` : ''}`} onclick={ondetails}>{@render head(false)}{#if step}{@render stages()}{:else if doing}<span class="why">{doing}</span>{/if}</button>
+    {#if !step}{@render stages()}{/if}
     {@render yoloLine()}
   </div>
 {:else if layout === 'row'}
@@ -192,6 +203,7 @@
   .chip{flex:none;padding:2px 10px;border-radius:999px;border:1px solid var(--line-strong);font-size:0.875rem;font-weight:600;white-space:nowrap}
   .chip.you{border-color:var(--accent);color:var(--accent-text)}
   .chip.good{border-color:var(--good);color:var(--good)}
+  .chip.starting{border-color:var(--status-starting);color:var(--status-starting)}
   .chip.bad{border-color:var(--bad);color:var(--bad)}
   .title{min-width:0;margin:0;font:inherit;font-weight:700;overflow-wrap:anywhere}
   .objective,.why{min-width:0;margin:0;color:var(--muted);font-size:0.875rem;line-height:1.4;overflow-wrap:anywhere}

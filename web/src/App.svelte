@@ -408,7 +408,7 @@
   // sessions read does.
   // The desks too: a session on a desk never waits for the person. Until they are read, no session counts as one.
   let attentionGeneration = 0, lastOutcomes: GafferOutcome[] = [], lastGoals: GafferGoalOverview[] | undefined, lastDesks: DeskSummary[] | undefined, lastNewSkills: NewSkill[] = [], lastWork: ProjectWork[] = []
-  // The Factory reads outcomes and goals every 5 seconds and hands them here, so while its reads are recent the bell's
+  // The Factory reads outcomes and goals every few seconds and hands them here, so while its reads are recent the bell's
   // poll does not read them again. A paused Factory (a dialog open) stops handing them over and the poll reads its own;
   // a load after an answer always reads, as the Factory's own read of it may not have landed yet. A Factory read that
   // started before the bell's own last read of them may hold an item answered since, so it is not taken.

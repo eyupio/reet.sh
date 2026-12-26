@@ -180,10 +180,12 @@ func (s *server) runVMSweep(now time.Time, first bool) {
 				continue
 			}
 			s.endIdleVM(u.ID, v.project, func() {
-				// The list is a while old. A VM that runs, as one started again since, still gets the wait of any other.
+				// The list is a while old. A VM that runs, as one started again since, still gets the wait of any other, and
+				// one that a pipeline can still be tried again in is the look's to shut down with its disk first.
 				vm, host, ok := s.vmHostOf(u.ID, v.ID)
 				newest, err := s.st.NewestTerminalSessionOn(u.ID, v.ID)
-				if !ok || err != nil || vm.KeptAt == 0 && vmIdleFor(v.ID, newest, now) < temporaryCheckEvery {
+				retry, unread := s.mayTryAgain(u.ID, v.project)
+				if !ok || err != nil || vm.KeptAt == 0 && (retry || unread != nil || vmIdleFor(v.ID, newest, now) < temporaryCheckEvery) {
 					return
 				}
 				if s.destroyDoneVM(u.ID, v.project, vm, host, func(because string) { _ = s.st.SetFolderProjectKeptFor(u.ID, v.project.ID, because) }) {

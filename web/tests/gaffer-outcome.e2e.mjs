@@ -1,6 +1,6 @@
 import { chromium, expect } from '@playwright/test'
 import { mkdir } from 'node:fs/promises'
-import { openWorkspace, fullPlan } from './helpers/workspace.mjs'
+import { openWorkspace, fullPlan, startedOn } from './helpers/workspace.mjs'
 
 // Gaffer owns an outcome: it proposes the sessions, the person edits and approves the plan, and only then are the
 // sessions started through the ordinary launch and put in Gaffer's care. Nothing starts on the model's say-so.
@@ -85,13 +85,13 @@ function fixture({planFails=false,settles=true,crew=null,crewFails=false,crewEmp
       box.planChecks++
       return {pipelines:[]}
     },
-    '/api/v2/gaffer/outcomes':request=>{
-      if(request.method()!=='POST')return {outcomes:box.record?[box.record]:[]}
+    // `hold` is what a read of the list waits for.
+    '/api/v2/gaffer/outcomes':async request=>{
+      if(request.method()!=='POST'){await box.hold;advance();return {outcomes:box.record?[box.record]:[]}}
       const input=request.postDataJSON();box.approved.push(input)
       box.record={id:oid,revision:1,objective:input.objective,state:'starting',note:'',agentId:'a1',projectId:input.projectId,projectName:'billing',dir:'/work/billing',tool:input.tool,model:input.model,trust:input.trust,providerId:pid,images:input.images??[],maxReviews:input.maxReviews,hours:input.hours,autoMerge:input.autoMerge,sessions:input.sessions.map((s,n)=>({...item(n,s.title,s.prompt,s.stages),autoMerge:input.autoMerge})),createdAt:now,updatedAt:now}
       return {status:201,json:box.record}
     },
-    [`/api/v2/gaffer/outcomes/${oid}`]:()=>{advance();return box.record},
     [`/api/v2/gaffer/outcomes/${oid}/stop`]:request=>{
       box.stops.push(request.postDataJSON());const r=box.record
       Object.assign(r,{state:'stopped',revision:r.revision+1,note:'You stopped this outcome. Sessions already started keep running.'})
@@ -361,20 +361,36 @@ try {
       await expect(approve).toHaveText('Review 3 pipelines');await approve.click()
       await expect(outcome.getByText('Starts after “Export button, renamed” is done.',{exact:true})).toBeVisible()
       await expect(outcome.getByText('workshop itself',{exact:true})).toBeVisible()
+      // The browser hands the approved plan to the controller once, and from then on only reads its progress. The Factory
+      // opens on what was started from the answer itself: here its next read has not come back yet.
+      const page=w.page,wide=width>=1100,region=name=>page.getByRole('region',{name,exact:true}),detail=region('Export API')
+      const item=key=>page.locator(`#pipeline-${oid}-${key}`)
+      let release;f.box.hold=new Promise(done=>release=done)
       await outcome.getByRole('button',{name:/^Approve and start/}).click()
-      // The browser hands the approved plan to the controller once, and from then on only reads its progress.
-      // The plan's skills line is a status too while it reads, so name the progress line.
-      const progress=outcome.getByRole('status').filter({hasText:/Starting session|not started/})
-      await expect(progress).toHaveText(/^Starting session \d of 3\. The controller carries on if you close this\.$/)
-      await expect(outcome.getByRole('button',{name:'Close and let it run',exact:true})).toBeVisible()
-      await expect(progress).toHaveText('1 started and followed, 1 started but not followed yet, 1 not started.',{timeout:20000})
-      const results=outcome.getByRole('list',{name:'Outcome sessions',exact:true}).getByRole('listitem')
-      await expect(results).toHaveCount(3)
-      await expect(results.nth(0)).toHaveText(/^Export API\s*Started and followed\. Gaffer waits for its first progress\.\s*Open session$/)
-      await expect(results.nth(0).getByRole('link',{name:'Open session',exact:true})).toHaveAttribute('href','/sessions?agent=a1&session=outcome-session-1')
-      await expect(results.nth(1)).toContainText('Not started: That agent isn’t installed on that machine.')
-      await expect(results.nth(1).getByRole('link')).toHaveCount(0)
-      await expect(results.nth(2)).toContainText('Started, but not followed: Its chat was not ready')
+      await startedOn(page,'Export API',`${oid}.a`)
+      await expect(detail).toContainText('Waiting its turn.')
+      if(wide){await expect(item('a')).toHaveClass(/\bselected\b/);await expect(item('a')).toBeInViewport()}
+      else{
+        // On a phone the detail is a screen of its own, and its button goes to the list, on the item.
+        await expect(item('a')).toHaveCount(0)
+        await page.getByRole('button',{name:'‹ Factory',exact:true}).click()
+        await expect(item('a').getByRole('button',{name:'Details and other actions for Export API',exact:true})).toBeFocused()
+        expect(new URL(page.url()).search).toBe('')
+        await item('a').getByRole('button',{name:'Details and other actions for Export API',exact:true}).click()
+      }
+      expect(f.box.reads).toBe(0)
+      release()
+      // The page follows the start by itself: the first pipeline is followed, the second did not start, and the third did but
+      // is not followed. A reload shows the same.
+      const settled=async()=>{
+        await expect(detail).toContainText('Started and followed. Gaffer waits for its first progress.',{timeout:20000})
+        if(wide)await expect(page.getByText('1 waiting for you · 1 working · 1 finished',{exact:true})).toBeVisible({timeout:20000})
+        await expect(detail.getByRole('link',{name:'Open session',exact:true})).toHaveAttribute('href','/sessions?agent=a1&session=outcome-session-1')
+        await expect(outcome).toHaveCount(0)
+      }
+      await settled();await expect(page.getByRole('heading',{name:'Export API',exact:true,level:2})).toBeFocused()
+      await page.screenshot({path:`${shots}/gaffer-outcome-started-${width}-${theme}.png`,fullPage:true})
+      await page.reload();await settled()
       // Each stage is sent with its tier and the agent, model and effort that tier means; Gaffer's reason goes with its own.
       const cheap=kind=>({kind,tool:'claude',model:'',tier:'standard'}),strong=kind=>({kind,tool:'claude',model:'opus',effort:'high',tier:'heavy',backup:{tool:'claude',model:'sonnet'}}),ship=kind=>({kind,tool:'claude',model:'',effort:'low',tier:'light'})
       const usual=[cheap('code'),strong('review'),cheap('test'),ship('pr'),ship('babysit'),ship('merge')]
@@ -384,12 +400,10 @@ try {
         {title:'Export docs',prompt:'Document the export in the README.    Raise a pull request. Do not merge.',after:'Export button, renamed',stages:usual},
       ]}])
       expect(f.box.writes).toEqual([`POST /api/v2/gaffer/providers/${pid}/plan`,'POST /api/v2/gaffer/outcomes'])
-      await outcome.screenshot({path:`${shots}/gaffer-outcome-results-${width}-${theme}.png`})
-      await outcome.getByRole('button',{name:'Back to the Factory',exact:true}).click();await expect(outcome).toHaveCount(0)
       // The page lists the controller's record by what each pipeline needs: the one not started waits for the person, the
       // followed one is working, and the one started but not followed has stopped.
-      const page=w.page,wide=width>=1100
-      await expect(page.getByText('1 waiting for you · 1 working · 1 finished',{exact:true})).toBeVisible()
+      if(!wide)await page.getByRole('button',{name:'‹ Factory',exact:true}).click()
+      await expect(page.getByText('1 waiting for you · 1 working · 1 finished',{exact:true})).toBeVisible({timeout:20000})
       const failed=page.getByRole('region',{name:'Waiting for you',exact:true}).locator('[id^="pipeline-"]')
       await expect(failed).toHaveCount(1);await expect(failed).toContainText('Failed');await expect(failed).toContainText('Export button, renamed')
       await expect(failed.getByRole('list',{name:'Stages of Export button, renamed',exact:true}).getByRole('listitem')).toHaveCount(7)
@@ -401,7 +415,6 @@ try {
       await page.getByRole('button',{name:/^Finished or stopped/}).click()
       await expect(page.getByRole('region',{name:'Finished or stopped',exact:true}).locator('[id^="pipeline-"]')).toContainText('Stopped')
       await page.getByRole('region',{name:'Working',exact:true}).getByRole('button',wide?{name:'Running: Export API',exact:true}:{name:'Details and other actions for Export API',exact:true}).click()
-      const detail=page.getByRole('region',{name:'Export API',exact:true})
       const stages=detail.getByRole('list',{name:'Choose a stage of Export API',exact:true}).getByRole('listitem')
       await expect(stages).toHaveText([/Code/,/Review/,/Test/,/PR/,/Babysit/,/Merge/])
       await expect(stages.first()).toHaveAttribute('aria-current','step')
@@ -414,6 +427,9 @@ try {
       await expect(notStarted.getByRole('region',{name:'What is waiting',exact:true})).toContainText('Not started: That agent isn’t installed on that machine.')
       await expect(notStarted.getByRole('link',{name:'Open session',exact:true})).toHaveCount(0)
       if(!wide)await page.getByRole('button',{name:'‹ Factory',exact:true}).click()
+      await page.getByRole('region',{name:'Finished or stopped',exact:true}).getByRole('button',wide?{name:'Stopped: Export docs',exact:true}:{name:'Details and other actions for Export docs',exact:true}).click()
+      await expect(region('Export docs')).toContainText('Started, but not followed: Its chat was not ready for follow-up in time. Look after it from the floor.')
+      if(!wide)await page.getByRole('button',{name:'‹ Factory',exact:true}).click()
       await page.getByRole('button',{name:/^Other sessions/}).click()
       // A session that was started but is not followed is still offered below, to be looked after.
       const picks=floor.getByRole('group',{name:'Running chats not followed',exact:true})
@@ -425,7 +441,7 @@ try {
       expect(w.errors).toEqual([])
     } finally { await w.context.close() }
   }
-  // Closing the dialog leaves the controller starting; the floor shows it and can stop what has not started.
+  // The controller goes on starting while the page shows it, and the page can stop what has not started.
   {
     const f=fixture({settles:false}),w=await openWorkspace(browser,{width:1280,height:1000,terminalMachines:machines,routes:f.routes})
     watch(w,f.box)
@@ -473,10 +489,9 @@ try {
       await outcome.getByRole('button',{name:/^Approve and start/}).click()
       expect(f.box.approved[0]).toMatchObject({tool:'opencode',trust:true,yolo:true,autoReport:true,model:'',autoMerge:true})
       expect(f.box.approved[0].sessions[0].stages.every(stage=>stage.tool==='opencode'&&!stage.effort)).toBe(true)
-      await expect(outcome.getByRole('status').filter({hasText:'Starting session'})).toHaveText('Starting session 1 of 2. The controller carries on if you close this.')
-      await outcome.getByRole('button',{name:'Close and let it run',exact:true}).click();await expect(outcome).toHaveCount(0)
-      // Nothing waits yet, so the first pipeline working is open beside the list; its outcome's menu stops the starting.
+      // The first pipeline is open beside the list; its outcome's menu stops the starting.
       const page=w.page,detail=page.locator('.pane')
+      await startedOn(page,'Export API',`${oid}.a`)
       await expect(detail).toContainText('the controller is starting sessions')
       await detail.getByRole('button',{name:'More for this outcome',exact:true}).click()
       await detail.getByRole('button',{name:'Stop starting sessions',exact:true}).click()
@@ -642,15 +657,17 @@ try {
       await expect(outcome.getByRole('button',{name:'Back to pipeline'})).toBeDisabled()
       await expect(outcome.locator('details.crew')).toBeHidden()
       release()
-      await expect(outcome.getByRole('button',{name:'Close and let it run',exact:true})).toBeVisible({timeout:20000})
+      await startedOn(w.page,'Export API',`${oid}.a`)
+      await expect(w.page.getByRole('alert')).toHaveCount(0)
       expect(f.box.uploads).toBe(2)
       expect(f.box.approved[0].images).toEqual(['/home/dev/launch-uploads/outcome-1.png'])
       // The controller gives every started agent the outcome's stored paths; the prompt stays the person's words.
       for(const sent of f.box.approved[0].sessions) expect(sent.prompt).not.toMatch(/\n\nImages?: /)
-      await outcome.getByRole('button',{name:'Close and let it run',exact:true}).click();await expect(outcome).toHaveCount(0)
-      const again=await openOutcome(w)
-      await expect(again.outcome.getByText('outcome.png',{exact:true})).toHaveCount(0)
-      await expect(again.outcome.locator('.chosen')).toHaveCount(0)
+      // A new form on the same page is empty.
+      await w.page.getByRole('button',{name:'New Factory outcome',exact:true}).click()
+      await expect(outcome.getByRole('textbox',{name:'Outcome',exact:true})).toHaveValue('')
+      await expect(outcome.getByText('outcome.png',{exact:true})).toHaveCount(0)
+      await expect(outcome.locator('.chosen')).toHaveCount(0)
       expect(w.errors).toEqual([])
     } finally { await w.context.close() }
   }
@@ -1017,8 +1034,8 @@ try {
   }
   // Several images on one outcome: many chosen at once, a paste adds to them, each is removed on its own,
   // the field stops at eight, and one upload failing still attaches the others.
-  {
-    const f=fixture(),w=await openWorkspace(browser,{width:1280,height:1000,terminalMachines:machines,routes:f.routes})
+  for(const [width,height] of [[1280,1000],[390,664]]){
+    const f=fixture(),w=await openWorkspace(browser,{width,height,touch:width<1000,terminalMachines:machines,routes:f.routes})
     watch(w,f.box)
     const png=name=>({name,mimeType:'image/png',buffer:PNG})
     try {
@@ -1055,16 +1072,24 @@ try {
       f.box.uploadFailAt=2
       await outcome.getByRole('button',{name:/^Review [0-9]+ pipeline/}).click()
       await outcome.getByRole('button',{name:/^Approve and start/}).click()
-      await expect(outcome.getByRole('button',{name:'Close and let it run',exact:true})).toBeVisible({timeout:20000})
+      // The page the outcome opens on names the one that failed, in view above the pipeline's title, and still says so after a read.
+      await startedOn(w.page,'Export API',`${oid}.a`)
+      const lost=w.page.getByRole('alert'),title=w.page.getByRole('heading',{name:'Export API',exact:true,level:2})
+      for(let read=0;read<2;read++){
+        await expect(lost).toHaveText('three.png could not be uploaded; the other 7 images were attached.')
+        await expect(w.page.locator('.notice')).toHaveClass(/\bbad\b/)
+        await expect(lost).toBeInViewport({ratio:1});await expect(title).toBeInViewport({ratio:1});await expect(title).toBeFocused()
+        await expect.poll(()=>f.box.reads).toBeGreaterThan(1)
+      }
+      await w.page.screenshot({path:`${shots}/gaffer-outcome-image-lost-${width}x${height}.png`})
       expect(f.box.approved[0].images).toHaveLength(7)
       for(const sent of f.box.approved[0].sessions) expect(sent.prompt).not.toMatch(/\n\nImages?: /)
-      await expect(outcome.getByRole('list',{name:'Images attached to the outcome',exact:true}).getByRole('listitem')).toHaveCount(7)
-      await expect(outcome.getByRole('alert')).toContainText('could not be uploaded; the other 7 images were attached.')
       expect(w.errors).toEqual([])
     } finally { await w.context.close() }
   }
   // Approving a plan the person wrote is sent with a request ID. A lost reply followed by another click carries the same
-  // ID, so the controller starts one outcome; a refusal was answered, so the next attempt gets a new ID.
+  // ID, so the controller starts one outcome; a refusal was answered, so the next attempt gets a new ID. Either way the
+  // form keeps what was written. The page was narrowed to another project than the outcome's, and moves to that one.
   {
     const f=fixture(),w=await openWorkspace(browser,{width:1280,height:1000,terminalMachines:machines,routes:f.routes})
     watch(w,f.box)
@@ -1075,26 +1100,135 @@ try {
       return answers.shift()??start(request)
     }
     try {
-      const {outcome}=await openOutcome(w)
+      await w.page.goto(base+'/factory')
+      await w.page.getByRole('complementary',{name:'Projects'}).getByRole('button',{name:/^notes\b/}).first().click()
+      await w.page.getByRole('button',{name:'New Factory outcome in notes',exact:true}).click()
+      const outcome=w.page.getByRole('region',{name:'New Factory outcome',exact:true})
+      await expect(outcome.getByRole('combobox',{name:'Project',exact:true})).toHaveValue('p-notes')
       await outcome.getByRole('textbox',{name:'Outcome',exact:true}).fill(objective)
       await outcome.getByRole('combobox',{name:'Project',exact:true}).selectOption('p-billing')
       await outcome.getByRole('button',{name:'Write the plan myself',exact:true}).click()
-      await outcome.getByRole('textbox',{name:'Pipeline 1 title',exact:true}).fill('Whole export')
-      await outcome.getByRole('textbox',{name:'Pipeline 1 prompt',exact:true}).fill('Build the CSV export end to end. Raise a pull request. Do not merge.')
+      const title=outcome.getByRole('textbox',{name:'Pipeline 1 title',exact:true}),prompt=outcome.getByRole('textbox',{name:'Pipeline 1 prompt',exact:true}),words='Build the CSV export end to end. Raise a pull request. Do not merge.'
+      await title.fill('Whole export')
+      await prompt.fill(words)
+      const kept=async()=>{await expect(title).toHaveValue('Whole export');await expect(prompt).toHaveValue(words);expect(new URL(w.page.url()).search).toBe('?outcome=1&project=p-notes')}
       const approve=outcome.getByRole('button',{name:'Review 1 pipeline',exact:true})
       await approve.click()
       await outcome.getByRole('button',{name:/^Approve and start/}).click()
       await expect(outcome.getByRole('alert')).toHaveText('Reet could not be reached. It may not have arrived. Trying again is safe: it starts once.')
+      await kept()
       await approve.click()
       await outcome.getByRole('button',{name:/^Approve and start/}).click()
       await expect(outcome.getByRole('alert')).toHaveText('That plan was refused.')
+      await kept()
       await approve.click()
       await outcome.getByRole('button',{name:/^Approve and start/}).click()
-      await expect(outcome.getByRole('button',{name:'Close and let it run',exact:true})).toBeVisible({timeout:20000})
+      await startedOn(w.page,'Whole export',`${oid}.a`)
+      await expect(w.page.locator('.scope strong')).toHaveText('billing')
+      await expect(w.page.locator(`#pipeline-${oid}-a`)).toBeInViewport()
       expect(sent).toHaveLength(3)
       for(const id of sent)expect(id).toMatch(/^[0-9a-f]{32}$/)
       expect(sent[1]).toBe(sent[0]);expect(sent[2]).not.toBe(sent[1])
       expect(f.box.approved).toHaveLength(1);expect(w.errors).toEqual([])
+    } finally { await w.context.close() }
+  }
+  // Back goes to the page from before the form, Home or the Factory, and does not open the form again; nor does Forward. The
+  // next form is empty.
+  const startOwn=async outcome=>{
+    await outcome.getByRole('textbox',{name:'Outcome',exact:true}).fill(objective)
+    await outcome.getByRole('combobox',{name:'Project',exact:true}).selectOption('p-billing')
+    await outcome.getByRole('button',{name:'Write the plan myself',exact:true}).click()
+    await outcome.getByRole('textbox',{name:'Pipeline 1 title',exact:true}).fill('Whole export')
+    await outcome.getByRole('textbox',{name:'Pipeline 1 prompt',exact:true}).fill('Build the CSV export end to end. Raise a pull request. Do not merge.')
+    await outcome.getByRole('button',{name:'Review 1 pipeline',exact:true}).click()
+    await outcome.getByRole('button',{name:/^Approve and start/}).click()
+    await startedOn(outcome.page(),'Whole export',`${oid}.a`)
+  }
+  for(const home of [true,false]){
+    const f=fixture(),health={serverNow:Date.now(),machines:[{...machines[0],state:'connected'}]}
+    const w=await openWorkspace(browser,{width:home?1280:390,height:844,touch:!home,terminalMachines:machines,routes:{...f.routes,'/api/v2/machines/health':health}}),page=w.page
+    try {
+      const opener=page.getByRole('button',{name:home?'Deliver a change':'New Factory outcome',exact:true}),outcome=page.getByRole('region',{name:'New Factory outcome',exact:true})
+      await page.goto(base+(home?'/':'/factory'))
+      await opener.click()
+      await startOwn(outcome)
+      await page.goBack()
+      if(home)await expect(opener).toBeVisible()
+      else await expect(page.getByRole('region',{name:'Working',exact:true})).toBeVisible()
+      expect(await page.evaluate(()=>location.pathname+location.search)).toBe(home?'/':'/factory')
+      await expect(outcome).toHaveCount(0)
+      await page.goForward()
+      await expect(page.getByRole('heading',{name:'Whole export',exact:true,level:2})).toBeVisible()
+      await expect(outcome).toHaveCount(0)
+      if(!home)await page.getByRole('button',{name:'‹ Factory',exact:true}).click()
+      await page.getByRole('button',{name:'New Factory outcome',exact:true}).click()
+      await expect(outcome.getByRole('textbox',{name:'Outcome',exact:true})).toHaveValue('')
+      await expect(outcome.getByRole('button',{name:'Resume pipeline edits'})).toHaveCount(0)
+      expect(f.box.approved).toHaveLength(1);expect(w.errors).toEqual([])
+    } finally { await w.context.close() }
+  }
+  // On a phone ‹ Factory goes to the list, and the browser's Back then leaves the page with one press: after a form from the
+  // Factory's own button, and after one that began on Home.
+  for(const home of [true,false]){
+    const f=fixture(),w=await openWorkspace(browser,{width:390,height:844,touch:true,terminalMachines:machines,routes:{...f.routes,'/api/v2/machines/health':{serverNow:Date.now(),machines:[{...machines[0],state:'connected'}]}}}),page=w.page
+    try {
+      await page.goto(base+(home?'/':'/notifications'))
+      if(!home)await page.goto(base+'/factory')
+      await page.getByRole('button',{name:home?'Deliver a change':'New Factory outcome',exact:true}).click()
+      await startOwn(page.getByRole('region',{name:'New Factory outcome',exact:true}))
+      await page.getByRole('button',{name:'‹ Factory',exact:true}).click()
+      await expect(page.getByRole('region',{name:'Working',exact:true})).toBeVisible()
+      expect(new URL(page.url()).search).toBe('')
+      await page.goBack()
+      await expect.poll(()=>new URL(page.url()).pathname).toBe(home?'/':'/notifications')
+      expect(w.errors).toEqual([])
+    } finally { await w.context.close() }
+  }
+  // A window that is made narrow after the start, where the form was opened over a chosen pipeline: what is under it in the
+  // history is that pipeline and not the list, and ‹ Factory shows the list all the same.
+  {
+    const f=fixture(),w=await openWorkspace(browser,{width:1280,height:844,terminalMachines:machines,routes:f.routes}),page=w.page
+    try {
+      await page.goto(base+'/factory')
+      for(let n=0;n<2;n++){
+        await page.getByRole('button',{name:'New Factory outcome',exact:true}).click()
+        await startOwn(page.getByRole('region',{name:'New Factory outcome',exact:true}))
+      }
+      await page.setViewportSize({width:390,height:844})
+      await page.getByRole('button',{name:'‹ Factory',exact:true}).click()
+      await expect(page.getByRole('region',{name:'Working',exact:true})).toBeVisible()
+      expect(new URL(page.url()).search).toBe('')
+      expect(w.errors).toEqual([])
+    } finally { await w.context.close() }
+  }
+  // Narrowed to a group, the page stays on it while the outcome's project is in it, and else moves to that project.
+  for(const [member,shown] of [['p-billing','Client work'],['p-notes','billing']]){
+    const f=fixture(),w=await openWorkspace(browser,{width:1280,height:844,terminalMachines:machines,routes:{...f.routes,
+      '/api/v2/folder-projects':{projects:projects.map(project=>project.id===member?{...project,groupId:'g1'}:project),savedWaiting:0},
+      '/api/v2/project-groups':{groups:[{id:'g1',name:'Client work',colour:'',position:0,createdAt:now,updatedAt:now,version:1}]}}}),page=w.page
+    try {
+      await page.goto(base+'/factory')
+      await page.locator('aside.rail .group-name').filter({hasText:'Client work'}).click()
+      await expect(page.locator('.scope strong')).toHaveText('Client work')
+      await page.getByRole('button',{name:'New Factory outcome',exact:true}).click()
+      await startOwn(page.getByRole('region',{name:'New Factory outcome',exact:true}))
+      await expect(page.locator('.scope strong')).toHaveText(shown)
+      await expect(page.locator(`#pipeline-${oid}-a`)).toBeInViewport()
+      expect(w.errors).toEqual([])
+    } finally { await w.context.close() }
+  }
+  // Start comes before the page's first read, of the outcomes and of the projects: the outcome is there all the same, and the
+  // project that the form's address named does not hide it afterwards.
+  {
+    let release;const first=new Promise(done=>release=done)
+    const f=fixture(),w=await openWorkspace(browser,{width:1280,height:844,terminalMachines:machines,routes:f.routes,gates:{'/api/v2/machines/health':first}}),page=w.page
+    f.box.hold=first
+    try {
+      await page.goto(base+'/factory?outcome=1&project=p-notes')
+      await startOwn(page.getByRole('region',{name:'New Factory outcome',exact:true}))
+      release();await expect(page.getByRole('complementary',{name:'Projects'}).getByRole('button',{name:/^notes\b/}).first()).toBeVisible()
+      await expect(page.locator(`#pipeline-${oid}-a`)).toBeVisible();await expect(page.locator('.scope')).toHaveCount(0)
+      expect(w.errors).toEqual([])
     } finally { await w.context.close() }
   }
   // Launch readiness: before Approve each stage says the machine, agent, model, effort, where the choice came from and

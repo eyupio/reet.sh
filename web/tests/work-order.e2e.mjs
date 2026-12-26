@@ -1,6 +1,6 @@
 import {chromium,expect} from '@playwright/test'
 import {mkdir,readFile,writeFile} from 'node:fs/promises'
-import {openWorkspace} from './helpers/workspace.mjs'
+import {openWorkspace,startedOn} from './helpers/workspace.mjs'
 
 // A work order pasted into New Factory outcome: the controller reads it (POST /api/v2/gaffer/work-orders/check, answered
 // here as the server answers it) and the plan review opens filled in. Its crew is a suggestion for this outcome only,
@@ -43,8 +43,10 @@ const steerText=`---\nreet: work-order/1\ncontinues: ${oid}\n---\n\n## Send back
 const steering=[{kind:'sendBack',pipelineKey:'a',pipelineTitle:'Export API',stage:'code',stageInHand:'code',stageIndex:0,text:'The permission check is missing.',line:6},{kind:'tell',pipelineKey:'b',pipelineTitle:'Export UI',stage:'',stageInHand:'review',stageIndex:1,text:'Use the existing CSV writer in internal/export; do not add a dependency.',line:10}]
 const steerWithPipeline=steerText+'\n## Pipeline: Export endpoint\n\nAdd the endpoint.\n'
 function fixture({machines=everyAgent,reportsProject=true,withOutcome=false,crew=savedCrew,crewFails=false,accountsFail=false,two=false}={}){
-  const box={checks:[],approved:[],added:[],options:[],revision:3,finished:false,calls:[],refuse:{}}
-  const outcome=two?{...running,sessions:[...running.sessions,second]}:running
+  const box={checks:[],approved:[],added:[],others:[],options:[],revision:3,finished:false,calls:[],refuse:{}}
+  const outcome=two?{...running,images:['/home/dev/launch-uploads/ledger.png'],sessions:[...running.sessions,second]}:running
+  // The outcome once pipelines were added to it. `others` are somebody else's, added just before.
+  const added=()=>({...outcome,revision:4,sessions:[...outcome.sessions,...box.others,...box.added.at(-1).sessions.map((s,n)=>({key:'bcd'[n+(two?1:0)],title:s.title,prompt:s.prompt,state:'waiting',note:'Waiting its turn.',updatedAt:now,stage:0,stages:[]}))]})
   const routes={
     '/api/v2/gaffer/providers':{providers:[provider],presets:[],available:true,canUseLocal:true,maxProviders:12},
     '/api/v2/gaffer/crew':crewFails?{status:500,json:{error:'The crew could not be read.'}}:{crew,saved:true,tiers:['light','standard','heavy'],defaults:{}},
@@ -75,20 +77,20 @@ function fixture({machines=everyAgent,reportsProject=true,withOutcome=false,crew
       const named=/(?:^|[\r\n])project: ([^\r\n]*)/.exec(text)?.[1],known={'reports-api':'p-reports',billing:'p-billing'}
       // An order that is read without continues, as a server that took a lone \r for no line end would read it.
       if(text.includes('read-as-new'))return{...empty,order,projectId:'p-reports'}
-      if(text.includes('continues:')){const {crew:_,...rest}=order;return{...empty,order:{...rest,objective:'',project:named,continues:oid},projectId:known[named]??''}}
+      if(text.includes('continues:')){const {crew:_,...rest}=order;return{...empty,order:{...rest,sessions:text.includes('## Pipeline: Export docs')?[...rest.sessions,{...rest.sessions[0],title:'Export docs'}]:rest.sessions,objective:'',project:named,continues:oid},projectId:known[named]??''}}
       return reportsProject?{...empty,order,projectId:'p-reports'}:{...empty,order,notes:['No project of yours is called “reports-api”. Choose a project when you approve it.']}
     },
     '/api/v2/gaffer/outcomes':r=>{
-      if(r.method()!=='POST')return {outcomes:withOutcome?[outcome]:[]}
+      if(r.method()!=='POST')return {outcomes:withOutcome?[box.added.length?added():outcome]:[]}
       const input=r.postDataJSON();box.approved.push(input)
       return {status:201,json:{id:oid,...(input.managerReview?{controllerId:9,controllerName:'Night shift'}:{}),revision:1,objective:input.objective,state:'settled',note:'',agentId:'a1',projectId:input.projectId,projectName:'reports-api',dir:'/work/reports-api',tool:input.tool,providerId:pid,maxReviews:12,hours:24,sessions:input.sessions.map((s,n)=>({key:'abcde'[n],title:s.title,prompt:s.prompt,state:'following',note:'Started and followed.',updatedAt:now,stage:0,stages:[]})),createdAt:now,updatedAt:now}}
     },
     // `revision` moves as a running outcome's does; `finished` is the outcome finishing while the person reads.
     [`/api/v2/gaffer/outcomes/${'f'.repeat(32)}`]:{...running,id:'f'.repeat(32),objective:'Tidy the billing page'},
-    [`/api/v2/gaffer/outcomes/${oid}`]:()=>two?{...outcome,revision:box.revision+box.calls.length}:box.added.length?{...running,revision:box.revision+1,sessions:[...running.sessions,{key:'b',title:'Export endpoint',prompt:'p',state:'following',note:'Started and followed.',updatedAt:now,stage:0,stages:[]}]}:{...running,revision:box.revision,sessions:running.sessions.map(piece=>box.finished?{...piece,state:'done'}:piece)},
+    [`/api/v2/gaffer/outcomes/${oid}`]:()=>two?{...outcome,revision:box.revision+box.calls.length}:{...running,revision:box.revision,sessions:running.sessions.map(piece=>box.finished?{...piece,state:'done'}:piece)},
     // Tell and Send back as the Factory page's own buttons send them; `refuse` answers one as the server does once its pipeline moved.
     ...Object.fromEntries(['a','b'].flatMap(key=>['tell','back'].map(kind=>[`/api/v2/gaffer/outcomes/${oid}/sessions/${key}/${kind}`,r=>{const body=r.postDataJSON();box.calls.push({kind,key,body});const no=box.refuse[`${key}/${kind}`];return no?{status:409,json:{error:no}}:kind==='tell'?{message:{id:'m1',state:'queued'}}:{...outcome,revision:box.revision+box.calls.length}}]))),
-    [`/api/v2/gaffer/outcomes/${oid}/sessions`]:r=>{box.calls.push({kind:'add',body:r.postDataJSON()});box.added.push(r.postDataJSON());return{...running,revision:4,sessions:[...running.sessions,{key:'b',title:'Export endpoint',prompt:'p',state:'waiting',note:'Waiting its turn.',updatedAt:now,stage:0,stages:[]}]}},
+    [`/api/v2/gaffer/outcomes/${oid}/sessions`]:r=>{box.calls.push({kind:'add',body:r.postDataJSON()});box.added.push(r.postDataJSON());return added()},
   }
   return {box,routes,machines}
 }
@@ -527,8 +529,9 @@ try{
       await page.locator('.launch-page, dialog[open] [data-shell-body]').last().evaluate(el=>el.closest('dialog') ? el.scrollTo(0,0) : window.scrollTo(0,0))
       await page.mouse.move(0,0);await page.screenshot({path:`${shots}/add-${width}-${theme}.png`})
       if(width===1440&&theme==='light'){
-        // The outcome moved on while the person read: the add goes to it as it now stands.
-        f.box.revision=7
+        // The outcome moved on while the person read: the add goes to it as it now stands. Somebody else's pipeline comes in
+        // just before the person's own.
+        f.box.revision=7;f.box.others=[{key:'z',title:'Added from another page',prompt:'Tidy up.',state:'waiting',note:'Waiting its turn.',updatedAt:now,stage:0,stages:[]}]
         await approve.click()
         await expect.poll(()=>f.box.added.length).toBe(1)
         const body=f.box.added[0]
@@ -540,7 +543,10 @@ try{
         expect(body.sessions[0].stages[1].brief).toBe('Write rows as they are read, never the whole file in memory.')
         expect(JSON.stringify(body)).not.toMatch(/"(yolo|trust|autoMerge)":true/)
         expect(f.box.approved).toEqual([])
-        await expect(dialog.getByRole('list',{name:'Outcome sessions',exact:true})).toContainText('Export endpoint')
+        // The Factory opens on the pipeline that the person added, and Back goes to the page from before the form.
+        await startedOn(page,'Export endpoint',`${oid}.b`)
+        await expect(page.locator(`#pipeline-${oid}-b`)).toHaveClass(/\bselected\b/)
+        await page.goBack();await expect.poll(()=>new URL(page.url()).search).toBe('');await expect(dialog).toHaveCount(0)
       }
       expect(w.errors).toEqual([])
     }finally{await w.context.close()}
@@ -1025,7 +1031,10 @@ try{
       await page.screenshot({path:`${sheetShots}/confirm-mcp.png`})
       await handover.click()
       await expect.poll(()=>f.box.approved.length).toBe(1)
+      // The form stays, on what the person still has to do: give the agent its prompt.
       await expect(dialog.getByRole('textbox',{name:'Controller prompt'})).toHaveValue(new RegExp(oid+'.*Do not start another one'))
+      await expect(dialog.getByRole('list',{name:'Outcome sessions',exact:true}).getByRole('listitem')).toHaveCount(1)
+      expect(new URL(page.url()).search).toBe('?outcome=1')
       expect(checked[0].connection).toBe(9)
       expect(f.box.approved[0].managerReview).toEqual({...checked[0],revision:'a'.repeat(64)})
       expect(f.box.approved[0].requestId).toBe('a'.repeat(32))
@@ -1391,7 +1400,12 @@ try{
   for(const [width,theme] of [[390,'dark'],[1440,'light'],[390,'light'],[1440,'dark']]){
     const f=fixture({withOutcome:true}),w=await openWorkspace(browser,{width,height:width<500?844:1000,theme,touch:width<1000,terminalMachines:f.machines,routes:f.routes}),page=w.page
     try{
-      await page.goto(`${base}/factory?pipeline=${oid}.a`)
+      // On one of the phones the pipeline is opened from the list, on a page that has another before it.
+      const listed=width<500&&theme==='light'
+      if(listed){
+        await page.goto(base+'/notifications');await page.goto(base+'/factory')
+        await page.getByRole('button',{name:/^Working/}).click();await page.getByRole('button',{name:/^Details and other actions for/}).first().click()
+      } else await page.goto(`${base}/factory?pipeline=${oid}.a`)
       const row=page.getByRole('group',{name:'Work with your agent',exact:true})
       const copy=row.getByRole('button',{name:'Copy for your agent',exact:true}),pasteIt=row.getByRole('button',{name:'Paste a work order',exact:true})
       await expect(copy).toBeVisible();await expect(pasteIt).toBeVisible()
@@ -1407,23 +1421,51 @@ try{
       const dialog=page.getByRole('dialog',{name:'Add to an outcome',exact:true})
       const box=dialog.getByRole('textbox',{name:'Work order',exact:true})
       await expect(box).toBeFocused()
-      await box.fill(example)
+      await box.fill(example+'\n## Pipeline: Export docs\n\nSay in the docs how to export.\n')
       await expect(dialog.getByText('This work order will add to “Add CSV export to the reports page”.',{exact:true})).toBeVisible()
       await dialog.getByRole('button',{name:'Read the work order',exact:true}).click()
       await expect(dialog.getByRole('heading',{name:'Add to “Add CSV export to the reports page”',exact:true})).toBeVisible()
       // Sent as a continuation of this outcome, line for line, its crew left out and said so.
       expect(f.box.checks.at(-1).split('\n').slice(0,6)).toEqual(['---','reet: work-order/1',`continues: ${oid}`,'project: reports-api','','---'])
       await expect(dialog.getByRole('list',{name:'Notes on the work order',exact:true})).toContainText('The work order’s crew: line is left out.')
-      if(width===1440&&theme==='light'){
+      if(theme==='light'){
         await dialog.getByRole('button',{name:'Approve and add',exact:true}).click()
         await expect.poll(()=>f.box.added.length).toBe(1)
-        await dialog.getByRole('button',{name:/^(Back to the Factory|Close and let it run)$/}).click()
-        await expect(pasteIt).toBeFocused()
+        // The page opens on the first of the two.
+        await startedOn(page,'Export endpoint',`${oid}.b`)
+        if(listed){
+          await page.getByRole('button',{name:'‹ Factory',exact:true}).click()
+          await expect.poll(()=>new URL(page.url()).search).toBe('')
+        }
+        await expect(page.locator(`#pipeline-${oid}-b`)).toBeInViewport()
+        // The list is the page's first entry, so one press of Back leaves it.
+        if(listed){await page.goBack();await expect.poll(()=>new URL(page.url()).pathname).toBe('/notifications')}
       }
       expect(w.errors).toEqual([])
     }finally{await w.context.close()}
   }
   console.log('ok - the outcome’s Work with your agent row, and pasting a work order on it')
+  // With a ticked action the dialog stays, on what was done line by line, whether or not pipelines are added too. Its button
+  // brings the focus back to Paste a work order.
+  for(const [text,approve] of [[steerText,'Approve 2 actions'],[steerWithPipeline,'Approve 2 actions and add']]){
+    const f=fixture({withOutcome:true,two:true}),w=await openWorkspace(browser,{width:1440,height:1000,theme:'light',terminalMachines:f.machines,routes:f.routes}),page=w.page
+    try{
+      await page.goto(`${base}/factory?pipeline=${oid}.a`)
+      const pasteIt=page.getByRole('group',{name:'Work with your agent',exact:true}).getByRole('button',{name:'Paste a work order',exact:true})
+      await pasteIt.click()
+      const dialog=page.getByRole('dialog',{name:'Add to an outcome',exact:true})
+      await dialog.getByRole('textbox',{name:'Work order',exact:true}).fill(text)
+      await dialog.getByRole('button',{name:'Read the work order',exact:true}).click()
+      await dialog.getByRole('button',{name:approve,exact:true}).click()
+      await expect(dialog.locator('section.applied')).toBeFocused()
+      // With a pipeline added, the outcome is shown under what was done, with the images that it was started with.
+      await expect(dialog.getByRole('list',{name:'Images attached to the outcome',exact:true}).getByRole('listitem')).toHaveText(approve.endsWith('add')?['ledger.png']:[])
+      await dialog.getByRole('button',{name:'Back to the Factory',exact:true}).click()
+      await expect(dialog).toHaveCount(0);await expect(pasteIt).toBeFocused()
+      expect(new URL(page.url()).search).toBe(`?pipeline=${oid}.a`)
+      expect(w.errors).toEqual([])
+    }finally{await w.context.close()}
+  }
   // One that continues another outcome is refused, naming it.
   {
     const f=fixture({withOutcome:true}),w=await openWorkspace(browser,{width:390,height:844,theme:'light',touch:true,terminalMachines:f.machines,routes:f.routes}),page=w.page

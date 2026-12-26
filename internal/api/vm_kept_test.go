@@ -5,10 +5,12 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/eyupio/reet.sh/internal/store"
+	"github.com/eyupio/reet.sh/internal/terminalbroker"
 	"github.com/eyupio/reet.sh/internal/terminalproto"
 )
 
@@ -352,5 +354,167 @@ func TestStartingAndDestroyingAVMNeedABrowserSession(t *testing.T) {
 	}
 	if got := f.vmRecord(t, vm.ID); got.KeptAt == 0 || got.GoneAt != 0 {
 		t.Fatalf("the VM changed: %+v", got)
+	}
+}
+
+// A stop writes only its outcome's state. A pipeline that nothing was sent for still says waiting or starting then, and
+// is done with its VM all the same, as one that failed is.
+func TestTheSweepEndsTheVMOfAPipelineThatAStopLeftUnstarted(t *testing.T) {
+	for name, c := range map[string]struct {
+		outcome string
+		piece   store.GafferOutcomeSession
+		inUse   bool
+	}{
+		"waiting":                      {"stopped", store.GafferOutcomeSession{State: "waiting"}, false},
+		"starting":                     {"stopped", store.GafferOutcomeSession{State: "starting"}, false},
+		"with a request in flight":     {"stopped", store.GafferOutcomeSession{State: "starting", UnsureRequest: "sent"}, true},
+		"with a session":               {"stopped", store.GafferOutcomeSession{State: "starting", SessionID: "begun"}, true},
+		"between two stages":           {"stopped", store.GafferOutcomeSession{State: "advancing"}, true},
+		"in an outcome still starting": {"starting", store.GafferOutcomeSession{State: "waiting"}, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f, vm, _, o := vmToRetry(t, terminalproto.VMEndResult{DiskBytes: 1 << 30})
+			o, err := f.st.UpdateGafferOutcomeFor(f.uid, o.ID, o.Revision, func(o *store.GafferOutcome) bool {
+				piece := &o.Sessions[0]
+				o.State, piece.State, piece.SessionID, piece.UnsureRequest = c.outcome, c.piece.State, c.piece.SessionID, c.piece.UnsureRequest
+				return true
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			f.srv.s.sweepTemporaryProjects(later())
+			f.srv.s.sweepTemporaryProjects(later().Add(temporaryGrace))
+			if c.inUse {
+				if sent := f.vmEndsSent(); len(sent) != 0 {
+					t.Fatalf("ended while in use: %+v", sent)
+				}
+				return
+			}
+			if sent := f.vmEndsSent(); len(sent) != 1 || sent[0] != (terminalproto.VMEnd{Name: "vm-1", Keep: true}) || f.vmRecord(t, vm.ID).KeptBecause != vmKeptToRetry {
+				t.Fatalf("the host was asked %+v", sent)
+			}
+			f.peers[vm.ID].Close()
+			<-f.peers[vm.ID].Done()
+			f.srv.s.sweepTemporaryProjects(later().Add(3 * temporaryGrace))
+			if sent := f.vmEndsSent(); len(sent) != 1 {
+				t.Fatalf("destroyed while its pipeline can still be tried again: %+v", sent)
+			}
+			if _, err := f.srv.s.gafferProviders.ArchiveOutcome(f.uid, o.ID, o.Revision, true); err != nil {
+				t.Fatal(err)
+			}
+			f.srv.s.sweepTemporaryProjects(later().Add(3*temporaryGrace + time5))
+			if sent := f.vmEndsSent(); len(sent) != 2 || sent[1] != (terminalproto.VMEnd{Name: "vm-1"}) {
+				t.Fatalf("once it was put away the host was asked %+v", sent)
+			}
+		})
+	}
+}
+
+// vmOfAStoppedOutcome is a VM whose outcome was stopped while it was made, and so has no session. tryAgain is the person's
+// press, and until waits for what comes of it.
+func vmOfAStoppedOutcome(t *testing.T) (f *browseAPI, tryAgain func(), until func(string, func() bool)) {
+	t.Helper()
+	cloning, finish := make(chan struct{}), make(chan struct{})
+	clones, cloneEnds := sync.OnceFunc(func() { close(cloning) }), sync.OnceFunc(func() { close(finish) })
+	t.Cleanup(cloneEnds)
+	f = vmCloneFixture(t, vmCloneHost{caps: func(c *terminalproto.Capabilities) { c.VMAgain = true }, guest: chatting, clone: func() terminalproto.Body {
+		clones()
+		<-finish
+		return cloned("acme", "site")
+	}})
+	like, factory := f.savedLike(t, "acme/site"), f.srv.s.gafferProviders
+	o, err := f.st.CreateGafferOutcomeFor(f.uid, store.GafferOutcome{ID: terminalbroker.ID(), Objective: "Ship it", EachInVM: true, ProjectID: like.ID, AgentID: f.agent, Dir: like.Dir, Tool: "opencode", Trust: true,
+		Sessions: []store.GafferOutcomeSession{{Key: "a", Title: "Part", Prompt: "Do it.", RequestID: terminalbroker.ID()}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	read := func() store.GafferOutcome {
+		t.Helper()
+		o, err := f.st.GafferOutcomeFor(f.uid, o.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return o
+	}
+	stop := func() {
+		t.Helper()
+		if _, err := factory.StopOutcome(f.uid, o.ID, read().Revision); err != nil {
+			t.Fatal(err)
+		}
+	}
+	tryAgain = func() {
+		t.Helper()
+		if _, err := factory.RetryPipeline(f.uid, o.ID, "a", read().Revision); err != nil {
+			t.Fatal(err)
+		}
+	}
+	until = func(what string, there func() bool) {
+		t.Helper()
+		for deadline := time.Now().Add(15 * time.Second); !there(); time.Sleep(5 * time.Millisecond) {
+			if time.Now().After(deadline) {
+				t.Fatalf("no %s: %+v", what, read().Sessions[0])
+			}
+		}
+	}
+	// Another try wakes the controller, which looks at a new outcome only every ten seconds.
+	stop()
+	tryAgain()
+	select {
+	case <-cloning:
+	case <-time.After(15 * time.Second):
+		t.Fatalf("no clone: %+v", read().Sessions[0])
+	}
+	stop()
+	cloneEnds()
+	until("microVM", func() bool { return read().Sessions[0].VM.State == "ready" })
+	return f, tryAgain, until
+}
+
+func TestAVMMadeForAStoppedOutcomeIsKeptForAnotherTry(t *testing.T) {
+	f, tryAgain, until := vmOfAStoppedOutcome(t)
+	vm := f.onlyVM(t)
+	name := f.vmAsked(t)
+	f.srv.s.sweepTemporaryProjects(later())
+	f.srv.s.sweepTemporaryProjects(later().Add(temporaryGrace))
+	if ended := f.ended(); len(ended) != 1 || ended[0] != (terminalproto.VMEnd{Name: name, Keep: true}) || f.vmRecord(t, vm.ID).KeptBecause != vmKeptToRetry {
+		t.Fatalf("the host was asked %+v, and the VM is %+v", ended, f.vmRecord(t, vm.ID))
+	}
+	f.peers[vm.ID].Close()
+	<-f.peers[vm.ID].Done()
+	f.answering(func(body terminalproto.Body) terminalproto.Body {
+		if op, ok := body.(terminalproto.VMMake); ok && op.Again {
+			caps := repoCloneCaps()
+			chatting(&caps)
+			f.connect(t, vm.ID, caps)
+		}
+		return terminalproto.VMMakeResult{}
+	})
+	if len(f.createsSent()) != 0 {
+		t.Fatalf("a session was started after the stop: %+v", f.createsSent())
+	}
+	tryAgain()
+	until("session", func() bool { return len(f.createsSent()) > 0 })
+	if sent := f.vmMakesSent(); len(sent) != 2 || sent[1] != (terminalproto.VMMake{Name: name, Again: true}) {
+		t.Fatalf("the host was asked %+v", sent)
+	}
+	if sessions, err := f.st.TerminalSessionsFor(f.uid); err != nil || len(sessions) != 1 || sessions[0].AgentID != vm.ID {
+		t.Fatalf("the sessions: %+v %v", sessions, err)
+	}
+}
+
+// Destroyed since, by a person or by the scheduled clean-up, its VM is not there to go back to.
+func TestAStoppedPipelineWhoseVMWentGetsAnother(t *testing.T) {
+	f, tryAgain, until := vmOfAStoppedOutcome(t)
+	gone := f.onlyVM(t)
+	if why := f.srv.s.removeVM(f.uid, gone.ID, f.vmAsked(t), store.SyncAgent{ID: f.agent, Host: "studio"}); why != "" {
+		t.Fatal(why)
+	}
+	tryAgain()
+	until("session", func() bool { return len(f.createsSent()) > 0 })
+	if sent := f.vmMakesSent(); len(sent) != 2 || sent[1].Again || sent[1].Name == sent[0].Name {
+		t.Fatalf("the host was asked %+v", sent)
+	}
+	if sessions, err := f.st.TerminalSessionsFor(f.uid); err != nil || len(sessions) != 1 || sessions[0].AgentID != f.onlyVM(t).ID || sessions[0].AgentID == gone.ID {
+		t.Fatalf("the sessions: %+v %v", sessions, err)
 	}
 }

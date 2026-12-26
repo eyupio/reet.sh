@@ -38,7 +38,7 @@
 - **After Start the Factory opens on the outcome's first pipeline**, for an own plan, a template, and pipelines added to an outcome. The results page that has been there since 24 December stays where something on it is needed: the prompt to copy when an agent controls the outcome over MCP, and what a pasted work order did, line by line. (Picked by the owner, 25 December 2026.) Its list of attached images goes with it for the others; Confirm shows them before Start.
 - **A pipeline whose microVM is being made is "Starting".** Its saved state is still `waiting`, so today it says "Waiting its turn", also while it clones.
 - **Saving a step does not raise the outcome's revision.** The page's buttons send the revision they saw, and a step changes nothing that a person decides on. Without this, four more writes in the first minute would refuse presses that are taken today.
-- **Stop starting sessions starts nothing more, also while a microVM is made.** Today its agent is started once the microVM is there (seen in a test, 25 December). The microVM's name stays on the record, so Try again takes it up while it is there, and makes another where it has gone.
+- **Stop starting sessions starts nothing more, also while a microVM is made.** Today its agent is started once the microVM is there (seen in a test, 25 December). What the making came to stays on the record, so Try again uses the microVM that is there, and makes another where there is none or it has gone.
 - **The band is `StartSteps`, laid out in columns** where there is room for four, and in its rows where there is not. The list's bar is a small component of its own.
 - **Only pipelines in microVMs have steps.** One on the machine starts in a few seconds, and nothing reports its stages. It has the band with its sentence and prompt.
 - **What the agent will be told first** is the pipeline's own brief, as approved. The whole of it opens on demand, with a line that says what reet adds.
@@ -82,7 +82,7 @@ The steps' own sentences are those of `stepText`: "vm-42e0 is running on worksho
 
 ### Task 1: The pipeline's record keeps its steps
 
-**Files:** Modify `internal/store/store_gaffer_outcomes.go`, `internal/api/{start_steps.go,session_starts.go,gaffer_pipeline_vms.go,gaffer_outcomes.go}`, `internal/gaffer/outcome_vm.go`. Test `internal/store/store_gaffer_outcomes_test.go`, `internal/gaffer/outcome_vm_test.go`, `internal/api/vm_clone_test.go`, and the callers of `Make` in `internal/gaffer/outcome_queue_test.go` and `internal/api/vm_lifecycle_test.go`.
+**Files:** Modify `internal/store/store_gaffer_outcomes.go`, `internal/api/{start_steps.go,session_starts.go,gaffer_pipeline_vms.go}`, `internal/gaffer/outcome_vm.go`. Test `internal/store/store_gaffer_outcomes_test.go`, `internal/gaffer/outcome_vm_test.go`, `internal/api/vm_clone_test.go`, and the callers of `Make` in `internal/gaffer/outcome_queue_test.go` and `internal/api/vm_lifecycle_test.go`.
 
 **Interfaces:**
 - Produces in `store`:
@@ -97,8 +97,8 @@ type GafferPipelineVM struct {
 	Steps []StartStep `json:"steps,omitempty"` // Machine, Code, Skills, Agent
 }
 
-// SaveGafferVMStepsFor saves how far a pipeline's microVM is, only while its outcome is starting and the VM is
-// "preparing". It leaves the revision alone.
+// SaveGafferVMStepsFor saves how far a pipeline's microVM is, only while its outcome is starting, the pipeline "waiting" or
+// "starting" and the VM "waiting" or "preparing". It leaves the revision alone.
 func (s *Store) SaveGafferVMStepsFor(uid int64, id, key string, vm GafferPipelineVM) error
 
 // settleSteps ends the step a pipeline's start was at once the start is over, and begins it again on another try.
@@ -107,7 +107,6 @@ func (row *GafferOutcomeSession) settleSteps(stopped bool, at int64)
 
 - Produces in `api`: `type startStep = store.StartStep`; `func (j cloneJob) doneMarks() []stageMark` ("cloned", "noskills" if it went without them, "ready", all at `j.ended`), used by `runSessionStart` too.
 - Produces in `gaffer`: `Make(ctx, uid, host, projectID, resume string, progress func(store.GafferPipelineVM)) (store.GafferPipelineVM, error)`. `progress` gets Host, Name once known, Repo and Steps at every change. With an error, the VM it returns has the steps with the one that failed.
-- Produces in `GET /api/v2/gaffer/outcomes`: `readAt`, the server's clock in Unix ms.
 
 `settleSteps` acts on the first step that is not `done` or `skipped`, and is called for each pipeline in `updateGafferOutcomeFor`, where `Place` is settled:
 
@@ -116,7 +115,13 @@ func (row *GafferOutcomeSession) settleSteps(stopped bool, at int64)
 | has a session | `done`, ended `at` |
 | `failed` or `unfollowed`, no session | `failed`, ended `at` if it has no end yet |
 | `cancelled`, or its outcome is stopped | `stopped`, ended `at` |
-| `waiting` or `starting` again, its VM `ready` | `running`, began `at`, no end |
+| `waiting` again after `failed` or `stopped`, its VM `ready` | `waiting`, no times |
+| `starting`, its VM `ready`, that step `waiting` | `running`, began `at` |
+| first stage, no session, `waiting` or `starting`, its VM `ready`, every step over | Agent is `waiting` again, no times |
+| put back in line (`place` is `waiting`) while a step is at work | as in the rows for `failed` or `stopped`: nothing is at work on it |
+| `waiting` or `starting` again after `failed` or `stopped`, its VM not ready | all steps go; a VM that was `preparing` is `waiting`, with its name |
+
+A step that is `running` already keeps its beginning. The VM's `State` gains `waiting`: it is to be made, or taken up by its name, and nothing is at work on it. The first `progress` comes as `Make` begins, with Machine running.
 
 - [ ] **Step 1: Write the failing tests**
 
@@ -160,13 +165,14 @@ want := "machine done, code done, skills done, agent running"
 With a fake whose `Make` waits until it is let go:
 
 - `TestAPipelineSaysItWaitsForItsTurnToMakeAMicroVM`: while outcome one makes its first microVM, its second pipeline and the first of outcome two both have the sentence. Let go, both get a microVM. In an outcome on the machine the note is still "Waiting its turn.".
-- `TestStoppingWhileAMicroVMIsMadeStartsNothing`: `StopOutcome`, then let go. `r.starter.asked()` is empty; the view says `cancelled`, "Not started: this outcome was stopped first."; the record has the microVM's name; and Try again calls `Make` with it as `resume`.
+- `TestStoppingWhileAMicroVMIsMadeStartsNothing`: `StopOutcome`, then let go. `r.starter.asked()` is empty; the view says `cancelled`, "Not started: this outcome was stopped first."; the record has the microVM's name; and Try again calls `Make` with it as `resume`. In a second run Try again is pressed before `Make` is let go: `Make` is called once, and one agent starts.
+- `TestAStopJustBeforeTheLaunchStartsNothing`: the outcome is stopped after its microVM is ready and before the launch is written. Nothing is asked for.
 - `TestAStoppedOutcomeMakesNoMicroVMWhenItsTurnComes`: outcome two is stopped while it waits. `Make` is called once.
 
 - [ ] **Step 2: Run them and see them fail** (`go test ./internal/gaffer -run 'Turn|Stopp'`): the first on the note, the second with one launch asked for.
 - [ ] **Step 3: Implement**
 
-In `prepareVM`, `TryLock` first, and only where that fails write the note and then `Lock`. Its `set` writes nothing when `o.State == "stopped"`; the caller then ends as it does for any stop. That rule stays in `prepareVM`: in `setOutcomeSession` it would lose a launch that was sent and not answered.
+In `prepareVM`, `TryLock` first, and only where that fails write the note and then `Lock`. `retryPipeline` says the sentence too, for a pipeline that needs a microVM made. That write puts a VM left `preparing` by a restart back to `waiting`, with its name and no steps. It is left out where the pipeline says it already, or says that it waits for a microVM place, which is still true. After a stop (`o.State == "stopped"`) `prepareVM` writes nothing of the pipeline; the caller then ends as it does for any stop. What `Make` came to, and its name before that, is still recorded on the VM alone, `ready` or `failed`: Try again then uses the one that is there, and waits for a place where there is none. The write before a launch is sent (`outcome_runs.go`, "Starting the session…" with the request in flight) follows the same rule, for a stop between the two, unless a launch was sent already and not answered: that one is taken up. The rule does not go into `setOutcomeSession`: there it would lose a launch that was sent and not answered.
 
 - [ ] **Step 4: Run them and see them pass**, with `-race` and the whole package
 - [ ] **Step 5: Commit** "Start nothing once an outcome is stopped while its microVM is made"
@@ -178,7 +184,7 @@ In `prepareVM`, `TryLock` first, and only where that fails write the note and th
 **Files:** Create `web/src/lib/terminal/serverClock.svelte.ts`, `web/src/lib/factory/{pipelineStart.ts,StartLine.svelte,pipelineStart.test.mjs}`. Modify `web/src/lib/api.ts`, `terminal/StartSteps.svelte`, `factory/{factoryList.ts,WaitingItem.svelte,Factory.svelte}`. Test `factoryList.test.mjs`; suites `gaffer-factory`, `factory-pieces`, `start-page`, `home-waiting`.
 
 **Interfaces:**
-- Consumes: `vm.steps`, `vm.repo`, `readAt` of task 1; `stepText`, `stepTime`, `SessionStart`.
+- Consumes: `vm.steps`, `vm.repo` of task 1; `readAt` of `Factory.svelte`, the server's clock that comes with the goals in the same read; `stepText`, `stepTime`, `SessionStart`.
 - Produces:
 
 ```ts
@@ -190,15 +196,14 @@ export function pipelineStart(record: GafferOutcome, piece: GafferOutcomeSession
 ```
 
 - `ItemKind` gains `'starting'`: section `working`, chip "Starting".
-- `readGafferFactory` returns `readAt?: number`.
-- `WaitingItem` and `PipelineDetail` take `start?: SessionStart`; `Factory.svelte` makes them once, `starts: Map<string, SessionStart>` by item id.
+- `WaitingItem` takes `start?: SessionStart` (`PipelineDetail` does in task 4); `Factory.svelte` makes them once, `starts: Map<string, SessionStart>` by item id.
 - `StartLine` props: `start: SessionStart`.
 
 - [ ] **Step 1: Write the failing unit tests**
 
-`factoryList.test.mjs`: at its first stage and with no session, a pipeline is `starting` when its state is `starting`, or `waiting` with a VM that is `preparing`. It is `queued` when it waits with no VM, or with one that is not being made. At a later stage, or once it has its session, it is what it is now.
+`factoryList.test.mjs`: at its first stage and with no session, a pipeline is `starting` when its state is `starting`, or `waiting` with a VM that is `preparing` or has a step that is `running`. It is `queued` when it waits otherwise: with no VM, or with one that is `waiting`, `failed` or `ready` and no step at work. At a later stage, or once it has its session, it is what it is now.
 
-`pipelineStart.test.mjs`: with steps, no session and state `waiting`, `starting` or `failed`, it gives `where: 'vm'`, `from: 'github'`, the VM's name as its host, `repo`, the first stage's agent (or the outcome's), `now`, and `state` `starting` or `failed` with the VM's note, or else the pipeline's, as its sentence. `stepText` of it gives "Cloning eyupio/billing from GitHub…". Undefined: no steps, a session, a later stage, `cancelled`, or failed with an `unsureRequest`. Without a host it says "its machine".
+`pipelineStart.test.mjs`: with steps, no session and state `waiting`, `starting` or `failed`, it gives `where: 'vm'`, `from: 'github'`, the VM's name as its host, `repo`, the first stage's agent (or the outcome's), `now`, and `state` `starting` or `failed` with the VM's note, or else the pipeline's, as its sentence. `stepText` of it gives "Cloning eyupio/billing from GitHub…". Undefined: no steps, a session, a later stage, `cancelled`, failed with an `unsureRequest`, or waiting without being `starting` by the list's rule. Without a host it says "its machine".
 
 - [ ] **Step 2: Write the failing browser checks** in `gaffer-factory`, for an outcome of four: one working, one cloning since 27 s with its machine done in 21, one queued for its turn, one starting on the machine with no steps.
 
@@ -210,7 +215,7 @@ export function pipelineStart(record: GafferOutcome, piece: GafferOutcomeSession
 - [ ] **Step 3: Run them and see them fail**
 - [ ] **Step 4: Implement**
 
-In all three layouts of `WaitingItem`, `StartLine` stands in place of the stages. Compact has it inside its opener, so that all of the card opens the detail, and the opener's name gains the sentence without its clock; a queued or starting item with no steps shows `item.why` there. The bar is `aria-hidden`, and its running part moves as `StartSteps`' does. `Factory` takes its timer's guarded read into a function that a second timer of two seconds uses while an item is `starting`. Machine names come from the machines that `loadRail` reads.
+In all three layouts of `WaitingItem`, `StartLine` stands in place of the stages of a `starting` item. A failed one keeps its stages: its reason is there already. Compact has it inside its opener, so that all of the card opens the detail, and the opener's name gains the sentence without its clock; a queued or starting item with no steps shows `item.why` there, unless it only repeats the chip, as "Waiting its turn." does. The bar is `aria-hidden`, and its running part moves as `StartSteps`' does. `Factory` takes its timer's guarded read into a function that a second timer of two seconds uses while an item is `starting`. Machine names come from the machines that `loadRail` reads.
 
 - [ ] **Step 5: Run them and see them pass**, with the other suites named above
 - [ ] **Step 6: Commit** "Show the step a starting pipeline is at"
@@ -242,7 +247,7 @@ In all three layouts of `WaitingItem`, `StartLine` stands in place of the stages
 - [ ] **Step 2: Run them and see them fail**
 - [ ] **Step 3: Implement**
 
-`columns` is CSS only: a container of at least 640 px has a grid of four, with the bar under the mark and name, and the sentence under the bar. A step that is done has a full bar in `--good`, one to come an empty one. Under 640 px it is the rows that are there. `PipelineDetail` draws `PipelineStart` when the item is `starting` or has a `start`, in place of its "Nothing is needed from you." line; for a failed one it comes after what waits. The menu keeps its Stop.
+`columns` is CSS only: a container of at least 600 px has a grid of four, with the bar under the mark and name, and the sentence under the bar. A step that is done has a full bar in `--good`, one to come an empty one. Under 600 px it is the rows that are there. `PipelineDetail` draws `PipelineStart` when the item is `starting` or has a `start`, in place of its "Nothing is needed from you." line; for a failed one it comes after what waits. The menu keeps its Stop.
 
 - [ ] **Step 4: Run them and see them pass**, with `start-page` and `terminal-start`; look at both themes, both widths, and beside the approved drawing
 - [ ] **Step 5: Commit** "Show what a pipeline needs before its first stage"
@@ -254,7 +259,7 @@ In all three layouts of `WaitingItem`, `StartLine` stands in place of the stages
 **Files:** Modify `web/src/lib/GafferOutcome.svelte`, `web/src/lib/factory/Factory.svelte`. Test `gaffer-outcome`, `factory-templates`, `work-order`, `pathways-choice`, `factory-delivery`, `gaffer-factory`, `factory-controller`.
 
 **Interfaces:**
-- Produces: `GafferOutcome` gains `onopen: (record: GafferOutcome, key: string, problem: string) => void`. It calls it, in place of its results step, from `approve()` without a controlling agent, from `startFromTemplate()`, and from adding pipelines with no Tell or Send back ticked. `key` is the first pipeline that is new. `problem` is the sentence about images that were not uploaded, or empty.
+- Produces: `GafferOutcome` gains `onopen: (record: GafferOutcome, key: string, problem: string) => void`. It calls it, in place of its results step, from `approve()` without a controlling agent, from `startFromTemplate()`, and from adding pipelines with no Tell or Send back ticked. `key` is the first pipeline that the person added, found by its title. `problem` is the sentence about images that were not uploaded, or empty.
 - Produces in `Factory.svelte`: `openStarted(record: Outcome, key: string, problem: string)`.
 
 - [ ] **Step 1: Change the suites and see them fail**
@@ -269,7 +274,7 @@ In all three layouts of `WaitingItem`, `StartLine` stands in place of the stages
 
 - [ ] **Step 2: Implement**
 
-`openStarted` closes the form without going back in the history, puts the outcome in `records` at once, clears a scope that would hide it or moves it to the outcome's project, replaces the address (`outcome`, `project` and `review` go, `pipeline` comes, `fromHome` and `outcomeTemplate` leave the state), selects it, says `problem` as a failed notice, and then reads the page. On a narrow screen `pushed` is false, as for a page entered on a pipeline.
+`openStarted` closes the form without going back in the history, puts the outcome in `records` at once, clears a scope that would hide it or moves it to the outcome's project, replaces the address (`outcome`, `project` and `review` go, `pipeline` comes, `fromHome` and `outcomeTemplate` leave the state), selects it, says `problem` as a failed notice, and then reads the page. On a narrow screen `pushed` is true where the form had an entry of its own over the list, so that ‹ Factory goes back to it, and else as it was: false for a form that began on Home.
 
 - [ ] **Step 3: Run the seven suites and see them pass**
 - [ ] **Step 4: Commit** "Open the Factory on an outcome that was just started"

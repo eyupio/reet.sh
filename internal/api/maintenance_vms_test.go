@@ -79,6 +79,42 @@ func TestTheScheduledCleanUpLeavesAVMThatWasJustStartedAgain(t *testing.T) {
 	}
 }
 
+// A pipeline that can still be tried again in its VM keeps the disk: a run that comes before the look has shut the VM
+// down leaves it, however long ago it was last used, and its week starts when it is shut down.
+func TestTheScheduledCleanUpLeavesAVMToBeShutDownForAnotherTry(t *testing.T) {
+	for name, state := range map[string][2]string{"failed": {"started", "failed"}, "left unstarted by a stop": {"stopped", "starting"}} {
+		t.Run(name, func(t *testing.T) {
+			f, vm, _, o := vmToRetry(t, terminalproto.VMEndResult{DiskBytes: 1 << 30})
+			if _, err := f.st.UpdateGafferOutcomeFor(f.uid, o.ID, o.Revision, func(o *store.GafferOutcome) bool {
+				o.State, o.Sessions[0].State = state[0], state[1]
+				return true
+			}); err != nil {
+				t.Fatal(err)
+			}
+			f.writes(t, `UPDATE folder_projects SET created_at=?`, time.Now().Add(-8*aDay).UnixMilli())
+			f.swept(t, -2) // the first run only counts
+			f.srv.s.sweepTemporaryProjects(time.Now())
+			f.srv.s.sweepTemporaryProjects(time.Now().Add(2 * time5))
+			f.srv.s.runScheduledMaintenance(time.Now().Add(2 * time5))
+			if got := *f.srv.s.lastSweep(maintVMs); got.Removed+got.Failed != 0 || len(f.vmEndsSent()) != 0 {
+				t.Fatalf("before it was shut down: %+v, asked %+v", got, f.vmEndsSent())
+			}
+			f.srv.s.sweepTemporaryProjects(time.Now().Add(temporaryGrace))
+			if sent := f.vmEndsSent(); len(sent) != 1 || sent[0] != (terminalproto.VMEnd{Name: "vm-1", Keep: true}) {
+				t.Fatalf("the look asked %+v", sent)
+			}
+			f.peers[vm.ID].Close()
+			<-f.peers[vm.ID].Done()
+			if got := f.swept(t, 6); got != (sweepSummary{}) || len(f.vmEndsSent()) != 1 {
+				t.Fatalf("six days after it was shut down: %+v, asked %+v", got, f.vmEndsSent())
+			}
+			if got := f.swept(t, 8); got != (sweepSummary{Removed: 1}) || len(f.enrolled(t)) != 1 {
+				t.Fatalf("eight days after: %+v, asked %+v", got, f.vmEndsSent())
+			}
+		})
+	}
+}
+
 // The list's Destroy takes only a VM nothing uses at that moment, whatever the page last read. Machines' own Destroy,
 // which says how many sessions run there first, still takes one in use.
 func TestDestroyingAnUnusedVMLeavesOneThatCameIntoUse(t *testing.T) {

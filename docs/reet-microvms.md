@@ -269,7 +269,9 @@ These are not destroyed that way:
 
 - **A copied folder's VM.** Its work is [brought back](#work-that-comes-back) first, and the VM is kept if that fails.
 - **A Factory pipeline that stopped and can still be tried again.** After 30 minutes its VM is shut down and its disk
-  kept, so **Try again** finds the code as it was. It goes when the outcome is put away.
+  kept, so **Try again** finds the code as it was. That goes for one you stopped while its VM was being made as well. The
+  VM goes when the outcome is put away, or when the clean-up below finds that nothing has used it for 7 days. Where no
+  agent had started in it, **Try again** then makes another.
 - **A project you pressed Keep on**, and a VM made by hand. Those are yours to destroy.
 
 Under this rule is a [scheduled clean-up](machine-maintenance.md#microvms), which destroys what was left behind and has
@@ -335,13 +337,15 @@ still open a shell there; `reet agent lock` is what stops the controller.
 
 ## Factory outcomes
 
-**New Factory outcome** offers **Runs: On the machine / In a reet microVM** once the project (or a repository from
-GitHub) is on a machine that can host VMs, and it is on the machine unless you choose otherwise. Choosing a microVM
-gives each pipeline a VM of its own, made when its first stage starts and kept for its later stages, so pipelines do not
-share a disk or an installed tool. A plan with more pipelines than the machine has free places is refused at approval,
+**New Factory outcome** offers **Runs: In a reet microVM / On the machine** under **Advanced settings** once the project
+(or a repository from GitHub) is on a machine that can host VMs, and it is in a microVM unless you choose otherwise. Each
+pipeline then gets a VM of its own, made when its first stage starts and kept for its later stages, so pipelines do not
+share a disk or an installed tool. The Factory [shows each step](factory.md#while-a-pipeline-starts) while a VM is made.
+reet makes one at a time, so other pipelines wait for their turn. A plan with more pipelines than the machine has free places is refused at approval,
 and so is one with a merge stage when the machine hands its VMs no `GH_TOKEN`. A pipeline's VM is kept while the
 pipeline is at work, then destroyed by [the rule above](#a-vm-ends-when-its-work-is-done), with anything in its clone that is not on GitHub.
-Outcomes started from a work order or over MCP run on the machine.
+Outcomes started from a work order or a template on the web run on the machine. Over MCP `each_in_vm` decides, as [said
+above](#from-claude).
 
 ## Fenced VMs
 

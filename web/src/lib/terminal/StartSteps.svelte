@@ -1,16 +1,20 @@
 <script lang="ts">
-  import { tick, untrack } from 'svelte'
+  import { tick } from 'svelte'
   import Sentence from '../Sentence.svelte'
+  import StartSaid from './StartSaid.svelte'
   import type { SessionStart, StartStep } from './api'
   import { look, terminalPaint } from './appearance'
-  import { clock, startActions, startHeading, stepText, stepTime, took, vmName, type StartAction } from './starts'
+  import { serverClock } from './serverClock.svelte'
+  import { clock, startActions, startHeading, stepAt, stepText, stepTime, took, vmName, type StartAction } from './starts'
 
   // The steps of a start, with what can be done about it. The frame changes how they look and nothing else.
-  let { start, frame, alone = false, runs = false, project, busy = false, lost = '', onact }: {
+  let { start, frame, alone = false, columns = false, runs = false, project, busy = false, lost = '', onact }: {
     start: SessionStart
     frame: 'card' | 'terminal'
     /** The steps and no more, for what has its own frame and heading. In a terminal's frame the start is over, and they scroll. */
     alone?: boolean
+    /** With `alone`: a column for each step where there is room for them. */
+    columns?: boolean
     /** `sessionRuns` of it. */
     runs?: boolean
     /** The name of its project, once that is known. */
@@ -19,7 +23,7 @@
     busy?: boolean
     /** Why the last read of it did not come through, if it did not. */
     lost?: string
-    /** `from` is the button. */
+    /** `from` is the button. Without it there are none. */
     onact?: (action: StartAction, from: HTMLElement) => void
   } = $props()
 
@@ -28,13 +32,14 @@
   const over = $derived(start.endedAt !== undefined)
   // The step that asks for the person: its box has the buttons.
   const asks = $derived(start.state === 'failed' || start.state === 'paused')
-  const actions = $derived(startActions(start, runs))
+  const actions = $derived(onact ? startActions(start, runs) : [])
   const LABELS = $derived<Record<StartAction, string>>({
     retry: 'Try again', copy: 'Copy my folder instead', change: 'Change the setup', stop: 'Stop', dismiss: 'Dismiss', sessions: 'Sessions', open: 'Open session',
     answer: start.pause?.kind === 'yolo' ? 'Start, asking me first' : 'Start without them',
   })
   const unsent = $derived(start.state === 'failed' && !start.uncertain && start.steps.some(step => step.name === 'agent' && step.state === 'waiting'))
   const foot = $derived.by(() => {
+    if (alone) return ''
     if (lost && !over) return lost
     switch (start.state) {
       case 'starting': return `${start.tool ? '' : "The shell's prompt appears here. "}You can leave this page. reet carries on${start.by === 'browser' ? ", and tells you if it can't start" : ''}.`
@@ -45,32 +50,10 @@
     }
   })
 
-  // The server's clock, by the reads. A read says it late by the time its answer took, so the furthest on is the
-  // nearest, and a clock never goes back; one far behind means that this computer's own clock was put right.
-  const read = $derived(start.now)
-  let offset = -Infinity
-  const ahead = $derived.by(() => {
-    const now = read - Date.now()
-    return offset = now > offset || now < offset - 5000 ? now : offset
-  })
-  let here = $state(Date.now())
-  const now = $derived(here + ahead)
-  $effect(() => {
-    if (over) return
-    const timer = setInterval(() => { here = Date.now() }, 250)
-    return () => clearInterval(timer)
-  })
+  const server = serverClock(() => start.now, () => over)
+  const now = $derived(server.now)
 
-  // Said once a step, whatever its clock and its stage do meanwhile.
-  const at = $derived(start.steps.find(step => step.state === 'running' || step.state === 'failed' || step.state === 'paused'))
-  const moment = $derived(`${start.requestId} ${start.state} ${at?.name}`)
-  const said = $derived.by(() => {
-    void moment
-    return untrack(() => {
-      if (at && (start.state === 'starting' || start.state === 'paused')) return stepText(start, at, project)
-      return startHeading(start) + (start.sentence ? `. ${start.sentence}` : '')
-    })
-  })
+  const at = $derived(stepAt(start))
 
   const scrolls = $derived(alone && frame === 'terminal')
   // One set of rules draws both frames.
@@ -108,7 +91,7 @@
 {/snippet}
 
 <!-- svelte-ignore a11y_no_noninteractive_tabindex (steps that scroll must be reachable by keyboard) -->
-<section bind:this={card} class="start-steps {frame}" class:alone tabindex={scrolls ? 0 : undefined} data-state={start.state} style={paint} aria-labelledby={alone ? undefined : id} aria-label={alone ? 'Steps' : undefined}>
+<section bind:this={card} class="start-steps {frame}" class:alone class:columns tabindex={scrolls ? 0 : undefined} data-state={start.state} style={paint} aria-labelledby={alone ? undefined : id} aria-label={alone ? 'Steps' : undefined}>
   {#if !alone}
     <div class="head">
       <h2 {id} tabindex="-1" bind:this={heading}>{startHeading(start)}</h2>
@@ -127,7 +110,7 @@
           {#if step.state === 'failed' && start.detail}<code>{start.detail}</code>{/if}</span>
         {#if time}<span class="time">{time.replace(/ (?=[a-z])/g, '\u00a0')}</span>{/if}
         {#if step.state === 'running'}<span class="bar" aria-hidden="true"><span></span></span>{/if}
-        {#if asks && step === at}<div class="buttons" role="group" aria-labelledby={`${id}-${step.name}`}>{@render buttons()}</div>{/if}
+        {#if asks && step === at && actions.length}<div class="buttons" role="group" aria-labelledby={`${id}-${step.name}`}>{@render buttons()}</div>{/if}
       </li>
     {/each}
   </ol>
@@ -135,7 +118,7 @@
   {#if foot || (!asks && actions.length) || (start.state === 'started' && !alone)}
     <div class="foot">{#if foot}<p>{foot}</p>{/if}{#if !asks && actions.length}<div class="buttons">{@render buttons()}</div>{/if}</div>
   {/if}
-  {#if !alone}<p class="vh" role="status">{said}</p>{/if}
+  {#if !alone}<StartSaid {start} {project} />{/if}
 </section>
 
 <style>
@@ -207,6 +190,29 @@
   }
 
   .alone { padding: 0; border: 0; background: none; }
+
+  /* All columns are of one width, so that none of them moves as the next step begins. Each has its bar under its mark and
+     name, and its sentence under that. A time of two lines grows up, into the space over its row. */
+  .columns { max-width: none; }
+  @container (min-width: 600px) {
+    .columns ol { grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 14px; }
+    .columns li { --mark: 24px; display: grid; grid-template: 'mark name time' var(--mark) 'bar bar bar' 4px 'text text text' auto / auto 1fr auto; align-items: center; gap: 8px; margin: 0; padding: 0; background: none; }
+    .columns li > :is(.name, .time) { width: auto; padding: 0; overflow-wrap: normal; }
+    .columns .name { font-weight: 600; }
+    .columns li:not(.failed, .paused) .name { color: var(--ink); }
+    .columns li > .time { align-self: end; min-width: 0; padding-bottom: 3px; line-height: 18px; white-space: normal; }
+    .columns li > .text { grid-area: text; align-self: start; align-items: start; padding: 0; }
+    .columns li:not(:has(.time)) .room { margin-right: 0; }
+    .columns :is(.running .text > :first-child, .room) { font-weight: 400; }
+    .columns .bar { grid-area: bar; position: static; }
+    .columns li:not(.running)::after { grid-area: bar; content: ''; height: 4px; border-radius: 4px; background: var(--line-soft); }
+    .columns li.done::after { background: var(--good); }
+    .columns li.failed::after { background: var(--bad); }
+  }
+  /* Its rows have no room for the names either, which are still read out. */
+  @container (max-width: 520px) {
+    .columns .name { display: block; position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+  }
 
   /* The mono face has one weight, so ink alone tells the step that runs. All of it stays at the top, as output does and
      clear of what floats over the corner, and no wider than the card, so that a time is beside its row. */

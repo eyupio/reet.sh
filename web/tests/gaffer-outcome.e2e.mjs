@@ -1167,6 +1167,40 @@ try {
       expect(f.box.approved).toHaveLength(1);expect(w.errors).toEqual([])
     } finally { await w.context.close() }
   }
+  // On a phone ‹ Factory goes to the list, and the browser's Back then leaves the page with one press: after a form from the
+  // Factory's own button, and after one that began on Home.
+  for(const home of [true,false]){
+    const f=fixture(),w=await openWorkspace(browser,{width:390,height:844,touch:true,terminalMachines:machines,routes:{...f.routes,'/api/v2/machines/health':{serverNow:Date.now(),machines:[{...machines[0],state:'connected'}]}}}),page=w.page
+    try {
+      await page.goto(base+(home?'/':'/notifications'))
+      if(!home)await page.goto(base+'/factory')
+      await page.getByRole('button',{name:home?'Deliver a change':'New Factory outcome',exact:true}).click()
+      await startOwn(page.getByRole('region',{name:'New Factory outcome',exact:true}))
+      await page.getByRole('button',{name:'‹ Factory',exact:true}).click()
+      await expect(page.getByRole('region',{name:'Working',exact:true})).toBeVisible()
+      expect(new URL(page.url()).search).toBe('')
+      await page.goBack()
+      await expect.poll(()=>new URL(page.url()).pathname).toBe(home?'/':'/notifications')
+      expect(w.errors).toEqual([])
+    } finally { await w.context.close() }
+  }
+  // A window that is made narrow after the start, where the form was opened over a chosen pipeline: what is under it in the
+  // history is that pipeline and not the list, and ‹ Factory shows the list all the same.
+  {
+    const f=fixture(),w=await openWorkspace(browser,{width:1280,height:844,terminalMachines:machines,routes:f.routes}),page=w.page
+    try {
+      await page.goto(base+'/factory')
+      for(let n=0;n<2;n++){
+        await page.getByRole('button',{name:'New Factory outcome',exact:true}).click()
+        await startOwn(page.getByRole('region',{name:'New Factory outcome',exact:true}))
+      }
+      await page.setViewportSize({width:390,height:844})
+      await page.getByRole('button',{name:'‹ Factory',exact:true}).click()
+      await expect(page.getByRole('region',{name:'Working',exact:true})).toBeVisible()
+      expect(new URL(page.url()).search).toBe('')
+      expect(w.errors).toEqual([])
+    } finally { await w.context.close() }
+  }
   // Narrowed to a group, the page stays on it while the outcome's project is in it, and else moves to that project.
   for(const [member,shown] of [['p-billing','Client work'],['p-notes','billing']]){
     const f=fixture(),w=await openWorkspace(browser,{width:1280,height:844,terminalMachines:machines,routes:{...f.routes,

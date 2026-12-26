@@ -43,10 +43,10 @@ const steerText=`---\nreet: work-order/1\ncontinues: ${oid}\n---\n\n## Send back
 const steering=[{kind:'sendBack',pipelineKey:'a',pipelineTitle:'Export API',stage:'code',stageInHand:'code',stageIndex:0,text:'The permission check is missing.',line:6},{kind:'tell',pipelineKey:'b',pipelineTitle:'Export UI',stage:'',stageInHand:'review',stageIndex:1,text:'Use the existing CSV writer in internal/export; do not add a dependency.',line:10}]
 const steerWithPipeline=steerText+'\n## Pipeline: Export endpoint\n\nAdd the endpoint.\n'
 function fixture({machines=everyAgent,reportsProject=true,withOutcome=false,crew=savedCrew,crewFails=false,accountsFail=false,two=false}={}){
-  const box={checks:[],approved:[],added:[],options:[],revision:3,finished:false,calls:[],refuse:{}}
+  const box={checks:[],approved:[],added:[],others:[],options:[],revision:3,finished:false,calls:[],refuse:{}}
   const outcome=two?{...running,images:['/home/dev/launch-uploads/ledger.png'],sessions:[...running.sessions,second]}:running
-  // The outcome once pipelines were added to it.
-  const added=()=>({...outcome,revision:4,sessions:[...outcome.sessions,...box.added.at(-1).sessions.map((s,n)=>({key:'bcd'[n+(two?1:0)],title:s.title,prompt:s.prompt,state:'waiting',note:'Waiting its turn.',updatedAt:now,stage:0,stages:[]}))]})
+  // The outcome once pipelines were added to it. `others` are somebody else's, added just before.
+  const added=()=>({...outcome,revision:4,sessions:[...outcome.sessions,...box.others,...box.added.at(-1).sessions.map((s,n)=>({key:'bcd'[n+(two?1:0)],title:s.title,prompt:s.prompt,state:'waiting',note:'Waiting its turn.',updatedAt:now,stage:0,stages:[]}))]})
   const routes={
     '/api/v2/gaffer/providers':{providers:[provider],presets:[],available:true,canUseLocal:true,maxProviders:12},
     '/api/v2/gaffer/crew':crewFails?{status:500,json:{error:'The crew could not be read.'}}:{crew,saved:true,tiers:['light','standard','heavy'],defaults:{}},
@@ -529,8 +529,9 @@ try{
       await page.locator('.launch-page, dialog[open] [data-shell-body]').last().evaluate(el=>el.closest('dialog') ? el.scrollTo(0,0) : window.scrollTo(0,0))
       await page.mouse.move(0,0);await page.screenshot({path:`${shots}/add-${width}-${theme}.png`})
       if(width===1440&&theme==='light'){
-        // The outcome moved on while the person read: the add goes to it as it now stands.
-        f.box.revision=7
+        // The outcome moved on while the person read: the add goes to it as it now stands. Somebody else's pipeline comes in
+        // just before the person's own.
+        f.box.revision=7;f.box.others=[{key:'z',title:'Added from another page',prompt:'Tidy up.',state:'waiting',note:'Waiting its turn.',updatedAt:now,stage:0,stages:[]}]
         await approve.click()
         await expect.poll(()=>f.box.added.length).toBe(1)
         const body=f.box.added[0]
@@ -542,7 +543,7 @@ try{
         expect(body.sessions[0].stages[1].brief).toBe('Write rows as they are read, never the whole file in memory.')
         expect(JSON.stringify(body)).not.toMatch(/"(yolo|trust|autoMerge)":true/)
         expect(f.box.approved).toEqual([])
-        // The Factory opens on the pipeline that was added, and Back goes to the page from before the form.
+        // The Factory opens on the pipeline that the person added, and Back goes to the page from before the form.
         await startedOn(page,'Export endpoint',`${oid}.b`)
         await expect(page.locator(`#pipeline-${oid}-b`)).toHaveClass(/\bselected\b/)
         await page.goBack();await expect.poll(()=>new URL(page.url()).search).toBe('');await expect(dialog).toHaveCount(0)
@@ -1399,7 +1400,12 @@ try{
   for(const [width,theme] of [[390,'dark'],[1440,'light'],[390,'light'],[1440,'dark']]){
     const f=fixture({withOutcome:true}),w=await openWorkspace(browser,{width,height:width<500?844:1000,theme,touch:width<1000,terminalMachines:f.machines,routes:f.routes}),page=w.page
     try{
-      await page.goto(`${base}/factory?pipeline=${oid}.a`)
+      // On one of the phones the pipeline is opened from the list, on a page that has another before it.
+      const listed=width<500&&theme==='light'
+      if(listed){
+        await page.goto(base+'/notifications');await page.goto(base+'/factory')
+        await page.getByRole('button',{name:/^Working/}).click();await page.getByRole('button',{name:/^Details and other actions for/}).first().click()
+      } else await page.goto(`${base}/factory?pipeline=${oid}.a`)
       const row=page.getByRole('group',{name:'Work with your agent',exact:true})
       const copy=row.getByRole('button',{name:'Copy for your agent',exact:true}),pasteIt=row.getByRole('button',{name:'Paste a work order',exact:true})
       await expect(copy).toBeVisible();await expect(pasteIt).toBeVisible()
@@ -1427,11 +1433,13 @@ try{
         await expect.poll(()=>f.box.added.length).toBe(1)
         // The page opens on the first of the two.
         await startedOn(page,'Export endpoint',`${oid}.b`)
-        if(width<500){
+        if(listed){
           await page.getByRole('button',{name:'‹ Factory',exact:true}).click()
-          expect(new URL(page.url()).search).toBe('')
+          await expect.poll(()=>new URL(page.url()).search).toBe('')
         }
         await expect(page.locator(`#pipeline-${oid}-b`)).toBeInViewport()
+        // The list is the page's first entry, so one press of Back leaves it.
+        if(listed){await page.goBack();await expect.poll(()=>new URL(page.url()).pathname).toBe('/notifications')}
       }
       expect(w.errors).toEqual([])
     }finally{await w.context.close()}

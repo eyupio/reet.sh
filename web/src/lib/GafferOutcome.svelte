@@ -829,8 +829,9 @@
         return { title: item.title.trim(), prompt: cleanPrompt(item.prompt), ...(after ? { after } : {}), ...(cleanCriteria(item.criteria).length ? { criteria: cleanCriteria(item.criteria) } : {}), ...(pathway ? (overrides ? { stageOverrides: overrides } : {}) : { stages: sentStages[at] }) }
       })
       if (ticked.length) { await applySteering(now, added()); return }
-      const grown = await addGafferPipelines(now, added(), life.signal, pathway?.id)
-      onopen(grown, grown.sessions.find(item => !now.sessions.some(old => old.key === item.key))!.key, '')
+      const mine = added(), grown = await addGafferPipelines(now, mine, life.signal, pathway?.id)
+      // By its title, which no other pipeline of an outcome has: somebody else may have added one in the same moment.
+      onopen(grown, grown.sessions.find(item => item.title === mine[0].title)!.key, '')
     } catch (e) {
       if (life.signal.aborted) return
       startError = e instanceof ApiError && e.status === 409 ? `${e.message} Nothing was added.` : e instanceof Error ? e.message : 'The pipelines were not added. Nothing was started.'

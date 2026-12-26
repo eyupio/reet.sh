@@ -259,12 +259,13 @@
   // `problem` is what could not go with it.
   function openStarted(record: Outcome, key: string, problem: string) {
     const id = `${record.id}.${key}`
+    // The form's own entry in the history becomes the pipeline's. Where the list is what is under it, ‹ Factory goes back to it.
+    if (openedHere) pushed = !new URLSearchParams(location.search).get('pipeline')
     dropOutcomeForm()
     records = records.some(item => item.id === record.id) ? records.map(item => item.id === record.id ? record : item) : [record, ...records]
     loading = false; wanted = ''
     // Narrowed to where it is not, the page would hide it. A project that the page has not read yet ends the scope.
     if (!inScope(record)) scope = { kind: 'project', id: record.projectId }
-    pushed = false
     select(id); showInList(id); focusTitle()
     notice = problem; bad = !!problem
     void readAgain()

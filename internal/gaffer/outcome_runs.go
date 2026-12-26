@@ -2249,8 +2249,8 @@ func (s *Service) runOutcomeSession(ctx context.Context, o store.GafferOutcome, 
 						}
 						return stepErr == nil
 					}
-				} else if opErr != nil && !errors.Is(opErr, store.ErrRemoteNotFound) {
-					unknown = true
+				} else if opErr != nil {
+					unknown = s.launchSent(uid, agentID, unsure)
 				}
 			}
 			if err != nil && !unknown {
@@ -2280,6 +2280,12 @@ func (s *Service) runOutcomeSession(ctx context.Context, o store.GafferOutcome, 
 					launch.RequestID, launch.Effort = fresh, ""
 					started, workDir, err, unknown = ask(launch.RequestID)
 				}
+			}
+			if err != nil && !unknown {
+				// An error can come after the session started: reet's own, or a refusal of a request asked again.
+				// The launch's record decides, so that Try again takes that session up and starts no second one.
+				open, openErr := s.store.TerminalCreateOpenFor(uid, agentID, launch.RequestID)
+				unknown = open || openErr != nil
 			}
 			if unknown {
 				unsure = launch.RequestID
@@ -2530,11 +2536,13 @@ func (s *Service) startedNothing(uid int64, id, key, request string) error {
 // launchSent reports whether a launch request may have started a session.
 // The starter records a create under its request before it sends it, so a
 // request with no such record was never sent, and one recorded as refused
-// started nothing. A record that cannot be read may have.
+// started nothing. A record that cannot be read may have, and so may one that
+// is open but hidden from an account that may not start sessions now.
 func (s *Service) launchSent(uid int64, agent, request string) bool {
 	op, err := s.store.TerminalOperationFor(uid, agent, "create", request)
 	if errors.Is(err, store.ErrRemoteNotFound) {
-		return false
+		open, openErr := s.store.TerminalCreateOpenFor(uid, agent, request)
+		return open || openErr != nil
 	}
 	return err != nil || op.State != "failed"
 }

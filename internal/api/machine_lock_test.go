@@ -145,6 +145,23 @@ func TestAnOutcomeStartOnALockedMachineSaysWhatToDo(t *testing.T) {
 	}
 }
 
+// So it is where the machine was asked and itself refused: the Factory reads the launch's record, which says so too.
+func TestAnOutcomeStartRefusedByALockedMachineIsOnRecordAsRefused(t *testing.T) {
+	f := launchAPIFixture(t, chatCaps())
+	f.reply = func(terminalproto.Create) terminalproto.Body { return terminalproto.Result{Code: terminalproto.Locked} }
+	request := terminalbroker.ID()
+	_, _, err := outcomeStarter{f.srv.s}.StartOutcomeSession(t.Context(), f.uid, gaffer.OutcomeLaunch{
+		AgentID: f.agent.ID, RequestID: request, Title: "Export API", Tool: "opencode",
+		Dir: "/tmp", Trust: true, Prompt: "Add the CSV export endpoint with tests.",
+	})
+	if err == nil || err.Error() != terminalproto.LockedSentence || errors.Is(err, gaffer.ErrLaunchUnknown) {
+		t.Fatalf("start refused by a locked machine: %v", err)
+	}
+	if open, err := f.st.TerminalCreateOpenFor(f.uid, f.agent.ID, request); err != nil || open {
+		t.Fatalf("the refused launch is still open: %v %v", open, err)
+	}
+}
+
 // A project run's member on a locked machine carries the sentence.
 func TestARunMemberOnALockedMachineSaysWhatToDo(t *testing.T) {
 	if got := runMemberSentence(store.RunMemberFailed, projectrun.CodeMachineLocked); got != terminalproto.LockedSentence {

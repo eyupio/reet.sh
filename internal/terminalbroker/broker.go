@@ -840,6 +840,14 @@ type notSent struct{}
 func (notSent) Error() string        { return ErrOffline.Error() }
 func (notSent) Is(target error) bool { return target == ErrOffline }
 
+// ErrNoRoom is ErrConflict for a request that never left either: the connection had as many in flight as it takes.
+var ErrNoRoom error = noRoom{}
+
+type noRoom struct{}
+
+func (noRoom) Error() string        { return ErrConflict.Error() }
+func (noRoom) Is(target error) bool { return target == ErrConflict }
+
 func (p *Peer) callWithin(ctx context.Context, m terminalproto.Message, limit time.Duration) (terminalproto.Message, error) {
 	ctx, cancel := context.WithTimeout(ctx, limit)
 	defer cancel()
@@ -850,9 +858,13 @@ func (p *Peer) callWithin(ctx context.Context, m terminalproto.Message, limit ti
 	}
 	ch := make(chan terminalproto.Message, 1)
 	p.mu.Lock()
-	if len(p.calls) >= 32 || p.calls[m.RequestID] != nil {
+	if p.calls[m.RequestID] != nil {
 		p.mu.Unlock()
 		return m, ErrConflict
+	}
+	if len(p.calls) >= 32 {
+		p.mu.Unlock()
+		return m, ErrNoRoom
 	}
 	p.calls[m.RequestID] = ch
 	p.mu.Unlock()
@@ -1449,6 +1461,19 @@ func (b *Broker) CreateSessionReserved(ctx context.Context, uid int64, agent, re
 	p.beginCreate(request, s.ID)
 	reply, err := p.callWithin(ctx, terminalproto.Message{RequestID: request, SessionID: s.ID, Body: wire}, limit)
 	if err != nil {
+		// Nothing started, so the create is closed as any refused one is and not left open until the next reconcile.
+		var refused terminalproto.ResultCode
+		switch {
+		case errors.Is(err, ErrLocked):
+			refused = terminalproto.Locked
+		case errors.Is(err, ErrNoRoom):
+			refused = terminalproto.Unavailable
+		}
+		if refused != "" {
+			if failErr := b.st.FailTerminalCreateFor(uid, agent, request, p.Generation, refused); failErr != nil {
+				log.Printf("terminal: could not fail the refused create %s: %v", request, failErr)
+			}
+		}
 		var lost errReplyLost
 		if !errors.As(err, &lost) {
 			p.settleCreate(request) // never sent, or answered for another session

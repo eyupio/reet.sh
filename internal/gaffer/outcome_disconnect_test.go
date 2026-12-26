@@ -511,6 +511,48 @@ func TestALaunchWhoseReplyWasLostIsNotStartedTwiceWhenTriedAgain(t *testing.T) {
 	}
 }
 
+// Launch, reply lost, and its person made a viewer while Try again asks for it
+// again: their launch's record is hidden from them then, which does not mean
+// that nothing was sent. The request is kept, and no second session starts.
+func TestAnUncertainLaunchIsKeptWhileItsPersonMayNotStartSessions(t *testing.T) {
+	r := outcomeFixture(t)
+	machine := &lostReply{outcomeStarterFake: r.starter}
+	machine.lose.Store(1)
+	r.s.SetSessionStarter(machine)
+	r.in.Sessions = r.in.Sessions[:1]
+	r.s.StartGoalSupervisor()
+	created, err := r.s.CreateOutcome(r.p.UserID, r.in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	unsure := r.piece(t, created.ID, func(p store.GafferOutcomeSession) bool { return p.State == "failed" })
+	r.settle(t, created.ID)
+	r.starter.mu.Lock()
+	r.starter.refusal = func(n int, _ OutcomeLaunch) error {
+		if n != 1 {
+			return nil
+		}
+		if err := r.st.UpdateUserRole(r.p.UserID, "viewer"); err != nil {
+			t.Error(err)
+		}
+		return LaunchUnknown("That machine is offline.")
+	}
+	r.starter.mu.Unlock()
+	r.retry(t, created.ID)
+	kept := r.piece(t, created.ID, func(p store.GafferOutcomeSession) bool { return p.State == "failed" })
+	if kept.UnsureRequest != unsure.UnsureRequest {
+		t.Fatalf("the launch was forgotten: %+v", kept)
+	}
+	if err = r.st.UpdateUserRole(r.p.UserID, "owner"); err != nil {
+		t.Fatal(err)
+	}
+	r.retry(t, created.ID)
+	r.piece(t, created.ID, func(p store.GafferOutcomeSession) bool { return p.State == "following" })
+	if n := r.starter.sessions(); n != 1 {
+		t.Fatalf("sessions started: %d", n)
+	}
+}
+
 // Launch, an error, and its session closed by then: nothing runs that could
 // be taken up, so it is an ordinary failure and one Try again starts afresh.
 func TestALaunchThatFailedWithItsSessionEndedIsStartedAfreshWhenTriedAgain(t *testing.T) {

@@ -110,3 +110,35 @@ func TestALockedMachineStillStopsAPaneLog(t *testing.T) {
 		t.Fatalf("stopping a log on a locked machine: %+v %v (asked %q)", state, err, asked)
 	}
 }
+
+// A create that the machine refused as locked, or that never left because the connection had no room for it, started
+// nothing: its record is closed at once and not left as one that may have started an agent.
+func TestACreateThatStartedNothingIsNotLeftOpen(t *testing.T) {
+	for name, want := range map[string]error{"locked": ErrLocked, "no room": ErrNoRoom} {
+		f := launchFixture(t, launchCapabilities("claude"))
+		f.reply = func(terminalproto.Create) terminalproto.Body { return terminalproto.Result{Code: terminalproto.Locked} }
+		p, err := f.b.peer(f.uid, f.agent, true)
+		if err != nil {
+			t.Fatal(name, err)
+		}
+		if name == "no room" {
+			p.mu.Lock()
+			for range 32 {
+				p.calls[ID()] = make(chan terminalproto.Message, 1)
+			}
+			p.mu.Unlock()
+		}
+		request, in := ID(), terminalproto.Create{Title: "Agent", Cols: 80, Rows: 24, Tool: "claude", Dir: "/home/test/site"}
+		s, started, err := f.b.CreateSession(t.Context(), f.uid, f.agent, request, in)
+		if !errors.Is(err, want) || started {
+			t.Fatalf("%s: started %v, %v", name, started, err)
+		}
+		if open, err := f.st.TerminalCreateOpenFor(f.uid, f.agent, request); err != nil || open {
+			t.Fatalf("%s: the create is still open: %v %v", name, open, err)
+		}
+		again, started, err := f.b.CreateSession(t.Context(), f.uid, f.agent, request, in)
+		if again.ID != s.ID || started || err != nil || again.State != terminalproto.Lost {
+			t.Fatalf("%s: asked again: %+v, started %v, %v", name, again, started, err)
+		}
+	}
+}

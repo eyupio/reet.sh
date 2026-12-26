@@ -173,6 +173,8 @@ func (s *server) startFailureOf(err error, uid int64, launch *terminalLaunch) cr
 		why.Code = "machine_refused"
 	case errors.Is(err, terminalproto.ErrInvalid):
 		why.Code = "invalid_launch"
+	case errors.Is(err, terminalbroker.ErrNoRoom):
+		why.Code = "machine_unavailable"
 	case errors.Is(err, terminalbroker.ErrConflict), errors.Is(err, store.ErrTerminalConflict):
 		return createFailure{Code: "request_changed", Sentence: "That request changed. Start it again."}
 	default:

@@ -184,6 +184,7 @@ func TestWhatAStartFailsWithIsSaidToAPerson(t *testing.T) {
 		{terminalbroker.ErrMachineTimeout, createFailure{Code: "machine_unavailable", Sentence: "That machine is reconnecting. Try again in a moment."}},
 		{store.ErrTerminalCapacity, createFailure{Code: "session_limit", Sentence: "That machine is at its limit of live terminals and chats. End one and try again."}},
 		{store.ErrTerminalConflict, createFailure{Code: "request_changed", Sentence: "That request changed. Start it again."}},
+		{terminalbroker.ErrNoRoom, createFailure{Code: "machine_unavailable", Sentence: "That machine is reconnecting. Try again in a moment."}},
 		{terminalbroker.ErrConflict, createFailure{Code: "request_changed", Sentence: "That request changed. Start it again."}},
 		{store.ErrRemoteNotFound, createFailure{Code: "unknown_machine", Sentence: "That machine isn't enrolled on this account."}},
 		{uploadFailure{terminalbroker.ErrDenied}, createFailure{Code: "machine_refused", Sentence: "That machine refused to start the agent. Check the machine, then try again."}},

@@ -731,6 +731,7 @@ try {
       const stages=await detail.getByRole('list',{name:'Choose a stage of Export button',exact:true}).boundingBox(),place=await band.boundingBox()
       expect(place.y-stages.y-stages.height).toBeGreaterThan(0);expect(place.y-stages.y-stages.height).toBeLessThanOrEqual(24)
       await expect(detail).not.toContainText('Nothing is needed from you.');await expect(detail).not.toContainText(making.note)
+      await expect(detail.locator('.meta')).toHaveText(/[AP]M · the controller is starting sessions$/)
       await expect(band.getByText('Later stages reuse this microVM',{exact:true})).toBeVisible();await expect(band.getByText('The controller carries on if you close this page.',{exact:true})).toBeVisible()
       await fits()
       for(const part of [band,brief])expect((await contrastOf(part)).least).toBeGreaterThanOrEqual(4.5)

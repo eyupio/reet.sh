@@ -259,7 +259,7 @@ In all three layouts of `WaitingItem`, `StartLine` stands in place of the stages
 **Files:** Modify `web/src/lib/GafferOutcome.svelte`, `web/src/lib/factory/Factory.svelte`. Test `gaffer-outcome`, `factory-templates`, `work-order`, `pathways-choice`, `factory-delivery`, `gaffer-factory`, `factory-controller`.
 
 **Interfaces:**
-- Produces: `GafferOutcome` gains `onopen: (record: GafferOutcome, key: string, problem: string) => void`. It calls it, in place of its results step, from `approve()` without a controlling agent, from `startFromTemplate()`, and from adding pipelines with no Tell or Send back ticked. `key` is the first pipeline that is new. `problem` is the sentence about images that were not uploaded, or empty.
+- Produces: `GafferOutcome` gains `onopen: (record: GafferOutcome, key: string, problem: string) => void`. It calls it, in place of its results step, from `approve()` without a controlling agent, from `startFromTemplate()`, and from adding pipelines with no Tell or Send back ticked. `key` is the first pipeline that the person added, found by its title. `problem` is the sentence about images that were not uploaded, or empty.
 - Produces in `Factory.svelte`: `openStarted(record: Outcome, key: string, problem: string)`.
 
 - [ ] **Step 1: Change the suites and see them fail**
@@ -274,7 +274,7 @@ In all three layouts of `WaitingItem`, `StartLine` stands in place of the stages
 
 - [ ] **Step 2: Implement**
 
-`openStarted` closes the form without going back in the history, puts the outcome in `records` at once, clears a scope that would hide it or moves it to the outcome's project, replaces the address (`outcome`, `project` and `review` go, `pipeline` comes, `fromHome` and `outcomeTemplate` leave the state), selects it, says `problem` as a failed notice, and then reads the page. On a narrow screen `pushed` is false, as for a page entered on a pipeline.
+`openStarted` closes the form without going back in the history, puts the outcome in `records` at once, clears a scope that would hide it or moves it to the outcome's project, replaces the address (`outcome`, `project` and `review` go, `pipeline` comes, `fromHome` and `outcomeTemplate` leave the state), selects it, says `problem` as a failed notice, and then reads the page. On a narrow screen `pushed` is true where the form had an entry of its own over the list, so that ‹ Factory goes back to it, and else as it was: false for a form that began on Home.
 
 - [ ] **Step 3: Run the seven suites and see them pass**
 - [ ] **Step 4: Commit** "Open the Factory on an outcome that was just started"

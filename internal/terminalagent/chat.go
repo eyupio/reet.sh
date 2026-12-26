@@ -397,7 +397,7 @@ func (s *chatSupervisor) flush(h *chatHost) {
 			s.mu.Unlock()
 			return
 		}
-		if cs.unannounced && cs.state != terminalproto.Running {
+		if cs.unannounced && cs.state == terminalproto.Exited {
 			// It ended while another was told: the reconcile says so.
 			cs.unannounced = false
 			s.mu.Unlock()

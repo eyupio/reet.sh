@@ -887,8 +887,8 @@ outcome** says which.
 - **Try again** is offered on a pipeline that did not start or has stopped, in its detail and, for one that did not
   start, on its item on a tablet or phone. A session that did start is followed again; otherwise the stage starts in a
   new session. A pipeline whose microVM was ready when its start failed or was stopped goes on in that one; if it was not
-  ready, or has been destroyed since, reet makes another. A pipeline that was waiting at Ready to merge waits there again.
-  Nothing is retried on its own.
+  ready, or has been destroyed since on **Machines** or by the [scheduled clean-up](machine-maintenance.md#microvms), reet
+  makes another. A pipeline that was waiting at Ready to merge waits there again. Nothing is retried on its own.
 - **Stop starting sessions**, in the outcome's menu while it is still starting, leaves what has not started unstarted.
   That goes for a pipeline whose microVM is being made too: no agent starts in it, and once it is made it is
   [kept for Try again](reet-microvms.md#a-vm-ends-when-its-work-is-done). An agent that the machine was already asked to

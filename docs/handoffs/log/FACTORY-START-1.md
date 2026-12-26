@@ -38,6 +38,9 @@ Worth knowing.
 
 Still open, for a person who uses reet.
 
+- **Try again** makes another microVM where reet knows that the kept one has gone (`retryPipeline`). reet is not told of one destroyed with
+  `reet agent vm destroy` on the machine itself, so Try again still goes back to that one. Where a launch sent there was never answered, it
+  takes one press more: the first finds out what became of that launch.
 - A microVM that a restart of reet left half made goes after about an hour. Try again after that, on a machine with no free place, fails once
   in place of waiting for one.
 - After reet restarts, a pipeline further back in line can say for up to a minute that its machine is not connected, though it is back: its
@@ -53,13 +56,14 @@ closed during each clone). The lists of what each part left are in [START-PAGE-4
 
 Checked.
 
-- Each task's own tests as it was built, nearly all seen to fail first. The first five tasks had an independent review each: what matters
-  is fixed, and some small things were left. The fixes made while everything was run together had none: the last code changes of
-  `openStarted`, `returnTo`, `addToOutcome`, `settleStoppedOutcome` and the line of dates in `PipelineDetail.svelte`.
+- Each task's own tests as it was built, nearly all seen to fail first. The first five tasks had an independent review each, and the whole
+  branch had one after the sixth: what matters is fixed, and some small things were left. The fixes after that last one had one too.
 - With `-race`: all of `internal/store` and `internal/gaffer`, and the tests of `internal/api` with Start, VM, Pipeline, Outcome or Factory in
-  their name. The unit tests of the web client and the type check.
-- 24 browser suites on one build, in Chromium: those of the Factory and its form, Home, desks, and a session's and a terminal's start. `desks`
-  fails at its command bar when `REET_UI_SCREENSHOTS` is set, on `main` too; without it, as in CI, it passes.
+  their name, again after the last fixes but for `internal/store`, which they do not touch. The unit tests of the web client and the type check.
+- 24 browser suites on one build, in Chromium: those of the Factory and its form, Home, desks, and a session's and a terminal's start. After
+  the last fixes nine of them again, on one build of the last code: `start-page`, `gaffer-factory`, `gaffer-outcome`, `factory-delivery`,
+  `factory-templates`, `work-order`, `terminal-start`, `vm-start` and `home`. `desks` fails at its command bar when `REET_UI_SCREENSHOTS` is
+  set, on `main` too; without it, as in CI, it passes.
 - By hand in Chromium, with a real server and one connected machine whose agent and model were stand-ins, at 1440 and 390 px, light and dark,
   and once with reduced motion: two pipelines on the machine itself, a reload while the first starts, a start that failed and Try again, and
   Stop starting sessions. The list at 600, 820, 1100 and 1250 px on the tests' fixture.

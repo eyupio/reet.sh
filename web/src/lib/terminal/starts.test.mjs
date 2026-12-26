@@ -24,6 +24,8 @@ test('the Machine step', () => {
   assert.equal(s.stepText(fresh, step('machine', 'running', { stage: 'connect' })), 'Waiting for the microVM to connect…')
   assert.equal(s.stepText(fresh, step('machine', 'done')), 'A reet microVM is running on studio')
   assert.equal(s.stepText(made, step('machine', 'done')), 'quiet-fox is running on studio')
+  // The microVM of a start that failed or was stopped is removed, so it is not said to run.
+  for (const state of ['failed', 'stopped']) assert.equal(s.stepText(start({ vm, state }), step('machine', 'done')), 'quiet-fox started on studio')
   const machine = start({ where: 'machine' })
   assert.equal(s.stepText(machine, step('machine', 'waiting')), 'studio')
   assert.equal(s.stepText(machine, step('machine', 'running')), 'Reaching studio…')

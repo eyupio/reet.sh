@@ -270,6 +270,7 @@ try {
 
     await see('failed')
     await heading('OpenCode did not start', 'Nothing was sent to it')
+    await at(0, '✓', 'A reet microVM started on studio', '21 s')
     await at(1, '!', refused, '27 s')
     await at(2, '3', 'Fetch your skills')
     await expect(card.getByText(refused)).toHaveCount(2) // on the card, and once for a screen reader
@@ -299,6 +300,7 @@ try {
 
     await see('stopped')
     await heading('Stopped before OpenCode started', '52 s')
+    await at(0, '✓', 'vm-42e0 started on studio', '21 s')
     await expect(card.locator('.foot')).toContainText('vm-42e0 is still on studio: destroy it on Machines.')
     expect(await buttons(card)).toEqual(['Change the setup', 'Dismiss'])
 

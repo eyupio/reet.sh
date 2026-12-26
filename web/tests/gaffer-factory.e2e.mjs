@@ -800,7 +800,7 @@ try {
       // was open stays open.
       await more.click();await expect(more).toHaveText('Show less')
       moves({state:'failed',note:refused,steps:stepsAt('code',{state:'failed'})},{state:'failed',note:`Not started: the pipeline's microVM could not be made. ${refused}`})
-      await expect(off).toBeVisible();await expect(band).toHaveCount(0);await at(0,'done','','Machine','vm-42e0 is running on workshop','21 s');await at(1,'failed','!','Code',refused,'27 s');await at(2,'waiting','3','Skills','Fetch your skills')
+      await expect(off).toBeVisible();await expect(band).toHaveCount(0);await at(0,'done','','Machine','vm-42e0 started on workshop','21 s');await at(1,'failed','!','Code',refused,'27 s');await at(2,'waiting','3','Skills','Fetch your skills')
       expect(await heard()).toEqual([`Claude Code did not start. ${refused}`]);await expect(more).toHaveText('Show less');expect(await text.innerText()).toBe(told)
       // Closed again from the keyboard, its button keeps the focus.
       await more.focus();await page.keyboard.press('Enter');await expect(more).toHaveText('Read the whole brief');await expect(more).toBeFocused()

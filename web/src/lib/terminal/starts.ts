@@ -63,7 +63,8 @@ export function stepText(start: SessionStart, step: StartStep, project?: string)
   switch (step.name) {
     case 'machine':
       if (start.where !== 'vm') return done ? `${host} is connected` : running ? `Reaching ${host}…` : host
-      if (done) return `${vmName(start)} is running on ${host}`
+      // The microVM of a start that failed or was stopped is removed, some at once and some later.
+      if (done) return `${vmName(start)} ${start.state === 'failed' || start.state === 'stopped' ? 'started' : 'is running'} on ${host}`
       if (running) return step.stage === 'connect' ? 'Waiting for the microVM to connect…' : `Starting a reet microVM on ${host}…`
       return `A new reet microVM on ${host}`
     case 'code': {

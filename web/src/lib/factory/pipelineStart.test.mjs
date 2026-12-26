@@ -32,7 +32,7 @@ test('one with no stages runs the outcome’s agent, a microVM may have no name 
 test('a failed one says why: the microVM’s reason, or else the pipeline’s', () => {
   const failed = state => steps.map((step, i) => i === 1 ? { ...step, state } : step)
   const clone = pipelineStart(record, piece({ state: 'failed', note: 'Not started.', vm: { ...vm, state: 'failed', note: 'GitHub refused the clone.', steps: failed('failed') } }), 1)
-  assert.deepEqual([clone.state, stepText(clone, clone.steps[1])], ['failed', 'GitHub refused the clone.'])
+  assert.deepEqual([clone.state, ...clone.steps.slice(0, 2).map(step => stepText(clone, step))], ['failed', 'vm-42e0 started on its machine', 'GitHub refused the clone.'])
   assert.equal(pipelineStart(record, piece({ state: 'failed', note: 'The agent did not answer.', vm: { ...vm, state: 'ready' } }), 1).sentence, 'The agent did not answer.')
   // What an earlier try said is no part of this one.
   assert.equal(pipelineStart(record, piece({ vm: { ...vm, note: 'GitHub refused the clone.' } }), 1).sentence, undefined)

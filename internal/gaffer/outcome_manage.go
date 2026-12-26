@@ -143,10 +143,15 @@ func (s *Service) retryPipeline(uid int64, id, key string, revision int64, only 
 	}
 	// A session that has ended, been lost or been removed cannot be followed
 	// again: its step is asked for afresh, in the folder the pipeline works in.
-	dead, orphan := "", ""
+	dead, orphan, gone := "", "", false
 	var deadStage store.GafferOutcomeStage
 	if current, err := s.store.GafferOutcomeFor(uid, id); err == nil {
 		for _, piece := range current.Sessions {
+			// Its microVM may have been destroyed since. One that a session worked in, or may have begun in, stays on the record.
+			if vm := piece.VM; piece.Key == key && vm != nil && vm.State == "ready" && vm.ProjectID != "" && piece.WorkDir == "" && piece.UnsureRequest == "" {
+				_, err := s.store.FolderProjectFor(uid, vm.ProjectID)
+				gone = errors.Is(err, store.ErrFolderProjectNotFound)
+			}
 			if piece.Key == key && piece.SessionID != "" && (piece.SessionID == restart || !s.sessionRunning(uid, piece.SessionID)) {
 				// A session already removed has no usage left to read, so its retry carries only what was kept.
 				dead, orphan, deadStage = piece.SessionID, piece.ConversationID, s.stageWithUsage(uid, piece)
@@ -217,6 +222,9 @@ func (s *Service) retryPipeline(uid int64, id, key string, revision int64, only 
 				}
 			}
 			row.Note, row.UpdatedAt = "Trying again…", time.Now().UnixMilli()
+			if gone && row.State == "waiting" {
+				row.VM = nil
+			}
 			if row.State == "waiting" && needsVM(*o, *row) {
 				row.Note = turnNote(true)
 			}

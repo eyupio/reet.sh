@@ -410,12 +410,15 @@ func TestTheSweepEndsTheVMOfAPipelineThatAStopLeftUnstarted(t *testing.T) {
 	}
 }
 
-func TestAVMMadeForAStoppedOutcomeIsKeptForAnotherTry(t *testing.T) {
+// vmOfAStoppedOutcome is a VM whose outcome was stopped while it was made, and so has no session. tryAgain is the person's
+// press, and until waits for what comes of it.
+func vmOfAStoppedOutcome(t *testing.T) (f *browseAPI, tryAgain func(), until func(string, func() bool)) {
+	t.Helper()
 	cloning, finish := make(chan struct{}), make(chan struct{})
-	cloneEnds := sync.OnceFunc(func() { close(finish) })
+	clones, cloneEnds := sync.OnceFunc(func() { close(cloning) }), sync.OnceFunc(func() { close(finish) })
 	t.Cleanup(cloneEnds)
-	f := vmCloneFixture(t, vmCloneHost{caps: func(c *terminalproto.Capabilities) { c.VMAgain = true }, guest: chatting, clone: func() terminalproto.Body {
-		close(cloning)
+	f = vmCloneFixture(t, vmCloneHost{caps: func(c *terminalproto.Capabilities) { c.VMAgain = true }, guest: chatting, clone: func() terminalproto.Body {
+		clones()
 		<-finish
 		return cloned("acme", "site")
 	}})
@@ -439,13 +442,13 @@ func TestAVMMadeForAStoppedOutcomeIsKeptForAnotherTry(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	tryAgain := func() {
+	tryAgain = func() {
 		t.Helper()
 		if _, err := factory.RetryPipeline(f.uid, o.ID, "a", read().Revision); err != nil {
 			t.Fatal(err)
 		}
 	}
-	until := func(what string, there func() bool) {
+	until = func(what string, there func() bool) {
 		t.Helper()
 		for deadline := time.Now().Add(15 * time.Second); !there(); time.Sleep(5 * time.Millisecond) {
 			if time.Now().After(deadline) {
@@ -464,6 +467,11 @@ func TestAVMMadeForAStoppedOutcomeIsKeptForAnotherTry(t *testing.T) {
 	stop()
 	cloneEnds()
 	until("microVM", func() bool { return read().Sessions[0].VM.State == "ready" })
+	return f, tryAgain, until
+}
+
+func TestAVMMadeForAStoppedOutcomeIsKeptForAnotherTry(t *testing.T) {
+	f, tryAgain, until := vmOfAStoppedOutcome(t)
 	vm := f.onlyVM(t)
 	name := f.vmAsked(t)
 	f.srv.s.sweepTemporaryProjects(later())
@@ -490,6 +498,23 @@ func TestAVMMadeForAStoppedOutcomeIsKeptForAnotherTry(t *testing.T) {
 		t.Fatalf("the host was asked %+v", sent)
 	}
 	if sessions, err := f.st.TerminalSessionsFor(f.uid); err != nil || len(sessions) != 1 || sessions[0].AgentID != vm.ID {
+		t.Fatalf("the sessions: %+v %v", sessions, err)
+	}
+}
+
+// Destroyed since, by a person or by the scheduled clean-up, its VM is not there to go back to.
+func TestAStoppedPipelineWhoseVMWentGetsAnother(t *testing.T) {
+	f, tryAgain, until := vmOfAStoppedOutcome(t)
+	gone := f.onlyVM(t)
+	if why := f.srv.s.removeVM(f.uid, gone.ID, f.vmAsked(t), store.SyncAgent{ID: f.agent, Host: "studio"}); why != "" {
+		t.Fatal(why)
+	}
+	tryAgain()
+	until("session", func() bool { return len(f.createsSent()) > 0 })
+	if sent := f.vmMakesSent(); len(sent) != 2 || sent[1].Again || sent[1].Name == sent[0].Name {
+		t.Fatalf("the host was asked %+v", sent)
+	}
+	if sessions, err := f.st.TerminalSessionsFor(f.uid); err != nil || len(sessions) != 1 || sessions[0].AgentID != f.onlyVM(t).ID || sessions[0].AgentID == gone.ID {
 		t.Fatalf("the sessions: %+v %v", sessions, err)
 	}
 }

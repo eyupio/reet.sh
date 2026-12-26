@@ -270,7 +270,8 @@ These are not destroyed that way:
 - **A copied folder's VM.** Its work is [brought back](#work-that-comes-back) first, and the VM is kept if that fails.
 - **A Factory pipeline that stopped and can still be tried again.** After 30 minutes its VM is shut down and its disk
   kept, so **Try again** finds the code as it was. That goes for one you stopped while its VM was being made as well. The
-  VM goes when the outcome is put away.
+  VM goes when the outcome is put away, or when the clean-up below finds that nothing has used it for 7 days. Where no
+  agent had started in it, **Try again** then makes another.
 - **A project you pressed Keep on**, and a VM made by hand. Those are yours to destroy.
 
 Under this rule is a [scheduled clean-up](machine-maintenance.md#microvms), which destroys what was left behind and has

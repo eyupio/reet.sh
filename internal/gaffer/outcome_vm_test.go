@@ -655,6 +655,35 @@ func TestStoppingWhileAMicroVMIsMadeStartsNothing(t *testing.T) {
 	})
 }
 
+// A microVM that went from its host since is not gone back to, but one that something may have begun in stays on the record.
+func TestTryAgainGoesBackOnlyToAMicroVMThatIsThere(t *testing.T) {
+	r := outcomeFixture(t)
+	id := r.inHand(t, &vmsFake{}).ID
+	for _, c := range []struct {
+		name, project, unsure, dir string
+		kept                       bool
+	}{
+		{"it is there", r.project.ID, "", "", true},
+		{"it went", "gone", "", "", false},
+		{"it went with a launch that was not answered", "gone", strings.Repeat("c", 32), "", true},
+		{"it went with a session's work", "gone", "", "/work/vm-1", true},
+	} {
+		o := r.change(t, id, func(o *store.GafferOutcome) {
+			row := &o.Sessions[0]
+			row.State, row.UnsureRequest, row.WorkDir = "failed", c.unsure, c.dir
+			row.VM = &store.GafferPipelineVM{Name: "vm-1", AgentID: "vm-agent", ProjectID: c.project, State: "ready"}
+		})
+		o, err := r.s.RetryPipeline(r.p.UserID, id, "a", o.Revision)
+		if err != nil {
+			t.Fatal(err)
+		}
+		note := map[bool]string{true: "Trying again…", false: vmTurn}[c.kept]
+		if p := o.Sessions[0]; (p.VM != nil) != c.kept || p.State != "waiting" || p.Note != note {
+			t.Errorf("%s: %s %q %+v", c.name, p.State, p.Note, p.VM)
+		}
+	}
+}
+
 // A launch that was sent and not answered may have started its session, so a stop does not call it "Not started".
 func TestALaunchThatWasSentIsTakenUpAfterAStop(t *testing.T) {
 	r := outcomeFixture(t)

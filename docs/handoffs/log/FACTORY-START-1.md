@@ -38,8 +38,6 @@ Worth knowing.
 
 Still open, for a person who uses reet.
 
-- **Try again** on a pipeline whose microVM was ready and is gone from its host since is refused for good: "That project isn't on this
-  account." A stop while a microVM is made can lead there now too. One check before a first launch would do for both.
 - A microVM that a restart of reet left half made goes after about an hour. Try again after that, on a machine with no free place, fails once
   in place of waiting for one.
 - After reet restarts, a pipeline further back in line can say for up to a minute that its machine is not connected, though it is back: its

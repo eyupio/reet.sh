@@ -101,3 +101,80 @@ func TestStructuredChatWorktreeLifecycle(t *testing.T) {
 		})
 	}
 }
+
+// The folder a chat works in is told as it starts, and is lost with a
+// connection that drops in that moment: the next one is told it.
+func TestAReconnectTellsTheFolderAChatWorksIn(t *testing.T) {
+	h, proc, _ := testChatHost(t)
+	t.Cleanup(h.sup.Close)
+	home, err := filepath.EvalSymlinks(h.sup.opts.Home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.sup.opts.Home = home
+	repo := filepath.Join(home, "repo")
+	if err := os.MkdirAll(repo, 0700); err != nil {
+		t.Fatal(err)
+	}
+	git(t, repo, "init", "-q", "-b", "main")
+	git(t, repo, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "-c", "commit.gpgsign=false", "commit", "--allow-empty", "-q", "-m", "fixture")
+	run := "0123456789abcdef0123456789abcdef"
+	path := filepath.Join(home, ".reet", "worktrees", "project", "repo", run)
+	during := &sent{}
+	h.sup.start = func(ctx context.Context, opts acpagent.Options) (chatProcess, error) {
+		// The connection drops as the agent comes up. One made and lost
+		// meanwhile is not told that a chat still starting runs.
+		h.close()
+		h.sup.attach(ctx, 2, during.send, true, true).close()
+		proc.onEvent = opts.OnEvent
+		return proc, nil
+	}
+	create := terminalproto.Create{Title: "Isolated chat", Tool: "opencode", Structured: true, Trust: true, Dir: repo, Cols: 80, Rows: 24, Worktree: run, Project: "project"}
+	if _, err := h.open("request-worktree-0002", "session-worktree-0002", create, true); err != nil {
+		t.Fatal(err)
+	}
+	if during.hasSession(terminalproto.Running) {
+		t.Fatal("a chat still starting was told as running")
+	}
+	next := &sent{}
+	b := h.sup.attach(t.Context(), 3, next.send, true, true)
+	defer b.close()
+	told := next.waitFor(t, func(m terminalproto.Message) bool { _, ok := m.Body.(*terminalproto.SessionChanged); return ok })
+	if s := told.Body.(*terminalproto.SessionChanged); told.SessionID != "session-worktree-0002" || s.State != terminalproto.Running || s.WorktreePath != path || s.WorktreeRepo != "repo" {
+		t.Fatalf("the new connection was told: %+v", told)
+	}
+	// One that has ended is the reconcile's to tell.
+	if _, err := b.end("session-worktree-0002"); err != nil {
+		t.Fatal(err)
+	}
+	after := &sent{}
+	defer h.sup.attach(t.Context(), 4, after.send, true, true).close()
+	if after.hasSession(terminalproto.Running) {
+		t.Fatal("an ended chat was told as running")
+	}
+}
+
+// A chat that ends while another is told is not told as running: nothing would
+// say on this connection that it has ended.
+func TestAChatThatEndsAsAConnectionIsToldIsNotToldAsRunning(t *testing.T) {
+	h, _, _ := testChatHost(t)
+	t.Cleanup(h.sup.Close)
+	ids := []string{"session-worktree-0003", "session-worktree-0004"}
+	h.sup.mu.Lock()
+	for _, id := range ids {
+		h.sup.sessions[id] = &chatSession{id: id, tool: "opencode", state: terminalproto.Running, worktreePath: "/home/dev/.reet/worktrees/project/repo/" + id, worktreeRepo: "repo"}
+	}
+	h.sup.mu.Unlock()
+	next := &sent{}
+	next.after = func(told terminalproto.Message) {
+		for _, id := range ids {
+			if id != told.SessionID {
+				h.sup.ended(h.sup.sessions[id], 0)
+			}
+		}
+	}
+	h.sup.attach(t.Context(), 2, next.send, true, true)
+	if len(next.msgs) != 1 {
+		t.Fatalf("told of %d chats, one of them ended: %+v", len(next.msgs), next.msgs)
+	}
+}

@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"strings"
 	"testing"
@@ -270,10 +271,8 @@ func TestIsolatedRetryKeepsTheOriginalBase(t *testing.T) {
 func TestGafferOutcomeLaunchCarriesTheProjectsBase(t *testing.T) {
 	caps := chatCaps()
 	caps.AgentsV2, caps.Worktree, caps.ACPWorktree, caps.BaseFresh = true, true, true, true
-	f := launchAPIFixture(t, caps)
-	if _, err := f.st.CreateFolderProjectFor(f.uid, store.FolderProject{Host: f.agent.ID, Dir: "/home/tester/site", Name: "Site", IsRepo: true, BaseBranch: "develop"}); err != nil {
-		t.Fatal(err)
-	}
+	f := baseFixture(t, caps, "develop")
+	f.reply = reportsItsWorktree(nil)
 	if _, _, err := (outcomeStarter{f.srv.s}).StartOutcomeSession(t.Context(), f.uid, gaffer.OutcomeLaunch{
 		AgentID: f.agent.ID, RequestID: terminalbroker.ID(), Title: "Export API", Tool: "opencode",
 		Dir: "/home/tester/site", Trust: true, Prompt: "Add the CSV export endpoint with tests.",
@@ -282,6 +281,49 @@ func TestGafferOutcomeLaunchCarriesTheProjectsBase(t *testing.T) {
 	}
 	if sent := f.sent(); len(sent) != 1 || sent[0].Base != "develop" || sent[0].Worktree == "" {
 		t.Fatalf("outcome launch did not carry the project's base: %+v", sent)
+	}
+}
+
+// A machine that has not said where the session works (its report was lost
+// with a connection, or names a folder that is not this run's) leaves the
+// pipeline without a folder: the project's own is never taken for it, since
+// later stages would then work in the person's checkout.
+func TestAnOutcomeStartNeverTakesTheProjectsFolderForAnUnknownWorktree(t *testing.T) {
+	caps := chatCaps()
+	caps.AgentsV2, caps.Worktree, caps.ACPWorktree, caps.BaseFresh = true, true, true, true
+	f := baseFixture(t, caps, "develop")
+	f.reply = func(terminalproto.Create) terminalproto.Body {
+		return terminalproto.SessionChanged{State: terminalproto.Running}
+	}
+	launch := gaffer.OutcomeLaunch{
+		AgentID: f.agent.ID, RequestID: terminalbroker.ID(), Title: "Export API", Tool: "opencode",
+		Dir: "/home/tester/site", Trust: true, Prompt: "Add the CSV export endpoint with tests.",
+	}
+	for range 2 {
+		if _, dir, err := (outcomeStarter{f.srv.s}).StartOutcomeSession(t.Context(), f.uid, launch); !errors.Is(err, gaffer.ErrLaunchUnknown) {
+			t.Fatalf("a session with no known folder: %q %v", dir, err)
+		}
+	}
+	// Once the machine has said it, the same request takes the session up there.
+	op, err := f.st.TerminalOperationFor(f.uid, f.agent.ID, "create", launch.RequestID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "/home/tester/.reet/worktrees/" + op.Create.Project + "/site/" + op.Create.Worktree
+	if err := f.st.RecordTerminalWorktreeFor(f.uid, f.agent.ID, op.SessionID, want, "site"); err != nil {
+		t.Fatal(err)
+	}
+	id, dir, err := outcomeStarter{f.srv.s}.StartOutcomeSession(t.Context(), f.uid, launch)
+	if err != nil || id != op.SessionID || dir != want || len(f.sent()) != 1 {
+		t.Fatalf("after the machine said it: %q %q %v, creates sent %d", id, dir, err, len(f.sent()))
+	}
+	// One that has ended is nothing to wait for: it can be started afresh.
+	f.reply = func(terminalproto.Create) terminalproto.Body {
+		return terminalproto.SessionChanged{State: terminalproto.Exited}
+	}
+	launch.RequestID = terminalbroker.ID()
+	if _, dir, err := (outcomeStarter{f.srv.s}).StartOutcomeSession(t.Context(), f.uid, launch); err == nil || errors.Is(err, gaffer.ErrLaunchUnknown) {
+		t.Fatalf("an ended session with no known folder: %q %v", dir, err)
 	}
 }
 

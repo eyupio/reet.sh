@@ -377,6 +377,8 @@ func (s *server) terminalSessionModeError(w http.ResponseWriter, err error) {
 		writeErrCode(w, 409, "session_mode_unsupported", "", err.Error(), "")
 	case errors.Is(err, terminalbroker.ErrSessionModeNoConversation):
 		writeErrCode(w, 409, "session_mode_no_conversation", "", err.Error(), "")
+	case errors.Is(err, terminalbroker.ErrFolderUnknown):
+		writeErrCode(w, 409, "session_mode_folder_unknown", "", err.Error(), "")
 	case errors.Is(err, terminalbroker.ErrSessionModeFailed):
 		writeErrCode(w, 502, "session_mode_failed", "", err.Error(), "")
 	case errors.Is(err, terminalbroker.ErrSessionModeEnded):
@@ -453,6 +455,8 @@ func (s *server) terminalReattachError(w http.ResponseWriter, err error) {
 		writeErrCode(w, 409, "chat_reattach_archived", "", err.Error(), "")
 	case errors.Is(err, terminalbroker.ErrReattachNoConversation):
 		writeErrCode(w, 409, "chat_reattach_no_conversation", "", err.Error(), "")
+	case errors.Is(err, terminalbroker.ErrFolderUnknown):
+		writeErrCode(w, 409, "chat_reattach_folder_unknown", "", err.Error(), "")
 	case errors.Is(err, terminalbroker.ErrReattachStarting):
 		writeErrCode(w, 409, "chat_reattach_starting", "", err.Error(), "")
 	case errors.Is(err, terminalbroker.ErrReattachConflict):

@@ -50,6 +50,9 @@ type outcomeStarterFake struct {
 	// unanswered names a title whose first launch reaches the machine, which
 	// records it and then never reports the session started.
 	unanswered string
+	// noFolder leaves out the worktree's folder, as a machine whose report of
+	// it was lost with a connection.
+	noFolder bool
 	// refusal, when set, is the machine's answer to the nth launch (from 0):
 	// a non-nil error refuses it and nothing starts.
 	refusal func(n int, in OutcomeLaunch) error
@@ -143,7 +146,7 @@ func (f *outcomeStarterFake) StartOutcomeSession(ctx context.Context, uid int64,
 	if err != nil {
 		return "", "", err
 	}
-	if create.Worktree != "" {
+	if create.Worktree != "" && !f.noFolder {
 		if err = f.st.RecordTerminalWorktreeFor(uid, in.AgentID, row.ID, work, "billing"); err != nil {
 			return "", "", err
 		}

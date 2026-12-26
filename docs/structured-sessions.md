@@ -521,6 +521,7 @@ The route answers 204, or an error with one of these codes:
 | `chat_reattach_ended` | 409 | "You ended this chat. Continue it with history as a new session." | no (quiet when automatic, see below) |
 | `chat_reattach_not_closed` | 409 | "This chat is still running." | yes (quiet when automatic) |
 | `chat_reattach_no_conversation` | 409 | "This chat has no saved conversation to reconnect." | no |
+| `chat_reattach_folder_unknown` | 409 | "The machine has not said which folder this session works in. Update reet on it, or reconnect it, and try again." (its worktree is not on record, and it is never started in the project's own folder instead) | yes |
 | `chat_reattach_archived` | 409 | "This chat was archived, so its history is gone." | no; nothing to continue |
 | `chat_reattach_starting` | 409 | "Still reconnecting. Try again in a moment." (the machine is still starting this chat) | yes |
 | `chat_reattach_conflict` | 409 | "This conversation is open in another session." | yes |
@@ -650,6 +651,9 @@ When the shared terminal view is not available, the header's **Terminal** button
   cannot launch the agent in a terminal (it is not among its launch tools) is not asked: "Update reet on this
   machine to switch between the chat and the agent's TUI." Only a running session can switch. Asking for the mode
   the session is already in changes nothing.
+- **Never into the project's own folder by mistake.** A session given a worktree that its machine has not named here is
+  not switched, or reconnected in place: "The machine has not said which folder this session works in. Update reet on
+  it, or reconnect it, and try again."
 - **YOLO stays YOLO, and is checked again.** A YOLO session moving to the OpenCode TUI starts it with `--auto`, so the
   switch is refused if the account no longer allows YOLO ("An owner or admin can allow YOLO for this account in
   Settings."), before anything is stopped. The switch is audited (`session-mode`, with `yolo`), and a YOLO switch to the

@@ -33,6 +33,9 @@ var (
 	// ErrSessionModeNoConversation means a chat has no recorded agent
 	// session id, which the agent's TUI needs to open the conversation.
 	ErrSessionModeNoConversation = errors.New("This session has no saved conversation yet, so it cannot move to the agent’s TUI.")
+	// ErrFolderUnknown means the session's worktree is not on record, so its
+	// agent was not started again, by a switch or a reconnect.
+	ErrFolderUnknown = errors.New("The machine has not said which folder this session works in. Update reet on it, or reconnect it, and try again.")
 )
 
 // sessionModeTrustError is ErrSessionModeTrust carrying the machine's
@@ -163,6 +166,9 @@ func (b *Broker) SwitchSessionMode(ctx context.Context, uid int64, session, to s
 	}
 	if err := b.switchReady(uid, s, to, caps.Capabilities); err != nil {
 		return err
+	}
+	if b.unplaced(uid, s) {
+		return ErrFolderUnknown
 	}
 	if s.Structured && b.chatBusy(uid, session) {
 		return ErrSessionModeBusy
@@ -301,6 +307,14 @@ func (b *Broker) switchReady(uid int64, s store.TerminalSession, to string, caps
 		return ErrYoloRefused
 	}
 	return nil
+}
+
+// unplaced reports whether s was given a worktree its machine has not named.
+// s.Dir is then the project's own folder, where its agent is never started
+// again: it would work in the person's checkout.
+func (b *Broker) unplaced(uid int64, s store.TerminalSession) bool {
+	in, ok := b.st.TerminalCreateFor(uid, s.AgentID, s.ID)
+	return s.WorktreePath == "" && ok && in.Worktree != ""
 }
 
 // sessionModeSettle bounds how long a failed switch waits for the machine's

@@ -544,6 +544,7 @@ var wantDeliveryCrewDifferences = []string{
 func continuationRun(t *testing.T, add func(m *startMatrix, o store.GafferOutcome) error) deliveryRun {
 	m := newStartMatrix(t)
 	m.starDefault(t)
+	m.reply = reportsItsWorktree(nil)
 	request := strings.Repeat("c", 32)
 	if status, _, body := m.do(t, m.cookie, "POST", "/api/v2/gaffer/outcomes", m.matrixHTTPBody(request)); status != 201 {
 		t.Fatalf("HTTP create: %d %s", status, body)

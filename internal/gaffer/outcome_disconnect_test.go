@@ -1095,6 +1095,49 @@ func TestALaunchWhoseReplyWasLostIsTakenUpAfterTheLaunchWasChanged(t *testing.T)
 	}
 }
 
+// So it is, but only once the machine has said where that session works: the
+// project's own folder is never taken for a worktree nobody has named.
+func TestASessionTakenUpAfterAChangeNeedsItsFolder(t *testing.T) {
+	r := outcomeFixture(t)
+	r.starter.noFolder = true
+	machine := &lostReply{outcomeStarterFake: r.starter}
+	machine.lose.Store(1)
+	r.s.SetSessionStarter(machine)
+	r.in.Sessions = r.in.Sessions[:1]
+	r.s.StartGoalSupervisor()
+	created, err := r.s.CreateOutcome(r.p.UserID, r.in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	failed := r.piece(t, created.ID, func(p store.GafferOutcomeSession) bool { return p.State == "failed" })
+	if _, _, err = r.s.SetOutcomeYolo(context.Background(), r.p.UserID, created.ID, r.settle(t, created.ID).Revision, true); err != nil {
+		t.Fatal(err)
+	}
+	r.retry(t, created.ID)
+	kept := r.piece(t, created.ID, func(p store.GafferOutcomeSession) bool {
+		return p.State == "following" || p.State == "failed" && p.Note != failed.Note
+	})
+	if kept.UnsureRequest != failed.UnsureRequest || kept.WorkDir != "" || r.starter.sessions() != 1 {
+		t.Fatalf("with no folder known: %d sessions, %+v", r.starter.sessions(), kept)
+	}
+	if !strings.Contains(kept.Note, "end the session first") {
+		t.Fatalf("the way out is not said: %q", kept.Note)
+	}
+	op, err := r.st.TerminalOperationFor(r.p.UserID, r.starter.agent, "create", failed.UnsureRequest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "/home/dev/.reet/worktrees/billing/billing/" + op.Create.Worktree
+	if err = r.st.RecordTerminalWorktreeFor(r.p.UserID, r.starter.agent, op.SessionID, want, "billing"); err != nil {
+		t.Fatal(err)
+	}
+	r.retry(t, created.ID)
+	again := r.piece(t, created.ID, func(p store.GafferOutcomeSession) bool { return p.State == "following" })
+	if again.SessionID != op.SessionID || again.WorkDir != want || r.starter.sessions() != 1 {
+		t.Fatalf("once the machine said it: %d sessions, %+v", r.starter.sessions(), again)
+	}
+}
+
 // lostReplyYolo is lostReply on a machine that can switch a session's approvals.
 type lostReplyYolo struct {
 	*lostReply

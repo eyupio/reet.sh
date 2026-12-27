@@ -182,7 +182,7 @@ func TestFailQueuedLeavesClaimedAndUncertainRows(t *testing.T) {
 	if err := s.RecoverTerminalQueueFor(uid, session, "owner-two"); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.FailQueuedTerminalFor(uid, session, "ended"); err != nil {
+	if err := s.FailQueuedTerminalFor(uid, session, "ended", false); err != nil {
 		t.Fatal(err)
 	}
 	q, _ = s.TerminalQueueFor(uid, session)

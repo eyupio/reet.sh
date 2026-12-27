@@ -168,9 +168,10 @@ func (s *Store) RecoverTerminalQueueFor(uid int64, session, owner string) error 
 // FailQueuedTerminalFor stops every message that never started delivery when
 // its chat can no longer take one. A row already 'sending' is left to
 // RecoverTerminalQueueFor, and an 'uncertain' row keeps the person's explicit
-// acknowledgement, so neither is silently turned into a failure.
-func (s *Store) FailQueuedTerminalFor(uid int64, session, note string) error {
-	_, err := s.db.Exec(`UPDATE terminal_chat_queue SET state='failed',intent='wait',note=?,revision=revision+1 WHERE user_id=? AND session_id=? AND state='queued'`, note, uid, session)
+// acknowledgement, so neither is silently turned into a failure. keepStops
+// leaves a "Stop and send" message queued for a chat that can be reconnected.
+func (s *Store) FailQueuedTerminalFor(uid int64, session, note string, keepStops bool) error {
+	_, err := s.db.Exec(`UPDATE terminal_chat_queue SET state='failed',intent='wait',note=?,revision=revision+1 WHERE user_id=? AND session_id=? AND state='queued' AND NOT (? AND intent IN ('stop','stopping'))`, note, uid, session, keepStops)
 	return err
 }
 

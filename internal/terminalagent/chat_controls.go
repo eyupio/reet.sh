@@ -24,7 +24,8 @@ func (h *chatHost) control(ctx context.Context, session string, in terminalproto
 	h.sup.mu.Lock()
 	process, state, quiet := cs.process, cs.state, cs.quiet
 	h.sup.mu.Unlock()
-	if quiet || state != terminalproto.Running {
+	// A chat reopening after a restart is recorded as running before it has a process.
+	if quiet || state != terminalproto.Running || process == nil {
 		return terminalproto.ACPControlResult{}, terminalhost.ErrOperationConflict
 	}
 	controls, ok := process.(liveChatControls)

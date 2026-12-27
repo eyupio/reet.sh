@@ -46,6 +46,7 @@ type nativeView struct {
 	own     map[uint64]nativeOwnPrompt
 	// Only the observer goroutine touches the bounded native-message ledger.
 	seen              map[string]bool
+	assistant         string // the reply being written; its parts are never a person's message
 	order             []string
 	permissions       map[string]string
 	permissionReplies map[string]string
@@ -99,7 +100,21 @@ func (v *nativeView) json(path string, out any) error {
 	if response.StatusCode != http.StatusOK {
 		return errors.New("native session unavailable")
 	}
-	return json.NewDecoder(io.LimitReader(response.Body, 2<<20)).Decode(out)
+	return json.NewDecoder(io.LimitReader(response.Body, nativeReadLimit)).Decode(out)
+}
+
+// A message holds every file its tools wrote and the diff of each, so a few
+// from a long chat come to many megabytes. The seed and the sweep read the same
+// number, so the sweep never finds a message older than the seed as new.
+const (
+	nativeReadLimit = 64 << 20
+	nativeRecent    = 32
+)
+
+func (v *nativeView) recent(session string) ([]nativeMessage, error) {
+	var messages []nativeMessage
+	err := v.json("/session/"+url.PathEscape(session)+"/message?limit="+strconv.Itoa(nativeRecent), &messages)
+	return messages, err
 }
 
 func (s *Session) startNativeView() {
@@ -150,7 +165,8 @@ var nativeStatusPoll = 5 * time.Second
 // watchStatus re-reads the service's current status while this view believes a
 // native turn is running. A busy event that lands after the turn's idle (or an
 // idle the stream never delivered) would otherwise keep Working true, and a
-// queued message would wait behind a turn nobody is running.
+// queued message would wait behind a turn nobody is running. It does not wait
+// for the stream: a stream that is down is when the idle is missed.
 func (v *nativeView) watchStatus(s *Session) {
 	ticker := time.NewTicker(nativeStatusPoll)
 	defer ticker.Stop()
@@ -159,9 +175,6 @@ func (v *nativeView) watchStatus(s *Session) {
 		case <-v.ctx.Done():
 			return
 		case <-ticker.C:
-		}
-		if !v.ready.Load() {
-			continue
 		}
 		s.turnMu.Lock()
 		busy := s.nativeBusy
@@ -212,8 +225,8 @@ type nativeMessage struct {
 }
 
 func (v *nativeView) seed(session string) error {
-	var messages []nativeMessage
-	if err := v.json("/session/"+url.PathEscape(session)+"/message?limit=128", &messages); err != nil {
+	messages, err := v.recent(session)
+	if err != nil {
 		return err
 	}
 	for _, message := range messages {
@@ -315,13 +328,23 @@ func (v *nativeView) readNativeStatus(s *Session) (bool, error) {
 }
 
 // reconcileStatus is the status-only backstop the watcher uses: no message
-// sweep, so it is cheap enough to poll while the view stays connected.
+// sweep, so it is cheap enough to poll while the view stays connected. It only
+// ends a turn, and only the one that was running when it asked: by the time the
+// answer is here the stream may have ended that turn, or begun the next.
 func (v *nativeView) reconcileStatus(s *Session) error {
+	s.turnMu.Lock()
+	epoch := s.nativeEpoch
+	s.turnMu.Unlock()
 	busy, err := v.readNativeStatus(s)
 	if err != nil {
 		return err
 	}
-	s.nativeStatus(busy)
+	s.turnMu.Lock()
+	same := s.nativeEpoch == epoch
+	s.turnMu.Unlock()
+	if !busy && same {
+		s.nativeStatus(false)
+	}
 	return nil
 }
 
@@ -332,19 +355,17 @@ func (v *nativeView) reconcile(s *Session) error {
 	if err != nil {
 		return err
 	}
-	var messages []nativeMessage
-	if err := v.json("/session/"+url.PathEscape(s.SessionID())+"/message?limit=128", &messages); err != nil {
-		return err
-	}
+	messages, err := v.recent(s.SessionID())
 	for _, message := range messages {
 		if message.Info.Role == "user" {
 			v.user(s, message.Info.ID)
 		}
 	}
 	// Apply the snapshot after the sweep: a user message typed in the native
-	// TUI starts its turn, and this status is what actually ended it.
+	// TUI starts its turn, and this status is what actually ended it. A sweep
+	// that failed does not make the status any less true.
 	s.nativeStatus(busy)
-	return nil
+	return err
 }
 
 func (v *nativeView) observe(s *Session, initial *http.Response) {
@@ -392,7 +413,8 @@ func (v *nativeView) consume(s *Session, response *http.Response) {
 		return
 	}
 	scanner := bufio.NewScanner(response.Body)
-	scanner.Buffer(make([]byte, 4096), 256<<10)
+	// An edit's event carries the whole file and its diff.
+	scanner.Buffer(make([]byte, 4096), maxLineBytes)
 	for scanner.Scan() {
 		line := scanner.Text()
 		if !strings.HasPrefix(line, "data:") {
@@ -423,14 +445,26 @@ func (v *nativeView) consume(s *Session, response *http.Response) {
 		switch event.Type {
 		case "session.status":
 			if p.SessionID == s.SessionID() {
-				s.nativeStatus(p.Status.Type != "idle")
+				busy := p.Status.Type != "idle"
+				if busy && !s.Working() {
+					// Events are read behind the agent, so this one may belong to a
+					// turn that has already been answered. The service knows.
+					if now, err := v.readNativeStatus(s); err == nil {
+						busy = now
+					}
+				}
+				s.nativeStatus(busy)
 			}
 		case "message.updated":
-			if p.Info.SessionID == s.SessionID() && p.Info.Role == "user" {
-				v.user(s, p.Info.ID)
+			if p.Info.SessionID == s.SessionID() {
+				if p.Info.Role == "user" {
+					v.user(s, p.Info.ID)
+				} else {
+					v.assistant = p.Info.ID
+				}
 			}
 		case "message.part.updated":
-			if p.Part.SessionID == s.SessionID() {
+			if p.Part.SessionID == s.SessionID() && p.Part.MessageID != v.assistant {
 				v.user(s, p.Part.MessageID)
 			}
 		case "permission.asked":
@@ -617,6 +651,10 @@ func (s *Session) armNativeStop(epoch uint64) {
 		case <-s.Done():
 			return
 		case <-timer.C:
+		}
+		if s.native != nil {
+			// Ask before ending the chat: only the idle may have been missed.
+			_ = s.native.reconcileStatus(s)
 		}
 		s.turnMu.Lock()
 		stuck := s.nativeBusy && s.nativeEpoch == epoch && s.nativeCancelled

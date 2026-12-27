@@ -1312,7 +1312,9 @@ func (b *Broker) promptChat(ctx context.Context, uid int64, session, text string
 		if errors.Is(ack, ErrACPBusy) {
 			return ack
 		}
-		b.chatLog(uid, session).publish(echo)
+		// The turn may be over, or never have begun, by the time of this answer.
+		// The machine's own working status is what says one started.
+		b.chatLog(uid, session).publishEvent(echo, false)
 	}
 	if ack != nil {
 		name := terminalproto.ToolName(s.Tool)

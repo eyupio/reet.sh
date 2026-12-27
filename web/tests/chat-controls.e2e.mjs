@@ -390,7 +390,18 @@ try {
   expect(targets.length).toBeGreaterThanOrEqual(7)
   expect(targets.filter(t => t.w < 44 || t.h < 44), 'queue targets under 44 px').toEqual([])
   expect(await phone.page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
-  expect(phone.errors).toEqual([])
+  // Alone, a message that was not sent never reads as one that will go, and why a change was refused outlives the next poll.
+  queue = [row('d', 'failed')]
+  await expect(list).toContainText('Not sent. Retry or remove.')
+  await expect(list).not.toContainText('Sends between turns')
+  const queueURL = '**/chat/queue'
+  await phone.page.route(queueURL, r => r.request().method() === 'PATCH' ? r.fulfill({ status: 409, json: { error: 'That queued message changed.' } }) : r.fallback())
+  await list.getByRole('button', { name: 'Remove', exact: true }).click()
+  await expect(list.getByRole('alert')).toContainText('That queued message changed.')
+  await phone.page.waitForResponse(r => r.url().endsWith('/chat/queue') && r.request().method() === 'GET')
+  await phone.page.waitForResponse(r => r.url().endsWith('/chat/queue') && r.request().method() === 'GET')
+  await expect(list.getByRole('alert')).toContainText('That queued message changed.')
+  expect(phone.errors.filter(e => !/409/.test(e))).toEqual([])
  } finally { await phone.context.close() }
  console.log('Live controls and durable queue UI passed.')
 } finally { await context.close(); await browser.close() }

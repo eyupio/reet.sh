@@ -71,11 +71,32 @@ func (b *Broker) failQueueIfClosed(uid int64, session string) error {
 	if err != nil {
 		return err
 	}
+	keepStops := false
 	switch s.State {
-	case terminalproto.Exited, terminalproto.Ended, terminalproto.Lost, terminalproto.EndRequested:
-		return b.st.FailQueuedTerminalFor(uid, session, "The session ended before this message was sent. Reconnect it, then retry.")
+	case terminalproto.Exited, terminalproto.Lost:
+		// Stopping a turn can end the agent's process, and the chat is then
+		// reconnected in place. "Stop and send" already said to send next.
+		if keepStops, err = b.canReattach(uid, s); err != nil {
+			return err
+		}
+	case terminalproto.Ended, terminalproto.EndRequested:
+	default:
+		return nil
 	}
-	return nil
+	return b.st.FailQueuedTerminalFor(uid, session, "The session ended before this message was sent. Reconnect it, then retry.", keepStops)
+}
+
+// canReattach reports whether a closed chat could still be reconnected in place.
+func (b *Broker) canReattach(uid int64, s store.TerminalSession) (bool, error) {
+	if !terminalproto.ValidACPSessionIDFor(s.Tool, s.ACPSessionID) {
+		return false, nil
+	}
+	ended, err := b.st.TerminalEndRequestedFor(uid, s.AgentID, s.ID)
+	if err != nil || ended {
+		return false, err
+	}
+	caps, err := b.st.RemoteCapabilitiesFor(uid, s.AgentID)
+	return err == nil && caps.Capabilities.ChatReattachFor(s.Tool), err
 }
 
 func (b *Broker) EnqueueChat(uid int64, session, id, text string, images []string) error {
@@ -105,10 +126,25 @@ func (b *Broker) deliverQueuedNow(uid int64, session, id string) {
 	if err != nil {
 		return
 	}
-	if next, ok := nextQueued(list); !ok || next.ID != id {
+	next, ok := nextQueued(list)
+	if !ok || next.ID != id {
 		return
 	}
+	// The pause after a failed turn protects what was queued before it failed.
+	// A first message typed after it is the person's decision to go on.
+	if next.State == "queued" && next.Intent == "wait" && next.Origin == "" && b.lastTurnFailed(uid, session) {
+		if b.st.ChangeTerminalQueueFor(uid, session, id, next.Revision, "retry", "", false) != nil {
+			return
+		}
+	}
 	b.stepChatQueue(uid, session)
+}
+
+func (b *Broker) lastTurnFailed(uid int64, session string) bool {
+	log := b.chatLog(uid, session)
+	log.mu.Lock()
+	defer log.mu.Unlock()
+	return log.lastState == "failed"
 }
 
 // nextQueued is the message the queue has to deal with next. A message that
@@ -132,6 +168,7 @@ func (b *Broker) ChangeChatQueue(uid int64, session, id string, revision int64, 
 	if err := b.st.ChangeTerminalQueueFor(uid, session, id, revision, action, text, acknowledge); err != nil {
 		return err
 	}
+	b.deliverQueuedNow(uid, session, id)
 	b.startChatQueue(uid, session)
 	return nil
 }
@@ -213,9 +250,10 @@ func (b *Broker) stepChatQueue(uid int64, session string) {
 	defer cancel()
 	state, err := b.ChatControl(ctx, uid, session, terminalproto.ACPControl{Action: "get"})
 	if err != nil {
-		if errors.Is(err, ErrACPClosed) {
+		if errors.Is(err, ErrACPClosed) && q.Intent != "stop" && q.Intent != "stopping" {
 			// Conflict can also mean temporary machine-wide control overload.
-			// Only confirmed closure makes delivery permanently impossible.
+			// Only confirmed closure makes delivery permanently impossible. A
+			// stop may have closed it; failQueueIfClosed decides once it is recorded.
 			_, _ = b.st.TransitionTerminalQueueFor(uid, session, q, "failed", q.Intent, "The session ended before this message was sent. Reconnect it, then retry.", b.queueOwner)
 		}
 		return
@@ -254,11 +292,7 @@ func (b *Broker) stepChatQueue(uid int64, session string) {
 		}
 		return
 	}
-	log := b.chatLog(uid, session)
-	log.mu.Lock()
-	failed := log.lastState == "failed"
-	log.mu.Unlock()
-	retry := failed && !c.Working
+	retry := !c.Working && b.lastTurnFailed(uid, session)
 	// A companion's instruction is the retry: nobody can press Retry on it
 	// here, so pausing it would leave the agent unreachable after one failure.
 	if retry && q.Intent == "wait" && q.Origin != "companion" {

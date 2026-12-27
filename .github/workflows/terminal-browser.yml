@@ -18,7 +18,7 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  # The suites in web/tests/ci-terminal-ui.txt, in five shards of about the same length (scripts/run-browser-suites.sh, which
+  # The suites in web/tests/ci-terminal-ui.txt, in six shards of about the same length (scripts/run-browser-suites.sh, which
   # runs every suite and names every one that failed). They answer the page's requests themselves, so only a change to the
   # web client can change their result; the real broker and shell are in terminal-real.yml. The job named
   # terminal-browser, below, is the one result that waits for them.
@@ -32,7 +32,7 @@ jobs:
       # One failing shard must not hide the others' results.
       fail-fast: false
       matrix:
-        shard: ['1', '2', '3', '4', '5']
+        shard: ['1', '2', '3', '4', '5', '6']
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
@@ -87,7 +87,7 @@ jobs:
             if curl -fsS http://127.0.0.1:4173/ > /dev/null; then break; fi
             sleep 1
           done
-          scripts/run-browser-suites.sh --list web/tests/ci-terminal-ui.txt --shard ${{ matrix.shard }} --of 5
+          scripts/run-browser-suites.sh --list web/tests/ci-terminal-ui.txt --shard ${{ matrix.shard }} --of 6
 
   # The one result for the terminal and dashboard fixtures; branch rules and docs refer to this name.
   terminal-browser:

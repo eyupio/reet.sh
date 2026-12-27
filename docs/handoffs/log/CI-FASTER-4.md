@@ -18,8 +18,10 @@ What changed.
 - `scripts/ci-affected.py` lists the Go packages a pull request can affect: those that import what changed, and those whose
   tests name the changed file. The shards run those. A push to `main` and a release run everything.
 - Go shards: `internal/api`'s two run two processes each, and `internal/gaffer`, under a minute of tests a half, is one shard.
-- `run-browser-suites.sh --list` shares suites out by the seconds written beside them. `terminal ui` has five shards of about
-  8.5 minutes of suites each; `gaffer-settings` still has three, of 14.8 minutes each.
+- `run-browser-suites.sh --list` shares suites out by the seconds written beside them. `terminal ui` has six shards of about
+  7 minutes of suites each; `gaffer-settings` still has three, of 14.8 minutes each.
+- `start-page.e2e.mjs`, the longest suite at 495 seconds, is four: `start-page`, `start-page-chat`, `start-page-shell` and
+  `start-page-setup`, with what they share in `helpers/startPage.mjs`. Every line of the old suite is in one of them, once.
 - `terminal ui (real)` is its own workflow (`terminal-real.yml`), so `terminal-browser.yml` starts only for the web client.
 - `offline (native)` runs on a pull request only when Go, a script or a workflow changed. The container leg drives the same flow.
 - `structured worktree` is a step of `shared native view (1.19.5)`, which has compiled the package already.
@@ -31,13 +33,13 @@ What changed.
 What this gives up. A pull request can pass and `main` then fail, where a test depends on a file in a way that neither its
 imports nor its text show. A break that only the release build or the native offline leg would see is also found on `main`.
 
-Left for the owner. The jobs still on the pool (`gaffer-settings`, `offline (native)`, `benchmarks`, `shared native view`, `docs`)
-are now the slowest by far, for the wait and the speed of the runners. No runner was changed here.
+Decided by the owner. The jobs still on the pool (`gaffer-settings`, `offline (native)`, `benchmarks`, `shared native view`,
+`docs`) stay there. They are now the slowest by far, for the wait and the speed of the runners.
 
-Left for later. `start-page.e2e.mjs` alone takes 495 seconds, so more shards of `terminal ui` would not help until it is split.
+Left for later. `desks.e2e.mjs` takes 409 seconds, so more than six shards of `terminal ui` would not help until it is split.
 
 Checked, on a 4 CPU cloud machine. `api-1` passes in its two processes under `-race`, and the four parts together name each of the
-1,612 tests of `internal/api` once. The lists' shards add up to 507 to 508 and 884 to 887 seconds and hold every suite once. For 31
+1,612 tests of `internal/api` once. The lists' shards add up to 422 to 423 and 884 to 887 seconds and hold every suite once. For 31
 recent merges, `ci-affected.py` runs no Go package for the 9 that a Go test cannot see, and all 64 for the one that touched
 `mcp/`. A benchmark run with a change to `internal/terminalbroker` measured it and `internal/api`, which imports it, and
 skipped `internal/store`. actionlint finds nothing. Not checked here: the jobs themselves, which only CI runs, and this pull request

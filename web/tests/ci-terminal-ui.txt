@@ -57,7 +57,10 @@ start-agent 81
 start-agent-source 6
 terminal-start 11
 open-terminal 5
-start-page 495
+start-page 145
+start-page-chat 100
+start-page-shell 58
+start-page-setup 192
 terminal-workspace 28
 terminal-lifecycle 14
 terminal-organisation 16

@@ -665,6 +665,21 @@ func (s *Store) GafferWorkerDeclined(uid int64, session string) (bool, error) {
 	return declined, err
 }
 
+// GafferWorkerRequestEnd says how the last approval of the working model's
+// latest turn ended: "declined", "unanswered" (it was closed before anyone
+// answered), or empty for one allowed or none asked.
+func (s *Store) GafferWorkerRequestEnd(uid int64, session string) (string, error) {
+	var end string
+	err := s.db.QueryRow(`SELECT CASE WHEN json_extract(event,'$.kind')='permission_cancelled' THEN 'unanswered' WHEN json_extract(event,'$.allow')=0 THEN 'declined' ELSE '' END
+ FROM terminal_chat_events WHERE user_id=?1 AND session_id=?2 AND json_extract(event,'$.kind') IN('permission_resolved','permission_cancelled')
+ AND seq>COALESCE((SELECT MAX(seq) FROM terminal_chat_events WHERE user_id=?1 AND session_id=?2 AND json_extract(event,'$.kind')='status' AND json_extract(event,'$.state')='working'),0)
+ ORDER BY seq DESC LIMIT 1`, uid, session).Scan(&end)
+	if errors.Is(err, sql.ErrNoRows) {
+		err = nil
+	}
+	return end, err
+}
+
 type GafferWorkerStatus struct {
 	State  string
 	At     int64

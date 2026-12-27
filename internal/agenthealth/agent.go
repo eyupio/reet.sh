@@ -79,6 +79,7 @@ type AgentConfig struct {
 	repoCloneFetch     bool
 	repoCloneDetail    bool
 	repoList           bool
+	repoIssues         bool
 	agentAccounts      bool
 	accountIdentity    bool
 	ollamaAccount      bool
@@ -719,6 +720,11 @@ func gateMachineRequests(cfg AgentConfig, control func(context.Context, terminal
 				m.Body = terminalproto.RepoListResult{Reason: terminalproto.RepoListDenied}
 				return send(ctx, m)
 			}
+		case *terminalproto.RepoIssues:
+			if cfg.repoIssues && !currentCapabilities(cfg).RepoIssues {
+				m.Body = terminalproto.RepoIssuesResult{Reason: terminalproto.RepoListDenied}
+				return send(ctx, m)
+			}
 		case *terminalproto.Accounts:
 			// Terminal access gates reading a sign-in as it gates a shell,
 			// and it is read again here: switching it off holds at once.
@@ -974,6 +980,11 @@ func unavailable(m terminalproto.Message, features string) (terminalproto.Messag
 			return m, false
 		}
 		m.Body = terminalproto.RepoListResult{Reason: terminalproto.RepoListBusy}
+	case *terminalproto.RepoIssues:
+		if !terminalproto.SupportsRepoIssues(features) {
+			return m, false
+		}
+		m.Body = terminalproto.RepoIssuesResult{Reason: terminalproto.RepoListBusy}
 	case *terminalproto.Accounts:
 		if !terminalproto.SupportsAgentAccounts(features) {
 			return m, false
@@ -1295,6 +1306,7 @@ func negotiateFeatures(cfg *AgentConfig, advertised string) {
 	cfg.repoCloneFetch = terminalproto.SupportsRepoCloneFetch(advertised)
 	cfg.repoCloneDetail = terminalproto.ParseFeatures(advertised).Has(terminalproto.RepoCloneDetailFeature)
 	cfg.repoList = terminalproto.SupportsRepoList(advertised)
+	cfg.repoIssues = terminalproto.SupportsRepoIssues(advertised)
 	cfg.agentAccounts = terminalproto.SupportsAgentAccounts(advertised)
 	cfg.accountIdentity = cfg.agentAccounts && terminalproto.ParseFeatures(advertised).Has(terminalproto.AgentAccountIdentityFeature)
 	cfg.ollamaAccount = cfg.agentAccounts && terminalproto.ParseFeatures(advertised).Has(terminalproto.OllamaAccountFeature)
@@ -1459,6 +1471,9 @@ func terminalFeatures(cfg AgentConfig) string {
 	}
 	if cfg.repoList {
 		features = append(features, terminalproto.RepoListFeature)
+	}
+	if cfg.repoIssues {
+		features = append(features, terminalproto.RepoIssuesFeature)
 	}
 	if cfg.agentAccounts {
 		features = append(features, terminalproto.AgentAccountsFeature)
@@ -1914,6 +1929,8 @@ func capabilitiesFor(cfg AgentConfig, enabled bool, readiness terminalproto.Read
 		// Listing repositories reads what the machine's gh sign-in reaches, to
 		// offer them for a clone, so it is offered exactly where RepoClone is.
 		RepoList: cfg.repoList && worktree && enabled && cfg.GHAvailable != nil && cfg.GHAvailable(),
+		// Issues are read with the same sign-in, so they are offered there too.
+		RepoIssues: cfg.repoIssues && worktree && enabled && cfg.GHAvailable != nil && cfg.GHAvailable(),
 		// Reading a sign-in follows terminal access: a machine with access
 		// off is not asked, and says so if it is.
 		AgentAccounts: cfg.agentAccounts && control && enabled,

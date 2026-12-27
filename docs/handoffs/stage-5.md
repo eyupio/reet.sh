@@ -13,6 +13,14 @@ fragment where a person would notice, merge when green and reviewed.
 - **When the pipeline before it stops short** (22 December 2026): the one that starts after it keeps waiting, says it is
   blocked, and starts by itself if the first is tried again and finishes. The person can start it anyway or stop it.
 
+For GitHub intake (27 December 2026):
+
+- **A new issue** with the label is shown on the Factory page. Nothing runs, and no model is asked, until the person
+  starts it.
+- **The link back:** the pull request says "Closes #N". reet writes nothing on the issue itself.
+- **Edited, closed or its label removed after the start:** the work carries on from the text the person approved, and the
+  pipeline says what changed. The person decides. An issue not started yet updates, or leaves the list.
+
 ## Progress
 
 | Slice | Handoff entry | State |
@@ -23,7 +31,10 @@ fragment where a person would notice, merge when green and reviewed.
 | 5A-4 A machine that is away keeps its queue waiting, and the person can pause the queue | PAUSE-AWAY-5A | Merged in #1314 |
 | 5A-5 The queue's fixture: a backlog drains once through a restart, a failure and a cancellation | QUEUE-GATE-5A | Merged in #1315 |
 | Checkpoint C supervised trial | CHECKPOINT-C-RESULTS | Run on 22 and 27 December 2026: [results](checkpoint-c.md#results) |
-| 5B GitHub issue intake for one repository | | Not planned yet. Plan it with the person first |
+| 5B-1 A machine reads a repository's labelled issues | ISSUES-READ-5B | Merged in #1405 |
+| 5B-2 A project opts in with a label, its issues wait on the Factory page, and the person starts one | | Planned |
+| 5B-3 The pull request closes its issue, and the pipeline says when the issue changed | | Planned |
+| 5B-4 The intake's fixture: one issue becomes one reviewed pull request, once | | Planned |
 
 Update this table in the pull request that lands a slice.
 
@@ -41,6 +52,30 @@ Factory's own pipelines, in the record they already have. There is no second sto
 4. **5A-4 Away and paused.** The person chose on 22 December 2026: queued work waits for a machine that is away and starts
    by itself when it is back; a pause lets the stage at work finish and starts no new session, not even the next stage.
 5. **5A-5 Fixture.** The stage's ship gate for the queue, as SHIP-GATE-4A was for delivery.
+
+## 5B · GitHub issues from one repository
+
+reet's server has no GitHub sign-in. The project's machine reads the issues with its own `gh`, as it lists repositories
+today, so there is no webhook, no new token and no public address. Issues show within a few minutes, and none arrive while
+the machine is away.
+
+1. **5B-1 Read.** A new machine command, behind a negotiated feature name: the open issues of one repository with one
+   label, by title, and one issue whole. Pull requests are left out. Nothing asks for it yet, so machines can be updated
+   first.
+2. **5B-2 Wait and start.** The project's settings gain **GitHub issues**: off by default, a label, one project for the
+   whole account at first. An older machine says that it has to be updated. The server reads every two minutes and keeps one record for each repository and issue number, so
+   a repeated read never makes a second one. An issue shows its title, author and text. **Start** opens the usual outcome
+   form filled in with it, where the plan, crew and approvals are chosen as today. **Not this one** hides it. Turning intake
+   off or pausing it stops the reading only: records and work already begun stay.
+3. **5B-3 Link.** The outcome remembers its issue. With one pipeline its pull request says "Closes #N"; with several, each
+   says "For #N", so the first merge does not close an issue that is half done. The pipeline shows the issue, and says when
+   it was edited, closed or lost its label after the start.
+4. **5B-4 Fixture.** The ship gate on fixtures: a repeated read, an edit, a removed label, a pause, a restart and a machine
+   going away, and still one outcome for one issue. Then the person runs one real issue through to a reviewed pull request.
+
+Settled without asking: the issue's text is given to agents as the task's description, marked as written by its author, and
+never as an instruction to reet. Only people with triage access can label an issue on GitHub, and the person reads each one
+before it starts, so there is no list of allowed authors.
 
 ## Boundaries
 

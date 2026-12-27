@@ -204,5 +204,7 @@ func restartAgent(path string) error {
 	if closeChats != nil {
 		closeChats()
 	}
+	release := vmRebuilder.hold()
+	defer release() // reached only when the process was not replaced
 	return agentExec(path, os.Args, os.Environ())
 }

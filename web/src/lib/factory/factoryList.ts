@@ -112,8 +112,9 @@ export function factoryItems(records: ListRecord[], goals: ReadonlyMap<string, L
       // One in line for a machine that is not connected waits for that machine too, but needs nothing from the person.
       const forMachine = kind === 'unavailable' || kind === 'queued' && piece.place === 'waiting' && away.has(machineOf(record, piece))
       const host = forMachine ? away.get(machineOf(record, piece)) || 'its machine' : ''
+      const waits = kind === 'unwatched' && piece.sessionId && permissions.has(piece.sessionId) ? 'Its agent is waiting for your approval. ' : ''
       const why = decision ? decision.need.why
-        : kind === 'unwatched' ? UNWATCHED.why
+        : kind === 'unwatched' ? waits + UNWATCHED.why
         : kind === 'unavailable' ? `${host} is not connected, so nothing can start there. Try again is offered once it is back.${piece.note ? ` ${piece.note.replace(/ Try again to (start it( afresh)?|make its VM)\.$/, '')}` : ''}`
         : kind === 'checking' ? `The ${inHand.part ? `“${inHand.part}” part of the ` : ''}${stageKey(inHand)} stage’s agent finished its turn. Gaffer is checking the work before it moves on.`
         : kind === 'controller' ? piece.controllerNote || piece.note || ''
@@ -122,7 +123,7 @@ export function factoryItems(records: ListRecord[], goals: ReadonlyMap<string, L
         id: `${record.id}.${piece.key}`, sessionId: piece.sessionId ?? '', outcomeId: record.id, key: piece.key, title: piece.title, objective: record.objective, projectId: record.projectId,
         index: index + 1, of: record.sessions.length, section: SECTIONS[kind], kind, chip: decision?.kind === 'usage_limit' ? 'Usage limit' : decision?.need.problem ? 'Review failed' : forMachine ? `Waiting for ${host}` : CHIPS[kind],
         why,
-        ...(decision ? { need: controller ? { why: decision.need.why, choices: QUIET_CHOICES } : decision.need } : kind === 'unwatched' ? { need: UNWATCHED } : kind === 'blocked' ? { need: { why, choices: BLOCKED } } : {}),
+        ...(decision ? { need: controller ? { why: decision.need.why, choices: QUIET_CHOICES } : decision.need } : kind === 'unwatched' ? { need: { ...UNWATCHED, why } } : kind === 'blocked' ? { need: { why, choices: BLOCKED } } : {}),
         ...(controller ? { controller } : {}),
         ...(record.controllerId ? { orchestrator: record.controllerName || 'Your agent', ...(record.controllerClient ? { orchestratorClient: record.controllerClient } : {}) } : {}),
         ...(kind === 'controller' ? { caption: `${nodes[at]?.label ?? 'Its stage'} · waiting on ${controller}` } : {}),

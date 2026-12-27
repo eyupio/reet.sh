@@ -580,6 +580,8 @@ async function commandBarPart() {
   expect(await bar.evaluate(el => el.closest('.desk-pane')?.getAttribute('data-pane'))).toBe('pane-deploy')
   expect(await page.locator('.desk-screen > form[aria-label^="Command bar"]').count()).toBe(0)
   await expect(field).toHaveAttribute('aria-expanded', 'false')
+  // Off until the terminal connects: a focus before that is lost.
+  await expect(field).toBeEnabled()
   await field.focus()
   // Empty: the folders of the shell's folder to cd into, then the commands run lately and saved.
   await expect(labels).toHaveText(['cd cmd/', 'cd web/', 'cd ..', 'git status', 'go test ./...', 'df -h'])

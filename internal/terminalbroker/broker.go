@@ -774,7 +774,7 @@ func (p *Peer) Receive(m terminalproto.Message) error {
 	switch m.Body.(type) {
 	case *terminalproto.ACPControlResult, *terminalproto.ACPPreviewResult, *terminalproto.Result, *terminalproto.Reconcile, *terminalproto.WorktreeState, *terminalproto.WorktreeResult:
 		return nil
-	case *terminalproto.BrowseResult, *terminalproto.BranchesResult, *terminalproto.ModelsResult, *terminalproto.InspectResult, *terminalproto.RepoListResult:
+	case *terminalproto.BrowseResult, *terminalproto.BranchesResult, *terminalproto.ModelsResult, *terminalproto.InspectResult, *terminalproto.RepoListResult, *terminalproto.RepoIssuesResult:
 		// The machine answers a browse by 4 s, a listing by 8 s and a model
 		// list or a repository list by its own deadline, which can be after
 		// the request gave up.

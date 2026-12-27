@@ -175,11 +175,17 @@ func TestStructuredChatPermissionResolvedRestoresWorkingAttention(t *testing.T) 
 	if code, out := readFull("permission-cutshort001"); code != 200 || out["truncated"] != true {
 		t.Fatalf("command cut by the machine: %d %v", code, out)
 	}
+	// An edit is read with its change, which the row does not hold.
+	send(terminalproto.ACPEvent{Kind: "permission", PermissionID: "permission-anedit00001", Title: "edit", ToolKind: "edit", Path: "a.go", Diff: "-old\n+new"})
+	if code, out := readFull("permission-anedit00001"); code != 200 || out["path"] != "a.go" || out["diff"] != "-old\n+new" {
+		t.Fatalf("an edit: %d %v", code, out)
+	}
 	if code, _ := readFull("permission-notheld0001"); code != 404 {
 		t.Fatalf("a permission that is not held: %d", code)
 	}
 	refused := false
 	send(terminalproto.ACPEvent{Kind: "permission_resolved", PermissionID: "permission-cutshort001", Allow: &refused})
+	send(terminalproto.ACPEvent{Kind: "permission_resolved", PermissionID: "permission-anedit00001", Allow: &refused})
 	send(terminalproto.ACPEvent{Kind: "permission_resolved", PermissionID: "permission-longcmd00001", Allow: &allow})
 
 	got = readOne()

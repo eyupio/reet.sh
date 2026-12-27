@@ -165,6 +165,9 @@ type Capabilities struct {
 	// RepoList is sent only on a connection that negotiated repo-list-v1:
 	// the machine can list the GitHub repositories its gh sign-in reaches.
 	RepoList bool `json:"repoList,omitempty"`
+	// RepoIssues is sent only on a connection that negotiated repo-issues-v1:
+	// the machine can read a repository's labelled issues with its gh sign-in.
+	RepoIssues bool `json:"repoIssues,omitempty"`
 	// AgentAccounts is sent only on a connection that negotiated
 	// agent-accounts-v1, and only while terminal access is on: the machine
 	// can say which agents are signed in and read their plan allowance.
@@ -426,6 +429,9 @@ func (c Capabilities) Validate() error {
 	if c.RepoList {
 		features = append(features, RepoListFeature)
 	}
+	if c.RepoIssues {
+		features = append(features, RepoIssuesFeature)
+	}
 	if c.AgentAccounts {
 		features = append(features, AgentAccountsFeature)
 	}
@@ -577,6 +583,9 @@ func (c Capabilities) ValidateFor(features string) error {
 		return ErrInvalid
 	}
 	if c.RepoList && !(c.Worktree && SupportsRepoList(features)) {
+		return ErrInvalid
+	}
+	if c.RepoIssues && !(c.Worktree && SupportsRepoIssues(features)) {
 		return ErrInvalid
 	}
 	if c.PaneLog && !(c.TerminalControl && SupportsPaneLog(features)) {
@@ -1286,6 +1295,10 @@ func Decode(data []byte) (Message, error) {
 		b = &RepoList{}
 	case "repo_list_result":
 		b = &RepoListResult{}
+	case "repo_issues":
+		b = &RepoIssues{}
+	case "repo_issues_result":
+		b = &RepoIssuesResult{}
 	case "accounts":
 		b = &Accounts{}
 	case "accounts_result":

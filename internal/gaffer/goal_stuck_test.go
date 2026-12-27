@@ -1,9 +1,11 @@
 package gaffer
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -255,7 +257,15 @@ func TestAnApprovalThatExpiredIsSaidToHaveExpiredAndAResumeCarriesOn(t *testing.
 	worker := &goalWorker{fakeWorker: fakeWorker{st: st}, accept: true}
 	s.SetWorker(worker)
 	var calls atomic.Int32
-	fake := advancingGoalProvider(&calls)
+	var asked atomic.Value
+	provider := advancingGoalProvider(&calls)
+	defer provider.Close()
+	fake := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		asked.CompareAndSwap(nil, string(body))
+		r.Body = io.NopCloser(bytes.NewReader(body))
+		provider.Config.Handler.ServeHTTP(w, r)
+	}))
 	defer fake.Close()
 	_, g := goalFixture(t, s, st, p, fake.URL, 4)
 	workerProgress(t, st, g, 1)
@@ -289,6 +299,10 @@ func TestAnApprovalThatExpiredIsSaidToHaveExpiredAndAResumeCarriesOn(t *testing.
 	after, _ := st.GafferGoalFor(p.UserID, g.ConversationID)
 	if calls.Load() == 0 || strings.Contains(after.Note, "stopped or failed") {
 		t.Fatalf("a resume after the stop must be reviewed, not sent back: %+v calls=%d", after, calls.Load())
+	}
+	// The review is told why the call failed, rather than left to blame the call.
+	if text, _ := asked.Load().(string); !strings.Contains(text, "its request for approval was closed before anyone answered it") {
+		t.Fatalf("the review was not told that the request went unanswered: %s", text)
 	}
 	finishReview(t, s, g)
 }

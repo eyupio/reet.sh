@@ -80,6 +80,9 @@ type vmSettings struct {
 	TemplateCopies bool `json:"templateCopies,omitempty"`
 	// TemplateSetup is whether the template was made with a --setup script. reet keeps no copy of the script.
 	TemplateSetup bool `json:"templateSetup,omitempty"`
+	// TemplateImage is whether the template was made from an --image of the owner's own, which reet does not keep. Nil
+	// for a template made before reet kept this.
+	TemplateImage *bool `json:"templateImage,omitempty"`
 	// TemplateReet is the version of the reet put in the template, as reet version says it without "reet ".
 	TemplateReet string `json:"templateReet,omitempty"`
 	// Relays are the controller's relays spliced at the last fenced start, for status to show.
@@ -255,10 +258,11 @@ func vmHostReport(config string) func() *terminalproto.VMHost {
 		}
 		limits := c.VMs.limits()
 		names := vmHandedNames(config, c.VMs)
-		// A machine that can host VMs puts the agents it has in its template by itself.
+		// A machine that can host VMs keeps its reet, and the agents it has, in its template by itself.
 		lacks := vmMissingAgents(c.VMs, vmMachineAgents())
-		if known && len(found) == 0 {
-			vmKeepAgents(config, c.VMs, lacks)
+		// Not while it is locked, when prepare refuses: the wait after a failure would outlast the lock.
+		if known && len(found) == 0 && !c.Locked {
+			vmKeepTemplate(config, h.Dir, c.VMs, lacks)
 		}
 		rebuilding, failed := vmRebuilder.state()
 		var running *int
@@ -1847,6 +1851,8 @@ func agentVM(args []string, out io.Writer, version string, next bool) error {
 			}
 		}
 		fmt.Fprintln(out, "Starting the build VM. This takes several minutes.")
+		// Read before the build copies the binary: one an update puts in place meanwhile is not what the template holds.
+		reet := vmReetVersion()
 		if err := vmPrepare(ctx, h, o); err != nil {
 			return err
 		}
@@ -1858,7 +1864,7 @@ func agentVM(args []string, out io.Writer, version string, next bool) error {
 			}
 			// It has the bridge and reet-work.service.
 			s.VMs.TemplateAgent, s.VMs.TemplateFenceable, s.VMs.TemplateCopies = "none", true, true
-			s.VMs.TemplateSetup, s.VMs.TemplateReet = set["setup"], vmReetVersion()
+			s.VMs.TemplateSetup, s.VMs.TemplateImage, s.VMs.TemplateReet = set["setup"], new(set["image"]), reet
 			s.VMs.TemplateAgents = vmInOrder(agents)
 			if slices.Contains(agents, "claude") {
 				s.VMs.TemplateAgent = "claude"
@@ -1976,19 +1982,42 @@ func agentVM(args []string, out io.Writer, version string, next bool) error {
 
 // vmReetVersion is this reet's version as reet version says it, without "reet ": "dev" alone names no build. Tests
 // replace it.
-var vmReetVersion = func() string {
-	exe, err := os.Executable()
-	if err != nil {
-		return ""
+var vmReetVersion = vmVersionOf(os.Executable)
+
+// vmVersionOf asks the program at a path for its version, and again only once that file is another: the machine's
+// report asks every few seconds. The file is asked, not this process, since it is what a template is given.
+func vmVersionOf(program func() (string, error)) func() string {
+	var (
+		mu    sync.Mutex
+		asked os.FileInfo
+		said  string
+	)
+	return func() string {
+		exe, err := program()
+		if err != nil {
+			return ""
+		}
+		info, err := os.Stat(exe)
+		if err != nil {
+			return ""
+		}
+		mu.Lock()
+		defer mu.Unlock()
+		if said != "" && os.SameFile(asked, info) && asked.ModTime().Equal(info.ModTime()) && asked.Size() == info.Size() {
+			return said
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		cmd := exec.CommandContext(ctx, exe, "version")
+		cmd.Env = append(os.Environ(), "REET_AGENT_UPDATE_PROTOCOL=") // the update probe answers in place of the version
+		b, err := cmd.Output()
+		if err != nil {
+			return ""
+		}
+		line, _, _ := strings.Cut(string(b), "\n")
+		asked, said = info, strings.TrimPrefix(strings.TrimSpace(line), "reet ")
+		return said
 	}
-	cmd := exec.Command(exe, "version")
-	cmd.Env = append(os.Environ(), "REET_AGENT_UPDATE_PROTOCOL=") // the update probe answers in place of the version
-	b, err := cmd.Output()
-	if err != nil {
-		return ""
-	}
-	line, _, _ := strings.Cut(string(b), "\n")
-	return strings.TrimPrefix(strings.TrimSpace(line), "reet ")
 }
 
 // vmTemplateHas is what status says reet put in the template, as prepare recorded it: its reet, its agent, whether a
@@ -2011,7 +2040,14 @@ func vmTemplateHas(v *vmSettings, now string) string {
 	}
 	said := ", with " + has + "."
 	if v.TemplateReet != "" && now != "" && now != v.TemplateReet {
-		said += " This machine runs reet " + now + ": reet agent vm prepare makes a template with it."
+		with := ""
+		if v.TemplateSetup {
+			with += " --setup FILE"
+		}
+		if v.TemplateImage != nil && *v.TemplateImage {
+			with += " --image FILE"
+		}
+		said += " This machine runs reet " + now + ": reet agent vm prepare" + with + " makes a template with it."
 	}
 	if !v.TemplateCopies {
 		said += " A folder cannot be copied into its VMs: reet agent vm prepare makes a template that can."

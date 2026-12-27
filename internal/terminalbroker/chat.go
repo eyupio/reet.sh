@@ -1445,20 +1445,21 @@ func (b *Broker) CancelChat(ctx context.Context, uid int64, session string) erro
 	return chatAck(reply, err)
 }
 
-// PermissionTextChat is the whole command of an approval that still waits, and whether the machine cut it short.
-func (b *Broker) PermissionTextChat(uid int64, s store.TerminalSession, permissionID string) (command string, truncated, ok bool) {
+// PendingPermissionChat is an approval that still waits, with the whole of its command or change. Truncated says the
+// machine cut it short.
+func (b *Broker) PendingPermissionChat(uid int64, s store.TerminalSession, permissionID string) (terminalproto.ACPEvent, bool) {
 	l := b.restoreChat(uid, s)
 	if l == nil {
-		return "", false, false
+		return terminalproto.ACPEvent{}, false
 	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	for _, event := range l.queue {
 		if event.PermissionID == permissionID {
-			return event.Command, event.Truncated, true
+			return event, true
 		}
 	}
-	return "", false, false
+	return terminalproto.ACPEvent{}, false
 }
 
 func (b *Broker) PermissionChat(ctx context.Context, uid int64, session, permissionID string, allow, forSession bool) error {

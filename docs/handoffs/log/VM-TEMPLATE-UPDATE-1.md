@@ -26,3 +26,7 @@ on a machine that had fetched the stock image too, is made again from the stock 
 
 **Not checked.** No real VM was built: this needs KVM. **Next**, if wanted: hand a VM the machine's reet when it starts,
 which would also reach VMs that are stopped and started, and need no rebuild for reet itself.
+
+**Along the way.** `desks.e2e.mjs` failed once in CI on the first command bar step. It focused the field while it was
+still off, waiting for the terminal to connect, so the focus was lost. The step now waits for the field, as the phone one
+does. Delaying the socket's `ready` by 300 ms fails it without the wait and passes with it.

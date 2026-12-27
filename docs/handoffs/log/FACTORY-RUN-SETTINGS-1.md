@@ -20,7 +20,7 @@ What changed (web only).
   no stage although its agents acted without asking.
 
 Tests. `factory-decision.e2e.mjs`: each choice on its own, a cancelled confirmation, the way back from Partly YOLO on the
-page and in the list, YOLO refused with its reason, a dark phone. The list step fails without its fix.
+page and in the list, YOLO refused with its reason, a dark phone, and that no width from 320 to 1024 px pushes a choice off the page. The list step fails without its fix.
 `factory-pieces`, `gaffer-factory` and `gaffer-factory-session` follow the controls to their new place.
 
 Not checked. A real run on a machine: checkpoint C carries on with this once it is deployed.

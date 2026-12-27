@@ -258,6 +258,11 @@ try{
   await expect(run).toContainText('An owner or admin can allow YOLO for this account in Settings.')
   expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true)
   await run.screenshot({path:`${shots}/factory-run-settings-390-dark.png`})
+  // No width squeezes a choice off the page: the three share a row where they fit and take another where they do not.
+  for(const width of [320,360,600,834,1024]){
+   await page.setViewportSize({width,height:844})
+   expect(await run.evaluate(el=>[...el.querySelectorAll('[role=radiogroup]')].every(group=>group.getBoundingClientRect().right<=el.getBoundingClientRect().right+1)),`${width} px`).toBe(true)
+  }
  }finally{await pw.context.close()}
  // The Factory list itself carries the switch, so an outcome is put on YOLO without opening its pipeline: the same
  // confirmation leads, and it switches back off in one more click. Checked on desktop and a dark phone.

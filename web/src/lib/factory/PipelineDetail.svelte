@@ -665,10 +665,11 @@
   .history li{display:grid;grid-template-columns:minmax(0,11rem) minmax(0,1fr);gap:12px;font-size:.9375rem}.history time{color:var(--muted)}
   .history .why{display:block}
   .setting{display:grid;gap:6px}.setting-name{font-size:0.875rem;color:var(--muted)}
-  .who{display:inline-flex;justify-self:start;border:1px solid var(--line);border-radius:10px;overflow:hidden;background:var(--card)}
+  /* clip, not hidden: hidden would let a row squeeze the choices narrower than their words, and they would run off the page. */
+  .who{display:inline-flex;justify-self:start;border:1px solid var(--line);border-radius:10px;overflow:clip;background:var(--card)}
   .who label{display:flex;align-items:center;gap:8px;min-height:44px;padding:0 14px;font-weight:600;cursor:pointer;color:var(--muted)}
   .who label+label{border-left:1px solid var(--line)}.who label.on{color:var(--ink);background:var(--tint)}.who label.off{cursor:not-allowed;opacity:.6}.who input{margin:0;accent-color:var(--accent)}
-  .run-settings{display:flex;flex-wrap:wrap;gap:12px 20px}.run-settings>.setting{flex:1 1 15rem;align-content:start}.run-settings>.hint{flex-basis:100%}.run-settings label{white-space:nowrap}.hint.warn{color:var(--warn)}
+  .run-settings{display:flex;flex-wrap:wrap;gap:12px 20px}.run-settings>.setting{flex:1 1 15rem;align-content:start}.run-settings>.hint{flex-basis:100%}@media(min-width:360px){.run-settings label{white-space:nowrap}}.hint.warn{color:var(--warn)}
   .run-mode{display:flex;flex-wrap:wrap;align-items:center;gap:4px 10px;margin:0;font-size:0.875rem;color:var(--muted)}.run-mode strong{color:var(--ink)}.run-mode strong.on{color:var(--warn)}
   .inline{border:0;background:none;padding:0 2px;font:inherit;font-weight:600;color:var(--accent-text);cursor:pointer;min-height:24px;text-decoration:underline}
   .bar{position:sticky;bottom:var(--detail-bottom,0px);z-index:4;display:grid;gap:6px;margin:auto calc(-1 * var(--detail-inset,0px)) 0;padding:12px var(--detail-inset,0px) 16px;border-top:1px solid var(--line);background:var(--card)}

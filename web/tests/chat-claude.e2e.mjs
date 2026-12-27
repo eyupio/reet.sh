@@ -73,7 +73,8 @@ try {
   await expect(page.getByRole('textbox', { name: 'Message Claude Code' })).toBeVisible()
   await expect(page.getByText('Ask OpenCode', { exact: false })).toHaveCount(0)
   await expect(page.locator('.approval .command').filter({ hasText: 'go test ./...' })).toBeVisible()
-  await expect(page.locator('.approval')).toContainText(/Closes in \d+ minutes\. If nobody answers, the agent stops\./, { timeout: 20_000 })
+  // Named by its role: the closed bell holds a hidden card for the same request, on a poll of its own.
+  await expect(page.getByRole('group', { name: 'Approval needed', exact: true })).toContainText(/Closes in \d+ minutes\. If nobody answers, the agent stops\./, { timeout: 20_000 })
   delete session.pendingPermission
   await page.getByRole('button', { name: 'Allow once' }).click()
   await expect.poll(() => state.answer).toMatchObject({ allow: true })

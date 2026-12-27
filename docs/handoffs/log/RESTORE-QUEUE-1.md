@@ -20,6 +20,11 @@ What changed, on the machine only (`internal/terminalagent`).
 Tests. `TestAChatWaitingToBeReopenedIsReportedRunning`, `TestAChatEndedWhileWaitingToBeReopenedIsNotStarted` and
 `TestAQueuedChatIsHeldToALockTakenWhileItWaits` all fail with the chats queued one at a time as before.
 
+Also here, a test only: `chat-claude.e2e.mjs` failed on main at c1feb26. Its check that the approval says when it closes
+(#1387) looked for `.approval`, and the closed bell holds a hidden card for the same request, read on a poll of its own.
+With the bell's read first there were two. It now names the session's card by its role; made to wait for the bell's card
+first, the old check fails and the new one passes.
+
 Known. A machine has the fix from the update that installs it: the new process does the reopening. A reply that was
 running at the restart is still stopped, and Gaffer's review picks the stage up from there. Agents inside a microVM run
 the same code; no VM code is touched.

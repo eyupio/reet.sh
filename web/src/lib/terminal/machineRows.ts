@@ -1,7 +1,7 @@
 // The machines in the side panel of Sessions and of a desk: whether a shell can start on each, how busy it is, and the
 // plain shells left running there that no desk holds. Pure.
 import { readiness, terminalClosed, TerminalError, type HealthResponse, type MachineHealth, type TerminalMachine, type TerminalSession } from './api'
-import { fresh, percent, value } from './health'
+import { diskPressure, fresh, percent, value } from './health'
 
 // What a machine answers when a shell cannot start in the folder it was asked for: it is gone, it is outside the home
 // folder, or reet there is too old to choose one. A press on a machine then opens the home folder and says so.
@@ -23,13 +23,38 @@ export type MachineRow = {
   shells: TerminalSession[]
 }
 
+export type ResourceLevel = 'normal' | 'high' | 'critical'
+
+export type MachineResource = {
+  label: 'CPU' | 'Memory' | 'Disk'
+  /** Whole per cent, clamped to 0..100 for display and bar width. */
+  used: number
+  level: ResourceLevel
+}
+
+// Fresh CPU, memory and disk figures for a machine card, each tagged with its load level.
+export function machineResources(health: MachineHealth | undefined, now: number): MachineResource[] {
+  const report = fresh(health, now) ? health?.connection?.report : undefined
+  if (!report) return []
+  const pressure = diskPressure(health, now)
+  const items: [MachineResource['label'], number | null][] = [
+    ['CPU', value(report.cpuPercent)],
+    ['Memory', percent(report.memory?.totalBytes, report.memory?.availableBytes)],
+    ['Disk', percent(report.disk?.totalBytes, report.disk?.availableBytes)],
+  ]
+  return items.flatMap(([label, raw]) => {
+    if (raw === null) return []
+    const used = Math.max(0, Math.min(100, Math.floor(raw)))
+    const level: ResourceLevel = used >= 95 || (label === 'Disk' && pressure === 'critical') ? 'critical'
+      : used >= 80 || (label === 'Disk' && pressure === 'low') ? 'high'
+      : 'normal'
+    return [{ label, used, level }]
+  })
+}
+
 // The machine's card on Start: its shell user and the fresh CPU, memory and disk figures it can show.
 export function machineFacts(osUser: string | undefined, health: MachineHealth | undefined, now: number): string {
-  const report = fresh(health, now) ? health?.connection?.report : undefined
-  const cpu = value(report?.cpuPercent)
-  const memory = percent(report?.memory?.totalBytes, report?.memory?.availableBytes)
-  const disk = percent(report?.disk?.totalBytes, report?.disk?.availableBytes)
-  return [osUser, cpu !== null && `CPU ${Math.floor(cpu)}%`, memory !== null && `Memory ${Math.floor(memory)}%`, disk !== null && `Disk ${Math.floor(disk)}%`].filter(Boolean).join(' · ')
+  return [osUser, ...machineResources(health, now).map(r => `${r.label} ${r.used}%`)].filter(Boolean).join(' · ')
 }
 
 function reason(m: TerminalMachine): Pick<MachineRow, 'word' | 'why'> {

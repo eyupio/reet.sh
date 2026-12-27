@@ -411,6 +411,24 @@ func (h *Host) StartWith(name string, o StartOptions) (VM, error) {
 	return vm, err
 }
 
+// Running is how many VMs besides except hold a place under the limit. It changes nothing.
+func (h *Host) Running(except string) (int, error) {
+	entries, err := os.ReadDir(h.Dir)
+	if errors.Is(err, os.ErrNotExist) {
+		return 0, nil
+	}
+	running := 0
+	for _, e := range entries {
+		r, err := h.read(e.Name())
+		// The directory a template is built in holds a record too, and is no VM. A QEMU whose proxy has gone is not
+		// running, but holds its share of the machine until it is stopped.
+		if err == nil && r.Name == e.Name() && ValidName(r.Name) == nil && r.Name != except && sameProcess(r.QEMUPid, r.QEMUStart) {
+			running++
+		}
+	}
+	return running, err
+}
+
 // room refuses one more VM than the machine may run, one that runs already, and one the machine has no memory for or,
 // for a new one, no disk.
 func (h *Host) room(name string, limits Limits, fresh bool) error {
@@ -418,18 +436,17 @@ func (h *Host) room(name string, limits Limits, fresh bool) error {
 	if err != nil {
 		return err
 	}
-	running := 0
 	for _, vm := range vms {
 		if vm.Running && vm.Name == name {
 			return fmt.Errorf("%s is already running", name)
 		}
-		// A QEMU whose proxy has gone is not running, but holds its share of the machine until it is stopped.
-		if r, err := h.read(vm.Name); err == nil && vm.Name != name && sameProcess(r.QEMUPid, r.QEMUStart) {
-			running++
-		}
+	}
+	running, err := h.Running(name)
+	if err != nil {
+		return err
 	}
 	if running >= limits.MaxVMs {
-		return fmt.Errorf("This machine runs at most %d VMs at once and %d are running.", limits.MaxVMs, running)
+		return fmt.Errorf("This machine runs at most %d VMs at once and %d are running. End one, or raise the limit: on Machines in reet, or here with reet agent vm limits.", limits.MaxVMs, running)
 	}
 	if err := enoughMemory(hostMemory()); err != nil {
 		return err

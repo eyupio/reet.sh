@@ -104,9 +104,10 @@
               {#if resources.length}
                 <span class="metrics">
                   {#each resources as item (item.label)}
-                    <span class="metric" data-level={item.level} title={item.level === 'normal' ? `${item.label} ${item.used}%` : `${item.label} ${item.used}% · ${levelWord[item.level]}`}>
+                    {@const word = item.count && item.level !== 'normal' ? 'Full' : levelWord[item.level]}
+                    <span class="metric" data-level={item.level} title={[`${item.label} ${item.count ?? `${item.used}%`}`, word].filter(Boolean).join(' · ')}>
                       <span class="metric-label">{item.label}</span>
-                      <span class="metric-value">{item.used}<span class="metric-unit">%</span>{#if item.level !== 'normal'}<span class="vh"> ({levelWord[item.level]})</span>{/if}</span>
+                      <span class="metric-value">{#if item.count}{item.count}{:else}{item.used}<span class="metric-unit">%</span>{/if}{#if word}<span class="vh"> ({word})</span>{/if}</span>
                       <span class="meter" aria-hidden="true"><span class="meter-fill" class:nonzero={item.used > 0} style:width={`${item.used}%`}></span></span>
                     </span>
                   {/each}
@@ -162,6 +163,8 @@
   .online.on { border-color: var(--status-working); background: var(--status-working); }
   .why { margin: 0; color: var(--muted); line-height: 1.45; }
   .metrics { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+  /* A fourth figure does not fit beside the others on a card. */
+  .metrics:has(> :nth-child(4)) { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .metric { display: grid; gap: 3px; min-width: 0; }
   .metric-label { font-size: 14px; line-height: 1.2; font-weight: 400; color: var(--muted); }
   .metric-value { font-size: 16px; line-height: 1.2; font-weight: 600; font-variant-numeric: tabular-nums; letter-spacing: -0.01em; color: var(--ink); }

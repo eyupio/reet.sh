@@ -104,7 +104,9 @@ pull request. Without a sign-in for its agent, the agent in a VM starts signed o
 - **Machines.** Each connected machine's card says **Can run VMs**, **Cannot run VMs yet** with the machine's own
   reasons, or **VMs off** with **How to turn on**. A machine that is not on Linux says **No VMs: they need Linux**.
   A machine with terminal access off, or running a reet from before VMs, says nothing. The card also lists the
-  machine's VMs, each with **Destroy…**, and one that is kept or not answering with **Start it again**.
+  machine's VMs, each with **Destroy…**, and one that is kept or not answering with **Start it again**. It says how
+  many microVMs run out of how many may, beside CPU, memory and disk on the machine's row as well, and
+  **Change limits** changes [the limits](#limits).
 - **Account → Maintenance** lists every VM on all your machines, with what uses it or why it is still there, and
   destroys the ones you pick ([machine maintenance](machine-maintenance.md#microvms)).
 - **Start an agent**, Home's launch bar, the planning board and its composer, and the desks. On a machine that can run
@@ -414,6 +416,11 @@ has the open network and real keys it had before.
 A machine runs 2 VMs at once by default, each with 2 CPUs, 4 GiB of memory and a disk that can grow to 20 GiB.
 `reet agent vm limits --vms N --cpus N --memory-mib N --disk-gib N` changes them, for VMs started from then on, up to
 the CPUs and memory the machine has.
+
+**Change limits** on the machine's card under **Machines** does the same from the browser. reet sends what you changed
+to the machine, which checks it and saves it, or says why not. It needs terminal access and VMs on, and the machine
+unlocked. VMs that are running keep what they have. Every start in a VM says how many run there now, and warns when
+the machine has no place for another. A machine running a reet from before this shows neither.
 
 A machine makes and ends one VM at a time, so a start that finds it busy waits up to three minutes for its turn. No VM is
 started while the machine has less than about 5 % of its memory available or its programs are often held up waiting for

@@ -1178,7 +1178,7 @@
      {/if}
     </div>
    {/if}
-   <RunsChoice {id} choice={blocked && !runs?.offer ? undefined : kept && runs ? { ...runs, line: `Starts in ${keptName}, which has the code.` } : runs} describedby={savedInVM && from === 'github' ? `${id}-clone-hint` : ''} host={machine?.host ?? ''} {onMachine} {from} disabled={locked} onchange={next => { onMachine = next.onMachine; from = next.from; edited() }} more={kept ? newVM : undefined} />
+   <RunsChoice {id} choice={blocked && !runs?.offer ? undefined : kept && runs ? { ...runs, line: `Starts in ${keptName}, which has the code.`, use: undefined } : runs} describedby={savedInVM && from === 'github' ? `${id}-clone-hint` : ''} host={machine?.host ?? ''} {onMachine} {from} disabled={locked} onchange={next => { onMachine = next.onMachine; from = next.from; edited() }} more={kept ? newVM : undefined} />
    {#if savedInVM && pickedProject && from === 'github'}<p class="hint" id={`${id}-clone-hint`}>{pickedProject.baseBranch ? `The agent works on a branch from ${pickedProject.baseBranch}. ` : ''}Work in {pickedProject.dir} that isn't on GitHub is not in the clone. reet destroys the microVM once its sessions are done, with anything in it that isn't on GitHub.</p>{/if}
    {#if launchesInWorktree && !savedInVM}
     <LatestCodeChoice agentId={machine!.agentId} host={machine!.host} dir={pickedProject!.dir} base={launchBranch}

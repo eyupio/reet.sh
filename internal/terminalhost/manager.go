@@ -68,6 +68,8 @@ type ManagerOptions struct {
 	// RebuildVMTemplate begins making the machine's template again, with its agents, and answers at once. Nil where
 	// the machine's agent has no VMs.
 	RebuildVMTemplate func() terminalproto.VMTemplateResult
+	// SetVMLimits changes the machine's VM limits. Nil where the machine's agent has no VMs.
+	SetVMLimits func(terminalproto.VMLimits) terminalproto.VMLimitsResult
 	// ProjectWork merges or discards work a VM left beside a folder. Nil where the machine has none.
 	ProjectWork func(ctx context.Context, req terminalproto.ProjectWork) terminalproto.ProjectWorkResult
 	// ApplyConsent re-reads the machine's local allow-apply opt-in

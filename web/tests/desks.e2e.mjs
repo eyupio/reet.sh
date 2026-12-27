@@ -5235,7 +5235,7 @@ async function looksPart() {
 const suites = {
   tabs: { tabs: tabsPart, splits: splitsPart },
   panes: { states: statesPart, typing: typingPart, sessions: sessionsPart },
-  starts: { starts: startsPart, machines: machinesPart },
+  starts: { 'agent-starts': startsPart, machines: machinesPart },
   bars: { 'terminal-targets': terminalTargetsPart, saves: savesPart, row: rowPart, panel: panelPart, 'command-bar': commandBarPart, 'gaffer-inline': gafferDraftPart, 'pane-log': paneLogPart, seen: seenPart, looks: looksPart },
 }
 const parts = Object.assign({}, ...Object.values(suites)), only = process.env.REET_DESKS_ONLY

@@ -31,7 +31,7 @@ For GitHub intake (27 December 2026):
 | 5A-4 A machine that is away keeps its queue waiting, and the person can pause the queue | PAUSE-AWAY-5A | Merged in #1314 |
 | 5A-5 The queue's fixture: a backlog drains once through a restart, a failure and a cancellation | QUEUE-GATE-5A | Merged in #1315 |
 | Checkpoint C supervised trial | CHECKPOINT-C-RESULTS | Run on 22 and 27 December 2026: [results](checkpoint-c.md#results) |
-| 5B-1 A machine reads a repository's labelled issues | ISSUES-READ-5B | Open |
+| 5B-1 A machine reads a repository's labelled issues | ISSUES-READ-5B | Merged in #1404 |
 | 5B-2 A project opts in with a label, its issues wait on the Factory page, and the person starts one | | Planned |
 | 5B-3 The pull request closes its issue, and the pipeline says when the issue changed | | Planned |
 | 5B-4 The intake's fixture: one issue becomes one reviewed pull request, once | | Planned |

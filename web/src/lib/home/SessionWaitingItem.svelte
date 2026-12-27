@@ -3,6 +3,7 @@
   import { untrack } from 'svelte'
   import type { NeedCard } from '../home'
   import Approval from '../shell/Approval.svelte'
+  import ClosesIn from '../shell/ClosesIn.svelte'
   import TerminalQuestionCard from '../terminal/TerminalQuestionCard.svelte'
   import { fitsHome, questionSentence } from '../terminal/terminalQuestion'
   import { worktreeStatus } from '../terminal/api'
@@ -64,7 +65,7 @@
   {/if}
   {#if card.terminal && fitsHome(card.terminal)}<TerminalQuestionCard bare session={{ id: card.sessionId, tool: card.tool }} question={card.terminal} title={card.title} machine={card.where} href={card.href} onreread={onanswered} />
   {:else if card.terminal}<p class="said clamp">{questionSentence(card.terminal)}</p>
-  {:else if card.question}<p class="said">{card.question.message}{#if card.question.queued > 0}<span class="more"> · {card.question.queued} more waiting</span>{/if}</p>
+  {:else if card.question}<p class="said">{card.question.message}{#if card.question.queued > 0}<span class="more"> · {card.question.queued} more waiting</span>{/if}</p><ClosesIn closesAt={card.question.closesAt} />
   {:else if !card.approval}<p class="said">{card.label} · {card.age}</p>{/if}
   {#if card.reasons.includes('gaffer')}<p class="note">Gaffer’s goal also needs you</p>{/if}
   {/if}

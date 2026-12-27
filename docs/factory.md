@@ -630,6 +630,8 @@ item on a tablet or phone. Nothing happens until you choose.
   holds an approval, the pipeline is marked **Approval** and you can answer it on the page with **Allow once** or
   **Deny**: on the item on a tablet or phone, and in the detail at every width. A long command is shown whole, in a box
   that scrolls; one the machine itself cut short can only be denied. Gaffer carries on by itself once you have answered.
+  A request closes after five minutes without an answer and the agent stops, so its card counts down. If it closes,
+  press **Have Gaffer look again**: the agent carries on and may ask again.
 - **Try the review again** appears when Gaffer's own review failed.
 - **Give it a new budget** appears when the stage used its reviews or its time.
 - **Run this stage again in a new session** appears when the stage's session was ended.
@@ -884,7 +886,8 @@ pipeline's page, says which.
 
 - **Move to next stage** closes the stage in hand as it stands and starts the next, with Gaffer's last review as the
   handover. On the last stage it reads **Finish this stage**.
-- **Send back…** has the stage in hand, or an earlier one, done again. You choose the stage and say why; that stage
+- **Send back…** has the stage in hand, or an earlier one, done again. You choose the stage and say why (it starts on
+  the stage in hand, or on the code when that is the verify or the merge, which do no work again); that stage
   and every later one start over in a fresh agent session in the same folder and branch, and the agent is told your
   reason. Nothing already committed is undone.
 - **Try again** is offered on a pipeline that did not start or has stopped, in its detail and, for one that did not

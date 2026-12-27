@@ -65,9 +65,9 @@ export type NeedCard = {
   markSeen: boolean
   worktreeTarget: { agentId: string; project: string; repo: string; run: string } | null
   /** The earliest unanswered tool approval of a waiting Gaffer chat: answered from the card without opening it. */
-  approval?: { permissionId: string; title: string; command: string; path: string; truncated: boolean; queued: number }
+  approval?: { permissionId: string; title: string; command: string; path: string; truncated: boolean; queued: number; closesAt?: number }
   /** The earliest unanswered typed question: shown as a preview, answered in the chat where its whole card is. */
-  question?: { questionId: string; message: string; truncated: boolean; queued: number }
+  question?: { questionId: string; message: string; truncated: boolean; queued: number; closesAt?: number }
   /** The dialog a terminal agent waits on: answered from the card with its own options. */
   terminal?: NonNullable<TerminalSession['terminalQuestion']>
   /** The session's agent, named in that dialog's heading. */
@@ -311,11 +311,19 @@ export function rowSubtitle(session: HomeSession, owner: SessionOwner | undefine
 }
 
 export function approvalOf(p: NonNullable<TerminalSession['pendingPermission']>): NonNullable<NeedCard['approval']> {
-  return { permissionId: p.permissionId, title: p.title || 'A tool call', command: p.command ?? '', path: p.path ?? '', truncated: !!p.truncated, queued: p.queued ?? 0 }
+  return { permissionId: p.permissionId, title: p.title || 'A tool call', command: p.command ?? '', path: p.path ?? '', truncated: !!p.truncated, queued: p.queued ?? 0, ...(p.closesAt ? { closesAt: p.closesAt } : {}) }
 }
 
 function questionOf(q: NonNullable<TerminalSession['pendingQuestion']>): NonNullable<NeedCard['question']> {
-  return { questionId: q.questionId, message: q.message || 'The agent asked a question', truncated: !!q.truncated, queued: q.queued ?? 0 }
+  return { questionId: q.questionId, message: q.message || 'The agent asked a question', truncated: !!q.truncated, queued: q.queued ?? 0, ...(q.closesAt ? { closesAt: q.closesAt } : {}) }
+}
+
+/** How long a waiting approval or question has left, and what happens then. Whole minutes, never more than there are. */
+export function closesWords(closesAt: number, now: number): string {
+  const left = closesAt - now
+  if (left <= 0) return 'The time to answer is up, so the agent stops.'
+  const minutes = Math.floor(left / 60_000)
+  return `Closes in ${minutes < 1 ? 'under a minute' : `${minutes} ${minutes === 1 ? 'minute' : 'minutes'}`}. If nobody answers, the agent stops.`
 }
 
 function needWorktreeTarget(s: Pick<TerminalSession, 'agentId' | 'worktreePath' | 'worktreeRepo' | 'worktreeBranch'>): NeedCard['worktreeTarget'] {

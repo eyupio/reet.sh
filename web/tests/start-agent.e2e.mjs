@@ -226,6 +226,28 @@ try{
   await expect(field).toHaveValue('Review the current change.')
   await parts(inline).close.click()
  }
+ // Use a prompt and Use a skill work before a project or machine is chosen: both only put text into the prompt.
+ {
+  await page.goto(`${base}/sessions`)
+  await expect(sidebarEntry()).toBeEnabled()
+  const bare=await openFromSidebar(false),bp=parts(bare)
+  await expect(bp.project).toHaveValue('')
+  await expect(bp.machine).toHaveValue('')
+  await expect(bp.agent).toHaveValue('')
+  await bare.getByRole('button',{name:'Use a prompt',exact:true}).click()
+  const quick=page.getByRole('dialog',{name:'Use a prompt',exact:true})
+  await expect(quick).toBeVisible()
+  await quick.getByRole('button',{name:'Insert prompt',exact:true}).click()
+  await expect(quick).toHaveCount(0)
+  await expect(bp.prompt).toHaveValue('Review the current change.')
+  await bare.getByRole('button',{name:'Use a skill',exact:true}).click()
+  const skills=page.getByRole('listbox',{name:'Skill',exact:true})
+  await expect(skills.getByRole('option').filter({hasText:'pdf'})).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(skills).toHaveCount(0)
+  await bp.prompt.fill('')
+  await bp.close.click()
+ }
  // ── From the Terminals workspace: the machine you came from is preselected, the project is still a deliberate choice. ──
  await page.goto(`${base}/sessions?agent=${A}`)
  await expect(sidebarEntry()).toBeEnabled()

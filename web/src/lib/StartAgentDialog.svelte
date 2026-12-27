@@ -669,7 +669,7 @@
   void tick().then(() => { promptInput?.focus(); promptInput?.setSelectionRange(inserted.caret, inserted.caret) })
  }
  // Typing a backslash token in the opening prompt opens the same prompts inline.
- const promptMenu = new PromptMenu(() => locked || !chosenTool)
+ const promptMenu = new PromptMenu(() => locked)
  // A start that will get its own worktree in a saved repository: the only one a "latest code" choice means anything for.
  // The controller isolates every agent start whose folder is a saved repository, whatever the project's worktree
  // setting says, so the choice must be offered for any repository on a machine that can make a worktree.
@@ -1276,8 +1276,8 @@
     <div class="label-row">
      <label for={`${id}-prompt`}>Opening prompt <span class="optional">optional</span></label>
      <span class="prompt-links">
-      <button type="button" class="linklike skill-add" bind:this={promptButton} disabled={!chosenTool || locked} aria-haspopup="dialog" aria-expanded={promptOpen} onclick={() => { promptMenu.close(false); promptOpen = true }}>Use a prompt</button>
-      <button type="button" class="linklike skill-add" bind:this={skillButton} disabled={!chosenTool} aria-haspopup="listbox" aria-expanded={skillOpen} onclick={() => skillOpen = !skillOpen}>Use a skill</button>
+      <button type="button" class="linklike skill-add" bind:this={promptButton} disabled={locked} aria-haspopup="dialog" aria-expanded={promptOpen} onclick={() => { promptMenu.close(false); promptOpen = true }}>Use a prompt</button>
+      <button type="button" class="linklike skill-add" bind:this={skillButton} disabled={locked} aria-haspopup="listbox" aria-expanded={skillOpen} onclick={() => skillOpen = !skillOpen}>Use a skill</button>
      </span>
     </div>
     <textarea id={`${id}-prompt`} bind:this={promptInput} bind:value={prompt} rows="3" disabled={locked} oninput={typedPrompt} onkeydown={event => promptMenu.keys(event)} onpaste={pasted} onblur={() => promptMenu.close(false)} aria-invalid={promptError ? 'true' : undefined} aria-describedby={`${id}-prompt-count${promptError ? ` ${id}-prompt-error` : ''}`}></textarea>

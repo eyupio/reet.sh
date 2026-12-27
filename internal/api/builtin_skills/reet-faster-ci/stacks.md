@@ -22,8 +22,9 @@ starts, an environment variable, a service) is missed **silently, with exit 0**.
   `testSequencer`).
 - Playwright with `fullyParallel: true` splits by single test, which gets past one long file. Use it only if the tests
   in a file do not depend on each other. For two uneven jobs, `--grep X` and `--grep-invert X` are exact and need no
-  script. Install one browser: `npx playwright install --with-deps --only-shell chromium`. Start only the servers that
-  shard uses.
+  script. Install one browser: `npx playwright install --with-deps --only-shell chromium`. Before you split a suite
+  that shares a server, run each shard alone against a fresh one: tests may lean on an earlier test or on another
+  project's server. Start only the servers that shard uses.
 - Vitest: `vitest doctor` (5 and later) measures whether `--no-isolate` or another pool is safe and faster for this
   suite. Add files that tests read to `forceRerunTriggers`, and repeat its defaults when you do.
 - Jest: do not combine `--changedSince` with a path pattern; the pattern wins.
@@ -63,7 +64,8 @@ starts, an environment variable, a service) is missed **silently, with exit 0**.
   those read.
 - Affected: `go list -deps -test -json ./...` turned round, plus files that tests name. No built-in option.
 - Split: packages by seconds from `go test -json`. Slowest: `gotestsum tool slowest --num 20 --jsonfile t.json`.
-- `-race` over a large translated library: `-gcflags=<exact/package>=-race=false` for that one package. Excluding its
+- `-race` over a large translated library: `-gcflags=<exact/package>=-race=false` for that one package,
+  such as `modernc.org/sqlite/lib` (the driver, `modernc.org/sqlite`, stays checked). Excluding its
   vendor's whole tree reports races that are not there.
 - `setup-go` keys its cache on `go.mod`, and the entry does not refresh when only source changes. Give race and plain
   builds different keys through `cache-dependency-path`.

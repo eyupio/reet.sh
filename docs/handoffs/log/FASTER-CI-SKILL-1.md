@@ -19,6 +19,9 @@ Rails with a merge queue, Android with Rust on billed minutes), and three rules 
 - A scoped default branch must compare with the last run that passed, not the last that finished, or a later push can go
   green over a fault.
 
+An audit trial on a snapshot of `eyupio/zoomies` from before its speed-up picked the same two largest changes that repository
+made (splitting the browser suite and leaving the SQLite library out of the race detector), and changed nothing.
+
 **Checked.** `scripts/faster_ci_skill_test.go` runs the scripts in `recipes.md` as they stand, and checks the figures of
 `ci-timings.py`. The built-in skill tests and the docs hook tests pass. `actionlint` and `shellcheck` accept the recipes,
 except `queue: max`, which actionlint 1.7.12 does not know yet. The sharing card was rendered with

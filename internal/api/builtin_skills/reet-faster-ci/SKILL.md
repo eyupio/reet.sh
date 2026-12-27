@@ -22,7 +22,8 @@ Read when you reach them: [recipes.md](recipes.md) (tested workflow and shell to
 slowest jobs and steps. Without the script, read `gh api "repos/O/N/actions/runs/ID/attempts/1/jobs?per_page=100"`:
 waiting is `started_at - created_at`, running is `completed_at - started_at`. Take about 20 finished pull requests,
 without cancelled runs and jobs. Save the figures, because GitHub deletes old runs. If you cannot reach GitHub, look
-for timings kept in the repository.
+for timings kept in the repository, or time the suites on a copy and compare CPU time, because wall time on a busy
+machine misleads.
 
 A merge queue runs everything a second time: measure it too (`--event merge_group`) and report the sum. Then run the
 project's lint, build and tests once **before you edit**, and note what already fails and how many tests there are.
@@ -48,8 +49,8 @@ After each change work out the chain again: the famous slow job soon stops being
 - `on: [push, pull_request]` runs everything twice. Use `push` on the default branch, plus `pull_request`, plus
   `merge_group` if there may be a queue. Keep any tag or release branch that something publishes from: a `branches:`
   filter alone stops every tag run, and nothing says so.
-- Two workflows often run the same check. Before you delete one, compare its checkout depth, services, env and
-  runner with the other's, then plant a fault and see the survivor fail.
+- Two workflows, or two jobs in one, often run the same check or build the same target. Before you delete one, compare
+  its checkout depth, services, env and runner with the other's, then plant a fault and see the survivor fail.
 - Group dependency updates, so ten bumps are one run.
 
 ## 3. Break false dependencies
@@ -97,7 +98,8 @@ caches that fall back to cold only warn. Drop a cache whose restore takes as lon
 
 ## 7. Split what is still longest
 
-1. Balance by **recorded seconds**, longest first into the emptiest shard. Most built-in `--shard` flags count files.
+1. Balance by **recorded seconds**, longest first into the emptiest shard. Most built-in `--shard` flags
+   count files or tests, not time.
 2. No shard is shorter than its longest file, so split or shorten that file first.
 3. Take the file list from the disk, not from the timings file, so a new test cannot be missed.
 4. Stop when the longest shard is about as long as the next job, or one more would save less than a minute.
@@ -123,7 +125,8 @@ Check each one before you finish, and say so in the report:
 - [ ] **One required check that always reports.** A gate job with `if: always()` needs every other job and fails on
   anything but success, or a skip that `plan` asked for. Without `always()` it is skipped when a job fails, and
   GitHub counts skipped as passed. A `paths:` filter on a required workflow leaves the check pending for ever.
-- [ ] Required names are unchanged. With several, keep a gate for each name.
+- [ ] Required names are unchanged. With several, keep a gate for each name. Search the tests for the workflow's file
+  name too: some repositories have tests that hold its runners and jobs.
 - [ ] Every test runs in exactly one shard. Compare the lists, do not assume.
 - [ ] An older run cannot publish over a newer one, and a busy day cannot stop publishing. Queue default-branch runs
   in one group. Old runs can be started again, so whatever moves a tag, a `latest` image or a deployment refuses when
@@ -144,8 +147,9 @@ unknown path and a missing base. Run each test command you changed. If the suite
 small stand-in project, and say what was not tested. The pull request that changes CI runs everything on cold caches,
 so judge the gain by the next few, with the script again.
 
-Open with the result in one sentence, then anything to know before merging (it publishes or deploys, or it needs hosted
-runners). Then, briefly:
+Open with the result in one sentence, then anything to know before merging (it publishes or deploys, or it needs
+hosted runners). Then, briefly (an audit gives its recommendations in place of 2 and 3, ranked, each with its
+estimated saving and risk, and what is not worth doing):
 
 1. **Before**: median and 90th percentile, split into waiting and running, and from how many pull requests.
 2. **After**: measured, or marked "estimate" with the sum behind it. Fewer than 10 runs is a sample.

@@ -34,9 +34,23 @@ func (f *browseAPI) listedProjects(t *testing.T) []map[string]any {
 func TestAVMsProjectIsListedUnderItsName(t *testing.T) {
 	f := vmDestroyFixture(t, vmEndCaps())
 	vm := f.addVM(t, f.agent, "vm-1")
-	f.vmProject(t, vm)
-	if list := f.listedProjects(t); len(list) != 1 || list[0]["machine"] != "vm-1.studio" {
+	onVM := f.vmProject(t, vm)
+	if list := f.listedProjects(t); len(list) != 1 || list[0]["machine"] != "vm-1.studio" || list[0]["onVm"] != true {
 		t.Fatalf("listed %v", list)
+	}
+	onMachine, err := f.st.CreateFolderProjectFor(f.uid, store.FolderProject{Host: f.agent, Dir: "/home/tester/site", Name: "Site"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	byID := map[string]map[string]any{}
+	for _, p := range f.listedProjects(t) {
+		byID[p["id"].(string)] = p
+	}
+	if byID[onVM.ID]["onVm"] != true {
+		t.Fatalf("the VM's project is not marked onVm: %v", byID[onVM.ID])
+	}
+	if _, marked := byID[onMachine.ID]["onVm"]; marked {
+		t.Fatalf("the machine's project is marked onVm: %v", byID[onMachine.ID])
 	}
 }
 

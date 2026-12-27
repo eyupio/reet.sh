@@ -1,0 +1,1 @@
+- **Projects on reet microVMs no longer clutter the project choices**: **Start an agent** and **New Factory outcome** leave them out of their Project dropdown, while the machines' own projects stay as they were.

@@ -927,7 +927,7 @@ func (s *server) folderProjectKeep(w http.ResponseWriter, r *http.Request) {
 		folderRefusal(err, "").write(w)
 		return
 	}
-	names, err := s.machineNames(uid)
+	names, vms, err := s.machineNamesAndVMs(uid)
 	if err != nil {
 		folderRefusal(err, "").write(w)
 		return
@@ -935,5 +935,5 @@ func (s *server) folderProjectKeep(w http.ResponseWriter, r *http.Request) {
 	detail := folderAuditDetail(kept, names)
 	detail["kept"] = true
 	s.event(uid, eventSource(r), "project-keep", "", detail)
-	writeJSON(w, http.StatusOK, viewFolderProject(kept, names))
+	writeJSON(w, http.StatusOK, viewFolderProject(kept, names, vms))
 }

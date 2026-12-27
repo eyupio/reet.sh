@@ -50,7 +50,7 @@
   import RepoField from './home/RepoField.svelte'
   import { cloneForStart } from './cloneForStart'
   import { cloneFolder, repoProject, parseGitHubRepo } from './githubRepo'
-  import { vmChoice } from './vmHost'
+  import { vmChoice, withoutVMProjects } from './vmHost'
   import RunsChoice from './RunsChoice.svelte'
 
   let { page = false, room, userId = 0, projectId: wantedProject = '', initialObjective = '', template: initialTemplate, addTo, timeZone = '', dateFormat = 'locale', onclose, onstarted, onopen }: { page?: boolean; room: number; userId?: number; timeZone?: string; dateFormat?: string;
@@ -661,10 +661,11 @@
     void listGafferPathways(life.signal).then(found => { pathways = found; if (!pathwayTouched && !pathwayId) pathwayId = suggested?.id ?? '' }).catch(() => { /* no pathways to offer */ })
     void Promise.all([getGafferSettings(life.signal), listFolderProjects(life.signal), terminalFleet(life.signal)]).then(([settings, folders, fleet]) => {
       provider = settings.available ? settings.providers.find(item => item.isDefault && item.enabled) ?? null : null
-      projects = folders; machines = fleet.machines; vms = fleet.vms
-      if (folders.some(item => item.id === wantedProject)) projectId = wantedProject
-      else if (waited && folders.some(item => item.id === waited)) projectId = waited
-      else if (folders.length === 1) projectId = folders[0].id
+      const offered = withoutVMProjects(folders)
+      projects = offered; machines = fleet.machines; vms = fleet.vms
+      if (offered.some(item => item.id === wantedProject)) projectId = wantedProject
+      else if (waited && offered.some(item => item.id === waited)) projectId = waited
+      else if (offered.length === 1) projectId = offered[0].id
     }).catch(e => { if (!life.signal.aborted) loadError = e instanceof Error ? e.message : 'Projects and machines could not be read.' })
       .finally(() => { loading = false })
     if (initialTemplate) void readTemplate(initialTemplate.id, initialTemplate.version)

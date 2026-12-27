@@ -41,7 +41,7 @@
  import LatestCodeChoice, { type LatestChoice } from './launch/LatestCodeChoice.svelte'
  import { startsFromLatest } from './launchBar'
  import RepoField from './home/RepoField.svelte'
- import { vmChoice, type RunsSource } from './vmHost'
+ import { vmChoice, withoutVMProjects, type RunsSource } from './vmHost'
  import RunsChoice from './RunsChoice.svelte'
  import { cloneFolder, parseGitHubRepo, repoProject } from './githubRepo'
  import { yoloCanStart, type YoloGate } from './launchBar'
@@ -114,7 +114,7 @@
  // reads that again.
  let reread = $state<FolderProject>()
  $effect(() => { void projects; untrack(() => { reread = undefined }) })
- const allProjects = $derived([...projects, ...added.filter(a => !projects.some(p => p.id === a.id))].map(p => p.id === reread?.id ? reread : p))
+ const allProjects = $derived(withoutVMProjects([...projects, ...added.filter(a => !projects.some(p => p.id === a.id))]).map(p => p.id === reread?.id ? reread : p))
  const pickedProject = $derived(allProjects.find(p => p.id === projectSel))
  // svelte-ignore state_referenced_locally
  const opening = preselect(machines, openingProject?.host || initialAgent || '')

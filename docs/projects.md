@@ -387,10 +387,11 @@ plain sentence, and a field refusal names the field so the dialog can move focus
   "failed", code, sentence}`; an unknown id, another account's, or one that ended more than 10 minutes
   ago is 404 `clone_not_found`.
 
-A FolderProject is `{id, host, machine, dir, name, isRepo, baseBranch, worktreeDefault, pullLatest, defaultTool,
+A FolderProject is `{id, host, machine, onVm?, dir, name, isRepo, baseBranch, worktreeDefault, pullLatest, defaultTool,
 defaultModel, defaultEffort, hasStarterPrompt, starterPrompt?, note, position, createdAt, updatedAt, version,
 origin?, cloned?, temporary?, keptBecause?, remote?}`; `origin` (`owner/name`) and `cloned` are there only for a project added
-from GitHub, `remote` (`owner/name`) only for a repository added by path whose machine reported an `origin` on github.com, `temporary` only for a temporary project, and `keptBecause` only once reet has left one in place. A
+from GitHub, `remote` (`owner/name`) only for a repository added by path whose machine reported an `origin` on github.com, `temporary` only for a temporary project, `onVm` only for a project on a reet microVM (Start an agent and
+New Factory outcome leave it out of their project choices), and `keptBecause` only once reet has left one in place. A
 `from-github` body may carry `temporary: true` (Home's launch bar and Factory send it; **Start an agent** has the server clone, by
 [a start](terminal-launch.md#starts-the-server-carries)), `vm: true` (the machine makes
 a reet microVM and the clone lands there; the project's `host` is then the microVM) and, with `vm`, `like` (the id of

@@ -83,6 +83,11 @@ export function sessionMachines<M extends { agentId: string; host: string; gone?
   return [...machines, ...(vms ?? []).filter(vm => used.has(vm.agentId)).map(vm => ({ ...vm, host: `${vm.host.slice(vm.host.indexOf('.') + 1)} · reet microVM${vm.gone ? ', destroyed' : ''}` }))]
 }
 
+/** The projects offered to start an agent or a Factory outcome in: not the ones reet made on its microVMs. */
+export function withoutVMProjects<T extends { onVm?: boolean }>(projects: readonly T[]): T[] {
+  return projects.filter(project => !project.onVm)
+}
+
 export type RunsSource = 'github' | 'folder'
 export type VMChoice = { offer: boolean; only?: true; why: string; line: string; sources: { id: RunsSource; label: string; off?: string }[]; from: RunsSource }
 

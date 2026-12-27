@@ -22,3 +22,7 @@ suite `factory-issues`. No microVM code is changed.
 Also here: `terminal ui (real)` failed once on this pull request. `terminal.e2e.mjs` opened Earlier output, which is read
 once, without waiting for the loop it had just typed to print its lines. It waits for the last line now. With the loop
 slowed by two seconds it failed the same way before, and passes after.
+
+And `binary release` failed on `main` at `d15886d`: `svelte-check` ran out of memory in its `web` job, on a runner where
+Node's default limit was about 950 MB. The check needs between 1,000 and 1,100 MB now and has grown there bit by bit. The
+two steps that run it on the fleet's runners (`release.yml` and `image.yml`) have a limit of 2 GB.

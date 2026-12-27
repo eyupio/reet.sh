@@ -31,6 +31,8 @@ func (s *server) registerGafferOutcomeRoutes(mux *http.ServeMux) {
 	}
 	mux.HandleFunc("GET /api/v2/gaffer/outcomes", access(s.gafferOutcomes))
 	mux.HandleFunc("POST /api/v2/gaffer/outcomes", access(s.gafferOutcomeCreate))
+	mux.HandleFunc("GET /api/v2/gaffer/issues/{number}", access(s.gafferIssue))
+	mux.HandleFunc("POST /api/v2/gaffer/issues/{number}/hide", access(s.gafferIssueHide))
 	mux.HandleFunc("POST /api/v2/gaffer/outcomes/check", access(s.gafferOutcomeCheck))
 	mux.HandleFunc("GET /api/v2/gaffer/outcomes/{id}", access(s.gafferOutcome))
 	mux.HandleFunc("POST /api/v2/gaffer/work-orders/check", access(s.gafferWorkOrderCheck))
@@ -74,7 +76,7 @@ func gafferOutcomeError(w http.ResponseWriter, err error) {
 	switch {
 	case errors.As(err, &moved):
 		writeErr(w, 409, moved.Message)
-	case errors.Is(err, store.ErrGafferOutcomeLimit), errors.Is(err, store.ErrGafferQueueFull), errors.Is(err, store.ErrGafferOutcomeBusy), errors.Is(err, store.ErrGafferOutcomeActive):
+	case errors.Is(err, store.ErrGafferOutcomeLimit), errors.Is(err, store.ErrGafferQueueFull), errors.Is(err, store.ErrGafferIssueStarted), errors.Is(err, store.ErrGafferOutcomeBusy), errors.Is(err, store.ErrGafferOutcomeActive):
 		writeErr(w, 409, err.Error())
 	case errors.Is(err, store.ErrNotFound):
 		writeErr(w, 404, "That outcome is not available.")
@@ -94,8 +96,17 @@ func (s *server) gafferOutcomes(w http.ResponseWriter, r *http.Request) {
 		gafferOutcomeError(w, err)
 		return
 	}
+	issues, err := s.issuesFor(s.uid(r))
+	if err != nil {
+		gafferOutcomeError(w, err)
+		return
+	}
+	out := map[string]any{"outcomes": rows, "queuePaused": paused}
+	if issues != nil {
+		out["issues"] = issues
+	}
 	w.Header().Set("Cache-Control", "no-store")
-	writeJSON(w, 200, map[string]any{"outcomes": rows, "queuePaused": paused})
+	writeJSON(w, 200, out)
 }
 
 // gafferQueuePause pauses the account's Factory queue, or resumes it.

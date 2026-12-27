@@ -145,6 +145,8 @@ type server struct {
 	clones repoClones
 	// The server's own starts of agent sessions (session_starts.go).
 	sessionStarts sessionStarts
+	// issues is how the last read of each project's GitHub issues went.
+	issues issueReads
 	// One lock per draft serializes start/recovery of one backlog request.
 	backlogStarts keyedLocks
 	// Session cleanup after a confirmed close (session_isolation.go).
@@ -286,6 +288,7 @@ func newServer(st *store.Store, f meta.Fetcher, token string, opts ...Option) *s
 		s.sso.UseStoredBehaviour(st, log.Printf)
 	}
 	s.gafferProviders = gaffer.New(st, s.gafferSealer)
+	s.issues = issueReads{last: map[string]issueRead{}, nudge: make(chan struct{}, 1)}
 	if s.authMode == AuthToken || s.authMode == AuthNone {
 		if id, err := st.DefaultOwner(); err == nil {
 			if u, ok, err := st.UserByID(id); err == nil && ok {
@@ -337,6 +340,9 @@ func newServer(st *store.Store, f meta.Fetcher, token string, opts ...Option) *s
 	// clone, once nothing uses them and nothing would be lost.
 	s.workers.Add(1)
 	go func() { defer s.workers.Done(); s.temporaryProjectWorker() }()
+	// GitHub issues that wait on the Factory page.
+	s.workers.Add(1)
+	go func() { defer s.workers.Done(); s.issueWorker() }()
 	// Devices that asked to hear when a session needs their person.
 	s.workers.Add(1)
 	go func() { defer s.workers.Done(); s.pushWorker() }()

@@ -603,6 +603,26 @@ A pipeline whose machine is not connected waits for it, named on its card, and s
 however long that takes. **Stop it** in its Details if you no longer want it. A machine that is locked, was removed or has
 remote sessions off is not waited for: the pipeline fails and says why.
 
+### Start from a GitHub issue
+
+A project can show the open issues of its GitHub repository that carry one label. Edit the project, open **GitHub issues**
+and name the label. The issues then wait in a **GitHub issues** section on the Factory page. It is off until you name a
+label, and one project can show issues at a time.
+
+- **Start** reads the issue again and opens the outcome form filled in with its title, author and text. Nothing runs until
+  you approve the plan, as with any outcome. Text too long for an outcome is shortened, and the form says so.
+- **Not this one** puts an issue out of sight in reet. **Show hidden** lets you bring it back.
+- An issue you started leaves the list. One issue has one outcome: delete that outcome to start the issue again.
+- An issue that is closed, or loses its label, leaves the list at the next read. Work already started carries on.
+
+The project's machine reads the issues every couple of minutes with its own `gh` sign-in, so reet's server holds no GitHub
+credential, and reet writes nothing on an issue. When they cannot be read, for example because the machine is away or runs
+an older reet, the section says why and keeps the ones it last read. It lists the 50 most recently updated. Clear the label
+to stop: outcomes already started stay as they are.
+
+An issue's text is written by whoever opened it. Read it before you start it: it becomes part of what the agents are asked
+to do.
+
 ### Start a pipeline after another
 
 Pipelines of an outcome start together. To have one wait, set **Starts** on its row of the plan to **After** a pipeline above

@@ -119,7 +119,11 @@ type FolderProject struct {
 	// before it is accepted or merged. Its zero value is the policy the
 	// person chose for every project (docs/handoffs/stage-4.md), so a row
 	// written before it existed needs nothing filled in.
-	DeliveryPolicy                DeliveryPolicy
+	DeliveryPolicy DeliveryPolicy
+	// IssueLabel is the GitHub label whose open issues in this project's
+	// repository wait on the Factory page; "" reads none. One project of an
+	// account can have one (ErrIssueIntakeTaken).
+	IssueLabel                    string
 	CreatedAt, UpdatedAt, Version int64
 }
 
@@ -336,6 +340,8 @@ func (s *Store) migrateFolderProjects() error {
 			{"copied_from", `copied_from TEXT NOT NULL DEFAULT ''`},
 			// Tables made before a project had a delivery policy: every project has the default.
 			{"delivery_policy", `delivery_policy TEXT NOT NULL DEFAULT ''`},
+			// Tables made before a project could show GitHub issues: none does.
+			{"issue_label", `issue_label TEXT NOT NULL DEFAULT ''`},
 		} {
 			var has int
 			if err := tx.QueryRow(`SELECT COUNT(*) FROM pragma_table_info('folder_projects') WHERE name=?`, col.name).Scan(&has); err != nil {
@@ -411,6 +417,9 @@ func normalizeFolderWith(p FolderProject, checkPrompt, checkDefaults bool) (Fold
 	}
 	if p.DeliveryPolicy, err = NormalizeDeliveryPolicy(p.DeliveryPolicy); err != nil {
 		return p, err
+	}
+	if p.IssueLabel = strings.TrimSpace(p.IssueLabel); p.IssueLabel != "" && !terminalproto.ValidIssueLabel(p.IssueLabel) {
+		return p, folderInvalid("an issue label is up to 50 characters of plain text without a comma")
 	}
 	if p.BaseBranch != "" && !terminalproto.ValidRefName(p.BaseBranch) {
 		return p, folderInvalid("base branch must be a valid git branch name of at most 255 bytes")
@@ -554,14 +563,14 @@ func folderConflict(err error) error {
 	return ErrFolderProjectExists
 }
 
-const folderColumns = `id,host,dir,name,is_repo,base_branch,worktree_default,pull_latest,default_tool,default_model,default_effort,default_yolo,starter_prompt,colour,origin,cloned,copied_from,temporary,kept_because,remote,remote_checked_at,position,COALESCE(legacy_project_id,''),note,delivery_policy,created_at,updated_at,version`
+const folderColumns = `id,host,dir,name,is_repo,base_branch,worktree_default,pull_latest,default_tool,default_model,default_effort,default_yolo,starter_prompt,colour,origin,cloned,copied_from,temporary,kept_because,remote,remote_checked_at,position,COALESCE(legacy_project_id,''),note,delivery_policy,issue_label,created_at,updated_at,version`
 
 // folderDest is where a row of folderColumns is read into, in their order.
 // Every read of folder_projects goes through it, so a new column is added in
 // one place.
 func folderDest(p *FolderProject) []any {
 	return []any{&p.ID, &p.Host, &p.Dir, &p.Name, &p.IsRepo, &p.BaseBranch, &p.WorktreeDefault, &p.PullLatest, &p.DefaultTool, &p.DefaultModel, &p.DefaultEffort, &p.DefaultYolo,
-		&p.StarterPrompt, &p.Colour, &p.Origin, &p.Cloned, &p.CopiedFrom, &p.Temporary, &p.KeptBecause, &p.Remote, &p.RemoteCheckedAt, &p.Position, &p.LegacyProjectID, &p.Note, &p.DeliveryPolicy, &p.CreatedAt, &p.UpdatedAt, &p.Version}
+		&p.StarterPrompt, &p.Colour, &p.Origin, &p.Cloned, &p.CopiedFrom, &p.Temporary, &p.KeptBecause, &p.Remote, &p.RemoteCheckedAt, &p.Position, &p.LegacyProjectID, &p.Note, &p.DeliveryPolicy, &p.IssueLabel, &p.CreatedAt, &p.UpdatedAt, &p.Version}
 }
 
 type rowScanner interface{ Scan(dest ...any) error }
@@ -638,6 +647,9 @@ func insertFolderProject(tx *sql.Tx, uid int64, p FolderProject, note string) (F
 	if p.Name, err = resolveFolderName(tx, uid, "", p); err != nil {
 		return FolderProject{}, err
 	}
+	if err = issueIntakeFree(tx, uid, p.ID, p.IssueLabel); err != nil {
+		return FolderProject{}, err
+	}
 	var legacy any
 	if p.LegacyProjectID != "" {
 		legacy = p.LegacyProjectID
@@ -646,9 +658,9 @@ func insertFolderProject(tx *sql.Tx, uid int64, p FolderProject, note string) (F
 	// clean-up's to say.
 	emptyVM := p.Dir == terminalproto.VMGuestHome && p.Origin == "" && !p.IsRepo
 	p.Temporary, p.KeptBecause = p.Temporary && (p.Cloned || p.CopiedFrom != "" || emptyVM), ""
-	_, err = tx.Exec(`INSERT INTO folder_projects(id,user_id,host,dir,name,name_key,is_repo,base_branch,worktree_default,pull_latest,default_tool,default_model,default_effort,default_yolo,starter_prompt,colour,origin,cloned,copied_from,temporary,position,legacy_project_id,note,delivery_policy,created_at,updated_at,version)
-		VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,1)`,
-		p.ID, uid, p.Host, p.Dir, p.Name, nameKey(p.Name), p.IsRepo, p.BaseBranch, p.WorktreeDefault, p.PullLatest, p.DefaultTool, p.DefaultModel, p.DefaultEffort, p.DefaultYolo, p.StarterPrompt, p.Colour, p.Origin, p.Cloned, p.CopiedFrom, p.Temporary, p.Position, legacy, note, p.DeliveryPolicy.column(), t, t)
+	_, err = tx.Exec(`INSERT INTO folder_projects(id,user_id,host,dir,name,name_key,is_repo,base_branch,worktree_default,pull_latest,default_tool,default_model,default_effort,default_yolo,starter_prompt,colour,origin,cloned,copied_from,temporary,position,legacy_project_id,note,delivery_policy,issue_label,created_at,updated_at,version)
+		VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,1)`,
+		p.ID, uid, p.Host, p.Dir, p.Name, nameKey(p.Name), p.IsRepo, p.BaseBranch, p.WorktreeDefault, p.PullLatest, p.DefaultTool, p.DefaultModel, p.DefaultEffort, p.DefaultYolo, p.StarterPrompt, p.Colour, p.Origin, p.Cloned, p.CopiedFrom, p.Temporary, p.Position, legacy, note, p.DeliveryPolicy.column(), p.IssueLabel, t, t)
 	if err != nil {
 		return FolderProject{}, folderConflict(err)
 	}
@@ -713,13 +725,16 @@ func (s *Store) PatchFolderProjectFor(uid int64, p FolderProject, expect int64, 
 		if p.Name, err = resolveFolderName(tx, uid, id, p); err != nil {
 			return err
 		}
+		if err = issueIntakeFree(tx, uid, id, p.IssueLabel); err != nil {
+			return err
+		}
 		t := now()
 		if t < cur.CreatedAt {
 			t = cur.CreatedAt
 		}
 		p.ID, p.Position, p.LegacyProjectID, p.CreatedAt, p.UpdatedAt, p.Version = id, cur.Position, cur.LegacyProjectID, cur.CreatedAt, t, cur.Version+1
-		res, err := tx.Exec(`UPDATE folder_projects SET host=?,dir=?,name=?,name_key=?,is_repo=?,base_branch=?,worktree_default=?,pull_latest=?,default_tool=?,default_model=?,default_effort=?,default_yolo=?,starter_prompt=?,colour=?,origin=?,cloned=?,copied_from=?,temporary=?,kept_because=?,remote=?,remote_checked_at=?,remote_tried_at=CASE WHEN ?=0 THEN 0 ELSE remote_tried_at END,note=CASE WHEN ?='' THEN '' ELSE note END,delivery_policy=?,updated_at=?,version=? WHERE id=? AND user_id=? AND version=?`,
-			p.Host, p.Dir, p.Name, nameKey(p.Name), p.IsRepo, p.BaseBranch, p.WorktreeDefault, p.PullLatest, p.DefaultTool, p.DefaultModel, p.DefaultEffort, p.DefaultYolo, p.StarterPrompt, p.Colour, p.Origin, p.Cloned, p.CopiedFrom, p.Temporary, p.KeptBecause, p.Remote, p.RemoteCheckedAt, p.RemoteCheckedAt, p.Note, p.DeliveryPolicy.column(), t, p.Version, id, uid, cur.Version)
+		res, err := tx.Exec(`UPDATE folder_projects SET host=?,dir=?,name=?,name_key=?,is_repo=?,base_branch=?,worktree_default=?,pull_latest=?,default_tool=?,default_model=?,default_effort=?,default_yolo=?,starter_prompt=?,colour=?,origin=?,cloned=?,copied_from=?,temporary=?,kept_because=?,remote=?,remote_checked_at=?,remote_tried_at=CASE WHEN ?=0 THEN 0 ELSE remote_tried_at END,note=CASE WHEN ?='' THEN '' ELSE note END,delivery_policy=?,issue_label=?,updated_at=?,version=? WHERE id=? AND user_id=? AND version=?`,
+			p.Host, p.Dir, p.Name, nameKey(p.Name), p.IsRepo, p.BaseBranch, p.WorktreeDefault, p.PullLatest, p.DefaultTool, p.DefaultModel, p.DefaultEffort, p.DefaultYolo, p.StarterPrompt, p.Colour, p.Origin, p.Cloned, p.CopiedFrom, p.Temporary, p.KeptBecause, p.Remote, p.RemoteCheckedAt, p.RemoteCheckedAt, p.Note, p.DeliveryPolicy.column(), p.IssueLabel, t, p.Version, id, uid, cur.Version)
 		if err != nil {
 			return folderConflict(err)
 		}

@@ -180,6 +180,9 @@ type OutcomeInput struct {
 	// It is for a client that may not hear back: the browser keeps one per
 	// approval, so a second click after a lost answer is the same request.
 	RequestID string `json:"requestId"`
+	// Issue is the GitHub issue of the project's repository the person started
+	// from. The repository is always the project's own.
+	Issue *store.GafferIssue `json:"issue,omitempty"`
 	// Template is the template version this plan was built from, set only by
 	// a template launch and recorded on the outcome.
 	Template *store.GafferTemplateRef `json:"-"`
@@ -749,6 +752,16 @@ func (s *Service) planOutcome(uid int64, in OutcomeInput) (o store.GafferOutcome
 		return o, false, invalid("pullLatest", "Choose GitHub's latest code, this machine's copy, or the project's default.")
 	}
 	o = store.GafferOutcome{ID: id, Objective: objective, AgentID: project.Host, ProjectID: project.ID, ProjectName: project.Name, Dir: project.Dir, Tool: in.Tool, Model: model, Effort: effort, Provider: providerSource, Trust: in.Trust, Yolo: in.Yolo, PullLatest: in.PullLatest, Images: append([]string(nil), in.Images...), Automation: in.Automation, ControllerID: in.ControllerID, EachInVM: in.EachInVM, BalanceBelow: balanceBelow, AutoReport: in.AutoReport, ProviderID: provider.ID, MaxReviews: in.MaxReviews, Hours: in.Hours, Sessions: sessions, UsedKeys: outcomeSessionKeys(sessions)}
+	if in.Issue != nil {
+		if in.Issue.Number < 1 || !strings.EqualFold(in.Issue.Repo, project.Repo()) {
+			return o, false, invalid("issue", "That GitHub issue is not from this project's repository.")
+		}
+		title := strings.TrimSpace(in.Issue.Title)
+		if !terminalproto.ValidIssueTitle(title) {
+			return o, false, invalid("issue", "That GitHub issue's title is not valid.")
+		}
+		o.Issue = &store.GafferIssue{Repo: project.Repo(), Number: in.Issue.Number, Title: title}
+	}
 	if in.Template != nil {
 		o.TemplateID, o.TemplateVersion, o.TemplateName = in.Template.ID, in.Template.Version, in.Template.Name
 	}

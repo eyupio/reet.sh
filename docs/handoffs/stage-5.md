@@ -34,7 +34,8 @@ For GitHub intake (27 December 2026):
 | 5B-1 A machine reads a repository's labelled issues | ISSUES-READ-5B | Merged in #1405 |
 | 5B-2 A project opts in with a label, its issues wait on the Factory page, and the person starts one | ISSUES-LIST-5B | Merged in #1406 |
 | 5B-3 The pull request closes its issue, and the pipeline says when the issue changed | ISSUES-LINK-5B | Merged in #1407 |
-| 5B-4 The intake's fixture: one issue becomes one reviewed pull request, once | | Planned |
+| 5B-4 The intake's fixture: one issue becomes one outcome, once | ISSUES-GATE-5B | Merged in #1409 |
+| One real issue, run by the person to a reviewed pull request | | Open |
 
 Update this table in the pull request that lands a slice.
 

@@ -685,6 +685,19 @@ try{
       }finally{await w.context.close()}
     }
 
+    // 8h. The project's delivery policy changes in Settings while the review is open: the review is read again, once.
+    {
+      const {f,w,page}=await open(width,theme)
+      try{
+        await page.goto(REVIEW)
+        await expect(cardOf(page).getByText('Waiting for your decision',{exact:true})).toBeVisible()
+        expect(f.box.reads).toBe(1)
+        f.routes['/api/v2/folder-projects'].projects[0].deliveryPolicy={requiredChecks:['test']}
+        await expect.poll(()=>f.box.reads,{timeout:25000}).toBe(2)
+        await page.waitForTimeout(500);expect(f.box.reads).toBe(2)
+      }finally{await w.context.close()}
+    }
+
     // 9. An outcome saved before criteria existed renders exactly as it did: no card, and no read of the machine.
     {
       const {f,w,page}=await open(width,theme)

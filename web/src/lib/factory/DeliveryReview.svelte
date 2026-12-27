@@ -13,13 +13,15 @@
   import { mergesByItself } from './PipelineChoices.svelte'
   import { acceptAsks, acceptBlocker, acceptConfirm, attemptIds, byGaffer, commitBlocker, commitStateWord, conflictAdvice, conflictWords, decisionLine, earlierLabel, EDITABLE_STATES, policyLine, evidenceKinds, KIND_WORD, mayHaveArrived, nextNow, nextWords, noChecksWords, noCommitWords, notPassedThen, sendBackBlocker, shortCommit, STATUS_MARK, STATUS_WORD, statusCount, statusMap, summaryLine, verifyStopped } from './delivery'
 
-  let { record, piece, archived = false, reviewShown = false, when, onchanged, decision = $bindable() }: {
+  let { record, piece, archived = false, reviewShown = false, policy, when, onchanged, decision = $bindable() }: {
     record: GafferOutcome
     piece: GafferOutcomeSession
     /** An archived outcome is read, never changed. */
     archived?: boolean
     /** The address or a button asked for this review: it is read at once, whatever the pipeline's state. */
     reviewShown?: boolean
+    /** The project's delivery policy as the page last read it: the review is read again when it changes. */
+    policy?: string
     when: (at: number) => string
     /** Something was recorded: the page reads the outcomes again. */
     onchanged?: () => void | Promise<void>
@@ -39,7 +41,7 @@
   async function load() {
     controller?.abort()
     const mine = ++generation, mind = controller = new AbortController()
-    reading = true; readError = ''
+    reading = true; readError = ''; changed = false
     try {
       const next = await getGafferDelivery(record, piece.key, AbortSignal.any([mind.signal, AbortSignal.timeout(45_000)]))
       if (mine === generation) review = next
@@ -54,14 +56,17 @@
   // by itself after an acceptance); only entering or leaving delivery review does. A change that arrives while the card
   // is reading or writing is remembered and looked at when that ends.
   let stale = false
-  const behind = () => !!review && ((piece.reviewRevision !== undefined && piece.reviewRevision > review.reviewRevision) || (piece.state === 'delivery_review') !== (review.state === 'delivery_review'))
+  const behind = () => !!review && (changed || (piece.reviewRevision !== undefined && piece.reviewRevision > review.reviewRevision) || (piece.state === 'delivery_review') !== (review.state === 'delivery_review'))
   function sync() {
-    if (!review) return
+    if (!review && !reading) return
     if (reading || deciding || saving || addingBusy) { stale = true; return }
     if (behind()) void load()
   }
   function settle() { if (stale && !reading && !deciding && !saving && !addingBusy) { stale = false; sync() } }
   $effect(() => { void piece.reviewRevision; void piece.state; untrack(sync) })
+  // What the project holds a delivery to is weighed in the review, so a change of it reads the review again.
+  let weighed: string | undefined, changed = false
+  $effect(() => { const now = policy; untrack(() => { changed ||= weighed !== undefined && now !== undefined && now !== weighed; weighed = now ?? weighed; sync() }) })
 
   const decideIds = attemptIds(), evidenceIds = attemptIds()
   // What accepting leads to is worked out from the pipeline as it is now: the merge setting can change while the review is open.

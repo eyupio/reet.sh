@@ -136,15 +136,13 @@ func TestADeliveryThroughEveryFailureOfTheShipGateMergesOnce(t *testing.T) {
 	}
 
 	// The merge session merges, then its machine drops and the session ends before it hands over, and the controller
-	// restarts. Tried again and approved again, nothing is merged a second time.
+	// restarts. Tried again, nothing is merged a second time, and no approval is asked for.
 	gh.merge()
 	r.setOffline(true)
 	r.endSession(t, merging.SessionID, false)
 	r.restart(t)
 	r.setOffline(false)
 	r.retry(t, id)
-	r.piece(t, id, func(p store.GafferOutcomeSession) bool { return p.State == "ready_to_merge" })
-	r.approveMerge(t, id)
 	done := r.piece(t, id, func(p store.GafferOutcomeSession) bool { return p.State == "done" })
 	r.startsNothingMore(t, len(r.starter.asked()))
 

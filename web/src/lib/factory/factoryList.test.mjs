@@ -251,6 +251,10 @@ test('a pipeline nothing follows whose worker still runs waits for the person, w
   assert.deepEqual(items[0].need.choices.map(c => [c.id, !!c.primary]), [['follow-again', true], ['stop-worker', false]])
   assert.equal(items[0].nodes[0].state, 'waiting')
   assert.equal(items[1].nodes[0].state, 'failed')
+  // Its agent may be waiting for an approval as well: that is said too, on the card and in the detail.
+  const [asks] = f.factoryItems([record], new Map(), new Set([record.sessions[0].sessionId]))
+  assert.match(asks.why, /^Its agent is waiting for your approval\. .*nothing is following it/)
+  assert.equal(asks.need.why, asks.why)
 })
 
 test('a pipeline is blocked only once the one it starts after has stopped short or gone', () => {

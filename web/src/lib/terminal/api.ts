@@ -814,7 +814,7 @@ export async function reattachChat(sessionId: string, opts: { trust?: boolean } 
 }
 export async function chatCancel(id: string): Promise<void> { await terminalRequest(`/api/v2/terminal/sessions/${encodeURIComponent(id)}/chat/cancel`, { method: 'POST', signal: AbortSignal.timeout(CHAT_CALL_MS), body: '{}' }) }
 /** The whole command an approval asks to run, where the session list holds only its start. */
-export async function chatApproval(id: string, permissionId: string, signal?: AbortSignal): Promise<{ command: string; truncated: boolean }> {
+export async function chatApproval(id: string, permissionId: string, signal?: AbortSignal): Promise<{ command: string; path?: string; diff?: string; truncated: boolean }> {
  return (await terminalRequest(`${chatURL(id)}/permissions/${encodeURIComponent(permissionId)}`, { signal })).json()
 }
 export async function chatAnswer(id: string, permissionId: string, allow: boolean, forSession = false): Promise<void> { await terminalRequest(`/api/v2/terminal/sessions/${encodeURIComponent(id)}/chat/permissions/${encodeURIComponent(permissionId)}`, { method: 'POST', signal: AbortSignal.timeout(CHAT_CALL_MS), body: JSON.stringify(forSession ? { allow, forSession: true } : { allow }) }) }

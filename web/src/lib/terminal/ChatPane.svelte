@@ -2,7 +2,7 @@
   import Sentence from '../Sentence.svelte'
  import { onDestroy, onMount, tick, untrack, type Snippet } from 'svelte'
  import { fly } from 'svelte/transition'
- import { checkQuestionDraft, endedReason, reattachCopy, diffCounts, displayPath, dropQueuedPrompt, editQueuedPrompt, emptyDraft, enqueuePrompt, fieldLabel, formatDuration, initialChat, isWorking, own, pendingPermissions, pendingQuestions, promoteQueuedPrompt, rejectLabel, summarizeAnswers, thoughtPreview, toolLabel, toolState, approvalOutcome, foldApprovals, toolTarget, type ChatState, type ChatItem, type QueuedPrompt, type QuestionAnswers, type QuestionDraft } from '../chat'
+ import { checkQuestionDraft, endedReason, reattachCopy, diffClass, diffCounts, displayPath, dropQueuedPrompt, editQueuedPrompt, emptyDraft, enqueuePrompt, fieldLabel, formatDuration, initialChat, isWorking, own, pendingPermissions, pendingQuestions, promoteQueuedPrompt, rejectLabel, summarizeAnswers, thoughtPreview, toolLabel, toolState, approvalOutcome, foldApprovals, toolTarget, type ChatState, type ChatItem, type QueuedPrompt, type QuestionAnswers, type QuestionDraft } from '../chat'
  import { signalAttentionChanged } from '../attentionSignal'
  import ClosesIn from '../shell/ClosesIn.svelte'
  import { composerPrefill } from '../sessions/composerPrefill'
@@ -745,13 +745,6 @@ const promptBlocked = $derived(!!locked || reattaching || sending || uploading |
  function isOpen(key: string) { return expanded[key] ?? false }
  function toggle(key: string) { expanded[key] = !isOpen(key) }
  function lineCount(text: string) { return text ? text.replace(/\n$/, '').split('\n').length : 0 }
- function diffClass(line: string) {
-  if (line.startsWith('+++') || line.startsWith('---')) return 'line meta'
-  if (line.startsWith('@@')) return 'line hunk'
-  if (line.startsWith('+')) return 'line add'
-  if (line.startsWith('-')) return 'line del'
-  return 'line'
- }
  const ICON_PATHS: Record<string, string[]> = {
   execute: ['M4 17l6-6-6-6', 'M12 19h8'],
   read: ['M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z', 'M14 2v6h6'],

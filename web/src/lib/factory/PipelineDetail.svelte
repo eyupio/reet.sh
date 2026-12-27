@@ -58,6 +58,8 @@
     /** Why the outcome cannot be put on YOLO; empty when it can. */
     yoloWhy: (record: Outcome) => string
     pipelineOf: (event: ActivityEvent) => string
+    /** The project's delivery policy as the page last read it, as one text to compare. */
+    policyOf: (record: Outcome) => string | undefined
   }
   /** An outcome's history as the page reads it when asked. */
   export type HistoryEntry = { events: ActivityEvent[]; error: string; loading: boolean }
@@ -138,7 +140,7 @@
   const pipelineArchived = $derived(!!piece.archivedAt)
   const locked = $derived(archived || pipelineArchived)
   // Allow once and Deny, when the item is an approval and the session holds one on record.
-  const asking = $derived(!locked && item.kind === 'approval' && !!permission && !!piece.sessionId)
+  const asking = $derived(!locked && (item.kind === 'approval' || item.kind === 'unwatched') && !!permission && !!piece.sessionId)
   const taken = $derived(record.decisions ?? [])
   // An agent outside reet runs this outcome in Gaffer's place: its name, and what it did here as the history records it.
   const controller = $derived(record.controllerId ? record.controllerName || 'Your agent' : '')
@@ -245,12 +247,12 @@
     // default comes first, and Delete asks first in its own dialog.
     if (finished) {
       if (canSaveAsTemplate(record)) add({ key: 'template', label: 'Save as template…', run: () => actions.savingTemplate(record) })
-      const archive = { key: 'putaway-archive', label: 'Archive outcome', primary: true, run: () => actions.putAway(record, 'archive') }
+      const archive = { key: 'putaway-archive', label: 'Archive outcome', primary: item.kind !== 'unwatched', run: () => actions.putAway(record, 'archive') }
       const remove = { key: 'putaway-delete', label: 'Delete outcome…', run: () => actions.deleting(record) }
       if (removeMode === 'delete') { add(remove); add(archive) } else { add(archive); add(remove) }
     } else if (pipelineFinished(piece)) {
       // Its outcome is still on the line, so this pipeline is put away on its own.
-      const archive = { key: 'pipeline-archive', label: 'Archive pipeline', primary: true, run: () => actions.putPipelineAway(record, piece, 'archive') }
+      const archive = { key: 'pipeline-archive', label: 'Archive pipeline', primary: item.kind !== 'unwatched', run: () => actions.putPipelineAway(record, piece, 'archive') }
       const remove = { key: 'pipeline-delete', label: 'Delete pipeline…', run: () => actions.deletingPipeline({ record, piece }) }
       if (removeMode === 'delete') { add(remove); add(archive) } else { add(archive); add(remove) }
     }
@@ -401,7 +403,7 @@
     {#if lost}<p class="hint">A new session works in the same folder and branch. Moving on starts the next stage in a session of its own.</p>{/if}
   </section>{@render firstSteps()}{#if narrow}{@render runSettings()}{/if}{@render skills()}{/if}
 
-  {#if piece.criteria?.length || hadCriteria}<DeliveryReview {record} {piece} archived={locked} {reviewShown} when={helpers.when} onchanged={actions.changed} bind:decision/>{/if}
+  {#if piece.criteria?.length || hadCriteria}<DeliveryReview {record} {piece} archived={locked} {reviewShown} policy={helpers.policyOf(record)} when={helpers.when} onchanged={actions.changed} bind:decision/>{/if}
 
   <section class="stage" aria-label={node ? `${node.label} stage` : 'This pipeline'}>
     <p class="stage-head"><strong>{node ? `${node.label} stage` : 'This pipeline'}</strong>{#if nodes.length > 1}<span class="hint">Pick another stage above to see that one.</span>{/if}</p>
@@ -571,7 +573,7 @@
 
   {#if bar.length || asking || decision}<div class="bar" role="group" data-floating-clearance="controls" aria-labelledby={`${uid}-ask`}>
     <p class="ask" id={`${uid}-ask`}>What do you want to do?</p>
-    {#if asking && permission && piece.sessionId}<Approval sessionId={piece.sessionId} approval={permission} {onanswered} onyolo={record.yolo || finished || inHand?.stageMode ? undefined : () => actions.setYolo(record, true, { sessionId: piece.sessionId!, permissionId: permission.permissionId })} />{/if}
+    {#if asking && permission && piece.sessionId}<Approval sessionId={piece.sessionId} approval={permission} {onanswered} standing onyolo={record.yolo || finished || item.kind === 'unwatched' || inHand?.stageMode ? undefined : () => actions.setYolo(record, true, { sessionId: piece.sessionId!, permissionId: permission.permissionId })} />{/if}
     {@render decision?.()}
     {#if bar.length}<div class="choices">{#each bar as entry (entry.key)}
       {#snippet choice()}{#if entry.href}<a class="btn" class:primary={entry.primary} href={entry.href}>{entry.label}{#if entry.recommended}<span class="sr-only">{' '}Recommended</span>{/if}</a>

@@ -347,6 +347,24 @@ func (s *Service) workerControls(ctx context.Context, g store.GafferGoal) (termi
 	return status.Controls, err == nil
 }
 
+// requestEnded tells a review of a stopped turn that its request for approval
+// was not granted. The history it reads shows only a call that failed, which
+// it otherwise takes for a fault in the call or the environment.
+func (s *Service) requestEnded(g store.GafferGoal) string {
+	if halted, err := s.store.GafferWorkerHalted(g.OwnerID, g.SessionID); err != nil || !halted {
+		return ""
+	}
+	how, err := s.store.GafferWorkerRequestEnd(g.OwnerID, g.SessionID)
+	if err != nil || how == "" {
+		return ""
+	}
+	why := "its request for approval was closed before anyone answered it"
+	if how == "declined" {
+		why = "I declined its request for approval"
+	}
+	return "\n\nThe working model's last turn stopped because " + why + ". The call it asked about never ran, so a failed call there says nothing about the call or the environment."
+}
+
 // minutes is a wait in words for a goal's note.
 func minutes(d time.Duration) string {
 	n := int(d.Round(time.Minute) / time.Minute)
@@ -678,7 +696,7 @@ func (s *Service) reviewGoal(ctx context.Context, g store.GafferGoal) {
 	if err != nil {
 		return
 	}
-	_, err = s.startTurn(g.OwnerID, g.ConversationID, TurnInput{ID: id, Revision: c.Revision, Text: "Review new worker progress against my saved goal. Summarise what happened and what remains. If useful, ask the working model for one next step within that goal. Bring approvals and scope changes back to me.\n\nSaved goal:\n" + g.Text, Relay: true}, &g)
+	_, err = s.startTurn(g.OwnerID, g.ConversationID, TurnInput{ID: id, Revision: c.Revision, Text: "Review new worker progress against my saved goal. Summarise what happened and what remains. If useful, ask the working model for one next step within that goal. Bring approvals and scope changes back to me." + s.requestEnded(g) + "\n\nSaved goal:\n" + g.Text, Relay: true}, &g)
 	if err != nil {
 		if errors.Is(err, ErrBusy) || errors.Is(err, store.ErrGafferChatBusy) || errors.Is(err, store.ErrGafferConflict) {
 			observe("active", "Waiting for an available Gaffer review slot.", 15*time.Second)

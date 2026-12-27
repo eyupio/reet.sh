@@ -629,7 +629,9 @@ item on a tablet or phone. Nothing happens until you choose.
 - **Open the session to answer** takes you to the agent while it waits for your answer or approval. When the session
   holds an approval, the pipeline is marked **Approval** and you can answer it on the page with **Allow once** or
   **Deny**: on the item on a tablet or phone, and in the detail at every width. A long command is shown whole, in a box
-  that scrolls; one the machine itself cut short can only be denied. Gaffer carries on by itself once you have answered.
+  that scrolls, and an edit with the change it makes; one the machine itself cut short can only be denied. When all of
+  it is shown, **Allow this command for this session** (or **this file**) also answers later requests for the same one,
+  until the session ends or the reet server restarts. A pipeline that is **Not followed** shows its agent's approval the same way. Gaffer carries on by itself once you have answered.
   A request closes after five minutes without an answer and the agent stops, so its card counts down. If it closes,
   press **Have Gaffer look again**: the agent carries on and may ask again.
 - **Try the review again** appears when Gaffer's own review failed.
@@ -761,7 +763,7 @@ pull request, and puts the named ones first, so a pull request with more checks 
 reet does not, so a named check past its first 40 reads as not reported and the merge waits, with a note saying so: update
 reet on that machine. A pull request GitHub gives no head commit for has no checks that can be read as the work's, so
 the merge waits for one. Each of the other three can be allowed for the
-project. Every change to the policy is recorded in Activity, and so is a project added with a policy of its own. If the
+project. A delivery review that is open is read again when the policy changes. Every change to the policy is recorded in Activity, and so is a project added with a policy of its own. If the
 project cannot be read (it was removed, say), its deliveries are held for you: accepting is refused and nothing merges,
 saying why, and you can still send the work back or stop the outcome. A project can also allow overriding the policy. The card then says what holds the delivery back, and
 **Accept delivery** asks why you are overriding it; the reason is recorded with the decision and in Activity. If GitHub holds
@@ -808,7 +810,7 @@ A commit can also arrive after the merge stage has started. The merge agent is t
 with `--match-head-commit`, so GitHub refuses any other; if it has to push a change first, a conflict resolved say, it stops
 without merging. When the stage is done reet reads the pull request again. If it was not
 merged, or was merged at another commit, the delivery comes back to **Delivery review** and the note says which. Not merged, it
-waits for you to accept what is there now and approve its merge; already merged, nothing is merged again. If the pull request cannot be read then, the pipeline finishes and its note says that
+waits for you to accept what is there now and approve its merge; already merged, nothing is merged again, and running the stage again asks for no second approval. If the pull request cannot be read then, the pipeline finishes and its note says that
 reet could not check which commit was merged. A pipeline with no acceptance criteria has no accepted commit, so none of this
 applies to it.
 

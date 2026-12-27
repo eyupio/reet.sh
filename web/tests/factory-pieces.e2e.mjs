@@ -371,6 +371,58 @@ try{
    }finally{await w.context.close()}
   })
  }
+ // An edit is shown with its change, and what is shown whole can be allowed for the rest of the session.
+ const editApproval=diff=>f=>{
+  approval(f)
+  f.routes['/api/v2/terminal/sessions'].sessions[0].pendingPermission={permissionId:'perm-1',title:'Edit export.go',path:'internal/export.go',queued:0}
+  const path=`/api/v2/terminal/sessions/${sid}/chat/permissions/perm-1`,answer=f.routes[path]
+  f.routes[path]=request=>request.method()==='GET'?{command:'',path:'internal/export.go',truncated:false,...(diff?{diff}:{})}:answer(request)
+ }
+ for(const width of [1280,390]){
+  await step(`an edit shows its change and is allowed for the session at ${width} px`,async()=>{
+   const {f,w,page}=await open(width,{tweak:editApproval('@@ -1 +1 @@\n-old line\n+new line')})
+   try{
+    const place=width<1100?page.locator(`#pipeline-${oid}-a`):page.getByRole('group',{name:'What do you want to do?',exact:true})
+    await expect(place.getByRole('region',{name:'What it asks to do'})).toHaveText('internal/export.go')
+    const change=place.getByRole('region',{name:'What it changes'})
+    await expect(change.locator('.del')).toHaveText('-old line');await expect(change.locator('.add')).toHaveText('+new line')
+    await expect(place).toContainText('Allowing it for this session keeps applying after this answer.')
+    await place.getByText('Allowing it for this session keeps applying after this answer.').scrollIntoViewIfNeeded()
+    await page.screenshot({path:`${shots}/edit-approval-${width}.png`})
+    expect(await sideways(page)).toBeLessThanOrEqual(width)
+    await place.getByRole('button',{name:'Allow this file for this session',exact:true}).click()
+    await expect.poll(()=>f.box.answers).toEqual([{allow:true,forSession:true}])
+    expect(w.errors).toEqual([]);expect(w.state.unexpected).toEqual([])
+   }finally{await w.context.close()}
+  })
+ }
+ // A server from before this sends no change: the edit is answered once, as it was.
+ await step('an edit whose change is not known is not offered for the session',async()=>{
+  const {w,page}=await open(1280,{tweak:editApproval('')})
+  try{
+   const bar=page.getByRole('group',{name:'What do you want to do?',exact:true})
+   await expect(bar.getByRole('button',{name:'Allow once',exact:true})).toBeEnabled()
+   await expect(bar.getByRole('button',{name:/for this session/})).toHaveCount(0)
+   expect(w.errors).toEqual([]);expect(w.state.unexpected).toEqual([])
+  }finally{await w.context.close()}
+ })
+ // Nothing follows the pipeline while its agent waits for an approval: both are said, and both can be done there.
+ for(const width of [1280,390]){
+  await step(`a pipeline nothing follows says its agent waits, and is answered at ${width} px`,async()=>{
+   const {f,w,page}=await open(width,{tweak:f=>{approval(f);Object.assign(f.outcome.sessions[0],{state:'unfollowed',sessionState:'running',note:'You stopped following this pipeline.'})}})
+   try{
+    const place=width<1100?page.locator(`#pipeline-${oid}-a`):page.locator('main')
+    await expect(place).toContainText('Its agent is waiting for your approval. Its worker is still running, and nothing is following it.')
+    await expect(place.getByRole('button',{name:'Follow again',exact:true}).first()).toBeVisible()
+    await expect(place.getByRole('button',{name:'Switch to YOLO…'})).toHaveCount(0)
+    await place.getByText('Allowing it for this session keeps applying after this answer.').scrollIntoViewIfNeeded()
+    await page.screenshot({path:`${shots}/not-followed-approval-${width}.png`})
+    await place.getByRole('button',{name:'Allow this command for this session',exact:true}).click()
+    await expect.poll(()=>f.box.answers).toEqual([{allow:true,forSession:true}])
+    expect(w.errors).toEqual([]);expect(w.state.unexpected).toEqual([])
+   }finally{await w.context.close()}
+  })
+ }
  await step('a command the machine cut short can only be denied on the page',async()=>{
   const {f,w,page}=await open(1280,{tweak:longApproval(true)})
   try{

@@ -22,8 +22,8 @@ fragment where a person would notice, merge when green and reviewed.
 | 5A-3 Start next: the person moves a waiting pipeline to the front | START-NEXT-5A | Merged in #1311 |
 | 5A-4 A machine that is away keeps its queue waiting, and the person can pause the queue | PAUSE-AWAY-5A | Merged in #1314 |
 | 5A-5 The queue's fixture: a backlog drains once through a restart, a failure and a cancellation | QUEUE-GATE-5A | Merged in #1315 |
-| Checkpoint C supervised trial | CHECKPOINT-C-PLAN | Not run. The person runs it, before 5B |
-| 5B GitHub issue intake for one repository | | After checkpoint C. Plan it with the person first |
+| Checkpoint C supervised trial | CHECKPOINT-C-RESULTS | Run on 22 and 27 December 2026: [results](checkpoint-c.md#results) |
+| 5B GitHub issue intake for one repository | | Not planned yet. Plan it with the person first |
 
 Update this table in the pull request that lands a slice.
 

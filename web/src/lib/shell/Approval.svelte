@@ -52,7 +52,7 @@
   <span class="what">{approval.title}{approval.queued > 0 ? ` · ${approval.queued} more waiting` : ''}</span>
   <!-- svelte-ignore a11y_no_noninteractive_tabindex (it scrolls, so the keyboard must reach it) -->
   {#if detail}<code class="cmd" role="region" aria-label="What it asks to do" tabindex="0">{detail}</code>{/if}
-  {#if partial}<span class="note">Too long to show here. Open the chat to read it all.</span>{:else if full}<span class="note">This is all of it. Scroll to read to the end.</span>{/if}
+  {#if partial}<span class="note">Too long to show here. <a href={`/sessions?session=${encodeURIComponent(sessionId)}`}>Open the chat</a> to read it all.</span>{:else if full}<span class="note">This is all of it. Scroll to read to the end.</span>{/if}
   <ClosesIn closesAt={approval.closesAt} />
   <div class="answers">
     <button type="button" class="btn allow" disabled={busy || partial} onclick={() => void answer(true)}>Allow once</button>
@@ -71,6 +71,7 @@
     font: 14px/1.4 var(--mono, monospace); color: var(--ink); overflow-wrap: anywhere; white-space: pre-wrap;
   }
   .note { font-size: 14px; color: var(--muted); }
+  .note a { color: var(--accent-text); }
   .answers { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 2px; }
   .btn {
     display: inline-flex; align-items: center; justify-content: center; min-height: 36px; padding: 0 12px;

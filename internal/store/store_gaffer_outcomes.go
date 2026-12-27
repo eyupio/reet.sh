@@ -118,7 +118,8 @@ type GafferOutcomeStage struct {
 	// ClosedBy is who ended a done stage: "gaffer" (its review handed the
 	// stage over), "person" (they moved it on), "chat" (they told Gaffer to)
 	// "auto" (Gaffer decided to, on an outcome whose decisions it was given)
-	// or "controller" (the MCP connection controlling the outcome moved it on).
+	// "controller" (the MCP connection controlling the outcome moved it on) or
+	// "github" (a merge stage GitHub had already merged, so nothing was started).
 	ClosedBy string `json:"closedBy,omitempty"`
 	// Part and Brief mark one part of a stage that was split: the part's
 	// short name and what it is to do. Parts of a stage sit next to each

@@ -385,7 +385,7 @@
   .copied{margin-left:6px;font-size:0.875rem;color:var(--muted)}
   .inline{min-height:44px;padding:0 8px;border:0;background:none;color:var(--accent-text);font:600 14px var(--sans);cursor:pointer}
   a{color:var(--accent-text);font-weight:600}
-  .conflict{padding:8px 12px;border:1px solid var(--warn);border-radius:8px;color:var(--ink);background:var(--tint)}
+  .conflict{white-space:pre-line;padding:8px 12px;border:1px solid var(--warn);border-radius:8px;color:var(--ink);background:var(--tint)}
   .done{color:var(--good);font-weight:600}
   .listhead{display:flex;flex-wrap:wrap;align-items:baseline;gap:2px 12px}
   .criteria,.evidence,.decisions{list-style:none;margin:0;padding:0;display:grid;gap:10px;min-width:0}

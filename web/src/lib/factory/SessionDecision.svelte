@@ -59,7 +59,7 @@
     review={waiting.kind === 'usage_limit' ? '' : goal?.goal.summary ?? ''}/>
 </div>{/if}
 {#if notice}<p class="session-decision-note" class:bad role={bad ? 'alert' : 'status'}>{notice}</p>{/if}
-<PipelineChoices bind:this={pipeline} bind:busy {goals} latest={item => record?.id === item.id ? record : item} onchanged={load} onnotice={(text, failed = false) => { notice = text; bad = failed }}/>
+<PipelineChoices bind:this={pipeline} bind:busy {goals} latest={item => record?.id === item.id ? record : item} {notice} onchanged={load} onnotice={(text, failed = false) => { notice = text; bad = failed }}/>
 
 <style>
   .session-decision{padding:8px 12px 0;min-width:0}

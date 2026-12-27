@@ -40,7 +40,7 @@
   import PipelineNote from './PipelineNote.svelte'
   import RecoverWorker from './RecoverWorker.svelte'
 
-  let { userId = 0, timeZone = '', dateFormat = 'locale', goals, busy = $bindable(false), latest = record => record, onchanged, onnotice }: {
+  let { userId = 0, timeZone = '', dateFormat = 'locale', goals, busy = $bindable(false), latest = record => record, notice = '', onchanged, onnotice }: {
     userId?: number
     timeZone?: string
     dateFormat?: string
@@ -50,6 +50,8 @@
     busy?: boolean
     /** The newest read of an outcome, so an action is sent against its current revision. */
     latest?: (record: Outcome) => Outcome
+    /** The notice the page shows now, so that one that no longer holds is cleared and no other is. */
+    notice?: string
     /** Something was done or a dialog closed: the page reads again. */
     onchanged: () => void | Promise<void>
     /** What an action did, or with `bad`, why it did not. An empty text clears the last one. */
@@ -229,21 +231,30 @@
   }
   // An approval whose answer was lost keeps its request ID, so approving the same pipeline again is recorded once.
   const mergeIds = attemptIds()
+  // What the approval's notice says holds until the merge is refused or done.
+  let approved = $state<{ text: string; record: Outcome; key: string } | null>(null)
+  $effect(() => {
+    if (!approved || notice !== approved.text) return
+    const piece = latest(approved.record).sessions.find(p => p.key === approved!.key)
+    if (!piece?.mergeApproved || piece.state === 'done') { approved = null; onnotice('') }
+  })
   async function approve() {
     if (!merging || busy) return
     const { record, piece } = merging
     busy = true; onnotice('')
+    let text = ''
     try {
       await approveGafferMerge(latest(record), piece.key, mergeIds.idFor(`${record.id}:${piece.key}`))
       mergeIds.clear()
       signalAttentionChanged()
-      onnotice(`Merge approved for “${piece.title}”. Its agent merges once every check passes, no review thread is open and there are no conflicts.`)
+      text = `Merge approved for “${piece.title}”. Its agent merges once every check passes, no review thread is open and there are no conflicts.`
     } catch (e) {
       if (!mayHaveArrived(e)) { mergeIds.clear(); fail(e, 'The merge was not approved.') }
       else onnotice(`${e instanceof Error && e.message ? e.message : 'No answer came back.'} The merge approval for “${piece.title}” may not have arrived. Approving again is safe: it is recorded once.`, true)
     }
     busy = false; merging = null
     await onchanged()
+    if (text) { onnotice(text); approved = { text, record, key: piece.key } }
   }
   // Gaffer can take the decisions only while the outcome's pinned provider is still on; the dialog says so before asking.
   async function takeControl(record: Outcome) {

@@ -318,7 +318,7 @@ func policyFor(head deliveryHead, policy projectPolicy) policyFacts {
 		return policyFacts{}
 	}
 	if p.HeadOID != "" && p.HeadOID != head.commit {
-		return policyFacts{hard: "GitHub's pull request is not at that commit: push it, or review what is there"}
+		return policyFacts{hard: "GitHub's pull request is not at that commit: push it if it is the newer one, or review what is on GitHub"}
 	}
 	f := policyFacts{headUnknown: p.HeadOID == ""}
 	live := liveChecks(head)

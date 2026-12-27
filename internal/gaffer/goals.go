@@ -394,7 +394,7 @@ func (s *Service) reviewHeldGoal(ctx context.Context, g store.GafferGoal) {
 	// nobody answers expires, or they decline it, and the agent's turn stops with
 	// it. Nothing carries on by itself from there.
 	if halted, _, err := s.store.GafferWorkerHaltedAt(g.OwnerID, g.SessionID); err == nil && halted {
-		why := "The working model’s request waited for you until it expired, and its turn stopped."
+		why := "The working model’s request was closed before you answered it, and its turn stopped."
 		if declined, err := s.store.GafferWorkerDeclined(g.OwnerID, g.SessionID); err == nil && declined {
 			why = "You declined the working model’s request, so its turn stopped."
 		}

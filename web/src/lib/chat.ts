@@ -426,7 +426,7 @@ export function endedReason(state: string, name: string, canContinue = false, ca
   // A missing process does not establish whether the agent still has its saved conversation.
   const reason = state === 'lost'
     ? `reet lost contact with this ${name} chat on the machine, for example when the connection closed or the reet service there restarted.`
-    : state === 'ended' ? `You ended this ${name} chat.` : `This ${name} chat has ended.`
+    : state === 'ended' ? `This ${name} chat was ended.` : `This ${name} chat has ended.`
   const next = canReattach
     ? 'Reconnect to carry on where you left off.'
     : canContinue

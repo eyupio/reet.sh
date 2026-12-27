@@ -195,6 +195,12 @@ export function verifyStopped(note: string | undefined): string {
   const text = (note ?? '').trim()
   return text.startsWith('Delivery review. ') && /the verify stage/i.test(text) ? text.slice('Delivery review. '.length) : ''
 }
+/** Why a delivery came back for review, from the pipeline's note, or '' when it only waits for its first decision or the
+ *  page says it elsewhere (work changed after it was accepted, the verify stage's own reasons). */
+export function cameBackWhy(note: string | undefined): string {
+  const text = (note ?? '').trim()
+  return text.startsWith('Delivery review. ') && !/^Delivery review\. The work (is ready|changed after)/.test(text) && !verifyStopped(text) ? text.slice('Delivery review. '.length) : ''
+}
 
 /** Whether a recorded decision was Gaffer's own, taken on its verify stage's evidence. */
 export const byGaffer = (d: Pick<DeliveryDecision, 'by' | 'byName'>): boolean => !d.by && d.byName === 'Gaffer'

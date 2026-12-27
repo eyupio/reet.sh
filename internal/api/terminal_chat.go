@@ -448,7 +448,7 @@ func (s *server) terminalReattachError(w http.ResponseWriter, err error) {
 		writeErrCode(w, 409, "chat_reattach_unsupported", "", "This chat cannot be reconnected in place.", "")
 	case errors.Is(err, terminalbroker.ErrACPClosed):
 		// A person ended it: continuing is a deliberate new row.
-		writeErrCode(w, 409, "chat_reattach_ended", "", "You ended this chat. Continue it with history as a new session.", "")
+		writeErrCode(w, 409, "chat_reattach_ended", "", "This chat was ended. Continue it with history as a new session.", "")
 	case errors.Is(err, terminalbroker.ErrReattachNotClosed):
 		writeErrCode(w, 409, "chat_reattach_not_closed", "", err.Error(), "")
 	case errors.Is(err, terminalbroker.ErrReattachArchived):

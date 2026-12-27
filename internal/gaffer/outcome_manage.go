@@ -857,15 +857,18 @@ func sendBackReason(words string) string {
 }
 
 // sendBackHistory lists the latest send-backs of a pipeline, oldest first, as
-// one or more sentences, each ending in a space; "" for none.
+// a line each; "" for none. It begins and ends with a line break.
 func sendBackHistory(row store.GafferOutcomeSession) string {
-	out := ""
+	if len(row.SendBackLog) == 0 {
+		return ""
+	}
+	out := "\n"
 	for _, b := range row.SendBackLog {
 		who := map[string]string{sentByPerson: "you", sentByMCP: "an MCP connection", sentByGaffer: "Gaffer's verify", sentByGate: "the merge gate"}[b.By]
 		if who == "" {
 			who = "someone"
 		}
-		out += "Sent back to " + b.Stage + " by " + who + ": " + clipBytes(b.Reason, 160) + " "
+		out += "Sent back to " + b.Stage + " by " + who + ": " + clipBytes(strings.Join(strings.Fields(b.Reason), " "), 160) + "\n"
 	}
 	return out
 }

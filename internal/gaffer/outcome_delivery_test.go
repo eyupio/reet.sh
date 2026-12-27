@@ -1968,7 +1968,7 @@ func TestTheMergeGateHoldsAPipelineWithoutCriteriaOnItsRequiredChecks(t *testing
 		{"threads open and changes requested", false, store.DeliveryPolicy{}, func(p *terminalproto.InspectPull) {
 			p.Threads.Open, p.Reviews.ChangesRequested, p.Review = 2, 1, "CHANGES_REQUESTED"
 		}, "", true},
-		{"an open pull request at another commit", false, store.DeliveryPolicy{}, func(p *terminalproto.InspectPull) { p.HeadOID = strings.Repeat("b", 40) }, "Merge held. GitHub's pull request is not at commit " + commitShort(fixedHead) + ": push it, or review what is there.", false},
+		{"an open pull request at another commit", false, store.DeliveryPolicy{}, func(p *terminalproto.InspectPull) { p.HeadOID = strings.Repeat("b", 40) }, "Merge held. GitHub's pull request is not at commit " + commitShort(fixedHead) + ": push it if it is the newer one, or review what is on GitHub.", false},
 		// nil: no pull request yet, so no check of this work to wait for; the merge stage raises or merges what is there.
 		{"no pull request yet, a check it names", false, store.DeliveryPolicy{RequiredChecks: "deploy"}, nil, "", true},
 	} {
@@ -2474,7 +2474,7 @@ func TestTheMergeGateLeavesThePersonThePipelineAtTheSendBackLimit(t *testing.T) 
 	if back.SendBacks != 3 || back.DeliveryAccepted || back.MergeApproved {
 		t.Fatalf("at the limit: %+v", back)
 	}
-	for _, want := range []string{"Delivery review. The pull request has a review thread open. It has been sent back 3 times, the most it is sent back without you.", "Sent back to code by you: Not yet, round 3.", "Nothing merges until you accept the delivery again."} {
+	for _, want := range []string{"Delivery review. The pull request has a review thread open. It has been sent back 3 times, the most it is sent back without you.", "\nSent back to code by you: Not yet, round 3.", "\nNothing merges until you accept the delivery again."} {
 		if !strings.Contains(back.Note, want) {
 			t.Fatalf("the note leaves out %q: %q", want, back.Note)
 		}

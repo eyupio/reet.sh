@@ -518,7 +518,7 @@ The route answers 204, or an error with one of these codes:
 | Code | Status | Sentence | Try again |
 | --- | --- | --- | --- |
 | `chat_reattach_unsupported` | 409 | "Update reet on this machine to reconnect this chat." (machine without the feature or history), or "This chat cannot be reconnected in place." (the agent cannot reconnect a chat here) | no |
-| `chat_reattach_ended` | 409 | "You ended this chat. Continue it with history as a new session." | no (quiet when automatic, see below) |
+| `chat_reattach_ended` | 409 | "This chat was ended. Continue it with history as a new session." | no (quiet when automatic, see below) |
 | `chat_reattach_not_closed` | 409 | "This chat is still running." | yes (quiet when automatic) |
 | `chat_reattach_no_conversation` | 409 | "This chat has no saved conversation to reconnect." | no |
 | `chat_reattach_folder_unknown` | 409 | "The machine has not said which folder this session works in. Update reet on it, or reconnect it, and try again." (its worktree is not on record, and it is never started in the project's own folder instead) | yes |

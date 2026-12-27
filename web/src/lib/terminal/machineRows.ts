@@ -14,8 +14,8 @@ export type MachineRow = {
   agentId: string
   host: string
   online: boolean
-  /** The whole per cent, only while the reading is recent. */
-  cpu: number | null
+  /** Its CPU, memory, disk and microVM figures, only while the reading is recent. */
+  resources: MachineResource[]
   /** 'offline', 'locked' or 'terminals off' when a shell cannot start there; '' when it can. */
   word: string
   /** The sentence said when it is pressed anyway. */
@@ -76,9 +76,8 @@ export function machineRows(machines: readonly TerminalMachine[], vms: readonly 
   const loose = sessions.filter(s => !s.tool && !s.structured && !s.onDesk && !onDesk.has(s.id) && !terminalClosed(s.state))
   const rows = machines.map(m => {
     const h = health?.machines.find(x => x.agentId === m.agentId)
-    const cpu = fresh(h, now) ? value(h?.connection?.report?.cpuPercent) : null
     return {
-      agentId: m.agentId, host: m.host, online: m.ready || !!h?.connection?.connected, cpu: cpu === null ? null : Math.floor(cpu), ...reason(m),
+      agentId: m.agentId, host: m.host, online: m.ready || !!h?.connection?.connected, resources: machineResources(h, now), ...reason(m),
       shells: loose.filter(s => (parent.get(s.agentId) ?? s.agentId) === m.agentId),
     }
   })

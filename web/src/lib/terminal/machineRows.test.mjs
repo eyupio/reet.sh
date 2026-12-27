@@ -42,11 +42,11 @@ test("a microVM's shell is listed under the machine that runs it", () => {
   assert.deepEqual(studio.shells.map(s => s.id), ['inside'])
 })
 
-test('a CPU figure is shown only while its reading is recent', () => {
-  const now = 1_000_000, of = at => rows([machine('studio')], { now, health: { serverNow: now, machines: [reading('studio', 61.8, at)] } })[0].cpu
-  assert.equal(of(now - 5_000), 61)
-  assert.equal(of(now - 90_001), null)
-  assert.equal(rows([machine('studio')])[0].cpu, null)
+test("a machine's figures are shown only while its reading is recent", () => {
+  const now = 1_000_000, of = at => rows([machine('studio')], { now, health: { serverNow: now, machines: [{ ...reading('studio', 61.8, at), capabilities: { vmHost: { maxVMs: 3, cpus: 2, memoryMiB: 4096, diskGiB: 20, running: 2 } } }] } })[0].resources.map(r => `${r.label} ${r.count ?? r.used}`)
+  assert.deepEqual(of(now - 5_000), ['CPU 61', 'microVMs 2 of 3'])
+  assert.deepEqual(of(now - 90_001), [])
+  assert.deepEqual(rows([machine('studio')])[0].resources, [])
 })
 
 

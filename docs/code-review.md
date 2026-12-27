@@ -271,7 +271,7 @@ behaviour).
   `user_id`/`owner_id`, and sensitive mutations use optimistic versions or
   store-level transactions.
 
-# Pass B: maintainability, hygiene and coverage
+## Pass B: maintainability, hygiene and coverage
 
 ## Findings (ordered by severity)
 

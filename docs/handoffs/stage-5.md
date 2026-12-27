@@ -32,7 +32,7 @@ For GitHub intake (27 December 2026):
 | 5A-5 The queue's fixture: a backlog drains once through a restart, a failure and a cancellation | QUEUE-GATE-5A | Merged in #1315 |
 | Checkpoint C supervised trial | CHECKPOINT-C-RESULTS | Run on 22 and 27 December 2026: [results](checkpoint-c.md#results) |
 | 5B-1 A machine reads a repository's labelled issues | ISSUES-READ-5B | Merged in #1405 |
-| 5B-2 A project opts in with a label, its issues wait on the Factory page, and the person starts one | ISSUES-LIST-5B | Open |
+| 5B-2 A project opts in with a label, its issues wait on the Factory page, and the person starts one | ISSUES-LIST-5B | Merged in #1406 |
 | 5B-3 The pull request closes its issue, and the pipeline says when the issue changed | | Planned |
 | 5B-4 The intake's fixture: one issue becomes one reviewed pull request, once | | Planned |
 
@@ -63,8 +63,8 @@ the machine is away.
    label, by title, and one issue whole. Pull requests are left out. Nothing asks for it yet, so machines can be updated
    first.
 2. **5B-2 Wait and start.** The project's settings gain **GitHub issues**: off by default, a label, one project for the
-   whole account at first. An older machine says that it has to be updated. The server reads every two minutes and keeps one record for each repository and issue number, so
-   a repeated read never makes a second one. An issue shows its title and author. **Start** reads it whole and opens the
+   whole account at first. An older machine says that it has to be updated. The server reads every two minutes and
+   keeps one record for each repository and issue number, so a repeated read never makes a second one. An issue shows its title and author. **Start** reads it whole and opens the
    usual outcome form filled in with it, where the plan, crew and approvals are chosen as today. **Not this one** hides it.
    Clearing the label stops the reading only: records and work already begun stay.
 3. **5B-3 Link.** The outcome remembers its issue. With one pipeline its pull request says "Closes #N"; with several, each

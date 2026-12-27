@@ -113,6 +113,13 @@ function statusOf(m: MachineHealth, paused: boolean): FleetCard['status'] {
   return 'offline'
 }
 
+/** A machine with no health record of its own, as a reet microVM never has: what the list of machines says. Nothing when it
+ *  is not ready for a reason other than being away. */
+export function unreportedStatus(m: Pick<TerminalMachine, 'ready' | 'locked' | 'serverEnabled' | 'capabilities'> | undefined): FleetCard['status'] | undefined {
+  if (!m || m.ready) return m && 'online'
+  return m.locked || m.serverEnabled === false || m.capabilities?.terminalEnabled === false || m.capabilities?.readiness?.endsWith('_unavailable') ? undefined : 'offline'
+}
+
 // One fresh report feeds all three: a stale one would draw load the machine may no longer have.
 function freshReport(m: MachineHealth) { const c = m.connection; return c?.reportFresh ? c.report : undefined }
 

@@ -142,7 +142,7 @@ func (b *Broker) deliverQueuedNow(uid int64, session, id string, typed bool) {
 	}
 	// The pause after a failed turn protects what was queued before it failed.
 	// A first message typed after it is the person's decision to go on.
-	if typed && next.State == "queued" && next.Intent == "wait" && b.lastTurnFailed(uid, session) {
+	if typed && next.State == "queued" && next.Intent == "wait" && b.lastTurn(uid, session) == "failed" {
 		if b.st.ChangeTerminalQueueFor(uid, session, id, next.Revision, "retry", "", false) != nil {
 			return
 		}
@@ -150,11 +150,13 @@ func (b *Broker) deliverQueuedNow(uid int64, session, id string, typed bool) {
 	b.stepChatQueue(uid, session)
 }
 
-func (b *Broker) lastTurnFailed(uid int64, session string) bool {
+// lastTurn is how the chat log last saw the turn: "failed", or "quiet" from the
+// moment a stop is asked until the next turn.
+func (b *Broker) lastTurn(uid int64, session string) string {
 	log := b.chatLog(uid, session)
 	log.mu.Lock()
 	defer log.mu.Unlock()
-	return log.lastState == "failed"
+	return log.lastState
 }
 
 // nextQueued is the message the queue has to deal with next. A message that
@@ -183,6 +185,10 @@ func (b *Broker) ChangeChatQueue(uid int64, session, id string, revision int64, 
 	return nil
 }
 
+// The machine says a turn is over just before it stops counting as working, so
+// a woken worker waits this long. If that was too soon, the next pass has it.
+const queueSettle = 100 * time.Millisecond
+
 // One worker per session outlives every browser. Claim revisions are stored
 // before handing any bytes to the machine; a lost answer never causes a retry.
 func (b *Broker) startChatQueue(uid int64, session string) {
@@ -195,11 +201,12 @@ func (b *Broker) startChatQueue(uid int64, session string) {
 	}
 	b.mu.Lock()
 	k := chatKey{uid, session}
-	if b.closed || b.queueWorkers[k] {
+	if b.closed || b.queueWorkers[k] != nil {
 		b.mu.Unlock()
 		return
 	}
-	b.queueWorkers[k] = true
+	wake := make(chan struct{}, 1)
+	b.queueWorkers[k] = wake
 	b.wg.Add(1)
 	b.mu.Unlock()
 	go func() {
@@ -208,7 +215,7 @@ func (b *Broker) startChatQueue(uid int64, session string) {
 		if b.st.RecoverTerminalQueueFor(uid, session, b.queueOwner) != nil {
 			return
 		}
-		ticker := time.NewTicker(time.Second)
+		ticker := time.NewTicker(b.queueEvery)
 		defer ticker.Stop()
 		for {
 			select {
@@ -227,6 +234,12 @@ func (b *Broker) startChatQueue(uid int64, session string) {
 			select {
 			case <-b.queueStop:
 				return
+			case <-wake:
+				select {
+				case <-b.queueStop:
+					return
+				case <-time.After(queueSettle):
+				}
 			case <-ticker.C:
 			}
 		}
@@ -299,7 +312,7 @@ func (b *Broker) stepChatQueue(uid int64, session string) {
 		}
 		return
 	}
-	retry := !c.Working && b.lastTurnFailed(uid, session)
+	retry := !c.Working && b.lastTurn(uid, session) == "failed"
 	// A companion's instruction is the retry: nobody can press Retry on it
 	// here, so pausing it would leave the agent unreachable after one failure.
 	if retry && q.Intent == "wait" && q.Origin != "companion" {
@@ -311,6 +324,11 @@ func (b *Broker) stepChatQueue(uid int64, session string) {
 	}
 	steer := q.Intent == "send" && c.Working
 	if c.Working && !steer {
+		return
+	}
+	// The agent refuses a message for a turn that is being stopped. It goes as
+	// the next turn instead.
+	if steer && b.lastTurn(uid, session) == "quiet" {
 		return
 	}
 	if steer && !c.Steering {

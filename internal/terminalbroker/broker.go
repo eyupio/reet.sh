@@ -41,7 +41,8 @@ type Broker struct {
 	tickets                map[string]ticket
 	bridges                map[string]*Bridge
 	chats                  map[chatKey]*chatLog
-	queueWorkers           map[chatKey]bool
+	queueWorkers           map[chatKey]chan struct{} // each worker's wake-up
+	queueEvery             time.Duration
 	workerMessagingEnabled func() bool
 	queueOwner             string
 	queueStop              chan struct{}
@@ -293,7 +294,7 @@ func ID() string {
 	return hex.EncodeToString(b[:])
 }
 func New(st *store.Store) *Broker {
-	b := &Broker{st: st, peers: map[key]*Peer{}, tickets: map[string]ticket{}, bridges: map[string]*Bridge{}, chats: map[chatKey]*chatLog{}, approvals: map[chatKey]map[string]bool{}, queueWorkers: map[chatKey]bool{}, queueOwner: ID(), queueStop: make(chan struct{}), endRetries: map[endKey]struct{}{}, forgetDesk: map[endKey]struct{}{}}
+	b := &Broker{st: st, peers: map[key]*Peer{}, tickets: map[string]ticket{}, bridges: map[string]*Bridge{}, chats: map[chatKey]*chatLog{}, approvals: map[chatKey]map[string]bool{}, queueWorkers: map[chatKey]chan struct{}{}, queueEvery: time.Second, queueOwner: ID(), queueStop: make(chan struct{}), endRetries: map[endKey]struct{}{}, forgetDesk: map[endKey]struct{}{}}
 	b.wg.Add(1)
 	go b.sweepEnds()
 	return b
@@ -1647,7 +1648,7 @@ func (b *Broker) OnSessionBase(fn func(uid int64, agent, session string, base te
 func (b *Broker) closedChat(uid int64, session string) bool {
 	k := chatKey{uid, session}
 	b.mu.Lock()
-	idle := b.chats[k] != nil && !b.queueWorkers[k]
+	idle := b.chats[k] != nil && b.queueWorkers[k] == nil
 	b.mu.Unlock()
 	if !idle {
 		return false

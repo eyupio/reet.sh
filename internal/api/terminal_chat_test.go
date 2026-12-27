@@ -954,7 +954,7 @@ func TestReattachRouteRefusalSentences(t *testing.T) {
 				t.Fatalf("end: %d %s", code, body)
 			}
 			return session
-		}, status: 409, code: "chat_reattach_ended", msg: "You ended this chat. Continue it with history as a new session."},
+		}, status: 409, code: "chat_reattach_ended", msg: "This chat was ended. Continue it with history as a new session."},
 		{name: "exited after end", setup: func(t *testing.T, f *launchAPI) string {
 			session := modeChat(t, f)
 			one := 1
@@ -965,7 +965,7 @@ func TestReattachRouteRefusalSentences(t *testing.T) {
 				t.Fatal(err)
 			}
 			return session
-		}, status: 409, code: "chat_reattach_ended", msg: "You ended this chat. Continue it with history as a new session."},
+		}, status: 409, code: "chat_reattach_ended", msg: "This chat was ended. Continue it with history as a new session."},
 		{name: "not opencode chat", setup: func(t *testing.T, f *launchAPI) string {
 			session := modeChat(t, f)
 			if err := f.st.SetTerminalStructuredFor(f.uid, session, false); err != nil {

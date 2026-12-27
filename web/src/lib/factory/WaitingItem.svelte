@@ -208,7 +208,7 @@
   .title{min-width:0;margin:0;font:inherit;font-weight:700;overflow-wrap:anywhere}
   .objective,.why{min-width:0;margin:0;color:var(--muted);font-size:0.875rem;line-height:1.4;overflow-wrap:anywhere}
   .objective{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:1;line-clamp:1;overflow:hidden}
-  .why{color:var(--ink)}
+  .why{color:var(--ink);white-space:pre-line}
   .yolo{display:flex;flex-wrap:wrap;align-items:center;gap:4px 6px;min-width:0;margin:0;color:var(--muted);font-size:0.875rem;line-height:1.4;overflow-wrap:anywhere}
   .yolo strong{color:var(--ink)}.yolo strong.on{color:var(--warn)}
   .yolo .btn{min-height:44px;padding-inline:10px;color:var(--ink);text-decoration:underline;text-underline-offset:3px}

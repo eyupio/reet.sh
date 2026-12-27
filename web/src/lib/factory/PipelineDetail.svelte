@@ -81,6 +81,7 @@
   import StagePanel from './StagePanel.svelte'
   import PipelineStart from './PipelineStart.svelte'
   import StartSaid from '../terminal/StartSaid.svelte'
+  import { cameBackWhy } from './delivery'
   import DeliveryReview from './DeliveryReview.svelte'
   import TemplateLine from './TemplateLine.svelte'
   import { canSaveAsTemplate } from './templates'
@@ -396,7 +397,7 @@
     {#if gafferNote}<p class="hint">{gafferNote}</p>{/if}
     {#if !locked && item.need?.choices.some(choice => choice.id === 'controller-prompt')}<p class="hint">To wake {controller} instead, <button class="inline" type="button" onclick={() => actions.choose({ id: 'controller-prompt', label: 'Copy controller prompt' }, record, piece, goal)}>Copy controller prompt</button> and paste it to your agent.</p>{/if}
     {#if stuckRestart}<p class="hint">If its agent is stuck, <button class="inline" type="button" disabled={busy} onclick={() => actions.choose(stuckRestart, record, piece, goal)}>{stuckRestart.label}</button> ends its session and runs the stage again in a new one. It asks first.</p>{/if}
-    {#if item.kind === 'delivery'}<p class="hint">{changedAfterAccept(piece.note) ? 'The work changed after you accepted it, so your acceptance and any merge approval were withdrawn. Review what is there now.' : 'The pipeline’s work is ready to be checked against the criteria you agreed.'} The delivery review is below. Accepting the delivery is not approving the merge.</p>{/if}
+    {#if item.kind === 'delivery'}{@const back = cameBackWhy(piece.note)}{#if back}<p class="said">{back}</p>{/if}<p class="hint">{changedAfterAccept(piece.note) ? 'The work changed after you accepted it, so your acceptance and any merge approval were withdrawn. Review what is there now.' : back ? '' : 'The pipeline’s work is ready to be checked against the criteria you agreed.'} The delivery review is below. Accepting the delivery is not approving the merge.</p>{/if}
     {#if lost}<p class="hint">A new session works in the same folder and branch. Moving on starts the next stage in a session of its own.</p>{/if}
   </section>{@render firstSteps()}{#if narrow}{@render runSettings()}{/if}{@render skills()}{/if}
 
@@ -421,7 +422,7 @@
     {:else if node && node.state === 'done'}
       <dl class="facts">
         <div><dt>Who did it</dt><dd>{node.tier ? `${node.tier} stage · ` : ''}{agentLine(node)}</dd></div>
-        <div><dt>How it ended</dt><dd>{node.moved ? 'Done: you moved it on' : node.controller ? `Done: ${record.controllerName || 'your agent'} moved it on` : node.auto ? 'Done: Gaffer decided to move on' : 'Done: Gaffer handed it over'}</dd></div>
+        <div><dt>How it ended</dt><dd>{node.merged ? 'Done: it was already merged on GitHub' : node.moved ? 'Done: you moved it on' : node.controller ? `Done: ${record.controllerName || 'your agent'} moved it on` : node.auto ? 'Done: Gaffer decided to move on' : 'Done: Gaffer handed it over'}</dd></div>
       </dl>
       {#if node.tierWhy}<p class="handover">{node.tierWhyFrom === 'work-order' ? 'The work order’s reason' : 'Gaffer’s assessment'}: {node.tierWhy}</p>{/if}
       {#if node.balanced}<p class="handover"><strong>{node.usageFailover ? 'Another model took over after a usage limit.' : 'Balanced.'}</strong> {node.balanced}</p>{/if}
@@ -616,6 +617,7 @@
   .waits-head{font-weight:600}
   .advice{overflow-wrap:anywhere}.said{color:var(--muted);overflow-wrap:anywhere}
   .note{color:var(--ink)}
+  .said{white-space:pre-line}
   .first-steps{display:grid;gap:16px;min-width:0}
   h2:focus{outline:none}h2:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
   .stage{display:grid;gap:10px;padding:12px 16px;border:1px solid var(--line);border-radius:10px;background:var(--card);min-width:0}

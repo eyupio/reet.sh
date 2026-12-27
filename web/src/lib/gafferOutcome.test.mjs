@@ -419,8 +419,8 @@ test('a pipeline that needs the person says why and offers what they can do, the
   assert.equal(o.needsYou({ state: 'needs_user', note: 'The Gaffer review was interrupted, cancelled or failed. It will not be repeated automatically.', reviewFailed: true }, undefined, false).why, 'The Gaffer review was interrupted, cancelled or failed. It will not be repeated automatically.')
   assert.deepEqual(ids(o.needsYou({ state: 'limit', note: 'The review budget is used.' }, undefined, false)), ['budget', 'move'])
   // An expired request's note names the button that is there, not "resume the goal", which no button says.
-  assert.equal(o.needsYou({ state: 'needs_user', note: 'The working model’s request waited for you until it expired, and its turn stopped. Read what it asked in its session, then resume the goal: Gaffer reviews where it stopped and can set it going again.' }, undefined, false).why,
-    'The working model’s request waited for you until it expired, and its turn stopped. Read what it asked in its session, then have Gaffer look again: Gaffer reviews where it stopped and can set it going again.')
+  assert.equal(o.needsYou({ state: 'needs_user', note: 'The working model’s request was closed before you answered it, and its turn stopped. Read what it asked in its session, then resume the goal: Gaffer reviews where it stopped and can set it going again.' }, undefined, false).why,
+    'The working model’s request was closed before you answered it, and its turn stopped. Read what it asked in its session, then have Gaffer look again: Gaffer reviews where it stopped and can set it going again.')
   const idle = o.needsYou({ state: 'needs_user', note: 'long note', noStep: true }, undefined, true)
   assert.deepEqual(ids(idle), ['again', 'tell', 'move', 'restart', 'open']); assert.equal(idle.choices[2].label, 'Finish this stage'); assert.match(idle.why, /chose no next step/)
   const asked = o.needsYou({ state: 'needs_user', note: 'Gaffer needs your decision. Read its latest review.' }, 'Gaffer brought a question back to you.', false)
@@ -536,6 +536,9 @@ test('what Gaffer decided reads as a sentence, and a stage says when it has used
   // A stage Gaffer closed itself is told apart from one it handed over after a review and one the person moved on.
   const closed = o.track({ state: 'following', stage: 2, stages: [{ kind: 'code', tool: 'claude', state: 'done', closedBy: 'auto' }, { kind: 'review', tool: 'claude', state: 'done', closedBy: 'person' }, { kind: 'pr', tool: 'claude', state: 'running' }] })
   assert.deepEqual(closed.map(n => [n.auto, n.moved]), [[true, false], [false, true], [false, false]])
+  // A merge GitHub already had was nobody's move.
+  const [merged] = o.track({ state: 'done', stage: 0, stages: [{ kind: 'merge', tool: 'claude', state: 'done', closedBy: 'github' }] })
+  assert.deepEqual([merged.merged, merged.controller, merged.moved], [true, false, false])
 })
 
 test('a tier’s backup goes with each of its stages, and one that is the first choice again is left out', () => {

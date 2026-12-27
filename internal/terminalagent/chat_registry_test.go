@@ -55,6 +55,13 @@ func TestFailedChatRestoreKeepsConversationID(t *testing.T) {
 	if notices := out.events("notice"); len(notices) != 1 || !strings.Contains(notices[0].Text, "Continue with history") {
 		t.Fatalf("missing recovery guidance: %+v", notices)
 	}
+	// Ended by the person, it is not brought back at the next start.
+	if got, err := h.end(id); err != nil || got.State != terminalproto.Exited {
+		t.Fatalf("end = %+v, %v", got, err)
+	}
+	if left := newChatRegistry(filepath.Join(layoutDir, "structured-chats.json")).snapshot(); len(left) != 0 {
+		t.Fatalf("an ended chat kept its restart record: %+v", left)
+	}
 }
 
 func TestManualChatRecoveryReplacesRestartRecord(t *testing.T) {

@@ -1103,8 +1103,9 @@ func (h *chatHost) end(sessionID string) (terminalproto.SessionChanged, error) {
 	if process != nil {
 		process.Close()
 	}
+	// One that could not be reopened kept its record for the next start, which would bring it back.
+	h.sup.forgetRecord(sessionID)
 	if !over {
-		h.sup.forgetRecord(sessionID)
 		h.sup.ended(cs, 0)
 	}
 	return terminalproto.SessionChanged{State: terminalproto.Exited, ExitCode: cs.exit, ACPSessionID: reportedACP(cs.tool, cs.acpID, h.link.history), WorktreePath: cs.worktreePath, WorktreeRepo: cs.worktreeRepo}, nil

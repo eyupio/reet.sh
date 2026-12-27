@@ -165,7 +165,7 @@ func TestAMergeGitHubAlreadyHasIsNotStartedAgain(t *testing.T) {
 	r.approveMerge(t, created.ID)
 	done := r.piece(t, created.ID, func(p store.GafferOutcomeSession) bool { return p.State == "done" })
 	r.startsNothingMore(t, 2)
-	if got := done.Stages[1]; got.State != "done" || got.ClosedBy != "controller" || !strings.Contains(got.Summary, pull) {
+	if got := done.Stages[1]; got.State != "done" || got.ClosedBy != "github" || !strings.Contains(got.Summary, pull) {
 		t.Fatalf("the merge stage: %+v", got)
 	}
 }

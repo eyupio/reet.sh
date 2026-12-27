@@ -377,6 +377,7 @@ try{
    const bar=page.getByRole('group',{name:'What do you want to do?',exact:true})
    await expect.poll(()=>f.box.reads).toBeGreaterThan(0)
    await expect(bar).toContainText('Too long to show here. Open the chat to read it all.')
+   await expect(bar.getByRole('link',{name:'Open the chat',exact:true})).toHaveAttribute('href',`/sessions?session=${sid}`)
    await expect(bar.getByRole('button',{name:'Allow once',exact:true})).toBeDisabled()
    await expect(bar.getByRole('button',{name:'Deny',exact:true})).toBeEnabled()
    expect(w.errors).toEqual([]);expect(w.state.unexpected).toEqual([])
@@ -419,6 +420,24 @@ try{
    }finally{await w.context.close()}
   })
  }
+ // What the approval's notice promises holds until the merge is refused or done. A refusal lists each send-back on a line of its own.
+ for(const [end,change] of [['refused',{state:'delivery_review',mergeApproved:false,note:'Delivery review. The check “locked” fails. It has been sent back 2 times, the most it is sent back without you. \nSent back to code by you: One.\nSent back to code by you: Two.\nNothing merges until you accept the delivery again.'}],['done',{state:'done',note:'Finished.'}]])await step(`the merge approval's notice goes once the merge is ${end}`,async()=>{
+  // The page's reads after the approval are answered late, with the list from before it: the notice stays.
+  let old=null,late=0
+  const {f,w,page}=await open(1280,{hash:`?pipeline=${oid}.c`,tweak:f=>{f.routes['/api/v2/gaffer/outcomes']=()=>{if(old)late++;return{outcomes:[old??f.outcome]}};f.routes[`/api/v2/gaffer/outcomes/${oid}/sessions/c/merge`]=()=>{old=structuredClone(f.outcome);Object.assign(f.outcome.sessions[2],{state:'following',mergeApproved:true,note:'The merge stage is under way.'});f.outcome.revision++;return f.outcome}}})
+  try{
+   await page.getByRole('group',{name:'What do you want to do?',exact:true}).getByRole('button',{name:/^Approve the merge/}).click()
+   await page.getByRole('button',{name:'Approve merge',exact:true}).click()
+   const notice=page.getByRole('status').filter({hasText:'Merge approved for “Export docs”.'})
+   await expect(notice).toBeVisible()
+   await expect.poll(()=>late,{timeout:20000}).toBeGreaterThan(2);await expect(notice).toBeVisible();old=null
+   Object.assign(f.outcome.sessions[2],change);f.outcome.revision++
+   await expect(notice).toHaveCount(0,{timeout:20000})
+   if(end==='refused'){const why=page.getByRole('region',{name:'What is waiting',exact:true}).locator('.said');expect((await why.innerText()).split('\n').map(line=>line.trim())).toEqual([expect.stringMatching(/^The check “locked” fails\./),'Sent back to code by you: One.','Sent back to code by you: Two.','Nothing merges until you accept the delivery again.'])
+    await page.screenshot({path:`${shots}/merge-refused-1280.png`})}
+   expect(w.errors).toEqual([]);expect(w.state.unexpected).toEqual([])
+  }finally{await w.context.close()}
+ })
  // A tab in the background reads nothing. Looked at again it is read at once, not on the next tick: the clock stands still here.
  await step('a tab that comes back is read at once',async()=>{
   const {f,w,page}=await open(1280,{before:page=>page.clock.install()})

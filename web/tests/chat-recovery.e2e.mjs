@@ -294,7 +294,7 @@ try {
 
   // 5c. An exited chat the controller knows the person ended (rows stored before ended chats were recorded as ended) is
   // refused; the automatic attempt falls back quietly to the ended note with Continue with history, no failure card.
-  reset('exited'); reattachMode = { status: 409, json: { error: 'You ended this chat. Continue it with history as a new session.', code: 'chat_reattach_ended' } }
+  reset('exited'); reattachMode = { status: 409, json: { error: 'This chat was ended. Continue it with history as a new session.', code: 'chat_reattach_ended' } }
   await page.goto(`${base}/sessions?agent=${A}&session=${S}`)
   await expect.poll(() => reattachCalls.length).toBe(1)
   await expect(note.getByRole('button', { name: 'Continue with history', exact: true })).toBeVisible()
@@ -312,10 +312,10 @@ try {
   reset('exited'); reattachMode = 'fail-once'
   await page.goto(`${base}/sessions?agent=${A}&session=${S}`)
   await expect(note.getByRole('button', { name: 'Try again', exact: true })).toBeVisible()
-  reattachMode = { status: 409, json: { error: 'You ended this chat. Continue it with history as a new session.', code: 'chat_reattach_ended' } }
+  reattachMode = { status: 409, json: { error: 'This chat was ended. Continue it with history as a new session.', code: 'chat_reattach_ended' } }
   await note.getByRole('button', { name: 'Try again', exact: true }).click()
   await expect.poll(() => reattachCalls.length).toBe(2)
-  await expect(page.getByRole('alert')).toContainText('You ended this chat. Continue it with history as a new session.')
+  await expect(page.getByRole('alert')).toContainText('This chat was ended. Continue it with history as a new session.')
   await expect(note.getByRole('button', { name: 'Try again', exact: true })).toHaveCount(0)
   await expect(note.getByRole('button', { name: 'Continue with history', exact: true })).toBeEnabled()
   await expect(note.getByRole('button', { name: 'Start a new chat', exact: true })).toBeVisible()

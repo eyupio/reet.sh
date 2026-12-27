@@ -151,7 +151,7 @@ func (s *Service) verifyDecides(ctx context.Context, uid int64, id, key string) 
 		note := "Delivery review. "
 		switch {
 		case len(failed) > 0 && item.SendBacks >= maxSendBacks:
-			note += "The verify stage still finds " + criteriaNamed(failed) + " needing work, and the pipeline has been sent back " + strconv.Itoa(item.SendBacks) + " times, the most it is sent back without you. " + strings.TrimSpace(sendBackHistory(item))
+			note += "The verify stage still finds " + criteriaNamed(failed) + " needing work, and the pipeline has been sent back " + strconv.Itoa(item.SendBacks) + " times, the most it is sent back without you." + sendBackHistory(item)
 		case len(failed) > 0:
 			note += "The verify stage still finds " + criteriaNamed(failed) + " needing work after " + strconv.Itoa(maxVerifyRounds) + " rounds sent back by itself."
 		case len(unsure) > 0:

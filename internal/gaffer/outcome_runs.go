@@ -2031,7 +2031,7 @@ func (s *Service) runOutcomeSession(ctx context.Context, o store.GafferOutcome, 
 						if row.Key != item.Key || row.Stage != at || at >= len(row.Stages) || row.SessionID != "" || row.UnsureRequest != "" || !controllerHolds(row.State) {
 							continue
 						}
-						row.Stages[at].State, row.Stages[at].EndedAt, row.Stages[at].ClosedBy = "done", now, "controller"
+						row.Stages[at].State, row.Stages[at].EndedAt, row.Stages[at].ClosedBy = "done", now, "github"
 						row.Stages[at].Summary = clipBytes("Already merged on GitHub, so no merge session was started: "+pull.URL, maxHandoverBytes)
 						row.State, row.Note, row.UpdatedAt = "advancing", "Already merged on GitHub. Nothing was merged again.", now
 						merged = true
@@ -2322,15 +2322,22 @@ func (s *Service) runOutcomeSession(ctx context.Context, o store.GafferOutcome, 
 			if staged && item.Stage > 0 {
 				state, note = "unfollowed", "The "+item.Stages[item.Stage].Label()+" stage was not started: "+clipBytes(err.Error(), 400)
 			}
+			// A machine that is away is said to be, rather than in the words of a refusal that asks for a retry.
+			reason := clipBytes(err.Error(), 300)
+			if host := s.machineAway(o, item); host != "" {
+				reason = host + " is not connected."
+			} else if !strings.HasSuffix(reason, ".") {
+				reason += "."
+			}
 			asked := "The session"
 			if staged && item.Stage > 0 {
 				asked = "The " + item.Stages[item.Stage].Label() + " stage"
 			}
 			switch {
 			case unsure == launch.RequestID:
-				note = asked + " was asked for, and reet cannot tell whether it started: " + clipBytes(err.Error(), 300) + " Check the machine once it can be reached: a session that did start is taken up, not started twice."
+				note = asked + " was asked for, and reet cannot tell whether it started: " + reason + " Check the machine once it can be reached: a session that did start is taken up, not started twice."
 			case unsure != "":
-				note = asked + " was not asked for again: " + clipBytes(err.Error(), 300) + " reet cannot tell whether an earlier launch started it. Check the machine once it can be reached: a session that did start is taken up."
+				note = asked + " was not asked for again: " + reason + " reet cannot tell whether an earlier launch started it. Check the machine once it can be reached: a session that did start is taken up."
 			}
 			after, stepErr := s.outcomeStep(uid, o.ID, setOutcomeSession(item.Key, state, note, &wrote, func(row *store.GafferOutcomeSession) {
 				row.UnsureRequest = unsure

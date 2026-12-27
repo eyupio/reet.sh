@@ -165,6 +165,13 @@ test('the verify stage stopping for the person, and Gaffer’s own decisions, ar
   assert.equal(d.verifyStopped('Delivery review. The verify stage could not check criterion 2. Nothing merges until you accept it.'), 'The verify stage could not check criterion 2. Nothing merges until you accept it.')
   assert.equal(d.verifyStopped('Delivery review. Every criterion passed in the verify stage, but GitHub’s checks of this commit are not all green yet.').startsWith('Every criterion'), true)
   assert.equal(d.verifyStopped('Waiting for the delivery review.'), '')
+  // Every other reason a delivery comes back for is told by cameBackWhy, and each by one of the two.
+  assert.equal(d.cameBackWhy('Delivery review. The check “locked” fails. Nothing merges until you accept the delivery again.'), 'The check “locked” fails. Nothing merges until you accept the delivery again.')
+  // A send-back's own words may name the verify stage; the reason is still the gate's.
+  const quoted = 'Delivery review. The check “locked” fails.\nSent back to code by you: The verify stage missed the export.'
+  assert.equal(d.verifyStopped(quoted), '')
+  assert.match(d.cameBackWhy(quoted), /^The check “locked” fails\./)
+  for (const said of ['Delivery review. The work is ready for your decision against the criteria you agreed. Nothing merges until you accept it.', 'Delivery review. The work changed after you accepted it: a new commit arrived.', 'Delivery review. The verify stage could not check criterion 2.', 'The merge stage is under way.', undefined]) assert.equal(d.cameBackWhy(said), '')
   assert.equal(d.byGaffer({ byName: 'Gaffer' }), true)
   assert.equal(d.byGaffer({ by: 3, byName: 'Gaffer' }), false)
 })

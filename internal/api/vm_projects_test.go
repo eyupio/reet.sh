@@ -38,7 +38,7 @@ func TestAVMsProjectIsListedUnderItsName(t *testing.T) {
 	if list := f.listedProjects(t); len(list) != 1 || list[0]["machine"] != "vm-1.studio" || list[0]["onVm"] != true {
 		t.Fatalf("listed %v", list)
 	}
-	onMachine, err := f.st.CreateFolderProjectFor(f.uid, store.FolderProject{Host: f.agent, Dir: "/home/tester/site", Name: "Site"})
+	onMachine, err := f.st.CreateFolderProjectFor(f.uid, store.FolderProject{Host: f.agent, Dir: "/home/tester/studio", Name: "Studio"})
 	if err != nil {
 		t.Fatal(err)
 	}

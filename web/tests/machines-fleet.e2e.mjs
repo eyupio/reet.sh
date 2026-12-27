@@ -1,7 +1,7 @@
 // Machines: a large fleet sorts by attention, and a status filter appears
 // only when the fleet is big enough to need it.
 import { chromium, expect } from '@playwright/test'
-import { active, openWorkspace, terminalMachine, openMachine } from './helpers/workspace.mjs'
+import { active, openWorkspace, terminalMachine, openMachine, scrollingParts } from './helpers/workspace.mjs'
 
 const base = process.env.REET_UI_URL || 'http://127.0.0.1:4173'
 const browser = await chromium.launch({ headless: true, executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH || '/usr/bin/chromium', args: ['--no-sandbox'] })
@@ -251,6 +251,23 @@ try {
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `document width at ${width}px`).toBe(true)
       if (process.env.REET_E2E_SHOTS) await page.screenshot({ path: `${process.env.REET_E2E_SHOTS}/unreported-${width}.png`, fullPage: true })
       expect(errors.filter(e => !e.includes('/api/v2/machines?host=spare-1'))).toEqual([])
+      await context.close()
+    }
+  }
+  // A dialog taller than the window scrolls in one place: two scrollbars side by side is a frame and its body both scrolling.
+  if (run('one scrollbar')) {
+    const card = item => async page => { await page.getByLabel('More options for work-1').click(); await page.getByRole('menuitem', { name: item }).click() }
+    const dialogs = { 'Machine settings': card('Settings…'), 'Machine commands': card('Commands…') }
+    for (const [name, show] of Object.entries(dialogs)) {
+      const { context, page, errors } = await open({ height: 560 })
+      await page.goto(`${base}/machines`)
+      await show(page)
+      const dialog = page.locator('dialog[open]')
+      await expect(dialog).toBeVisible()
+      await expect.poll(() => scrollingParts(dialog), { message: `${name}: parts that scroll` }).toBe(1)
+      await dialog.locator('button:visible').last().scrollIntoViewIfNeeded()
+      await expect(dialog.locator('button:visible').last()).toBeInViewport()
+      expect(errors).toEqual([])
       await context.close()
     }
   }

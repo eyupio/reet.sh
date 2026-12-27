@@ -62,9 +62,9 @@ jobs:
         working-directory: web
       - run: npm run check
         working-directory: web
+        # As in release.yml: the default heap on a small fleet runner is less than svelte-check needs.
         env:
-          # As in release.yml: Node's default limit on the fleet's 4 GB runners is too low for the type check.
-          NODE_OPTIONS: --max-old-space-size=2048
+          NODE_OPTIONS: --max-old-space-size=1536
       - run: npm ci
         working-directory: mcp
       - name: Compile the MCP test fixture once, outside the tests' 180 s build limit

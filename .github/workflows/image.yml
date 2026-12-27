@@ -35,7 +35,7 @@ concurrency:
 
 jobs:
   # The suite is split so it runs on several runners at once. `checks` is the web check, the MCP tests and go vet;
-  # `go` is the Go tests under the race detector in five shards (scripts/ci-go-shard.sh: internal/store, each half
+  # `go` is the Go tests under the race detector in seven shards (scripts/ci-go-shard.sh: internal/store, each quarter
   # of internal/api, internal/gaffer, and every other package); `test` is the one result that publish and the branch rules wait for.
   checks:
     # Keep PR validation available when the self-hosted pool is offline.
@@ -80,7 +80,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [store, api-1, api-2, gaffer, rest]
+        shard: [store, api-1, api-2, api-3, api-4, gaffer, rest]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -97,10 +97,20 @@ jobs:
             $as_root apt-get install -y --no-install-recommends tmux
           fi
           tmux -V
+      # A compile cache for each package's shards. The one that the other jobs share is kept from whichever ends first, and
+      # holds nothing compiled for the race detector, which was over a minute of every shard. The name is part of the key.
+      - name: Name this shard's compile cache
+        run: echo "${SHARD%-*} race" > .git/ci-shard
+        env:
+          SHARD: ${{ matrix.shard }}
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
           cache: true
+          cache-dependency-path: |
+            go.mod
+            go.sum
+            .git/ci-shard
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22

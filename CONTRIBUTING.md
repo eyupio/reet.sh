@@ -110,7 +110,7 @@ to run without `--yes-spend`.
 1. Fork, then branch from `main`.
 2. Make your change, with tests.
 3. Open a pull request using the template. Say what changed and why, and how you checked it.
-4. CI runs the web and MCP checks and the Go tests that your change can affect (in five shards). A maintainer reviews; expect questions, not just approval.
+4. CI runs the web and MCP checks and the Go tests that your change can affect (in seven shards). A maintainer reviews; expect questions, not just approval.
 5. Pull requests are squashed or merged by a maintainer once green and approved.
 
 ### Staged work

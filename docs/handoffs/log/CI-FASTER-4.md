@@ -17,7 +17,11 @@ What changed.
 
 - `scripts/ci-affected.py` lists the Go packages a pull request can affect: those that import what changed, and those whose
   tests name the changed file. The shards run those. A push to `main` and a release run everything.
-- Go shards: `internal/api`'s two run two processes each, and `internal/gaffer`, under a minute of tests a half, is one shard.
+- Go shards: `internal/api` has four, of two processes each, and `internal/gaffer`, under a minute of tests a half, is one shard.
+- Each package's Go shards have a compile cache of their own. They shared one with jobs that never build for the race detector,
+  so an `internal/api` shard compiled for 145 seconds before its first test. The first run after `go.mod` changes still does.
+- `TestOwnerAndAdminChangesNeedASignedInBrowser` downloaded the real OpenCode archive, 34 seconds in CI. It uses the mirror
+  tests' small one now. `TestPrivateControlKeepsTheLinkForEveryMachineAnswer` waits 0.7 seconds for each of 20 answers, side by side now.
 - `run-browser-suites.sh --list` shares suites out by the seconds written beside them. `terminal ui` has eight shards of about
   5.3 minutes of suites each; `gaffer-settings` still has three, of 14.8 minutes each.
 - `start-page.e2e.mjs`, the longest suite at 495 seconds, is four: `start-page`, `start-page-chat`, `start-page-shell` and
@@ -38,7 +42,7 @@ imports nor its text show. A break that only the release build or the native off
 Decided by the owner. The jobs still on the pool (`gaffer-settings`, `offline (native)`, `benchmarks`, `shared native view`,
 `docs`) stay there. They are now the slowest by far, for the wait and the speed of the runners.
 
-Checked, on a 4 CPU cloud machine. `api-1` passes in its two processes under `-race`, and the four parts together name each of the
+Checked, on a 4 CPU cloud machine. `api-1` passed in two processes under `-race` when it was half the package, and the eight parts now name each of the
 1,612 tests of `internal/api` once. The lists' shards add up to 317 to 319 and 884 to 887 seconds and hold every suite once. For 31
 recent merges, `ci-affected.py` runs no Go package for the 9 that a Go test cannot see, and all 64 for the one that touched
 `mcp/`. A benchmark run with a change to `internal/terminalbroker` measured it and `internal/api`, which imports it, and

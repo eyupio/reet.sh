@@ -39,7 +39,7 @@ Only what the code does not show. How to build, test and open a pull request is 
 - **A test that needs a fresh store opens it with `storetest.Open(t)`** (`openTemplateStore(t)` inside `internal/store`),
   which copies a database migrated once. `store.Open` runs every migration, about 2.5 s a test under `-race`: keep it for
   reopening a store and for tests of the migrations.
-- **The Go suite runs in five shards in CI** (`scripts/ci-go-shard.sh`). A new slow package should get its own shard.
+- **The Go suite runs in seven shards in CI** (`scripts/ci-go-shard.sh`). A new slow package should get its own shard.
   Locally, `go test ./...` is still the whole suite.
 - **A pull request runs only the Go packages it can affect** (`scripts/ci-affected.py`); `main` runs them all. A test that
   reads a file outside its package must spell out the file's name or its path, or a change to that file does not run it.

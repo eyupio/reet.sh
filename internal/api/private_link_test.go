@@ -36,6 +36,7 @@ func TestPrivateControlKeepsTheLinkForEveryMachineAnswer(t *testing.T) {
 		"vm_limits_result":         terminalproto.VMLimitsResult{Reason: terminalproto.VMMakeFailed, Detail: "It could not."},
 	} {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			h := newGM6Harness(t)
 			caps, err := h.st.RemoteCapabilitiesFor(h.uid, h.agent.ID)
 			if err != nil {

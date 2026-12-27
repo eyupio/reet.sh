@@ -1,10 +1,10 @@
 #!/bin/sh
 # Runs one shard of the Go suite under the race detector, so CI can run the shards on separate runners at once.
 #
-#   scripts/ci-go-shard.sh store|api-1|api-2|gaffer|rest [--print]
+#   scripts/ci-go-shard.sh store|api-1|api-2|api-3|api-4|gaffer|rest [--print]
 #
-# internal/api has the most to run under -race, so it gets two runners, and each runs its tests in two processes at once:
-# one process keeps fewer than two of a runner's four processors busy. The four parts take every fourth test of one
+# internal/api has the most to run under -race, so it gets four runners, and each runs its tests in two processes at once:
+# one process keeps fewer than two of a runner's four processors busy. The eight parts take every eighth test of one
 # `go test -list`, which stays balanced as tests are added or removed. internal/store and internal/gaffer each get their
 # own runner. rest is every other package. Together they run each test exactly once.
 # --print shows what would run.
@@ -16,7 +16,7 @@
 # more than half of a store test's time. Everything else, reet's code and the SQLite driver included, is still instrumented.
 set -eu
 
-shard=${1:?usage: ci-go-shard.sh store|api-1|api-2|gaffer|rest [--print]}
+shard=${1:?usage: ci-go-shard.sh store|api-1|api-2|api-3|api-4|gaffer|rest [--print]}
 print=${2:-}
 flags="-race -gcflags=modernc.org/sqlite/lib=-race=false"
 
@@ -31,7 +31,7 @@ run() { # run <timeout> <packages>
 	else go test $flags "-timeout=$1" $2; fi
 }
 
-quarters() { # quarters <package> <first> <second>: two quarters of its tests, side by side
+eighths() { # eighths <package> <first> <second>: two eighths of its tests, side by side
 	[ -n "$1" ] || { run 40m ""; return; }
 	work=$(mktemp -d)
 	trap 'rm -rf "$work"' EXIT
@@ -40,7 +40,7 @@ quarters() { # quarters <package> <first> <second>: two quarters of its tests, s
 	dir=$(go list -f '{{.Dir}}' "$1")
 	(cd "$dir" && "$work/tests" -test.list '^Test') >"$work/names"
 	for part in "$2" "$3"; do
-		awk -v n="$part" 'NR % 4 == n % 4' "$work/names" | paste -sd'|' - >"$work/$part.run"
+		awk -v n="$part" 'NR % 8 == n % 8' "$work/names" | paste -sd'|' - >"$work/$part.run"
 		[ -s "$work/$part.run" ] || { echo "no tests listed for $1" >&2; exit 1; }
 	done
 	if [ "$print" = "--print" ]; then
@@ -67,10 +67,16 @@ store)
 	run 40m "$(echo "$all" | grep -e '/internal/store$' -e '/internal/store/' | only)"
 	;;
 api-1)
-	quarters "$(echo "$module/internal/api" | only)" 1 3
+	eighths "$(echo "$module/internal/api" | only)" 1 5
 	;;
 api-2)
-	quarters "$(echo "$module/internal/api" | only)" 2 4
+	eighths "$(echo "$module/internal/api" | only)" 2 6
+	;;
+api-3)
+	eighths "$(echo "$module/internal/api" | only)" 3 7
+	;;
+api-4)
+	eighths "$(echo "$module/internal/api" | only)" 4 8
 	;;
 gaffer)
 	run 40m "$(echo "$module/internal/gaffer" | only)"

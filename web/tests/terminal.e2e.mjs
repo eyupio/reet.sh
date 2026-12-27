@@ -264,6 +264,8 @@ try {
   // A maximised terminal covers the session's row and has all its tools in a row of its own.
   // Fill the real shell beyond its viewport, then type across the bottom row.
   await command("i=0; while [ \"$i\" -lt 120 ]; do printf 'terminal row %s\\n' \"$i\"; i=$((i+1)); done")
+  // Earlier output is read once, when it opens: wait until the shell has printed it all.
+  await expect(screen).toContainText('terminal row 119')
   const scrollSockets=sockets
   await page.getByRole('button',{name:'Earlier output',exact:true}).click()
   const scrollOutput=page.getByRole('region',{name:'Scrollable terminal output',exact:true})

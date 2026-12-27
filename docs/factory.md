@@ -614,6 +614,11 @@ label, and one project can show issues at a time.
 - **Not this one** puts an issue out of sight in reet. The section keeps it under **Show hidden**, where you can bring it back.
 - An issue you started leaves the list. One issue has one outcome: delete that outcome to start the issue again.
 - An issue that is closed, or loses its label, leaves the list at the next read. Work already started carries on.
+- The pull request names the issue. With one pipeline it says "Closes", so merging it into the default branch closes the
+  issue. With several pipelines each says "For", and you close the issue when they are all in.
+- When the issue is edited or closed, or loses its label, after you started it, the section and the pipeline say so. The
+  work goes on as it was started: tell the agent, send the work back or stop it if the change matters. A comment on the
+  issue does not count as a change.
 
 The project's machine reads the issues every couple of minutes with its own `gh` sign-in, so reet's server holds no GitHub
 credential, and reet writes nothing on an issue. When they cannot be read, for example because the machine is away or runs

@@ -48,7 +48,7 @@
   let setup = $state<{ provider: boolean; machine: boolean; project: boolean } | null>(null)
   let wizard = $state<GafferOutcome>()
   let openedHere = false, leavingHome = false
-  let outcomeOpen = $state(false), outcomeButton = $state<HTMLButtonElement>(), outcomeObjective = $state(''), outcomeIssue = $state<{ projectId: string; repo: string; number: number; title: string; shortened: boolean } | undefined>()
+  let outcomeOpen = $state(false), outcomeButton = $state<HTMLButtonElement>(), outcomeObjective = $state(''), outcomeIssue = $state<{ projectId: string; repo: string; number: number; title: string; revision: string; shortened: boolean } | undefined>()
   // The GitHub issues that wait to be started, when a project shows them.
   let issues = $state<FactoryIssues | undefined>(), issueBusy = $state(false)
   // Private templates: the list (opened on one when an address or an outcome names it), the template an outcome is being
@@ -216,10 +216,11 @@
     } finally { issueBusy = false }
   }
   const startIssue = (issue: FactoryIssue) => issueAct(async () => {
-    const whole = await readGafferIssue(issue.number, bounded())
+    // The server gives the machine 40 s to answer, and then says why there is none.
+    const whole = await readGafferIssue(issues?.repo ?? '', issue.number, AbortSignal.any([life.signal, AbortSignal.timeout(45_000)]))
     if (life.signal.aborted || outcomeOpen) return
     const { objective, shortened } = issueObjective(whole)
-    openOutcome(whole.projectId, objective, { projectId: whole.projectId, repo: whole.repo, number: whole.number, title: whole.title || `Issue #${whole.number}`, shortened })
+    openOutcome(whole.projectId, objective, { projectId: whole.projectId, repo: whole.repo, number: whole.number, title: whole.title || `Issue #${whole.number}`, revision: whole.revision, shortened })
   }, 'The issue could not be read.')
   const hideIssue = (issue: FactoryIssue, hidden: boolean) => issueAct(async () => { await hideGafferIssue(issues?.repo ?? '', issue.number, hidden); await load() }, 'The issue was not changed.')
   // A pause starts no new session, not even a next stage; the sessions at work go on.
@@ -810,7 +811,8 @@
 
 {#snippet issuesSection()}{#if issuesShown}
   <ListSection name="GitHub issues" count={issuesWaiting} summary={issuesShown.projectName} open={!!opened.issues} ontoggle={() => toggleSection('issues')}>
-    <IssueList view={issuesShown} busy={issueBusy} {when} onstart={issue => void startIssue(issue)} onhide={(issue, hidden) => void hideIssue(issue, hidden)}/>
+    <IssueList view={issuesShown} busy={issueBusy} {when} onstart={issue => void startIssue(issue)} onhide={(issue, hidden) => void hideIssue(issue, hidden)}
+      onopen={id => { const record = records.find(item => item.id === id); if (record) open(`${id}.${record.sessions[0].key}`) }}/>
   </ListSection>
 {/if}{/snippet}
 
@@ -884,7 +886,7 @@
         {#if !narrow}{@render foot()}{/if}
       </div>{/if}
       {#if selected && selectedPair}{@const record = selectedPair.record}{@const piece = selectedPair.piece}<div class="pane" bind:this={pane}>
-        {#key selected.id}<PipelineDetail {record} {piece} item={selected} start={starts.get(selected.id)} goal={piece.conversationId ? byConversation.get(piece.conversationId) : undefined} goals={byConversation} {busy} {reporting} {copying} {clock} {planClock}
+        {#key selected.id}<PipelineDetail {record} {piece} item={selected} issueWhat={issues?.changed?.find(change => change.outcomeId === record.id)?.what} start={starts.get(selected.id)} goal={piece.conversationId ? byConversation.get(piece.conversationId) : undefined} goals={byConversation} {busy} {reporting} {copying} {clock} {planClock}
           timeline={timeline[record.id]} ticked={ticked(record)} bind:expanded {narrow} reviewShown={reviewFor === selected.id} {removeMode} position={place >= 0 ? { at: place + 1, of: waitingItems.length } : undefined} {actions} {helpers}
           permission={approvalFor(piece.sessionId)} onanswered={answered}
           onback={back} onprev={() => step(-1)} onnext={() => step(1)}/>{/key}

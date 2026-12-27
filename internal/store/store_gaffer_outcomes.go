@@ -557,6 +557,8 @@ type GafferIssue struct {
 	Repo   string `json:"repo"`
 	Number int    `json:"number"`
 	Title  string `json:"title"`
+	// Revision tells its title and text then from an edited one, "" when not known.
+	Revision string `json:"revision,omitempty"`
 }
 
 // MaxGafferOutcomeDecisions is how many of Gaffer's decisions an outcome keeps.

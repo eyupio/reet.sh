@@ -247,21 +247,27 @@ try {
   await page.keyboard.press('Enter')
   await expect(screen).toContainText('__library_ran__')
   await menuTool('Appearance')
+  const beforeFont=JSON.stringify(lastSize)
   await page.getByRole('button',{name:'Increase terminal font'}).click()
   await expect(page.getByLabel('Terminal font size')).toHaveText('15')
   await page.getByRole('button',{name:'Close Terminal appearance'}).click()
+  // The host is told each size a moment after the layout changes. Wait for every one of them here, or a late one from
+  // theatre view is taken for the maximised size below.
+  await expect.poll(()=>JSON.stringify(lastSize)).not.toBe(beforeFont)
+  const windowed=JSON.stringify(lastSize)
   const beforeTheatre=sockets,sidebar=page.getByRole('navigation',{name:'Terminal sessions'})
   await menuTool('Theatre view')
   await expect(page.locator('.workspace')).toHaveClass(/theatre/)
   await expect(sidebar).toBeHidden()
   await expect(page.locator('.site-header')).toBeVisible()
   await renderedScreenFits()
+  await expect.poll(()=>JSON.stringify(lastSize)).not.toBe(windowed)
   await menuTool('Exit theatre view')
+  await expect.poll(()=>JSON.stringify(lastSize)).toBe(windowed)
   expect(sockets).toBe(beforeTheatre);expect(await state()).toEqual(original)
-  const beforeMaximise=JSON.stringify(lastSize)
   await menuTool('Maximise')
   await expect(pane).toHaveClass(/maximised/)
-  await expect.poll(()=>JSON.stringify(lastSize)).not.toBe(beforeMaximise)
+  await expect.poll(()=>JSON.stringify(lastSize)).not.toBe(windowed)
   await expect.poll(()=>lastSize?.rows||0).toBeGreaterThan(35)
   // A browser resize frame precedes tmux's asynchronous SIGWINCH handling.
   // Wait for the actual host pane, then independently verify the shell PTY.
@@ -269,6 +275,8 @@ try {
   // A maximised terminal covers the session's row and has all its tools in a row of its own.
   // Fill the real shell beyond its viewport, then type across the bottom row.
   await command("i=0; while [ \"$i\" -lt 120 ]; do printf 'terminal row %s\\n' \"$i\"; i=$((i+1)); done")
+  // Earlier output is read once, when it opens: wait until the shell has printed it all.
+  await expect(screen).toContainText('terminal row 119')
   const scrollSockets=sockets
   await page.getByRole('button',{name:'Earlier output',exact:true}).click()
   const scrollOutput=page.getByRole('region',{name:'Scrollable terminal output',exact:true})

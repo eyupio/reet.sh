@@ -477,6 +477,9 @@ func stagePrompt(o store.GafferOutcome, item store.GafferOutcomeSession, n int) 
 	} else {
 		end += "\n\nThis stage is finished when you have left " + stageDeliverable[stage.Kind] + ". Then stop and say so in one short message."
 	}
+	if stage.Kind == "pr" && o.Issue != nil {
+		end += issueLink(*o.Issue, len(o.Sessions) == 1)
+	}
 	if len(later) > 0 {
 		// Named once each: the later parts of this stage are the same kind.
 		var names []string
@@ -524,6 +527,18 @@ func stagePrompt(o store.GafferOutcome, item store.GafferOutcomeSession, n int) 
 	text += tail
 	base := text + clipTo(brief, briefRoom) + end
 	return base + outcomeImagesSuffix(base, o.Images), true
+}
+
+// issueLink has the pull request name the issue the outcome was started from.
+// It closes the issue when merged only if it is the outcome's one pipeline: the
+// first of several would close an issue that is half done. The repository is
+// named, so a pull request raised on another one never closes its own #N.
+func issueLink(issue store.GafferIssue, only bool) string {
+	name := issue.Repo + "#" + strconv.Itoa(issue.Number)
+	if only {
+		return "\n\nThis work was started from GitHub issue " + name + ". Put “Closes " + name + "” on a line of its own in the pull request's description. Write nothing on the issue itself."
+	}
+	return "\n\nThis work is one of several pipelines for GitHub issue " + name + ". Put “For " + name + "” on a line of its own in the pull request's description, and never “Closes”, “Fixes” or “Resolves” before it: merging this one must not close the issue. Write nothing on the issue itself."
 }
 
 // clipTo cuts text to at most limit bytes on a character boundary, marking
@@ -760,7 +775,10 @@ func (s *Service) planOutcome(uid int64, in OutcomeInput) (o store.GafferOutcome
 		if !terminalproto.ValidIssueTitle(title) {
 			return o, false, invalid("issue", "That GitHub issue's title is not valid.")
 		}
-		o.Issue = &store.GafferIssue{Repo: project.Repo(), Number: in.Issue.Number, Title: title}
+		if len(in.Issue.Revision) > 64 || strings.Trim(in.Issue.Revision, "0123456789abcdef") != "" {
+			return o, false, invalid("issue", "That GitHub issue's revision is not valid.")
+		}
+		o.Issue = &store.GafferIssue{Repo: project.Repo(), Number: in.Issue.Number, Title: title, Revision: in.Issue.Revision}
 	}
 	if in.Template != nil {
 		o.TemplateID, o.TemplateVersion, o.TemplateName = in.Template.ID, in.Template.Version, in.Template.Name

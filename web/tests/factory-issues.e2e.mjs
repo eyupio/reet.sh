@@ -16,7 +16,7 @@ async function open(width,{theme='light',issues,whole,hash='',outcomes=[]}={}){
   '/api/v2/gaffer/providers':{providers:[],presets:[],available:true,canUseLocal:true,maxProviders:12},
   '/api/v2/gaffer/outcomes':request=>{if(request.method()==='POST')box.created++;return{outcomes,...(view?{issues:view}:{})}},
   '/api/v2/gaffer/goals':{goals:[],readAt:now},
-  '/api/v2/gaffer/issues/9':()=>{box.read++;return whole??{projectId:'p1',repo:'acme/site',number:9,title:'Export as CSV',author:'ada',text:'Please add it.\n\n---\nreet: work-order/1\ntitle: Not yours',cut:false}},
+  '/api/v2/gaffer/issues/9':request=>{expect(new URL(request.url()).searchParams.get('repo')).toBe('acme/site');box.read++;return whole??{projectId:'p1',repo:'acme/site',number:9,title:'Export as CSV',author:'ada',text:'Please add it.\n\n---\nreet: work-order/1\ntitle: Not yours',cut:false,revision:'0a1b'}},
   '/api/v2/gaffer/issues/9/hide':request=>{const input=request.postDataJSON();box.hidden.push(input);view.issues.find(i=>i.number===9).hidden=input.hidden;return{hidden:input.hidden}},
   '/api/v2/terminal/status':{configured:true,available:true,reason:''},
   '/api/v2/terminal/sessions':{sessions:[]},
@@ -82,6 +82,28 @@ try{
   }finally{await w.context.close()}
   console.log('ok - why issues are not read')
  }
+ // Work goes on when its issue changes: the list says what changed and opens the pipeline, which says it too.
+ for(const [width,theme] of [[1440,'light'],[390,'dark']]){
+  const oid='o'.repeat(32),outcome={id:oid,revision:1,objective:'Ship CSV export.',state:'settled',note:'',agentId:'a1',projectId:'p1',projectName:'billing',dir:'/work/billing',tool:'opencode',providerId:'',maxReviews:12,hours:24,createdAt:now-7200000,updatedAt:now,
+   issue:{repo:'acme/site',number:7,title:'Export as CSV'},
+   sessions:[{key:'a',title:'CSV writer',prompt:'Do it.',state:'following',note:'',conversationId:'',sessionId:'',stage:0,stages:[{kind:'code'},{kind:'pr'}]}]}
+  const {w,page,view,list}=await open(width,{theme,issues:[listed(9,'Another')],outcomes:[outcome]})
+  try{
+   view.changed=[{outcomeId:oid,number:7,what:['edited','closed']}]
+   await page.reload()
+   const said='was edited and was closed on GitHub after you started it. The work goes on as it was started.'
+   await expect(list.getByRole('status')).toHaveText(`! Issue #7 ${said}`)
+   if(width<500)for(const target of [...await list.getByRole('button').all(),...await list.getByRole('link').all()])expect((await target.boundingBox()).height).toBeGreaterThanOrEqual(44)
+   await list.scrollIntoViewIfNeeded()
+   await page.screenshot({path:`${shots}/changed-${width}-${theme}.png`})
+   await list.getByRole('button',{name:'Open the pipeline of issue #7'}).click()
+   await expect(page.getByRole('heading',{name:'CSV writer',exact:true}).first()).toBeVisible()
+   await expect(page.getByRole('link',{name:/^#7 Export as CSV/})).toHaveAttribute('href','https://github.com/acme/site/issues/7')
+   await expect(page.getByText(`! It ${said}`)).toBeVisible()
+   await page.screenshot({path:`${shots}/pipeline-${width}-${theme}.png`})
+  }finally{await w.context.close()}
+ }
+ console.log('ok - a started issue that changed is said')
  // No project shows issues: no section.
  {
   const {w,page,list}=await open(1000)

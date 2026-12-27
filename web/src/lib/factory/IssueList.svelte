@@ -2,8 +2,8 @@
   // The GitHub issues that wait on the Factory page: the open ones with the project's label. Nothing starts from here:
   // Start opens the outcome form filled in with the issue, and Not this one only puts it out of sight in reet.
   import type { FactoryIssue, FactoryIssues } from '../api'
-  import { issueUrl } from './issues'
-  let { view, busy, when, onstart, onhide }: { view: FactoryIssues; busy: boolean; when: (at: number) => string; onstart: (issue: FactoryIssue) => void; onhide: (issue: FactoryIssue, hidden: boolean) => void } = $props()
+  import { issueChanged, issueUrl } from './issues'
+  let { view, busy, when, onstart, onhide, onopen }: { view: FactoryIssues; busy: boolean; when: (at: number) => string; onstart: (issue: FactoryIssue) => void; onhide: (issue: FactoryIssue, hidden: boolean) => void; /** Shows the work started from an issue. */ onopen: (outcomeId: string) => void } = $props()
   let showHidden = $state(false)
   const waiting = $derived(view.issues.filter(issue => !issue.hidden)), hidden = $derived(view.issues.filter(issue => issue.hidden))
 </script>
@@ -24,6 +24,10 @@
 
 <div class="issues">
   {#if view.problem}<p class="warning" role="status">! {view.problem}</p>{/if}
+  {#if view.changed?.length}<ul aria-label="Started issues that changed">{#each view.changed as change (change.outcomeId)}<li>
+    <p role="status">! Issue #{change.number} {issueChanged(change.what)}</p>
+    <div class="actions"><button class="btn" type="button" aria-label={`Open the pipeline of issue #${change.number}`} onclick={() => onopen(change.outcomeId)}>Open its pipeline</button><a class="btn quiet" href={issueUrl(view.repo, change.number)} target="_blank" rel="noopener">Read the issue<span class="sr-only"> #{change.number} (opens GitHub in a new tab)</span></a></div>
+  </li>{/each}</ul>{/if}
   {#if waiting.length}<ul>{#each waiting as issue (issue.number)}{@render row(issue)}{/each}</ul>
   {:else if view.readAt}<p class="hint">{hidden.length ? 'Every issue here is hidden.' : `No open issue has the label ${view.label}.`}</p>{/if}
   {#if hidden.length}

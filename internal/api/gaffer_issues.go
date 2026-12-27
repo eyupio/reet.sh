@@ -105,17 +105,18 @@ func (s *server) readProjectIssues(uid int64, p store.FolderProject, now time.Ti
 		}
 	}
 	s.issues.mu.Lock()
-	changed := s.issues.last[p.ID].changed
+	read := s.issues.last[p.ID]
 	s.issues.mu.Unlock()
+	if read.repo != p.Repo() || read.label != p.IssueLabel {
+		// What was said under another label is not true of this one.
+		read = issueRead{repo: p.Repo(), label: p.IssueLabel}
+	}
+	changed := read.changed
 	if problem == "" {
 		changed = s.readStartedIssues(uid, p, result.Issues, changed)
 	}
 	s.issues.mu.Lock()
 	defer s.issues.mu.Unlock()
-	read := s.issues.last[p.ID]
-	if read.repo != p.Repo() || read.label != p.IssueLabel {
-		read = issueRead{repo: p.Repo(), label: p.IssueLabel}
-	}
 	if read.problem = problem; problem == "" {
 		read.at, read.more, read.changed = now.UnixMilli(), result.More, changed
 	}

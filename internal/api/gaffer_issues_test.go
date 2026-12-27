@@ -227,6 +227,19 @@ func TestAStartedIssueThatChangedIsSaid(t *testing.T) {
 		t.Fatal(got)
 	}
 	down = false
+	// The project shows another label, which the issue already has: what was said under the old one goes.
+	whole.Open, whole.Labelled, listed = true, false, false
+	if got := said(); got != "edited unlabelled" {
+		t.Fatal(got)
+	}
+	if code, out := f.patchProject(t, p.ID, map[string]any{"issueLabel": "next"}); code != 200 {
+		t.Fatal(code, out)
+	}
+	whole.Labelled, listed = true, true
+	if got := said(); got != "edited" {
+		t.Fatal("under the new label:", got)
+	}
+	whole.Open, listed = false, false
 	// Put back, or closed by the outcome's own merge: nothing is said.
 	whole.Text = "Please add it."
 	if _, err := f.st.UpdateGafferOutcomeFor(f.uid, o.ID, o.Revision, func(o *store.GafferOutcome) bool { o.Sessions[0].Stage = 1; return true }); err != nil {

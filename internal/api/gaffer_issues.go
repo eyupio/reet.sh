@@ -50,6 +50,8 @@ type issueReads struct {
 	last map[string]issueRead // by project
 	// nudge wakes the worker when a label was set, or an issue was found changed.
 	nudge chan struct{}
+	// ready is closed when the worker's first read is over. Only tests wait for it.
+	ready chan struct{}
 }
 
 func (s *server) nudgeIssues() {
@@ -62,14 +64,16 @@ func (s *server) nudgeIssues() {
 func (s *server) issueWorker() {
 	ticker := time.NewTicker(issueReadEvery)
 	defer ticker.Stop()
+	s.readIssues(time.Now())
+	close(s.issues.ready)
 	for {
-		s.readIssues(time.Now())
 		select {
 		case <-s.stop:
 			return
 		case <-ticker.C:
 		case <-s.issues.nudge:
 		}
+		s.readIssues(time.Now())
 	}
 }
 

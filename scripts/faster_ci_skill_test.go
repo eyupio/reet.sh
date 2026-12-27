@@ -64,6 +64,42 @@ func TestTheFasterCIRecipesWork(t *testing.T) {
 	}
 }
 
+// The base for a push to the default branch, asked of a gh that answers from these runs through the recipe's own --jq.
+func TestTheFasterCIBaseIsTheLastRunUnlessItFailed(t *testing.T) {
+	recipes, err := os.ReadFile(filepath.Join(fasterCI, "recipes.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	recipe := regexp.MustCompile("(?s)```bash\n(gh api [^`]*max_by.*?)```").FindStringSubmatch(string(recipes))
+	if recipe == nil {
+		t.Fatal("recipes.md no longer says how to find the base")
+	}
+	if _, err := exec.LookPath("jq"); err != nil {
+		t.Skip("jq unavailable")
+	}
+	run := func(number, event, conclusion string) string {
+		return `{"run_number":` + number + `,"event":"` + event + `","conclusion":"` + conclusion + `","head_sha":"sha` + number + `"}`
+	}
+	for name, tc := range map[string]struct{ runs, want string }{
+		"a run replaced in the queue is passed over": {run("8", "push", "cancelled") + "," + run("7", "push", "success"), "sha7"},
+		"a run that failed leaves no base":           {run("8", "push", "failure") + "," + run("7", "push", "success"), ""},
+		"so does one behind a replaced run":          {run("8", "push", "cancelled") + "," + run("7", "push", "timed_out") + "," + run("6", "push", "success"), ""},
+		"a later run is not a base":                  {run("10", "push", "success") + "," + run("7", "push", "success"), "sha7"},
+		"a fork's branch called main is not ours":    {run("8", "pull_request", "success") + "," + run("7", "push", "success"), "sha7"},
+		"nothing earlier leaves no base":             {"", ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			root := t.TempDir()
+			ciWrite(t, root, "runs.json", `{"workflow_runs":[`+tc.runs+`]}`)
+			script := `gh() { while [ "$1" != --jq ]; do shift; done; jq -r "$2" runs.json; }` + "\nGITHUB_REPOSITORY=o/r GITHUB_RUN_NUMBER=9\n" + recipe[1]
+			out, err := runScript(t, root, "bash", "-euc", script)
+			if got := strings.TrimSpace(out); err != nil || got != tc.want {
+				t.Errorf("base = %q (%v), want %q", got, err, tc.want)
+			}
+		})
+	}
+}
+
 // One commit: an earlier run holds it for 30 s, lint waits 10 s and runs 60 s, then e2e waits 120 s for a runner and runs
 // 300 s. A job cancelled in the queue has a start and an end, but never ran.
 func TestTheFasterCITimingsTellWaitingFromRunning(t *testing.T) {

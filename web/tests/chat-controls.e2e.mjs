@@ -401,6 +401,15 @@ try {
   await phone.page.waitForResponse(r => r.url().endsWith('/chat/queue') && r.request().method() === 'GET')
   await phone.page.waitForResponse(r => r.url().endsWith('/chat/queue') && r.request().method() === 'GET')
   await expect(list.getByRole('alert')).toContainText('That queued message changed.')
+  // A turn that starts or ends reads the queue again at once, so a message that has gone is not also shown as waiting.
+  queue = [row('e', 'queued')]
+  await expect(list).toContainText('Sends between turns')
+  await phone.page.evaluate(() => { const real = window.setTimeout; window.setTimeout = (run, wait, ...rest) => real(run, wait === 1500 ? 1e9 : wait, ...rest) })
+  await phone.page.waitForResponse(r => r.url().endsWith('/chat/queue') && r.request().method() === 'GET')
+  await expect.poll(() => phone.page.evaluate(() => document.querySelectorAll('.server-queue li').length)).toBe(1)
+  queue = []
+  await phone.page.evaluate(() => window.__chatStream.emit('chat', { seq: 90, kind: 'status', state: 'idle' }))
+  await expect(list).toHaveCount(0)
   expect(phone.errors.filter(e => !/409/.test(e))).toEqual([])
  } finally { await phone.context.close() }
  console.log('Live controls and durable queue UI passed.')

@@ -1076,7 +1076,7 @@ const promptBlocked = $derived(!!locked || reattaching || sending || uploading |
     {#if promptMenu.trigger}
      <InlinePromptMenu bind:this={promptMenu.el} prompts={promptMenu.library?.prompts ?? []} skills={promptMenu.library?.skills ?? {}} query={promptMenu.trigger.query} context={promptContext} loading={promptMenu.loading} error={promptMenu.error} oninsert={pickPrompt} onclose={() => promptMenu.close(false)} />
     {/if}
-    {#if liveControls}<ChatQueue sessionId={session.id} controls={runtime} active={!ended} reloadKey={queuePulse} />{/if}
+    {#if liveControls}<ChatQueue sessionId={session.id} controls={runtime} active={!ended} reloadKey={`${queuePulse}:${working}`} />{/if}
     {#if runtimeNote}<p class="notice" role="status">{runtimeNote}</p>{/if}
     {#if queued.length}
      <section class="queue" aria-label="Queued messages">

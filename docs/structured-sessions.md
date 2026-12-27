@@ -742,7 +742,8 @@ lost, so a session survives an upgrade or a reboot rather than asking for a new 
   in the queue when the turn is busy or an earlier message must go first. On upgraded connectors, the queue holds at most ten
   messages per session in the controller database and is shared by all tabs. Images are uploaded before enqueueing. Closing a browser or restarting
   the controller preserves queued messages; sending normally waits for the actual turn to finish, including cancellation,
-  approvals and compaction. **Edit**, **Remove** and **Retry** use revisions so another tab cannot overwrite a delivery in progress.
+  approvals and compaction. The end of a turn sends the next message at once; a pass each second is the fallback.
+  **Edit**, **Remove** and **Retry** use revisions so another tab cannot overwrite a delivery in progress.
   **Send now** appears when the active agent explicitly supports mid-turn steering. It injects the selected message into that
   turn. Only an explicit `promptRequired` response permits submitting it as a new turn. **Stop and send** cancels first, then
   waits for the actual turn to end. A stop whose acknowledgement is lost or temporarily refused is asked again on the next

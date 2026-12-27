@@ -1131,6 +1131,7 @@ func unwatchedNotice(agent, machine string) string {
 func (b *Broker) publishChat(uid int64, session string, event terminalproto.ACPEvent) {
 	b.mu.Lock()
 	l := b.chats[chatKey{uid, session}]
+	wake := b.queueWorkers[chatKey{uid, session}]
 	b.mu.Unlock()
 	if l != nil {
 		l.publish(event)
@@ -1141,6 +1142,14 @@ func (b *Broker) publishChat(uid int64, session string, event terminalproto.ACPE
 			event.Kind == "question_cancelled" || event.Kind == "user"
 		if b.st != nil && attentionKind {
 			b.saveChatAttention(uid, session, l)
+		}
+	}
+	if event.Kind == "status" && (event.State == "idle" || event.State == "cancelled") {
+		// An error is left to the next pass: it pauses the queue, and more of
+		// the turn can still follow it.
+		select {
+		case wake <- struct{}{}:
+		default:
 		}
 	}
 	resolved := event.Kind == "permission_resolved" && event.Allow != nil

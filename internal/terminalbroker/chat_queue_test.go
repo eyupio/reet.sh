@@ -691,3 +691,80 @@ func TestAQueuedMessageShownAfterItsTurnDoesNotReopenIt(t *testing.T) {
 		t.Fatalf("running %v, state %q", l.running, l.lastState)
 	}
 }
+
+// The queue's own pass is an hour away here, so only the end of the turn can
+// have sent the message.
+func TestTheEndOfATurnSendsTheNextQueuedMessage(t *testing.T) {
+	for _, state := range []string{"idle", "cancelled"} {
+		t.Run(state, func(t *testing.T) {
+			var working atomic.Bool
+			var asked, prompts atomic.Int32
+			working.Store(true)
+			b, _, uid, agent := chatFixtureScript(t, nil, func(c *terminalproto.Capabilities) { c.ACPLiveControls = true }, nil, func(m terminalproto.Message) (terminalproto.Body, bool) {
+				switch m.Body.(type) {
+				case *terminalproto.ACPControl:
+					asked.Add(1)
+					return terminalproto.ACPControlResult{Controls: terminalproto.ACPControls{Working: working.Load(), Options: []terminalproto.ACPSetting{}}}, true
+				case *terminalproto.ACPPrompt:
+					prompts.Add(1)
+				}
+				return nil, true
+			})
+			b.queueEvery = time.Hour
+			s := chatSession(t, b, uid, agent)
+			if err := b.EnqueueChat(uid, s.ID, ID(), "next", nil); err != nil {
+				t.Fatal(err)
+			}
+			// Once for the request, once for the worker's first pass.
+			if !eventually(t, func() bool { return asked.Load() >= 2 }) || prompts.Load() != 0 {
+				t.Fatal("the message went during the turn")
+			}
+			working.Store(false)
+			b.publishChat(uid, s.ID, terminalproto.ACPEvent{Kind: "status", State: state})
+			if !eventually(t, func() bool { return prompts.Load() == 1 }) {
+				t.Fatal("the end of the turn did not send the message")
+			}
+		})
+	}
+}
+
+// Stop is said before the turn has ended. "Send now" must not put its message
+// into that turn, where the agent refuses it and the person has to retry it.
+func TestSendNowWaitsOutATurnBeingStopped(t *testing.T) {
+	working := true
+	steers, prompts := 0, 0
+	b, _, uid, agent := chatFixtureScript(t, nil, func(c *terminalproto.Capabilities) { c.ACPLiveControls = true }, nil, func(m terminalproto.Message) (terminalproto.Body, bool) {
+		switch op := m.Body.(type) {
+		case *terminalproto.ACPControl:
+			answer := terminalproto.ACPControlResult{Controls: terminalproto.ACPControls{Working: working, Steering: true, Options: []terminalproto.ACPSetting{}}}
+			if op.Action == "steer" {
+				steers++
+				answer.Outcome = "rejected"
+			}
+			return answer, true
+		case *terminalproto.ACPPrompt:
+			prompts++
+		}
+		return nil, true
+	})
+	s := chatSession(t, b, uid, agent)
+	id := ID()
+	b.publishChat(uid, s.ID, terminalproto.ACPEvent{Kind: "status", State: "working"})
+	if err := b.st.EnqueueTerminalFor(uid, s.ID, id, "next", nil); err != nil {
+		t.Fatal(err)
+	}
+	q, _ := b.st.TerminalQueueFor(uid, s.ID)
+	if err := b.st.ChangeTerminalQueueFor(uid, s.ID, id, q[0].Revision, "send", "", false); err != nil {
+		t.Fatal(err)
+	}
+	b.publishChat(uid, s.ID, terminalproto.ACPEvent{Kind: "status", State: "cancelled"})
+	b.stepChatQueue(uid, s.ID)
+	if q, _ := b.st.TerminalQueueFor(uid, s.ID); steers != 0 || len(q) != 1 || q[0].State != "queued" {
+		t.Fatalf("the message went into a turn being stopped: %d steers %+v", steers, q)
+	}
+	working = false
+	b.stepChatQueue(uid, s.ID)
+	if prompts != 1 || steers != 0 {
+		t.Fatal("the message did not go once the turn had ended", prompts, steers)
+	}
+}

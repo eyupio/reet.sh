@@ -569,3 +569,15 @@ test('a folded panel tells names with the same first letter apart', () => {
   assert.equal(monogram('Notes'), 'NO')
   assert.equal(monogram('…'), '?')
 })
+
+test('a machine with no health record is what the list of machines says it is', () => {
+  const { unreportedStatus } = h
+  assert.equal(unreportedStatus(undefined), undefined)
+  assert.equal(unreportedStatus({ ready: true }), 'online')
+  assert.equal(unreportedStatus({ ready: false, serverEnabled: true, capabilities: { terminalEnabled: true } }), 'offline')
+  // Not ready, but that does not say it is away.
+  assert.equal(unreportedStatus({ ready: false, locked: true }), undefined)
+  assert.equal(unreportedStatus({ ready: false, serverEnabled: false }), undefined)
+  assert.equal(unreportedStatus({ ready: false, capabilities: { terminalEnabled: false } }), undefined)
+  assert.equal(unreportedStatus({ ready: false, capabilities: { terminalEnabled: true, readiness: 'supervisor_unavailable' } }), undefined)
+})

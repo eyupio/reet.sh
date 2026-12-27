@@ -2,7 +2,7 @@
  import { untrack } from 'svelte'
  import { chatQueue, TerminalError, chatQueueChange, type ChatControls, type ServerQueuedMessage } from './api'
 
- let { sessionId, controls, active, reloadKey = 0 }: { sessionId: string; controls: ChatControls | null; active: boolean; reloadKey?: number } = $props()
+ let { sessionId, controls, active, reloadKey = '' }: { sessionId: string; controls: ChatControls | null; active: boolean; /** The queue is read again at once when this changes. */ reloadKey?: string } = $props()
  let queue = $state<ServerQueuedMessage[]>([]), problem = $state(''), refused = $state(''), busy = $state(false)
  let editing = $state(''), editText = $state(''), confirmed = $state<Record<string, boolean>>({})
  const canSteer = $derived(!!controls?.working && controls.steering && !controls.waiting && !controls.compacting && !controls.configuring)

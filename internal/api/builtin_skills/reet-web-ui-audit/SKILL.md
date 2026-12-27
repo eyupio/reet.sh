@@ -1,6 +1,6 @@
 ---
 name: reet-web-ui-audit
-description: Audit a web UI for usability across pages, onboarding and repeat work, desktop, phone and tablet layouts, visual polish, clutter, data hierarchy and alert fatigue. Use for UX reviews, simplification, deduplication, missed warnings and false positives. Return prioritised findings with evidence and checks for fixes.
+description: Audit web UI flows on desktop, phone and tablet. Find onboarding friction, inconsistent layouts, clutter, unclear data and missed or noisy alerts. Rank fixes by user impact.
 ---
 
 # Web UI audit

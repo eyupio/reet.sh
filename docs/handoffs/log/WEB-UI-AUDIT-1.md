@@ -7,3 +7,4 @@ default. The Factory contract lists the skill and the README gives a sample requ
 Checked the built-in front matter, Factory list and entry length tests and the changelog collector dry run.
 A temporary HTTP test downloaded the embedded SKILL.md through the discovery endpoint and matched its contents.
 The change adds review instructions only. No live product audit or full test suite was run.
+Rendered the sharing card with scripts/capture-skill-cards.mjs and checked all 52 docs hook tests.

@@ -1635,7 +1635,7 @@ func (s *Session) PromptWithAttachments(ctx context.Context, text string, images
 	s.mu.Unlock()
 	s.working = true
 	s.turnSeq++
-	seq := s.turnSeq
+	seq, nativeEpoch := s.turnSeq, s.nativeEpoch
 	s.turnStart = time.Now()
 	s.mu.Lock()
 	// A new message is the person carrying on: an earlier give-up is said in the transcript.
@@ -1668,10 +1668,11 @@ func (s *Session) PromptWithAttachments(ctx context.Context, text string, images
 		<-watchStopped
 		s.turnMu.Lock()
 		s.working = false
-		if answered {
+		if answered && s.nativeEpoch <= nativeEpoch+1 {
 			// The agent's own answer ends the turn. The view reports the same turn
 			// over another connection, and may be behind or have missed its idle.
-			s.nativeBusy = false
+			// A later epoch is a turn typed in the terminal since this one ended.
+			s.nativeBusy, s.nativeCancelled = false, false
 		}
 		s.mu.Lock()
 		s.compacting = false

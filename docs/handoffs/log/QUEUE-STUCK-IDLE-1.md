@@ -16,7 +16,7 @@ event stream last said. In a long chat `nativeBusy` stuck at true:
 What changed. The connector (`internal/acpagent`): the prompt's answer ends the turn; the poll runs with or without the
 stream, only ever ends a turn, and only the one it asked about; events up to 8 MiB are read; the sweep reads 32 messages
 under 64 MiB, and a sweep that fails still applies the status; a busy event outside a turn is checked against the status
-first; a stop asks before it ends the process; parts of an assistant message are not read back (188 reads for one 8 second
+first; a stop of a turn only the view reports asks before it ends the process; parts of an assistant message are not read back (188 reads for one 8 second
 command before); a message sent while the view reconnects is not shown twice.
 
 The controller (`internal/terminalbroker`): a **Stop and send** message outlives a chat that exits or is lost and can be

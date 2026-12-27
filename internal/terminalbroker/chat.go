@@ -277,6 +277,7 @@ func (l *chatLog) publishEvent(event terminalproto.ACPEvent, startsTurn bool) {
 			l.completedAt = 0
 		case "working":
 			l.running = true
+			l.gaveUp = false
 			if len(l.pending) == 0 {
 				l.lastState = "working"
 			}

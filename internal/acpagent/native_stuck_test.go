@@ -295,6 +295,53 @@ func TestAnAnsweredPromptEndsTheNativeTurn(t *testing.T) {
 	}
 }
 
+// The answer can come well after the turn it ends. A turn typed in the terminal
+// in between is still running, and a queued message must wait for it.
+func TestALateAnswerDoesNotEndATerminalTurn(t *testing.T) {
+	opts, _ := options(t, "basic", testVersion)
+	var s *Session
+	opts.OnEvent = func(e Event) {
+		if e.Kind == "status" && e.State == "working" {
+			s.nativeStatus(true)
+			s.nativeStatus(false)
+			s.nativeStatus(true)
+		}
+	}
+	var err error
+	s, err = Start(t.Context(), opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	if err := s.Prompt(t.Context(), "hello"); err != nil {
+		t.Fatal(err)
+	}
+	if !s.Working() {
+		t.Fatal("the answer to an earlier prompt ended the terminal's turn")
+	}
+}
+
+// After an undo the last messages reach further back than the seed did.
+func TestNativeSweepLeavesOldMessagesAlone(t *testing.T) {
+	const old = `{"info":{"id":"msg_old","role":"user","sessionID":"ses_native_test","time":{"created":100}},"parts":[]}`
+	const seeded = `{"info":{"id":"msg_seeded","role":"user","sessionID":"ses_native_test","time":{"created":200}},"parts":[]}`
+	const fresh = `{"info":{"id":"msg_fresh","role":"user","sessionID":"ses_native_test","time":{"created":300}},"parts":[]}`
+	n := &nativeService{}
+	n.status.Store(nativeIdle)
+	n.messages.Store("[" + seeded + "]")
+	v, s := n.view(t)
+	if err := v.seed(s.SessionID()); err != nil {
+		t.Fatal(err)
+	}
+	n.messages.Store("[" + old + "," + seeded + "," + fresh + "]")
+	if err := v.reconcile(s); err != nil {
+		t.Fatal(err)
+	}
+	if got := n.fetched.Load(); got != 1 {
+		t.Fatalf("%d messages read as new, want only the one written since", got)
+	}
+}
+
 type nopStdin struct{ io.Writer }
 
 func (nopStdin) Write(p []byte) (int, error) { return len(p), nil }

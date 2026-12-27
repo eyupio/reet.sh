@@ -749,7 +749,7 @@ lost, so a session survives an upgrade or a reboot rather than asking for a new 
   waiting message is kept as not sent, for **Retry**. The agent's answer to a prompt ends its turn, whatever the native view
   last reported. The connector also re-reads the native agent's status while it believes a turn is running, connected to the
   event stream or not, so an idle the stream missed cannot keep a finished chat looking busy and hold the queue. Before a
-  stop ends the agent's process, that status is read once more.
+  stop ends the agent's process over a turn only the native view reports, that status is read once more.
   A lost acknowledgement or controller restart during delivery leaves the message **uncertain** and pauses ordinary queue
   processing. It is never resent automatically. A failed agent turn also pauses what was already queued until an explicit edit or retry; a first message typed after it is sent. Check the conversation and acknowledge the possible duplicate before retrying.
   The queue API is `GET`/`POST`/`PATCH /api/v2/terminal/sessions/{id}/chat/queue`. Enqueues carry a stable client ID; completed

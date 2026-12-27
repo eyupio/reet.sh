@@ -46,6 +46,7 @@ type nativeView struct {
 	own     map[uint64]nativeOwnPrompt
 	// Only the observer goroutine touches the bounded native-message ledger.
 	seen              map[string]bool
+	since             int64  // when the oldest seeded message was written
 	assistant         string // the reply being written; its parts are never a person's message
 	order             []string
 	permissions       map[string]string
@@ -104,8 +105,8 @@ func (v *nativeView) json(path string, out any) error {
 }
 
 // A message holds every file its tools wrote and the diff of each, so a few
-// from a long chat come to many megabytes. The seed and the sweep read the same
-// number, so the sweep never finds a message older than the seed as new.
+// from a long chat come to many megabytes.
+// shortcut: a sweep over 64 MiB fails and is tried again each second; decode it message by message if chats get there.
 const (
 	nativeReadLimit = 64 << 20
 	nativeRecent    = 32
@@ -146,6 +147,8 @@ func (s *Session) startNativeView() {
 		return
 	}
 	if err := v.reconcile(s); err != nil {
+		// Nothing will watch this session, so nothing could end a busy status.
+		s.nativeStatus(false)
 		response.Body.Close()
 		v.cancel()
 		return
@@ -229,7 +232,10 @@ func (v *nativeView) seed(session string) error {
 	if err != nil {
 		return err
 	}
-	for _, message := range messages {
+	for i, message := range messages {
+		if i == 0 || message.Info.Time.Created < v.since {
+			v.since = message.Info.Time.Created
+		}
 		if message.Info.Role == "user" {
 			v.remember(message.Info.ID)
 		}
@@ -357,7 +363,8 @@ func (v *nativeView) reconcile(s *Session) error {
 	}
 	messages, err := v.recent(s.SessionID())
 	for _, message := range messages {
-		if message.Info.Role == "user" {
+		// An undo removes messages, and the same number then reaches further back.
+		if message.Info.Role == "user" && message.Info.Time.Created >= v.since {
 			v.user(s, message.Info.ID)
 		}
 	}

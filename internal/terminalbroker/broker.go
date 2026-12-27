@@ -1642,11 +1642,29 @@ func (b *Broker) OnSessionBase(fn func(uid int64, agent, session string, base te
 	b.mu.Unlock()
 }
 
+// closedChat reports whether session is a chat recorded as closed. Machines
+// report every second, so the row is read only for a chat no queue worker runs for.
+func (b *Broker) closedChat(uid int64, session string) bool {
+	k := chatKey{uid, session}
+	b.mu.Lock()
+	idle := b.chats[k] != nil && !b.queueWorkers[k]
+	b.mu.Unlock()
+	if !idle {
+		return false
+	}
+	s, err := b.st.TerminalSessionFor(uid, session)
+	return err == nil && s.Structured && s.State.Closed()
+}
+
 // observe applies one authenticated state observation. Only a ready peer can
 // reach the machine to release a worktree, so a close seen while a connection
 // is still synchronizing is left to the peer-ready sweep.
 func (b *Broker) observe(p *Peer, uid int64, agent, session string, generation int64, state terminalproto.SessionState, code *int) error {
+	reopened := state == terminalproto.Running && b.closedChat(uid, session)
 	err := b.st.ObserveTerminalStateFor(uid, agent, session, generation, state, code)
+	if err == nil && reopened {
+		b.startChatQueue(uid, session)
+	}
 	if err == nil && state.Closed() {
 		// A session that closed has no pending end left to resend; an end
 		// in flight already carries what its mark said.

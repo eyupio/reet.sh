@@ -100,6 +100,16 @@ func (b *Broker) canReattach(uid int64, s store.TerminalSession) (bool, error) {
 }
 
 func (b *Broker) EnqueueChat(uid int64, session, id, text string, images []string) error {
+	return b.enqueueChat(uid, session, id, text, images, false)
+}
+
+// EnqueueTypedChat is EnqueueChat for a message a person sends to the open chat
+// now, so they have seen how its last turn ended.
+func (b *Broker) EnqueueTypedChat(uid int64, session, id, text string, images []string) error {
+	return b.enqueueChat(uid, session, id, text, images, true)
+}
+
+func (b *Broker) enqueueChat(uid int64, session, id, text string, images []string, typed bool) error {
 	if err := b.queueSupported(uid, session); err != nil {
 		return err
 	}
@@ -116,12 +126,12 @@ func (b *Broker) EnqueueChat(uid int64, session, id, text string, images []strin
 	// A message sent while the agent is idle is delivered before the request
 	// returns, rather than waiting for the queue worker's next pass. The queue
 	// still holds it if an earlier message or a busy turn must go first.
-	b.deliverQueuedNow(uid, session, id)
+	b.deliverQueuedNow(uid, session, id, typed)
 	b.startChatQueue(uid, session)
 	return nil
 }
 
-func (b *Broker) deliverQueuedNow(uid int64, session, id string) {
+func (b *Broker) deliverQueuedNow(uid int64, session, id string, typed bool) {
 	list, err := b.st.TerminalQueueFor(uid, session)
 	if err != nil {
 		return
@@ -132,7 +142,7 @@ func (b *Broker) deliverQueuedNow(uid int64, session, id string) {
 	}
 	// The pause after a failed turn protects what was queued before it failed.
 	// A first message typed after it is the person's decision to go on.
-	if next.State == "queued" && next.Intent == "wait" && next.Origin == "" && b.lastTurnFailed(uid, session) {
+	if typed && next.State == "queued" && next.Intent == "wait" && b.lastTurnFailed(uid, session) {
 		if b.st.ChangeTerminalQueueFor(uid, session, id, next.Revision, "retry", "", false) != nil {
 			return
 		}
@@ -168,7 +178,7 @@ func (b *Broker) ChangeChatQueue(uid int64, session, id string, revision int64, 
 	if err := b.st.ChangeTerminalQueueFor(uid, session, id, revision, action, text, acknowledge); err != nil {
 		return err
 	}
-	b.deliverQueuedNow(uid, session, id)
+	b.deliverQueuedNow(uid, session, id, false)
 	b.startChatQueue(uid, session)
 	return nil
 }
@@ -279,11 +289,8 @@ func (b *Broker) stepChatQueue(uid int64, session string) {
 			return
 		}
 		if err := b.CancelChat(ctx, uid, session); err != nil {
-			if errors.Is(err, ErrACPClosed) {
-				_, _ = b.st.TransitionTerminalQueueFor(uid, session, q, "failed", "wait", "The stop was not confirmed. Check the conversation before retrying.", b.queueOwner)
-				return
-			}
-			// A timeout or overloaded control path is transient. Keep the stop
+			// A timeout or overloaded control path is transient, and a chat
+			// that has just closed is failQueueIfClosed's to decide. Keep the stop
 			// intent so the next pass asks again, and keep the message queued:
 			// it goes by itself once the turn ends (or is found already over)
 			// rather than becoming a failure the person has to retry.

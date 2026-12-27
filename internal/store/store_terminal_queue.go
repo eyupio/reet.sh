@@ -171,7 +171,12 @@ func (s *Store) RecoverTerminalQueueFor(uid int64, session, owner string) error 
 // acknowledgement, so neither is silently turned into a failure. keepStops
 // leaves a "Stop and send" message queued for a chat that can be reconnected.
 func (s *Store) FailQueuedTerminalFor(uid int64, session, note string, keepStops bool) error {
-	_, err := s.db.Exec(`UPDATE terminal_chat_queue SET state='failed',intent='wait',note=?,revision=revision+1 WHERE user_id=? AND session_id=? AND state='queued' AND NOT (? AND intent IN ('stop','stopping'))`, note, uid, session, keepStops)
+	if _, err := s.db.Exec(`UPDATE terminal_chat_queue SET state='failed',intent='wait',note=?,revision=revision+1 WHERE user_id=? AND session_id=? AND state='queued' AND NOT (? AND intent IN ('stop','stopping'))`, note, uid, session, keepStops); err != nil {
+		return err
+	}
+	// Once only: this runs on every read of a closed chat's queue, and a new revision refuses an edit in progress.
+	const kept = "The chat ended. This is sent when it is reconnected."
+	_, err := s.db.Exec(`UPDATE terminal_chat_queue SET note=?,revision=revision+1 WHERE user_id=? AND session_id=? AND state='queued' AND note!=?`, kept, uid, session, kept)
 	return err
 }
 

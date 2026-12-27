@@ -12,7 +12,7 @@
   const life = new AbortController()
   let timer: ReturnType<typeof setTimeout>
   async function refresh() {
-   try { const items = await chatQueue(id, life.signal); if (!life.signal.aborted) { queue = items; problem = '' } }
+   try { const items = await chatQueue(id, life.signal); if (!life.signal.aborted) { queue = items; problem = ''; if (!items.length) refused = '' } }
    catch (e) { if (!life.signal.aborted) problem = e instanceof TerminalError ? e.message : 'The queue could not be loaded.' }
    if (!life.signal.aborted) timer = setTimeout(refresh, 1500)
   }

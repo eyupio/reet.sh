@@ -258,6 +258,10 @@ The commands reet copies out name the `skills` CLI version reet itself runs and 
 
 Gaffer suggests relevant skills in agent sessions and for each Factory stage. Review guidance before adding it to a message, or pin up to two small skills to a future stage. Built-ins work without installing a plugin; personal Active skills and public community sources join the same lookup. **More → Skill insights** shows choices and prepared stage prompts without inventing savings. Administrators maintain the built-in catalogue under **Instance administration → System skills**, with versioned defaults in the repository. Connected agents can progressively discover and load guidance with `reet_recommend_skills` and `reet_load_skill` over the hosted MCP server. See [skill suggestions and insights](docs/skill-buddy.md).
 
+For a web UI review, use [reet-web-ui-audit](internal/api/builtin_skills/reet-web-ui-audit/SKILL.md) at
+`/eyupio/reet-web-ui-audit` on your controller. Try “Audit the journey from Home to a waiting session on phone,
+tablet and desktop. Check whether the warning clears everywhere after I resolve it.”
+
 ## Adding skills
 
 Your library holds the copy your machines install. Add a link or write a skill to make it Active, or use Community Save to choose Active or Archived. Open a skill to edit, publish, review changes from its original, or recover a saved version. See [one source for each skill](docs/skills-single-source.md).

@@ -88,4 +88,5 @@ A brief may ask the agent doing the work to use one of these skills by name. Eac
 - `reet-test-coverage`
 - `reet-ui-refresh`
 - `reet-ux-ui`
+- `reet-web-ui-audit`
 - `ruthless-ux-ui-designer`

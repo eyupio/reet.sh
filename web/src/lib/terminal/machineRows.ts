@@ -1,7 +1,7 @@
 // The machines in the side panel of Sessions and of a desk: whether a shell can start on each, how busy it is, and the
 // plain shells left running there that no desk holds. Pure.
 import { readiness, terminalClosed, TerminalError, type HealthResponse, type MachineHealth, type TerminalMachine, type TerminalSession } from './api'
-import { fresh, percent, value } from './health'
+import { diskPressure, fresh, percent, value } from './health'
 import { vmUse } from '../vmHost'
 
 // What a machine answers when a shell cannot start in the folder it was asked for: it is gone, it is outside the home
@@ -24,14 +24,42 @@ export type MachineRow = {
   shells: TerminalSession[]
 }
 
-// The machine's card on Start: its shell user and the fresh CPU, memory, disk and microVM figures it can show.
-export function machineFacts(osUser: string | undefined, health: MachineHealth | undefined, now: number): string {
+export type ResourceLevel = 'normal' | 'high' | 'critical'
+
+export type MachineResource = {
+  label: 'CPU' | 'Memory' | 'Disk' | 'microVMs'
+  /** Whole per cent, clamped to 0..100 for display and bar width. */
+  used: number
+  level: ResourceLevel
+  /** What is said in place of the per cent: how many microVM places are taken. */
+  count?: string
+}
+
+// Fresh CPU, memory, disk and microVM figures for a machine card, each tagged with its load level.
+export function machineResources(health: MachineHealth | undefined, now: number): MachineResource[] {
   const report = fresh(health, now) ? health?.connection?.report : undefined
-  const cpu = value(report?.cpuPercent)
-  const memory = percent(report?.memory?.totalBytes, report?.memory?.availableBytes)
-  const disk = percent(report?.disk?.totalBytes, report?.disk?.availableBytes)
-  const vms = report ? vmUse(health?.capabilities?.vmHost) : undefined
-  return [osUser, cpu !== null && `CPU ${Math.floor(cpu)}%`, memory !== null && `Memory ${Math.floor(memory)}%`, disk !== null && `Disk ${Math.floor(disk)}%`, vms && `microVMs ${vms.running} of ${vms.max}`].filter(Boolean).join(' · ')
+  if (!report) return []
+  const pressure = diskPressure(health, now)
+  const vms = vmUse(health?.capabilities?.vmHost)
+  const items: [MachineResource['label'], number | null][] = [
+    ['CPU', value(report.cpuPercent)],
+    ['Memory', percent(report.memory?.totalBytes, report.memory?.availableBytes)],
+    ['Disk', percent(report.disk?.totalBytes, report.disk?.availableBytes)],
+  ]
+  const usage = items.flatMap(([label, raw]): MachineResource[] => {
+    if (raw === null) return []
+    const used = Math.max(0, Math.min(100, Math.floor(raw)))
+    const level: ResourceLevel = used >= 95 || (label === 'Disk' && pressure === 'critical') ? 'critical'
+      : used >= 80 || (label === 'Disk' && pressure === 'low') ? 'high'
+      : 'normal'
+    return [{ label, used, level }]
+  })
+  return vms ? [...usage, { label: 'microVMs', used: Math.min(100, Math.floor(vms.running / vms.max * 100)), level: vms.full ? 'high' : 'normal', count: `${vms.running} of ${vms.max}` }] : usage
+}
+
+// The machine's card on Start: its shell user and the fresh figures it can show.
+export function machineFacts(osUser: string | undefined, health: MachineHealth | undefined, now: number): string {
+  return [osUser, ...machineResources(health, now).map(r => `${r.label} ${r.count ?? `${r.used}%`}`)].filter(Boolean).join(' · ')
 }
 
 function reason(m: TerminalMachine): Pick<MachineRow, 'word' | 'why'> {

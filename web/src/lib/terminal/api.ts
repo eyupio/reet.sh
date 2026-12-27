@@ -15,8 +15,9 @@ export type SessionState = 'creating' | 'running' | 'end_requested' | 'ended' | 
 export type AttentionState = 'starting' | 'working' | 'quiet' | 'waiting' | 'finished' | 'failed'
 export type AttentionSource = 'terminal' | 'chat'
 /** A waiting typed question, as a preview: Home shows what was asked and sends the person to the chat to answer it. */
-export type PendingQuestion = { questionId: string; message: string; truncated?: boolean; queued?: number }
-export type PendingPermission = { permissionId: string; title?: string; toolKind?: string; command?: string; path?: string; truncated?: boolean; queued?: number }
+/** `closesAt` (Unix ms) is when the machine closes a request nobody answered and stops the agent. */
+export type PendingQuestion = { questionId: string; message: string; truncated?: boolean; queued?: number; closesAt?: number }
+export type PendingPermission = { permissionId: string; title?: string; toolKind?: string; command?: string; path?: string; truncated?: boolean; queued?: number; closesAt?: number }
 export type SoftwareOperation = 'plan_install' | 'plan_update' | 'plan_remove'
 export type SoftwareEntry = { tool: string; state: 'installed' | 'missing' | 'unknown' | 'unsupported'; version?: string; manager?: string; package?: string; path?: string; platform?: string; arch?: string; source?: string; evidence?: string; managed?: boolean; previous?: string; operations?: SoftwareOperation[]; reason?: string; checkedAt: number }
 export type SoftwarePlan = { host: string; tool: string; action: 'install' | 'update' | 'rollback' | 'remove'; state: 'ready' | 'noop'; package: string; current: string; target: string; source: string; command: string; steps: string[]; effects: string[]; executes: boolean; sentence: string; checkedAt: number }

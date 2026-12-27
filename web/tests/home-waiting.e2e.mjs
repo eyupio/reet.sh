@@ -18,9 +18,9 @@ function fixture(){
  const base={agentId:'a1',tool:'claude',model:'m',structured:true,createdAt:now-3*3600000,exitCode:null,dir:'/work'}
  const sessions=[
   {...base,id:sid,title:'Export API · code',tool:'opencode',model:'working-model',state:'running',updatedAt:now,projectId:'p1'},
-  {...base,id:psid,title:'Stages when collapsed · code',state:'running',updatedAt:now,projectId:'p1',attention:'waiting',attentionSource:'chat',changedSinceSeen:true,bellAt:now-30*MIN,pendingPermission:{permissionId:'perm-pipe00000001',title:'Run a command',command:'npm run check',path:'',truncated:false,queued:0}},
+  {...base,id:psid,title:'Stages when collapsed · code',state:'running',updatedAt:now,projectId:'p1',attention:'waiting',attentionSource:'chat',changedSinceSeen:true,bellAt:now-30*MIN,pendingPermission:{permissionId:'perm-pipe00000001',title:'Run a command',command:'npm run check',path:'',truncated:false,queued:0,closesAt:now+60*MIN}},
   // A session that asked a question, one that finished and has not been seen, and one that failed.
-  {...base,id:'ask-session',title:'Portal sign-in copy',state:'running',updatedAt:now-10*MIN,projectId:'p2',attention:'waiting',attentionSource:'chat',changedSinceSeen:true,bellAt:now-10*MIN,pendingQuestion:{questionId:'q1',message:'Which wording for the expired-link page?',truncated:false,queued:0}},
+  {...base,id:'ask-session',title:'Portal sign-in copy',state:'running',updatedAt:now-10*MIN,projectId:'p2',attention:'waiting',attentionSource:'chat',changedSinceSeen:true,bellAt:now-10*MIN,pendingQuestion:{questionId:'q1',message:'Which wording for the expired-link page?',truncated:false,queued:0,closesAt:now+60*MIN}},
   {...base,id:'done-session',title:'Rename tunlx hosts',state:'running',updatedAt:now-15*MIN,projectId:'p2',attention:'finished',attentionSource:'chat',changedSinceSeen:true},
   {...base,id:'failed-session',title:'Speed up the runner pool',state:'exited',exitCode:2,updatedAt:now-20*MIN,projectId:'p2',attention:'failed',attentionSource:'terminal',changedSinceSeen:true},
  ]
@@ -125,6 +125,8 @@ try{
    await expect(permit.getByRole('button',{name:'Allow once'})).toBeVisible()
    await expect(permit.getByRole('button',{name:'Deny'})).toBeVisible()
    await expect(permit).toContainText('npm run check')
+   // An approval and a question both say when they close.
+   for(const item of [permit,entries(page).filter({hasText:'Portal sign-in copy'})])await expect(item).toContainText(/Closes in \d+ minutes\. If nobody answers, the agent stops\./)
    // Every Factory item names its stages: the dots carry the caption.
    for(const title of ['Export docs','Export API','Stages when collapsed'])await expect(entries(page).filter({hasText:title}).locator('.caption')).toBeVisible()
    await expect(entries(page).filter({hasText:'Export API'}).locator('.caption')).toHaveText('Code · 1 of 3 · next Review')
@@ -283,6 +285,7 @@ try{
    await expect(pop.getByRole('link',{name:/^Open .+ in the Factory$/})).toHaveCount(3)
    await expect(pop.locator('.item',{hasText:'Export docs'}).getByRole('link',{name:'Open Export docs in the Factory',exact:true})).toHaveAttribute('href',`/factory?pipeline=${oid}.c`)
    await expect(pop.locator('.item',{hasText:'Stages when collapsed'}).getByRole('button',{name:'Allow once'})).toBeVisible()
+   await expect(pop.locator('.item',{hasText:'Stages when collapsed'})).toContainText(/Closes in \d+ minutes\./)
    await page.screenshot({path:`${shots}/home-bell-1440-${theme}.png`})
    await page.keyboard.press('Escape')
    // Every row is as wide as the list; the chips and the stages each start at one left edge.

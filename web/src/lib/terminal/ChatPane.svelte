@@ -4,6 +4,7 @@
  import { fly } from 'svelte/transition'
  import { checkQuestionDraft, endedReason, reattachCopy, diffCounts, displayPath, dropQueuedPrompt, editQueuedPrompt, emptyDraft, enqueuePrompt, fieldLabel, formatDuration, initialChat, isWorking, own, pendingPermissions, pendingQuestions, promoteQueuedPrompt, rejectLabel, summarizeAnswers, thoughtPreview, toolLabel, toolState, approvalOutcome, foldApprovals, toolTarget, type ChatState, type ChatItem, type QueuedPrompt, type QuestionAnswers, type QuestionDraft } from '../chat'
  import { signalAttentionChanged } from '../attentionSignal'
+ import ClosesIn from '../shell/ClosesIn.svelte'
  import { composerPrefill } from '../sessions/composerPrefill'
  import { prefillText } from '../sessions/fixMessages'
  import { alreadyThere } from '../sessions/fixDelivery'
@@ -979,6 +980,7 @@ const promptBlocked = $derived(!!locked || reattaching || sending || uploading |
       {#if item.decision}
        <p class="decision">{approvalOutcome(item).note}</p>
       {:else}
+       {#if session.pendingPermission?.permissionId === item.permissionId}<ClosesIn closesAt={session.pendingPermission.closesAt} />{/if}
        <div class="approval-actions">
         <button type="button" class="btn" disabled={!!locked || !!answering} title={locked || undefined} onclick={() => void answer(item.permissionId, false)}>{rejectLabel(tool)}</button>
         <button type="button" class="btn primary" disabled={!!locked || !!answering || item.truncated} title={locked || undefined} onclick={() => void answer(item.permissionId, true)}>Allow once</button>
@@ -1043,6 +1045,7 @@ const promptBlocked = $derived(!!locked || reattaching || sending || uploading |
        {/if}
       {/each}
       {#if questionNote[item.questionId]}<p class="notice bad" role="alert">{questionNote[item.questionId]}</p>{/if}
+      {#if session.pendingQuestion?.questionId === item.questionId}<ClosesIn closesAt={session.pendingQuestion.closesAt} />{/if}
       <div class="approval-actions">
        <button type="button" class="btn" disabled={!!asking} title="Stops what the agent was doing" onclick={() => void respondQuestion(item, 'cancel')}>Cancel question</button>
        <button type="button" class="btn" disabled={!!locked || !!asking} title={locked || 'Let the agent carry on without an answer'} onclick={() => void respondQuestion(item, 'decline')}>Skip</button>

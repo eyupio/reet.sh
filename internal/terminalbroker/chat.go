@@ -162,7 +162,10 @@ type chatLog struct {
 	pending   map[string]struct{}
 	queue     []terminalproto.ACPEvent
 	// questions are the typed questions still waiting, oldest first, for the Needs you summary.
-	questions   []terminalproto.ACPEvent
+	questions []terminalproto.ACPEvent
+	// asked is when each approval and question first came, keyed as pending is. A machine that reconnects sends them
+	// again, which must not move the time they close.
+	asked       map[string]int64
 	waitingAt   int64
 	updatedAt   int64
 	completedAt int64
@@ -202,7 +205,31 @@ const (
 )
 
 func newChatLog() *chatLog {
-	return &chatLog{subs: map[int]chan ChatEvent{}, pending: map[string]struct{}{}}
+	return &chatLog{subs: map[int]chan ChatEvent{}, pending: map[string]struct{}{}, asked: map[string]int64{}}
+}
+
+// noteAsked keeps when a request first came and forgets one that is answered or closed. The caller holds l.mu.
+func (l *chatLog) noteAsked(event terminalproto.ACPEvent, at int64) {
+	key := event.PermissionID
+	if event.QuestionID != "" {
+		key = "q:" + event.QuestionID
+	}
+	switch event.Kind {
+	case "permission", "question":
+		if l.asked[key] == 0 {
+			l.asked[key] = at
+		}
+	case "permission_resolved", "permission_cancelled", "question_resolved", "question_cancelled":
+		delete(l.asked, key)
+	}
+}
+
+// closesAt is when the machine closes a request unanswered, 0 when it is not known when it came.
+func (l *chatLog) closesAt(key string) int64 {
+	if at := l.asked[key]; at > 0 {
+		return at + terminalproto.RequestAnswerLimit.Milliseconds()
+	}
+	return 0
 }
 
 func (l *chatLog) publish(event terminalproto.ACPEvent) { l.publishEvent(event, true) }
@@ -231,6 +258,7 @@ func (l *chatLog) publishEvent(event terminalproto.ACPEvent, startsTurn bool) {
 	}()
 	l.live = true
 	l.updatedAt = nowMs
+	l.noteAsked(event, nowMs)
 	switch event.Kind {
 	case "user":
 		if !startsTurn {
@@ -625,13 +653,13 @@ func (b *Broker) ApplyChatAttention(uid int64, s *store.TerminalSession) {
 			s.PendingPermission = &store.PendingPermission{
 				PermissionID: first.PermissionID, Title: first.Title, ToolKind: first.ToolKind,
 				Command: cmd, Path: first.Path, Truncated: first.Truncated || shortened,
-				Queued: len(l.queue) - 1,
+				Queued: len(l.queue) - 1, ClosesAt: l.closesAt(first.PermissionID),
 			}
 		}
 		if len(l.questions) > 0 && l.questions[0].Question != nil {
 			first := l.questions[0]
 			message, shortened := previewText(first.Question.Message, 240)
-			s.PendingQuestion = &store.PendingQuestion{QuestionID: first.QuestionID, Message: message, Truncated: shortened, Queued: len(l.questions) - 1}
+			s.PendingQuestion = &store.PendingQuestion{QuestionID: first.QuestionID, Message: message, Truncated: shortened, Queued: len(l.questions) - 1, ClosesAt: l.closesAt("q:" + first.QuestionID)}
 		}
 		if l.waitingAt > s.BellAt {
 			s.BellAt = l.waitingAt
@@ -805,6 +833,7 @@ func (l *chatLog) loadLocked() {
 		}
 		l.events = append(l.events, ChatEvent{Seq: e.Seq, ACPEvent: event, size: len(e.Event)})
 		l.bytes += len(e.Event)
+		l.noteAsked(event, e.At)
 	}
 	if len(l.events) == 0 {
 		return

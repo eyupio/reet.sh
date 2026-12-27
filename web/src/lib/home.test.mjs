@@ -9,7 +9,7 @@ const attention = `data:text/javascript;base64,${Buffer.from(compileTs(readFileS
 const time = `data:text/javascript;base64,${Buffer.from(compileTs(readFileSync(new URL('./time.ts', import.meta.url), 'utf8'))).toString('base64')}`
 const compiled = compileTs(source).replace("from './attention'", `from '${attention}'`).replace("from './time'", `from '${time}'`)
 const h = await import(`data:text/javascript;base64,${Buffer.from(compiled).toString('base64')}`)
-const { fleetCards, sessionOwners, inFlight, rowSubtitle, stateWord, needsYou, needingIds, attentionCount, announceWaiting, reporting, sessionTabTitle, titleWithAttention } = h
+const { fleetCards, sessionOwners, inFlight, rowSubtitle, stateWord, needsYou, closesWords, needingIds, attentionCount, announceWaiting, reporting, sessionTabTitle, titleWithAttention } = h
 
 const NOW = 1_800_000_000_000
 const MIN = 60_000, HOUR = 60 * MIN
@@ -247,15 +247,24 @@ test('needs you is empty and the count is 0', () => {
 })
 
 test('a waiting chat card carries its earliest approval, and a terminal card carries none', () => {
-  const pending = { permissionId: 'p1', title: 'go test', command: 'go test ./...', path: '', truncated: false, queued: 2 }
+  const pending = { permissionId: 'p1', title: 'go test', command: 'go test ./...', path: '', truncated: false, queued: 2, closesAt: NOW + MIN }
   const cards = needsYou([
-    session('c1', 'a1', 'running', { attention: 'waiting', attentionSource: 'chat', bellAt: NOW - MIN, changedSinceSeen: true, pendingPermission: { permissionId: 'p1', title: 'go test', command: 'go test ./...', queued: 2 } }),
+    session('c1', 'a1', 'running', { attention: 'waiting', attentionSource: 'chat', bellAt: NOW - MIN, changedSinceSeen: true, pendingPermission: { permissionId: 'p1', title: 'go test', command: 'go test ./...', queued: 2, closesAt: NOW + MIN } }),
     session('t1', 'a1', 'running', { attention: 'waiting', attentionSource: 'terminal', bellAt: NOW - 2 * MIN, changedSinceSeen: true }),
     session('c2', 'a1', 'running', { attention: 'waiting', attentionSource: 'chat', bellAt: NOW - 3 * MIN, changedSinceSeen: true, pendingPermission: { permissionId: 'p9', truncated: true } }),
   ], NOW)
   assert.deepEqual(cards.find(c => c.sessionId === 'c1').approval, pending)
   assert.equal(cards.find(c => c.sessionId === 't1').approval, undefined)
   assert.deepEqual(cards.find(c => c.sessionId === 'c2').approval, { permissionId: 'p9', title: 'A tool call', command: '', path: '', truncated: true, queued: 0 })
+})
+
+test('a waiting request says how long it has, never more than there is', () => {
+  const words = left => closesWords(NOW + left, NOW)
+  assert.equal(words(5 * MIN), 'Closes in 5 minutes. If nobody answers, the agent stops.')
+  assert.equal(words(5 * MIN - 1), 'Closes in 4 minutes. If nobody answers, the agent stops.')
+  assert.equal(words(MIN), 'Closes in 1 minute. If nobody answers, the agent stops.')
+  assert.equal(words(MIN - 1), 'Closes in under a minute. If nobody answers, the agent stops.')
+  assert.equal(words(0), 'The time to answer is up, so the agent stops.')
 })
 
 test('a terminal dialog is carried on its card as a question, seen or not', () => {

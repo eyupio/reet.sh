@@ -76,7 +76,7 @@ func (o Options) permissionTimeout() time.Duration {
 	if o.PermissionTimeout > 0 {
 		return o.PermissionTimeout
 	}
-	return 5 * time.Minute
+	return terminalproto.RequestAnswerLimit
 }
 func (o Options) backgroundHold() time.Duration {
 	if o.BackgroundHold > 0 {

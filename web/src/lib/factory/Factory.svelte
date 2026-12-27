@@ -7,12 +7,12 @@
   import { CATALOGUE } from '../catalogue'
   import { chatAnswer, chatToolName, folderProjectList, listFolderProjects, listProjectGroups, machineHealth, terminalMachines, terminalSessions, TerminalError, type FolderProject, type ProjectGroup, type SessionStart, type TerminalSession } from '../terminal/api'
   import { UnauthorizedError } from '../api'
-  import { projectRunning, projectWorktrees } from '../home'
+  import { approvalOf, projectRunning, projectWorktrees } from '../home'
   import { clampRailWidth, RAIL_DEFAULT, readWidth } from '../shell/workspaceLayout'
   import ProjectRailHost from '../home/ProjectRailHost.svelte'
   import { GAFFER_GOALS_CHANGED } from '../gafferContext'
   import { onAttentionChanged, signalAttentionChanged } from '../attentionSignal'
-  import { deliveryAnchor, pipelineAnchor, stageInSentence, stageKey, stageName, outcomeFinished, pipelineFinished, strayStageGoal, runMode, type NeedChoice } from '../gafferOutcome'
+  import { deliveryAnchor, pipelineAnchor, stageInSentence, stageKey, stageName, outcomeFinished, pipelineFinished, strayStageGoal, runMode, sendBackStage, type NeedChoice } from '../gafferOutcome'
   import { sourceLabel } from '../clineSource'
   import { planEntries, type MachineAccounts } from '../agentAccounts'
   import { machinePlans, PLAN_REFRESH } from '../planLimits'
@@ -228,10 +228,13 @@
     const timer = setInterval(() => { clock = Date.now(); refresh() }, 5000)
     const changed = () => void load()
     window.addEventListener(GAFFER_GOALS_CHANGED, changed)
+    // A tab left in the background read nothing, so what it shows is old: it is read again as soon as it is looked at.
+    const shown = () => { if (!document.hidden) { clock = Date.now(); refresh(); void loadRail() } }
+    document.addEventListener('visibilitychange', shown)
     // Something was answered or done elsewhere (the bell, another surface): the list and the sessions' approvals are read
     // again at once. A signal this page sent itself while busy is skipped: the action reads again when it ends.
     const offAttention = onAttentionChanged(() => { if (busy) { missed = true; return } heard = true; queueMicrotask(() => { heard = false }); void load(); void loadRail(true) })
-    return () => { offAttention(); epoch++; controller?.abort(); life.abort(); clearInterval(timer); clearInterval(railTimer); query.removeEventListener('change', resized); small.removeEventListener('change', resized); window.removeEventListener(GAFFER_GOALS_CHANGED, changed) }
+    return () => { offAttention(); epoch++; controller?.abort(); life.abort(); clearInterval(timer); clearInterval(railTimer); query.removeEventListener('change', resized); small.removeEventListener('change', resized); window.removeEventListener(GAFFER_GOALS_CHANGED, changed); document.removeEventListener('visibilitychange', shown) }
   })
   function leaveWizard(cancel = false) {
     if (cancel && history.state?.fromHome && !outcomeAddTo) {
@@ -564,7 +567,7 @@
   const held = $derived(new Map((sessions ?? []).flatMap(session => session.pendingPermission?.permissionId ? [[session.id, session.pendingPermission] as const] : [])))
   const approvalFor = (sessionId: string | undefined) => {
     const p = sessionId ? held.get(sessionId) : undefined
-    return p ? { permissionId: p.permissionId, title: p.title || 'A tool call', command: p.command ?? '', path: p.path ?? '', truncated: !!p.truncated, queued: p.queued ?? 0 } : undefined
+    return p ? approvalOf(p) : undefined
   }
   // What waits and works in each project, whatever the page is narrowed to: the picker and the wide rail both say it.
   const projectCounts = $derived.by(() => {
@@ -873,7 +876,7 @@
 {#if deleting}<ConfirmDialog title={`Delete “${short(deleting.objective)}”?`} body="This erases the outcome, its report and its totals from reet for good. The sessions and pull requests it started are not touched. To keep the record out of sight instead, archive it." confirmLabel="Delete outcome" danger oncancel={() => deleting = null} onconfirm={() => deleting && void putAway(deleting, 'delete')}/>{/if}
 {#if deletingPipeline}<ConfirmDialog title={`Delete “${short(deletingPipeline.piece.title)}”?`} body="This erases this pipeline from its outcome for good. Its session and pull request are not touched. To keep the record out of sight instead, archive it." confirmLabel="Delete pipeline" danger oncancel={() => deletingPipeline = null} onconfirm={() => deletingPipeline && void putPipelineAway(deletingPipeline.record, deletingPipeline.piece, 'delete')}/>{/if}
 {#if adding}<AddPipelines record={adding} proposals={chosenProposals(adding)} {busy} error={dialogError} oncancel={() => adding = null} onconfirm={(pipelines, pathway) => void add(pipelines, pathway)}/>{/if}
-{#if sending}{@const upTo = Math.min(sending.piece.stage ?? 0, (sending.piece.stages?.length ?? 1) - 1)}<PipelineNote title={`Send “${sending.piece.title}” back`} intro="The stage you choose, and every stage after it, is done again in a fresh agent session in the same folder and branch. The agent is told your reason. Nothing already committed is undone." label="Why it is going back" placeholder="The review found the export leaks other tenants’ rows." confirmLabel="Send back" stages={[...new Map((sending.piece.stages ?? []).slice(0, upTo + 1).map(item => [stageKey(item), stageName(item)]))].map(([kind, label]) => ({ kind, label }))} {busy} error={dialogError} oncancel={() => sending = null} onconfirm={(text, stage) => void sendBack(text, stage)}/>{/if}
+{#if sending}{@const upTo = Math.min(sending.piece.stage ?? 0, (sending.piece.stages?.length ?? 1) - 1)}<PipelineNote title={`Send “${sending.piece.title}” back`} intro="The stage you choose, and every stage after it, is done again in a fresh agent session in the same folder and branch. The agent is told your reason. Nothing already committed is undone." label="Why it is going back" placeholder="The review found the export leaks other tenants’ rows." confirmLabel="Send back" from={sendBackStage((sending.piece.stages ?? []).slice(0, upTo + 1))} stages={[...new Map((sending.piece.stages ?? []).slice(0, upTo + 1).map(item => [stageKey(item), stageName(item)]))].map(([kind, label]) => ({ kind, label }))} {busy} error={dialogError} oncancel={() => sending = null} onconfirm={(text, stage) => void sendBack(text, stage)}/>{/if}
 {#if yoloAsk}<ConfirmDialog title="Put this whole run on YOLO?" body="Its agents will act without asking you, and Gaffer will take the decisions when a stage stops: in the session each pipeline has in hand now, and in every stage still to start. Commands run and files change with no approval from you. A stage you have set to Ask me keeps asking. Each pipeline still stops at Ready to merge unless you have separately let it merge by itself on YOLO. You can switch back at any time." confirmLabel="Switch to YOLO" oncancel={() => { yoloAsk = null; yoloAllow = null }} onconfirm={() => { const record = yoloAsk!, allow = yoloAllow; void setYolo(record, true, true, allow) }}/>{/if}
 {#if approvalsAsk}<ConfirmDialog title="Let this run’s agents act without asking?" body="Commands run and files change with no approval from you: in the session each pipeline has in hand now, and in every stage still to start. A stage you have set to Ask me keeps asking. Who decides when a stage stops does not change. Each pipeline still stops at Ready to merge unless you separately let it merge by itself on YOLO. You can switch back at any time." confirmLabel="Switch to YOLO" oncancel={() => approvalsAsk = null} onconfirm={() => void setApprovals(approvalsAsk!, true, true)}/>{/if}
 {#if yoloMerge}<ConfirmDialog title={`Let “${yoloMerge.piece.title}” merge by itself on YOLO?`} body="This pipeline’s agent runs on YOLO: it acts without asking you. If it may also merge by itself, nothing stops for you between the code and the merge. It still merges only once every check passes, no review thread is open and there are no conflicts. A merge cannot be undone from here." confirmLabel="Let it merge by itself" oncancel={() => yoloMerge = null} onconfirm={() => { const { record, piece } = yoloMerge!; void mergeMode(record, piece, true, true) }}/>{/if}

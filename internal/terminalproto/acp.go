@@ -603,6 +603,11 @@ func ValidACPPrompt(text string, images []string) bool {
 	return (ACPPrompt{Text: text, Images: images}).valid()
 }
 
+// RequestAnswerLimit is how long an agent's approval or question waits for the
+// person before the machine closes it and stops the turn. The controller tells
+// the person when that is.
+const RequestAnswerLimit = 5 * time.Minute
+
 // ValidPermissionID accepts the machine-generated approval id in a URL.
 func ValidPermissionID(s string) bool { return validACPID(s) }
 

@@ -41,10 +41,11 @@ function fixture(){
  }
  return{routes,outcome,box,row}
 }
-async function open(width,{theme='light',height,hash='',tweak,scale}={}){
+async function open(width,{theme='light',height,hash='',tweak,scale,before}={}){
  const f=fixture();tweak?.(f)
  const w=await openWorkspace(browser,{width,height:height??(width<500?844:1000),theme,touch:width<1000,routes:f.routes,scale})
  await w.page.addInitScript(()=>{window.EventSource=class{addEventListener(){}close(){}}})
+ await before?.(w.page)
  await w.page.goto(`${base}/factory${hash}`)
  return{f,w,page:w.page}
 }
@@ -402,6 +403,46 @@ try{
    }finally{await w.context.close()}
   })
  }
+ // An approval says when it closes: the machine stops the agent when nobody answers, and the page used to say nothing.
+ for(const [width,theme] of [[1280,'light'],[390,'dark']]){
+  await step(`an approval says when it closes at ${width} px`,async()=>{
+   const {f,w,page}=await open(width,{theme,tweak:f=>{approval(f);f.routes['/api/v2/terminal/sessions'].sessions[0].pendingPermission.closesAt=Date.now()+210000}})
+   try{
+    const place=width<1100?page.locator(`#pipeline-${oid}-a`):page.getByRole('group',{name:'What do you want to do?',exact:true})
+    await expect(place).toContainText('Closes in 3 minutes. If nobody answers, the agent stops.')
+    await place.scrollIntoViewIfNeeded();await page.screenshot({path:`${shots}/approval-closes-${width}.png`})
+    // It counts down by itself, and the last minute stands out.
+    f.routes['/api/v2/terminal/sessions'].sessions[0].pendingPermission.closesAt=Date.now()+50000
+    await expect(place.locator('.closes.soon')).toHaveText('Closes in under a minute. If nobody answers, the agent stops.',{timeout:15000})
+    expect(await sideways(page)).toBeLessThanOrEqual(width)
+    expect(w.errors).toEqual([]);expect(w.state.unexpected).toEqual([])
+   }finally{await w.context.close()}
+  })
+ }
+ // A tab in the background reads nothing. Looked at again it is read at once, not on the next tick: the clock stands still here.
+ await step('a tab that comes back is read at once',async()=>{
+  const {f,w,page}=await open(1280,{before:page=>page.clock.install()})
+  try{
+   const hide=hidden=>page.evaluate(hidden=>{Object.defineProperty(document,'hidden',{configurable:true,get:()=>hidden});document.dispatchEvent(new Event('visibilitychange'))},hidden)
+   await expect(page.getByRole('heading',{name:'Export API',level:2,exact:true})).toBeVisible()
+   await hide(true);await page.clock.pauseAt(new Date(Date.now()+60000))
+   f.outcome.sessions[0].title='Export API, renamed';f.outcome.revision++
+   await hide(false)
+   await expect(page.getByRole('heading',{name:'Export API, renamed',level:2,exact:true})).toBeVisible()
+   expect(w.errors).toEqual([]);expect(w.state.unexpected).toEqual([])
+  }finally{await w.context.close()}
+ })
+ // From Ready to merge, sending back starts on the code: the merge stage does no work again.
+ await step('sending back from Ready to merge starts on the code',async()=>{
+  const {w,page}=await open(1280,{hash:`?pipeline=${oid}.c`})
+  try{
+   const bar=page.getByRole('group',{name:'What do you want to do?',exact:true})
+   await bar.getByRole('button',{name:'Send back…',exact:true}).click()
+   const again=page.getByRole('dialog',{name:'Send “Export docs” back',exact:true}).getByRole('combobox',{name:'Stage to do again',exact:true})
+   await expect(again).toHaveValue('code');await expect(again.getByRole('option')).toHaveText(['Code','Review','Merge'])
+   expect(w.errors).toEqual([]);expect(w.state.unexpected).toEqual([])
+  }finally{await w.context.close()}
+ })
  // F4: the card says Gaffer's recommendation in the detail's words and marks the filled button; without advice it is as before.
  await step('the waiting card says what Gaffer recommends',async()=>{
   const {w,page}=await open(834)

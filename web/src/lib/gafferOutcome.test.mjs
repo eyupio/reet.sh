@@ -398,6 +398,16 @@ test('a stage the person moved on is marked, and the agent line says how long it
   assert.deepEqual(o.agentActivity(undefined, now), { text: '', quiet: false })
 })
 
+test('sending back starts on the stage in hand, or on the code when that stage does no work again', () => {
+  const stages = kinds => kinds.map(kind => ({ kind }))
+  assert.equal(o.sendBackStage(stages(['plan', 'code', 'review'])), 'review')
+  assert.equal(o.sendBackStage(stages(['plan', 'code', 'pr', 'verify', 'merge'])), 'code')
+  assert.equal(o.sendBackStage(stages(['code', 'verify'])), 'code')
+  assert.equal(o.sendBackStage([{ kind: 'custom', name: 'Translate' }, { kind: 'merge' }]), 'Translate')
+  assert.equal(o.sendBackStage(stages(['merge'])), 'merge')
+  assert.equal(o.sendBackStage([]), '')
+})
+
 test('a pipeline that needs the person says why and offers what they can do, the likeliest first', () => {
   const ids = need => need.choices.map(choice => choice.id)
   const waiting = o.needsYou({ state: 'needs_user', note: 'n', waitingOnWorker: true }, undefined, false)
@@ -408,6 +418,9 @@ test('a pipeline that needs the person says why and offers what they can do, the
   assert.equal(failed.why, 'Gaffer’s review of this stage did not finish: Overloaded. It will not run again by itself.')
   assert.equal(o.needsYou({ state: 'needs_user', note: 'The Gaffer review was interrupted, cancelled or failed. It will not be repeated automatically.', reviewFailed: true }, undefined, false).why, 'The Gaffer review was interrupted, cancelled or failed. It will not be repeated automatically.')
   assert.deepEqual(ids(o.needsYou({ state: 'limit', note: 'The review budget is used.' }, undefined, false)), ['budget', 'move'])
+  // An expired request's note names the button that is there, not "resume the goal", which no button says.
+  assert.equal(o.needsYou({ state: 'needs_user', note: 'The working model’s request waited for you until it expired, and its turn stopped. Read what it asked in its session, then resume the goal: Gaffer reviews where it stopped and can set it going again.' }, undefined, false).why,
+    'The working model’s request waited for you until it expired, and its turn stopped. Read what it asked in its session, then have Gaffer look again: Gaffer reviews where it stopped and can set it going again.')
   const idle = o.needsYou({ state: 'needs_user', note: 'long note', noStep: true }, undefined, true)
   assert.deepEqual(ids(idle), ['again', 'tell', 'move', 'restart', 'open']); assert.equal(idle.choices[2].label, 'Finish this stage'); assert.match(idle.why, /chose no next step/)
   const asked = o.needsYou({ state: 'needs_user', note: 'Gaffer needs your decision. Read its latest review.' }, 'Gaffer brought a question back to you.', false)

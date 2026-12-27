@@ -6,6 +6,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 	"unicode/utf8"
 
 	"github.com/eyupio/reet.sh/internal/store"
@@ -233,6 +234,55 @@ func TestWaitingQuestionsAreSummarizedForNeedsYou(t *testing.T) {
 	got = attentionOf(t, b, uid, s.ID)
 	if got.Attention != "waiting" || got.PendingPermission == nil || got.PendingQuestion != nil {
 		t.Fatalf("a stale question resurfaced: question %+v permission %+v", got.PendingQuestion, got.PendingPermission)
+	}
+}
+
+// The card says when a request closes: five minutes after it first came, whatever sends it again.
+func TestAWaitingRequestSaysWhenItCloses(t *testing.T) {
+	b, p, uid, agent := chatFixture(t)
+	s := chatSession(t, b, uid, agent)
+	limit := terminalproto.RequestAnswerLimit.Milliseconds()
+	permission := terminalproto.ACPEvent{Kind: "permission", PermissionID: "permission-0123456789", Title: "run tests", ToolKind: "execute", Command: "go test ./..."}
+	question := terminalproto.ACPEvent{Kind: "question", QuestionID: brokerQuestionID, Question: brokerQuestion()}
+	before := time.Now().UnixMilli()
+	receive(t, p, s.ID, permission)
+	receive(t, p, s.ID, question)
+	after := time.Now().UnixMilli()
+	first := attentionOf(t, b, uid, s.ID)
+	for name, at := range map[string]int64{"approval": first.PendingPermission.ClosesAt, "question": first.PendingQuestion.ClosesAt} {
+		if at < before+limit || at > after+limit {
+			t.Fatalf("the %s closes at %d, asked between %d and %d", name, at, before, after)
+		}
+	}
+
+	same := func(when string) {
+		t.Helper()
+		time.Sleep(5 * time.Millisecond)
+		receive(t, p, s.ID, permission)
+		receive(t, p, s.ID, question)
+		got := attentionOf(t, b, uid, s.ID)
+		if got.PendingPermission == nil || got.PendingQuestion == nil {
+			t.Fatalf("%s lost a request: %+v %+v, attention %q", when, got.PendingPermission, got.PendingQuestion, got.Attention)
+		}
+		if got.PendingPermission.ClosesAt != first.PendingPermission.ClosesAt || got.PendingQuestion.ClosesAt != first.PendingQuestion.ClosesAt {
+			t.Fatalf("%s moved the closing time: approval %d to %d, question %d to %d", when, first.PendingPermission.ClosesAt, got.PendingPermission.ClosesAt, first.PendingQuestion.ClosesAt, got.PendingQuestion.ClosesAt)
+		}
+	}
+	same("a machine that reconnected")
+	// A controller that restarts knows only what is stored.
+	b.chatLog(uid, s.ID).close()
+	b.mu.Lock()
+	delete(b.chats, chatKey{uid, s.ID})
+	b.mu.Unlock()
+	attentionOf(t, b, uid, s.ID)
+	same("a restarted controller")
+
+	// The same request answered and asked anew has its own five minutes.
+	allow := true
+	receive(t, p, s.ID, terminalproto.ACPEvent{Kind: "permission_resolved", PermissionID: permission.PermissionID, Allow: &allow})
+	receive(t, p, s.ID, permission)
+	if got := attentionOf(t, b, uid, s.ID); got.PendingPermission.ClosesAt <= first.PendingPermission.ClosesAt {
+		t.Fatalf("a new request kept the old closing time %d", got.PendingPermission.ClosesAt)
 	}
 }
 

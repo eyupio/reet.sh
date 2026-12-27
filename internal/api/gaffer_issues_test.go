@@ -87,7 +87,7 @@ func TestLabelledIssuesWaitOnTheFactoryPage(t *testing.T) {
 // An issue is read again when it is started, so what the form shows is what is on GitHub.
 func TestAnIssueIsReadWholeBeforeItsOutcome(t *testing.T) {
 	f := browseAPIFixture(t, issueCaps())
-	if code, _, _ := f.get(t, f.cookie, "/api/v2/gaffer/issues/9"); code != 404 {
+	if code, _, _ := f.get(t, f.cookie, "/api/v2/gaffer/issues/9?repo=acme/site"); code != 404 {
 		t.Fatal("without a project that shows issues:", code)
 	}
 	p := issueProject(t, f)
@@ -95,16 +95,22 @@ func TestAnIssueIsReadWholeBeforeItsOutcome(t *testing.T) {
 	f.answering(func(terminalproto.Body) terminalproto.Body {
 		return terminalproto.RepoIssuesResult{Issues: []terminalproto.RepoIssue{issue}}
 	})
-	code, out, raw := f.get(t, f.cookie, "/api/v2/gaffer/issues/9")
+	code, out, raw := f.get(t, f.cookie, "/api/v2/gaffer/issues/9?repo=acme/site")
 	if code != 200 || out["projectId"] != p.ID || out["repo"] != "acme/site" || out["text"] != "Please add it." || out["cut"] != true || out["author"] != "ada" || out["revision"] != issueRevision(issue) {
 		t.Fatal(code, raw)
 	}
+	sent := len(f.sentRequests())
+	for _, other := range []string{"", "?repo=acme/other"} {
+		if code, _, _ = f.get(t, f.cookie, "/api/v2/gaffer/issues/9"+other); code != 409 || len(f.sentRequests()) != sent {
+			t.Fatal("an issue of another repository was read:", code)
+		}
+	}
 	issue.Labelled = false
-	if code, out, _ = f.get(t, f.cookie, "/api/v2/gaffer/issues/9"); code != 409 || out["error"] != "Issue #9 no longer has the label reet." {
+	if code, out, _ = f.get(t, f.cookie, "/api/v2/gaffer/issues/9?repo=acme/site"); code != 409 || out["error"] != "Issue #9 no longer has the label reet." {
 		t.Fatal(code, out)
 	}
 	issue.Open = false
-	if code, out, _ = f.get(t, f.cookie, "/api/v2/gaffer/issues/9"); code != 409 || out["error"] != "Issue #9 is closed on GitHub now." {
+	if code, out, _ = f.get(t, f.cookie, "/api/v2/gaffer/issues/9?repo=acme/site"); code != 409 || out["error"] != "Issue #9 is closed on GitHub now." {
 		t.Fatal(code, out)
 	}
 	if code, _, _ = f.get(t, f.cookie, "/api/v2/gaffer/issues/0"); code != 404 {

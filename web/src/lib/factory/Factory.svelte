@@ -216,7 +216,8 @@
     } finally { issueBusy = false }
   }
   const startIssue = (issue: FactoryIssue) => issueAct(async () => {
-    const whole = await readGafferIssue(issue.number, bounded())
+    // The server gives the machine 40 s to answer, and then says why there is none.
+    const whole = await readGafferIssue(issues?.repo ?? '', issue.number, AbortSignal.any([life.signal, AbortSignal.timeout(45_000)]))
     if (life.signal.aborted || outcomeOpen) return
     const { objective, shortened } = issueObjective(whole)
     openOutcome(whole.projectId, objective, { projectId: whole.projectId, repo: whole.repo, number: whole.number, title: whole.title || `Issue #${whole.number}`, revision: whole.revision, shortened })

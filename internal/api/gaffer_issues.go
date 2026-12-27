@@ -277,6 +277,11 @@ func (s *server) gafferIssue(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusNotFound, "No project shows GitHub issues now.")
 		return
 	}
+	// A number alone could name another repository's issue, if the label moved to another project since the page was read.
+	if !strings.EqualFold(r.URL.Query().Get("repo"), p.Repo()) {
+		writeErr(w, http.StatusConflict, "Another project shows GitHub issues now. Choose the issue from the new list.")
+		return
+	}
 	result, problem := s.askIssues(r.Context(), uid, p, number)
 	if problem != "" {
 		writeErr(w, http.StatusConflict, problem)

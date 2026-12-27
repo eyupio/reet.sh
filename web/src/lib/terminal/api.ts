@@ -890,7 +890,7 @@ export type ChatSetting = { id: string; category: 'model' | 'thought_level' | 'p
 export type ChatControls = { configuring: boolean; working: boolean; waiting: boolean; compacting: boolean; steering: boolean; model: string; options: ChatSetting[] }
 export type ChatControlAnswer = { controls: ChatControls; error?: string }
 export async function chatControls(id: string, signal?: AbortSignal): Promise<ChatControlAnswer> {
- return (await terminalRequest(`${chatURL(id)}/controls`, { signal })).json()
+ return (await terminalRequest(`${chatURL(id)}/controls`, { signal: within(signal) })).json()
 }
 /** What this chat's agent has reported using, from the controller's own record: no machine is asked. */
 export async function chatUsage(id: string, signal?: AbortSignal): Promise<ChatUsage> {
@@ -910,7 +910,7 @@ export async function chatSetting(id: string, configId: string, value: string): 
 }
 export type ServerQueuedMessage = { origin?:string;id: string; text: string; images: string[]; state: 'queued' | 'sending' | 'uncertain' | 'failed'; intent: string; note: string; revision: number }
 export async function chatQueue(id: string, signal?: AbortSignal): Promise<ServerQueuedMessage[]> {
- return (await (await terminalRequest(`${chatURL(id)}/queue`, { signal })).json()).queue
+ return (await (await terminalRequest(`${chatURL(id)}/queue`, { signal: within(signal) })).json()).queue
 }
 export async function chatEnqueue(id: string, requestId: string, text: string, images: string[]): Promise<void> {
  await terminalRequest(`${chatURL(id)}/queue`, { method: 'POST', signal: AbortSignal.timeout(CHAT_CALL_MS), body: JSON.stringify({ id: requestId, text, images }) })

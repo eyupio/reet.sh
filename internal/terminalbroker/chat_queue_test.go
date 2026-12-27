@@ -2,7 +2,9 @@ package terminalbroker
 
 import (
 	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/eyupio/reet.sh/internal/terminalproto"
 )
@@ -488,5 +490,204 @@ func TestAFailedMessageDoesNotHoldBackTheNextOne(t *testing.T) {
 	q, _ = b.st.TerminalQueueFor(uid, s.ID)
 	if len(prompts) != 1 || prompts[0] != "second" || len(q) != 1 || q[0].State != "failed" || q[0].Text != "first" {
 		t.Fatalf("the failed message held the next one back: prompts %v queue %+v", prompts, q)
+	}
+}
+
+// A turn that will not stop is ended by ending the agent's process, and the
+// chat is then reconnected in place. "Stop and send" already said what comes
+// next, so it goes without another press; an ordinary message waits for one.
+func TestStopAndSendGoesOnceTheChatItEndedIsReconnected(t *testing.T) {
+	for _, tc := range []struct {
+		action string
+		state  terminalproto.SessionState
+		ended  bool // a person ended the chat, so it is never reconnected
+		want   int
+	}{
+		{"stop", terminalproto.Exited, false, 1},
+		{"stop", terminalproto.Lost, false, 1},
+		{"stop", terminalproto.Exited, true, 0},
+		{"", terminalproto.Exited, false, 0},
+	} {
+		working, gone := true, false
+		prompts := 0
+		b, p, uid, agent := chatFixtureScript(t, nil, func(c *terminalproto.Capabilities) { c.ACPLiveControls, c.ChatReattach = true, true }, nil, func(m terminalproto.Message) (terminalproto.Body, bool) {
+			switch m.Body.(type) {
+			case *terminalproto.ACPControl:
+				if gone {
+					return terminalproto.Result{Code: terminalproto.NotFound}, true
+				}
+				return terminalproto.ACPControlResult{Controls: terminalproto.ACPControls{Working: working, Options: []terminalproto.ACPSetting{}}}, true
+			case *terminalproto.ACPPrompt:
+				prompts++
+			}
+			return nil, true
+		})
+		s := chatSession(t, b, uid, agent)
+		id := ID()
+		if err := b.st.EnqueueTerminalFor(uid, s.ID, id, "next", nil); err != nil {
+			t.Fatal(err)
+		}
+		if tc.action != "" {
+			q, _ := b.st.TerminalQueueFor(uid, s.ID)
+			if err := b.st.ChangeTerminalQueueFor(uid, s.ID, id, q[0].Revision, tc.action, "", false); err != nil {
+				t.Fatal(err)
+			}
+			b.stepChatQueue(uid, s.ID)
+			// The machine has lost the process before its row says so.
+			gone = true
+			b.stepChatQueue(uid, s.ID)
+		}
+		if err := b.st.ObserveTerminalStateFor(uid, agent, s.ID, p.Generation, tc.state, nil); err != nil {
+			t.Fatal(err)
+		}
+		if tc.ended {
+			if _, err := b.st.RequestTerminalEndFor(uid, agent, s.ID, ID()); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := b.failQueueIfClosed(uid, s.ID); err != nil {
+			t.Fatal(err)
+		}
+		q, err := b.st.TerminalQueueFor(uid, s.ID)
+		if err != nil || len(q) != 1 || tc.want == 1 && q[0].Note != "The chat ended. This is sent when it is reconnected." {
+			t.Fatalf("%+v: queue of the closed chat %+v %v", tc, q, err)
+		}
+		gone, working = false, false
+		if !tc.ended {
+			if err := b.st.ObserveTerminalStateFor(uid, agent, s.ID, p.Generation, terminalproto.Running, nil); err != nil {
+				t.Fatal(err)
+			}
+		}
+		b.stepChatQueue(uid, s.ID)
+		b.stepChatQueue(uid, s.ID)
+		if q, err = b.st.TerminalQueueFor(uid, s.ID); err != nil {
+			t.Fatal(err)
+		}
+		if prompts != tc.want || len(q) != 1-tc.want || tc.want == 0 && q[0].State != "failed" {
+			t.Fatalf("%+v: %d prompts, queue %+v", tc, prompts, q)
+		}
+	}
+}
+
+// A machine that brings a chat back by itself also brings back its queue,
+// whether or not a browser has the chat open.
+func TestAChatTheMachineReopensDrainsItsQueue(t *testing.T) {
+	var prompts atomic.Int32
+	b, p, uid, agent := chatFixtureScript(t, nil, func(c *terminalproto.Capabilities) { c.ACPLiveControls, c.ChatReattach = true, true }, nil, func(m terminalproto.Message) (terminalproto.Body, bool) {
+		switch m.Body.(type) {
+		case *terminalproto.ACPControl:
+			return terminalproto.ACPControlResult{Controls: terminalproto.ACPControls{Options: []terminalproto.ACPSetting{}}}, true
+		case *terminalproto.ACPPrompt:
+			prompts.Add(1)
+		}
+		return nil, true
+	})
+	s := chatSession(t, b, uid, agent)
+	b.publishChat(uid, s.ID, terminalproto.ACPEvent{Kind: "user", Text: "earlier"})
+	b.chatLog(uid, s.ID)
+	if err := b.st.EnqueueTerminalFor(uid, s.ID, ID(), "next", nil); err != nil {
+		t.Fatal(err)
+	}
+	q, _ := b.st.TerminalQueueFor(uid, s.ID)
+	if err := b.st.ChangeTerminalQueueFor(uid, s.ID, q[0].ID, q[0].Revision, "stop", "", false); err != nil {
+		t.Fatal(err)
+	}
+	for _, state := range []terminalproto.SessionState{terminalproto.Lost, terminalproto.Running} {
+		if err := b.observe(p, uid, agent, s.ID, p.Generation, state, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for deadline := time.Now().Add(5 * time.Second); prompts.Load() == 0; time.Sleep(5 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("the message still waits in a chat that is running again")
+		}
+	}
+}
+
+// Messages written while a chat was still starting were written before its
+// opening turn failed, so they wait for the person like any queued message.
+func TestAMessageSentOnAfterAFailedTurnStillWaits(t *testing.T) {
+	prompts := 0
+	b, _, uid, agent := chatFixtureScript(t, nil, func(c *terminalproto.Capabilities) { c.ACPLiveControls = true }, nil, func(m terminalproto.Message) (terminalproto.Body, bool) {
+		switch m.Body.(type) {
+		case *terminalproto.ACPControl:
+			return terminalproto.ACPControlResult{Controls: terminalproto.ACPControls{Options: []terminalproto.ACPSetting{}}}, true
+		case *terminalproto.ACPPrompt:
+			prompts++
+		}
+		return nil, true
+	})
+	s := chatSession(t, b, uid, agent)
+	b.publishChat(uid, s.ID, terminalproto.ACPEvent{Kind: "status", State: "error", Detail: "sign in"})
+	if err := b.EnqueueChat(uid, s.ID, ID(), "held by the start", nil); err != nil {
+		t.Fatal(err)
+	}
+	if q, _ := b.st.TerminalQueueFor(uid, s.ID); prompts != 0 || len(q) != 1 || q[0].State != "failed" {
+		t.Fatalf("%d prompts, queue %+v", prompts, q)
+	}
+}
+
+func TestANewTurnForgetsThatTheLastOneWasGivenUpOn(t *testing.T) {
+	l := newChatLog()
+	l.publish(terminalproto.ACPEvent{Kind: "status", State: "working"})
+	l.publish(terminalproto.ACPEvent{Kind: "status", State: "idle", Background: 1, Code: terminalproto.ACPCodeUnwatched})
+	l.publishEvent(terminalproto.ACPEvent{Kind: "user", Text: "next"}, false)
+	l.publish(terminalproto.ACPEvent{Kind: "status", State: "working"})
+	l.publish(terminalproto.ACPEvent{Kind: "status", State: "idle"})
+	if l.lastState != "finished" {
+		t.Fatalf("a clean turn ended as %q", l.lastState)
+	}
+}
+
+func TestAMessageTypedAfterAFailedTurnIsSent(t *testing.T) {
+	prompts := 0
+	b, _, uid, agent := chatFixtureScript(t, nil, func(c *terminalproto.Capabilities) { c.ACPLiveControls = true }, nil, func(m terminalproto.Message) (terminalproto.Body, bool) {
+		switch m.Body.(type) {
+		case *terminalproto.ACPControl:
+			return terminalproto.ACPControlResult{Controls: terminalproto.ACPControls{Options: []terminalproto.ACPSetting{}}}, true
+		case *terminalproto.ACPPrompt:
+			prompts++
+		}
+		return nil, true
+	})
+	s := chatSession(t, b, uid, agent)
+	b.publishChat(uid, s.ID, terminalproto.ACPEvent{Kind: "status", State: "error", Detail: "provider quota"})
+	if err := b.EnqueueTypedChat(uid, s.ID, ID(), "I fixed the quota, go on", nil); err != nil {
+		t.Fatal(err)
+	}
+	if q, _ := b.st.TerminalQueueFor(uid, s.ID); prompts != 1 || len(q) != 0 {
+		t.Fatalf("%d prompts, queue %+v", prompts, q)
+	}
+}
+
+// The machine's events and its answer travel apart, so a short turn can be over
+// before the sent message is shown. Showing it must not start that turn again.
+func TestAQueuedMessageShownAfterItsTurnDoesNotReopenIt(t *testing.T) {
+	var (
+		b       *Broker
+		uid     int64
+		agent   string
+		session string
+	)
+	b, _, uid, agent = chatFixtureScript(t, nil, func(c *terminalproto.Capabilities) { c.ACPLiveControls = true }, nil, func(m terminalproto.Message) (terminalproto.Body, bool) {
+		switch m.Body.(type) {
+		case *terminalproto.ACPControl:
+			return terminalproto.ACPControlResult{Controls: terminalproto.ACPControls{Options: []terminalproto.ACPSetting{}}}, true
+		case *terminalproto.ACPPrompt:
+			b.publishChat(uid, session, terminalproto.ACPEvent{Kind: "status", State: "working"})
+			b.publishChat(uid, session, terminalproto.ACPEvent{Kind: "status", State: "idle"})
+		}
+		return nil, true
+	})
+	s := chatSession(t, b, uid, agent)
+	session = s.ID
+	if err := b.EnqueueChat(uid, s.ID, ID(), "quick", nil); err != nil {
+		t.Fatal(err)
+	}
+	l := b.chatLog(uid, s.ID)
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.running || l.lastState != "finished" {
+		t.Fatalf("running %v, state %q", l.running, l.lastState)
 	}
 }

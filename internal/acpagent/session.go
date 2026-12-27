@@ -1635,7 +1635,7 @@ func (s *Session) PromptWithAttachments(ctx context.Context, text string, images
 	s.mu.Unlock()
 	s.working = true
 	s.turnSeq++
-	seq := s.turnSeq
+	seq, nativeEpoch := s.turnSeq, s.nativeEpoch
 	s.turnStart = time.Now()
 	s.mu.Lock()
 	// A new message is the person carrying on: an earlier give-up is said in the transcript.
@@ -1660,6 +1660,7 @@ func (s *Session) PromptWithAttachments(ctx context.Context, text string, images
 	// bounded grace period instead of the whole MaxTurn.
 	requestCtx, cancel := context.WithTimeout(ctx, s.opts.maxTurn()+30*time.Second)
 	defer cancel()
+	answered := false
 	// Join the watchdog before the next turn can start: a recovery already
 	// reading the log must not report against, or cancel, that next turn.
 	defer func() {
@@ -1667,6 +1668,12 @@ func (s *Session) PromptWithAttachments(ctx context.Context, text string, images
 		<-watchStopped
 		s.turnMu.Lock()
 		s.working = false
+		if answered && s.nativeEpoch <= nativeEpoch+1 {
+			// The agent's own answer ends the turn. The view reports the same turn
+			// over another connection, and may be behind or have missed its idle.
+			// A later epoch is a turn typed in the terminal since this one ended.
+			s.nativeBusy, s.nativeCancelled = false, false
+		}
 		s.mu.Lock()
 		s.compacting = false
 		s.mu.Unlock()
@@ -1676,7 +1683,8 @@ func (s *Session) PromptWithAttachments(ctx context.Context, text string, images
 		s.reportHeld()
 	}()
 	var nativePromptDone func(error)
-	if s.native != nil && s.native.ready.Load() {
+	// Also while the view reconnects: its next sweep finds this message.
+	if s.native != nil {
 		nativePromptDone = s.native.expectUser(text)
 	}
 	s.emit(Event{Kind: "status", State: "working"})
@@ -1779,6 +1787,8 @@ func (s *Session) PromptWithAttachments(ctx context.Context, text string, images
 		"sessionId": acpID,
 		"prompt":    prompt,
 	})
+	var refusal *rpcError
+	answered = err == nil || errors.As(err, &refusal)
 	if nativePromptDone != nil {
 		nativePromptDone(err)
 	}

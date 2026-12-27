@@ -3,7 +3,7 @@
  import { chatQueue, TerminalError, chatQueueChange, type ChatControls, type ServerQueuedMessage } from './api'
 
  let { sessionId, controls, active, reloadKey = 0 }: { sessionId: string; controls: ChatControls | null; active: boolean; reloadKey?: number } = $props()
- let queue = $state<ServerQueuedMessage[]>([]), problem = $state(''), busy = $state(false)
+ let queue = $state<ServerQueuedMessage[]>([]), problem = $state(''), refused = $state(''), busy = $state(false)
  let editing = $state(''), editText = $state(''), confirmed = $state<Record<string, boolean>>({})
  const canSteer = $derived(!!controls?.working && controls.steering && !controls.waiting && !controls.compacting && !controls.configuring)
  $effect(() => {
@@ -12,7 +12,7 @@
   const life = new AbortController()
   let timer: ReturnType<typeof setTimeout>
   async function refresh() {
-   try { const items = await chatQueue(id, life.signal); if (!life.signal.aborted) { queue = items; problem = '' } }
+   try { const items = await chatQueue(id, life.signal); if (!life.signal.aborted) { queue = items; problem = ''; if (!items.length) refused = '' } }
    catch (e) { if (!life.signal.aborted) problem = e instanceof TerminalError ? e.message : 'The queue could not be loaded.' }
    if (!life.signal.aborted) timer = setTimeout(refresh, 1500)
   }
@@ -27,29 +27,29 @@
  const listId = $derived(`${sessionId}-queued`)
  async function change(item: ServerQueuedMessage, action: string) {
   if (busy) return
-  busy = true; problem = ''
+  busy = true; refused = ''
   try {
    queue = await chatQueueChange(sessionId, item, action, action === 'edit' ? editText : '', confirmed[item.id] === true)
    editing = ''; confirmed = {}
-  } catch (e) { problem = e instanceof TerminalError ? e.message : 'That queued message could not be changed.' }
+  } catch (e) { refused = e instanceof TerminalError ? e.message : 'That queued message could not be changed.' }
   finally { busy = false }
  }
 </script>
 
-{#if queue.length || problem}
+{#if queue.length || problem || refused}
  <section class="server-queue" class:open aria-label="Queued messages">
   <button type="button" class="queue-summary" aria-expanded={open} aria-controls={listId} onclick={() => open = !open}>
    <strong>Queued {queue.length}</strong>
-   {#if stuck || problem}<span class="needs">{problem ? 'could not be loaded' : `${stuck} not sent`}</span>{/if}
+   {#if stuck || problem || refused}<span class="needs">{problem ? 'could not be loaded' : refused ? 'not changed' : `${stuck} not sent`}</span>{/if}
    {#if next}<span class="next">{next.origin ? 'Gaffer: ' : ''}{next.text || 'Image only'}</span>{/if}
    <span class="chev" aria-hidden="true">{open ? '▴' : '▾'}</span>
   </button>
-  <header><strong>Queued <span>{queue.length}</span></strong><small>Saved here. Sends between turns.</small></header>
-  {#if problem}<p role="alert">{problem}</p>{/if}
+  <header><strong>Queued <span>{queue.length}</span></strong><small>{queue.length && queue.every(item => item.state === 'failed') ? 'Not sent. Retry or remove.' : 'Saved here. Sends between turns.'}</small></header>
+  {#if problem || refused}<p role="alert">{refused || problem}</p>{/if}
   <ol id={listId}>{#each queue as item (item.id)}
    <li>
     <p class="text">{item.text || 'Image only'}{#if item.images.length} <small>· {item.images.length} image{item.images.length === 1 ? '' : 's'}</small>{/if}</p>
-    {#if item.note}<p class:uncertain={item.state === 'uncertain'} role="status">{item.note}</p>{/if}
+    {#if item.note}<p class:unsent={item.state === 'uncertain' || item.state === 'failed'} role="status">{item.note}</p>{/if}
     {#if item.origin}<p class="origin">Gaffer/MCP instruction · Manage through Worker messages</p>{/if}
     {#if !item.origin&&item.state === 'uncertain'}<label class="confirm"><input type="checkbox" bind:checked={confirmed[item.id]} /> I checked the chat. Retrying may send this twice.</label>{/if}
     {#if editing === item.id}
@@ -91,7 +91,7 @@
  li { padding: 8px; margin-top: 4px; border-radius: 6px; background: var(--card); }
  p { margin: 0 0 6px; color: var(--muted); }
  .text { color: var(--ink); white-space: pre-wrap; overflow-wrap: anywhere; }
- .uncertain { color: var(--bad); }
+ .unsent { color: var(--bad); }
  button { min-height: 30px; padding: 3px 8px; border: 1px solid var(--line); border-radius: 5px; background: var(--card); color: var(--ink); cursor: pointer; font: inherit; }
  button:disabled { opacity: .5; cursor: default; }
  /* On a touch screen every button and the retry check are 44 px. */

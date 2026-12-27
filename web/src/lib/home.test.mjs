@@ -79,6 +79,10 @@ test('memory and disk come from the same fresh report as the CPU', () => {
   const [stale] = fleetCards([machine('a2', 'old', { fresh: false })], [], emptySync(), NOW)
   assert.deepEqual(stale.memory, { label: 'Memory', percent: null, text: 'No reading' })
   assert.deepEqual(stale.disk, { label: 'Disk', percent: null, availableBytes: null })
+  const [noDisk] = fleetCards([machine('a3', 'legacy', { connection: { connected: true, reportFresh: true, missedProbes: 0, reconnects: 0, path: 'direct', report: report(10, { disk: undefined }) } })], [], emptySync(), NOW)
+  assert.deepEqual(noDisk.disk, { label: 'Disk', percent: null, availableBytes: null })
+  const [failed] = fleetCards([machine('a4', 'broken', { connection: { connected: true, reportFresh: true, missedProbes: 0, reconnects: 0, path: 'direct', report: report(10, { disk: { totalBytes: { value: null, reason: 'collection_failed' }, availableBytes: { value: null, reason: 'collection_failed' } } }) } })], [], emptySync(), NOW)
+  assert.deepEqual(failed.disk, { label: 'Disk', percent: null, availableBytes: null })
 })
 
 test('cards keep the machine order, name, OS and connection word', () => {

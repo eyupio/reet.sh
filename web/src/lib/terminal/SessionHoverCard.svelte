@@ -47,8 +47,8 @@
   const isFresh = $derived(fresh(health, serverNow))
   const cpu = $derived(value(report?.cpuPercent))
   const memory = $derived(percent(report?.memory.totalBytes, report?.memory.availableBytes))
-  const disk = $derived(value(report?.disk.availableBytes))
-  const diskTotal = $derived(value(report?.disk.totalBytes))
+  const disk = $derived(value(report?.disk?.availableBytes))
+  const diskTotal = $derived(value(report?.disk?.totalBytes))
   const diskUsed = $derived(disk != null && diskTotal != null && diskTotal > 0 ? (diskTotal - disk) / diskTotal * 100 : null)
   const observed = $derived(isFresh ? `Updated ${age(health?.connection?.reportAt, serverNow)}` : report ? `Last known · ${age(health?.connection?.reportAt, serverNow)}` : 'No resource readings yet')
   const reading = (n: number | null, suffix = '%') => n == null ? '—' : `${n.toFixed(n < 10 ? 1 : 0)}${suffix}`

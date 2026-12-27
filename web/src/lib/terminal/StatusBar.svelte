@@ -22,7 +22,7 @@
   const samples = $derived([
     { label: 'CPU', used: value(report?.cpuPercent), detail: 'CPU utilisation visible to the machine agent' },
     { label: 'Memory', used: percent(report?.memory.totalBytes, report?.memory.availableBytes), detail: `Memory used · ${bytes(value(report?.memory.availableBytes))} available` },
-    { label: 'Disk', used: percent(report?.disk.totalBytes, report?.disk.availableBytes), detail: `Disk used on the agent’s home filesystem · ${bytes(value(report?.disk.availableBytes))} free` },
+    { label: 'Disk', used: percent(report?.disk?.totalBytes, report?.disk?.availableBytes), detail: `Disk used on the agent’s home filesystem · ${bytes(value(report?.disk?.availableBytes))} free` },
   ])
   const level = (used: number | null) => used === null ? 'Unavailable' : !current ? 'Last known' : used >= 95 ? 'Critical' : used >= 80 ? 'High' : 'Normal'
   const any = $derived(samples.some(s => s.used !== null))

@@ -138,7 +138,7 @@
   function place(machine: Machine): FleetPlace {
     const agent = agentFor(machine), group = fleetGroup(machine)
     const wrong = group === 'attention' && (!!pressure(agent) || !!skills?.machines.find(report => report.agentId === agent?.id)?.failed.length)
-    return { host: machine.host, look: wrong ? 0 : LOOK[group], seen: lastReport(machine), disk: value(readingFor(agent)?.connection?.report?.disk.availableBytes) }
+    return { host: machine.host, look: wrong ? 0 : LOOK[group], seen: lastReport(machine), disk: value(readingFor(agent)?.connection?.report?.disk?.availableBytes) }
   }
   // The open machine, once the person has opened it or used its detail, keeps its place whatever a save or a poll makes of
   // it: moving it takes the focus, and a filter it no longer matches would take the form and what it has just said. Its
@@ -299,7 +299,7 @@
     const report = readingFor(agent)?.connection?.report
     if (!report) return []
     const disk = pressure(agent)
-    return ([['CPU', 'CPU', value(report.cpuPercent)], ['Mem', 'Memory', percent(report.memory.totalBytes, report.memory.availableBytes)], ['Disk', 'Disk', percent(report.disk.totalBytes, report.disk.availableBytes)]] as const)
+    return ([['CPU', 'CPU', value(report.cpuPercent)], ['Mem', 'Memory', percent(report.memory.totalBytes, report.memory.availableBytes)], ['Disk', 'Disk', percent(report.disk?.totalBytes, report.disk?.availableBytes)]] as const)
       .flatMap(([label, name, used]) => used === null ? [] : [{ label, name, used: Math.round(used), high: name === 'Disk' && !!disk || used >= 90 }])
   }
   // Machines enrolled with a personal API token. More than one is said once, above the list, and each row only marks itself.

@@ -61,7 +61,10 @@ type agentConn struct {
 	// repoListSlot allows one repository listing at a time on this
 	// connection. It only reads GitHub, so a clone does not hold it up.
 	repoListSlot chan struct{}
-	modelsSlot   chan struct{}
+	// repoIssuesSlot is the same for issues, which are read again and again:
+	// a person listing repositories does not find the machine busy with them.
+	repoIssuesSlot chan struct{}
+	modelsSlot     chan struct{}
 	// modelsMu guards the per-tool last listing used for the floor.
 	modelsMu   sync.Mutex
 	modelsLast map[string]modelListCacheEntry
@@ -152,6 +155,7 @@ func newAgentConn(ctx context.Context, opts terminalhost.ManagerOptions, supervi
 	c.pruneSlot = make(chan struct{}, 1)
 	c.cloneStatusSlot = make(chan struct{}, 1)
 	c.repoListSlot = make(chan struct{}, 1)
+	c.repoIssuesSlot = make(chan struct{}, 1)
 	c.modelsSlot = make(chan struct{}, 1)
 	c.modelsLast = map[string]modelListCacheEntry{}
 	c.uploads = &uploadCounter{max: maxUploadsInFlight}

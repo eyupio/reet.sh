@@ -31,8 +31,8 @@ For GitHub intake (27 December 2026):
 | 5A-4 A machine that is away keeps its queue waiting, and the person can pause the queue | PAUSE-AWAY-5A | Merged in #1314 |
 | 5A-5 The queue's fixture: a backlog drains once through a restart, a failure and a cancellation | QUEUE-GATE-5A | Merged in #1315 |
 | Checkpoint C supervised trial | CHECKPOINT-C-RESULTS | Run on 22 and 27 December 2026: [results](checkpoint-c.md#results) |
-| 5B-1 A machine lists a repository's labelled issues, and a project opts in with a label | | Planned |
-| 5B-2 The issues wait on the Factory page, and the person starts one | | Planned |
+| 5B-1 A machine reads a repository's labelled issues | ISSUES-READ-5B | Open |
+| 5B-2 A project opts in with a label, its issues wait on the Factory page, and the person starts one | | Planned |
 | 5B-3 The pull request closes its issue, and the pipeline says when the issue changed | | Planned |
 | 5B-4 The intake's fixture: one issue becomes one reviewed pull request, once | | Planned |
 
@@ -60,9 +60,10 @@ today, so there is no webhook, no new token and no public address. Issues show w
 the machine is away.
 
 1. **5B-1 Read.** A new machine command, behind a negotiated feature name: the open issues of one repository with one
-   label. Pull requests are left out. The project's settings gain **GitHub issues**: off by default, a label, one project
-   for the whole account at first. An older machine says that it has to be updated.
-2. **5B-2 Wait and start.** The server reads every two minutes and keeps one record for each repository and issue number, so
+   label, by title, and one issue whole. Pull requests are left out. Nothing asks for it yet, so machines can be updated
+   first.
+2. **5B-2 Wait and start.** The project's settings gain **GitHub issues**: off by default, a label, one project for the
+   whole account at first. An older machine says that it has to be updated. The server reads every two minutes and keeps one record for each repository and issue number, so
    a repeated read never makes a second one. An issue shows its title, author and text. **Start** opens the usual outcome
    form filled in with it, where the plan, crew and approvals are chosen as today. **Not this one** hides it. Turning intake
    off or pausing it stops the reading only: records and work already begun stay.

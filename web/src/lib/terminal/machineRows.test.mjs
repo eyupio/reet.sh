@@ -7,7 +7,8 @@ const url = src => `data:text/javascript;base64,${Buffer.from(src).toString('bas
 const transpile = (name, rewrite = s => s) => ts.transpileModule(rewrite(readFileSync(new URL(name, import.meta.url), 'utf8')), { compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 } }).outputText
 const { machineRows, machineFacts } = await import(url(transpile('./machineRows.ts', s => s
   .replace("'./api'", `'${url(transpile('./api.ts'))}'`)
-  .replace("'./health'", `'${url(transpile('./health.ts'))}'`))))
+  .replace("'./health'", `'${url(transpile('./health.ts'))}'`)
+  .replace("'../vmHost'", `'${url(transpile('../vmHost.ts'))}'`))))
 
 const caps = { terminalEnabled: true, terminalControl: true, readiness: 'ready' }
 const machine = (agentId, over = {}) => ({ agentId, host: agentId, ready: true, serverEnabled: true, capabilities: caps, ...over })
@@ -59,4 +60,12 @@ test('machine card facts show CPU, memory and disk from a fresh report, and leav
   assert.equal(machineFacts('me', machineWith(healthy({ disk: { totalBytes: { value: 0 }, availableBytes: { value: 0 } } })), now), 'me · CPU 38% · Memory 75%')
   assert.equal(machineFacts('me', machineWith(healthy(), now - 100_000), now), 'me', 'a stale report shows no figures')
   assert.equal(machineFacts('me', undefined, now), 'me')
+})
+
+test("a machine's card counts its microVMs while it is connected to say", () => {
+  const at = (vmHost, connected = true) => { const r = reading('studio', 25, 1_000_000); return machineFacts('dev', { ...r, capabilities: { vmHost }, connection: { ...r.connection, connected } }, 1_000_000) }
+  const limits = { maxVMs: 2, cpus: 2, memoryMiB: 4096, diskGiB: 20 }
+  assert.equal(at({ ...limits, running: 2 }), 'dev · CPU 25% · microVMs 2 of 2')
+  assert.equal(at(limits), 'dev · CPU 25%')
+  assert.equal(at({ ...limits, running: 2 }, false), 'dev')
 })

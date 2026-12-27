@@ -314,6 +314,9 @@ type Capabilities struct {
 	// VMTemplate is sent only when vm-agents-v1 was negotiated, by a machine that makes its template again when asked
 	// (VMTemplate). Like VMMake it follows terminal access and VMs being on.
 	VMTemplate bool `json:"vmTemplate,omitempty"`
+	// VMLimits is sent only when vm-limits-v1 was negotiated, by a machine that changes its VM limits when asked
+	// (VMLimits). Like VMMake it follows terminal access and VMs being on.
+	VMLimits bool `json:"vmLimits,omitempty"`
 	// ProjectWork is sent only when project-work-v1 was negotiated: the machine can merge or discard work that
 	// landed beside a folder.
 	ProjectWork     bool      `json:"projectWork,omitempty"`
@@ -449,6 +452,9 @@ func (c Capabilities) Validate() error {
 	}
 	if c.VMTemplate {
 		features = append(features, VMAgentsFeature)
+	}
+	if c.VMLimits || c.VMHost != nil && c.VMHost.Running != nil {
+		features = append(features, VMLimitsFeature)
 	}
 	if c.ProjectWork {
 		features = append(features, ProjectWorkFeature)
@@ -613,6 +619,9 @@ func (c Capabilities) ValidateFor(features string) error {
 		return ErrInvalid
 	}
 	if (c.VMTemplate || c.VMHost != nil && c.VMHost.HasAgents()) && !SupportsVMAgents(features) {
+		return ErrInvalid
+	}
+	if (c.VMLimits || c.VMHost != nil && c.VMHost.Running != nil) && !SupportsVMLimits(features) {
 		return ErrInvalid
 	}
 	if c.ProjectWork && !SupportsProjectWork(features) {
@@ -1265,6 +1274,10 @@ func Decode(data []byte) (Message, error) {
 		b = &VMTemplate{}
 	case "vm_template_result":
 		b = &VMTemplateResult{}
+	case "vm_limits":
+		b = &VMLimits{}
+	case "vm_limits_result":
+		b = &VMLimitsResult{}
 	case "project_work":
 		b = &ProjectWork{}
 	case "project_work_result":

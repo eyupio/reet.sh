@@ -261,9 +261,13 @@ func vmHostReport(config string) func() *terminalproto.VMHost {
 			vmKeepAgents(config, c.VMs, lacks)
 		}
 		rebuilding, failed := vmRebuilder.state()
+		var running *int
+		if n, err := h.Running(""); err == nil {
+			running = &n
+		}
 		return &terminalproto.VMHost{
 			Missing: found[:min(len(found), terminalproto.MaxVMHostMissing)], TemplateAt: made,
-			MaxVMs: limits.MaxVMs, CPUs: limits.CPUs, MemoryMiB: limits.MemoryMiB, DiskGiB: limits.DiskGiB,
+			MaxVMs: limits.MaxVMs, CPUs: limits.CPUs, MemoryMiB: limits.MemoryMiB, DiskGiB: limits.DiskGiB, Running: running,
 			SignIns: names, Only: c.VMs.Only, Copy: c.VMs.TemplateCopies,
 			Agents: vmTemplateAgents(c.VMs), Lacks: lacks, Rebuilding: rebuilding, RebuildFailed: failed,
 		}
@@ -1272,6 +1276,53 @@ func hostAgents(config string) func() error {
 	}
 }
 
+// vmSetLimits saves the limits given; one left at 0 stays as it is.
+func vmSetLimits(path string, given vmhost.Limits) error {
+	return editAgentConfig(path, func(s *agentConfig) error {
+		next := s.VMs.limits()
+		for _, f := range []struct {
+			limit *int
+			value int
+		}{{&next.MaxVMs, given.MaxVMs}, {&next.CPUs, given.CPUs}, {&next.MemoryMiB, given.MemoryMiB}, {&next.DiskGiB, given.DiskGiB}} {
+			if f.value != 0 {
+				*f.limit = f.value
+			}
+		}
+		if err := next.Valid(); err != nil {
+			return err
+		}
+		cpus, memory := vmHostSize()
+		if given.CPUs > cpus {
+			return fmt.Errorf("this machine has %d CPUs, so a VM cannot have %d", cpus, given.CPUs)
+		}
+		if memory > 0 && given.MemoryMiB > memory {
+			return fmt.Errorf("this machine has %d MiB of memory, so a VM cannot have %d", memory, given.MemoryMiB)
+		}
+		if s.VMs == nil {
+			s.VMs = &vmSettings{}
+		}
+		s.VMs.MaxVMs, s.VMs.CPUs, s.VMs.MemoryMiB, s.VMs.DiskGiB = next.MaxVMs, next.CPUs, next.MemoryMiB, next.DiskGiB
+		return nil
+	})
+}
+
+// vmChangeLimits is reet agent vm limits asked for from reet, while VMs are on.
+func vmChangeLimits(config string) func(terminalproto.VMLimits) terminalproto.VMLimitsResult {
+	return func(l terminalproto.VMLimits) terminalproto.VMLimitsResult {
+		c, err := loadAgentConfig(config)
+		if err == nil && (c.VMs == nil || !c.VMs.On) {
+			return terminalproto.VMLimitsResult{Reason: terminalproto.VMMakeDenied}
+		}
+		if err == nil {
+			err = vmSetLimits(config, vmhost.Limits{MaxVMs: l.MaxVMs, CPUs: l.CPUs, MemoryMiB: l.MemoryMiB, DiskGiB: l.DiskGiB})
+		}
+		if err != nil {
+			return terminalproto.VMLimitsResult{Reason: terminalproto.VMMakeFailed, Detail: vmPlain("%v", err)}
+		}
+		return terminalproto.VMLimitsResult{}
+	}
+}
+
 func vmLimitsLine(l vmhost.Limits) string {
 	return fmt.Sprintf("Limits: %d VMs at once, %d CPUs, %d MiB, %d GiB disk each", l.MaxVMs, l.CPUs, l.MemoryMiB, l.DiskGiB)
 }
@@ -1612,36 +1663,12 @@ func agentVM(args []string, out io.Writer, version string, next bool) error {
 			return err
 		}
 	case "limits":
-		if err := editAgentConfig(path, func(s *agentConfig) error {
-			next := s.VMs.limits()
-			for flag, to := range map[string]struct{ limit, value *int }{
-				"vms": {&next.MaxVMs, &given.MaxVMs}, "cpus": {&next.CPUs, &given.CPUs},
-				"memory-mib": {&next.MemoryMiB, &given.MemoryMiB}, "disk-gib": {&next.DiskGiB, &given.DiskGiB},
-			} {
-				if !set[flag] {
-					continue
-				}
-				if *to.value == 0 { // stored, a zero would quietly mean the default
-					return fmt.Errorf("--%s 0 is not a limit; leave the flag out to keep the limit as it is", flag)
-				}
-				*to.limit = *to.value
+		for flag, value := range map[string]int{"vms": given.MaxVMs, "cpus": given.CPUs, "memory-mib": given.MemoryMiB, "disk-gib": given.DiskGiB} {
+			if set[flag] && value == 0 { // stored, a zero would quietly mean the default
+				return fmt.Errorf("--%s 0 is not a limit; leave the flag out to keep the limit as it is", flag)
 			}
-			if err := next.Valid(); err != nil {
-				return err
-			}
-			cpus, memory := vmHostSize()
-			if set["cpus"] && next.CPUs > cpus {
-				return fmt.Errorf("this machine has %d CPUs, so a VM cannot have %d", cpus, next.CPUs)
-			}
-			if set["memory-mib"] && memory > 0 && next.MemoryMiB > memory {
-				return fmt.Errorf("this machine has %d MiB of memory, so a VM cannot have %d", memory, next.MemoryMiB)
-			}
-			if s.VMs == nil {
-				s.VMs = &vmSettings{}
-			}
-			s.VMs.MaxVMs, s.VMs.CPUs, s.VMs.MemoryMiB, s.VMs.DiskGiB = next.MaxVMs, next.CPUs, next.MemoryMiB, next.DiskGiB
-			return nil
-		}); err != nil {
+		}
+		if err := vmSetLimits(path, given); err != nil {
 			return err
 		}
 	}

@@ -2,6 +2,7 @@
 // plain shells left running there that no desk holds. Pure.
 import { readiness, terminalClosed, TerminalError, type HealthResponse, type MachineHealth, type TerminalMachine, type TerminalSession } from './api'
 import { fresh, percent, value } from './health'
+import { vmUse } from '../vmHost'
 
 // What a machine answers when a shell cannot start in the folder it was asked for: it is gone, it is outside the home
 // folder, or reet there is too old to choose one. A press on a machine then opens the home folder and says so.
@@ -23,13 +24,14 @@ export type MachineRow = {
   shells: TerminalSession[]
 }
 
-// The machine's card on Start: its shell user and the fresh CPU, memory and disk figures it can show.
+// The machine's card on Start: its shell user and the fresh CPU, memory, disk and microVM figures it can show.
 export function machineFacts(osUser: string | undefined, health: MachineHealth | undefined, now: number): string {
   const report = fresh(health, now) ? health?.connection?.report : undefined
   const cpu = value(report?.cpuPercent)
   const memory = percent(report?.memory?.totalBytes, report?.memory?.availableBytes)
   const disk = percent(report?.disk?.totalBytes, report?.disk?.availableBytes)
-  return [osUser, cpu !== null && `CPU ${Math.floor(cpu)}%`, memory !== null && `Memory ${Math.floor(memory)}%`, disk !== null && `Disk ${Math.floor(disk)}%`].filter(Boolean).join(' · ')
+  const vms = report ? vmUse(health?.capabilities?.vmHost) : undefined
+  return [osUser, cpu !== null && `CPU ${Math.floor(cpu)}%`, memory !== null && `Memory ${Math.floor(memory)}%`, disk !== null && `Disk ${Math.floor(disk)}%`, vms && `microVMs ${vms.running} of ${vms.max}`].filter(Boolean).join(' · ')
 }
 
 function reason(m: TerminalMachine): Pick<MachineRow, 'word' | 'why'> {

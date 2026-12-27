@@ -186,8 +186,14 @@ func TestStartRefusesOneMoreThanTheLimit(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, err := h.Start("b")
-	if err == nil || err.Error() != "This machine runs at most 1 VMs at once and 1 are running." {
+	if err == nil || err.Error() != "This machine runs at most 1 VMs at once and 1 are running. End one, or raise the limit: on Machines in reet, or here with reet agent vm limits." {
 		t.Fatalf("Start = %v", err)
+	}
+	// What is reported is what a start is refused by, less the VM asked about.
+	for except, want := range map[string]int{"": 1, "a": 0} {
+		if n, err := h.Running(except); err != nil || n != want {
+			t.Fatalf("Running(%q) = %d, %v", except, n, err)
+		}
 	}
 	if _, err := os.Lstat(filepath.Join(h.Dir, "b")); !os.IsNotExist(err) {
 		t.Fatalf("a directory was made for the refused VM: %v", err)

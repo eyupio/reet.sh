@@ -1740,6 +1740,9 @@ export async function controlSyncAgent(id: string, action: string, discardWork =
 
 
 
+/** Asks a machine to change its VM limits; one left out stays as it is. */
+export async function setVMLimits(id: string, limits: { maxVMs?: number; cpus?: number; memoryMiB?: number; diskGiB?: number }): Promise<SyncState> { return (await req('/api/v2/sync/agents', { method: 'PATCH', body: json({ id, action: 'limits', limits }) })).json() }
+
 export async function updateSyncAgent(id: string, version = 'latest'): Promise<SyncState> { return (await req('/api/v2/sync/agents/update', { method: 'POST', body: json({ id, version }) })).json() }
 
 export async function listSetupProfiles(): Promise<{ profiles: SetupProfileSummary[] }> {

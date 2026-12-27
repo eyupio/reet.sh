@@ -19,7 +19,9 @@ What changed.
   tests name the changed file. The shards run those. A push to `main` and a release run everything.
 - Go shards: `internal/api` has four, of two processes each, and `internal/gaffer`, under a minute of tests a half, is one shard.
 - Each package's Go shards have a compile cache of their own. They shared one with jobs that never build for the race detector,
-  so an `internal/api` shard compiled for 145 seconds before its first test. The first run after `go.mod` changes still does.
+  so an `internal/api` shard compiled for 145 seconds before its first test. The first run after `go.mod` changes still does. The tests themselves always run (`-count=1`), never an old result from that cache.
+- `TestAnUpdatedMachineMakesItsTemplateAgain` failed one run in nine: its cases run in random order, and the `--setup` one left
+  its mark on the template when it came last. The step after them now sets every setting they change.
 - `TestOwnerAndAdminChangesNeedASignedInBrowser` downloaded the real OpenCode archive, 34 seconds in CI. It uses the mirror
   tests' small one now. `TestPrivateControlKeepsTheLinkForEveryMachineAnswer` waits 0.7 seconds for each of 20 answers, side by side now.
 - `run-browser-suites.sh --list` shares suites out by the seconds written beside them. `terminal ui` has eight shards of about

@@ -286,7 +286,10 @@ func TestAnUpdatedMachineMakesItsTemplateAgain(t *testing.T) {
 		none(why)
 	}
 	// The same, with the stock image there: it was made from that, as every template before this most likely was.
-	edited(func(c *agentConfig) { c.VMs.TemplateReet, c.VMs.TemplateImage, c.Locked = "test (old)", nil, false })
+	// Every setting the cases above change, as any of them may have been the last.
+	edited(func(c *agentConfig) {
+		c.VMs.TemplateReet, c.VMs.TemplateSetup, c.VMs.TemplateImage, c.Locked = "test (old)", false, nil, false
+	})
 	if err := os.MkdirAll(h.Dir, 0o700); err != nil {
 		t.Fatal(err)
 	}

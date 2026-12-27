@@ -14,11 +14,15 @@
 #
 # SQLite's C code, translated to Go (modernc.org/sqlite/lib), is compiled without the race detector: instrumenting it took
 # more than half of a store test's time. Everything else, reet's code and the SQLite driver included, is still instrumented.
+#
+# -count=1 because the compile cache that CI keeps also holds test results, and Go would answer with an old one. It does not
+# see what a test reads through another program, such as the web client's files that node transpiles.
 set -eu
 
 shard=${1:?usage: ci-go-shard.sh store|api-1|api-2|api-3|api-4|gaffer|rest [--print]}
 print=${2:-}
 flags="-race -gcflags=modernc.org/sqlite/lib=-race=false"
+fresh="-count=1"
 
 only() { # only <packages on stdin>: the ones of them that this change can affect
 	if [ -n "${REET_CI_PACKAGES+set}" ]; then grep -Fx -e "$REET_CI_PACKAGES" || true; else cat; fi
@@ -27,8 +31,8 @@ only() { # only <packages on stdin>: the ones of them that this change can affec
 run() { # run <timeout> <packages>
 	# shellcheck disable=SC2086
 	if [ -z "$2" ]; then echo "$shard: this change affects none of its packages"
-	elif [ "$print" = "--print" ]; then echo go test $flags "-timeout=$1" $2
-	else go test $flags "-timeout=$1" $2; fi
+	elif [ "$print" = "--print" ]; then echo go test $flags $fresh "-timeout=$1" $2
+	else go test $flags $fresh "-timeout=$1" $2; fi
 }
 
 eighths() { # eighths <package> <first> <second>: two eighths of its tests, side by side

@@ -114,7 +114,7 @@ export function factoryItems(records: ListRecord[], goals: ReadonlyMap<string, L
       const host = forMachine ? away.get(machineOf(record, piece)) || 'its machine' : ''
       const why = decision ? decision.need.why
         : kind === 'unwatched' ? UNWATCHED.why
-        : kind === 'unavailable' ? `${host} is not connected, so nothing can start there. Try again is offered once it is back.${piece.note ? ` ${piece.note.replace(/ Try again to start it( afresh)?\.$/, '')}` : ''}`
+        : kind === 'unavailable' ? `${host} is not connected, so nothing can start there. Try again is offered once it is back.${piece.note ? ` ${piece.note.replace(/ Try again to (start it( afresh)?|make its VM)\.$/, '')}` : ''}`
         : kind === 'checking' ? `The ${inHand.part ? `“${inHand.part}” part of the ` : ''}${stageKey(inHand)} stage’s agent finished its turn. Gaffer is checking the work before it moves on.`
         : kind === 'controller' ? piece.controllerNote || piece.note || ''
         : piece.note ?? ''

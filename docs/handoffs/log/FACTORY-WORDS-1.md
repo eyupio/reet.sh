@@ -23,4 +23,10 @@ Tests. `factory-pieces` gains the link, the notice for a refused and a finished 
 `TestAnUnansweredLaunchNamesTheMachineThatIsAway` is new; `TestAMergeGitHubAlreadyHasIsNotStartedAgain` expects
 `github`. The other wording is in the tests that already read it.
 
+Also here, from the review of #1398: ending a chat that could not be reopened after a restart also removes its restart
+record, so the next start does not bring it back. `TestFailedChatRestoreKeepsConversationID` ends it. `factory-pieces`
+answers the reads after a merge approval late, and the notice stays until a read shows more.
+
+Not covered by a test: the send-backs' lines in the verify stage's own note, which are made by the same function.
+
 Left open: 9, 14, 18, 24, 25, 27, 29 and 30. They change what the page does.

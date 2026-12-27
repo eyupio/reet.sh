@@ -868,7 +868,7 @@ func sendBackHistory(row store.GafferOutcomeSession) string {
 		if who == "" {
 			who = "someone"
 		}
-		out += "Sent back to " + b.Stage + " by " + who + ": " + clipBytes(strings.Join(strings.Fields(b.Reason), " "), 160) + "\n"
+		out += "Sent back to " + b.Stage + " by " + who + ": " + clipBytes(b.Reason, 160) + "\n"
 	}
 	return out
 }

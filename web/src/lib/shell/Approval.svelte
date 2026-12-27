@@ -84,6 +84,7 @@
   .status { font-size: 14px; color: var(--bad); min-height: 0; }
   .status:empty { display: none; }
   .compact .btn { min-height: 32px; font-size: 14px; padding: 0 10px; border-radius: 7px; }
+  @media (pointer: coarse) { .note a { display: inline-flex; align-items: center; min-height: 44px; } }
   @media (pointer: coarse), (max-width: 1099px) {
     .btn { min-height: 48px; flex: 1 1 0; white-space: nowrap; }
     .compact .btn { min-height: 44px; }

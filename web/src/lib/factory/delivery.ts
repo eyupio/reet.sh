@@ -193,7 +193,7 @@ export function acceptBlocker(review: Pick<DeliveryReview, 'criteria' | 'policyA
 /** Why Gaffer left the decision to the person after the verify stage, from the pipeline's note, or ''. */
 export function verifyStopped(note: string | undefined): string {
   const text = (note ?? '').trim()
-  return text.startsWith('Delivery review. ') && /the verify stage/i.test(text) ? text.slice('Delivery review. '.length) : ''
+  return /^Delivery review\. (The|Every criterion passed in the) verify stage/.test(text) ? text.slice('Delivery review. '.length) : ''
 }
 /** Why a delivery came back for review, from the pipeline's note, or '' when it only waits for its first decision or the
  *  page says it elsewhere (work changed after it was accepted, the verify stage's own reasons). */

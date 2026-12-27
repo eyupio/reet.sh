@@ -422,12 +422,15 @@ try{
  }
  // What the approval's notice promises holds until the merge is refused or done. A refusal lists each send-back on a line of its own.
  for(const [end,change] of [['refused',{state:'delivery_review',mergeApproved:false,note:'Delivery review. The check “locked” fails. It has been sent back 2 times, the most it is sent back without you. \nSent back to code by you: One.\nSent back to code by you: Two.\nNothing merges until you accept the delivery again.'}],['done',{state:'done',note:'Finished.'}]])await step(`the merge approval's notice goes once the merge is ${end}`,async()=>{
-  const {f,w,page}=await open(1280,{hash:`?pipeline=${oid}.c`,tweak:f=>{f.routes[`/api/v2/gaffer/outcomes/${oid}/sessions/c/merge`]=()=>{Object.assign(f.outcome.sessions[2],{state:'following',mergeApproved:true,note:'The merge stage is under way.'});f.outcome.revision++;return f.outcome}}})
+  // The page's reads after the approval are answered late, with the list from before it: the notice stays.
+  let old=null,late=0
+  const {f,w,page}=await open(1280,{hash:`?pipeline=${oid}.c`,tweak:f=>{f.routes['/api/v2/gaffer/outcomes']=()=>{if(old)late++;return{outcomes:[old??f.outcome]}};f.routes[`/api/v2/gaffer/outcomes/${oid}/sessions/c/merge`]=()=>{old=structuredClone(f.outcome);Object.assign(f.outcome.sessions[2],{state:'following',mergeApproved:true,note:'The merge stage is under way.'});f.outcome.revision++;return f.outcome}}})
   try{
    await page.getByRole('group',{name:'What do you want to do?',exact:true}).getByRole('button',{name:/^Approve the merge/}).click()
    await page.getByRole('button',{name:'Approve merge',exact:true}).click()
    const notice=page.getByRole('status').filter({hasText:'Merge approved for “Export docs”.'})
    await expect(notice).toBeVisible()
+   await expect.poll(()=>late,{timeout:20000}).toBeGreaterThan(2);await expect(notice).toBeVisible();old=null
    Object.assign(f.outcome.sessions[2],change);f.outcome.revision++
    await expect(notice).toHaveCount(0,{timeout:20000})
    if(end==='refused'){const why=page.getByRole('region',{name:'What is waiting',exact:true}).locator('.said');expect((await why.innerText()).split('\n').map(line=>line.trim())).toEqual([expect.stringMatching(/^The check “locked” fails\./),'Sent back to code by you: One.','Sent back to code by you: Two.','Nothing merges until you accept the delivery again.'])

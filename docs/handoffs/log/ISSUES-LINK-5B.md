@@ -19,6 +19,10 @@ finished. An issue that was deleted or moved keeps what was last said of it.
 Tests: `TestThePullRequestNamesItsGitHubIssue`, `TestAStartedIssueThatChangedIsSaid`, `issues.test.mjs` and the browser
 suite `factory-issues`. No microVM code is changed.
 
-Also here: `terminal ui (real)` failed once on this pull request. `terminal.e2e.mjs` opened Earlier output, which is read
-once, without waiting for the loop it had just typed to print its lines. It waits for the last line now. With the loop
-slowed by two seconds it failed the same way before, and passes after.
+Also here: `terminal ui (real)` failed twice on this pull request, for two races in `terminal.e2e.mjs`, both older than it.
+Each was made to happen every time, failed the same way as in CI, and passes with the change:
+
+- It opened Earlier output, which is read once, without waiting for the loop it had just typed to print its lines. It
+  waits for the last line now.
+- It opened and closed theatre view, then maximised, without waiting for the host to be told each size. On a slow runner
+  theatre's 147 columns arrived late and were taken for the maximised size, which is 143. It waits for each size now.

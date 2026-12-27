@@ -63,7 +63,7 @@
     /** The project the page had chosen when the dialog opened; it starts selected and can be changed. */
     projectId?: string; initialObjective?: string;
     /** The GitHub issue the form was filled in with: the outcome remembers it while the issue's own project is chosen. */
-    issue?: { projectId: string; repo: string; number: number; title: string; shortened: boolean }; onclose: (cancel?: boolean) => void; onstarted: () => void | Promise<void>;
+    issue?: { projectId: string; repo: string; number: number; title: string; revision: string; shortened: boolean }; onclose: (cancel?: boolean) => void; onstarted: () => void | Promise<void>;
     /** What was started, for the page to open: its first new pipeline, and which images did not go with it, or nothing. */
     onopen: (record: GafferOutcome, key: string, problem: string) => void } = $props()
   const formId = $props.id()
@@ -1053,7 +1053,7 @@
         return { title: item.title.trim(), prompt: cleanPrompt(item.prompt), ...(after ? { after } : {}), ...(cleanCriteria(item.criteria).length ? { criteria: cleanCriteria(item.criteria) } : {}), ...(pathway ? (overrides ? { stageOverrides: overrides } : {}) : { stages: sentStages[at] }) }
       }),
       ...(latestOverride === null ? {} : { pullLatest: latestOverride ? 'yes' as const : 'no' as const }),
-      ...(issue && project?.id === issue.projectId ? { issue: { repo: issue.repo, number: issue.number, title: issue.title } } : {}),
+      ...(issue && project?.id === issue.projectId ? { issue: { repo: issue.repo, number: issue.number, title: issue.title, revision: issue.revision } } : {}),
     }
   }
   /** The body sent to POST /api/v2/gaffer/outcomes/check: uses the existing outcome's context when adding pipelines,

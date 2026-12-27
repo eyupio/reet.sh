@@ -84,16 +84,19 @@
   import PipelineStart from './PipelineStart.svelte'
   import StartSaid from '../terminal/StartSaid.svelte'
   import { cameBackWhy } from './delivery'
+  import { issueChanged, issueUrl } from './issues'
   import DeliveryReview from './DeliveryReview.svelte'
   import TemplateLine from './TemplateLine.svelte'
   import { canSaveAsTemplate } from './templates'
   import { ciRun, ciWord, gafferFixes } from './githubFacts'
   import type { FactoryItem } from './factoryList'
 
-  let { record, piece, item, start, goal, goals, busy, reporting, copying = '', clock, planClock, timeline, ticked, expanded = $bindable(), narrow = false, reviewShown = false, removeMode = 'archive', position, permission, onanswered, actions, helpers, onback, onprev, onnext }: {
+  let { record, piece, item, issueWhat, start, goal, goals, busy, reporting, copying = '', clock, planClock, timeline, ticked, expanded = $bindable(), narrow = false, reviewShown = false, removeMode = 'archive', position, permission, onanswered, actions, helpers, onback, onprev, onnext }: {
     record: Outcome
     piece: GafferOutcomeSession
     item: FactoryItem
+    /** How the GitHub issue it was started from has changed since. */
+    issueWhat?: string[]
     /** How far its start is, for one that has steps to show. */
     start?: SessionStart
     goal: GafferGoalOverview | undefined
@@ -323,6 +326,7 @@
       {#if controller}<p class="controller">Controlled by <strong>{controller}</strong>{record.controllerClient ? ` (${record.controllerClient})` : ''} · {record.controllerSeenAt ? `last acted ${ago(record.controllerSeenAt, clock)} ago` : 'has not acted yet'}{#if !locked}{' '}<button class="inline" type="button" disabled={busy} onclick={takeControl}>Take control</button>{/if}</p>{/if}
       {#if controller && record.approvalAsk && !locked}<div class="ask" role="group" aria-label={`${controller} asks you to approve YOLO`}><p><strong>{controller}</strong> asks to put this run on YOLO: {record.approvalAsk.reason}</p><p class="hint">Its agents then act without asking you. {controller} keeps deciding when a stage stops.</p><div class="row"><button class="btn primary" type="button" disabled={busy} onclick={() => actions.answerApproval(record, true)}>Approve YOLO</button><button class="btn" type="button" disabled={busy} onclick={() => actions.answerApproval(record, false)}>Decline</button></div></div>{/if}
       {#if record.templateId && record.templateVersion}{#key record.templateId + record.templateVersion}<TemplateLine id={record.templateId} version={record.templateVersion} name={record.templateName} onopen={actions.openTemplate}/>{/key}{/if}
+      {#if record.issue}<p class="issue">From GitHub issue <a href={issueUrl(record.issue.repo, record.issue.number)} target="_blank" rel="noopener">#{record.issue.number} {record.issue.title}<span class="sr-only"> (opens GitHub in a new tab)</span></a>.{#if issueWhat?.length}{' '}<strong>! It {issueChanged(issueWhat)}</strong>{/if}</p>{/if}
     </div>
     <div class="head-actions">
       {#if piece.sessionId && piece.sessionState !== 'gone'}<a class="btn quiet" href={helpers.sessionHref(record, piece.sessionId)}>{alive ? 'Open session' : 'Read the ended session'}</a>{/if}
@@ -591,6 +595,7 @@
   h2{font:500 1.35rem var(--serif);margin:0;overflow-wrap:anywhere;min-width:0}
   .eyebrow,.meta,.hint,.why{font-size:0.875rem;color:var(--muted)}
   .warning{color:var(--bad)}
+  .issue{color:var(--muted)}.issue a,.issue strong{color:var(--ink)}
   .back-bar{display:flex;align-items:center;gap:8px;padding:8px 0;border-bottom:1px solid var(--line)}
   .back-bar .place{margin-left:auto;color:var(--muted);font-size:0.875rem}
   .back-bar .btn{min-height:44px}.back-bar .step{min-width:44px;padding:0 12px}

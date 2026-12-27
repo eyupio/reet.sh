@@ -2,9 +2,13 @@ package api
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"net/http"
+	"slices"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -28,6 +32,17 @@ type issueRead struct {
 	at          int64  // when issues were last read
 	problem     string // why the last try read none, as a sentence
 	more        bool
+	// changed is what became of the issues that outcomes were started from.
+	changed map[string]issueChange
+}
+
+// issueChange is how the issue of an outcome at work differs from when it was
+// started: "edited", "unlabelled" or "closed".
+type issueChange struct {
+	OutcomeID string   `json:"outcomeId"`
+	Number    int      `json:"number"`
+	What      []string `json:"what"`
+	updatedAt int64    // of the issue when it was last read whole
 }
 
 type issueReads struct {
@@ -90,15 +105,72 @@ func (s *server) readProjectIssues(uid int64, p store.FolderProject, now time.Ti
 		}
 	}
 	s.issues.mu.Lock()
+	changed := s.issues.last[p.ID].changed
+	s.issues.mu.Unlock()
+	if problem == "" {
+		changed = s.readStartedIssues(uid, p, result.Issues, changed)
+	}
+	s.issues.mu.Lock()
 	defer s.issues.mu.Unlock()
 	read := s.issues.last[p.ID]
 	if read.repo != p.Repo() || read.label != p.IssueLabel {
 		read = issueRead{repo: p.Repo(), label: p.IssueLabel}
 	}
 	if read.problem = problem; problem == "" {
-		read.at, read.more = now.UnixMilli(), result.More
+		read.at, read.more, read.changed = now.UnixMilli(), result.More, changed
 	}
 	s.issues.last[p.ID] = read
+}
+
+// readStartedIssues reads the issue of each outcome still at work, and says how
+// it differs from when it was started. One that is listed as it was last read is
+// not read again; one that cannot be read keeps what was last said of it.
+func (s *server) readStartedIssues(uid int64, p store.FolderProject, listed []terminalproto.RepoIssue, last map[string]issueChange) map[string]issueChange {
+	outcomes, err := s.st.GafferOutcomesFor(uid)
+	if err != nil {
+		return last
+	}
+	out := map[string]issueChange{}
+	for _, o := range outcomes {
+		if o.Issue == nil || o.ProjectID != p.ID || !strings.EqualFold(o.Issue.Repo, p.Repo()) || o.Finished() {
+			continue
+		}
+		was, known := last[o.ID]
+		if known {
+			out[o.ID] = was
+		}
+		if known && slices.ContainsFunc(listed, func(i terminalproto.RepoIssue) bool {
+			return i.Number == o.Issue.Number && i.UpdatedAt == was.updatedAt
+		}) {
+			continue
+		}
+		result, problem := s.askIssues(s.baseContext(), uid, p, o.Issue.Number)
+		if problem != "" || len(result.Issues) != 1 {
+			continue
+		}
+		issue, now := result.Issues[0], issueChange{OutcomeID: o.ID, Number: o.Issue.Number}
+		if o.Issue.Revision != "" && o.Issue.Revision != issueRevision(issue) {
+			now.What = append(now.What, "edited")
+		}
+		if !issue.Open {
+			// The only pipeline's own merge closes it: that is no news.
+			if only := o.Sessions[0]; len(o.Sessions) > 1 || only.Stage >= len(only.Stages) || only.Stages[only.Stage].Kind != "merge" {
+				now.What = append(now.What, "closed")
+			}
+		} else if !issue.Labelled {
+			now.What = append(now.What, "unlabelled")
+		}
+		now.updatedAt = issue.UpdatedAt
+		out[o.ID] = now
+	}
+	return out
+}
+
+// issueRevision tells one wording of an issue from another. A comment or a
+// label does not change it.
+func issueRevision(i terminalproto.RepoIssue) string {
+	sum := sha256.Sum256([]byte(i.Title + "\x00" + i.Text))
+	return hex.EncodeToString(sum[:8])
 }
 
 // askIssues asks the project's machine for its labelled issues, or for one
@@ -152,6 +224,7 @@ type issuesView struct {
 	Problem     string              `json:"problem,omitempty"`
 	More        bool                `json:"more,omitempty"`
 	Issues      []store.GitHubIssue `json:"issues"`
+	Changed     []issueChange       `json:"changed,omitempty"`
 }
 
 // issuesFor is uid's list, nil when no project has a label.
@@ -172,6 +245,12 @@ func (s *server) issuesFor(uid int64) (*issuesView, error) {
 	defer s.issues.mu.Unlock()
 	if read := s.issues.last[p.ID]; read.repo == v.Repo && read.label == v.Label {
 		v.ReadAt, v.Problem, v.More = read.at, read.problem, read.more
+		for _, change := range read.changed {
+			if len(change.What) > 0 {
+				v.Changed = append(v.Changed, change)
+			}
+		}
+		slices.SortFunc(v.Changed, func(a, b issueChange) int { return a.Number - b.Number })
 	}
 	return v, nil
 }
@@ -220,7 +299,7 @@ func (s *server) gafferIssue(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.Header().Set("Cache-Control", "no-store")
-	writeJSON(w, http.StatusOK, map[string]any{"projectId": p.ID, "repo": p.Repo(), "number": number, "title": issue.Title, "author": issue.Author, "text": issue.Text, "cut": issue.Cut})
+	writeJSON(w, http.StatusOK, map[string]any{"projectId": p.ID, "repo": p.Repo(), "number": number, "title": issue.Title, "author": issue.Author, "text": issue.Text, "cut": issue.Cut, "revision": issueRevision(issue)})
 }
 
 // gafferIssueHide puts an issue out of sight, or brings it back. Nothing is

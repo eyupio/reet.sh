@@ -1813,7 +1813,9 @@ func (s *Service) advancePipeline(ctx context.Context, o store.GafferOutcome, it
 	if stage.Kind == "merge" && awaitsDelivery(item) {
 		return review(func(row *store.GafferOutcomeSession) { row.Stage = next })
 	}
-	if stage.Kind == "merge" && !item.MergeApproved && !MergesByItself(o, item) {
+	// A merge stage that already ran may have merged: its start asks GitHub
+	// first, and waits for the same approval when it has not.
+	if stage.Kind == "merge" && stage.StartedAt == 0 && !item.MergeApproved && !MergesByItself(o, item) {
 		return set("ready_to_merge", mergeWaitNote(item), func(row *store.GafferOutcomeSession) { row.Stage = next })
 	}
 	if _, err := s.chatPrincipal(uid); err != nil {
@@ -1997,18 +1999,17 @@ func (s *Service) runOutcomeSession(ctx context.Context, o store.GafferOutcome, 
 			}
 			return err == nil
 		}
-		if stage.Kind == "merge" && !item.MergeApproved && !MergesByItself(o, item) {
-			return fail("ready_to_merge", mergeWaitNote(item))
-		}
+		waits := stage.Kind == "merge" && !item.MergeApproved && !MergesByItself(o, item)
 		// A merge that may not start now asks GitHub nothing meanwhile.
-		if stage.Kind == "merge" && item.SessionID == "" && item.UnsureRequest == "" {
+		if stage.Kind == "merge" && !waits && item.SessionID == "" && item.UnsureRequest == "" {
 			if held, proceed := s.queueHeld(ctx, o, item); held {
 				return proceed
 			}
 		}
 		// A merge stage that already ran a session may have merged before it
 		// ended. A merge GitHub already has is not made again: the stage is
-		// recorded done and the pipeline moves on. A first merge asks nothing.
+		// recorded done and the pipeline moves on, with no approval to ask for.
+		// A first merge asks nothing.
 		if stage.Kind == "merge" && stage.StartedAt > 0 && item.SessionID == "" && item.UnsureRequest == "" {
 			if pull := s.mergedPull(ctx, o, item); pull != nil {
 				// Merged at a commit nobody accepted: it is not called accepted.
@@ -2044,6 +2045,9 @@ func (s *Service) runOutcomeSession(ctx context.Context, o store.GafferOutcome, 
 				}
 				return err == nil
 			}
+		}
+		if waits {
+			return fail("ready_to_merge", mergeWaitNote(item))
 		}
 		// What merges is what was accepted, as GitHub has it now. A commit that
 		// arrived after the acceptance, criteria reworded since, or a pull

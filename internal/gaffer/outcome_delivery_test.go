@@ -968,10 +968,8 @@ func TestAMergeOfACommitNobodyAcceptedGoesBackForReview(t *testing.T) {
 	}
 	r.starter.mu.Unlock()
 	r.endSession(t, merge.SessionID, false)
-	r.retry(t, created.ID)
-	r.piece(t, created.ID, func(p store.GafferOutcomeSession) bool { return p.State == "ready_to_merge" })
 	launches := len(r.starter.asked())
-	r.approveMerge(t, created.ID)
+	r.retry(t, created.ID)
 	back := r.piece(t, created.ID, func(p store.GafferOutcomeSession) bool { return p.State == "delivery_review" })
 	r.startsNothingMore(t, launches)
 	if back.DeliveryAccepted || back.MergeApproved || !strings.Contains(back.Note, "had not accepted") {
@@ -984,8 +982,6 @@ func TestAMergeOfACommitNobodyAcceptedGoesBackForReview(t *testing.T) {
 	if _, _, _, _, err := r.s.DecideDelivery(context.Background(), r.p.UserID, created.ID, "a", decisionFor(r.evidenced(t, created.ID, v, 210), "accept", 2)); err != nil {
 		t.Fatal(err)
 	}
-	r.piece(t, created.ID, func(p store.GafferOutcomeSession) bool { return p.State == "ready_to_merge" })
-	r.approveMerge(t, created.ID)
 	r.piece(t, created.ID, func(p store.GafferOutcomeSession) bool { return p.State == "done" })
 	r.startsNothingMore(t, launches)
 }

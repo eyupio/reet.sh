@@ -530,6 +530,15 @@ export function formatDuration(ms: number): string {
 }
 
 /** Added and removed lines in a unified diff, ignoring the file headers. */
+/** The class of one line of a unified diff. */
+export function diffClass(line: string): string {
+  if (line.startsWith('+++') || line.startsWith('---')) return 'line meta'
+  if (line.startsWith('@@')) return 'line hunk'
+  if (line.startsWith('+')) return 'line add'
+  if (line.startsWith('-')) return 'line del'
+  return 'line'
+}
+
 export function diffCounts(diff: string): { additions: number; deletions: number } {
   let additions = 0, deletions = 0
   for (const line of diff.split('\n')) {

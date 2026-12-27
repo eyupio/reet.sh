@@ -90,16 +90,16 @@ What the person or the session noticed on the way, in the order it was found.
 | 6 | "Open the chat to read it all" is not a link | Fixed in #1400 |
 | 7 | The three run choices were hard to see before starting | Fixed in #1323 and #1326 |
 | 8 | When a machine update cuts a session off for some seconds, Gaffer replaces it before it reconnects | Fixed in #1396 |
-| 9 | Gaffer's review blames a failed call for a request nobody answered | Open |
+| 9 | Gaffer's review blames a failed call for a request nobody answered | Fixed in #PENDING |
 | 10 | Part 1's third row named a button that a followed pipeline does not have | Fixed here |
 | 11 | A commit pushed after the merge was approved was merged unreviewed | Fixed in #1324 |
 | 12 | "Push it, or review what is there" is said when GitHub is the one ahead | Fixed in #1400 |
 | 13 | An ended stage session says "You ended this Claude Code chat", whoever ended it | Fixed in #1400 |
-| 14 | A file edit's card shows only its name, and "Allow this command for this session" is only in the session | Open |
+| 14 | A file edit's card shows only its name, and "Allow this command for this session" is only in the session | Fixed in #PENDING |
 | 15 | A request took a while to show in the Factory | Fixed in #1327 |
 | 16 | "Merge approved for …" stays on the page after a refusal, and after the pipeline has finished | Fixed in #1400 |
 | 17 | A delivery that came back for review does not say why in its waiting box | Fixed in #1400 |
-| 18 | An open delivery review does not notice a changed project policy until it is reloaded | Open |
+| 18 | An open delivery review does not notice a changed project policy until it is reloaded | Fixed in #PENDING |
 | 19 | A started run's three choices could not be changed on their own | Fixed in #1386 |
 | 20 | **Send back…** from Ready to merge started on the merge stage | Fixed in #1387 |
 | 21 | The note past the send-back limit is one long paragraph | Fixed in #1400 |
@@ -108,10 +108,10 @@ What the person or the session noticed on the way, in the order it was found.
 | 24 | Gaffer's decision failed once with "model did not return a decision", with a model that had decided before | Open, cause not known |
 | 25 | The countdown shows too long for an approval first raised while the machine is disconnected | Open |
 | 26 | A request closed early by **Stop** is said to have waited "until it expired" | Fixed in #1400 |
-| 27 | A merge stage run again asks to approve a merge GitHub already has | Open |
+| 27 | A merge stage run again asks to approve a merge GitHub already has | Fixed in #PENDING |
 | 28 | A merge stage reet closes itself says "your agent moved it on" | Fixed in #1400 |
-| 29 | "Archive all … finished outcomes" counts an outcome that is not followed while its worker still runs | Open |
-| 30 | A pipeline that is not followed does not say that its agent waits for an approval | Open |
+| 29 | "Archive all … finished outcomes" counts an outcome that is not followed while its worker still runs | Fixed in #PENDING |
+| 30 | A pipeline that is not followed does not say that its agent waits for an approval | Fixed in #PENDING |
 | 31 | The "Not sure it started" note runs two sentences together and says both to retry and to check | Fixed in #1400 |
 | 32 | The "Waiting for" note ends "Try again to start it" when Try again is not offered | Fixed in #1400 |
 

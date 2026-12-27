@@ -570,6 +570,8 @@ try {
     const box={writes:[],merges:[],reviews:[],added:[],retries:[],moved:[],modes:[],told:[],back:[],who:[]}
     const done=(id,title)=>({...structuredClone(outcomes[1]),id:id.repeat(32),objective:`Tidy ${title}.`,sessions:[{...structuredClone(outcomes[1].sessions[0]),title}]})
     const list=[structuredClone(outcomes[0]),done('c','Importer logs'),done('b','Importer docs'),done('9','Importer tests')]
+    // One nothing follows whose worker still runs waits for the person: it is not among the finished ones.
+    const left=done('8','Importer cache');Object.assign(left.sessions[0],{state:'unfollowed',sessionId:'s8',sessionState:'running'});list.push(left)
     const routes={...routesFor(box),'/api/v2/gaffer/outcomes':()=>({outcomes:list})}
     for(const record of list.slice(1))routes[`/api/v2/gaffer/outcomes/${record.id}/archive`]=()=>{box.writes.push(`archive ${record.id[0]}`);record.archivedAt=now;record.revision++;return record}
     const w=await openWorkspace(browser,{width:390,height:844,terminalMachines:machines,routes})

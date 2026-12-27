@@ -38,7 +38,7 @@ func TestFailedChatRestoreKeepsConversationID(t *testing.T) {
 		}
 		return nil, errors.New("temporarily unavailable")
 	}
-	sup.resumePersisted()
+	sup.resumePersisted(sup.queueChats())
 	out := &sent{}
 	h := sup.attach(ctx, 1, out.send, true, true)
 	snapshot, ok := h.snapshot(id)
@@ -127,10 +127,10 @@ func TestChatRecoveryRefusesConversationInUse(t *testing.T) {
 	}
 }
 
-func writeChatRegistry(t *testing.T, dir string, rec chatRecord) string {
+func writeChatRegistry(t *testing.T, dir string, recs ...chatRecord) string {
 	t.Helper()
 	path := filepath.Join(dir, "structured-chats.json")
-	data, err := json.Marshal(chatRegistryFile{Version: 1, Chats: []chatRecord{rec}})
+	data, err := json.Marshal(chatRegistryFile{Version: 1, Chats: recs})
 	if err != nil {
 		t.Fatal(err)
 	}

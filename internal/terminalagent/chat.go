@@ -87,6 +87,8 @@ type chatSession struct {
 	// one opened from the TUI that no connection has been told of yet, or one
 	// whose folder a new connection has not been told (attach).
 	unannounced bool
+	// queued is a recorded chat waiting for its turn to be reopened (queueChats). Ending it takes it out of the queue.
+	queued bool
 }
 
 const (
@@ -231,6 +233,7 @@ func (s *chatSupervisor) startResume() {
 	}
 	s.resumeOnce.Do(func() {
 		s.hideSwaps()
+		queued := s.queueChats()
 		s.mu.Lock()
 		if s.closed {
 			s.mu.Unlock()
@@ -240,7 +243,7 @@ func (s *chatSupervisor) startResume() {
 		s.mu.Unlock()
 		go func() {
 			defer s.wg.Done()
-			s.resumePersisted()
+			s.resumePersisted(queued)
 		}()
 	})
 }
@@ -1085,15 +1088,19 @@ func (h *chatHost) end(sessionID string) (terminalproto.SessionChanged, error) {
 		h.sup.mu.Unlock()
 		return terminalproto.SessionChanged{}, terminalhost.ErrSessionMissing
 	}
-	if cs.process == nil {
+	process := cs.process
+	if process == nil && !cs.queued {
 		h.sup.mu.Unlock()
 		return terminalproto.SessionChanged{}, terminalhost.ErrOperationConflict
 	}
+	cs.queued = false
 	// Keep the ended record and its request receipt: a lost end reply must be
 	// answerable with the same exited state, not looked up in the tmux manager
 	// and reported missing.
 	h.sup.mu.Unlock()
-	cs.process.Close()
+	if process != nil {
+		process.Close()
+	}
 	h.sup.forgetRecord(sessionID)
 	h.sup.ended(cs, 0)
 	return terminalproto.SessionChanged{State: terminalproto.Exited, ExitCode: cs.exit, ACPSessionID: reportedACP(cs.tool, cs.acpID, h.link.history), WorktreePath: cs.worktreePath, WorktreeRepo: cs.worktreeRepo}, nil

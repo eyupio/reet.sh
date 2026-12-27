@@ -241,9 +241,10 @@ try{
   await expect(quick).toHaveCount(0)
   await expect(bp.prompt).toHaveValue('Review the current change.')
   await bare.getByRole('button',{name:'Use a skill',exact:true}).click()
-  await expect(page.getByRole('option').filter({hasText:'pdf'})).toBeVisible()
+  const skills=page.getByRole('listbox',{name:'Skill',exact:true})
+  await expect(skills.getByRole('option').filter({hasText:'pdf'})).toBeVisible()
   await page.keyboard.press('Escape')
-  await expect(page.getByRole('option')).toHaveCount(0)
+  await expect(skills).toHaveCount(0)
   await bp.prompt.fill('')
   await bp.close.click()
  }

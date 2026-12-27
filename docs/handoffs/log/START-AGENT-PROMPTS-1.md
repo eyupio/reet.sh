@@ -17,3 +17,7 @@ Checked. `cd web && npm ci && npm run check` passed (176 test files, svelte-chec
 
 Not checked. The browser suites were not run here: no Chromium is installed on this machine and Playwright's browser
 download is blocked.
+
+Review fix (scope the skill assertion to its listbox). The new check now looks for the `Skill` listbox and its options,
+then that the listbox is gone after Escape, rather than counting every `option` on the page: the form's own select
+options would otherwise keep the count above zero.

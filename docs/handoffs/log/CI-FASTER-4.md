@@ -22,6 +22,9 @@ What changed.
   so an `internal/api` shard compiled for 145 seconds before its first test. The first run after `go.mod` changes still does. The tests themselves always run (`-count=1`), never an old result from that cache.
 - `TestAnUpdatedMachineMakesItsTemplateAgain` failed one run in nine: its cases run in random order, and the `--setup` one left
   its mark on the template when it came last. The step after them now sets every setting they change.
+- `terminal ui (real)` failed on this pull request, and its phone size was in `flaky-tests.md`: both read the terminal's size on
+  the way to its last one. Maximising sends 118, sometimes 147, then 143 columns, logged from the browser's own messages. The
+  test now reads a size again when a newer one has been sent. With six runs at once, 2 of 6 failed before and none of 12 after.
 - `TestOwnerAndAdminChangesNeedASignedInBrowser` downloaded the real OpenCode archive, 34 seconds in CI. It uses the mirror
   tests' small one now. `TestPrivateControlKeepsTheLinkForEveryMachineAnswer` waits 0.7 seconds for each of 20 answers, side by side now.
 - `run-browser-suites.sh --list` shares suites out by the seconds written beside them. `terminal ui` has eight shards of about

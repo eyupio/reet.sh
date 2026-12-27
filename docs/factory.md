@@ -631,7 +631,7 @@ item on a tablet or phone. Nothing happens until you choose.
   **Deny**: on the item on a tablet or phone, and in the detail at every width. A long command is shown whole, in a box
   that scrolls, and an edit with the change it makes; one the machine itself cut short can only be denied. When all of
   it is shown, **Allow this command for this session** (or **this file**) also answers later requests for the same one,
-  until the session ends. A pipeline that is **Not followed** shows its agent's approval the same way. Gaffer carries on by itself once you have answered.
+  until the session ends or the reet server restarts. A pipeline that is **Not followed** shows its agent's approval the same way. Gaffer carries on by itself once you have answered.
   A request closes after five minutes without an answer and the agent stops, so its card counts down. If it closes,
   press **Have Gaffer look again**: the agent carries on and may ask again.
 - **Try the review again** appears when Gaffer's own review failed.

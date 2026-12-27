@@ -23,9 +23,9 @@ const now = Date.now()
 const MIN = 60_000, HOUR = 60 * MIN
 const report = cpu => ({cpuPercent:{value:cpu},memory:{totalBytes:{value:1},availableBytes:{value:1}},disk:{totalBytes:{value:1},availableBytes:{value:1}},hostUptimeSeconds:{value:1},scope:'host'})
 const caps = (os, tools=['claude','codex']) => ({protocolVersion:1,os,osUser:'dev',terminalEnabled:true,terminalControl:true,healthEnabled:true,readiness:'ready',launch:true,tools})
-// studio reports 38% CPU; desk is offline and its last report is stale, so it has no reading.
+// studio reports 38% CPU, a calm disk and 2 of its 3 microVM places taken; desk is offline and its last report is stale, so it has no reading.
 const health = () => ({serverNow:Date.now(),machines:[
- {agentId:'a1',host:'studio',state:'connected',capabilities:caps('linux'),connection:{connected:true,reportFresh:true,missedProbes:0,reconnects:0,path:'direct',report:report(38.2)}},
+ {agentId:'a1',host:'studio',state:'connected',capabilities:{...caps('linux'),vmHost:{maxVMs:3,cpus:2,memoryMiB:4096,diskGiB:20,running:2}},connection:{connected:true,reportFresh:true,missedProbes:0,reconnects:0,path:'direct',report:report(38.2)}},
  {agentId:'a2',host:'desk',state:'unreachable',capabilities:caps('darwin'),connection:{connected:false,reportFresh:false,missedProbes:4,reconnects:2,path:'direct',report:report(91)}},
 ]})
 const tmachines = [
@@ -275,11 +275,14 @@ try {
   const studio = card(page,'studio')
   await expect(studio).toBeVisible()
   await expect(studio).toHaveAttribute('href','/machines?machine=studio')
-  await expect(studio).toHaveAccessibleName(/^studio, online, 2 sessions running, 1 worktree in use, CPU 38%, memory 0%, disk 1 B free, skills in sync · connector seen 5 min ago, 2 agents installed, installed skills not reported, MCP servers not reported, Linux$/)
+  await expect(studio).toHaveAccessibleName(/^studio, online, 2 sessions running, 1 worktree in use, CPU 38%, memory 0%, disk 0%, 1 B free, 2 of 3 microVMs running, skills in sync · connector seen 5 min ago, 2 agents installed, installed skills not reported, MCP servers not reported, Linux$/)
   await expect(studio.locator('.figure')).toHaveText('2')
   await expect(studio).toContainText('sessions running')
   await expect(studio.locator('.os')).toHaveText('Linux')
   await expect(studio.locator('.cpu')).toHaveText(/CPU\s*38%/)
+  // A calm disk and the microVM places are drawn too, not only in the card's name.
+  await expect(studio.locator('.reading')).toHaveText([/CPU\s*38%/, /Memory\s*0%/, /Disk\s*0%/, /microVMs\s*2 of 3/])
+  for (const reading of await studio.locator('.reading').all()) await expect(reading).toBeVisible()
   await expect(studio.locator('.skills')).toHaveText('skills in sync · connector seen 5 min ago')
   await expect(studio.locator('.skills')).toHaveClass(/good/)
   // The pills report what the last scan says is installed: the machine's launchable agents, its distinct synced skills

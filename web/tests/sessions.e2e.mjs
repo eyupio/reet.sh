@@ -17,7 +17,7 @@ const report = cpu => ({cpuPercent:{value:cpu},memory:{totalBytes:{value:4},avai
 const caps = os => ({protocolVersion:1,os,osUser:'dev',terminalEnabled:true,terminalControl:true,healthEnabled:true,readiness:'ready',launch:true,tools:['claude','codex'],worktree:true,browse:true,branches:true,agentsV2:true})
 // studio and server report now; desk does not.
 const health = () => ({serverNow:Date.now(),machines:[
- {agentId:'a1',host:'studio',state:'connected',capabilities:caps('linux'),connection:{connected:true,reportFresh:true,reportAt:Date.now(),missedProbes:0,reconnects:0,path:'direct',report:report(38)}},
+ {agentId:'a1',host:'studio',state:'connected',capabilities:{...caps('linux'),vmHost:{maxVMs:3,cpus:2,memoryMiB:4096,diskGiB:20,running:2}},connection:{connected:true,reportFresh:true,reportAt:Date.now(),missedProbes:0,reconnects:0,path:'direct',report:report(38)}},
  {agentId:'a2',host:'server',state:'connected',capabilities:caps('linux'),connection:{connected:true,reportFresh:true,reportAt:Date.now(),missedProbes:0,reconnects:0,path:'direct',report:report(12)}},
  {agentId:'a3',host:'desk',state:'unreachable',capabilities:caps('darwin'),connection:{connected:false,reportFresh:false,missedProbes:4,reconnects:2,path:'direct'}},
 ]})
@@ -1020,7 +1020,10 @@ try {
    // The status bar: where typing goes, that machine's readings, how approvals are answered, and the connection.
    await expect(bar(page).locator('.host')).toHaveText('studio')
    await expect(bar(page).locator('.folder')).toHaveText('~/.reet/worktrees/reet/reet/0f1e2d3c4b5a6978')
-   await expect(bar(page)).toContainText('CPU 38%')
+   for (const text of ['CPU 38%','Disk 50%','microVMs 2 of 3']) {
+    await expect(bar(page)).toContainText(text)
+    await expect(machinesOf(page)).toContainText(text)
+   }
    await expect(bar(page)).toContainText('Approvals: Ask me')
    await expect(bar(page)).toContainText('Live')
    const [panelBox,rowBox,barBox] = [await page.locator('#terminal-sessions').boundingBox(), await page.locator('.workspace-toolbar').boundingBox(), await bar(page).boundingBox()]

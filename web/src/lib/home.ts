@@ -1,4 +1,4 @@
-import type { FolderProject, MachineHealth, TerminalMachine, TerminalSession, SessionState } from './terminal/api'
+import type { FolderProject, MachineHealth, TerminalMachine, TerminalSession, SessionState, VMHost } from './terminal/api'
 import type { GafferGoalOverview, SyncState } from './api'
 import { ATTENTION_WINDOW_MS, attentionRuleOf, hasPending, isApproval, isBlocked } from './attention'
 import { agoLabel } from './time'
@@ -22,6 +22,8 @@ export type FleetCard = {
   /** Memory in use and space left on the home filesystem, from the same fresh report as the CPU; "No reading" when stale. */
   memory: { label: 'Memory'; percent: number | null; text: string }
   disk: { label: 'Disk'; percent: number | null; availableBytes: number | null }
+  /** What the machine says of hosting microVMs, for how many places are taken; absent when it cannot host any. */
+  vmHost?: VMHost
   /** The distinct worktrees that live sessions on that machine are working in now ("in use"). The listing has no removal
    *  record, so a finished session's worktree is not counted: it may have been removed. */
   worktrees: number
@@ -171,6 +173,7 @@ export function fleetCards(machines: MachineHealth[], sessions: TerminalSession[
     cpu: cpuOf(m),
     memory: memoryOf(m),
     disk: diskOf(m),
+    vmHost: m.capabilities?.vmHost,
     worktrees: inUse(sessions.filter(s => s.agentId === m.agentId)),
     skills: skillsOf(m.agentId, sync, now),
     installed: machineInstalled(m.agentId, m.host, sync, terminals, m.capabilities),

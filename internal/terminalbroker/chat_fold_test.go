@@ -106,28 +106,27 @@ func TestThinkingIsAppendedAndOnlyWhileItIsTheLastEvent(t *testing.T) {
 	}
 }
 
-// A tool call that goes on after the turn's idle status is folded into its place before that status. The next idle, which
-// settles the tool on an open page, is then no repeat, although it follows an idle in the ring.
-func TestAStatusAfterAFoldedEventIsNotARepeat(t *testing.T) {
+// Work that goes on after its turn ended is not folded back into the turn: the status that ended it would then stop the
+// tool on a reload, and its end would not raise the seq that Gaffer's goals read as progress.
+func TestAReportAfterTheTurnEndedStaysAfterIt(t *testing.T) {
 	l := newChatLog()
-	tool := terminalproto.ACPEvent{Kind: "tool", ToolCallID: "call_1", ToolKind: "execute", Status: "in_progress"}
-	idle := terminalproto.ACPEvent{Kind: "status", State: "idle"}
-	l.publish(tool)
-	l.publish(idle)
-	_, _, live, cancel := l.subscribe()
-	defer cancel()
-	l.publish(tool)
-	l.publish(idle)
-	l.publish(idle)
-	if len(live) != 2 {
-		t.Fatalf("an open page got %d events, want the tool and one idle", len(live))
+	report := func(status, text string) {
+		l.publish(terminalproto.ACPEvent{Kind: "tool", ToolCallID: "call_1", ToolKind: "execute", Status: status, Text: text})
 	}
-	held := idle
-	held.Background = 1
-	l.publish(held)
-	l.publish(idle)
-	if len(live) != 4 {
-		t.Fatal("an idle status that says no work is left running was taken for a repeat")
+	l.publish(terminalproto.ACPEvent{Kind: "user", Text: "Start the server"})
+	report("in_progress", "one")
+	l.publish(terminalproto.ACPEvent{Kind: "status", State: "idle", Background: 1})
+	for i := range 50 {
+		report("in_progress", fmt.Sprintf("line %d", i))
+	}
+	if snapshot, _ := ringEvents(t, l); len(snapshot) != 4 || snapshot[1].Text != "one" || snapshot[3].Text != "line 49" {
+		t.Fatalf("late output is not one event after the idle status: %d events", len(snapshot))
+	}
+	report("completed", "")
+	report("completed", "")
+	snapshot, _ := ringEvents(t, l)
+	if len(snapshot) != 5 || snapshot[4].Status != "completed" || snapshot[4].Seq != l.seq-1 {
+		t.Fatalf("the late end is not one new event: %d events", len(snapshot))
 	}
 }
 

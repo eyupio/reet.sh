@@ -465,8 +465,7 @@ func (l *chatLog) publishEvent(event terminalproto.ACPEvent, startsTurn bool) {
 	}
 	if event.Kind == "status" && len(l.events) > 0 {
 		last := l.events[len(l.events)-1]
-		// A folded event leaves the last ring event in place, so the numbers say whether anything came in between.
-		same := last.Seq == l.seq && last.Kind == "status" && last.State == event.State && last.Detail == event.Detail && last.Background == event.Background
+		same := last.Kind == "status" && last.State == event.State && last.Detail == event.Detail
 		if same {
 			return
 		}
@@ -531,8 +530,11 @@ func (l *chatLog) publishEvent(event terminalproto.ACPEvent, startsTurn bool) {
 // or -1 when it starts something new. It follows the browser's reducer
 // (web/src/lib/chat.ts): a message and a thought stream as deltas, a tool call
 // reports its latest state and leaves out what has not changed. Text is only
-// joined to the last event, since what came between belongs between. The caller
-// holds l.mu.
+// joined to the last event, since what came between belongs between. What a
+// tool call reports after its turn ended stays after that status, which would
+// otherwise stop it on replay, and its end outside a turn is an event of its
+// own, since Gaffer's goals read the highest seq as progress. The caller holds
+// l.mu.
 func (l *chatLog) foldLocked(event terminalproto.ACPEvent) (int, terminalproto.ACPEvent) {
 	none := terminalproto.ACPEvent{}
 	last := len(l.events) - 1
@@ -548,12 +550,19 @@ func (l *chatLog) foldLocked(event terminalproto.ACPEvent) (int, terminalproto.A
 	case event.Kind == "tool" && event.ToolCallID != "":
 		i := last
 		for i >= 0 && (l.events[i].Kind != "tool" || l.events[i].ToolCallID != event.ToolCallID) {
+			if l.events[i].Kind == "status" && slices.Contains([]string{"idle", "cancelled", "error", "ended"}, l.events[i].State) {
+				return -1, none
+			}
 			i--
 		}
 		if i < 0 {
 			return -1, none
 		}
 		old := l.events[i].ACPEvent
+		over := func(status string) bool { return status == "completed" || status == "failed" || status == "cancelled" }
+		if !l.running && over(event.Status) && !over(old.Status) {
+			return -1, none
+		}
 		if old.ToolKind == "think" || event.ToolKind == "think" {
 			if i != last || old.ToolKind != event.ToolKind || len(old.Text)+len(event.Text) > maxFoldedText {
 				return -1, none

@@ -15,10 +15,9 @@ the browser's reducer (`web/src/lib/chat.ts`; the two change together). Agent te
   can be overwritten.
 - Rewriting makes the order of batches matter, so `writeMu` is held from taking a batch to committing it. That replaces the
   count of batches in flight that `close` and `unload` waited for.
-- A status is a repeat only if nothing was published since the one before it. The ring's last event no longer shows that.
-
-Gaffer's goals read the highest stored seq as progress. A folded event does not raise it, but the status that ends every
-turn does.
+- Nothing is folded across the end of a turn. A report that comes after it is a new event: before the idle status it would
+  read as stopped after a reload. A tool that ends outside a turn is a new event too: Gaffer's goals read the highest stored
+  seq as progress, and no status may follow such an end. Inside a turn the status that ends it raises the seq.
 
 The browser: `chat` and `insightChat` are `$state.raw`, since the reducer replaces them and never changes them. The line
 about earlier messages is a plain first row in the log, not a red notice above it, and an idle chat whose prompt is no
@@ -27,4 +26,8 @@ longer kept says "Turn finished", not "Ready for a job".
 Tests. `chat_fold_test.go`, `TestAppendTerminalChatEventsRewritesOnlyTheSameMessageOrToolCall`, `gafferProgress.test.mjs`
 and `chat.e2e.mjs`.
 
-Known. A transcript stored before this keeps its separate rows until they age out. The limits themselves are unchanged.
+The transcript insert is prepared once, not parsed for every row, so a batch is faster than before although the statement is
+longer. A folded token costs the controller about 14 microseconds, 4 before.
+
+Known. After a reload in the middle of a reply, a finished thought can read as running until the next tool or the end of the
+turn, if a command that started before it finished after it. A transcript stored before this keeps its separate rows until they age out. The limits themselves are unchanged.

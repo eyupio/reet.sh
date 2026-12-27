@@ -10,6 +10,7 @@ gaffer-followed 40
 gaffer-floor 54
 gaffer-outcome 273
 factory-pieces 210
+factory-issues 13
 gaffer-factory 312
 gaffer-factory-session 12
 gaffer-context 42

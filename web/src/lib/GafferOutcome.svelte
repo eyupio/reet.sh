@@ -46,6 +46,7 @@
   import { inWords, launchReadiness, missingCrewLine, launchSummary, type ModelsRead } from './factory/launchReadiness'
   import type { MachineAccounts } from './agentAccounts'
   import CriteriaEditor from './factory/CriteriaEditor.svelte'
+  import { issueUrl } from './factory/issues'
   import { gafferAutoMerge } from './gafferMotion'
   import RepoField from './home/RepoField.svelte'
   import { cloneForStart } from './cloneForStart'
@@ -53,14 +54,16 @@
   import { vmChoice } from './vmHost'
   import RunsChoice from './RunsChoice.svelte'
 
-  let { page = false, room, userId = 0, projectId: wantedProject = '', initialObjective = '', template: initialTemplate, addTo, timeZone = '', dateFormat = 'locale', onclose, onstarted, onopen }: { page?: boolean; room: number; userId?: number; timeZone?: string; dateFormat?: string;
+  let { page = false, room, userId = 0, projectId: wantedProject = '', initialObjective = '', issue, template: initialTemplate, addTo, timeZone = '', dateFormat = 'locale', onclose, onstarted, onopen }: { page?: boolean; room: number; userId?: number; timeZone?: string; dateFormat?: string;
     /** The outcome the dialog was opened on to paste a work order for: one without continues: adds to it, and one that
      *  continues another outcome is refused. */
     addTo?: GafferOutcome;
     /** A template to start from: the dialog opens on its plan, read only, with the launch choices still open. */
     template?: { id: string; version: number };
     /** The project the page had chosen when the dialog opened; it starts selected and can be changed. */
-    projectId?: string; initialObjective?: string; onclose: (cancel?: boolean) => void; onstarted: () => void | Promise<void>;
+    projectId?: string; initialObjective?: string;
+    /** The GitHub issue the form was filled in with: the outcome remembers it while the issue's own project is chosen. */
+    issue?: { projectId: string; repo: string; number: number; title: string; shortened: boolean }; onclose: (cancel?: boolean) => void; onstarted: () => void | Promise<void>;
     /** What was started, for the page to open: its first new pipeline, and which images did not go with it, or nothing. */
     onopen: (record: GafferOutcome, key: string, problem: string) => void } = $props()
   const formId = $props.id()
@@ -1050,6 +1053,7 @@
         return { title: item.title.trim(), prompt: cleanPrompt(item.prompt), ...(after ? { after } : {}), ...(cleanCriteria(item.criteria).length ? { criteria: cleanCriteria(item.criteria) } : {}), ...(pathway ? (overrides ? { stageOverrides: overrides } : {}) : { stages: sentStages[at] }) }
       }),
       ...(latestOverride === null ? {} : { pullLatest: latestOverride ? 'yes' as const : 'no' as const }),
+      ...(issue && project?.id === issue.projectId ? { issue: { repo: issue.repo, number: issue.number, title: issue.title } } : {}),
     }
   }
   /** The body sent to POST /api/v2/gaffer/outcomes/check: uses the existing outcome's context when adding pipelines,
@@ -1423,6 +1427,7 @@
             {#if route === 'gaffer'}
               <div class="objective-field">
                 {@render box('Outcome', 'Ship CSV export for billing: an API endpoint, a button on the billing page, and tests.', true)}
+                {#if issue}<p class="hint issue-line">{#if !project || project.id === issue.projectId}Started from <a href={issueUrl(issue.repo, issue.number)} target="_blank" rel="noopener">issue #{issue.number}<span class="sr-only"> (opens GitHub in a new tab)</span></a>.{:else}This outcome will not be linked to issue #{issue.number}: another project is chosen.{/if}{#if issue.shortened}{' '}The issue is longer than an outcome can hold, so its text was shortened. The whole of it is on GitHub.{/if}</p>{/if}
                 <ImageAttachment bind:files={images} max={MAX_ATTACHMENTS} label="Attach an image to the outcome" disabled={planning} busy={imageUploading} error={imageError} />
               </div>
             {:else}

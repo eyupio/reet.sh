@@ -314,9 +314,15 @@ try {
    }
    await d.getByText('This loosens what a delivery is held to').scrollIntoViewIfNeeded()
    await page.screenshot({path:`${process.env.REET_UI_SCREENSHOTS ?? '/tmp'}/project-policy-${view.width}-${view.theme}.png`})
+   await d.locator('summary', {hasText:'GitHub issues'}).click()
+   const issues = d.getByRole('textbox', {name:'Show issues with this label'})
+   await expect(issues).toHaveValue('')
+   await issues.fill(' reet ')
+   await d.getByText('One project can show issues at a time.').scrollIntoViewIfNeeded()
+   await page.screenshot({path:`${process.env.REET_UI_SCREENSHOTS ?? '/tmp'}/project-issues-${view.width}-${view.theme}.png`})
    await d.getByRole('button', {name:'Save changes'}).click()
    await expect(page.getByRole('status').filter({hasText:'Sorted.'})).toHaveText('Sorted. reet saved.')
-   expect(patches).toEqual([{deliveryPolicy:{requiredChecks:'test\nlint', allowOpenThreads:true}}])
+   expect(patches).toEqual([{deliveryPolicy:{requiredChecks:'test\nlint', allowOpenThreads:true}, issueLabel:'reet'}])
    expect(errors).toEqual([])
    await context.close()
   }

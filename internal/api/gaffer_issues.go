@@ -1,0 +1,254 @@
+package api
+
+import (
+	"context"
+	"errors"
+	"net/http"
+	"strconv"
+	"sync"
+	"time"
+
+	"github.com/eyupio/reet.sh/internal/store"
+	"github.com/eyupio/reet.sh/internal/terminalbroker"
+	"github.com/eyupio/reet.sh/internal/terminalproto"
+)
+
+// GitHub issues on the Factory page (docs/handoffs/stage-5.md, 5B). A project
+// with an issue label has its machine list the open issues with that label
+// every couple of minutes, through the machine's own gh sign-in, and they wait
+// there until the person starts one. Reading starts nothing, writes nothing on
+// GitHub, and never sees a GitHub credential.
+
+const issueReadEvery = 2 * time.Minute
+
+// issueRead is how the last read of a project went. It is kept in memory: a
+// restarted server reads again at once.
+type issueRead struct {
+	repo, label string
+	at          int64  // when issues were last read
+	problem     string // why the last try read none, as a sentence
+	more        bool
+}
+
+type issueReads struct {
+	mu   sync.Mutex
+	last map[string]issueRead // by project
+	// nudge wakes the worker when a label was set, or an issue was found changed.
+	nudge chan struct{}
+}
+
+func (s *server) nudgeIssues() {
+	select {
+	case s.issues.nudge <- struct{}{}:
+	default:
+	}
+}
+
+func (s *server) issueWorker() {
+	ticker := time.NewTicker(issueReadEvery)
+	defer ticker.Stop()
+	for {
+		s.readIssues(time.Now())
+		select {
+		case <-s.stop:
+			return
+		case <-ticker.C:
+		case <-s.issues.nudge:
+		}
+	}
+}
+
+// readIssues reads each project with a label once, four machines at a time.
+func (s *server) readIssues(now time.Time) {
+	if s.st.Fenced() {
+		return
+	}
+	projects, err := s.st.IssueProjects()
+	if err != nil {
+		return
+	}
+	var wg sync.WaitGroup
+	slots := make(chan struct{}, 4)
+	for _, item := range projects {
+		slots <- struct{}{}
+		wg.Add(1)
+		go func() {
+			defer func() { <-slots; wg.Done() }()
+			s.readProjectIssues(item.UserID, item.Project, now)
+		}()
+	}
+	wg.Wait()
+}
+
+// readProjectIssues reads one project's issues and notes how it went. When
+// they cannot be read, the ones already listed stay and the page says why.
+func (s *server) readProjectIssues(uid int64, p store.FolderProject, now time.Time) {
+	result, problem := s.askIssues(s.baseContext(), uid, p, 0)
+	if problem == "" {
+		if err := s.st.SaveGitHubIssuesFor(uid, p.Repo(), p.IssueLabel, result.Issues); err != nil {
+			problem = "reet couldn't save the issues it read. It tries again in a few minutes."
+		}
+	}
+	s.issues.mu.Lock()
+	defer s.issues.mu.Unlock()
+	read := s.issues.last[p.ID]
+	if read.repo != p.Repo() || read.label != p.IssueLabel {
+		read = issueRead{repo: p.Repo(), label: p.IssueLabel}
+	}
+	if read.problem = problem; problem == "" {
+		read.at, read.more = now.UnixMilli(), result.More
+	}
+	s.issues.last[p.ID] = read
+}
+
+// askIssues asks the project's machine for its labelled issues, or for one
+// whole. problem is why there is no answer, "" when there is one.
+func (s *server) askIssues(ctx context.Context, uid int64, p store.FolderProject, number int) (result terminalproto.RepoIssuesResult, problem string) {
+	if p.Repo() == "" {
+		return result, "reet doesn't know this project's GitHub repository. Its folder needs a github.com remote named origin."
+	}
+	names, err := s.machineNames(uid)
+	if err != nil {
+		return result, "reet couldn't read this account's machines. Try again in a moment."
+	}
+	result, err = s.terminals.RepoIssues(ctx, uid, p.Host, terminalproto.RepoIssues{Repo: p.Repo(), Label: p.IssueLabel, Number: number})
+	if err != nil || result.Reason != "" {
+		return result, issuesProblem(err, result.Reason, machineLabel(names, p.Host), p.Repo())
+	}
+	return result, ""
+}
+
+func issuesProblem(err error, reason terminalproto.RepoListReason, machine, repo string) string {
+	switch {
+	case errors.Is(err, terminalbroker.ErrRepoIssuesUnsupported):
+		return machine + " can't read GitHub issues. Update reet there, and check that the GitHub CLI is installed and terminal access is on."
+	case errors.Is(err, terminalbroker.ErrMachineTimeout):
+		return machine + " didn't answer in time."
+	case errors.Is(err, terminalproto.ErrInvalid), errors.Is(err, terminalbroker.ErrMachineAnswer):
+		return machine + " gave an answer reet couldn't read."
+	case err != nil:
+		return machine + " is offline. Issues are read again when it's back."
+	}
+	switch reason {
+	case terminalproto.RepoListNotSignedIn:
+		return machine + " isn't signed in to GitHub. Run gh auth login there."
+	case terminalproto.RepoListDenied:
+		return machine + " refused to read issues: terminal access is off there, or the GitHub CLI is missing."
+	case terminalproto.RepoListBusy:
+		return machine + " is already reading issues. Try again in a moment."
+	case terminalproto.RepoListTimedOut:
+		return "GitHub didn't answer " + machine + " in time."
+	}
+	return machine + " couldn't read issues from " + repo + ". Its GitHub sign-in may not reach that repository."
+}
+
+// issuesView is the Factory page's list of issues.
+type issuesView struct {
+	ProjectID   string              `json:"projectId"`
+	ProjectName string              `json:"projectName"`
+	Repo        string              `json:"repo"`
+	Label       string              `json:"label"`
+	ReadAt      int64               `json:"readAt"`
+	Problem     string              `json:"problem,omitempty"`
+	More        bool                `json:"more,omitempty"`
+	Issues      []store.GitHubIssue `json:"issues"`
+}
+
+// issuesFor is uid's list, nil when no project has a label.
+func (s *server) issuesFor(uid int64) (*issuesView, error) {
+	p, err := s.st.IssueProjectFor(uid)
+	if errors.Is(err, store.ErrFolderProjectNotFound) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	issues, err := s.st.GitHubIssuesFor(uid, p.Repo(), p.IssueLabel)
+	if err != nil {
+		return nil, err
+	}
+	v := &issuesView{ProjectID: p.ID, ProjectName: p.Name, Repo: p.Repo(), Label: p.IssueLabel, Issues: issues}
+	s.issues.mu.Lock()
+	defer s.issues.mu.Unlock()
+	if read := s.issues.last[p.ID]; read.repo == v.Repo && read.label == v.Label {
+		v.ReadAt, v.Problem, v.More = read.at, read.problem, read.more
+	}
+	return v, nil
+}
+
+func issueNumber(w http.ResponseWriter, r *http.Request) (int, bool) {
+	n, err := strconv.Atoi(r.PathValue("number"))
+	if err != nil || n < 1 {
+		writeErr(w, http.StatusNotFound, "That issue is not in the list.")
+		return 0, false
+	}
+	return n, true
+}
+
+// gafferIssue reads one issue whole, as it is on GitHub now, for the outcome
+// form. One that was closed or lost its label meanwhile is refused.
+func (s *server) gafferIssue(w http.ResponseWriter, r *http.Request) {
+	number, ok := issueNumber(w, r)
+	if !ok {
+		return
+	}
+	uid := s.uid(r)
+	p, err := s.st.IssueProjectFor(uid)
+	if err != nil {
+		writeErr(w, http.StatusNotFound, "No project shows GitHub issues now.")
+		return
+	}
+	result, problem := s.askIssues(r.Context(), uid, p, number)
+	if problem != "" {
+		writeErr(w, http.StatusConflict, problem)
+		return
+	}
+	if len(result.Issues) != 1 {
+		writeErr(w, http.StatusConflict, "That issue couldn't be read. Try again in a moment.")
+		return
+	}
+	issue := result.Issues[0]
+	name := "Issue #" + strconv.Itoa(number)
+	if !issue.Open {
+		s.nudgeIssues()
+		writeErr(w, http.StatusConflict, name+" is closed on GitHub now.")
+		return
+	}
+	if !issue.Labelled {
+		s.nudgeIssues()
+		writeErr(w, http.StatusConflict, name+" no longer has the label "+p.IssueLabel+".")
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	writeJSON(w, http.StatusOK, map[string]any{"projectId": p.ID, "repo": p.Repo(), "number": number, "title": issue.Title, "author": issue.Author, "text": issue.Text, "cut": issue.Cut})
+}
+
+// gafferIssueHide puts an issue out of sight, or brings it back. Nothing is
+// written on GitHub.
+func (s *server) gafferIssueHide(w http.ResponseWriter, r *http.Request) {
+	number, ok := issueNumber(w, r)
+	if !ok {
+		return
+	}
+	var in struct {
+		Repo   string `json:"repo"`
+		Hidden *bool  `json:"hidden"`
+	}
+	if !decodeStrictJSON(w, r, 512, &in, "That choice is invalid.") {
+		return
+	}
+	if in.Hidden == nil {
+		writeErr(w, http.StatusBadRequest, "Say whether the issue is hidden.")
+		return
+	}
+	if err := s.st.HideGitHubIssueFor(s.uid(r), in.Repo, number, *in.Hidden); errors.Is(err, store.ErrNotFound) {
+		writeErr(w, http.StatusNotFound, "That issue is not in the list any more.")
+		return
+	} else if err != nil {
+		writeErr(w, http.StatusInternalServerError, "The issue was not changed. Try again.")
+		return
+	}
+	s.eventRequest(r, "gaffer-issue-hidden", "", map[string]any{"repo": in.Repo, "issue": number, "hidden": *in.Hidden})
+	w.Header().Set("Cache-Control", "no-store")
+	writeJSON(w, http.StatusOK, map[string]any{"hidden": *in.Hidden})
+}

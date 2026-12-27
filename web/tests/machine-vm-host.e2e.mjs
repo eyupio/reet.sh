@@ -205,6 +205,27 @@ try {
       expect(errors).toEqual([])
     } finally { await context.close() }
   }
+  // With no agent missing, as after an update, a rebuild that failed is still said, and offered.
+  {
+    const asked=[], failed={...reports.can, agents:['claude'], rebuildFailed:lacking.rebuildFailed}
+    const {page,context,errors}=await openWorkspace(browser,{width:390,height:900,theme:'dark',touch:true,sync,routes:{
+      '/api/v2/machines/health':{serverNow:Date.now(),machines:[{agentId:'machine-studio',host:'studio',state:'connected',capabilities:{vmHost:failed,vmTemplate:true,os:'linux',vmEnd:true},
+        connection:{connected:true,reportFresh:true,reportAt:Date.now(),report:{scope:'host',memory:{},disk:{}}}}]},
+      '/api/v2/sync/agents':request=>{asked.push(request.postDataJSON());return sync},
+    }})
+    try {
+      await page.goto(`${base}/machines`)
+      await expect(page.getByText('New VMs are made from the template it already has.',{exact:true})).toBeVisible()
+      await expect(page.getByText(failed.rebuildFailed,{exact:true})).toBeVisible()
+      const again=page.getByRole('button',{name:'Make it again now'})
+      expect((await again.boundingBox()).height).toBeGreaterThanOrEqual(44)
+      if(shots) await page.screenshot({path:`${shots}/vm-rebuild-failed.png`,fullPage:true})
+      await again.click()
+      await expect(page.getByText(/^studio is making its template again\./)).toBeVisible()
+      expect(asked).toEqual([{id:'machine-studio',action:'template'}])
+      expect(errors).toEqual([])
+    } finally { await context.close() }
+  }
   // While the machine makes it again, that is said and nothing is offered; a reet from before this has no button.
   for (const [vmHost,vmTemplate,line] of [[{...reports.can, agents:['claude'], lacks:['codex'], rebuilding:true},true,'Adding Codex to the template now. A VM started before that is done does not have it.'],
     [{...reports.can, lacks:['codex']},false,'The template lacks Codex, which this machine has.']]) {

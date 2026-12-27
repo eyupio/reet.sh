@@ -1,7 +1,7 @@
 ## VM-TEMPLATE-UPDATE-1: a machine makes its VM template again after an update (27 December 2026)
 
 **Why.** A VM runs the reet in its template. An update changed the machine's reet and not the template's, so VMs started
-afterwards still had bugs the machine no longer did: a fixed OpenCode queue still stuck in every new VM.
+afterwards kept bugs the machine no longer had, such as the stuck OpenCode queue of QUEUE-STUCK-IDLE-1.
 
 **What.** The rebuild VM-TEMPLATE-REBUILD-1 runs for a missing agent now also runs when the template's recorded reet
 (`TemplateReet`) is not this machine's (`vmKeepTemplate`). The rest makes that safe to do often:
@@ -12,14 +12,17 @@ afterwards still had bugs the machine no longer did: a fixed OpenCode queue stil
   template that holds the old one, and nothing would ever put it right.
 - A restart stops a rebuild first (`vmRebuild.hold`). The process is replaced and its children live on, so the new reet
   would find another prepare running, fail and wait an hour.
-- A template from the owner's `--image` is recorded (`TemplateImage`) and left alone, as one with `--setup` is.
-- A failure is forgotten once the template needs nothing, so one made by hand clears it.
+- A template from the owner's `--image` is recorded (`TemplateImage`) and left alone, as one with `--setup` is. One made
+  before that was recorded counts as the owner's where the machine never fetched a stock image.
+- A failure is forgotten once the template needs nothing, so one made by hand clears it. Machines now shows a failure,
+  and a button, with no agent missing too.
+- A locked machine does not try: prepare refuses, and the wait after a failure would outlast the lock.
 
-Tests: `internal/scan/agent_vm_agents_test.go`, `web/src/lib/vmHost.test.mjs`.
+Tests: `internal/scan/agent_vm_agents_test.go`, `web/src/lib/vmHost.test.mjs`, `web/tests/machine-vm-host.e2e.mjs`.
 
-**Known.** On the dev channel every update makes a template: a download of about what the first took, and a build VM for
-several minutes. An earlier template's disk stays while a VM made from it exists. An `--image` template made before this
-is not known to be one and is made again from the stock image.
+**Known.** On the dev channel every update makes a template: its packages and agents downloaded again, and a build VM for
+several minutes. An earlier template's disk stays while a VM made from it exists. An `--image` template made before this,
+on a machine that had fetched the stock image too, is made again from the stock one.
 
 **Not checked.** No real VM was built: this needs KVM. **Next**, if wanted: hand a VM the machine's reet when it starts,
 which would also reach VMs that are stopped and started, and need no rebuild for reet itself.

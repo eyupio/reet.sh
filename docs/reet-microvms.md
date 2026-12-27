@@ -42,14 +42,16 @@ A step that is done already says so and asks nothing, so the set-up is safe to r
 
 A VM runs the reet that was in the template it was made from, and keeps it: updating the machine does not update its
 VMs. So once a machine that is on and can host VMs has been updated, it makes its template again by itself, in the
-background. That takes several minutes, and downloads what the first one did. A VM started before it is done is made
-from the old template; end that VM and start another to have the new reet. Machines says while it is being made, and
-why if it could not be. It does the same when the machine has an agent the template lacks.
+background. That takes several minutes, and downloads its packages and agents again. A VM started before it is done is
+made from the old template; end that VM and start another to have the new reet. Machines says while it is being made,
+and why if it could not be, with a button to try again. A locked machine waits until it is unlocked. The same happens
+when the machine has an agent the template lacks.
 
-It leaves three kinds of template alone: one made with `--setup FILE` or `--image FILE`, since reet keeps no copy of
-yours, and one from before reet kept which reet it holds. Run `reet agent vm prepare` for those, with the same options,
-after updating reet; `reet agent vm status` says which reet a template holds. A template made with `--image` before this
-is not known to be, so run `prepare --image FILE` once more after updating.
+It leaves a template made with `--setup FILE` or `--image FILE` alone, since reet keeps no copy of yours: run
+`reet agent vm prepare` with the same options after updating reet. `reet agent vm status` says which reet a template
+holds. An update alone does not make a template again from before reet kept that (December 2026), though a missing agent
+does. A template made with `--image` by an earlier reet is known by there being no stock image on the machine; where
+both were used, reet makes it again from the stock one, so run `prepare --image FILE` again after that.
 
 Copying a folder into a VM needs a template that can take the copy, which one prepared by an earlier reet may not be.
 Until it is made again the choice **Copy my folder** says so, with

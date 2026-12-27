@@ -189,6 +189,18 @@ func rebuilds(t *testing.T, config string) (runs chan string, release chan error
 	return runs, release
 }
 
+// rebuildRuns is the reet the rebuild that starts now was given.
+func rebuildRuns(t *testing.T, runs chan string) string {
+	t.Helper()
+	select {
+	case reet := <-runs:
+		return reet
+	case <-time.After(2 * time.Second):
+		t.Fatal("no rebuild started")
+		return ""
+	}
+}
+
 func rebuildEnds(t *testing.T) {
 	t.Helper()
 	for range 400 {
@@ -201,7 +213,7 @@ func rebuildEnds(t *testing.T) {
 }
 
 func TestAnUpdatedMachineMakesItsTemplateAgain(t *testing.T) {
-	config, _ := vmMachine(t)
+	config, h := vmMachine(t)
 	preparing(t)
 	vmOK(t, config, "on")
 	vmOK(t, config, "prepare", "--agent", "claude")
@@ -219,7 +231,7 @@ func TestAnUpdatedMachineMakesItsTemplateAgain(t *testing.T) {
 
 	version := "test (new)"
 	vmReetVersion = func() string { return version }
-	if r := report(); !r.Rebuilding || len(r.Lacks) > 0 || <-runs != version {
+	if r := report(); !r.Rebuilding || len(r.Lacks) > 0 || rebuildRuns(t, runs) != version {
 		t.Fatalf("after an update: %+v", r)
 	}
 	release <- nil
@@ -229,7 +241,7 @@ func TestAnUpdatedMachineMakesItsTemplateAgain(t *testing.T) {
 	// A failure is said until the template needs nothing, as when the owner makes it again by hand.
 	version = "test (newer)"
 	report()
-	<-runs
+	rebuildRuns(t, runs)
 	release <- errors.New("The template could not be made again: Another prepare is running on this machine.")
 	rebuildEnds(t)
 	if r := report(); r.RebuildFailed == "" || r.Rebuilding {
@@ -239,31 +251,53 @@ func TestAnUpdatedMachineMakesItsTemplateAgain(t *testing.T) {
 	if r := report(); r.RebuildFailed != "" {
 		t.Fatalf("a template made by hand still says %q", r.RebuildFailed)
 	}
+	version = "test (kept)"
+	report()
+	rebuildRuns(t, runs)
+	release <- errors.New("The template could not be made again: no disk")
+	rebuildEnds(t)
+	edited := func(edit func(*agentConfig)) {
+		t.Helper()
+		if err := editAgentConfig(config, func(c *agentConfig) error { edit(c); return nil }); err != nil {
+			t.Fatal(err)
+		}
+	}
+	edited(func(c *agentConfig) { c.VMs.TemplateSetup = true })
+	if r := report(); r.RebuildFailed != "" {
+		t.Fatalf("a template now made with a --setup script still says %q", r.RebuildFailed)
+	}
 
 	// Neither version may be unknown, and nothing of the owner's is lost.
 	version = ""
 	none("made again with no version to go by")
 	version = "test (newest)"
-	for why, edit := range map[string]func(*vmSettings){
-		"a template of an unknown reet was made again":     func(v *vmSettings) { v.TemplateReet = "" },
-		"a template with a --setup script was made again":  func(v *vmSettings) { v.TemplateSetup = true },
-		"a template from the owner's image was made again": func(v *vmSettings) { v.TemplateImage = true },
+	for why, edit := range map[string]func(*agentConfig){
+		"a template of an unknown reet was made again":     func(c *agentConfig) { c.VMs.TemplateReet = "" },
+		"a template with a --setup script was made again":  func(c *agentConfig) { c.VMs.TemplateSetup = true },
+		"a template from the owner's image was made again": func(c *agentConfig) { c.VMs.TemplateImage = new(true) },
+		// Made before reet kept whose image it was, on a machine that never fetched the stock one.
+		"a template from an image reet never fetched was made again": func(c *agentConfig) { c.VMs.TemplateImage = nil },
+		"a locked machine made its template again":                   func(c *agentConfig) { c.Locked = true },
 	} {
-		if err := editAgentConfig(config, func(c *agentConfig) error {
-			c.VMs.TemplateReet, c.VMs.TemplateSetup, c.VMs.TemplateImage = "test (old)", false, false
-			edit(c.VMs)
-			return nil
-		}); err != nil {
-			t.Fatal(err)
-		}
+		edited(func(c *agentConfig) {
+			c.VMs.TemplateReet, c.VMs.TemplateSetup, c.VMs.TemplateImage, c.Locked = "test (old)", false, new(false), false
+			edit(c)
+		})
 		none(why)
 	}
-	if err := editAgentConfig(config, func(c *agentConfig) error {
-		c.VMs.TemplateSetup, c.VMs.TemplateImage = false, true
-		return nil
-	}); err != nil {
+	// The same, with the stock image there: it was made from that, as every template before this most likely was.
+	edited(func(c *agentConfig) { c.VMs.TemplateReet, c.VMs.TemplateImage, c.Locked = "test (old)", nil, false })
+	if err := os.MkdirAll(h.Dir, 0o700); err != nil {
 		t.Fatal(err)
 	}
+	if err := os.WriteFile(filepath.Join(h.Dir, "image-0123456789ab.img"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	report()
+	rebuildRuns(t, runs)
+	release <- nil
+	rebuildEnds(t)
+	edited(func(c *agentConfig) { c.VMs.TemplateSetup, c.VMs.TemplateImage = false, new(true) })
 	if got := vmRebuildTemplate(config)(); got.Reason != terminalproto.VMMakeFailed || got.Detail != vmImageKept {
 		t.Fatalf("asked from reet with the owner's image: %+v", got)
 	}
@@ -278,7 +312,7 @@ func TestARestartStopsARebuild(t *testing.T) {
 	oldExec := agentExec
 	t.Cleanup(func() { agentExec = oldExec })
 	vmRebuilder.start(config, false)
-	<-runs
+	rebuildRuns(t, runs)
 	agentExec = func(string, []string, []string) error {
 		if running, failed := vmRebuilder.state(); running || failed != "" {
 			t.Errorf("at the restart: running %v, failed %q", running, failed)
@@ -295,7 +329,7 @@ func TestARestartStopsARebuild(t *testing.T) {
 	if !vmRebuilder.start(config, false) {
 		t.Fatal("no rebuild after a restart that failed")
 	}
-	<-runs
+	rebuildRuns(t, runs)
 	release <- nil
 	rebuildEnds(t)
 }
@@ -316,11 +350,11 @@ func TestPrepareKeepsTheReetItBuiltWith(t *testing.T) {
 		t.Fatal(err)
 	}
 	vmOK(t, config, "prepare", "--image", image)
-	if v := loaded(t, config).VMs; v.TemplateReet != "test (abc123)" || !v.TemplateImage {
+	if v := loaded(t, config).VMs; v.TemplateReet != "test (abc123)" || v.TemplateImage == nil || !*v.TemplateImage {
 		t.Fatalf("kept %+v", v)
 	}
 	vmOK(t, config, "prepare")
-	if loaded(t, config).VMs.TemplateImage {
+	if v := loaded(t, config).VMs; v.TemplateImage == nil || *v.TemplateImage {
 		t.Fatal("a template from the stock image is kept as the owner's")
 	}
 }

@@ -80,8 +80,9 @@ type vmSettings struct {
 	TemplateCopies bool `json:"templateCopies,omitempty"`
 	// TemplateSetup is whether the template was made with a --setup script. reet keeps no copy of the script.
 	TemplateSetup bool `json:"templateSetup,omitempty"`
-	// TemplateImage is whether the template was made from an --image of the owner's own, which reet does not keep.
-	TemplateImage bool `json:"templateImage,omitempty"`
+	// TemplateImage is whether the template was made from an --image of the owner's own, which reet does not keep. Nil
+	// for a template made before reet kept this.
+	TemplateImage *bool `json:"templateImage,omitempty"`
 	// TemplateReet is the version of the reet put in the template, as reet version says it without "reet ".
 	TemplateReet string `json:"templateReet,omitempty"`
 	// Relays are the controller's relays spliced at the last fenced start, for status to show.
@@ -259,8 +260,9 @@ func vmHostReport(config string) func() *terminalproto.VMHost {
 		names := vmHandedNames(config, c.VMs)
 		// A machine that can host VMs keeps its reet, and the agents it has, in its template by itself.
 		lacks := vmMissingAgents(c.VMs, vmMachineAgents())
-		if known && len(found) == 0 {
-			vmKeepTemplate(config, c.VMs, lacks)
+		// Not while it is locked, when prepare refuses: the wait after a failure would outlast the lock.
+		if known && len(found) == 0 && !c.Locked {
+			vmKeepTemplate(config, h.Dir, c.VMs, lacks)
 		}
 		rebuilding, failed := vmRebuilder.state()
 		var running *int
@@ -1862,7 +1864,7 @@ func agentVM(args []string, out io.Writer, version string, next bool) error {
 			}
 			// It has the bridge and reet-work.service.
 			s.VMs.TemplateAgent, s.VMs.TemplateFenceable, s.VMs.TemplateCopies = "none", true, true
-			s.VMs.TemplateSetup, s.VMs.TemplateImage, s.VMs.TemplateReet = set["setup"], set["image"], reet
+			s.VMs.TemplateSetup, s.VMs.TemplateImage, s.VMs.TemplateReet = set["setup"], new(set["image"]), reet
 			s.VMs.TemplateAgents = vmInOrder(agents)
 			if slices.Contains(agents, "claude") {
 				s.VMs.TemplateAgent = "claude"
@@ -2038,7 +2040,14 @@ func vmTemplateHas(v *vmSettings, now string) string {
 	}
 	said := ", with " + has + "."
 	if v.TemplateReet != "" && now != "" && now != v.TemplateReet {
-		said += " This machine runs reet " + now + ": reet agent vm prepare makes a template with it."
+		with := ""
+		if v.TemplateSetup {
+			with += " --setup FILE"
+		}
+		if v.TemplateImage != nil && *v.TemplateImage {
+			with += " --image FILE"
+		}
+		said += " This machine runs reet " + now + ": reet agent vm prepare" + with + " makes a template with it."
 	}
 	if !v.TemplateCopies {
 		said += " A folder cannot be copied into its VMs: reet agent vm prepare makes a template that can."

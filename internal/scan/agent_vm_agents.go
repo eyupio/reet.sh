@@ -16,6 +16,7 @@ import (
 	"github.com/eyupio/reet.sh/internal/agentsoftware"
 	"github.com/eyupio/reet.sh/internal/terminalhost"
 	"github.com/eyupio/reet.sh/internal/terminalproto"
+	"github.com/eyupio/reet.sh/internal/vmhost"
 )
 
 // vmNodeSetup puts the Node.js 22 every installable agent runs on (newer than Ubuntu's) in /usr/local, checked
@@ -293,12 +294,9 @@ func vmRebuildError(said string, err error) error {
 // vmKeepTemplate starts a rebuild by itself when the template lacks an agent this machine has, or holds another reet
 // than this machine's, as after an update: a new VM runs the reet in it. Where reet does not know which it holds, that
 // alone starts none. A template with something of the owner's in it is left (vmTemplateKept).
-func vmKeepTemplate(config string, v *vmSettings, lacks []string) {
-	if vmTemplateKept(v) != "" {
-		return
-	}
-	now := vmReetVersion()
-	if len(lacks) > 0 || v.TemplateReet != "" && now != "" && now != v.TemplateReet {
+func vmKeepTemplate(config, dir string, v *vmSettings, lacks []string) {
+	now, kept := vmReetVersion(), vmTemplateKept(dir, v) != ""
+	if !kept && (len(lacks) > 0 || v.TemplateReet != "" && now != "" && now != v.TemplateReet) {
 		vmRebuilder.start(config, false)
 		return
 	}
@@ -315,7 +313,11 @@ func vmRebuildTemplate(config string) func() terminalproto.VMTemplateResult {
 		case c.VMs == nil || !c.VMs.On:
 			return terminalproto.VMTemplateResult{Reason: terminalproto.VMMakeDenied}
 		}
-		if kept := vmTemplateKept(c.VMs); kept != "" {
+		h, err := vmHostFor(c)
+		if err != nil {
+			return terminalproto.VMTemplateResult{Reason: terminalproto.VMMakeFailed, Detail: vmPlain("%v", err)}
+		}
+		if kept := vmTemplateKept(h.Dir, c.VMs); kept != "" {
 			return terminalproto.VMTemplateResult{Reason: terminalproto.VMMakeFailed, Detail: kept}
 		}
 		vmRebuilder.start(config, true)
@@ -330,12 +332,13 @@ const (
 )
 
 // vmTemplateKept is why reet does not make this template again: a rebuild would lose what the owner put in it. "" for
-// one it may.
-func vmTemplateKept(v *vmSettings) string {
+// one it may. dir is where the machine's VMs are: a template from before reet kept whose image it was made from was
+// made from the owner's where no stock one was ever fetched.
+func vmTemplateKept(dir string, v *vmSettings) string {
 	switch {
 	case v.TemplateSetup:
 		return vmSetupKept
-	case v.TemplateImage:
+	case v.TemplateImage != nil && *v.TemplateImage, v.TemplateImage == nil && !vmhost.ImageFetched(dir):
 		return vmImageKept
 	}
 	return ""

@@ -180,6 +180,7 @@ test('a template that lacks agents the machine has says which, and what the mach
   assert.equal(vmAgentsLine({ ...limits, lacks: ['codex', 'opencode', 'copilot'] }), 'The template lacks Codex, OpenCode and GitHub Copilot, which this machine has.')
   assert.equal(vmAgentsLine({ ...limits, lacks: ['codex'], rebuilding: true }), 'Adding Codex to the template now. A VM started before that is done does not have it.')
   assert.equal(vmAgentsLine({ ...limits, rebuilding: true }), 'Making the template again. A VM started before that is done is made from the old one.')
+  assert.equal(vmAgentsLine({ ...limits, rebuildFailed: 'The template could not be made again: KVM is off.' }), 'New VMs are made from the template it already has.')
   assert.equal(vmHostDetail({ ...limits, agents: ['claude', 'codex'] }), 'Up to 2 VMs at once, each with 2 CPUs, 4 GiB of memory and a disk of up to 20 GiB. Its template has Claude Code and Codex.')
 })
 

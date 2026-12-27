@@ -7,7 +7,8 @@ const url = src => `data:text/javascript;base64,${Buffer.from(src).toString('bas
 const transpile = (name, rewrite = s => s) => ts.transpileModule(rewrite(readFileSync(new URL(name, import.meta.url), 'utf8')), { compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 } }).outputText
 const { machineRows, machineFacts, machineResources } = await import(url(transpile('./machineRows.ts', s => s
   .replace("'./api'", `'${url(transpile('./api.ts'))}'`)
-  .replace("'./health'", `'${url(transpile('./health.ts'))}'`))))
+  .replace("'./health'", `'${url(transpile('./health.ts'))}'`)
+  .replace("'../vmHost'", `'${url(transpile('../vmHost.ts'))}'`))))
 
 const caps = { terminalEnabled: true, terminalControl: true, readiness: 'ready' }
 const machine = (agentId, over = {}) => ({ agentId, host: agentId, ready: true, serverEnabled: true, capabilities: caps, ...over })
@@ -85,4 +86,15 @@ test('machineResources returns structured readings with load levels and disk pre
   assert.deepEqual(machineResources(lowDisk, now)[2], { label: 'Disk', used: 74, level: 'high' })
   assert.deepEqual(machineResources(machineWith({ connection: { connected: true, reportFresh: true, reportAt: now - 100_000, missedProbes: 0, reconnects: 0, path: '', report } }), now), [])
   assert.deepEqual(machineResources(undefined, now), [])
+})
+
+test("a machine's card counts its microVMs while it is connected to say", () => {
+  const with_ = (vmHost, connected = true) => { const r = reading('studio', 25, 1_000_000); return { ...r, capabilities: { vmHost }, connection: { ...r.connection, connected } } }
+  const at = (...args) => machineFacts('dev', with_(...args), 1_000_000)
+  const limits = { maxVMs: 2, cpus: 2, memoryMiB: 4096, diskGiB: 20 }
+  assert.equal(at({ ...limits, running: 2 }), 'dev · CPU 25% · microVMs 2 of 2')
+  assert.equal(at(limits), 'dev · CPU 25%')
+  assert.equal(at({ ...limits, running: 2 }, false), 'dev')
+  assert.deepEqual(machineResources(with_({ ...limits, running: 1 }), 1_000_000)[1], { label: 'microVMs', used: 50, level: 'normal', count: '1 of 2' })
+  assert.equal(machineResources(with_({ ...limits, running: 2 }), 1_000_000)[1].level, 'high')
 })

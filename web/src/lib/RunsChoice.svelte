@@ -24,6 +24,7 @@
    {#if !choice.only}<label class:on={onMachine}><input type="radio" name={`${id}-runs`} value="machine" checked={onMachine} {disabled} onchange={() => onchange({ onMachine: true, from })} />On the machine</label>{/if}
   </div>
   <p class="hint"><span id={`${id}-runs-why`}>{inVM ? choice.line : `Runs on ${host} itself.`}</span>{#if more}{' '}{@render more()}{/if}</p>
+  {#if inVM && choice.use}<p class="hint" class:full={choice.use.full} role="status">{#if choice.use.full}<span aria-hidden="true">! </span>{/if}{choice.use.text}</p>{/if}
  </div>
  <!-- One source is no choice: it stays the value and the group is not drawn. -->
  {#if inVM && choice.sources.length > 1}
@@ -46,4 +47,5 @@
  .legend { box-sizing: border-box; width: var(--legend, 2.75rem); font-size: 0.875rem; font-weight: 600; color: var(--ink); }
  .segmented { flex: 1 1 0; max-width: 360px; }
  .hint { flex: 1 0 100%; margin: 0; color: var(--muted); font-size: 0.875rem; line-height: 1.5; }
+ .full { color: var(--warn); font-weight: 500; }
 </style>

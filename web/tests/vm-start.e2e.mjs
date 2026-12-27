@@ -608,6 +608,15 @@ try {
   const {context, dialog} = await open({width:1440, theme:'light', extra:{...able, vmHost:{...limits}}})
   try { await expect(runs(dialog).getByText(`${FRESH} Its microVMs are handed no GitHub sign-in, so only a public repository can be cloned and nothing can be pushed.`, {exact:true})).toBeVisible() } finally { await context.close() }
  }
+ // How many microVMs run is said with the choice, and a full machine warns; on the machine itself it says neither.
+ for (const [running, line] of [[1, '1 of 2 reet microVMs running on studio.'], [2, 'studio is running 2 of 2 reet microVMs, so another cannot start. End one, or raise the limit on Machines.']]) {
+  const {context, dialog} = await open({width:1440, theme:'light', extra:{...able, vmHost:{...able.vmHost, running}}})
+  try {
+   await expect(runs(dialog).getByText(line)).toBeVisible()
+   await onMachine(dialog)
+   await expect(runs(dialog).getByText(line)).toHaveCount(0)
+  } finally { await context.close() }
+ }
  // A machine set to VM only offers no start on itself, and says that it insists.
  for (const [width, theme] of [[1440,'light'],[390,'dark']]) {
   const {context, dialog} = await open({width, theme, extra:{...able, vmHost:{...able.vmHost, only:true}}})

@@ -79,6 +79,7 @@ A brief may ask the agent doing the work to use one of these skills by name. Eac
 - `reet-architect`
 - `reet-babysit`
 - `reet-cost-optimisation`
+- `reet-faster-ci`
 - `reet-mcp-design`
 - `reet-observability-and-reliability`
 - `reet-performance`

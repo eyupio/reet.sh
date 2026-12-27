@@ -262,6 +262,10 @@ For a web UI review, use [reet-web-ui-audit](internal/api/builtin_skills/reet-we
 `/eyupio/reet-web-ui-audit` on your controller. Try “Audit the journey from Home to a waiting session on phone,
 tablet and desktop. Check whether the warning clears everywhere after I resolve it.”
 
+For slow GitHub Actions checks, use [reet-faster-ci](internal/api/builtin_skills/reet-faster-ci/SKILL.md) at
+`/eyupio/reet-faster-ci`. It works for any language, on GitHub-hosted and self-hosted runners. Try “Make our pull request
+checks much faster, and tell me what we give up”, or ask it to audit CI and change nothing.
+
 ## Adding skills
 
 Your library holds the copy your machines install. Add a link or write a skill to make it Active, or use Community Save to choose Active or Archived. Open a skill to edit, publish, review changes from its original, or recover a saved version. See [one source for each skill](docs/skills-single-source.md).

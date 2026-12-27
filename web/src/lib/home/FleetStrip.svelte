@@ -17,7 +17,7 @@
     /** Where Add a machine goes, or null when this sign-in cannot add one. */
     addHref: string | null
     loaded: boolean
-    /** Slim rows for Home's side panel rather than cards side by side: the name, what runs there, its CPU and memory. */
+    /** Slim rows for Home's side panel rather than cards side by side: the name, what runs there, its CPU, memory and disk. */
     stacked?: boolean
     /** Start a session on this machine (writer only); absent on the read-only Home. */
     onnew?: (card: FleetCard, opener: HTMLElement) => void

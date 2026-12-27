@@ -5,7 +5,7 @@ import ts from 'typescript'
 
 const url = src => `data:text/javascript;base64,${Buffer.from(src).toString('base64')}`
 const transpile = (name, rewrite = s => s) => ts.transpileModule(rewrite(readFileSync(new URL(name, import.meta.url), 'utf8')), { compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 } }).outputText
-const { machineRows } = await import(url(transpile('./machineRows.ts', s => s
+const { machineRows, machineFacts } = await import(url(transpile('./machineRows.ts', s => s
   .replace("'./api'", `'${url(transpile('./api.ts'))}'`)
   .replace("'./health'", `'${url(transpile('./health.ts'))}'`))))
 
@@ -46,4 +46,17 @@ test('a CPU figure is shown only while its reading is recent', () => {
   assert.equal(of(now - 5_000), 61)
   assert.equal(of(now - 90_001), null)
   assert.equal(rows([machine('studio')])[0].cpu, null)
+})
+
+
+test('machine card facts show CPU, memory and disk from a fresh report, and leave out missing figures', () => {
+  const now = 1_000_000
+  const healthy = over => ({ cpuPercent: { value: 38.8 }, memory: { totalBytes: { value: 100 }, availableBytes: { value: 25 } }, disk: { totalBytes: { value: 200 }, availableBytes: { value: 50 } }, ...over })
+  const machineWith = (report, reportAt = now - 5_000) => ({ agentId: 'studio', host: 'studio', state: 'online', connection: { connected: true, reportFresh: true, reportAt, missedProbes: 0, reconnects: 0, path: '', report } })
+  assert.equal(machineFacts('me', machineWith(healthy()), now), 'me · CPU 38% · Memory 75% · Disk 75%')
+  assert.equal(machineFacts(undefined, machineWith(healthy({ disk: undefined })), now), 'CPU 38% · Memory 75%')
+  assert.equal(machineFacts('me', machineWith(healthy({ disk: { totalBytes: { value: null, reason: 'collection_failed' }, availableBytes: { value: null, reason: 'collection_failed' } } })), now), 'me · CPU 38% · Memory 75%')
+  assert.equal(machineFacts('me', machineWith(healthy({ disk: { totalBytes: { value: 0 }, availableBytes: { value: 0 } } })), now), 'me · CPU 38% · Memory 75%')
+  assert.equal(machineFacts('me', machineWith(healthy(), now - 100_000), now), 'me', 'a stale report shows no figures')
+  assert.equal(machineFacts('me', undefined, now), 'me')
 })

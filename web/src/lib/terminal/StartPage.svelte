@@ -3,8 +3,7 @@
   import InterfaceMark from '../sessions/InterfaceMark.svelte'
   import { HELD_SENTENCE, STOPPED_LINE, heldWork, statusLabel, stoppedWaiting, type SessionStatus } from '../sessionStatus'
   import type { HealthResponse, SessionStart, TerminalMachine, TerminalSession } from './api'
-  import { fresh, percent } from './health'
-  import type { MachineRow } from './machineRows'
+  import { machineFacts, type MachineRow } from './machineRows'
   import { startLine, startTone } from './starts'
 
   // Sessions with no session open: what is running, to go back to, then a card for each machine, which opens a shell
@@ -38,9 +37,7 @@
   const failed = $derived(starts.filter(start => start.state === 'failed')), going = $derived(starts.filter(start => start.state !== 'failed'))
   const live = $derived(running.length + going.length)
   function facts(row: MachineRow) {
-    const reading = health?.machines.find(m => m.agentId === row.agentId)
-    const memory = fresh(reading, now) ? percent(reading?.connection?.report?.memory.totalBytes, reading?.connection?.report?.memory.availableBytes) : null
-    return [machines.find(m => m.agentId === row.agentId)?.capabilities?.osUser, row.cpu !== null && `CPU ${row.cpu}%`, memory !== null && `Memory ${Math.floor(memory)}%`].filter(Boolean).join(' · ')
+    return machineFacts(machines.find(m => m.agentId === row.agentId)?.capabilities?.osUser, health?.machines.find(m => m.agentId === row.agentId), now)
   }
   const count = (n: number) => n === 0 ? 'Nothing running' : n === 1 ? '1 session running' : `${n} sessions running`
 </script>

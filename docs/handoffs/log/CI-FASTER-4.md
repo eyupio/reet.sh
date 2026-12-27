@@ -23,7 +23,9 @@ What changed.
 - `TestOwnerAndAdminChangesNeedASignedInBrowser` downloaded the real OpenCode archive, 34 seconds in CI. It uses the mirror
   tests' small one now. `TestPrivateControlKeepsTheLinkForEveryMachineAnswer` waits 0.7 seconds for each of 20 answers, side by side now.
 - `run-browser-suites.sh --list` shares suites out by the seconds written beside them. `terminal ui` has eight shards of about
-  5.3 minutes of suites each; `gaffer-settings` still has three, of 14.8 minutes each.
+  5.3 minutes of suites each; `gaffer-settings` has six, of 7.4 minutes each
+  (three, of 14.8). Each also builds the client and installs Chrome, 2 to 3 minutes, so on a day when the pool has no free runner
+  the six wait longer for one and the gain is smaller.
 - `start-page.e2e.mjs`, the longest suite at 495 seconds, is four: `start-page`, `start-page-chat`, `start-page-shell` and
   `start-page-setup`, with what they share in `helpers/startPage.mjs`. Every line of the old suite is in one of them, once.
 - `desks.e2e.mjs`, 409 seconds, keeps its tests in one file, in parts. CI runs `desks-tabs`, `desks-panes`, `desks-starts` and
@@ -43,7 +45,7 @@ Decided by the owner. The jobs still on the pool (`gaffer-settings`, `offline (n
 `docs`) stay there. They are now the slowest by far, for the wait and the speed of the runners.
 
 Checked, on a 4 CPU cloud machine. `api-1` passed in two processes under `-race` when it was half the package, and the eight parts now name each of the
-1,612 tests of `internal/api` once. The lists' shards add up to 317 to 319 and 884 to 887 seconds and hold every suite once. For 31
+1,612 tests of `internal/api` once. The lists' shards add up to 317 to 319 and 439 to 444 seconds and hold every suite once. For 31
 recent merges, `ci-affected.py` runs no Go package for the 9 that a Go test cannot see, and all 64 for the one that touched
 `mcp/`. A benchmark run with a change to `internal/terminalbroker` measured it and `internal/api`, which imports it, and
 skipped `internal/store`. actionlint finds nothing. Not checked here: the jobs themselves, which only CI runs, and this pull request

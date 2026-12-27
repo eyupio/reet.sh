@@ -63,10 +63,10 @@ On a desktop the project list is Home's own left column. The primary tabs (Home,
 Machines, Skills and More) live in the top bar on every signed-in page, as they do on the session screen; they are not
 part of this panel. The rail starts at 301 px and its separator can widen it to 460 px (240 px minimum), and
 that width is remembered in this browser (`reet.rail.width`). The **Projects** heading carries the fold:
-folded, the rail becomes a 56 px strip with **Add**, **Open the project rail** (marked with a dot, and named,
-when a migration note or folders are waiting), then one button per project showing its initial, its base branch
-in mono (cut short), the repository diamond, a running dot and the worktrees in use as a small count, each named
-in full. Open the project rail shows the full rail over the page as a 301 px panel starting where the strip is
+folded, the rail becomes a 56 px strip with **Open the project rail** (marked with a dot, and named,
+when a migration note or folders are waiting), **Add**, then one button per project in the rail's own order, with a line
+between groups. A button shows two letters of the name ("reet.sh (2)" is R2), tinted with the project's colour, and a dot
+while something runs in it; its spoken name and tooltip say the machine, branch, state and worktrees in full. Open the project rail shows the full rail over the page as a 301 px panel starting where the strip is
 on screen, with every card menu, note and prompt and a Close button; while it is open the toggle is named
 "Close the project rail", Tab stays inside the panel, and Escape, Close, the toggle or a press outside closes it
 and gives focus back to the toggle. From 1100 to 1239 px the rail is always the strip. On a tablet or phone it
@@ -74,9 +74,10 @@ is on the Sessions screen, under the session groups (PR H). A card's menu (its b
 the card) sets the project's colour; the colour is saved on the project and follows the person to every
 browser.
 
-Each compact card shows two lines, in words: a repository diamond (or a folder icon for a plain folder) and the
-name, then the machine, the base branch (mono) when one is set, the state and the worktrees in use. A project added From GitHub
-adds a third line, where it came from (`owner/name`, mono, "Cloned from github.com/owner/name" on hover), and its
+Each compact card starts with a repository diamond (or a folder icon for a plain folder) in the project's colour, and the
+name. Under the name come its state and the worktrees in use, when there is something to say, then the machine and the base
+branch (mono) when one is set. A project added From GitHub
+adds one more line, where it came from (`owner/name`, "Cloned from github.com/owner/name" on hover), and its
 spoken name says "from GitHub owner/name"; the Sessions screen's desktop list and Manage projects show it beside the
 machine. A repository added as a folder shows the GitHub repository it pushes to the same way ("Pushes to
 github.com/owner/name" on hover, "on GitHub owner/name" when read aloud): the controller asks its machine for the
@@ -85,7 +86,7 @@ that cannot be asked is asked again later). Picking that repository with **A rep
 your folder rather than cloning it again. Everything is still a project: a folder on one of your machines, whether reet
 cloned it or not. The state is
 "N running" (its own running and starting sessions, by each session's project id), "machine offline"
-when its machine is known not to be reporting, else "idle". Worktrees in use are the distinct
+when its machine is known not to be reporting, else "idle", which the card's spoken name says and the card leaves out. Worktrees in use are the distinct
 worktrees its live sessions are working in; the session listing has no record of removed worktrees,
 so a finished session's worktree is never counted, and nothing shows at 0. The fleet cards show the
 same figure per machine ("no worktrees in use" included).
@@ -252,8 +253,8 @@ own ids, but when every file the branch changed reads the same in the default br
 its work. A file GitHub has changed again since, or a branch with anything not on GitHub, still keeps the clone. **Remove
 from reet** makes the same content check on what the clone already has; it does not fetch.
 
-When the machine says something would be lost, the project stays and its card says why under its name, in the same
-sentence the Remove dialog gives ("The clone on studio is kept: it holds work that isn't on GitHub."). Push the work, or
+When the machine says something would be lost, the project stays: its card reads "temporary, kept", and its menu says why,
+in the same sentence the Remove dialog gives ("The clone on studio is kept: it holds work that isn't on GitHub."). Push the work, or
 remove the session, and the next look removes it. Activity records each removal as `project-remove` with `temporary`,
 `cloneDeleted` and `clonePath`, from the source `system`.
 

@@ -502,6 +502,14 @@ export function railState(running: number | null, reporting: boolean | undefined
   return running === null ? null : { text: 'idle', tone: 'muted' }
 }
 
+/** Two letters that tell a project from its neighbours on the folded rail: the first of its first and last words
+ *  ("reet-cloud" RC, "reet.sh (2)" R2), or the first two of a one-word name. */
+export function monogram(name: string): string {
+  const words = name.match(/[\p{L}\p{N}]+/gu) ?? ['?']
+  const letters = words.length > 1 ? [words[0], words[words.length - 1]].map(word => Array.from(word)[0]) : Array.from(words[0]).slice(0, 2)
+  return letters.join('').toUpperCase()
+}
+
 /**
  * The Sessions tab's title: the session the person is in, then its project (or its machine when the session has no
  * project), then reet. Two reet tabs are told apart by the work they hold. With no session it is the page's name.

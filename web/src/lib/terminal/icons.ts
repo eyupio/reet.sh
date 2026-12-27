@@ -1,6 +1,8 @@
 // Every icon the terminal chrome draws. Kept as data so the virtual keyboard can
 // name a key's icon in TypeScript without importing a Svelte component.
 export const terminalIconPaths = {
+  plus:'M8 3v10M3 8h10',
+  more:'M3.6 8a.4.4 0 1 1-.8 0 .4.4 0 0 1 .8 0M8.4 8a.4.4 0 1 1-.8 0 .4.4 0 0 1 .8 0M13.2 8a.4.4 0 1 1-.8 0 .4.4 0 0 1 .8 0',
   panel:'M2 3h12v10H2zM6 3v10',
   panelRight:'M2 3h12v10H2zM10 3v10',
   theatre:'M1 3h14v10H1zM4 6h8v4H4z',

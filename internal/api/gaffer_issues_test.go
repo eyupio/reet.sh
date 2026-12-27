@@ -19,6 +19,8 @@ func issueCaps() terminalproto.Capabilities {
 // issueProject is a repository project on the fixture's machine with an issue label.
 func issueProject(t *testing.T, f *browseAPI) store.FolderProject {
 	t.Helper()
+	// The server reads by itself as it starts: a late one would read this project over the test's own reads.
+	<-f.srv.s.issues.ready
 	p, err := f.st.CreateFolderProjectFor(f.uid, store.FolderProject{Host: f.agent, Dir: "/home/dev/site", Name: "site", IsRepo: true, Origin: "acme/site", IssueLabel: "reet"})
 	if err != nil {
 		t.Fatal(err)

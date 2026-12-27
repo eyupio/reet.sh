@@ -12,3 +12,8 @@ replaced in the queue, and run and publish everything when that run failed.
 runs. It fails with the old command. The built-in skill tests and the docs hook tests pass.
 
 **Not checked.** The recipe has not run on GitHub itself.
+
+**Also here.** `TestAStartedIssueThatChangedIsSaid` failed once in this pull request's `go (api-1)`. A new server reads issues
+by itself as it starts. On a loaded machine that read could start after the test had made its project, and then write an
+older answer over the test's own. With that read held back by up to 0.4 s, 6 of 45 runs failed, one of them just as in CI.
+`issueProject` now waits for the first read to be over, and 45 of 45 pass. Only tests read issues at the same time as the worker, so reet itself was not affected.

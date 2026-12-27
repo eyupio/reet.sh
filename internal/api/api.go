@@ -288,7 +288,7 @@ func newServer(st *store.Store, f meta.Fetcher, token string, opts ...Option) *s
 		s.sso.UseStoredBehaviour(st, log.Printf)
 	}
 	s.gafferProviders = gaffer.New(st, s.gafferSealer)
-	s.issues = issueReads{last: map[string]issueRead{}, nudge: make(chan struct{}, 1)}
+	s.issues = issueReads{last: map[string]issueRead{}, nudge: make(chan struct{}, 1), ready: make(chan struct{})}
 	if s.authMode == AuthToken || s.authMode == AuthNone {
 		if id, err := st.DefaultOwner(); err == nil {
 			if u, ok, err := st.UserByID(id); err == nil && ok {

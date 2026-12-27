@@ -85,13 +85,19 @@ jobs:
             '
 
   native-service:
-    name: native service (${{ matrix.os }})
+    name: native service (${{ matrix.os }}${{ matrix.part && format(', {0}', matrix.part) }})
     runs-on: ${{ matrix.os }}
     timeout-minutes: 25
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest]
+        # macOS takes twice as long as Linux, so its steps run on two runners. No part means every step.
+        include:
+          - os: ubuntu-latest
+          - os: macos-latest
+            part: host
+          - os: macos-latest
+            part: broker and service
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
@@ -118,12 +124,15 @@ jobs:
           systemctl --user daemon-reload
           systemctl --user status --no-pager || true
       - name: Run terminal host tests
+        if: matrix.part != 'broker and service'
         # On macOS under the race detector this package takes about 2 min 35 s without the tests that
         # remove a clone and passed 3 minutes with them. The job's own 15 minutes still bounds a hang.
         run: go test -race -count=1 -timeout=8m ./internal/terminalhost
       - name: Run terminal broker and real PTY integration tests
+        if: matrix.part != 'host'
         run: go test -race -count=1 -timeout=5m ./internal/scan ./internal/terminalbroker ./internal/api -run '^Test(AgentDaemon|AgentControl|Terminal|Tickets|OfflineCreate|ReverseBinding|ReconnectDoes|SlowConsumer|RevokedLogin)'
       - name: Run native service test
+        if: matrix.part != 'host'
         env:
           REET_NATIVE_SERVICE_TESTS: '1'
           REET_NATIVE_AGENT_BINARY: ${{ runner.temp }}/reet-native-agent
@@ -131,4 +140,5 @@ jobs:
           go build -o "$REET_NATIVE_AGENT_BINARY" ./cmd/reet
           go test -race -count=1 -timeout=4m -run TestNativeAgentKillKeepsTmuxSession -v ./internal/terminalhost
       - name: Run root system-service recovery test
+        if: matrix.part != 'host'
         run: sudo env "PATH=$PATH" "GOPATH=$(go env GOPATH)" "GOCACHE=$RUNNER_TEMP/root-native-go-cache" REET_NATIVE_SERVICE_TESTS=1 "REET_NATIVE_AGENT_BINARY=$RUNNER_TEMP/reet-native-agent" go test -race -count=1 -timeout=4m -run TestNativeAgentKillKeepsTmuxSession -v ./internal/terminalhost

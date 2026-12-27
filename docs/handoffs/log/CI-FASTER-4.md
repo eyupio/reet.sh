@@ -1,0 +1,44 @@
+## CI-FASTER-4: a pull request runs what it can affect, once, in shards of the same length (27 December 2026)
+
+Why. The checks of a pull request took about 35 minutes. On #1400 (every job's start and end, 27 December): `gaffer-settings (1)`
+35 minutes, `shared native view (1.19.5)` 26, `offline (native)` 24, `benchmarks` 22, `terminal ui (3)` 20, macOS 13, the Go shards 10.
+
+What was found.
+
+- Jobs on the self-hosted pool waited 8 minutes to start by the median and 21 at worst (70 jobs, 100 runs that morning).
+  GitHub's runners started every job within 22 seconds, with up to 42 running at once.
+- The browser lists were dealt out by turns, so the shards of one list took 9, 15 and 19 minutes.
+- Path filters were coarse. A change to the web client alone ran every Go test, a change to Go alone ran every browser
+  suite, which stubs the server, and a handoff entry, which every pull request has, built the docs site.
+- Several things ran twice: the web check in `binary release` and `image`, and a race build of `internal/api` for one test in
+  `structured worktree`.
+
+What changed.
+
+- `scripts/ci-affected.py` lists the Go packages a pull request can affect: those that import what changed, and those whose
+  tests name the changed file. The shards run those. A push to `main` and a release run everything.
+- Go shards: `internal/api`'s two run two processes each, and `internal/gaffer`, under a minute of tests a half, is one shard.
+- `run-browser-suites.sh --list` shares suites out by the seconds written beside them. `terminal ui` has five shards of about
+  8.5 minutes of suites each; `gaffer-settings` still has three, of 14.8 minutes each.
+- `terminal ui (real)` is its own workflow (`terminal-real.yml`), so `terminal-browser.yml` starts only for the web client.
+- `offline (native)` runs on a pull request only when Go, a script or a workflow changed. The container leg drives the same flow.
+- `structured worktree` is a step of `shared native view (1.19.5)`, which has compiled the package already.
+- `benchmarks` skips a package whose test binary is the same, byte for byte, on both sides.
+- `binary release` on a pull request starts for packaging files and `cmd/`, and leaves the web check to `image`.
+- `docs` ignores the directories that the site leaves out. The macOS service job is two jobs.
+- No test was removed, skipped or given a longer limit. What a pull request does not run, `main` does.
+
+What this gives up. A pull request can pass and `main` then fail, where a test depends on a file in a way that neither its
+imports nor its text show. A break that only the release build or the native offline leg would see is also found on `main`.
+
+Left for the owner. The jobs still on the pool (`gaffer-settings`, `offline (native)`, `benchmarks`, `shared native view`, `docs`)
+are now the slowest by far, for the wait and the speed of the runners. No runner was changed here.
+
+Left for later. `start-page.e2e.mjs` alone takes 495 seconds, so more shards of `terminal ui` would not help until it is split.
+
+Checked, on a 4 CPU cloud machine. `api-1` passes in its two processes under `-race`, and the four parts together name each of the
+1,612 tests of `internal/api` once. The lists' shards add up to 507 to 508 and 884 to 887 seconds and hold every suite once. For 31
+recent merges, `ci-affected.py` runs no Go package for the 9 that a Go test cannot see, and all 64 for the one that touched
+`mcp/`. A benchmark run with a change to `internal/terminalbroker` measured it and `internal/api`, which imports it, and
+skipped `internal/store`. actionlint finds nothing. Not checked here: the jobs themselves, which only CI runs, and this pull request
+changes nearly every workflow, so it starts nearly all of them.

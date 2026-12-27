@@ -2,10 +2,10 @@ name: terminal browser
 
 on:
   pull_request:
-    paths: ['web/**', 'internal/api/**', 'internal/terminalbroker/**', 'internal/terminalagent/**', 'internal/terminalhost/**', 'internal/agenthealth/**', 'internal/privateconn/**', 'go.mod', 'go.sum', '.github/workflows/terminal-browser.yml']
+    paths: ['web/**', 'scripts/run-browser-suites.sh', '.github/workflows/terminal-browser.yml']
   push:
     branches: [main]
-    paths: ['web/**', 'internal/api/**', 'internal/terminalbroker/**', 'internal/terminalagent/**', 'internal/terminalhost/**', 'internal/agenthealth/**', 'internal/privateconn/**', 'go.mod', 'go.sum', '.github/workflows/terminal-browser.yml']
+    paths: ['web/**', 'scripts/run-browser-suites.sh', '.github/workflows/terminal-browser.yml']
 
 permissions:
   contents: read
@@ -18,44 +18,28 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  # The terminal and dashboard fixtures used to be one job of 58 scripts one after another, then the real-binary steps, and
-  # stopped at the first script that failed. They are now three shards of the script list (web/tests/ci-terminal-ui.txt,
-  # run by scripts/run-browser-suites.sh, which runs every script and names every one that failed) and a fourth job for
-  # the real-binary steps, all side by side. The job named terminal-browser, below, is the one result that waits for them.
+  # The suites in web/tests/ci-terminal-ui.txt, in five shards of about the same length (scripts/run-browser-suites.sh, which
+  # runs every suite and names every one that failed). They answer the page's requests themselves, so only a change to the
+  # web client can change their result; the real broker and shell are in terminal-real.yml. The job named
+  # terminal-browser, below, is the one result that waits for them.
   terminal-ui:
     name: terminal ui (${{ matrix.shard }})
     # GitHub's runners on pushes too, as for the Go shards in image.yml. On the self-hosted pool every job here took about two
     # to three times as long, and more of them failed (CI-FASTER-3). phone-zoom and phone-dialogs below do the same.
     runs-on: ubuntu-latest
+    timeout-minutes: 40
     strategy:
       # One failing shard must not hide the others' results.
       fail-fast: false
       matrix:
-        shard: ['1', '2', '3', 'real']
-    # The UI fixtures take about 9 minutes and the real-binary step then compiles Go from a cold cache; 15 was enough on
-    # the GitHub-hosted runners but cancelled the job mid-compile on the Zoomies runners. Setup itself has since taken ten
-    # minutes on a slow host, so the whole job needs headroom beyond the fixtures rather than a timeout spent on setup.
-    # A script shard has about a third of the fixtures and no Go to compile; the real shard has the compile. On the pool
-    # the script shards have taken up to 25 minutes, so they get 40.
-    timeout-minutes: ${{ matrix.shard == 'real' && 45 || 40 }}
+        shard: ['1', '2', '3', '4', '5']
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-        with:
-          go-version-file: go.mod
-          cache: true
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
           cache: npm
           cache-dependency-path: web/package-lock.json
-      - name: Install tmux when the runner lacks it
-        run: |
-          if command -v tmux >/dev/null; then tmux -V; exit 0; fi
-          if [ "$(id -u)" = 0 ]; then as_root=""; elif command -v sudo >/dev/null; then as_root="sudo"; else
-            echo "::error::tmux is missing and this runner is neither root nor has sudo to install it."; exit 1; fi
-          $as_root apt-get update && $as_root apt-get install -y tmux
-          tmux -V
       - name: Install DejaVu Sans Mono when the runner lacks it
         # The terminal's first font is "DejaVu Sans Mono". Without it the browser falls back to another monospace face with
         # different cell metrics (a 64x17 grid instead of 53x19 at the same size), so the phone layout checks that count
@@ -93,7 +77,6 @@ jobs:
           echo "PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH=$browser_path" >> "$GITHUB_ENV"
           "$browser_path" --version
       - name: Exercise dashboard and terminal workspace UI
-        if: matrix.shard != 'real'
         env:
           REET_UI_URL: http://127.0.0.1:4173
         run: |
@@ -104,22 +87,7 @@ jobs:
             if curl -fsS http://127.0.0.1:4173/ > /dev/null; then break; fi
             sleep 1
           done
-          scripts/run-browser-suites.sh --list web/tests/ci-terminal-ui.txt --shard ${{ matrix.shard }} --of 3
-      - name: Exercise real browser, broker and persistent tmux shell
-        if: matrix.shard == 'real'
-        env:
-          REET_BROWSER_TESTS: '1'
-          REET_BROWSER_ARTIFACT_DIR: ${{ runner.temp }}/terminal-browser
-        run: go test -race -count=1 -timeout=6m ./internal/api -run '^TestTerminalPrivateLifecyclePreservesActualShell$' -v
-      - name: Exercise explicitly enabled root shells
-        if: matrix.shard == 'real'
-        run: sudo env "PATH=$PATH" "GOPATH=$(go env GOPATH)" "GOCACHE=$RUNNER_TEMP/root-go-cache" go test -race -count=1 -timeout=3m ./internal/terminalhost ./internal/scan -run 'TestManagerRetryAndRestartKeepOriginalProcess|TestAgentTerminalEnableAllowsExplicitRootConsent' -v
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: always()
-        with:
-          name: terminal-browser-${{ matrix.shard }}
-          path: ${{ runner.temp }}/terminal-browser
-          if-no-files-found: ignore
+          scripts/run-browser-suites.sh --list web/tests/ci-terminal-ui.txt --shard ${{ matrix.shard }} --of 5
 
   # The one result for the terminal and dashboard fixtures; branch rules and docs refer to this name.
   terminal-browser:

@@ -8,6 +8,11 @@ on:
     branches: [main]
     paths:
       - "docs/**"
+      # Not part of the site (exclude_docs in mkdocs.yml); every pull request adds a handoff entry.
+      - "!docs/handoffs/**"
+      - "!docs/superpowers/**"
+      - "!docs/research/**"
+      - "!docs/design/**"
       - "hooks/**"
       - "internal/api/builtin_skills/**"
       - "overrides/**"
@@ -18,6 +23,11 @@ on:
   pull_request:
     paths:
       - "docs/**"
+      # Not part of the site (exclude_docs in mkdocs.yml); every pull request adds a handoff entry.
+      - "!docs/handoffs/**"
+      - "!docs/superpowers/**"
+      - "!docs/research/**"
+      - "!docs/design/**"
       - "hooks/**"
       - "internal/api/builtin_skills/**"
       - "overrides/**"

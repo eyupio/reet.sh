@@ -65,7 +65,10 @@ terminal-workspace 28
 terminal-lifecycle 14
 terminal-organisation 16
 terminal-phone 58
-desks 409
+desks-tabs 88
+desks-panes 96
+desks-starts 185
+desks-bars 50
 desks-phone 11
 tablet 11
 terminal-suggestions 4

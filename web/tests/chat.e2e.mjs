@@ -802,7 +802,7 @@ try {
   const textbox = await phoneQuestion.getByRole('textbox', { name: /Anything else/ }).boundingBox()
   expect(textbox.x + textbox.width).toBeLessThanOrEqual(390)
   await page.evaluate(() => window.__chatStream.emit('reset', { truncated: true }))
-  await expect(page.getByText('Earlier messages in this reet session are no longer available.')).toBeVisible()
+  await expect(page.getByText('Earlier messages in this reet session are no longer shown.')).toBeVisible()
 
   // A fast stream, or a continued chat replaying its history, is bounded in the browser: the newest items are kept, the
   // log says the earlier ones are gone, and the page stays responsive rather than stalling on a growing list.
@@ -811,7 +811,7 @@ try {
     for (let i = 1; i <= 1200; i++) window.__chatStream.emit('chat', { seq: i, kind: 'tool', toolCallId: `c${i}`, title: 'Run', toolKind: 'execute', status: 'completed', text: 'out' })
   })
   await expect(page.locator('.tool')).toHaveCount(400)
-  await expect(page.getByText('Earlier messages in this reet session are no longer available.')).toBeVisible()
+  await expect(page.getByText('Earlier messages in this reet session are no longer shown.')).toBeVisible()
   const settled = await page.evaluate(() => new Promise(resolve => { const at = performance.now(); setTimeout(() => resolve(performance.now() - at), 0) }))
   expect(settled).toBeLessThan(1000)
 

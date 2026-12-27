@@ -16,7 +16,7 @@ func TestChatRingRetainsWaitingCardAndCurrentStatus(t *testing.T) {
 			l.publish(terminalproto.ACPEvent{Kind: "status", State: "waiting"})
 			l.publish(terminalproto.ACPEvent{Kind: "permission", PermissionID: "permission-0123456789", Command: "echo review me", ToolKind: "execute"})
 			for i := 0; i < maxChatEvents+10; i++ {
-				l.publish(terminalproto.ACPEvent{Kind: "agent", MessageID: "msg_output", Text: strings.Repeat("x", bytes)})
+				l.publish(terminalproto.ACPEvent{Kind: "agent", MessageID: fmt.Sprintf("msg_%d", i), Text: strings.Repeat("x", bytes)})
 			}
 			snapshot, truncated, _, cancel := l.subscribe()
 			defer cancel()

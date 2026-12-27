@@ -1509,3 +1509,49 @@ func TestPublicPageThatStopsFollowingSaysWhy(t *testing.T) {
 		t.Fatalf("the problem goes once the page follows: %s", raw)
 	}
 }
+
+func TestDiscoverBuiltinBeforeAddingToLibrary(t *testing.T) {
+	e := newReconcileEnv(t)
+	const slug = "reet-web-ui-audit"
+	var public struct{ Skills []store.ListSkill }
+	code, raw := do(t, e.srv, "GET", "/api/community", "")
+	if code != 200 || json.Unmarshal([]byte(raw), &public) != nil {
+		t.Fatalf("community: %d %s", code, raw)
+	}
+	var found []store.ListSkill
+	for _, sk := range public.Skills {
+		if sk.Name == slug {
+			found = append(found, sk)
+		}
+	}
+	if len(found) != 1 || !found[0].Builtin || found[0].ListCount != 0 || found[0].URL != e.srv.URL+"/eyupio/"+slug {
+		t.Fatalf("expected one built-in without a list, got %+v", found)
+	}
+	var page struct{ Builtins []builtinSummary }
+	code, raw = e.owner(t, "GET", "/api/v2/skills?builtins=1", "")
+	if code != 200 || json.Unmarshal([]byte(raw), &page) != nil || !slices.ContainsFunc(page.Builtins, func(b builtinSummary) bool {
+		return b.ID == found[0].ID && b.URL == found[0].URL && b.Description != ""
+	}) {
+		t.Fatalf("missing library suggestion: %d %s", code, raw)
+	}
+	if e.page(t, "active").Counts.Active != 0 {
+		t.Fatal("discovery added a skill")
+	}
+	if code, raw := e.owner(t, "POST", "/api/skills", fmt.Sprintf(`{"input":%q}`, found[0].URL)); code != 200 {
+		t.Fatalf("add: %d %s", code, raw)
+	}
+	e.settle()
+	row := e.page(t, "active").row(t, slug)
+	if row.ShelfID != found[0].ID || !row.HasCopy {
+		t.Fatalf("unexpected library copy: %+v", row)
+	}
+}
+
+func TestBuiltinAlreadyOnPublicListKeepsItsCount(t *testing.T) {
+	sk := builtinSummary{ID: "hosted/example.org/eyupio/demo", Name: "demo", Description: "Updated"}
+	listed := store.ListSkill{Skill: store.Skill{ID: sk.ID, Name: "old"}, ListCount: 2}
+	got := withBuiltins([]store.ListSkill{listed}, []builtinSummary{sk})
+	if len(got) != 1 || !got[0].Builtin || got[0].ListCount != 2 || got[0].Description != sk.Description {
+		t.Fatalf("merged built-in: %+v", got)
+	}
+}

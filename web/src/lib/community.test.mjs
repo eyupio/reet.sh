@@ -66,3 +66,11 @@ test('figures are short on the ribbon and whole when read aloud', () => {
   assert.equal(measureWords(skill({ installsWeek: 1 }), 'week'), '1 install this week')
   assert.equal(measureWords(skill({ listCount: 3 }), 'lists'), 'in 3 public lists')
 })
+
+test('built-ins have no implied public list or reported installs', () => {
+  const builtin = skill({ builtin: true })
+  assert.equal(measureWords(builtin, 'lists'), 'in 0 public lists')
+  assert.equal(measureWords(builtin, 'installs'), 'Install count unavailable')
+  assert.equal(measureFigure(builtin, 'week'), '·')
+  assert.equal(measureWords({ ...builtin, listCount: 2 }, 'lists'), 'in 2 public lists')
+})

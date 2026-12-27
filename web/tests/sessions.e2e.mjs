@@ -1145,6 +1145,8 @@ try {
   await expect.poll(async () => (await row.boundingBox()).width).toBeGreaterThan(0)
   await page.addStyleTag({content:'.session-row{max-width:150px}'})
   expect(await row.locator('small').evaluate(el => { const r = document.createRange(); r.selectNodeContents(el); return new Set([...r.getClientRects()].map(b => Math.round(b.top))).size }), 'the machine is on one line').toBe(1)
+  // A state is read whole there: the machine gives way to it.
+  expect(await sidebarRow(page,'Docs pass').locator('.word').evaluate(el => el.scrollWidth <= el.clientWidth), 'the state is not cut').toBe(true)
   // Its menu button waits for the pointer or the keyboard, and takes no room from the title.
   const menu = page.getByRole('button',{name:'Actions for Refactor the store layer'})
   await expect(menu).toHaveCSS('opacity','0')

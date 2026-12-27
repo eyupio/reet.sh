@@ -991,7 +991,8 @@ try {
  // in reach. The board keeps its own column.
  if (run('narrow desktop project rail is a strip')) {
   for (const width of [1239, 1100]) {
-   const {context,page,errors} = await home({width, projects:[fproject('fp1','Store rewrite','a1','/home/dev/store',{baseBranch:'main'}), fproject('fp2','Notes','a2','/home/dev/notes',{isRepo:false,position:1})]})
+   const {context,page,errors} = await home({width, projects:[fproject('fp1','Store rewrite','a1','/home/dev/store',{baseBranch:'main',groupId:'g1'}), fproject('fp2','Notes','a2','/home/dev/notes',{isRepo:false,position:1})]})
+   await page.route('**/api/v2/project-groups', route => route.fulfill({json:{groups:[{id:'g1',name:'Shop',colour:'',position:0,version:1}]}}))
    await page.goto(`${base}/?project=fp1`)
    const r = rail(page)
    await expect(page.locator('main aside.rail')).toHaveCount(1)
@@ -999,7 +1000,9 @@ try {
    await expect(r.locator('.full')).toBeHidden()
    const store = r.getByRole('button',{name:'Store rewrite, studio, main, 1 running, 1 worktree in use',exact:true})
    await expect(store, `${width}`).toBeVisible()
-   await expect(store.locator('.mini-initial')).toHaveText('S')
+   await expect(store.locator('.mini-initial')).toHaveText('SR')
+   // In the open rail's order: projects in no group first.
+   await expect(r.locator('.mini-initial')).toHaveText(['NO','SR'])
    await expect(r.getByRole('button',{name:'Add a project'})).toBeVisible()
    expect(await noSideways(page)).toBe(true)
    expect(errors).toEqual([])

@@ -45,7 +45,7 @@
 
 <section class="machines" class:mini aria-label={mini ? 'Machines' : undefined} aria-labelledby={mini ? undefined : titleId}>
   {#if !mini}
-    <header><h2 id={titleId}>Machines</h2><button type="button" class="tool" aria-label="New shell…" title={off || 'New shell…'} disabled={!!off || !rows.length} onclick={event => onfolder('', event.currentTarget)}>+</button></header>
+    <header><h2 id={titleId}>Machines</h2><button type="button" class="tool" aria-label="New shell…" title={off || 'New shell…'} disabled={!!off || !rows.length} onclick={event => onfolder('', event.currentTarget)}><TerminalIcon name="plus" /></button></header>
   {/if}
   {#if !rows.length && !mini}<p class="none">No machines yet. <a href="/machines">Add one</a></p>{/if}
   <ul>
@@ -55,12 +55,12 @@
           <button type="button" class="go" disabled={!!off} aria-label={`New shell on ${row.host}`} aria-describedby={row.word ? `${titleId}-${row.agentId}` : undefined} aria-busy={starting.has(row.agentId) || undefined} title={hint(row)} onclick={event => press(event, row, onshell)}>
             <span class="dot" class:on={row.online} aria-hidden="true"></span>
             {#if mini}<span class="name">{[...row.host].slice(0, 2).join('')}</span>
-            {:else}<span class="name">{row.host}</span><span class="fact" id={`${titleId}-${row.agentId}`}>{starting.has(row.agentId) ? 'starting…' : row.word || (row.cpu === null ? '' : `${row.cpu}%`)}</span>{/if}
+            {:else}<span class="name">{row.host}</span><span class="fact" id={`${titleId}-${row.agentId}`}>{starting.has(row.agentId) ? 'starting…' : row.word || (row.cpu === null ? '' : `CPU ${row.cpu}%`)}</span>{/if}
           </button>
           {#if !mini}
             <span class="acts">
               {#if onsplit}<button type="button" class="tool" disabled={!!off} aria-label={`Split with a shell on ${row.host}`} title={`Split with a shell on ${row.host}`} onclick={event => press(event, row, onsplit)}><TerminalIcon name="splitRight" /></button>{/if}
-              <button type="button" class="tool" aria-label={`More for ${row.host}`} title={`More for ${row.host}`} aria-haspopup="menu" aria-expanded={menu?.row.agentId === row.agentId} onclick={event => openMenu(event, row)}>⋯</button>
+              <button type="button" class="tool" aria-label={`More for ${row.host}`} title={`More for ${row.host}`} aria-haspopup="menu" aria-expanded={menu?.row.agentId === row.agentId} onclick={event => openMenu(event, row)}><TerminalIcon name="more" /></button>
             </span>
           {/if}
         </div>
@@ -87,7 +87,7 @@
 
 <style>
   header { display: flex; align-items: center; justify-content: space-between; min-height: 30px; padding: 0 4px 0 10px; }
-  h2 { margin: 0; font: 600 14px/1.3 var(--sans); color: var(--ink-soft); }
+  h2 { margin: 0; font: 600 14px/1.3 var(--sans); color: var(--ink); }
   ul { list-style: none; margin: 0; padding: 0; }
   .row { position: relative; display: flex; align-items: center; border-radius: 6px; }
   .row:hover, .row:focus-within { background: var(--line-soft); }
@@ -98,7 +98,7 @@
   .fact { flex: none; color: var(--muted); font-variant-numeric: tabular-nums; }
   .dot { flex: none; width: 8px; height: 8px; box-sizing: border-box; border: 2px solid var(--muted); border-radius: 50%; }
   .dot.on { border-color: var(--status-working); background: var(--status-working); }
-  .tool { flex: none; width: 28px; height: 28px; display: grid; place-items: center; padding: 0; border: 0; border-radius: 6px; background: none; color: var(--ink-soft); font-size: 16px; line-height: 1; cursor: pointer; }
+  .tool { flex: none; width: 28px; height: 28px; display: grid; place-items: center; padding: 0; border: 0; border-radius: 6px; background: none; color: var(--muted); cursor: pointer; }
   .tool:hover:not(:disabled), .tool[aria-expanded='true'] { color: var(--ink); background: var(--tint); }
   .tool:disabled { opacity: 0.5; cursor: default; }
   .acts { display: flex; padding-right: 2px; }

@@ -10,6 +10,8 @@
   export type DetailActions = {
     choose: (choice: NeedChoice, record: Outcome, piece: GafferOutcomeSession, goal: GafferGoalOverview | undefined) => void
     setDecisions: (record: Outcome, on: boolean) => void
+    /** Whether this run's agents ask before they act. Who decides when a stage stops is left as it is. */
+    setApprovals: (record: Outcome, on: boolean) => void
     answerApproval: (record: Outcome, approve: boolean) => void
     setYolo: (record: Outcome, on: boolean, allow?: { sessionId: string; permissionId: string }) => void
     mergeMode: (record: Outcome, piece: GafferOutcomeSession, on: boolean) => void
@@ -53,6 +55,8 @@
     when: (at: number) => string
     usable: (choice: NeedChoice, piece: GafferOutcomeSession) => boolean
     mergesByItself: (record: Outcome, piece: GafferOutcomeSession) => boolean
+    /** Why the outcome cannot be put on YOLO; empty when it can. */
+    yoloWhy: (record: Outcome) => string
     pipelineOf: (event: ActivityEvent) => string
   }
   /** An outcome's history as the page reads it when asked. */
@@ -148,6 +152,10 @@
   const ownModes = $derived((piece.stages ?? []).filter(stage => stage.stageMode).length)
   const hasMerge = $derived(nodes.some(node => node.kind === 'merge'))
   const auto = $derived(helpers.mergesByItself(record, piece))
+  const mergeText = $derived(auto ? 'By itself when green' : piece.mergeApproved ? 'You approved it' : record.yolo && piece.autoMerge ? 'Waits for you (YOLO)' : 'Waits for you')
+  const mergeOpen = $derived(hasMerge && !piece.mergeApproved && !['done', 'ready_to_merge', 'unfollowed', 'cancelled', 'failed'].includes(piece.state))
+  // Why YOLO cannot be chosen, where it cannot.
+  const yoloWhy = $derived(controller ? `Take control first: ${controller} decides on this run.` : helpers.yoloWhy(record))
   const tone = $derived(item.section === 'waiting' ? 'you' : item.kind === 'starting' ? 'starting' : item.kind === 'running' || item.kind === 'controller' ? 'good' : 'plain')
 
   // A pipeline on its way to its first session has its start above everything else. It goes by itself once that is there,
@@ -343,9 +351,35 @@
     <PipelineStart {piece} stage={nodes[item.at]?.label ?? piece.title} agent={chatToolName(inHand?.tool ?? record.tool)} later={nodes.length > 1 && !!piece.vm && piece.vm.state !== 'failed'} {start} note={item.why} failed={start?.state === 'failed'} {busy} whole={!!expanded[`brief-${item.id}`]} onwhole={whole => expanded = { ...expanded, [`brief-${item.id}`]: whole }} onstop={record.state === 'starting' ? () => actions.stop(record) : undefined}/>
   </div>{/if}{/snippet}
   {#if item.section !== 'waiting'}{@render firstSteps()}{/if}
-  <p class="run-mode"><span>Run mode: <strong class:on={mode !== 'ask'}>{runModeLabel(record)}</strong>{#if ownModes}<span class="why"> · {ownModes} {ownModes === 1 ? 'stage has its' : 'stages have their'} own mode</span>{/if}</span>
-    {#if !locked && !finished}<button class="inline" type="button" disabled={busy} aria-label={mode === 'yolo' ? 'Make this whole run ask me' : 'Put this whole run on YOLO'} onclick={() => actions.setYolo(record, mode !== 'yolo')}>{mode === 'yolo' ? 'Make it ask me' : 'Switch run to YOLO…'}</button>
-    <span class="why">Choose a stage to give it its own mode.</span>{/if}</p>
+  <!-- What the person chose at the launch, each changed on its own. It is ticked once it is saved: a choice that still
+       asks for a yes, or is refused, leaves the old one ticked. -->
+  {#snippet setting(name: string, options: { label: string; on: boolean; off?: boolean; run: () => void }[], hint: string, warn = false)}
+    <div class="setting"><p class="setting-name">{name}</p>
+      <div class="who" role="radiogroup" aria-label={name}>{#each options as option (option.label)}<label class:on={option.on} class:off={option.off}><input type="radio" name={`${uid}-${name}`} checked={option.on} disabled={busy || option.off} onclick={event => { event.preventDefault(); if (!option.on) option.run() }}/>{option.label}</label>{/each}</div>
+      <p class="hint" class:warn>{hint}</p></div>
+  {/snippet}
+  {#snippet runSettings()}{#if locked || finished}<p class="run-mode">Run mode: <strong class:on={mode !== 'ask'}>{runModeLabel(record)}</strong></p>
+  {:else}<div class="run-settings" role="group" aria-label="How this run works">
+    {@render setting('Approvals', [
+      { label: 'Ask me', on: !record.yolo, run: () => actions.setApprovals(record, false) },
+      { label: 'YOLO', on: !!record.yolo, off: !record.yolo && !!yoloWhy, run: () => actions.setApprovals(record, true) },
+    ], record.yolo ? 'Agents run commands and change files without asking you.' : yoloWhy || 'Agents ask before they run commands or change files.', !!record.yolo)}
+    {#if controller}<div class="setting"><p class="setting-name">When a stage stops</p>
+      <p>{controller} decides <button class="inline" type="button" disabled={busy} onclick={takeControl}>Take control</button></p>
+      <p class="hint">An agent outside reet runs this outcome in Gaffer’s place, through MCP. Taking control ends that: you choose whether you or Gaffer decide from then on.</p></div>
+    {:else}{@render setting('When a stage stops', [
+      { label: 'I decide', on: !record.automation, run: () => actions.setDecisions(record, false) },
+      { label: 'Gaffer decides', on: !!record.automation, run: () => actions.setDecisions(record, true) },
+    ], record.automation ? `Gaffer chooses what happens next, at most ${MAX_STAGE_DECISIONS} times for a stage, and records why. Where you agreed criteria, it also accepts a delivery or sends it back. Merges, approvals and questions that need your own words still come to you.` : 'You choose what happens next.')}{/if}
+    {#if mergeOpen}{@render setting('Merge', [
+      { label: 'Wait for me', on: !auto, run: () => actions.mergeMode(record, piece, false) },
+      { label: 'By itself when green', on: auto, run: () => actions.mergeMode(record, piece, true) },
+    ], auto ? 'It merges once every check passes, no review thread is open and there are no conflicts.' : record.yolo && piece.autoMerge ? 'It was set to merge by itself. On YOLO it waits until you confirm that.' : 'It stops at Ready to merge until you approve it.')}
+    {:else if hasMerge}<div class="setting"><p class="setting-name">Merge</p><p>{mergeText}</p></div>{/if}
+    <p class="hint">{record.sessions.length > 1 ? `Approvals and decisions apply to all ${record.sessions.length} pipelines of this run, merge to this one. ` : ''}{ownModes ? `${ownModes} ${ownModes === 1 ? 'stage has its' : 'stages have their'} own mode. ` : ''}Choose a stage to give it its own mode.</p>
+  </div>{/if}{/snippet}
+  <!-- On a phone what waits for the person is read first, and these follow it. -->
+  {#if !narrow || item.section !== 'waiting'}{@render runSettings()}{/if}
 
   <!-- What waits for the person comes first: on a phone the skill suggestions would push it off the screen. -->
   {#snippet skills()}{#if node && selected >= 0}<SkillBuddy compact={item.section !== 'waiting'} context={{outcomeId: record.id, pipeline: piece.key, stage: selected}} disabled={locked} sessionHref={piece.stages?.[selected]?.sessionId ? helpers.sessionHref(record, piece.stages[selected].sessionId!) : ''}/>{/if}{/snippet}
@@ -364,7 +398,7 @@
     {#if stuckRestart}<p class="hint">If its agent is stuck, <button class="inline" type="button" disabled={busy} onclick={() => actions.choose(stuckRestart, record, piece, goal)}>{stuckRestart.label}</button> ends its session and runs the stage again in a new one. It asks first.</p>{/if}
     {#if item.kind === 'delivery'}<p class="hint">{changedAfterAccept(piece.note) ? 'The work changed after you accepted it, so your acceptance and any merge approval were withdrawn. Review what is there now.' : 'The pipeline’s work is ready to be checked against the criteria you agreed.'} The delivery review is below. Accepting the delivery is not approving the merge.</p>{/if}
     {#if lost}<p class="hint">A new session works in the same folder and branch. Moving on starts the next stage in a session of its own.</p>{/if}
-  </section>{@render firstSteps()}{@render skills()}{/if}
+  </section>{@render firstSteps()}{#if narrow}{@render runSettings()}{/if}{@render skills()}{/if}
 
   {#if piece.criteria?.length || hadCriteria}<DeliveryReview {record} {piece} archived={locked} {reviewShown} when={helpers.when} onchanged={actions.changed} bind:decision/>{/if}
 
@@ -519,18 +553,10 @@
     <details class="row">
       <summary><span class="label">Settings for this outcome</span><span class="headline">{settingsLine}</span></summary>
       <div class="body settings">
-        <div class="setting"><p class="setting-name">Who decides when a stage stops</p>
-          {#if controller}<p>{controller} decides{#if !locked}{' '}<button class="inline" type="button" disabled={busy} onclick={takeControl}>Take control</button>{/if}</p>
-            <p class="hint">An agent outside reet runs this outcome in Gaffer’s place, through MCP. Taking control ends that: you choose whether you or Gaffer decide from then on.</p>
-          {:else if !finished && !locked}<div class="who" role="radiogroup" aria-label="Who decides when a stage stops">
-            <label class:on={!record.automation}><input type="radio" name={`who-${record.id}`} checked={!record.automation} disabled={busy} onchange={() => actions.setDecisions(record, false)}/>You decide</label>
-            <label class:on={!!record.automation}><input type="radio" name={`who-${record.id}`} checked={!!record.automation} disabled={busy} onchange={() => actions.setDecisions(record, true)}/>Gaffer decides</label>
-          </div>{:else}<p>{record.automation ? 'Gaffer decides' : 'You decide'}</p>{/if}
-          {#if record.automation}<p class="hint">When a stage stops, Gaffer chooses what happens next and records what it chose and why, at most {MAX_STAGE_DECISIONS} times for a stage. It also answers an agent’s multiple-choice question. Where you agreed criteria, it also accepts a delivery or sends it back on its verify stage’s evidence. Each decision is one request to Gaffer’s model. Merges, approvals and questions that need your own words still come to you.</p>{/if}
-        </div>
+        {#if !locked && !finished}<p class="hint">Change approvals, decisions and the merge under the stages, near the top of this page.</p>{/if}
         <dl class="facts">
           <div><dt>Run mode</dt><dd><span class:yolo={mode !== 'ask'}>{runModeLabel(record)}</span>{#if mode === 'partly'}<span class="why"> · agents {record.yolo ? 'act without asking' : 'ask you'}, {record.automation ? 'Gaffer decides' : 'you decide'}</span>{/if}</dd></div>
-          {#if hasMerge}<div><dt>Merge</dt><dd>{auto ? 'By itself when green' : piece.mergeApproved ? 'You approved it' : record.yolo && piece.autoMerge ? 'Waits for you (YOLO)' : 'Waits for you'}{#if !locked && !['done', 'ready_to_merge', 'unfollowed', 'cancelled', 'failed'].includes(piece.state) && !piece.mergeApproved}{' '}<button class="inline" type="button" disabled={busy} aria-label={`${auto ? 'Make' : 'Let'} ${piece.title} ${auto ? 'wait for you before merging' : 'merge by itself'}`} onclick={() => actions.mergeMode(record, piece, !auto)}>{auto ? 'Make it wait for me' : 'Let it merge by itself'}</button>{/if}</dd></div>{/if}
+          {#if hasMerge}<div><dt>Merge</dt><dd>{mergeText}</dd></div>{/if}
           {#if piece.pathwayName}<div><dt>Pathway</dt><dd>{piece.pathwayName}</dd></div>{/if}
           <div><dt>Reports</dt><dd>{record.autoReport ? 'By itself and on request' : 'On request'}</dd></div>
         </dl>
@@ -641,7 +667,8 @@
   .setting{display:grid;gap:6px}.setting-name{font-size:0.875rem;color:var(--muted)}
   .who{display:inline-flex;justify-self:start;border:1px solid var(--line);border-radius:10px;overflow:hidden;background:var(--card)}
   .who label{display:flex;align-items:center;gap:8px;min-height:44px;padding:0 14px;font-weight:600;cursor:pointer;color:var(--muted)}
-  .who label+label{border-left:1px solid var(--line)}.who label.on{color:var(--ink);background:var(--tint)}.who input{accent-color:var(--accent)}
+  .who label+label{border-left:1px solid var(--line)}.who label.on{color:var(--ink);background:var(--tint)}.who label.off{cursor:not-allowed;opacity:.6}.who input{margin:0;accent-color:var(--accent)}
+  .run-settings{display:flex;flex-wrap:wrap;gap:12px 20px}.run-settings>.setting{flex:1 1 15rem;align-content:start}.run-settings>.hint{flex-basis:100%}.run-settings label{white-space:nowrap}.hint.warn{color:var(--warn)}
   .run-mode{display:flex;flex-wrap:wrap;align-items:center;gap:4px 10px;margin:0;font-size:0.875rem;color:var(--muted)}.run-mode strong{color:var(--ink)}.run-mode strong.on{color:var(--warn)}
   .inline{border:0;background:none;padding:0 2px;font:inherit;font-weight:600;color:var(--accent-text);cursor:pointer;min-height:24px;text-decoration:underline}
   .bar{position:sticky;bottom:var(--detail-bottom,0px);z-index:4;display:grid;gap:6px;margin:auto calc(-1 * var(--detail-inset,0px)) 0;padding:12px var(--detail-inset,0px) 16px;border-top:1px solid var(--line);background:var(--card)}

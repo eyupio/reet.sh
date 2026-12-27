@@ -34,7 +34,7 @@
     putaway?: { label: string; run: () => void }
     note?: string
     /** The outcome's run mode switch, drawn only on the one item the Factory page gives it. */
-    yolo?: { on: boolean; partly: boolean; canTurnOn: boolean; why: string; run: () => void }
+    yolo?: { on: boolean; partly: boolean; canTurnOn: boolean; why: string; run: (on: boolean) => void }
     usable: (choice: NeedChoice) => boolean
     onchoose: (choice: NeedChoice) => void
     ondetails: () => void
@@ -105,9 +105,9 @@
 {/snippet}
 {#snippet yoloLine()}
   {#if yolo}<p class="yolo"><span>Run mode: <strong class:on={yolo.on || yolo.partly}>{yolo.on ? 'YOLO' : yolo.partly ? 'Partly YOLO' : 'Ask me'}</strong></span>
-    {#if yolo.on}<button type="button" class="btn quiet" disabled={busy} aria-label="Make this whole run ask me" onclick={yolo.run}>Make it ask me</button>
-    {:else if yolo.canTurnOn}<button type="button" class="btn quiet" disabled={busy} aria-label="Put this whole run on YOLO" onclick={yolo.run}>Switch run to YOLO…</button>
-    {:else}<span class="why">{yolo.why}</span>{/if}
+    {#if yolo.on || yolo.partly}<button type="button" class="btn quiet" disabled={busy} aria-label="Make this whole run ask me" onclick={() => yolo.run(false)}>Make it ask me</button>{/if}
+    {#if !yolo.on}{#if yolo.canTurnOn}<button type="button" class="btn quiet" disabled={busy} aria-label="Put this whole run on YOLO" onclick={() => yolo.run(true)}>Switch run to YOLO…</button>
+    {:else}<span class="why">{yolo.why}</span>{/if}{/if}
   </p>{/if}
 {/snippet}
 {#snippet approval()}

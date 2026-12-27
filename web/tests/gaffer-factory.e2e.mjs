@@ -221,14 +221,14 @@ try {
       await expect(took.first()).toContainText('The agent asked a multiple-choice question. Answered it. The brief says the export must not load the primary.')
       await expect(took.first()).toContainText('Asked: Which database should the export read from? Answered: The read replica')
       await decided.locator('summary').click()
-      // The person can give Gaffer the decisions, and take them back, in Settings for this outcome. A merge stays theirs either way.
+      // The person can give Gaffer the decisions, and take them back, under the stages. A merge stays theirs either way.
       const settings=await row(button,'Settings for this outcome')
-      const decider=settings.getByRole('radiogroup',{name:'Who decides when a stage stops',exact:true})
-      await expect(decider.getByRole('radio',{name:'You decide',exact:true})).toBeChecked()
-      await decider.getByRole('radio',{name:'Gaffer decides',exact:true}).check()
+      const decider=button.getByRole('radiogroup',{name:'When a stage stops',exact:true})
+      await expect(decider.getByRole('radio',{name:'I decide',exact:true})).toBeChecked()
+      await decider.getByRole('radio',{name:'Gaffer decides',exact:true}).click()
       await expect(page.getByRole('status').filter({hasText:'Gaffer takes'})).toContainText('Merges, approvals and questions that need your own words still come to you.')
       await expect(needy).toContainText('Gaffer is deciding this. You can still choose first.')
-      await expect(settings).toContainText('at most 3 times for a stage')
+      await expect(button.getByRole('group',{name:'How this run works',exact:true})).toContainText('at most 3 times for a stage')
       await expect(settings.locator('summary')).toContainText('Partly YOLO · Gaffer decides · merge waits for you')
       // Nothing in the detail runs sideways: on a wide screen within its pane, on a narrow one within the window.
       expect(await (wide?page.locator('.pane').evaluate(el=>el.scrollWidth<=el.clientWidth):page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth))).toBe(true)
@@ -248,7 +248,7 @@ try {
       await ci.locator('summary').click()
       await expect(ci.getByRole('list',{name:'CI stages',exact:true}).getByRole('listitem')).toHaveCount(3)
       await expect(ci).toContainText('go test')
-      await (await row(docs,'Settings for this outcome')).getByRole('radio',{name:'You decide',exact:true}).check()
+      await docs.getByRole('radio',{name:'I decide',exact:true}).click()
       await expect(page.getByRole('status').filter({hasText:'You take'})).toHaveText('You take this outcome’s decisions again.');expect(box.who).toEqual([true,false])
       // Those two switches are the only writes so far.
       expect(box.writes.splice(0)).toEqual(Array(2).fill(`POST /api/v2/gaffer/outcomes/${oe}/automation`))
@@ -429,10 +429,11 @@ try {
       await expect(reported.getByRole('region',{name:/ stage$/})).not.toContainText('Applied')
       // …and decide, per pipeline and at any time, whether its merge waits for them.
       const line=await choose('Working','Export API','Running'),own=await row(line,'Settings for this outcome')
-      await own.getByRole('button',{name:'Let Export API merge by itself',exact:true}).click()
+      const lineMerge=line.getByRole('radiogroup',{name:'Merge',exact:true})
+      await lineMerge.getByRole('radio',{name:'By itself when green',exact:true}).click()
       await expect(own).toContainText('By itself when green');expect(box.modes).toEqual([{on:true}])
       await expect(own.locator('summary')).toContainText('merges by itself')
-      await own.getByRole('button',{name:'Make Export API wait for you before merging',exact:true}).click()
+      await lineMerge.getByRole('radio',{name:'Wait for me',exact:true}).click()
       await expect(own).toContainText('Waits for you');expect(box.modes).toEqual([{on:true},{on:false}])
       // The detail says who closed each stage, how long the stage in hand has run and what its agent last reported…
       const lineStages=line.getByRole('list',{name:'Choose a stage of Export API',exact:true}).getByRole('listitem')

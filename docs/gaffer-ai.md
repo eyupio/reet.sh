@@ -264,7 +264,7 @@ production line ([the page](factory.md#the-page) describes the rest):
 - **The numbers.** In the detail: which agent and model is doing this stage, and,
   under **Usage and budget**, reviews left of the stage's budget, time left, the
   last review and what Gaffer's own model has used on the pipeline and the outcome
-  so far. How the merge is decided is under **Settings for this outcome**.
+  so far. How the merge is decided is under **Merge**, below the stages.
 - **Actions.** Open session, Review goal, **Approve the merge** when it is ready,
   and **Try again** for a pipeline that did not start or stopped part-way, in the
   detail's bar.
@@ -284,8 +284,8 @@ When you approve a plan you choose how its agents run:
   checks. It is never remembered, no plan and no model can ask for it, and the
   controller checks again at every start and records each one. On YOLO the agents
   also act on what Gaffer asks them without waiting for you, so keep the goal and
-  the stages you chose in mind. **Settings for this outcome** shows **Approvals:
-  YOLO**.
+  the stages you chose in mind. **Approvals**, below the stages on each
+  pipeline's page, shows which it is and changes it.
 
 The **Model** list beside each agent holds what that agent really offers on the
 project's machine, your favourites and reet's suggestions; **Other…** takes a
@@ -336,10 +336,9 @@ in its list and the session's header, with a link to the Factory.
 
 You run the line. On any pipeline with a stage in hand, **Move to next stage**
 closes that stage as it stands and starts the next, without waiting for Gaffer
-to find it done; Gaffer's last review goes along as the handover. The **Merge**
-line in each pipeline's **Settings for this outcome** has a switch between
-merging by itself and waiting for you, which you can change at any time before
-the pipeline is done.
+to find it done; Gaffer's last review goes along as the handover. **Merge**,
+below the stages on each pipeline's page, switches between merging by itself
+and waiting for you, at any time before the pipeline is ready to merge.
 
 **Tell the agent…** on a pipeline sends your own words to its working agent for
 its next turn, without opening the session. **Send back…** has the stage in hand,
@@ -421,9 +420,9 @@ the pipeline on the Factory page.
 
 #### Let Gaffer take the decisions
 
-Each outcome has **You decide** and **Gaffer decides** in its **Settings for
-this outcome**, and **When a stage stops: I decide / Gaffer decides** when you approve its plan. It
-is **You decide** unless you choose otherwise, and you can switch at any time.
+Each outcome has **When a stage stops: I decide / Gaffer decides**, when you
+approve its plan and below the stages on each pipeline's page. It is
+**I decide** unless you choose otherwise, and you can switch at any time.
 
 With **Gaffer decides**, when a stage stops Gaffer chooses one of that stage's
 own choices: review again, tell the agent, move on, a new budget (once for a
@@ -501,10 +500,10 @@ when it is created and existing pipelines are not changed; see
 
 A pipeline whose agent runs on YOLO acts without asking you. Letting it merge
 by itself as well would leave nothing stopping for you between the code and
-the merge, so it takes a separate confirmation: on the **Merge** line of
-**Settings for this outcome**, **Let it merge by itself** asks you to confirm for
-a YOLO pipeline. Until you confirm, the pipeline stops at **Ready to merge** and
-its Merge line reads "Waits for you (YOLO)", whatever was ticked when the
+the merge, so it takes a separate confirmation: under **Merge**
+below the stages, **By itself when green** asks you to confirm for a YOLO
+pipeline. Until you confirm, the pipeline stops at **Ready to merge** and
+Merge stays on **Wait for me**, whatever was ticked when the
 outcome was approved. With approvals set to YOLO, merging by itself removes the
 last human gate before code lands.
 

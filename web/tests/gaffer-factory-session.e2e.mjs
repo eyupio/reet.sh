@@ -66,8 +66,8 @@ try {
       await open('Waiting for you','Export button','Ready to merge')
       await expect(bar.getByRole('button',{name:/^Approve the merge…/})).toBeVisible()
       await page.getByText('Settings for this outcome',{exact:true}).click()
-      await expect(page.getByRole('button',{name:/merge by itself/})).toHaveCount(0)
-      await expect(page.getByText('Waits for you',{exact:true})).toBeVisible()
+      await expect(page.getByRole('radiogroup',{name:'Merge',exact:true})).toHaveCount(0)
+      await expect(page.getByRole('group',{name:'How this run works',exact:true}).getByText('Waits for you',{exact:true})).toBeVisible()
       // The ended one says so in its detail and offers what can actually be done: run the stage again or move on in the
       // bar, read the ended session from the head, stop following from the outcome's menu.
       await open('Waiting for you','Export API','Agent stopped')

@@ -114,8 +114,7 @@ try{
    await page.getByText('Usage and budget',{exact:true}).click()
    await expect(page.getByRole('button',{name:'Goal and limits',exact:true})).toBeVisible()
    await expect(page.getByText('Ask me · You decide · merge waits for you',{exact:true})).toBeVisible()
-   await page.getByText('Settings for this outcome',{exact:true}).click()
-   await page.getByRole('radio',{name:'Gaffer decides',exact:true}).check()
+   await page.getByRole('radio',{name:'Gaffer decides',exact:true}).click()
    await expect.poll(()=>f.box.posted).toEqual([{revision:5,on:true}])
    await page.getByRole('list',{name:'Choose a stage of Export API',exact:true}).getByRole('button',{name:/Review/}).click()
    await expect(page.getByRole('region',{name:'Review stage',exact:true})).toBeVisible()
@@ -456,7 +455,8 @@ try{
    await page.getByRole('button',{name:'Not followed: Export button',exact:true}).click()
    await page.locator('.detail summary').filter({hasText:'Settings for this outcome'}).click()
    await expect(page.locator('.detail .rows')).toContainText('Waits for you')
-   await expect(page.getByRole('button',{name:/merge by itself|wait for you before merging/})).toHaveCount(0)
+   await expect(page.getByRole('radiogroup',{name:'When a stage stops',exact:true})).toBeVisible()
+   await expect(page.getByRole('radiogroup',{name:'Merge',exact:true})).toHaveCount(0)
   }finally{await w.context.close()}
  })
  // F2: a read that fails after one that worked keeps the list and says so.
@@ -533,20 +533,19 @@ try{
   })
  }
  // F3d: the run's YOLO confirmation and the merge-on-YOLO confirmation open from the detail and post what they did before.
- await step('YOLO and merge confirmations from the Settings row',async()=>{
+ await step('YOLO and merge confirmations from the run’s settings',async()=>{
   const {f,w,page}=await open(1440,{tweak:f=>{
-   f.box.yolo=[];f.box.modes=[]
+   f.box.yolo=[];f.box.modes=[];f.routes['/api/v2/settings/yolo']={allowed:true}
    f.routes[`/api/v2/gaffer/outcomes/${oid}/yolo`]=request=>{const input=request.postDataJSON();f.box.yolo.push(input);f.outcome.yolo=input.on;f.outcome.revision++;return {outcome:f.outcome,notSwitched:[]}}
    f.routes[`/api/v2/gaffer/outcomes/${oid}/sessions/a/automerge`]=request=>{const input=request.postDataJSON();f.box.modes.push(input);f.outcome.sessions[0].autoMerge=input.on;f.outcome.sessions[0].yoloMergeOk=!!input.yoloConfirmed;f.outcome.revision++;return f.outcome}
   }})
   try{
-   await page.locator('.detail summary').filter({hasText:'Settings for this outcome'}).click()
-   await page.locator('section.detail').getByRole('button',{name:'Put this whole run on YOLO',exact:true}).click()
-   const yolo=page.getByRole('dialog',{name:'Put this whole run on YOLO?',exact:true})
+   await page.locator('section.detail').getByRole('radio',{name:'YOLO',exact:true}).click()
+   const yolo=page.getByRole('dialog',{name:'Let this run’s agents act without asking?',exact:true})
    await expect(yolo).toBeVisible();expect(f.box.yolo).toEqual([])
    await yolo.getByRole('button',{name:'Switch to YOLO',exact:true}).click()
    await expect.poll(()=>f.box.yolo).toEqual([{revision:5,on:true,confirmed:true}])
-   await page.getByRole('button',{name:'Let Export API merge by itself',exact:true}).click()
+   await page.getByRole('radio',{name:'By itself when green',exact:true}).click()
    const merge=page.getByRole('dialog',{name:'Let “Export API” merge by itself on YOLO?',exact:true})
    await expect(merge).toBeVisible();expect(f.box.modes).toEqual([])
    await merge.getByRole('button',{name:'Let it merge by itself',exact:true}).click()

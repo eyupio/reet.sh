@@ -796,7 +796,8 @@ test('a run is on YOLO only with both switches, and a stage’s own mode wins', 
   assert.equal(o.stageOnYolo({ yolo: true, automation: true }, {}), true)
   assert.equal(o.stageOnYolo({ yolo: true, automation: true }, { stageMode: 'ask' }), false)
   assert.equal(o.stageOnYolo({}, { stageMode: 'yolo' }), true)
-  assert.equal(o.stageOnYolo({ yolo: true }, undefined), false)
+  assert.equal(o.stageOnYolo({ yolo: true }, undefined), true)
+  assert.equal(o.stageOnYolo({ automation: true }, undefined), false)
 })
 
 test('a session of a pipeline an outside agent controls carries that agent\'s name, and others carry none', () => {

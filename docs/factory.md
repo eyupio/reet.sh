@@ -468,8 +468,13 @@ The detail's rows hold the rest:
 - **What Gaffer decided**: the decisions Gaffer took for this outcome, described below.
 - **History**: what happened to the outcome's pipelines, newest first, including what was done over MCP. It is read
   again each time you open it.
-- **Settings for this outcome**: who decides when a stage stops, **Approvals**, this pipeline's **Merge**, and
-  **Reports**.
+- **Settings for this outcome**: the run's mode, this pipeline's **Merge**, its pathway and **Reports**, to read.
+
+**How the run works** is under the stages, always in view while the outcome is unfinished: **Approvals** (**Ask me** or
+**YOLO**), **When a stage stops** (**I decide** or **Gaffer decides**) and **Merge** (**Wait for me** or **By itself when
+green**), the three choices you made at the launch. Each is changed on its own, with one press. Turning YOLO on asks you
+to confirm first. The first two are for every pipeline of the outcome and Merge is for this one. On a phone they follow
+what waits for you.
 
 The outcome's menu holds **Stop starting sessions** while it is starting and **Stop following** while it is
 unfinished. A finished outcome has **Archive** and **Delete** there instead, and an archived one only **Restore**.
@@ -670,9 +675,8 @@ line saying who decides and, when it is not Gaffer, how to hand it the decisions
 
 ### Gaffer decides
 
-Each outcome is set to **You decide** or **Gaffer decides**, under **Who decides when a stage stops** in **Settings for
-this outcome**, and under **When a stage stops** (**I decide** or **Gaffer decides**) when
-you approve the plan. It is yours unless you choose otherwise, and you can switch at any time.
+Each outcome is set to **I decide** or **Gaffer decides**, under **When a stage stops**, when you approve the plan and
+under the stages on each pipeline's page. It is yours unless you choose otherwise, and you can switch at any time.
 
 - When a stage stops, Gaffer chooses one of that stage's own choices: review again, tell the agent, move on, a new
   budget or a new session. The controller then does it as your button would.
@@ -704,9 +708,9 @@ you approve the plan. It is yours unless you choose otherwise, and you can switc
 - YOLO is offered only when your account allows it, the machine accepts it and every agent in the crew has a YOLO
   option, and only after a confirmation. It is never remembered, and no plan and no model can ask for it. The
   controller checks again at every start and records each one.
-- A started outcome can be switched from its first waiting or working pipeline in the Factory list, or on the
-  **Approvals** line of **Settings for this outcome**: **Switch to YOLO…** after a confirmation, or **Make them ask
-  me**. The session each pipeline has in hand is switched and every later stage starts that way. Where the account
+- A started outcome is switched under **Approvals** on a pipeline's page, which leaves who decides as it is. In the
+  Factory list, on the outcome's first waiting or working pipeline, **Switch run to YOLO…** and **Make it ask me** change
+  the approvals and who decides together; a run with only one of them on offers both. The session each pipeline has in hand is switched and every later stage starts that way. Where the account
   does not allow YOLO, or one of the outcome's agents has no YOLO option, the list says why rather than hiding the
   control.
 - An outcome started over MCP never runs on YOLO.
@@ -845,18 +849,17 @@ for it; see [From an AI client](#from-an-ai-client). It cannot add evidence or e
 
 ## Merging
 
-A pipeline with a merge stage either waits for you or merges by itself. The **Merge** line in **Settings for this
-outcome** says which.
+A pipeline with a merge stage either waits for you or merges by itself. **Merge**, under the stages on the
+pipeline's page, says which.
 
 - **Waits for you** is the default. The pipeline stops at **Ready to merge**. **Approve the merge** asks you to confirm,
   and **Approve merge** then tells its agent to merge the pull request once every check passes, no review thread is open
   and there are no conflicts. If any of those is not true the agent fixes that first or brings it back to you.
 - **By itself when green**, chosen under **Merge** when you approve the plan, lets the agent merge under the same three
   conditions without stopping. That choice starts from **Let new pipelines merge by themselves** in Gaffer settings, which is off by default.
-- **Let it merge by itself** and **Make it wait for me** on the Merge line change one pipeline, until it is ready to
-  merge.
-- On a YOLO outcome, merging by itself takes a separate confirmation for each pipeline. Until you give it the Merge
-  line reads **Waits for you (YOLO)** and the pipeline stops at Ready to merge, whatever was chosen at approval.
+- Choosing the other one there changes that pipeline, until it is ready to merge.
+- On a YOLO outcome, merging by itself takes a separate confirmation for each pipeline. Until you give it, Merge
+  stays on **Wait for me** and the pipeline stops at Ready to merge, whatever was chosen at approval.
   With approvals set to YOLO, merging by itself removes the last human gate before code lands.
 - Added pipelines and pipelines started over MCP always stop at Ready to merge.
 - A pipeline in [delivery review](#delivery-review) reaches Ready to merge only after you accept its delivery, and

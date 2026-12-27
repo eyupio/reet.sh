@@ -42,6 +42,12 @@ func (i Image) matches(path string) bool {
 	return err == nil && n == i.Size && hex.EncodeToString(sum.Sum(nil)) == i.SHA256
 }
 
+// ImageFetched is whether dir holds a stock image reet fetched: one stays there after every template made from one.
+func ImageFetched(dir string) bool {
+	found, _ := filepath.Glob(filepath.Join(dir, "image-*.img"))
+	return len(found) > 0
+}
+
 // FetchImage gives the image's file in dir, downloading it when it is not
 // there or is not the file its checksum names. Nothing that does not match
 // is left for a later run to trust.

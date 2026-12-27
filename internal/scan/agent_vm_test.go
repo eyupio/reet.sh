@@ -512,13 +512,15 @@ func TestAgentVMStatusSaysWhenTheTemplateWasMade(t *testing.T) {
 		// The reet in it, and that it is not this machine's: "dev" alone names no build, so the commit is said too.
 		{vmSettings{TemplateAgent: "claude", TemplateCopies: true, TemplateReet: "test (abc123)"}, "Template: made 2026-12-14 09:30, with reet test (abc123), Claude Code and no --setup script.\n"},
 		{vmSettings{TemplateAgent: "claude", TemplateReet: "test (0ld)"}, "Template: made 2026-12-14 09:30, with reet test (0ld), Claude Code and no --setup script. This machine runs reet test (abc123): reet agent vm prepare makes a template with it. A folder cannot be copied into its VMs: reet agent vm prepare makes a template that can.\n"},
+		// The command keeps what the owner put in it.
+		{vmSettings{TemplateAgent: "claude", TemplateCopies: true, TemplateSetup: true, TemplateImage: new(true), TemplateReet: "test (0ld)"}, "with reet test (0ld), Claude Code and a --setup script. This machine runs reet test (abc123): reet agent vm prepare --setup FILE --image FILE makes a template with it.\n"},
 	} {
 		if err := editAgentConfig(config, func(a *agentConfig) error {
 			if a.VMs == nil {
 				a.VMs = &vmSettings{}
 			}
 			a.VMs.TemplateAgent, a.VMs.TemplateSetup, a.VMs.TemplateCopies = c.vms.TemplateAgent, c.vms.TemplateSetup, c.vms.TemplateCopies
-			a.VMs.TemplateReet = c.vms.TemplateReet
+			a.VMs.TemplateReet, a.VMs.TemplateImage = c.vms.TemplateReet, c.vms.TemplateImage
 			return nil
 		}); err != nil {
 			t.Fatal(err)

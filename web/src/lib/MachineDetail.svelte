@@ -215,11 +215,11 @@
                 {/if}
               {/if}
               {#if vmAgentsLine(vm)}
-                <!-- The machine puts its agents in the template by itself; this says what is missing, and offers it now. -->
+                <!-- The machine keeps its reet and its agents in the template by itself; this says what is missing, or why that failed, and offers it now. -->
                 <p class="vm-line"><span class="dot {vm.rebuilding ? 'current' : 'paused'}" aria-hidden="true"></span><span>{vmAgentsLine(vm)}</span></p>
                 {#if vm.rebuildFailed}<p class="vm-why">{vm.rebuildFailed}</p>{/if}
-                {#if vm.lacks?.length && !vm.rebuilding}
-                  {#if canWrite && reading.capabilities?.vmTemplate}<button type="button" class="btn" disabled={!!busy} onclick={onrebuild}>{busy === `template-${agent.id}` ? 'Asking…' : `Add ${vm.lacks.length === 1 ? 'it' : 'them'} now`}</button>{/if}
+                {#if (vm.lacks?.length || vm.rebuildFailed) && !vm.rebuilding}
+                  {#if canWrite && reading.capabilities?.vmTemplate}<button type="button" class="btn" disabled={!!busy} onclick={onrebuild}>{busy === `template-${agent.id}` ? 'Asking…' : !vm.lacks?.length ? 'Make it again now' : `Add ${vm.lacks.length === 1 ? 'it' : 'them'} now`}</button>{/if}
                   <p>Or on {agent.host}: <code>reet agent vm prepare</code></p>
                 {/if}
               {/if}

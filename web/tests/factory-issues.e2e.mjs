@@ -44,7 +44,7 @@ try{
    // Not this one, and back.
    await list.getByRole('button',{name:'Not this one: hide issue #9'}).click()
    await expect(list.getByRole('button',{name:'Start issue #9'})).toHaveCount(0)
-   await list.getByRole('button',{name:'Show 1 hidden'}).click()
+   await list.getByRole('button',{name:'Show hidden (1)'}).click()
    await list.getByRole('button',{name:'Bring back issue #9'}).click()
    await expect(list.getByRole('button',{name:'Start issue #9'})).toBeVisible()
    expect(box.hidden).toEqual([{repo:'acme/site',hidden:true},{repo:'acme/site',hidden:false}])

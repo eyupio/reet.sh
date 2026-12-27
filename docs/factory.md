@@ -611,7 +611,7 @@ label, and one project can show issues at a time.
 
 - **Start** reads the issue again and opens the outcome form filled in with its title, author and text. Nothing runs until
   you approve the plan, as with any outcome. Text too long for an outcome is shortened, and the form says so.
-- **Not this one** puts an issue out of sight in reet. **Show hidden** lets you bring it back.
+- **Not this one** puts an issue out of sight in reet. The section keeps it under **Show hidden**, where you can bring it back.
 - An issue you started leaves the list. One issue has one outcome: delete that outcome to start the issue again.
 - An issue that is closed, or loses its label, leaves the list at the next read. Work already started carries on.
 

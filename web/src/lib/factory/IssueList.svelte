@@ -27,7 +27,7 @@
   {#if waiting.length}<ul>{#each waiting as issue (issue.number)}{@render row(issue)}{/each}</ul>
   {:else if view.readAt}<p class="hint">{hidden.length ? 'Every issue here is hidden.' : `No open issue has the label ${view.label}.`}</p>{/if}
   {#if hidden.length}
-    <button class="btn quiet more" type="button" aria-expanded={showHidden} onclick={() => (showHidden = !showHidden)}>{showHidden ? 'Close hidden issues' : `Show ${hidden.length} hidden`}</button>
+    <button class="btn quiet more" type="button" aria-expanded={showHidden} onclick={() => (showHidden = !showHidden)}>{showHidden ? 'Close hidden issues' : `Show hidden (${hidden.length})`}</button>
     {#if showHidden}<ul>{#each hidden as issue (issue.number)}{@render row(issue)}{/each}</ul>{/if}
   {/if}
   <p class="hint">{view.repo ? `Open issues in ${view.repo} with the label ${view.label}. ` : ''}{view.more ? 'Only the most recently updated are listed. ' : ''}{view.readAt ? `Read ${when(view.readAt)}, and again every few minutes.` : view.problem ? '' : 'Not read yet.'} Nothing starts until you start it.</p>

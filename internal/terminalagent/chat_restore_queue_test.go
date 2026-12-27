@@ -84,8 +84,11 @@ func TestAChatWaitingToBeReopenedIsReportedRunning(t *testing.T) {
 // The person can end a chat that is still waiting, and it then stays ended.
 func TestAChatEndedWhileWaitingToBeReopenedIsNotStarted(t *testing.T) {
 	sup, h, _, first, waiting, gate, starts := queuedRestore(t, terminalhost.ManagerOptions{})
-	if got, err := h.end(waiting); err != nil || got.State != terminalproto.Exited {
-		t.Fatalf("end = %+v, %v", got, err)
+	// Twice: a controller that lost the reply asks again.
+	for range 2 {
+		if got, err := h.end(waiting); err != nil || got.State != terminalproto.Exited {
+			t.Fatalf("end = %+v, %v", got, err)
+		}
 	}
 	if _, err := h.end(first); !errors.Is(err, terminalhost.ErrOperationConflict) {
 		t.Fatalf("ending the chat that is starting = %v", err)

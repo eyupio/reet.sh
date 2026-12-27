@@ -165,7 +165,7 @@ estimated saving and risk, and what is not worth doing):
 | Adding shards to a pool that is already full | Remove work first; more jobs only lengthen the queue |
 | Comparing a busy day with a quiet one | Compare running time apart from waiting time |
 | Excluding a path because "nobody reads that file" | Search the tests, then add a case for the rule |
-| Scoping the default branch to the last push | Run everything, or compare with the last run that passed |
+| Scoping the default branch to the last push | Run everything, or compare with the last run, and run everything if that one failed |
 | Raising a timeout | Find out why the job grew |
 | Caching browsers, `node_modules` or image layers by habit | Time the restore against the install |
 | Trusting a green run after speeding it up | Compare test counts before and after |

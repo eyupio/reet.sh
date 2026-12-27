@@ -221,14 +221,18 @@ all_on push "the default branch"
 echo "ci-scope: all cases pass"
 ```
 
-**If the default branch is scoped too**, compare with the last run that **passed**, not with `github.event.before`. A
-queued run that was replaced never tested its files, and a run that failed did not pass its own: compare with either and
-the next push can come out green, and publish, with the fault still in. Needs `actions: read` and enough history. No
-answer means everything:
+**If the default branch is scoped too**, compare with the last run that was not replaced in the queue, not with
+`github.event.before`: a replaced run never tested its files. And **if that run failed, run everything, and publish
+again**. Compare with the failed run, and an unrelated push comes out green with the fault still in. Compare with the last
+run that passed, and a revert shows no change, so a build that the failed run had already published stays live. Needs
+`actions: read` and enough history. No answer means everything:
 
 ```bash
-gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?branch=main&event=push&status=success&per_page=100" \
-  --jq '[.workflow_runs[] | select(.run_number < '"$GITHUB_RUN_NUMBER"')][0].head_sha // empty'
+gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?branch=main&status=completed&per_page=100" \
+  --jq '[.workflow_runs[] | select(.event == "push" or .event == "workflow_dispatch")
+    | select(.run_number < '"$GITHUB_RUN_NUMBER"')
+    | select(.conclusion == "success" or .conclusion == "failure" or .conclusion == "timed_out")]
+    | max_by(.run_number) | select(.conclusion == "success") | .head_sha // empty'
 ```
 
 **Reusing a pass.** A job can also be skipped when an earlier run had identical files for it and **that job itself

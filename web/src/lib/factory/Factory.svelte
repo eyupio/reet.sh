@@ -3,7 +3,7 @@
   // and what is finished, beside the detail of the one chosen (on a narrow screen, the detail is a screen of its own).
   // Reading the page starts nothing; the only things that act are the buttons, and each says what it does.
   import { onMount, tick } from 'svelte'
-  import { addGafferPipelines, pauseGafferQueue, readGafferFactory, getWorkReport, listGafferOutcomeHistory, type Event as ActivityEvent, sendGafferPipelineBack, setGafferPipelineAutoMerge, getGafferSettings, getProfile, getYoloSetting, archiveGafferOutcome, restoreGafferOutcome, deleteGafferOutcome, archiveGafferPipeline, restoreGafferPipeline, deleteGafferPipeline, listGafferGoals, reviewGafferOutcome, setGafferOutcomeAutomation, setGafferOutcomeYolo, answerGafferApproval, stopGafferOutcome, type GafferGoalOverview, type GafferOutcome as Outcome, type GafferOutcomeSession, type YoloSetting } from '../api'
+  import { addGafferPipelines, pauseGafferQueue, readGafferFactory, readGafferIssue, hideGafferIssue, type FactoryIssue, type FactoryIssues, getWorkReport, listGafferOutcomeHistory, type Event as ActivityEvent, sendGafferPipelineBack, setGafferPipelineAutoMerge, getGafferSettings, getProfile, getYoloSetting, archiveGafferOutcome, restoreGafferOutcome, deleteGafferOutcome, archiveGafferPipeline, restoreGafferPipeline, deleteGafferPipeline, listGafferGoals, reviewGafferOutcome, setGafferOutcomeAutomation, setGafferOutcomeYolo, answerGafferApproval, stopGafferOutcome, type GafferGoalOverview, type GafferOutcome as Outcome, type GafferOutcomeSession, type YoloSetting } from '../api'
   import { CATALOGUE } from '../catalogue'
   import { chatAnswer, chatToolName, folderProjectList, listFolderProjects, listProjectGroups, machineHealth, terminalMachines, terminalSessions, TerminalError, type FolderProject, type ProjectGroup, type SessionStart, type TerminalSession } from '../terminal/api'
   import { UnauthorizedError } from '../api'
@@ -31,6 +31,8 @@
   import ProjectPicker from './ProjectPicker.svelte'
   import FactoryWelcome from './FactoryWelcome.svelte'
   import ListSection from './ListSection.svelte'
+  import IssueList from './IssueList.svelte'
+  import { issueObjective } from './issues'
   import WaitingItem from './WaitingItem.svelte'
   import PipelineDetail, { type DetailActions, type DetailHelpers } from './PipelineDetail.svelte'
   import StagePanel from './StagePanel.svelte'
@@ -46,7 +48,9 @@
   let setup = $state<{ provider: boolean; machine: boolean; project: boolean } | null>(null)
   let wizard = $state<GafferOutcome>()
   let openedHere = false, leavingHome = false
-  let outcomeOpen = $state(false), outcomeButton = $state<HTMLButtonElement>(), outcomeObjective = $state('')
+  let outcomeOpen = $state(false), outcomeButton = $state<HTMLButtonElement>(), outcomeObjective = $state(''), outcomeIssue = $state<{ projectId: string; repo: string; number: number; title: string; shortened: boolean } | undefined>()
+  // The GitHub issues that wait to be started, when a project shows them.
+  let issues = $state<FactoryIssues | undefined>(), issueBusy = $state(false)
   // Private templates: the list (opened on one when an address or an outcome names it), the template an outcome is being
   // started from, and the finished outcome whose plan is being saved.
   let templatesOpen = $state(false), templateWanted = $state(''), outcomeTemplate = $state<{ id: string; version: number } | undefined>(), savingTemplate = $state<Outcome | null>(null), templatesButton = $state<HTMLButtonElement>()
@@ -106,6 +110,8 @@
     const id = scope.id
     return (projects ?? []).filter(p => (p.groupId ?? '') === id).map(p => p.id)
   })
+  const issuesShown = $derived(issues && (scopedIds === undefined || scopedIds.includes(issues.projectId)) ? issues : undefined)
+  const issuesWaiting = $derived(issuesShown?.issues.filter(issue => !issue.hidden).length ?? 0)
   const scopeName = $derived(scope ? (scope.kind === 'project' ? (projects ?? []).find(p => p.id === scope?.id)?.name : (groups ?? []).find(g => g.id === scope?.id)?.name) ?? 'Selection' : '')
   const inScope = (record: Outcome) => scopedIds === undefined || scopedIds.includes(record.projectId)
   // A removal or a fresh read that no longer names the chosen project or group ends the scope.
@@ -156,8 +162,8 @@
     try { localStorage.setItem('reet.rail.width', String(railWidth)) } catch { /* The rail keeps its width for this page. */ }
   }
   // Open the composer in the project the page is narrowed to, or the one whose + was pressed.
-  function openOutcome(project = scope?.kind === 'project' ? scope.id : '', objective = '') {
-    outcomeProject = project; outcomeObjective = objective; outcomeAddTo = undefined; outcomeOpener = null
+  function openOutcome(project = scope?.kind === 'project' ? scope.id : '', objective = '', issue: typeof outcomeIssue = undefined) {
+    outcomeProject = project; outcomeObjective = objective; outcomeIssue = issue; outcomeAddTo = undefined; outcomeOpener = null
     openedHere = new URLSearchParams(location.search).get('outcome') !== '1'
     if (openedHere) history.pushState({ ...history.state, outcomeTemplate: $state.snapshot(outcomeTemplate) }, '', addressed({ outcome: '1', project: project || null }))
     else outcomeTemplate = history.state?.outcomeTemplate
@@ -165,7 +171,7 @@
   }
   // Paste a work order, from an outcome: the same dialog, on that outcome, and the focus goes back to the button after.
   let outcomeAddTo = $state<Outcome | undefined>(), outcomeOpener: HTMLElement | null = null
-  function pasteOrder(record: Outcome, opener?: HTMLElement) { outcomeProject = record.projectId; outcomeObjective = ''; outcomeAddTo = latest(record); outcomeOpener = opener ?? null; outcomeOpen = true }
+  function pasteOrder(record: Outcome, opener?: HTMLElement) { outcomeProject = record.projectId; outcomeObjective = ''; outcomeIssue = undefined; outcomeAddTo = latest(record); outcomeOpener = opener ?? null; outcomeOpen = true }
   const listed = $derived((showArchived ? records : floor).filter(inScope))
   // Goals the page draws inside a pipeline are left out of the list of other sessions below.
   const drawn = $derived(records.flatMap(record => record.sessions.flatMap(piece => [piece.conversationId, ...(piece.stages ?? []).map(stage => stage.conversationId), ...(piece.retired ?? [])])).filter((id): id is string => !!id))
@@ -186,10 +192,10 @@
     reading = startedAt
     try {
       // The sessions hold the requests to allow, so they are read with the pipelines that wait on them. Without them the last ones stay.
-      const [{ outcomes: owned, queuePaused: paused }, view, live] = await Promise.all([readGafferFactory(current.signal, quiet), listGafferGoals(current.signal, quiet).then(view => ({ ...view, ahead: view.readAt - Date.now() })), terminalSessions(current.signal).catch(() => undefined)])
+      const [{ outcomes: owned, queuePaused: paused, issues: listed }, view, live] = await Promise.all([readGafferFactory(current.signal, quiet), listGafferGoals(current.signal, quiet).then(view => ({ ...view, ahead: view.readAt - Date.now() })), terminalSessions(current.signal).catch(() => undefined)])
       if (mine !== epoch) return
       // The server's time came with the goals, and has gone on while the slowest of the three was waited for.
-      records = owned; queuePaused = !!paused; goals = view.goals; readAt = Date.now() + view.ahead; error = ''
+      records = owned; issues = listed; queuePaused = !!paused; goals = view.goals; readAt = Date.now() + view.ahead; error = ''
       if (live) { sessions = live; sessionsFailed = false }
       onread?.(owned, view.goals, startedAt)
     } catch (e) { if (mine === epoch && !current.signal.aborted) error = e instanceof Error ? e.message : 'The factory could not be read.' }
@@ -197,6 +203,25 @@
   }
   // What the timers do: nothing while the page is out of sight, or while something on it would be lost by a read.
   const refresh = (quiet = false) => { if (!document.hidden && !outcomeOpen && !choices?.holdsRefresh() && !adding && !reporting && !(reading && Date.now() - reading < 30000)) void load(quiet) }
+  // Start on an issue reads it whole, as it is on GitHub now, and opens the outcome form filled in with it. Nothing runs yet.
+  async function issueAct(act: () => Promise<void>, failed: string) {
+    if (issueBusy) return
+    issueBusy = true; notice = ''; bad = false
+    try { await act() }
+    catch (e) {
+      if (life.signal.aborted) return
+      if (signedOut(e)) { life.abort(); onsignedout?.(new UnauthorizedError()); return }
+      notice = e instanceof Error ? e.message : failed; bad = true
+      void load()
+    } finally { issueBusy = false }
+  }
+  const startIssue = (issue: FactoryIssue) => issueAct(async () => {
+    const whole = await readGafferIssue(issue.number, bounded())
+    if (life.signal.aborted || outcomeOpen) return
+    const { objective, shortened } = issueObjective(whole)
+    openOutcome(whole.projectId, objective, { projectId: whole.projectId, repo: whole.repo, number: whole.number, title: whole.title || `Issue #${whole.number}`, shortened })
+  }, 'The issue could not be read.')
+  const hideIssue = (issue: FactoryIssue, hidden: boolean) => issueAct(async () => { await hideGafferIssue(issues?.repo ?? '', issue.number, hidden); await load() }, 'The issue was not changed.')
   // A pause starts no new session, not even a next stage; the sessions at work go on.
   async function pauseQueue(paused: boolean) {
     if (pausing) return
@@ -600,8 +625,8 @@
   const counted = $derived(items.filter(item => !item.archived))
   const count = (section: FactorySection) => counted.filter(item => item.section === section).length
 
-  // Which sections are open, remembered in this browser for this person. The first time, only Waiting for you is.
-  const SECTIONS_FIRST = { waiting: true }
+  // Which sections are open, remembered in this browser for this person. The first time, only Waiting for you and GitHub issues are.
+  const SECTIONS_FIRST = { waiting: true, issues: true }
   const storage = () => { try { return localStorage } catch { return undefined } }
   const sectionsKey = $derived(`reet.factory.sections.${userId}`)
   let opened = $state<Record<string, boolean>>({ ...SECTIONS_FIRST }), openedFor = ''
@@ -783,6 +808,12 @@
   </ListSection>
 {/snippet}
 
+{#snippet issuesSection()}{#if issuesShown}
+  <ListSection name="GitHub issues" count={issuesWaiting} summary={issuesShown.projectName} open={!!opened.issues} ontoggle={() => toggleSection('issues')}>
+    <IssueList view={issuesShown} busy={issueBusy} {when} onstart={issue => void startIssue(issue)} onhide={(issue, hidden) => void hideIssue(issue, hidden)}/>
+  </ListSection>
+{/if}{/snippet}
+
 <!-- Sessions the person started themselves, which Gaffer looks after or could: a section of their own, closed at first. -->
 {#snippet floorSection()}
   <ListSection name="Other sessions" count={others.count} summary={others.summary} open={othersOpen} ontoggle={toggleOthers}>
@@ -846,6 +877,7 @@
     <div class="board">
       {#if !detailOpen}<div class="list">
         {@render section('waiting', 'Waiting for you', 'Nothing is waiting for you.')}
+        {@render issuesSection()}
         {@render section('working', 'Working', 'Nothing is working by itself right now.')}
         {@render section('finished', 'Finished or stopped', 'Nothing has finished or stopped yet.')}
         {@render floorSection()}
@@ -860,7 +892,7 @@
       {:else if !narrow}<div class="pane resting"><p>Nothing is waiting for you or working. Choose a pipeline in the list to see it here.</p></div>{/if}
     </div>
   {/if}
-  {#if !board && !loading}{@render floorSection()}{/if}
+  {#if !board && !loading}{@render issuesSection()}{@render floorSection()}{/if}
   {#if !(board && !narrow) && !detailOpen}{@render foot()}{/if}
 </div>
 
@@ -870,7 +902,7 @@
 {#if stagePanel}{@const panel = stagePanel}{@const live = records.find(item => item.id === panel.record.id) ?? panel.record}{@const livePiece = live.sessions.find(row => row.key === panel.piece.key) ?? panel.piece}<StagePanel record={live} pipelineKey={panel.piece.key} at={panel.at} onchanged={next => actions.changed(next)} onclose={() => (stagePanel = null)} onrestart={() => { stagePanel = null; choose({ id: 'restart', label: 'Try again' }, live, livePiece) }} />{/if}
 {#if templatesOpen}<Templates openId={templateWanted} {timeZone} {dateFormat} onuse={(id, version) => { templatesOpen = false; address({ template: null }); outcomeTemplate = { id, version }; openOutcome() }} onclose={() => { templatesOpen = false; address({ template: null }); void tick().then(() => templatesButton?.focus({ preventScroll: true })) }}/>{/if}
 {#if savingTemplate}<TemplateSave record={savingTemplate} onclose={() => (savingTemplate = null)} onsaved={saved => { savingTemplate = null; notice = `Saved as template “${saved.content.name}”, version ${saved.version}.`; savedTemplate = { id: saved.id, notice }; bad = false }}/>{/if}
-{#if outcomeOpen}<GafferOutcome bind:this={wizard} page={!outcomeAddTo} template={outcomeTemplate} addTo={outcomeAddTo} {timeZone} {dateFormat} projectId={outcomeProject} initialObjective={outcomeObjective} room={floorRoom(goals.map(row => row.goal))} {userId} onstarted={load} onopen={openStarted} onclose={leaveWizard}/>{/if}
+{#if outcomeOpen}<GafferOutcome bind:this={wizard} page={!outcomeAddTo} template={outcomeTemplate} addTo={outcomeAddTo} {timeZone} {dateFormat} projectId={outcomeProject} initialObjective={outcomeObjective} issue={outcomeIssue} room={floorRoom(goals.map(row => row.goal))} {userId} onstarted={load} onopen={openStarted} onclose={leaveWizard}/>{/if}
 <PipelineChoices bind:this={choices} bind:busy {userId} {timeZone} {dateFormat} goals={byConversation} {latest} {notice} onchanged={load} onnotice={(text, failed = false) => { notice = text; bad = failed }} {onsignedout}/>
 {#if reportShown}<CopyByHand title="Work report" text={reportShown} opener={reportOpener} onclose={() => (reportShown = '')}/>{/if}
 {#if deleting}<ConfirmDialog title={`Delete “${short(deleting.objective)}”?`} body="This erases the outcome, its report and its totals from reet for good. The sessions and pull requests it started are not touched. To keep the record out of sight instead, archive it." confirmLabel="Delete outcome" danger oncancel={() => deleting = null} onconfirm={() => deleting && void putAway(deleting, 'delete')}/>{/if}

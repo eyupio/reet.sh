@@ -35,6 +35,9 @@ func ValidIssueLabel(s string) bool {
 	return s != "" && strings.TrimSpace(s) == s && plainText(s, maxIssueLabelRunes) && !strings.Contains(s, ",")
 }
 
+// ValidIssueTitle reports whether s can be an issue's title: one line of plain text.
+func ValidIssueTitle(s string) bool { return s != "" && plainText(s, MaxIssueTitleRunes) }
+
 // RepoIssues asks the machine, through its own gh sign-in, for the open issues
 // of Repo ("owner/repo") that carry Label, most recently updated first. With
 // Number it asks for that one issue instead, open or not, labelled or not.

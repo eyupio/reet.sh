@@ -74,6 +74,7 @@
   let defaultEffort = $state(initial?.defaultEffort ?? '')
   let defaultYolo = $state(initial?.defaultYolo ?? false)
   let policy = $state<PolicyFields>(policyFields(initial?.deliveryPolicy))
+  let issueLabel = $state(initial?.issueLabel ?? '')
   // The machine's own agents: Cline only where the connector takes agents-v2 and reports it installed. A saved agent
   // that the machine no longer offers stays visible, so an edit elsewhere never drops it by itself.
   const agentOptions = $derived.by(() => {
@@ -104,12 +105,12 @@
   knowSaved(initial)
 
   let dialog = $state<HTMLDialogElement>(), folderInput = $state<HTMLInputElement>(), submitButton = $state<HTMLButtonElement>(), modelButton = $state<HTMLButtonElement>()
-  let promptFold = $state<HTMLDetailsElement>(), moreFold = $state<HTMLDetailsElement>(), policyFold = $state<HTMLDetailsElement>()
+  let promptFold = $state<HTMLDetailsElement>(), moreFold = $state<HTMLDetailsElement>(), policyFold = $state<HTMLDetailsElement>(), issuesFold = $state<HTMLDetailsElement>()
   let busy = $state(false), message = $state(''), failed = $state(false)
   // A save met someone else's change: Save waits until the latest version is loaded, so the stale one is never sent again.
   let stale = $state(false), reloadButton = $state<HTMLButtonElement>()
   // What this person had changed when the latest version was loaded, to use again on top of it.
-  type Mine = Partial<{ host: string; dir: string; name: string; worktreeDefault: WorktreeDefault; pullLatest: PullLatest; starterPrompt: string; baseBranch: string; defaultTool: string; defaultModel: string; defaultEffort: string; defaultYolo: boolean; deliveryPolicy: PolicyFields }>
+  type Mine = Partial<{ host: string; dir: string; name: string; worktreeDefault: WorktreeDefault; pullLatest: PullLatest; starterPrompt: string; baseBranch: string; defaultTool: string; defaultModel: string; defaultEffort: string; defaultYolo: boolean; deliveryPolicy: PolicyFields; issueLabel: string }>
   let mine = $state<Mine | null>(null)
   let branches = $state<string[]>([]), branchNote = $state('')
   // The project's model list and this account's favourites are suggestions only: a failed read changes the status line,
@@ -388,17 +389,18 @@
     if (effort !== (editing.defaultEffort ?? '')) input.defaultEffort = effort
     if (defaultYolo !== (editing.defaultYolo ?? false)) input.defaultYolo = defaultYolo
     if (!samePolicy(policy, policyFields(editing.deliveryPolicy))) input.deliveryPolicy = cleanPolicy(policy)
+    if (issueLabel.trim() !== (editing.issueLabel ?? '')) input.issueLabel = issueLabel.trim()
     return input
   }
 
   const definite = (e: unknown) => e instanceof TerminalError && [400, 401, 403, 404, 409, 410, 413, 422, 429].includes(e.status)
   // The field a refusal names, so focus goes there (opening its fold first).
   async function focusField(field: string) {
-    const fold = field === 'starterPrompt' ? promptFold : field === 'deliveryPolicy' ? policyFold : ['baseBranch', 'pullLatest', 'defaultTool', 'defaultModel', 'defaultEffort', 'defaultYolo'].includes(field) ? moreFold : undefined
+    const fold = field === 'starterPrompt' ? promptFold : field === 'deliveryPolicy' ? policyFold : field === 'issueLabel' ? issuesFold : ['baseBranch', 'pullLatest', 'defaultTool', 'defaultModel', 'defaultEffort', 'defaultYolo'].includes(field) ? moreFold : undefined
     if (fold) fold.open = true
     await tick()
     if (life.signal.aborted) return
-    const target = ({ host: 'machine', dir: 'folder', name: 'name', worktreeDefault: 'worktree', starterPrompt: 'prompt', baseBranch: 'branch', pullLatest: 'latest', defaultTool: 'tool', defaultModel: 'model', defaultEffort: 'effort', defaultYolo: 'approvals', deliveryPolicy: 'checks' } as Record<string, string>)[field]
+    const target = ({ host: 'machine', dir: 'folder', name: 'name', worktreeDefault: 'worktree', starterPrompt: 'prompt', baseBranch: 'branch', pullLatest: 'latest', defaultTool: 'tool', defaultModel: 'model', defaultEffort: 'effort', defaultYolo: 'approvals', deliveryPolicy: 'checks', issueLabel: 'issues' } as Record<string, string>)[field]
     let el = target ? dialog?.querySelector<HTMLElement>(`#${CSS.escape(`${id}-${target}`)}`) : null
     // A disabled model picker has no agent to pick for: the agent select is the field to fix.
     if (el instanceof HTMLButtonElement && el.disabled) el = dialog?.querySelector<HTMLElement>(`#${CSS.escape(`${id}-tool`)}`) ?? null
@@ -424,7 +426,7 @@
   }
 
   // The fields as they read now, by the name a change sends.
-  const fields = (): Required<Mine> => ({ host, dir, name: name.trim(), worktreeDefault, pullLatest, starterPrompt, baseBranch: baseBranch.trim(), defaultTool, defaultModel: cleanModel(defaultModel), defaultEffort, defaultYolo, deliveryPolicy: { ...policy } })
+  const fields = (): Required<Mine> => ({ host, dir, name: name.trim(), worktreeDefault, pullLatest, starterPrompt, baseBranch: baseBranch.trim(), defaultTool, defaultModel: cleanModel(defaultModel), defaultEffort, defaultYolo, deliveryPolicy: { ...policy }, issueLabel: issueLabel.trim() })
   function fill(p: Mine) {
     if (p.host !== undefined) host = p.host
     if (p.dir !== undefined) dir = p.dir
@@ -438,6 +440,7 @@
     if (p.defaultEffort !== undefined) defaultEffort = p.defaultEffort
     if (p.defaultYolo !== undefined) defaultYolo = p.defaultYolo
     if (p.deliveryPolicy !== undefined) policy = { ...p.deliveryPolicy }
+    if (p.issueLabel !== undefined) issueLabel = p.issueLabel
   }
   // Someone else saved first: read the latest version (with its starter prompt), put it in the fields, and keep what this
   // person had changed in a list they can use again with one press. Nothing is saved until they press Save.
@@ -451,7 +454,7 @@
       if (life.signal.aborted) return
       editing = latest
       fill({ host: latest.host, dir: latest.dir, name: latest.name, worktreeDefault: latest.worktreeDefault, pullLatest: latest.pullLatest, starterPrompt: latest.starterPrompt ?? '',
-        baseBranch: latest.baseBranch, defaultTool: latest.defaultTool ?? '', defaultModel: latest.defaultModel ?? '', defaultEffort: latest.defaultEffort ?? '', defaultYolo: latest.defaultYolo ?? false, deliveryPolicy: policyFields(latest.deliveryPolicy) })
+        baseBranch: latest.baseBranch, defaultTool: latest.defaultTool ?? '', defaultModel: latest.defaultModel ?? '', defaultEffort: latest.defaultEffort ?? '', defaultYolo: latest.defaultYolo ?? false, deliveryPolicy: policyFields(latest.deliveryPolicy), issueLabel: latest.issueLabel ?? '' })
       known.clear(); notes.clear(); knowSaved(latest); checkSeq++; clearBranches()
       fieldNote = null
       mine = changed.length ? Object.fromEntries(changed.map(k => [k, now[k]])) as Mine : null
@@ -490,6 +493,7 @@
     if (m.defaultEffort !== undefined) out.push({ label: 'Default thinking', value: shown(m.defaultEffort) })
     if (m.defaultYolo !== undefined) out.push({ label: 'Approvals', value: m.defaultYolo ? 'YOLO' : 'Ask me' })
     if (m.deliveryPolicy !== undefined) out.push({ label: 'Delivery policy', value: policyWords(m.deliveryPolicy) })
+    if (m.issueLabel !== undefined) out.push({ label: 'GitHub issues with the label', value: shown(m.issueLabel) })
     return out
   }
 
@@ -743,6 +747,15 @@
             {#if policy.allowOpenThreads || policy.allowChangesRequested || policy.allowSameReviewer || policy.allowOverride}<p class="hint yolo-hint">This loosens what a delivery is held to in this project. A merge still waits for your approval unless the pipeline merges by itself.</p>{/if}
           </div>
         </details>
+
+        {#if editing}<details class="fold" bind:this={issuesFold}>
+          <summary>GitHub issues</summary>
+          <div class="fold-body">
+            <label class="label" for={`${id}-issues`}>Show issues with this label</label>
+            <input id={`${id}-issues`} type="text" bind:value={issueLabel} oninput={edited} maxlength="50" placeholder="None" autocomplete="off" spellcheck="false" aria-describedby={`${id}-issues-hint`} />
+            <p class="hint" id={`${id}-issues-hint`}>Open issues in this project's GitHub repository with this label wait on the Factory page, where you start the ones you want. The machine reads them with its own GitHub sign-in, and reet writes nothing on them. Leave it empty to show none. One project can show issues at a time.</p>
+          </div>
+        </details>{/if}
       </fieldset>
     </div>
     <footer data-shell-foot>

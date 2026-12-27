@@ -10,6 +10,7 @@ gaffer-followed
 gaffer-floor
 gaffer-outcome
 factory-pieces
+factory-issues
 gaffer-factory
 gaffer-factory-session
 gaffer-context

@@ -1,0 +1,150 @@
+package api
+
+import (
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/eyupio/reet.sh/internal/store"
+	"github.com/eyupio/reet.sh/internal/terminalproto"
+)
+
+func issueCaps() terminalproto.Capabilities {
+	caps := repoListCaps()
+	caps.RepoIssues = true
+	return caps
+}
+
+// issueProject is a repository project on the fixture's machine with an issue label.
+func issueProject(t *testing.T, f *browseAPI) store.FolderProject {
+	t.Helper()
+	p, err := f.st.CreateFolderProjectFor(f.uid, store.FolderProject{Host: f.agent, Dir: "/home/dev/site", Name: "site", IsRepo: true, Origin: "acme/site", IssueLabel: "reet"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return p
+}
+
+func (f *browseAPI) issueList(t *testing.T) *issuesView {
+	t.Helper()
+	v, err := f.srv.s.issuesFor(f.uid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return v
+}
+
+func TestLabelledIssuesWaitOnTheFactoryPage(t *testing.T) {
+	f := browseAPIFixture(t, issueCaps())
+	now := time.UnixMilli(1_800_000_000_000)
+	f.srv.s.readIssues(now)
+	if f.issueList(t) != nil || len(f.sentRequests()) != 0 {
+		t.Fatal("issues were read though no project shows them")
+	}
+	p := issueProject(t, f)
+	listing := terminalproto.RepoIssuesResult{Issues: []terminalproto.RepoIssue{{Number: 9, Title: "Export", Author: "ada", UpdatedAt: 5, Open: true, Labelled: true}}, More: true}
+	f.answering(func(terminalproto.Body) terminalproto.Body { return listing })
+	f.srv.s.readIssues(now)
+	f.srv.s.readIssues(now)
+	v := f.issueList(t)
+	if v == nil || v.ProjectID != p.ID || v.Repo != "acme/site" || v.Label != "reet" || v.ReadAt != now.UnixMilli() || v.Problem != "" || !v.More || len(v.Issues) != 1 || v.Issues[0].Number != 9 {
+		t.Fatalf("%+v", v)
+	}
+	if sent := f.sentRequests(); sent[0] != (terminalproto.RepoIssues{Repo: "acme/site", Label: "reet"}) {
+		t.Fatal(sent)
+	}
+	// A read that fails keeps the list and its time, and says why.
+	listing = terminalproto.RepoIssuesResult{Reason: terminalproto.RepoListNotSignedIn}
+	f.srv.s.readIssues(now.Add(time.Minute))
+	if v = f.issueList(t); v.Problem != "studio isn't signed in to GitHub. Run gh auth login there." || v.ReadAt != now.UnixMilli() || len(v.Issues) != 1 {
+		t.Fatalf("%+v", v)
+	}
+	// Hidden, and brought back.
+	hide := func(body string) int { code, _ := f.ask(t, "POST", "/api/v2/gaffer/issues/9/hide", body); return code }
+	if code := hide(`{"repo":"acme/site","hidden":true}`); code != 200 || !f.issueList(t).Issues[0].Hidden {
+		t.Fatal(code)
+	}
+	if code := hide(`{"repo":"acme/other","hidden":true}`); code != 404 {
+		t.Fatal(code)
+	}
+	if code := hide(`{"repo":"acme/site"}`); code != 400 {
+		t.Fatal(code)
+	}
+	// Turned off: nothing is shown or read, and the records are kept.
+	if code, out := f.patchProject(t, p.ID, map[string]any{"issueLabel": ""}); code != 200 || out["issueLabel"] != nil {
+		t.Fatal(code, out)
+	}
+	sent := len(f.sentRequests())
+	f.srv.s.readIssues(now)
+	if f.issueList(t) != nil || len(f.sentRequests()) != sent {
+		t.Fatal("issues were read after they were turned off")
+	}
+	if kept, err := f.st.GitHubIssuesFor(f.uid, "acme/site", "reet"); err != nil || len(kept) != 1 || !kept[0].Hidden {
+		t.Fatal(kept, err)
+	}
+}
+
+// An issue is read again when it is started, so what the form shows is what is on GitHub.
+func TestAnIssueIsReadWholeBeforeItsOutcome(t *testing.T) {
+	f := browseAPIFixture(t, issueCaps())
+	if code, _, _ := f.get(t, f.cookie, "/api/v2/gaffer/issues/9"); code != 404 {
+		t.Fatal("without a project that shows issues:", code)
+	}
+	p := issueProject(t, f)
+	issue := terminalproto.RepoIssue{Number: 9, Title: "Export", Author: "ada", Open: true, Labelled: true, Text: "Please add it.", Cut: true}
+	f.answering(func(terminalproto.Body) terminalproto.Body {
+		return terminalproto.RepoIssuesResult{Issues: []terminalproto.RepoIssue{issue}}
+	})
+	code, out, raw := f.get(t, f.cookie, "/api/v2/gaffer/issues/9")
+	if code != 200 || out["projectId"] != p.ID || out["repo"] != "acme/site" || out["text"] != "Please add it." || out["cut"] != true || out["author"] != "ada" {
+		t.Fatal(code, raw)
+	}
+	issue.Labelled = false
+	if code, out, _ = f.get(t, f.cookie, "/api/v2/gaffer/issues/9"); code != 409 || out["error"] != "Issue #9 no longer has the label reet." {
+		t.Fatal(code, out)
+	}
+	issue.Open = false
+	if code, out, _ = f.get(t, f.cookie, "/api/v2/gaffer/issues/9"); code != 409 || out["error"] != "Issue #9 is closed on GitHub now." {
+		t.Fatal(code, out)
+	}
+	if code, _, _ = f.get(t, f.cookie, "/api/v2/gaffer/issues/0"); code != 404 {
+		t.Fatal(code)
+	}
+}
+
+func TestIssuesSayWhyTheyCannotBeRead(t *testing.T) {
+	old := browseAPIFixture(t, repoListCaps())
+	issueProject(t, old)
+	old.srv.s.readIssues(time.Now())
+	if v := old.issueList(t); !strings.HasPrefix(v.Problem, "studio can't read GitHub issues. Update reet there") || v.ReadAt != 0 || len(old.sentRequests()) != 0 {
+		t.Fatalf("an older machine: %+v", v)
+	}
+	f := browseAPIFixture(t, issueCaps())
+	if _, err := f.st.CreateFolderProjectFor(f.uid, store.FolderProject{Host: f.agent, Dir: "/home/dev/x", IssueLabel: "reet"}); err != nil {
+		t.Fatal(err)
+	}
+	f.srv.s.readIssues(time.Now())
+	if v := f.issueList(t); !strings.Contains(v.Problem, "doesn't know this project's GitHub repository") || len(f.sentRequests()) != 0 {
+		t.Fatalf("no repository: %+v", v)
+	}
+}
+
+func TestTheIssueLabelIsAProjectSetting(t *testing.T) {
+	f := browseAPIFixture(t, issueCaps())
+	f.answering(func(terminalproto.Body) terminalproto.Body { return terminalproto.RepoIssuesResult{} })
+	first := issueProject(t, f)
+	second, err := f.st.CreateFolderProjectFor(f.uid, store.FolderProject{Host: f.agent, Dir: "/home/dev/two"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if code, out := f.patchProject(t, second.ID, map[string]any{"issueLabel": "bug"}); code != 409 || out["code"] != "issues_elsewhere" || out["field"] != "issueLabel" {
+		t.Fatal(code, out)
+	}
+	if code, out := f.patchProject(t, first.ID, map[string]any{"issueLabel": "a,b"}); code != 422 || out["code"] != "invalid_issue_label" {
+		t.Fatal(code, out)
+	}
+	// An edit that says nothing of the label keeps it.
+	if code, out := f.patchProject(t, first.ID, map[string]any{"name": "renamed"}); code != 200 || out["issueLabel"] != "reet" {
+		t.Fatal(code, out)
+	}
+}

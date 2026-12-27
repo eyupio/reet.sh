@@ -33,7 +33,7 @@ For GitHub intake (27 December 2026):
 | Checkpoint C supervised trial | CHECKPOINT-C-RESULTS | Run on 22 and 27 December 2026: [results](checkpoint-c.md#results) |
 | 5B-1 A machine reads a repository's labelled issues | ISSUES-READ-5B | Merged in #1405 |
 | 5B-2 A project opts in with a label, its issues wait on the Factory page, and the person starts one | ISSUES-LIST-5B | Merged in #1406 |
-| 5B-3 The pull request closes its issue, and the pipeline says when the issue changed | | Planned |
+| 5B-3 The pull request closes its issue, and the pipeline says when the issue changed | ISSUES-LINK-5B | Open |
 | 5B-4 The intake's fixture: one issue becomes one reviewed pull request, once | | Planned |
 
 Update this table in the pull request that lands a slice.

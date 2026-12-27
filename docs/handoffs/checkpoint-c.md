@@ -89,7 +89,7 @@ What the person or the session noticed on the way, in the order it was found.
 | 5 | Nothing said that a waiting request closes after five minutes | Fixed in #1387 |
 | 6 | "Open the chat to read it all" is not a link | Open |
 | 7 | The three run choices were hard to see before starting | Fixed in #1323 and #1326 |
-| 8 | When a machine update cuts a session off for some seconds, Gaffer replaces it before it reconnects | Open |
+| 8 | When a machine update cuts a session off for some seconds, Gaffer replaces it before it reconnects | Fixed in #1396 |
 | 9 | Gaffer's review blames a failed call for a request nobody answered | Open |
 | 10 | Part 1's third row named a button that a followed pipeline does not have | Fixed here |
 | 11 | A commit pushed after the merge was approved was merged unreviewed | Fixed in #1324 |

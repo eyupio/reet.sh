@@ -31,7 +31,9 @@ func (s *Store) AppendTerminalChatEventFor(uid int64, sessionID string, seq, at 
 // the same batch is idempotent. Batching matters because each commit is an
 // fsync in WAL mode: one transaction per streamed chunk is otherwise the
 // dominant cost of a live chat. The caller trims the transcript in batches
-// with TrimTerminalChatEventsFor.
+// with TrimTerminalChatEventsFor. A row already stored is rewritten only by a
+// later state of the same message or tool call, which the ring folds into one
+// event; any other row that holds the seq stays as it is.
 func (s *Store) AppendTerminalChatEventsFor(uid int64, sessionID string, events []StoredChatEvent) error {
 	if len(events) == 0 {
 		return nil
@@ -45,11 +47,18 @@ func (s *Store) AppendTerminalChatEventsFor(uid int64, sessionID string, events 
 			return terminalproto.ErrInvalid
 		}
 	}
+	// Prepared before the transaction takes the only write connection, and once for every batch.
+	insert, err := s.writeStmts.get(`INSERT INTO terminal_chat_events(user_id,session_id,seq,at,event,bytes)
+		VALUES(?,?,?,?,?,?) ON CONFLICT(user_id,session_id,seq) DO UPDATE SET at=excluded.at,event=excluded.event,bytes=excluded.bytes
+		WHERE json_extract(event,'$.kind')=json_extract(excluded.event,'$.kind')
+		AND COALESCE(json_extract(event,'$.toolCallId'),json_extract(event,'$.messageId'))=COALESCE(json_extract(excluded.event,'$.toolCallId'),json_extract(excluded.event,'$.messageId'))`)
+	if err != nil {
+		return err
+	}
 	return s.withTx(func(tx *sql.Tx) error {
+		insert := tx.Stmt(insert)
 		for _, event := range events {
-			if _, err := tx.Exec(`INSERT INTO terminal_chat_events(user_id,session_id,seq,at,event,bytes)
-				VALUES(?,?,?,?,?,?) ON CONFLICT(user_id,session_id,seq) DO NOTHING`,
-				uid, sessionID, event.Seq, event.At, string(event.Event), len(event.Event)); err != nil {
+			if _, err := insert.Exec(uid, sessionID, event.Seq, event.At, string(event.Event), len(event.Event)); err != nil {
 				return err
 			}
 		}

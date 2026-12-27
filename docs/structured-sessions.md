@@ -726,13 +726,15 @@ lost, so a session survives an upgrade or a reboot rather than asking for a new 
 ## Limits
 
 - **History is kept, bounded.** The controller keeps at most 1,000 events / 256 KiB per reet session in its SQLite database,
-  and the live ring uses the same bounds. The live ring evicts ordinary output before waiting approvals, questions and the
+  and the live ring uses the same bounds. A message or a thought that streams, and a tool call that reports its output again
+  as it grows, count as one event at their latest state (text is split every 8 KiB), so one long command does not push the
+  conversation out. An open page still receives every update as it comes. The live ring evicts ordinary output before waiting approvals, questions and the
   latest status, so a browser reconnect can still show a pending card after a long stream. If pending state alone fills
   the ring, the hard limits still apply. A controller restart or a reboot restores the stored transcript with the session; archiving
   a session drops it. A lost or crashed Gaffer session reconnects in place from OpenCode's own store, and a closed one can be
   reopened as a new session with Continue in Gaffer with history…
 - **The browser's log is bounded too.** Gaffer keeps at most 400 items / 256 KiB of the conversation, drops the
-  oldest history first and says when earlier messages are no longer shown. Waiting approvals and questions are retained
+  oldest history first and says at the top of the log when earlier messages are no longer shown. Waiting approvals and questions are retained
   separately from evictable history: a card never pins the output after it, and tool commands, paths and diffs count towards
   the text budget. If waiting cards alone exceed the budget they stay answerable. A continued chat replaying a long history stays responsive instead of building an
   unbounded page.

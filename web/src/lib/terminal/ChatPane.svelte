@@ -90,7 +90,8 @@ import { offersContinueAfterReattach, offersTrustedReattach, reattachDetail, rea
    *  switch; undefined until the stream has opened and its replay has been applied, as the chat cannot say before then. */
   onbusy?: (busy: boolean | undefined) => void; onstate?: (state: ChatState, progress: ChatProgressState) => void } = $props()
 
- let chat: ChatState = $state(initialChat())
+ // Raw: the reducer replaces it on every batch and never changes it in place, and a deep proxy of a long log costs milliseconds each time.
+ let chat: ChatState = $state.raw(initialChat())
  $effect(() => { onstate?.(chat, progressState) })
  let selectedModel = $state(''), currentModel = $state(''), changingModel = $state(false)
  let modelSession = '', modelValue = ''
@@ -865,10 +866,10 @@ const promptBlocked = $derived(!!locked || reattaching || sending || uploading |
    {/if}
   </div>
  {/if}
- {#if chat.truncated && !reattaching}<p class="notice bad">Earlier messages in this reet session are no longer available.</p>{/if}
  {#if feedback}<p class="notice bad" role="alert">{feedback}</p>{/if}
  <div class="log" class:still={!!left} role="log" bind:this={log} onscroll={onScroll}>
   {#if left}<span class="reach" style:top={`${left.top}px`} aria-hidden="true"></span>{/if}
+  {#if chat.truncated && !reattaching}<p class="notice">Earlier messages in this reet session are no longer shown.</p>{/if}
   {#if !first}{@render opening?.line()}{/if}
   {#if rows.length === 0}
    <div class="empty"><h3>Ask {toolName} to change this project.</h3>{#if tool === 'codex'}<p>{#if !agentModes?.length}{toolName} asks you according to its approvals mode. The modes show here once this machine reports them.{:else if codexModesPredate2x(agentModes)}{toolName} runs commands inside its sandbox. It asks only when it wants to leave the sandbox, and in the mode where it decides for itself it may not ask at all. Choose the approvals mode below.{:else}{toolName} starts read only and asks before it changes a file. In the mode where it decides for itself it may not ask at all. Choose the approvals mode below.{/if}</p>{:else}<p>It asks before it edits a file or runs a command. Allow once for one card, or allow that command or file for the rest of this session.</p>{/if}</div>

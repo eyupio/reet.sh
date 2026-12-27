@@ -52,7 +52,7 @@ export function gafferProgress(chat: ChatState, dir = '', replayed = true, ended
   const held = chat.status.state === 'idle' ? chat.status.background ?? 0 : 0
   if (held > 0) return result('background', `${held} background ${held === 1 ? 'task' : 'tasks'} running`, 'You can send your next instruction.', true)
   if (chat.status.state === 'idle' && chat.status.code === 'unwatched') return result('idle', 'Stopped waiting', STOPPED_LINE)
-  if (!isWorking(chat)) return result('idle', start >= 0 ? 'Turn finished' : 'Ready for a job', 'Ready for your next instruction.')
+  if (!isWorking(chat)) return result('idle', start >= 0 || chat.truncated ? 'Turn finished' : 'Ready for a job', 'Ready for your next instruction.')
   if (chat.status.state === 'starting') return result('starting', named('Getting {agent} ready', agent), '', true)
   if (chat.status.state === 'waiting') return result('waiting', named('Waiting for {agent}', agent), chat.status.detail || 'No new activity has been reported.')
   const current = activeTools.at(-1)

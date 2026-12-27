@@ -143,7 +143,7 @@
   let sideSession = $state<TerminalSession | null>(null)
   // The open chat's word on whether it is busy, for the header's TUI switch; kept with the session it is about. Undefined
   // until its stream has replayed, so the header keeps to the row's word meanwhile.
-  let insightChat = $state<{ id: string; state: ChatState; progress: ChatProgressState } | null>(null)
+  let insightChat = $state.raw<{ id: string; state: ChatState; progress: ChatProgressState } | null>(null)
   let chatBusy = $state<{ id: string; busy: boolean | undefined } | null>(null)
   let health = $state<HealthResponse>({ serverNow:Date.now(),machines:[] })
   let receivedAt = performance.now(), elapsed = $state(0)

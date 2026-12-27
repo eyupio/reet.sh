@@ -36,6 +36,14 @@
   let lists = $state<SharedList[]>([])
   let skills = $state<ListSkill[]>([])
   let query = $state('')
+  let search: HTMLInputElement
+
+  function browseSkills() {
+    tab = 'skills'
+    query = ''
+    search.focus({ preventScroll: true })
+    search.scrollIntoView({ block: 'center' })
+  }
   let tab = $state<CommunityTab>('lists')
   let loading = $state(true)
   let error = $state('')
@@ -91,7 +99,7 @@
     actionError = ''
     try {
       // The notice says the status the library has now, as the server answered it.
-      const added = await addSkill(skill.id, { status })
+      const added = await addSkill(hostedHere(skill) ? skill.url : skill.id, { status })
       const now: AddStatus = added.status === 'archived' ? 'archived' : 'active'
       saved = { ...saved, [skill.id]: now }
       notice = savedNotice(skill.name, now)
@@ -110,6 +118,7 @@
       const r = await getCommunity()
       lists = r.lists
       skills = r.skills
+      if (!lists.length && skills.length) tab = 'skills'
     } catch (e) {
       error = e instanceof Error ? e.message : String(e)
     } finally {
@@ -137,7 +146,7 @@
   {@html '<style>@view-transition { navigation: auto; }</style>'}
 </svelte:head>
 
-<PageHeader title="Community" lede="Publicly published lists and their skills. Explore without an account; your library, teams and selected-people lists stay separate." />
+<PageHeader title="Community" lede="Built-in skills, public lists and the skills they share. Explore without an account; your library, teams and selected-people lists stay separate." />
 
 <section class="rack-band" aria-labelledby="rack-title">
   <div class="band-top">
@@ -145,6 +154,9 @@
       <h2 id="rack-title">Pick a skill off the rack.</h2>
       <p>The longer the ribbon, the {measure === 'lists' ? 'more public lists hold it' : 'more agents run it'}.</p>
     </div>
+    {#if !loading && skills.length > rack.length}
+      <button class="btn" type="button" onclick={browseSkills}>Browse all {skills.length} skills</button>
+    {/if}
     {#if !loading && measures.length > 1}
       <div class="hang">
         <span id="hang-by">Hang by</span>
@@ -194,7 +206,7 @@
   {#snippet toolbar()}
     <div class="community-toolbar">
       <label class="search">Search community
-        <input type="search" bind:value={query} placeholder="Search skills or lists" />
+        <input type="search" bind:this={search} bind:value={query} placeholder="Search skills or lists" />
       </label>
       <div class="tabs" role="group" aria-label="Show community">
         <button type="button" aria-pressed={tab === 'lists'} onclick={() => (tab = 'lists')}>Lists<small>{searchedLists.length}</small></button>
@@ -213,12 +225,16 @@
   {:else if tab === 'lists'}
     {#if searchedLists.length === 0}
       <div class="state">
-        <h2>{query ? t('empty.community.title') : 'The community starts with a shared find.'}</h2>
-        <p>{query ? 'Try a different search.' : 'Create a list and deliberately choose Public community to publish it. Existing private lists stay private.'}</p>
-        <div class="state-actions">
-          {#if query}<button type="button" class="btn" onclick={() => (query = '')}>Clear search</button>{/if}
-          <a class="btn" href="/shared">Create or manage your lists</a>
-        </div>
+        {#if query && searchedSkills.length}
+          <button type="button" class="btn" onclick={() => (tab = 'skills')}>Show {searchedSkills.length} matching {searchedSkills.length === 1 ? 'skill' : 'skills'}</button>
+        {:else}
+          <h2>{query ? t('empty.community.title') : 'The community starts with a shared find.'}</h2>
+          <p>{query ? 'Try a different search.' : 'Create a list and deliberately choose Public community to publish it. Existing private lists stay private.'}</p>
+          <div class="state-actions">
+            {#if query}<button type="button" class="btn" onclick={() => (query = '')}>Clear search</button>{/if}
+            <a class="btn" href="/shared">Create or manage your lists</a>
+          </div>
+        {/if}
       </div>
     {:else}
       <div class="records">
@@ -249,8 +265,8 @@
         <div class="record skill-record" class:picked={picked === skill.id} id={rowId(skill)} tabindex="-1">
           <span class="rank-no" aria-hidden="true">{rankOf.get(skill.id)}</span>
           <div class="description">
-            <h2>{skill.name}</h2>
-            <p class="source"><span>{skill.source || 'Unknown source'}</span><span class="figure-words">{measureWords(skill, measure)}</span></p>
+            <h2>{#if skill.builtin}<a href={skill.url}>{skill.name}</a>{:else}{skill.name}{/if}</h2>
+            <p class="source"><span>{skill.builtin ? 'Built-in' : skill.source || 'Unknown source'}</span><span class="figure-words">{measureWords(skill, measure)}</span></p>
             <p>{skill.description}</p>
           </div>
           <div class="actions">

@@ -1,4 +1,4 @@
-import { loadSkillsPage, UnauthorizedError, type NewSkill, type SkillRow, type SkillsPageData, type SkillWork } from '../api'
+import { loadSkillsPage, UnauthorizedError, type BuiltinSkill, type NewSkill, type SkillRow, type SkillsPageData, type SkillWork } from '../api'
 import { healthLine, matchesSearch, sourceLabel, type Tone } from './skillsPage'
 
 export type Tab = 'active' | 'archived'
@@ -25,6 +25,7 @@ export class SkillsPageState {
   tab = $state<Tab>('active')
   // Each tab's rows as last read; null until read. The other tab is read in the background, so switching shows it at once.
   held = $state<Record<Tab, SkillRow[] | null>>({ active: null, archived: null })
+  builtins = $state<BuiltinSkill[]>([])
   counts = $state({ active: 0, archived: 0 })
   newOnMachines = $state<NewSkill[]>([])
   machines = $state(0)
@@ -79,6 +80,13 @@ export class SkillsPageState {
   sources = $derived([...new Set(this.everyRow.map(sourceLabel))].filter(Boolean).sort((a, b) => a.localeCompare(b)))
   filterCount = $derived([this.onlyLiked, this.tagFilter, this.listFilter, this.standFilter, this.sourceFilter].filter(Boolean).length)
   filtering = $derived(this.q.trim() !== '' || this.filterCount > 0)
+  // Suggestions never enter the library selection, counts, export or sync.
+  suggestions = $derived.by(() => {
+    if (this.tab !== 'active' || !this.q.trim() || this.filterCount || !this.held.active || (this.counts.archived && !this.held.archived)) return []
+    const owned = new Set(this.everyRow.map(r => r.shelfId))
+    return this.builtins.filter(b => !owned.has(b.id)
+      && matchesSearch({ name: b.name, shelfId: b.id, description: b.description, notes: '', tags: [] }, this.q))
+  })
   shown = $derived.by(() => {
     // Search as the export searches, so Markdown and CSV hold the rows shown.
     const found = this.rows.filter(r => (!this.onlyLiked || r.liked)
@@ -99,6 +107,7 @@ export class SkillsPageState {
     for (const [id, tab] of this.#gone) if (tab === status) off.add(id)
     const rows = off.size ? data.skills.filter(r => !off.has(r.id)) : data.skills
     this.held[status] = this.#ahead.size ? rows.map(r => { const change = this.#ahead.get(r.id); return change ? { ...r, ...change } : r }) : rows
+    if (data.builtins) this.builtins = data.builtins
     this.counts = data.counts
     this.newOnMachines = data.newOnMachines ?? []
     this.machines = data.machines
@@ -118,7 +127,7 @@ export class SkillsPageState {
     const seq = ++this.#readSeq[status]
     this.#reading[status]++
     try {
-      const data = await loadSkillsPage(status)
+      const data = await loadSkillsPage(status, status === 'active' && !this.builtins.length)
       if (at !== this.#generation || seq < this.#shownSeq[status]) return false
       this.#shownSeq[status] = seq
       this.apply(data, status)

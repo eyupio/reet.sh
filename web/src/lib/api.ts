@@ -52,6 +52,7 @@ export type ListSkill = Skill & {
   memberCount: number
   /** How many public lists hold it; only the Community answer carries it. */
   listCount?: number
+  builtin?: boolean
 }
 export type ListMember = { id: number; name: string; email: string; role: string }
 export type ListDetail = SharedList & {
@@ -728,11 +729,12 @@ export type SkillRow = {
 export type NewSkill = { name: string; copies: { agentId: string; host: string; folder: string; digest?: string; seenAt?: number }[]; digestsDiffer: boolean }
 /** What the machines are doing over every skill (deleted ones still coming off included), each machine counted once. */
 export type SkillWork = { failed: number; installing: number; removing: number; updating: number; needsUpdate?: number; needsUpdateHost?: string; needsNewerController?: number; needsNewerControllerHost?: string; paused?: number; pausedHost?: string }
-export type SkillsPageData = { skills: SkillRow[]; counts: { active: number; archived: number }; newOnMachines: NewSkill[]; machines: number; notice: { parked: number; removed: number } | null; work: SkillWork }
+export type BuiltinSkill = Pick<Skill, 'id' | 'name' | 'url' | 'description' | 'source'>
+export type SkillsPageData = { builtins?: BuiltinSkill[]; skills: SkillRow[]; counts: { active: number; archived: number }; newOnMachines: NewSkill[]; machines: number; notice: { parked: number; removed: number } | null; work: SkillWork }
 
 /** One tab of the Skills page, with both tabs' counts. */
-export async function loadSkillsPage(status: 'active' | 'archived'): Promise<SkillsPageData> {
-  return (await req(`/api/v2/skills?status=${encodeURIComponent(status)}`)).json()
+export async function loadSkillsPage(status: 'active' | 'archived', builtins = false): Promise<SkillsPageData> {
+  return (await req(`/api/v2/skills?status=${encodeURIComponent(status)}${builtins ? '&builtins=1' : ''}`)).json()
 }
 /**
  * Archive or Restore. The answer is the page for tab, the tab the person is on, so pruning never switches tabs.

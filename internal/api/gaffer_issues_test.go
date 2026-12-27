@@ -2,6 +2,7 @@ package api
 
 import (
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -92,7 +93,11 @@ func TestAnIssueIsReadWholeBeforeItsOutcome(t *testing.T) {
 	}
 	p := issueProject(t, f)
 	issue := terminalproto.RepoIssue{Number: 9, Title: "Export", Author: "ada", Open: true, Labelled: true, Text: "Please add it.", Cut: true}
+	// A refusal has the server read again by itself, while the test goes on.
+	var mu sync.Mutex
 	f.answering(func(terminalproto.Body) terminalproto.Body {
+		mu.Lock()
+		defer mu.Unlock()
 		return terminalproto.RepoIssuesResult{Issues: []terminalproto.RepoIssue{issue}}
 	})
 	code, out, raw := f.get(t, f.cookie, "/api/v2/gaffer/issues/9?repo=acme/site")
@@ -105,11 +110,15 @@ func TestAnIssueIsReadWholeBeforeItsOutcome(t *testing.T) {
 			t.Fatal("an issue of another repository was read:", code)
 		}
 	}
+	mu.Lock()
 	issue.Labelled = false
+	mu.Unlock()
 	if code, out, _ = f.get(t, f.cookie, "/api/v2/gaffer/issues/9?repo=acme/site"); code != 409 || out["error"] != "Issue #9 no longer has the label reet." {
 		t.Fatal(code, out)
 	}
+	mu.Lock()
 	issue.Open = false
+	mu.Unlock()
 	if code, out, _ = f.get(t, f.cookie, "/api/v2/gaffer/issues/9?repo=acme/site"); code != 409 || out["error"] != "Issue #9 is closed on GitHub now." {
 		t.Fatal(code, out)
 	}
@@ -232,10 +241,22 @@ func TestAStartedIssueThatChangedIsSaid(t *testing.T) {
 	if got := said(); got != "edited unlabelled" {
 		t.Fatal(got)
 	}
+	whole.Labelled, listed = true, true
 	if code, out := f.patchProject(t, p.ID, map[string]any{"issueLabel": "next"}); code != 200 {
 		t.Fatal(code, out)
 	}
-	whole.Labelled, listed = true, true
+	// The server reads by itself when the label is set: that read is over before the test's own.
+	for deadline := time.Now().Add(time.Minute); ; time.Sleep(time.Millisecond) {
+		f.srv.s.issues.mu.Lock()
+		label := f.srv.s.issues.last[p.ID].label
+		f.srv.s.issues.mu.Unlock()
+		if label == "next" {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("a new label was not read")
+		}
+	}
 	if got := said(); got != "edited" {
 		t.Fatal("under the new label:", got)
 	}

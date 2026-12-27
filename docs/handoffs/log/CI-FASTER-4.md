@@ -10,7 +10,7 @@ What was found.
 - The browser lists were dealt out by turns, so the shards of one list took 9, 15 and 19 minutes.
 - Path filters were coarse. A change to the web client alone ran every Go test, a change to Go alone ran every browser
   suite, which stubs the server, and a handoff entry, which every pull request has, built the docs site.
-- Several things ran twice: the web check in `binary release` and `image`, and a race build of `internal/api` for one test in
+- Work ran twice: `binary release` built and checked every web and Go change that other workflows check, and a race build of `internal/api` for one test in
   `structured worktree`.
 
 What changed.
@@ -24,7 +24,7 @@ What changed.
 - `offline (native)` runs on a pull request only when Go, a script or a workflow changed. The container leg drives the same flow.
 - `structured worktree` is a step of `shared native view (1.19.5)`, which has compiled the package already.
 - `benchmarks` skips a package whose test binary is the same, byte for byte, on both sides.
-- `binary release` on a pull request starts for packaging files and `cmd/`, and leaves the web check to `image`.
+- `binary release` on a pull request starts for packaging files and `cmd/` only.
 - `docs` ignores the directories that the site leaves out. The macOS service job is two jobs.
 - No test was removed, skipped or given a longer limit. What a pull request does not run, `main` does.
 

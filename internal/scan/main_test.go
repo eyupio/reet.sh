@@ -1,6 +1,7 @@
 package scan
 
 import (
+	"context"
 	"errors"
 	"os"
 	"testing"
@@ -28,7 +29,7 @@ func TestMain(m *testing.M) {
 	vmReetVersion = func() string { return "test (abc123)" }
 	// Running the test binary as reet agent vm prepare would too; and the machine the suite runs on is not the
 	// machine a test is about.
-	vmRebuildRun = func(string) error { return errors.New("no rebuild in tests") }
+	vmRebuildRun = func(context.Context, string) error { return errors.New("no rebuild in tests") }
 	vmMachineAgents = func() []string { return nil }
 	vmHostSize = func() (int, int) { return 8, 16384 }
 	os.Exit(m.Run())

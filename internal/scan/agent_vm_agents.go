@@ -2,12 +2,14 @@ package scan
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"os"
 	"os/exec"
 	"slices"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/eyupio/reet.sh/internal/acpagent"
@@ -173,12 +175,16 @@ func vmInOrder(agents []string) []string {
 // vmPrepareAgain is the command, said as a sentence, that puts this machine's agents in its template.
 const vmPrepareAgain = "reet agent vm prepare puts them in it, keeping those it has."
 
-// vmRebuild is the template rebuild this machine's agent runs by itself, to put in agents the machine has and the
-// template lacks: one at a time, and after a failure not again by itself for an hour, then two, up to a day.
+// vmRebuild is the template rebuild this machine's agent runs by itself, to put in this machine's reet and the agents
+// it has that the template lacks: one at a time, and after a failure not again by itself for an hour, then two, up to
+// a day.
 type vmRebuild struct {
 	mu      sync.Mutex
 	running bool
-	failed  string // why the last rebuild failed, in prepare's words; "" after one that did not
+	held    bool               // the agent is restarting: none starts
+	cancel  context.CancelFunc // stops the one that runs
+	done    chan struct{}      // closed when it has ended
+	failed  string             // why the last rebuild failed, in prepare's words; "" after one that did not
 	next    time.Time
 	wait    time.Duration
 }
@@ -200,16 +206,20 @@ func (r *vmRebuild) start(config string, now bool) bool {
 	if r.running {
 		return true
 	}
-	if !now && time.Now().Before(r.next) {
+	if r.held || !now && time.Now().Before(r.next) {
 		return false
 	}
-	r.running = true
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	r.running, r.cancel, r.done = true, cancel, done
 	go func() {
-		err := vmRebuildRun(config)
+		defer close(done)
+		defer cancel()
+		err := vmRebuildRun(ctx, config)
 		r.mu.Lock()
 		defer r.mu.Unlock()
 		r.running = false
-		if err == nil {
+		if err == nil || ctx.Err() != nil { // stopped for a restart is no failure
 			r.failed, r.wait, r.next = "", 0, time.Time{}
 			return
 		}
@@ -220,15 +230,46 @@ func (r *vmRebuild) start(config string, now bool) bool {
 	return true
 }
 
+// hold stops a rebuild that runs, and waits for it, before the agent restarts into another reet: it would build with
+// the old one, and stand in the way of the rebuild the new one starts. None starts until release, for a restart that
+// did not happen.
+func (r *vmRebuild) hold() (release func()) {
+	r.mu.Lock()
+	r.held = true
+	running, cancel, done := r.running, r.cancel, r.done
+	r.mu.Unlock()
+	if running {
+		cancel()
+		<-done
+	}
+	return func() {
+		r.mu.Lock()
+		defer r.mu.Unlock()
+		r.held = false
+	}
+}
+
+// settle forgets a failure once the template needs nothing, as when the owner has made it again by hand.
+func (r *vmRebuild) settle() {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if !r.running {
+		r.failed, r.wait, r.next = "", 0, time.Time{}
+	}
+}
+
 // vmRebuildRun runs reet agent vm prepare as a command of its own, as the owner would: it holds the prepare lock,
 // stops with the agent's service, and keeps what it put in. Tests replace it.
-var vmRebuildRun = func(config string) error {
+var vmRebuildRun = func(ctx context.Context, config string) error {
 	self, err := os.Executable()
 	if err != nil {
 		return err
 	}
 	var out bytes.Buffer
-	cmd := exec.Command(self, "agent", "vm", "prepare", "--config", config)
+	cmd := exec.CommandContext(ctx, self, "agent", "vm", "prepare", "--config", config)
+	// Asked to stop, prepare ends its build VM. One that does not is killed, and the next prepare clears up after it.
+	cmd.Cancel = func() error { return cmd.Process.Signal(syscall.SIGTERM) }
+	cmd.WaitDelay = 15 * time.Second
 	cmd.Stdout, cmd.Stderr = &out, &out
 	if err := cmd.Run(); err != nil {
 		return vmRebuildError(out.String(), err)
@@ -249,12 +290,19 @@ func vmRebuildError(said string, err error) error {
 	return errors.New("The template could not be made again: " + last)
 }
 
-// vmKeepAgents starts a rebuild by itself when the template lacks an agent this machine has. A template made with a
-// --setup script is left: reet keeps no copy of the script, and a rebuild would lose what it installed.
-func vmKeepAgents(config string, v *vmSettings, lacks []string) {
-	if len(lacks) > 0 && !v.TemplateSetup {
-		vmRebuilder.start(config, false)
+// vmKeepTemplate starts a rebuild by itself when the template lacks an agent this machine has, or holds another reet
+// than this machine's, as after an update: a new VM runs the reet in it. Where reet does not know which it holds, that
+// alone starts none. A template with something of the owner's in it is left (vmTemplateKept).
+func vmKeepTemplate(config string, v *vmSettings, lacks []string) {
+	if vmTemplateKept(v) != "" {
+		return
 	}
+	now := vmReetVersion()
+	if len(lacks) > 0 || v.TemplateReet != "" && now != "" && now != v.TemplateReet {
+		vmRebuilder.start(config, false)
+		return
+	}
+	vmRebuilder.settle()
 }
 
 // vmRebuildTemplate is the owner's ask, from reet, to make the template again now, whatever an earlier failure.
@@ -266,13 +314,29 @@ func vmRebuildTemplate(config string) func() terminalproto.VMTemplateResult {
 			return terminalproto.VMTemplateResult{Reason: terminalproto.VMMakeFailed, Detail: vmPlain("Its settings could not be read: %v", err)}
 		case c.VMs == nil || !c.VMs.On:
 			return terminalproto.VMTemplateResult{Reason: terminalproto.VMMakeDenied}
-		case c.VMs.TemplateSetup:
-			return terminalproto.VMTemplateResult{Reason: terminalproto.VMMakeFailed, Detail: vmSetupKept}
+		}
+		if kept := vmTemplateKept(c.VMs); kept != "" {
+			return terminalproto.VMTemplateResult{Reason: terminalproto.VMMakeFailed, Detail: kept}
 		}
 		vmRebuilder.start(config, true)
 		return terminalproto.VMTemplateResult{}
 	}
 }
 
-// vmSetupKept is why a template made with a --setup script is not made again from reet.
-const vmSetupKept = "Its template was made with a --setup script, which reet keeps no copy of, so it is not made again from here. On the machine, run reet agent vm prepare --setup FILE."
+// vmSetupKept and vmImageKept are why a template made with something of the owner's is not made again from reet.
+const (
+	vmSetupKept = "Its template was made with a --setup script, which reet keeps no copy of, so it is not made again from here. On the machine, run reet agent vm prepare --setup FILE."
+	vmImageKept = "Its template was made from an image of your own, which reet keeps no copy of, so it is not made again from here. On the machine, run reet agent vm prepare --image FILE."
+)
+
+// vmTemplateKept is why reet does not make this template again: a rebuild would lose what the owner put in it. "" for
+// one it may.
+func vmTemplateKept(v *vmSettings) string {
+	switch {
+	case v.TemplateSetup:
+		return vmSetupKept
+	case v.TemplateImage:
+		return vmImageKept
+	}
+	return ""
+}

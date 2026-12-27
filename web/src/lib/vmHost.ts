@@ -74,7 +74,7 @@ export function vmLimitsChanged(was: ReturnType<typeof vmLimitsForm>, now: Retur
 /** The agents the machine has that its template lacks, and what it is doing about them; '' when it lacks none. */
 export function vmAgentsLine(report: VMHost | undefined): string {
   const lacks = report?.lacks ?? []
-  if (!lacks.length) return report?.rebuilding ? 'Making the template again.' : ''
+  if (!lacks.length) return report?.rebuilding ? 'Making the template again. A VM started before that is done is made from the old one.' : ''
   const names = agentNames(lacks), them = lacks.length === 1 ? 'it' : 'them'
   return report?.rebuilding ? `Adding ${names} to the template now. A VM started before that is done does not have ${them}.` : `The template lacks ${names}, which this machine has.`
 }

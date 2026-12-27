@@ -191,46 +191,79 @@ try{
   await expect.poll(()=>small.box.backup).toEqual([{revision:5,stoppedSession:sid}])
   expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true)
  } finally {await sw.context.close()}
- // A started run can be put on YOLO from the pipeline's detail, under its stages, after a confirmation: its agents'
- // approvals and its decisions both. It is taken off again the same way, and one stage can be given its own mode.
- const y=fixture(),yw=await openWorkspace(browser,{width:1280,height:900,routes:y.routes})
+ // The three choices of the launch stay in view on the pipeline's page, and each is changed on its own: YOLO after a
+ // confirmation, and back with one press whoever decides. One stage can be given its own mode.
+ const y=fixture()
+ y.routes['/api/v2/settings/yolo']={allowed:true}
+ const yw=await openWorkspace(browser,{width:1280,height:900,routes:y.routes})
  await yw.page.addInitScript(()=>{window.EventSource=class{addEventListener(){}close(){}}})
  try{
-  const page=yw.page,detail=page.locator('section.detail')
+  const page=yw.page,detail=page.locator('section.detail'),run=detail.getByRole('group',{name:'How this run works',exact:true})
+  const pick=(group,name)=>run.getByRole('radiogroup',{name:group,exact:true}).getByRole('radio',{name,exact:true})
   await page.goto(`${base}/factory`)
   await expect(page.getByRole('heading',{name:'Export API',level:2,exact:true})).toBeVisible()
-  await expect(page.getByText('Ask me · You decide · merge waits for you',{exact:true})).toBeVisible()
-  await expect(detail.locator('.run-mode')).toContainText('Run mode: Ask me')
-  await detail.getByRole('button',{name:'Put this whole run on YOLO',exact:true}).click()
-  const dialog=page.getByRole('dialog',{name:'Put this whole run on YOLO?'})
-  await expect(dialog).toContainText('Gaffer will take the decisions')
-  expect(y.box.yolo).toEqual([])
+  for(const [group,name] of [['Approvals','Ask me'],['When a stage stops','I decide'],['Merge','Wait for me']])await expect(pick(group,name)).toBeChecked()
+  // A confirmation that is cancelled leaves what is saved ticked, and nothing is sent.
+  await pick('Approvals','YOLO').click()
+  const dialog=page.getByRole('dialog',{name:'Let this run’s agents act without asking?',exact:true})
+  await expect(dialog).toContainText('Who decides when a stage stops does not change.')
+  await dialog.getByRole('button',{name:'Cancel',exact:true}).click()
+  await expect(pick('Approvals','Ask me')).toBeChecked();expect(y.box.yolo).toEqual([])
+  await pick('Approvals','YOLO').click()
   await dialog.getByRole('button',{name:'Switch to YOLO',exact:true}).click()
   await expect.poll(()=>y.box.yolo).toEqual([{revision:5,on:true,confirmed:true}])
-  await expect.poll(()=>y.box.automation).toEqual([{revision:6,on:true}])
-  await expect(page.getByRole('status').filter({hasText:'on YOLO'})).toContainText('The session in hand for “Export API” could not be switched')
-  await expect(detail.locator('.run-mode')).toContainText('Run mode: YOLO')
+  await expect(page.getByRole('status').filter({hasText:'act without asking you'})).toContainText('The session in hand for “Export API” could not be switched')
+  await expect(pick('Approvals','YOLO')).toBeChecked();await expect(pick('When a stage stops','I decide')).toBeChecked()
+  expect(y.box.automation).toEqual([])
+  // Every stage is marked: its agent will act without asking, whoever decides when it stops.
   await expect(detail.locator('ol .mode')).toHaveCount(y.outcome.sessions[0].stages.length)
   await page.screenshot({path:`${shots}/factory-yolo-switch-1280.png`})
+  await run.screenshot({path:`${shots}/factory-run-settings-1280.png`})
   // One stage asks while the rest of the run is on YOLO.
   await detail.locator('ol button').nth(1).click()
   const stage=page.locator('.inline-panel')
   await stage.getByRole('button',{name:'Ask me',exact:true}).click()
-  await expect.poll(()=>y.box.modes).toEqual([{revision:7,mode:'ask'}])
+  await expect.poll(()=>y.box.modes).toEqual([{revision:6,mode:'ask'}])
   await expect(detail.locator('ol .mode')).toHaveCount(y.outcome.sessions[0].stages.length-1)
-  await expect(detail.locator('.run-mode')).toContainText('1 stage has its own mode')
+  await expect(run).toContainText('1 stage has its own mode')
   await stage.getByRole('button',{name:'YOLO',exact:true}).click()
   expect(y.box.modes.length).toBe(1)
   await stage.getByRole('button',{name:'Put this stage on YOLO',exact:true}).click()
-  await expect.poll(()=>y.box.modes.at(-1)).toEqual({revision:8,mode:'yolo',confirmed:true})
+  await expect.poll(()=>y.box.modes.at(-1)).toEqual({revision:7,mode:'yolo',confirmed:true})
   await expect(stage.getByRole('button',{name:'YOLO',exact:true})).toHaveAttribute('aria-pressed','true')
   await expect(stage.getByRole('button',{name:'YOLO',exact:true})).toBeEnabled()
   await page.screenshot({path:`${shots}/factory-stage-mode-1280.png`})
-  await detail.getByRole('button',{name:'Make this whole run ask me',exact:true}).click()
-  await expect.poll(()=>y.box.yolo.at(-1)).toEqual({revision:9,on:false})
-  await expect.poll(()=>y.box.automation.at(-1)).toEqual({revision:10,on:false})
-  await expect(page.getByText('Ask me · You decide · merge waits for you',{exact:true})).toBeVisible()
+  // The agents on YOLO and the person deciding: the way back to Ask me is one press.
+  await pick('Approvals','Ask me').click()
+  await expect.poll(()=>y.box.yolo.at(-1)).toEqual({revision:8,on:false})
+  await expect(pick('Approvals','Ask me')).toBeChecked();expect(y.box.automation).toEqual([])
+  await pick('When a stage stops','Gaffer decides').click()
+  await expect.poll(()=>y.box.automation).toEqual([{revision:9,on:true}])
+  await expect(pick('When a stage stops','Gaffer decides')).toBeChecked();await expect(pick('Approvals','Ask me')).toBeChecked()
+  expect(y.box.yolo.length).toBe(2)
  }finally{await yw.context.close()}
+ // On a dark phone the three choices follow what waits for the person, fit the screen and are big enough to press.
+ const phone=fixture(),pw=await openWorkspace(browser,{width:390,height:844,theme:'dark',touch:true,routes:phone.routes})
+ await pw.page.addInitScript(()=>{window.EventSource=class{addEventListener(){}close(){}}})
+ try{
+  const page=pw.page
+  await page.goto(`${base}/factory`)
+  await page.locator(`#pipeline-${oid}-a`).getByRole('button',{name:/^Details/}).click()
+  const run=page.getByRole('group',{name:'How this run works',exact:true}),waits=page.getByRole('region',{name:'What is waiting',exact:true})
+  await expect(run).toHaveCount(1)
+  expect((await waits.boundingBox()).y).toBeLessThan((await run.boundingBox()).y)
+  for(const label of await run.locator('label').all())expect((await label.boundingBox()).height).toBeGreaterThanOrEqual(44)
+  // Where the account does not allow YOLO it cannot be chosen, and the reason is there.
+  await expect(run.getByRole('radio',{name:'YOLO',exact:true})).toBeDisabled()
+  await expect(run).toContainText('An owner or admin can allow YOLO for this account in Settings.')
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true)
+  await run.screenshot({path:`${shots}/factory-run-settings-390-dark.png`})
+  // No width squeezes a choice off the page: the three share a row where they fit and take another where they do not.
+  for(const width of [320,360,600,834,1024]){
+   await page.setViewportSize({width,height:844})
+   expect(await run.evaluate(el=>[...el.querySelectorAll('[role=radiogroup]')].every(group=>group.getBoundingClientRect().right<=el.getBoundingClientRect().right+1)),`${width} px`).toBe(true)
+  }
+ }finally{await pw.context.close()}
  // The Factory list itself carries the switch, so an outcome is put on YOLO without opening its pipeline: the same
  // confirmation leads, and it switches back off in one more click. Checked on desktop and a dark phone.
  for(const [width,theme] of [[1280,'light'],[390,'dark']]){
@@ -253,6 +286,14 @@ try{
    await expect(item).toContainText('Run mode: YOLO')
    await item.getByRole('button',{name:'Make this whole run ask me',exact:true}).click()
    await expect.poll(()=>list.box.yolo.at(-1)).toEqual({revision:7,on:false})
+   await expect(item).toContainText('Run mode: Ask me')
+   // Agents on YOLO while the person decides: the list offers both ways out of it, not only more YOLO.
+   list.outcome.yolo=true;list.outcome.revision++
+   await page.reload()
+   await expect(item).toContainText('Run mode: Partly YOLO')
+   await expect(item.getByRole('button',{name:'Put this whole run on YOLO',exact:true})).toBeVisible()
+   await item.getByRole('button',{name:'Make this whole run ask me',exact:true}).click()
+   await expect.poll(()=>list.box.yolo.at(-1)).toEqual({revision:10,on:false})
    await expect(item).toContainText('Run mode: Ask me')
    expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true)
    await page.screenshot({path:`${shots}/factory-yolo-list-switch-${width}-${theme}.png`})

@@ -17,9 +17,11 @@ on:
       - 'scripts/install_test.go'
       - 'scripts/publish-release.sh'
       - 'scripts/publish_release_test.go'
+      # Not internal/** or web/**: other workflows compile and test those on a pull request, and a push to main builds
+      # every archive before it publishes any.
       - 'cmd/**'
-      - 'internal/**'
-      - 'web/**'
+      - 'web/package-lock.json'
+      - 'web/vite.config.*'
       - 'brand/logo/**'
       - 'go.mod'
       - 'go.sum'
@@ -100,7 +102,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [store, api-1, api-2, gaffer-1, gaffer-2, rest]
+        shard: [store, api-1, api-2, api-3, api-4, gaffer, rest]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

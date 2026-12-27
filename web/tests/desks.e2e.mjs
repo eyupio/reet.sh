@@ -1,3 +1,4 @@
+// The parts are in suites at the end of this file, which CI runs side by side (desks-tabs, -panes, -starts and -bars).
 // The Desks tab (/desks): the list, the last desk opened, a desk's tabs (rename, colour, reorder, close) and autosave;
 // a tab split into panes (splits, separators, presets, zoom, keys, the shared toolbar, swap and move, the phone's chips).
 // Synthetic API answers and a fake terminal socket; nothing is started or ended on a machine.
@@ -1273,47 +1274,26 @@ async function rowPart() {
   console.log('ok - stopped shells are offered on a line of their own')
 }
 
-try {
-  if (process.env.REET_DESKS_ONLY === 'terminal-targets') {
-    await terminalTargetsPart()
-    await browser.close()
-    process.exit(0)
-  }
-  if (process.env.REET_DESKS_ONLY === 'panel') {
-    await panelPart()
-    expect(errors).toEqual([])
-    console.log('ok - only the panel part ran')
-    await browser.close()
-    process.exit(0)
-  }
-  if (process.env.REET_DESKS_ONLY === 'row') {
-    await rowPart()
-    expect(errors).toEqual([])
-    console.log('ok - only the row part ran')
-    await browser.close()
-    process.exit(0)
-  }
-  if (process.env.REET_DESKS_ONLY === 'command-bar') {
-    await commandBarPart()
-    expect(errors).toEqual([])
-    console.log('ok - only the command bar part ran')
-    await browser.close()
-    process.exit(0)
-  }
-  if (process.env.REET_DESKS_ONLY === 'gaffer-inline') {
-    await gafferDraftPart()
-    expect(errors).toEqual([])
-    console.log('ok - only the Gaffer inline part ran')
-    await browser.close()
-    process.exit(0)
-  }
-  if (process.env.REET_DESKS_ONLY === 'seen') {
-    await seenPart()
-    expect(errors).toEqual([])
-    console.log('ok - only the seen part ran')
-    await browser.close()
-    process.exit(0)
-  }
+// ── Type in all panes, in more than one part ──
+const allButton = () => page.getByRole('button', { name: 'Type in all panes' })
+const stripe = () => page.locator('.stripe')
+const ask = () => page.getByRole('dialog', { name: 'Type in all panes?' })
+/** Turns it on with the question answered (it is asked once a page). */
+async function typeInAll(n = 3) {
+  await allButton().click()
+  await ask().getByRole('button', { name: `Type in all ${n}` }).click()
+  await expect(stripe()).toHaveText(`Typing in ${n} panes on this tab. Turns off when you change tab.`)
+}
+/** Opens the 2 + 1 tab with its three shells attached and the input so far forgotten. */
+async function openThree() {
+  await openSplit()
+  await attached(['sess-a', 'sess-b', 'sess-c'])
+  await expect(allButton()).toBeEnabled()
+  for (const x of ['a', 'b', 'c']) sockets.get(`sess-${x}`).input.length = 0
+}
+
+/** The list, the last desk, tabs, touch targets and the keyboard on a phone. */
+async function tabsPart() {
   // ── Desks is in the top bar ──
   reset({ empty: true })
   await page.goto(`${base}/desks`)
@@ -1914,7 +1894,10 @@ try {
     page.off('request', note)
   }
   console.log('ok - loading another page reads only the desk list, never a desk')
+}
 
+/** Splits, separators, presets, zoom, the toolbar, focus, theatre, moves and the phone. */
+async function splitsPart() {
   // ── splits right by key and saves the tree ──
   reset()
   // The shell has moved since the pane was opened: the split opens where it is now.
@@ -2528,7 +2511,10 @@ try {
     await phoneContext.close()
   }
   console.log('ok - a phone shows one pane, with the names as chips')
+}
 
+/** What each state of a pane offers: Reopen, history, Continue, the start-up command and templates. */
+async function statesPart() {
   // ── each pane state shows its action ──
   {
     resetStates()
@@ -3156,25 +3142,10 @@ try {
   expect(desks.get('desk-states').doc.tabs[0].panes['pane-lost'].session).toBe('sess-re-1')
   await expect(tab('after')).toBeVisible()
   console.log('ok - a tab rename made just before Reopen survives it')
+}
 
-  // ── Type in all panes ──
-  const allButton = () => page.getByRole('button', { name: 'Type in all panes' })
-  const stripe = () => page.locator('.stripe')
-  const ask = () => page.getByRole('dialog', { name: 'Type in all panes?' })
-  /** Turns it on with the question answered (it is asked once a page). */
-  async function typeInAll(n = 3) {
-    await allButton().click()
-    await ask().getByRole('button', { name: `Type in all ${n}` }).click()
-    await expect(stripe()).toHaveText(`Typing in ${n} panes on this tab. Turns off when you change tab.`)
-  }
-  /** Opens the 2 + 1 tab with its three shells attached and the input so far forgotten. */
-  async function openThree() {
-    await openSplit()
-    await attached(['sess-a', 'sess-b', 'sess-c'])
-    await expect(allButton()).toBeEnabled()
-    for (const x of ['a', 'b', 'c']) sockets.get(`sess-${x}`).input.length = 0
-  }
-
+/** Type in all panes. */
+async function typingPart() {
   // ── turning it on asks once ──
   reset()
   await openThree()
@@ -3410,7 +3381,10 @@ try {
   await expect(ask()).toBeVisible()
   await ask().getByRole('button', { name: 'Cancel' }).click()
   console.log('ok - the mode is off after a reload')
+}
 
+/** A template by its address, refusals, names, and putting a running session on a desk. */
+async function sessionsPart() {
   // ── a start-up command with a line break is not run ──
   {
     resetStates()
@@ -3792,7 +3766,10 @@ try {
     await dialog.getByRole('button', { name: 'Cancel' }).click()
     console.log('ok - Add a running session: Find narrows by title, machine and desk')
   }
+}
 
+/** Start an agent from a desk. */
+async function startsPart() {
   // ── Start an agent from a desk: its steps have the form's place until it has started, and then it has a tab ──
   const agentPage = page.getByRole('region', { name: 'Start an agent', exact: true }), startForm = agentPage.locator('form'), startCard = agentPage.locator('.start-steps')
   const onCard = name => startCard.getByRole('button', { name, exact: true })
@@ -4444,7 +4421,10 @@ try {
     await expect(startLine('Read the docs')).toContainText('is still starting')
     console.log('ok - An answer that comes late to a desk changes nothing that has moved on')
   }
+}
 
+/** microVMs, templates, deletes, and changes from another browser. */
+async function machinesPart() {
   // ── A VM session started from a desk is on the desk, named for its host ──
   {
     reset()
@@ -4862,9 +4842,10 @@ try {
     await kp.close()
     console.log('ok - a change made just before the page goes is still saved')
   }
+}
 
-  await terminalTargetsPart()
-
+/** New tab and Split, what is still waiting to be saved, and the terminal's own answers. */
+async function savesPart() {
   // ── A shell beside the focused pane on another machine, from the one dialog; and tab chords with no tab go to the shell ──
   {
     reset()
@@ -5143,16 +5124,10 @@ try {
     await quiet()
     console.log('ok - a lower pane menu stays inside the viewport and scrolls when the window is shorter')
   }
+}
 
-  // These open pages of their own on fresh desks: the page above must not go on saving to them.
-  await page.goto('about:blank')
-  await rowPart()
-  await panelPart()
-  await commandBarPart()
-  await gafferDraftPart()
-  await paneLogPart()
-  await seenPart()
-
+/** The look, in both themes and on a phone, when pictures are asked for. */
+async function looksPart() {
   // ── the look, in both themes and on a phone ──
   if (shots) {
     // Three states side by side (lost, folder gone, an ended agent) at 1440 px in both themes, and one card on a phone.
@@ -5253,8 +5228,30 @@ try {
     await page.screenshot({ path: `${shots}/desk-phone-dark.png` })
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
   }
+}
+
+// Every part, in the suites that CI runs side by side. desks-<suite>.e2e.mjs runs one of them, and REET_DESKS_ONLY a suite or a
+// single part by name. With neither, everything runs. A new part goes into a suite here, or nothing runs it.
+const suites = {
+  tabs: { tabs: tabsPart, splits: splitsPart },
+  panes: { states: statesPart, typing: typingPart, sessions: sessionsPart },
+  starts: { 'agent-starts': startsPart, machines: machinesPart },
+  bars: { 'terminal-targets': terminalTargetsPart, saves: savesPart, row: rowPart, panel: panelPart, 'command-bar': commandBarPart, 'gaffer-inline': gafferDraftPart, 'pane-log': paneLogPart, seen: seenPart, looks: looksPart },
+}
+const parts = Object.assign({}, ...Object.values(suites)), only = process.env.REET_DESKS_ONLY
+const chosen = !only ? parts : suites[only] ?? (parts[only] && { [only]: parts[only] })
+if (!chosen) throw new Error(`REET_DESKS_ONLY=${only} is neither a suite (${Object.keys(suites).join(', ')}) nor a part (${Object.keys(parts).join(', ')})`)
+
+try {
+  for (const part of Object.values(chosen)) {
+    await part()
+    // A part opens fresh desks: the page of the one before must not go on saving to them, nor its
+    // window's tab be kept, which only a page of the site can forget.
+    await newWindow()
+    await page.goto('about:blank')
+  }
   expect(errors).toEqual([])
-  console.log('Desks passed: top bar, empty list, last desk, tab rename, drag reorder, tab colour, close and take off, stale save, newer schema, new tab, switch saves, menu move, touch targets, no desk read on other pages, splits, the pane limit, separators by pointer and keys, presets, zoom, the shared toolbar, focus keys, chords out of text fields, a failing pane, theatre, the live folder, swap and move, the phone, pane states, no reopen on open, Reopen, Reopen in home, a stale reopen, Reopen all, the limit in the browser, Choose a folder, the pane id on create, forgetting a pane’s history, History by pane, Continue, the start-up command, Duplicate, templates, the limits in Reopen all, the account limit, a double press, a rename before Reopen, Type in all panes (asks once, typing, paste, a block one pane would run line by line, Compose, Run stays put, zoom, tab change, a drop, a takeover, another window, reload), a start-up command with hidden characters, a template by address, Continue (project, one request id, the limit), pane_live in Reopen all, busy while the desk cannot be read, a machine that cannot open a terminal, a failure cleared, a project read that failed, which limit, a failed session rename, renames, Add to a desk, the desk chip in Sessions, Add a running session, Start an agent (its steps, leaving them, a failure, other code, a question, two at once, no tab, another desk, text not sent and what is said of it, late answers, offering the VM, naming its sessions), templates listed, an ended pane forgotten, a session cleared from its pane, delete and its shells, another browser’s change, a refused save, the controller’s refusals, a server-adjusted save, the save on pagehide, one start per press and the limits, a short tab’s width, the reopen count, nothing carried over, Try again, a retried save after leaving, one instruction elsewhere, Zoom focuses, the query answers, a held paste, the source pane.')
+  console.log(`Desks passed: ${Object.keys(chosen).join(', ')}.`)
 } catch (error) {
   console.error('Browser errors:', errors)
   if (shots) { await mkdir(shots, { recursive: true }); await page.screenshot({ path: `${shots}/desks-failure.png`, fullPage: true }) }

@@ -42,7 +42,8 @@ go test -race ./...
 ```
 
 `image.yml` runs these only when a pull request touches `cmd/`, `internal/`, `web/`, `mcp/`, `scripts/` or the Go module
-files, so a documentation-only pull request skips the Go run. For docs changes, run the build and browser checks in
+files, so a documentation-only pull request skips the Go run, and of the Go packages it tests only those that the change can
+affect (`scripts/ci-affected.py`); a push to `main` tests them all. For docs changes, run the build and browser checks in
 [Documentation website](#documentation-website) below; for UI changes, see the browser suites in
 [docs/ui-verification.md](docs/ui-verification.md).
 
@@ -57,7 +58,8 @@ Then check that:
   `docs/handoffs/log/` for every change, and a changelog fragment in `changelog.d/` for anything a person running reet
   would notice.
 
-CI performance comparisons compile both revisions first, then interleave eight
+CI performance comparisons compile both revisions first, skip a package whose
+binary is the same on both sides, then interleave eight
 one-second samples with the starting revision reversed on alternate rounds. To
 run the same comparison locally, use `bash scripts/bench-compare.sh BASE_DIR
 PR_DIR OUTPUT_DIR`, with `benchstat` on PATH for
@@ -108,7 +110,7 @@ to run without `--yes-spend`.
 1. Fork, then branch from `main`.
 2. Make your change, with tests.
 3. Open a pull request using the template. Say what changed and why, and how you checked it.
-4. CI runs the web and MCP checks and the Go tests (in six shards, so about 15 minutes). A maintainer reviews; expect questions, not just approval.
+4. CI runs the web and MCP checks and the Go tests that your change can affect (in seven shards). A maintainer reviews; expect questions, not just approval.
 5. Pull requests are squashed or merged by a maintainer once green and approved.
 
 ### Staged work

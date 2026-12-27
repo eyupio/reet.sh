@@ -2,7 +2,11 @@
 # Runs browser suites from web/tests and reports every failure, not only the first.
 #
 #   scripts/run-browser-suites.sh NAME...                          run web/tests/NAME.e2e.mjs for each NAME
-#   scripts/run-browser-suites.sh --list FILE --shard N --of M     run shard N of M of the names in FILE (one a line)
+#   scripts/run-browser-suites.sh --list FILE --shard N --of M     run shard N of M of the suites in FILE
+#
+# Each line of FILE is a suite and the seconds it takes in CI. The longest go first, each to the shard with the least so far,
+# so the shards end at about the same time. The seconds only balance: a line without them counts as 60, and when the
+# shards drift apart, take new ones from a job's log.
 #
 # A suite that fails does not stop the rest. Its output is printed again after its group so it is not folded away, and
 # the run ends by naming every suite that failed. The exit status is 1 if any did. A run that is cancelled while a suite is
@@ -29,7 +33,8 @@ done
 
 if [ -n "$list" ]; then
 	[ -n "$shard" ] && [ -n "$of" ] || { echo "--list needs --shard and --of" >&2; exit 2; }
-	names=$(grep -v '^[[:space:]]*$' "$list" | awk -v n="$shard" -v m="$of" '(NR - 1) % m == n - 1')
+	names=$(awk 'NF { print $1, (NF > 1 ? $2 : 60) }' "$list" | sort -k2,2nr -k1,1 | awk -v n="$shard" -v m="$of" '
+		{ to = 1; for (i = 2; i <= m; i++) if (sum[i] + 0 < sum[to] + 0) to = i; sum[to] += $2; if (to == n) print $1 }')
 else
 	names="$*"
 fi

@@ -35,8 +35,8 @@ concurrency:
 
 jobs:
   # The suite is split so it runs on several runners at once. `checks` is the web check, the MCP tests and go vet;
-  # `go` is the Go tests under the race detector in six shards (scripts/ci-go-shard.sh: internal/store, each half
-  # of internal/api and of internal/gaffer, and every other package); `test` is the one result that publish and the branch rules wait for.
+  # `go` is the Go tests under the race detector in seven shards (scripts/ci-go-shard.sh: internal/store, each quarter
+  # of internal/api, internal/gaffer, and every other package); `test` is the one result that publish and the branch rules wait for.
   checks:
     # Keep PR validation available when the self-hosted pool is offline.
     runs-on: ${{ github.event_name == 'pull_request' && 'ubuntu-latest' || 'zoomies-linux-x64' }}
@@ -83,9 +83,12 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [store, api-1, api-2, gaffer-1, gaffer-2, rest]
+        shard: [store, api-1, api-2, api-3, api-4, gaffer, rest]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # A pull request is checked out as its merge into main, so the commit before that is what it is compared with.
+          fetch-depth: 2
       - name: Install tmux when the runner lacks it
         run: |
           if command -v tmux >/dev/null; then tmux -V; exit 0; fi
@@ -97,10 +100,20 @@ jobs:
             $as_root apt-get install -y --no-install-recommends tmux
           fi
           tmux -V
+      # A compile cache for each package's shards. The one that the other jobs share is kept from whichever ends first, and
+      # holds nothing compiled for the race detector, which was over a minute of every shard. The name is part of the key.
+      - name: Name this shard's compile cache
+        run: echo "${SHARD%-*} race" > .git/ci-shard
+        env:
+          SHARD: ${{ matrix.shard }}
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
           cache: true
+          cache-dependency-path: |
+            go.mod
+            go.sum
+            .git/ci-shard
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
@@ -108,6 +121,14 @@ jobs:
           cache-dependency-path: |
             web/package-lock.json
             mcp/package-lock.json
+      # A pull request runs the packages that it can affect. A push to main and a tag leave REET_CI_PACKAGES unset, which is
+      # every package, so what this gets wrong is found there.
+      - name: Find the packages this pull request can affect
+        if: github.event_name == 'pull_request'
+        run: |
+          packages=$(scripts/ci-affected.py HEAD^1)
+          echo "${packages:-none}"
+          { echo 'REET_CI_PACKAGES<<END'; echo "$packages"; echo END; } >> "$GITHUB_ENV"
       # Several Go tests transpile the web client's TypeScript, so they need its packages.
       - run: npm ci
         working-directory: web

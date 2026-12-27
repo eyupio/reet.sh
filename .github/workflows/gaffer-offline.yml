@@ -2,10 +2,10 @@ name: Gaffer offline acceptance
 
 on:
   pull_request:
-    paths: ['internal/api/**', 'internal/gaffer/**', 'internal/store/**', 'internal/terminalbroker/**', 'internal/terminalproto/**', 'web/**', 'go.mod', 'go.sum', 'Dockerfile', 'scripts/test-gaffer-offline.sh', 'scripts/gaffer-test.Dockerfile', '.github/workflows/gaffer-offline.yml']
+    paths: ['internal/api/**', 'internal/gaffer/**', 'internal/store/**', 'internal/terminalbroker/**', 'internal/terminalproto/**', 'web/**', '!web/tests/**', 'web/tests/gaffer-offline-live.e2e.mjs', 'web/tests/helpers/**', 'go.mod', 'go.sum', 'Dockerfile', 'scripts/test-gaffer-offline.sh', 'scripts/gaffer-test.Dockerfile', '.github/workflows/gaffer-offline.yml']
   push:
     branches: [main]
-    paths: ['internal/api/**', 'internal/gaffer/**', 'internal/store/**', 'internal/terminalbroker/**', 'internal/terminalproto/**', 'web/**', 'go.mod', 'go.sum', 'Dockerfile', 'scripts/test-gaffer-offline.sh', 'scripts/gaffer-test.Dockerfile', '.github/workflows/gaffer-offline.yml']
+    paths: ['internal/api/**', 'internal/gaffer/**', 'internal/store/**', 'internal/terminalbroker/**', 'internal/terminalproto/**', 'web/**', '!web/tests/**', 'web/tests/gaffer-offline-live.e2e.mjs', 'web/tests/helpers/**', 'go.mod', 'go.sum', 'Dockerfile', 'scripts/test-gaffer-offline.sh', 'scripts/gaffer-test.Dockerfile', '.github/workflows/gaffer-offline.yml']
 
 permissions:
   contents: read
@@ -15,7 +15,31 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # Both legs drive the same browser flow. The native one adds the race detector on the Go side, and is the slowest job a pull
+  # request can start, so a pull request that changes no Go code runs the container leg alone. A push to main runs both.
+  plan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      runtimes: ${{ steps.plan.outputs.runtimes }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # A pull request is checked out as its merge into main, so the commit before that is what it is compared with.
+          fetch-depth: 2
+      - id: plan
+        env:
+          EVENT: ${{ github.event_name }}
+        run: |
+          runtimes='["native","docker"]'
+          if [ "$EVENT" = pull_request ]; then
+            changed=$(git diff --name-only --no-renames HEAD^1 HEAD)
+            if ! grep -Eq '^(internal/|go\.(mod|sum)$|scripts/|\.github/)' <<< "$changed"; then runtimes='["docker"]'; fi
+          fi
+          echo "runtimes=$runtimes" | tee -a "$GITHUB_OUTPUT"
+
   offline:
+    needs: plan
     # The container leg needs a Docker daemon (scripts/test-gaffer-offline.sh talks to /var/run/docker.sock),
     # which the Zoomies runners do not provide; the native leg runs there.
     runs-on: ${{ matrix.runtime == 'docker' && 'ubuntu-latest' || 'zoomies-linux-x64' }}
@@ -23,7 +47,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        runtime: [native, docker]
+        runtime: ${{ fromJSON(needs.plan.outputs.runtimes) }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0

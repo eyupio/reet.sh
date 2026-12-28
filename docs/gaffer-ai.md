@@ -626,9 +626,9 @@ project, choose Gaffer's model. Each step links to where it is done and ticks of
    is offered) and the repository, from that machine's list or typed. When you ask for
    a plan, or choose to write it, reet first makes it a project: one already cloned
    from that repository there is used as it is, otherwise the machine clones it into
-   `~/reet/repos/owner/name` and it is saved as a temporary project ("Cloning owner/name
-   on workshop… This can take a few minutes; Gaffer plans when it's done."). From then
-   on it is an ordinary outcome in that project, and once the outcome is done reet
+   `~/reet/repos/owner/name` and it is saved as a temporary project. **Cloning
+   owner/name on workshop** is then the first step of the progress list beside the
+   button, with the time so far. From then on it is an ordinary outcome in that project, and once the outcome is done reet
    removes the project and its clone unless that would lose work
    ([Temporary projects](projects.md#temporary-projects)).
 2. Choose the **crew** under **Choose who does what**. The crew has three tiers,

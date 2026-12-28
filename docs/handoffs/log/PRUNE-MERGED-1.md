@@ -29,6 +29,10 @@ Checked.
   passes of about 8 and 4 seconds, and one more after a fix to how binary files are compared. The last is a squash that main
   had to fit to newer work, and is kept.
 
+Also fixed: four tests in `internal/api` left a server's workers running after they ended. One could write to its store
+while the folder was being removed, which failed `TestTerminalRolloutFlagAndSecureOriginFailClosed` once in CI ("directory
+not empty"). The failure itself was not reproduced in 384 runs; that the workers outlived the test was.
+
 Not checked, and left.
 
 - It has not run against a real controller and machine: the automatic run was tested with a stand-in machine.

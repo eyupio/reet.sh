@@ -15,8 +15,6 @@ What changed. This reverses part of [DELIVERY-VERIFY-6](DELIVERY-VERIFY-6.md) fo
   commit that merged, so its evidence and checks still count. Work started again since the merge is read from the folder.
 - The merge stage asks GitHub whether the work is already merged once a pull request is known, not only when it ran
   before, so accepting then finishes the pipeline with no merge session.
-- The `oneCommit` fake in `internal/api` had an old method signature after #1424, which failed
-  `TestFactoryMCPDeliveryDecisionIsOfTheReviewAsItWasRead` on `main`. It has the new one.
 
 Not done. A pipeline that waited for review before #1424 was deployed has no remembered pull request number, so its
 review stays on the folder's commit; it can be accepted, and a short merge session then finds the merge. A merge without

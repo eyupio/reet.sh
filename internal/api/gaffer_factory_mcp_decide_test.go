@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/eyupio/reet.sh/internal/gaffer"
 	"github.com/eyupio/reet.sh/internal/store"
 	"github.com/eyupio/reet.sh/internal/terminalbroker"
 	"github.com/eyupio/reet.sh/internal/terminalproto"
@@ -248,6 +249,9 @@ func TestMCPControlFactorySwitch(t *testing.T) {
 
 // oneCommit is a machine whose every folder is at the same commit.
 type oneCommit struct{ outcomeStarter }
+
+// A method that no longer fits is found when the tests are built, not as a machine that cannot be reached.
+var _ gaffer.DeliveryInspector = oneCommit{}
 
 func (oneCommit) OutcomeWorkState(context.Context, int64, string, string, bool, []string, int) (terminalproto.InspectResult, error) {
 	return terminalproto.InspectResult{Repo: true, Head: strings.Repeat("a", 40)}, nil

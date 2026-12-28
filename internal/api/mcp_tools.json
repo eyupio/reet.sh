@@ -1014,7 +1014,7 @@
   {
     "name": "reet_request_approval",
     "title": "Ask the user to approve YOLO for an outcome you control",
-    "description": "Requires management scope, and that this connection controls the outcome (started with control: true). Asks the user, in reet, to switch the outcome to YOLO so its stage agents act without approvals. Nothing changes until they tap Approve on the outcome; if they do, you keep control and keep steering, now on YOLO. The answer comes as a gaffer-approval-answered event (reet_list_events with source=gaffer) with approved true or false, and the outcome read shows approval_request while it waits. The account must also allow YOLO. Give a reason the user can judge in one read. Asking again replaces the reason. Returns {data: object} as structured content and text.",
+    "description": "Requires management scope, and that this connection controls the outcome (started with control: true). Asks the user, in reet, to switch the outcome to YOLO so its stage agents act without approvals. Nothing changes until they tap Approve on the outcome; if they do, you keep control and keep steering, now on YOLO. The answer comes as a gaffer-approval-answered event (reet_list_events with source=gaffer) with approved true or false, and the outcome read shows approval_request while it waits. The account and the project must also allow YOLO. Give a reason the user can judge in one read. Asking again replaces the reason. Returns {data: object} as structured content and text.",
     "inputSchema": {
       "type": "object",
       "properties": {

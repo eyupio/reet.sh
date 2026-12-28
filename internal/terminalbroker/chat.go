@@ -139,6 +139,8 @@ type chatWrite struct {
 
 type chatLog struct {
 	controlMu sync.Mutex
+	// settleMu is held while settleYoloRecheck settles the chat, so that two messages at once turn YOLO off once.
+	settleMu sync.Mutex
 	// categories is each setting id's category from the last controls answer, kept under controlMu.
 	categories map[string]string
 	mu         sync.Mutex
@@ -1328,6 +1330,8 @@ func (b *Broker) liveStructuredSession(uid int64, session string) (store.Termina
 	return s, nil
 }
 
+const messageNotSent = "your message was not sent"
+
 func (b *Broker) PromptChat(ctx context.Context, uid int64, session, text string, images []string) error {
 	return b.promptChat(ctx, uid, session, text, images, false)
 }
@@ -1375,6 +1379,9 @@ func (b *Broker) promptChat(ctx context.Context, uid int64, session, text string
 				return ErrACPModeUnknown
 			}
 		}
+	}
+	if err := b.settleYoloRecheck(ctx, uid, session, messageNotSent); err != nil {
+		return err
 	}
 	shown := text
 	if strings.TrimSpace(shown) == "" && len(images) > 0 {
@@ -1570,7 +1577,8 @@ func (b *Broker) AnswerQuestionChat(ctx context.Context, uid int64, session, que
 
 // SetChatYolo switches a live chat between asking the person and answering
 // every permission itself. Turning YOLO on keeps every gate a launch does: the
-// account setting, the agent's reviewed option and the machine's acceptance.
+// account setting, its project's, the agent's reviewed option and the machine's
+// acceptance. Turning it off never reads the project's setting.
 func (b *Broker) SetChatYolo(ctx context.Context, uid int64, session string, yolo bool) error {
 	s, err := b.structuredSession(uid, session)
 	if err != nil {
@@ -1582,6 +1590,9 @@ func (b *Broker) SetChatYolo(ctx context.Context, uid int64, session string, yol
 		}
 		if !terminalproto.ToolTakesYolo(s.Tool) {
 			return ErrYoloRefused
+		}
+		if err := b.sessionYoloRefusal(uid, s, ". This chat stays on Ask me."); err != nil {
+			return err
 		}
 	}
 	p, err := b.peer(uid, s.AgentID, true)

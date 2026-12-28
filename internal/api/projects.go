@@ -290,6 +290,8 @@ var runMemberSentences = func() map[string]string {
 		"internal_error":     "Something went wrong on our side. Check your sessions, then retry.",
 		// A selection run's own codes.
 		"yolo_not_allowed":          sentenceYoloNotAllowed,
+		"project_no_yolo":           "This project does not allow YOLO. Start a new session in it on Ask me.",
+		"project_no_yolo_unread":    "reet could not read whether this project allows YOLO, so nothing was started. Try again.",
 		"yolo_refused":              "That machine doesn't accept YOLO sessions.",
 		"launch_option_unsupported": sentenceNoOption,
 		"option_needs_update":       "Update reet on that machine to use that option.",

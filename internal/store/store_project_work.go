@@ -35,8 +35,22 @@ func (s *Store) migrateProjectWork() error {
 		user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
 		host TEXT NOT NULL REFERENCES sync_agents(id) ON DELETE CASCADE, name TEXT NOT NULL,
 		created_at INTEGER NOT NULL,
+		project_id TEXT NOT NULL DEFAULT '', repo TEXT NOT NULL DEFAULT '',
 		PRIMARY KEY(user_id,host,name))`)
-	return err
+	if err != nil {
+		return err
+	}
+	for _, name := range []string{"project_id", "repo"} {
+		if has, err := hasColumn(s.db, "vm_making", name); err != nil {
+			return err
+		} else if has {
+			continue
+		}
+		if _, err := s.db.Exec(`ALTER TABLE vm_making ADD COLUMN ` + name + ` TEXT NOT NULL DEFAULT ''`); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // VMInMaking is a VM a start asked Host for, and has not finished with.
@@ -46,9 +60,10 @@ type VMInMaking struct {
 	CreatedAt  int64
 }
 
-// VMMaking records that host is about to be asked for a VM called name.
-func (s *Store) VMMaking(uid int64, host, name string) error {
-	_, err := s.db.Exec(`INSERT OR REPLACE INTO vm_making(user_id,host,name,created_at) VALUES(?,?,?,?)`, uid, host, name, now())
+// VMMaking records that host is about to be asked for a VM called name, made from the saved project projectID ("" for
+// none) and the repository repo ("owner/name", "" for none). The VM keeps those two from the moment it enrols.
+func (s *Store) VMMaking(uid int64, host, name, projectID, repo string) error {
+	_, err := s.db.Exec(`INSERT OR REPLACE INTO vm_making(user_id,host,name,created_at,project_id,repo) VALUES(?,?,?,?,?,?)`, uid, host, name, now(), projectID, repo)
 	return err
 }
 

@@ -93,8 +93,13 @@ func (s *server) vmForClone(ctx context.Context, id string, job *cloneJob) (vm, 
 	if s.clones.isStopped(id) {
 		return vm, host, "stopped", sentenceStartStopped
 	}
-	// Recorded first, so that a server that stops before the VM has its project finds it when it is back.
-	if err := s.st.VMMaking(uid, host.ID, name); err != nil {
+	repo := ""
+	if job.repo != "" {
+		repo = job.owner + "/" + job.repo
+	}
+	// Recorded first, so that a server that stops before the VM has its project finds it when it is back, and so that the
+	// VM keeps the YOLO rule of where its code came from even if the host's answer is lost.
+	if err := s.st.VMMaking(uid, host.ID, name, job.like.ID, repo); err != nil {
 		return vm, host, "failed", "reet could not record the new VM just now, so none was made. Try again."
 	}
 	var result terminalproto.VMMakeResult

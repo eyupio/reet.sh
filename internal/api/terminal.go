@@ -216,8 +216,23 @@ func machineLocked(w http.ResponseWriter, err error) bool {
 	return true
 }
 
+// projectNoYolo answers a request refused because its project does not allow YOLO, or could not be asked, and reports
+// whether it did.
+func projectNoYolo(w http.ResponseWriter, err error) bool {
+	var refused *terminalbroker.ProjectNoYoloError
+	if !errors.As(err, &refused) {
+		return false
+	}
+	code := "project_no_yolo"
+	if refused.Unread {
+		code = "project_no_yolo_unread"
+	}
+	writeErrCode(w, http.StatusConflict, code, "yolo", refused.Sentence, "")
+	return true
+}
+
 func terminalError(w http.ResponseWriter, err error) {
-	if machineLocked(w, err) {
+	if machineLocked(w, err) || projectNoYolo(w, err) {
 		return
 	}
 	status := 503

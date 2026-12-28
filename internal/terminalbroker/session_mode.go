@@ -196,6 +196,10 @@ func (b *Broker) SwitchSessionMode(ctx context.Context, uid int64, session, to s
 	if terminalproto.ValidTitle(s.Title) {
 		in.Title = s.Title
 	}
+	if s.YoloRecheck {
+		// switchReady has just asked, so the chat need not be asked again at its next message.
+		_ = b.st.ClearYoloRecheckFor(uid, session)
+	}
 	if to == terminalproto.SessionModeChat {
 		// The session/load replay streams before the acknowledgement; the
 		// ring must be new and exist before the request is sent.
@@ -281,8 +285,8 @@ func switchable(s store.TerminalSession, to string) (done bool, err error) {
 
 // switchReady refuses a switch the row cannot make: either mode needs the
 // agent session id, and a YOLO session moving to the agent's TUI is a
-// YOLO launch the account must still allow, and a YOLO session needs the
-// machine's YOLO switch on.
+// YOLO launch the account must still allow, and a YOLO session needs its
+// project to allow YOLO and the machine's YOLO switch on.
 func (b *Broker) switchReady(uid int64, s store.TerminalSession, to string, caps terminalproto.Capabilities) error {
 	if !terminalproto.ValidACPSessionIDFor(s.Tool, s.ACPSessionID) {
 		if to == terminalproto.SessionModeChat {
@@ -301,6 +305,16 @@ func (b *Broker) switchReady(uid int64, s store.TerminalSession, to string, caps
 	terminalYolo := to == terminalproto.SessionModeTerminal && s.Yolo
 	if terminalYolo && !b.yoloAllowed() {
 		return ErrYoloNotAllowed
+	}
+	// Either way starts the agent again, on YOLO.
+	if s.Yolo {
+		then := ". Choose Ask me for this chat, then switch."
+		if to == terminalproto.SessionModeChat {
+			then = ". End this session, then continue it on Ask me."
+		}
+		if err := b.sessionYoloRefusal(uid, s, then); err != nil {
+			return err
+		}
 	}
 	// The machine's own YOLO switch decides in either direction.
 	if s.Yolo && !caps.Yolo {

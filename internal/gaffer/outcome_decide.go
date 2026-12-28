@@ -566,7 +566,15 @@ func (s *Service) SetOutcomeYolo(ctx context.Context, uid int64, id string, revi
 		return store.GafferOutcome{}, nil, err
 	}
 	merge = merge && on
-	archived, refused, controlled, wake := false, false, false, false
+	forbidden := ""
+	if on {
+		cur, err := s.store.GafferOutcomeFor(uid, id)
+		if err != nil {
+			return cur, nil, err
+		}
+		forbidden = s.yoloRefusal(cur, store.GafferOutcomeSession{}, ". Nothing was changed.", "nothing was changed")
+	}
+	archived, refused, controlled, noYolo, wake := false, false, false, false, false
 	o, err := s.store.UpdateGafferOutcomeFor(uid, id, revision, func(o *store.GafferOutcome) bool {
 		if archived = o.ArchivedAt > 0; archived || o.Yolo == on && !merge {
 			return false
@@ -577,6 +585,10 @@ func (s *Service) SetOutcomeYolo(ctx context.Context, uid int64, id string, revi
 			return false
 		}
 		if refused = on && !outcomeTakesYolo(o.Tool, o.Sessions); refused {
+			return false
+		}
+		// A run on YOLO already is not put on it here: its merges may still be confirmed.
+		if noYolo = on && !o.Yolo && forbidden != ""; noYolo {
 			return false
 		}
 		o.Yolo = on
@@ -611,6 +623,9 @@ func (s *Service) SetOutcomeYolo(ctx context.Context, uid int64, id string, revi
 	}
 	if refused {
 		return s.outcomeView(o), nil, invalid("yolo", "One of this outcome's agents has no YOLO option reet can use.")
+	}
+	if noYolo {
+		return s.outcomeView(o), nil, invalid("yolo", forbidden)
 	}
 	s.audit(uid, "gaffer-outcome-yolo", map[string]any{"outcome": id, "on": on, "merge": merge})
 	if wake {
@@ -692,7 +707,20 @@ func (s *Service) SetStageMode(ctx context.Context, uid int64, id string, revisi
 	if _, err := s.chatPrincipal(uid); err != nil {
 		return store.GafferOutcome{}, false, err
 	}
-	archived, missing, refused, controlled := false, false, false, false
+	// Following the outcome can put a stage on YOLO too. What was read counts only if this change does.
+	forbidden := ""
+	if mode != "ask" {
+		cur, err := s.store.GafferOutcomeFor(uid, id)
+		if err != nil {
+			return cur, false, err
+		}
+		for _, row := range cur.Sessions {
+			if row.Key == key {
+				forbidden = s.yoloRefusal(cur, row, ". Nothing was changed.", "nothing was changed")
+			}
+		}
+	}
+	archived, missing, refused, controlled, noYolo := false, false, false, false, false
 	session, before, after := "", false, false
 	o, err := s.store.UpdateGafferOutcomeFor(uid, id, revision, func(o *store.GafferOutcome) bool {
 		if archived = o.ArchivedAt > 0; archived {
@@ -719,9 +747,13 @@ func (s *Service) SetStageMode(ctx context.Context, uid int64, id string, revisi
 					}
 				}
 			}
-			before = stageYolo(*o, *st)
+			next := *st
+			next.Mode = mode
+			before, after = stageYolo(*o, *st), stageYolo(*o, next)
+			if noYolo = forbidden != "" && !before && after; noYolo {
+				return false
+			}
 			st.Mode = mode
-			after = stageYolo(*o, *st)
 			if st.State == "running" {
 				session = st.SessionID
 			}
@@ -741,6 +773,8 @@ func (s *Service) SetStageMode(ctx context.Context, uid int64, id string, revisi
 		return s.outcomeView(o), false, store.ErrNotFound
 	case refused:
 		return s.outcomeView(o), false, invalid("yolo", "This stage's agent has no YOLO option reet can use.")
+	case noYolo:
+		return s.outcomeView(o), false, invalid("yolo", forbidden)
 	}
 	s.audit(uid, "gaffer-stage-mode", map[string]any{"outcome": id, "pipeline": key, "stage": at, "mode": mode})
 	notSwitched := false

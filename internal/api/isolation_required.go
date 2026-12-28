@@ -2,9 +2,6 @@ package api
 
 import (
 	"errors"
-	"path"
-	"slices"
-	"strings"
 
 	"github.com/eyupio/reet.sh/internal/store"
 	"github.com/eyupio/reet.sh/internal/terminalbroker"
@@ -88,19 +85,10 @@ func isolationCode(e *terminalbroker.IsolationRequiredError) string {
 	return "isolation_required"
 }
 
-// homeShaped reports whether dir looks like a person's home folder, where a machine starts an agent given no folder.
-// shortcut: a home kept anywhere else is not recognised, until machines report theirs.
-func homeShaped(dir string) bool {
-	parent := path.Dir(dir)
-	return dir == "/root" || dir == "/var/root" || parent == "/home" || parent == "/Users"
-}
-
 // isolatedProjectAt is the project that keeps an agent out of dir on a machine, or nil; worktree is whether it is given
 // a worktree of dir. A folder inside the project's is the project's own. One of reet's worktrees belongs to the project
 // it was made from, which minds only when it keeps agents to a microVM. Nothing on a microVM is kept from anyone.
 func (s *server) isolatedProjectAt(uid int64, agent, dir string, worktree bool) (*store.FolderProject, error) {
-	home := dir == ""
-	dir = path.Clean(dir)
 	projects, err := s.st.IsolatedProjectsFor(uid, agent)
 	if err != nil || len(projects) == 0 {
 		return nil, err
@@ -108,36 +96,15 @@ func (s *server) isolatedProjectAt(uid int64, agent, dir string, worktree bool) 
 	if _, _, onVM := s.vmHostOf(uid, agent); onVM {
 		return nil, nil
 	}
-	repo, folders := "", []string{dir}
-	if _, in, found := strings.Cut(dir, "/.reet/worktrees/"); found { // <project>/<repo>/<run>, or a folder within it
-		at := append(strings.SplitN(in, "/", 4), "", "")
-		source, known, err := s.st.WorktreeSourceDir(uid, agent, at[1], at[2])
-		if err != nil {
-			return nil, err
-		}
-		started, own, err := s.st.WorktreeSessionDirs(uid, agent, at[1], at[2])
-		if err != nil {
-			return nil, err
-		}
-		worktree = true
-		if known {
-			folders = append(folders, source)
-		}
-		if own || !known {
-			folders = append(folders, started...)
-		}
-		if !own && !known {
-			repo = at[1] // nothing says which folder it was made from: any of its name may be the one
-		}
+	place, err := s.st.WorkPlaceFor(uid, agent, dir)
+	if err != nil {
+		return nil, err
 	}
 	for _, p := range projects {
-		if worktree && p.Isolation != store.IsolationVM {
+		if (worktree || place.Worktree) && p.Isolation != store.IsolationVM {
 			continue
 		}
-		within := func(dir string) bool {
-			return dir == p.Dir || strings.HasPrefix(dir, strings.TrimSuffix(p.Dir, "/")+"/")
-		}
-		if home && homeShaped(p.Dir) || slices.ContainsFunc(folders, within) || repo != "" && repo == terminalproto.Slug(path.Base(p.Dir), "repo") {
+		if place.In(p) {
 			return &p, nil
 		}
 	}

@@ -408,7 +408,7 @@ func (b *Broker) stepChatQueue(uid int64, session string) {
 // machine may have taken, which is the only case a person has to check.
 func neverSent(err error) (string, bool) {
 	switch {
-	case errors.Is(err, ErrACPLongPromptUnsupported), errors.Is(err, ErrChatOff):
+	case errors.Is(err, ErrACPLongPromptUnsupported), errors.Is(err, ErrChatOff), errors.As(err, new(*ProjectNoYoloError)):
 		return err.Error(), true
 	case errors.Is(err, terminalproto.ErrInvalid):
 		return "This message is not one the agent can be sent. Nothing was sent; edit it, then retry.", true

@@ -533,6 +533,12 @@ func (s *server) planBrowserStart(uid int64, in sessionStartInput) (sessionPlan,
 	if refusal != nil {
 		return plan, refusal
 	}
+	if job.vm && launch.Yolo {
+		// Before a VM is made. One made for a project keeps that project's rule, whichever repository it has.
+		if err := terminalbroker.NoYoloStart(s.st.NoYoloVMSourceFor(uid, job.host, job.like.ID, job.owner+"/"+job.repo)); err != nil {
+			return plan, err
+		}
+	}
 	job.shell = launch.Tool == ""
 	if job.empty && !job.shell {
 		// No clone waits for the skills of an empty VM, so an agent would start in it without them, unasked.

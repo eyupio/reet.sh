@@ -130,7 +130,7 @@ func TestTheSweepEndsAVMWhoseStartNeverFinished(t *testing.T) {
 	left, used, _ := f.addVM(t, f.agent, "vm-left"), f.addVM(t, f.agent, "vm-used"), f.addVM(t, f.agent, "by-hand")
 	f.vmProject(t, used)
 	for _, name := range []string{"vm-left", "vm-used", "vm-never"} {
-		if err := f.st.VMMaking(f.uid, f.agent, name); err != nil {
+		if err := f.st.VMMaking(f.uid, f.agent, name, "", ""); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -316,7 +316,7 @@ func TestTheSweepLeavesAVMSomeoneHasUsed(t *testing.T) {
 	f := vmDestroyFixture(t, vmEndCaps())
 	f.answering(func(terminalproto.Body) terminalproto.Body { return terminalproto.VMEndResult{} })
 	vm := f.addVM(t, f.agent, "vm-left")
-	if err := f.st.VMMaking(f.uid, f.agent, "vm-left"); err != nil {
+	if err := f.st.VMMaking(f.uid, f.agent, "vm-left", "", ""); err != nil {
 		t.Fatal(err)
 	}
 	f.connect(t, vm.ID, cloneRemoveCaps())

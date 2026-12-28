@@ -710,7 +710,7 @@ func TestFolderProjectDeliveryPolicy(t *testing.T) {
 		t.Fatal(err)
 	}
 	stale.Name = "Renamed"
-	saved, before, err := s.PatchFolderProjectFor(uid, stale, 0, false, false)
+	saved, before, err := s.PatchFolderProjectFor(uid, stale, 0, false, false, false)
 	if err != nil || saved.Name != "Renamed" || saved.DeliveryPolicy != now.DeliveryPolicy || before.DeliveryPolicy != now.DeliveryPolicy {
 		t.Fatalf("an edit without the policy: saved %+v, before %+v, %v", saved.DeliveryPolicy, before.DeliveryPolicy, err)
 	}
@@ -731,12 +731,12 @@ func TestAnEditKeepsAnIsolationSavedMeanwhile(t *testing.T) {
 		t.Fatal(err)
 	}
 	stale.Name = "Renamed"
-	saved, _, err := s.PatchFolderProjectFor(uid, stale, 0, false, false)
+	saved, _, err := s.PatchFolderProjectFor(uid, stale, 0, false, false, false)
 	if err != nil || saved.Isolation != IsolationWorktree || saved.Name != "Renamed" {
 		t.Fatal(saved, err)
 	}
 	stale.IsRepo = false
-	if _, _, err := s.PatchFolderProjectFor(uid, stale, 0, false, false); !errors.Is(err, ErrFolderProjectInvalid) {
+	if _, _, err := s.PatchFolderProjectFor(uid, stale, 0, false, false, false); !errors.Is(err, ErrFolderProjectInvalid) {
 		t.Fatal(err)
 	}
 }

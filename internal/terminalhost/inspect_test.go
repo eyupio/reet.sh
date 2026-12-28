@@ -168,7 +168,7 @@ func TestInspectGitHubRemoteAndPriority(t *testing.T) {
 	os.WriteFile(filepath.Join(bin, "gh"), []byte(script), 0700)
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
 	git := func(...string) ([]byte, error) { return []byte("https://github.com/o/r.git"), nil }
-	r := inspectGitHub(context.Background(), repo, git, terminalproto.InspectResult{Branch: "main"}, nil)
+	r := inspectGitHub(context.Background(), repo, git, terminalproto.InspectResult{Branch: "main"}, nil, 0)
 	assertInspect(t, r)
 	if r.Pull == nil || r.Pull.Checks[0].Name != "fail" || r.Pull.Mergeable != "CONFLICTING" {
 		t.Fatalf("github %+v", r)
@@ -282,7 +282,7 @@ func TestThePullIsReadWithTheHandedSignIn(t *testing.T) {
 	t.Setenv("GH_TOKEN", "ambient")
 	read := func() []string {
 		t.Helper()
-		inspectGitHub(t.Context(), repo, inspectOriginRepo(t, repo), terminalproto.InspectResult{Branch: "feature"}, nil)
+		inspectGitHub(t.Context(), repo, inspectOriginRepo(t, repo), terminalproto.InspectResult{Branch: "feature"}, nil, 0)
 		out, err := os.ReadFile(seen)
 		if err != nil {
 			t.Fatal(err)
@@ -329,7 +329,7 @@ const openGraphQL = `{"data":{"repository":{"pullRequest":{
 
 func TestAnOpenPullReadsReviewsThreadsAndLastPush(t *testing.T) {
 	repo, log := fakeGH(t, openView, openGraphQL, false)
-	r := inspectGitHub(context.Background(), repo, inspectOriginRepo(t, repo), terminalproto.InspectResult{Branch: "feature"}, nil)
+	r := inspectGitHub(context.Background(), repo, inspectOriginRepo(t, repo), terminalproto.InspectResult{Branch: "feature"}, nil, 0)
 	assertInspect(t, r)
 	p := r.Pull
 	if p == nil || !p.DetailKnown || p.Base != "main" || p.Head != "feature" || !p.AutoMerge {
@@ -354,7 +354,7 @@ func TestAnOpenPullReadsReviewsThreadsAndLastPush(t *testing.T) {
 
 func TestThePullViewAsksOnlyForSmallFields(t *testing.T) {
 	repo, log := fakeGH(t, openView, openGraphQL, false)
-	inspectGitHub(context.Background(), repo, inspectOriginRepo(t, repo), terminalproto.InspectResult{Branch: "feature"}, nil)
+	inspectGitHub(context.Background(), repo, inspectOriginRepo(t, repo), terminalproto.InspectResult{Branch: "feature"}, nil, 0)
 	calls := ghCalls(t, log)
 	if len(calls) == 0 {
 		t.Fatal("gh was never called")
@@ -376,7 +376,7 @@ func TestThePullViewAsksOnlyForSmallFields(t *testing.T) {
 
 func TestTheGraphQLReadPassesTheRepositoryAsVariables(t *testing.T) {
 	repo, log := fakeGH(t, openView, openGraphQL, false)
-	inspectGitHub(context.Background(), repo, inspectOriginRepo(t, repo), terminalproto.InspectResult{Branch: "feature"}, nil)
+	inspectGitHub(context.Background(), repo, inspectOriginRepo(t, repo), terminalproto.InspectResult{Branch: "feature"}, nil, 0)
 	calls := ghCalls(t, log)
 	if len(calls) != 2 {
 		t.Fatalf("calls %v", calls)
@@ -396,7 +396,7 @@ func TestTheGraphQLReadPassesTheRepositoryAsVariables(t *testing.T) {
 
 func TestAFailedThreadReadKeepsTheRest(t *testing.T) {
 	repo, _ := fakeGH(t, openView, "", true)
-	r := inspectGitHub(context.Background(), repo, inspectOriginRepo(t, repo), terminalproto.InspectResult{Branch: "feature"}, nil)
+	r := inspectGitHub(context.Background(), repo, inspectOriginRepo(t, repo), terminalproto.InspectResult{Branch: "feature"}, nil, 0)
 	assertInspect(t, r)
 	p := r.Pull
 	if p == nil || !p.DetailKnown || p.Threads != nil || p.Reviews != nil || p.AutoMerge || p.LastPushAt != 0 || p.Base != "main" {
@@ -406,7 +406,7 @@ func TestAFailedThreadReadKeepsTheRest(t *testing.T) {
 
 func TestANullPullRequestFromGraphQLLeavesDetailUnread(t *testing.T) {
 	repo, _ := fakeGH(t, openView, `{"data":{"repository":{"pullRequest":null}}}`, false)
-	r := inspectGitHub(context.Background(), repo, inspectOriginRepo(t, repo), terminalproto.InspectResult{Branch: "feature"}, nil)
+	r := inspectGitHub(context.Background(), repo, inspectOriginRepo(t, repo), terminalproto.InspectResult{Branch: "feature"}, nil, 0)
 	if r.Pull == nil || r.Pull.Threads != nil || r.Pull.Reviews != nil || !r.Pull.DetailKnown {
 		t.Fatalf("pull %+v", r.Pull)
 	}
@@ -415,7 +415,7 @@ func TestANullPullRequestFromGraphQLLeavesDetailUnread(t *testing.T) {
 func TestAMergedPullRequestMakesNoDetailRead(t *testing.T) {
 	merged := strings.Replace(strings.Replace(openView, `"OPEN"`, `"MERGED"`, 1), `"mergedAt":null`, `"mergedAt":"2026-11-04T09:00:00Z"`, 1)
 	repo, log := fakeGH(t, merged, openGraphQL, false)
-	r := inspectGitHub(context.Background(), repo, inspectOriginRepo(t, repo), terminalproto.InspectResult{Branch: "feature"}, nil)
+	r := inspectGitHub(context.Background(), repo, inspectOriginRepo(t, repo), terminalproto.InspectResult{Branch: "feature"}, nil, 0)
 	if got := ghCalls(t, log); len(got) != 1 {
 		t.Fatalf("calls %v", got)
 	}
@@ -427,7 +427,7 @@ func TestAMergedPullRequestMakesNoDetailRead(t *testing.T) {
 func TestAReplyWithoutTheNewFieldsIsNotDetailKnown(t *testing.T) {
 	old := `{"number":7,"title":"Build","url":"https://github.com/o/r/pull/7","state":"OPEN","statusCheckRollup":[]}`
 	repo, log := fakeGH(t, old, openGraphQL, false)
-	r := inspectGitHub(context.Background(), repo, inspectOriginRepo(t, repo), terminalproto.InspectResult{Branch: "feature"}, nil)
+	r := inspectGitHub(context.Background(), repo, inspectOriginRepo(t, repo), terminalproto.InspectResult{Branch: "feature"}, nil, 0)
 	if r.Pull.DetailKnown || len(ghCalls(t, log)) != 1 {
 		t.Fatalf("pull %+v", r.Pull)
 	}
@@ -437,7 +437,7 @@ func TestMoreThanAHundredThreadsAreMarked(t *testing.T) {
 	nodes := strings.TrimSuffix(strings.Repeat(`{"isResolved":false},`, 100), ",")
 	gql := `{"data":{"repository":{"pullRequest":{"latestReviews":{"nodes":[]},"reviewRequests":{"totalCount":0},"autoMergeRequest":null,"reviewThreads":{"totalCount":130,"nodes":[` + nodes + `]},"commits":{"nodes":[]}}}}}`
 	repo, _ := fakeGH(t, openView, gql, false)
-	r := inspectGitHub(context.Background(), repo, inspectOriginRepo(t, repo), terminalproto.InspectResult{Branch: "feature"}, nil)
+	r := inspectGitHub(context.Background(), repo, inspectOriginRepo(t, repo), terminalproto.InspectResult{Branch: "feature"}, nil, 0)
 	if r.Pull.Threads == nil || r.Pull.Threads.Open != 100 || !r.Pull.Threads.More || r.Pull.LastPushAt != 0 || r.Pull.AutoMerge {
 		t.Fatalf("threads %+v", r.Pull)
 	}
@@ -487,7 +487,7 @@ func TestThePullRequestHeadCommitIsReadAndAnEmptyRepositoryHasNone(t *testing.T)
 		os.WriteFile(filepath.Join(bin, "gh"), []byte(script), 0700)
 		t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
 		git := func(...string) ([]byte, error) { return []byte("https://github.com/o/r.git"), nil }
-		r := inspectGitHub(context.Background(), repo, git, terminalproto.InspectResult{Branch: "main"}, nil)
+		r := inspectGitHub(context.Background(), repo, git, terminalproto.InspectResult{Branch: "main"}, nil, 0)
 		assertInspect(t, r)
 		if r.Pull == nil || r.Pull.HeadOID != want {
 			t.Fatalf("pull head for %q: %+v", reported, r.Pull)
@@ -524,13 +524,13 @@ func TestNamedChecksAreReportedBeforeTheCap(t *testing.T) {
 		return out
 	}
 
-	r := inspectGitHub(context.Background(), repo, inspectOriginRepo(t, repo), terminalproto.InspectResult{Branch: "feature"}, nil)
+	r := inspectGitHub(context.Background(), repo, inspectOriginRepo(t, repo), terminalproto.InspectResult{Branch: "feature"}, nil, 0)
 	assertInspect(t, r)
 	if got := names(r.Pull); len(got) != terminalproto.MaxInspectChecks || !r.Pull.More || r.Pull.RequiredFirst || got[0] != "lint" || slices.Contains(got, "deploy") {
 		t.Fatalf("with none named: more %v, first %v, checks %v", r.Pull.More, r.Pull.RequiredFirst, got)
 	}
 
-	r = inspectGitHub(context.Background(), repo, inspectOriginRepo(t, repo), terminalproto.InspectResult{Branch: "feature"}, []string{"deploy", "unit 43"})
+	r = inspectGitHub(context.Background(), repo, inspectOriginRepo(t, repo), terminalproto.InspectResult{Branch: "feature"}, []string{"deploy", "unit 43"}, 0)
 	assertInspect(t, r)
 	if got := names(r.Pull); len(got) != terminalproto.MaxInspectChecks || !r.Pull.More || !r.Pull.RequiredFirst || !slices.Equal(got[:3], []string{"unit 43", "deploy", "lint"}) {
 		t.Fatalf("with two named: more %v, first %v, checks %v", r.Pull.More, r.Pull.RequiredFirst, got)
@@ -548,7 +548,7 @@ func TestEveryNamedCheckFitsUnderTheCapHoweverOftenItRan(t *testing.T) {
 	checks = append(checks, `{"name":"matrix","conclusion":"FAILURE"}`, `{"name":"deploy","conclusion":"SUCCESS"}`)
 	view := strings.Replace(openView, `"statusCheckRollup":[]`, `"statusCheckRollup":[`+strings.Join(checks, ",")+`]`, 1)
 	repo, _ := fakeGH(t, view, openGraphQL, false)
-	r := inspectGitHub(context.Background(), repo, inspectOriginRepo(t, repo), terminalproto.InspectResult{Branch: "feature"}, []string{"matrix", "deploy"})
+	r := inspectGitHub(context.Background(), repo, inspectOriginRepo(t, repo), terminalproto.InspectResult{Branch: "feature"}, []string{"matrix", "deploy"}, 0)
 	assertInspect(t, r)
 	got := r.Pull.Checks
 	if len(got) != terminalproto.MaxInspectChecks || got[0].Name != "matrix" || got[0].State != "FAILURE" || got[1].Name != "deploy" {

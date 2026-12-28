@@ -76,6 +76,11 @@ func (s *server) listIndexEntries(r *http.Request, skills []store.ListSkill, wit
 		if k.SourceType != "hosted" || !s.ownHost(r, host) || taken[k.Slug] {
 			continue
 		}
+		if sk, ok := builtinSkill(username, k.Slug); ok { // as its own page does, before anything stored under that name
+			taken[sk.Slug] = true
+			entries = append(entries, listIndexEntry{Name: sk.Slug, Description: sk.Description, Files: sk.IndexFiles(), Username: username})
+			continue
+		}
 		sk, err := s.st.PublishedHostedSummary(username, k.Slug, withFiles)
 		if errors.Is(err, store.ErrNotFound) {
 			continue
@@ -87,7 +92,7 @@ func (s *server) listIndexEntries(r *http.Request, skills []store.ListSkill, wit
 			continue
 		}
 		var exec []string
-		if _, builtin := builtinSkill(username, sk.Slug); withFiles && !builtin {
+		if withFiles {
 			// The same field the skill's own index carries, so a copy made through the list keeps its scripts runnable.
 			if exec, err = s.st.PublishedHostedExecutable(username, sk.Slug); err != nil {
 				return nil, err
@@ -169,6 +174,10 @@ func (s *server) listIndexFile(w http.ResponseWriter, r *http.Request) {
 	}
 	if len(entries) == 0 {
 		http.NotFound(w, r)
+		return
+	}
+	if sk, ok := builtinSkill(entries[0].Username, entries[0].Name); ok {
+		serveHostedFile(w, r, sk, r.PathValue("file"))
 		return
 	}
 	// The one bundle read: the skill the entry named, loaded once it is known to be on the list.

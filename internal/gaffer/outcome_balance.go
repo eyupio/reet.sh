@@ -532,7 +532,7 @@ func (s *Service) rebalanceStopped(ctx context.Context) {
 			}, ""); err != nil {
 				continue
 			}
-			s.audit(o.OwnerID, "gaffer-stage-rebalanced", map[string]any{"outcome": o.ID, "pipeline": key, "stage": stage.Label(), "from": stage.Tool, "to": next.Tool, "reason": next.Balanced})
+			s.audit(o.OwnerID, "gaffer-stage-rebalanced", map[string]any{"outcome": o.ID, "pipeline": key, "stage": stage.Label(), "from": stage.Tool, "to": next.Tool, "automatic": true, "reason": next.Balanced})
 		}
 	}
 }

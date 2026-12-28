@@ -92,7 +92,11 @@ func (s *Service) auditPipeline(o store.GafferOutcome, key string) {
 		}
 		detail := map[string]any{"outcome": o.ID, "pipeline": key, "state": row.State, "reason": row.Note}
 		if row.Stage < len(row.Stages) {
-			detail["stage"] = row.Stages[row.Stage].Label()
+			detail["stage"], detail["index"] = row.Stages[row.Stage].Label(), row.Stage
+		}
+		if row.State == "done" {
+			// The outcome may be gone when its figures are read.
+			detail["title"] = row.Title
 		}
 		if row.SessionID != "" && row.State != "done" {
 			detail["session"] = row.SessionID

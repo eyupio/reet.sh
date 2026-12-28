@@ -466,6 +466,10 @@ The detail's rows hold the rest:
 - **Usage and budget**: what this pipeline and the whole outcome have used. Reviews and time left in the stage in
   hand, Gaffer tokens, agent tokens, context left, the number of pipelines and the budget per stage. **Review goal**
   (**Goal and limits** while the pipeline waits for you) opens the stage's goal and limits.
+  Once the pipeline is finished, it also says what the work took: the time from its first stage starting to its last one
+  done, how much of that it waited for you, how often it was sent back and by whom, and the cost its agents reported. The
+  figures come from the activity log. Where the log or an agent did not say, the page says so, and a cost names how many
+  sessions it leaves out. The cost is the agents' own figure, not a bill.
 - **What Gaffer decided**: the decisions Gaffer took for this outcome, described below.
 - **History**: what happened to the outcome's pipelines, newest first, including what was done over MCP. It is read
   again each time you open it.

@@ -69,7 +69,7 @@ func deliveryConflict(code, message string) error { return &DeliveryConflict{cod
 // request and checks. It is the same bounded, read-only read the session page
 // uses, addressed by the controller's own record of the folder.
 type DeliveryInspector interface {
-	OutcomeWorkState(ctx context.Context, uid int64, agentID, dir string, github bool, required []string) (terminalproto.InspectResult, error)
+	OutcomeWorkState(ctx context.Context, uid int64, agentID, dir string, github bool, required []string, pull int) (terminalproto.InspectResult, error)
 }
 
 // awaitsDelivery reports whether a pipeline stops for the person's delivery
@@ -479,7 +479,13 @@ func (s *Service) mergedPull(ctx context.Context, o store.GafferOutcome, item st
 	if item.WorkDir == "" {
 		return nil
 	}
-	head := s.readDeliveryHead(ctx, o, item, true)
+	return mergedHead(s.readDeliveryHead(ctx, o, item, true))
+}
+
+// mergedHead is the pull request of head when GitHub says it is merged at the
+// commit the folder is at, and nil otherwise. A closed pull request that was
+// not merged is never read as merged.
+func mergedHead(head deliveryHead) *terminalproto.InspectPull {
 	if p := head.pull; head.atHead() && (p.MergedAt > 0 || strings.EqualFold(p.State, "merged")) {
 		return p
 	}
@@ -655,7 +661,7 @@ func (s *Service) readDeliveryHead(ctx context.Context, o store.GafferOutcome, i
 	for {
 		var err error
 		agentID, _, _ := o.MachineFor(item)
-		got, err = inspector.OutcomeWorkState(ctx, o.OwnerID, agentID, item.WorkDir, github, required)
+		got, err = inspector.OutcomeWorkState(ctx, o.OwnerID, agentID, item.WorkDir, github, required, item.PullNumber)
 		if err != nil {
 			return deliveryHead{state: commitUnreachable, note: "The machine could not be asked for the commit this work is at. Try again when it is online."}
 		}

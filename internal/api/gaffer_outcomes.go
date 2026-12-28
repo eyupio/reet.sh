@@ -40,6 +40,7 @@ func (s *server) registerGafferOutcomeRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/v2/gaffer/crew-options", access(s.gafferCrewOptions))
 	mux.HandleFunc("GET /api/v2/gaffer/outcomes/{id}/work-report", access(s.gafferWorkReport))
 	mux.HandleFunc("GET /api/v2/gaffer/outcomes/{id}/history", access(s.gafferOutcomeHistory))
+	mux.HandleFunc("GET /api/v2/gaffer/outcomes/{id}/deliveries", access(s.gafferOutcomeDeliveries))
 	mux.HandleFunc("POST /api/v2/gaffer/outcomes/{id}/stop", access(s.gafferOutcomeStop))
 	mux.HandleFunc("POST /api/v2/gaffer/outcomes/{id}/stop-following", access(s.gafferOutcomeStopFollowing))
 	mux.HandleFunc("POST /api/v2/gaffer/outcomes/{id}/archive", access(s.gafferOutcomeArchive(true)))
@@ -156,6 +157,18 @@ func (s *server) gafferOutcomeHistory(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Cache-Control", "no-store")
 	writeJSON(w, 200, map[string]any{"events": events})
+}
+
+// gafferOutcomeDeliveries is what each finished pipeline of an outcome took:
+// its time, its waits for the person, what was sent back and the reported cost.
+func (s *server) gafferOutcomeDeliveries(w http.ResponseWriter, r *http.Request) {
+	deliveries, err := s.gafferProviders.OutcomeDeliveries(s.uid(r), r.PathValue("id"))
+	if err != nil {
+		gafferOutcomeError(w, err)
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	writeJSON(w, 200, map[string]any{"deliveries": deliveries})
 }
 
 // outcomeRequest is the body of the create route and of the plan check.
@@ -1097,7 +1110,7 @@ var _ gaffer.DeliveryInspector = outcomeStarter{}
 // and checks. The folder is the controller's own record, on a machine the
 // account owns, and the read is the bounded, read-only one a session page uses.
 // required names the project's checks, which a newer machine reports first.
-func (o outcomeStarter) OutcomeWorkState(ctx context.Context, uid int64, agentID, dir string, github bool, required []string) (terminalproto.InspectResult, error) {
+func (o outcomeStarter) OutcomeWorkState(ctx context.Context, uid int64, agentID, dir string, github bool, required []string, pull int) (terminalproto.InspectResult, error) {
 	s := o.s
 	if !s.terminalEnabled() || s.terminals == nil {
 		return terminalproto.InspectResult{}, errors.New("Remote sessions are disabled on this controller.")
@@ -1106,7 +1119,7 @@ func (o outcomeStarter) OutcomeWorkState(ctx context.Context, uid int64, agentID
 	if github {
 		view = "github"
 	}
-	return s.terminals.InspectFolderView(ctx, uid, agentID, dir, view, required)
+	return s.terminals.InspectFolderView(ctx, uid, agentID, dir, view, required, pull)
 }
 
 func (o outcomeStarter) StartOutcomeSession(ctx context.Context, uid int64, in gaffer.OutcomeLaunch) (string, string, error) {

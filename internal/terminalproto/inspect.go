@@ -22,6 +22,11 @@ const MaxInspectChecks = 40
 // the controller sends none there.
 const InspectRequiredFeature = "inspect-required-v1"
 
+// InspectPullFeature lets a controller name an immutable pull request number
+// on a GitHub inspect, so a merged pull request whose branch GitHub deleted is
+// still read. A machine without it refuses a request that names one.
+const InspectPullFeature = "inspect-pull-v1"
+
 // MaxInspectRequired and maxInspectRequiredBytes bound the named checks: a
 // project names at most 20, of up to 100 bytes each (store.MaxRequiredChecks).
 const (
@@ -32,6 +37,11 @@ const (
 // SupportsInspectRequired reports whether the peer negotiated inspect-required-v1.
 func SupportsInspectRequired(features string) bool {
 	return ParseFeatures(features).Has(InspectRequiredFeature)
+}
+
+// SupportsInspectPull reports whether the peer negotiated inspect-pull-v1.
+func SupportsInspectPull(features string) bool {
+	return ParseFeatures(features).Has(InspectPullFeature)
 }
 
 // InspectFollowFeature lets a controller name the terminal session an inspect
@@ -62,6 +72,9 @@ type Inspect struct {
 	// Required names the checks a project requires, on the GitHub view only.
 	// Sent only on a connection that negotiated inspect-required-v1.
 	Required []string `json:"required,omitempty"`
+	// Pull names a pull request by its number, on the GitHub view only. Sent
+	// only on a connection that negotiated inspect-pull-v1.
+	Pull int `json:"pull,omitempty"`
 	// Session names the terminal session to follow. Dir is then where it
 	// began, and may be empty. Sent only on a connection that negotiated
 	// inspect-follow-v1.
@@ -87,7 +100,10 @@ func (r Inspect) valid() bool {
 	if !validDirName || !validPath || !validInspectRequired(r.Required) {
 		return false
 	}
-	if len(r.Required) > 0 && r.View != "github" {
+	if (len(r.Required) > 0 || r.Pull != 0) && r.View != "github" {
+		return false
+	}
+	if r.Pull < 0 || r.Pull > 2_000_000_000 {
 		return false
 	}
 	switch r.View {

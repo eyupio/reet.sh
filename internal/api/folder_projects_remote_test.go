@@ -129,7 +129,7 @@ func TestAPipelinesGitHubReadNamesRequiredChecksOnlyToAMachineThatKnowsThem(t *t
 			f.answering(func(terminalproto.Body) terminalproto.Body {
 				return terminalproto.InspectResult{Repo: true, Branch: "main", Remote: "acme/site"}
 			})
-			if _, err := (outcomeStarter{s: f.srv.s}).OutcomeWorkState(t.Context(), f.uid, f.agent, p.Dir, tc.github, tc.required); err != nil {
+			if _, err := (outcomeStarter{s: f.srv.s}).OutcomeWorkState(t.Context(), f.uid, f.agent, p.Dir, tc.github, tc.required, 0); err != nil {
 				t.Fatal(err)
 			}
 			view := map[bool]string{true: "github", false: "status"}[tc.github]

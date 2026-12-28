@@ -171,11 +171,15 @@ class BuiltinSkills(unittest.TestCase):
         topic.parent.mkdir(parents=True)
         (topic.parent / "SKILL.md").write_text("---\nname: factory-demo\ndescription: Topics.\n---\n", encoding="utf-8")
         topic.write_text("# Work\n", encoding="utf-8")
+        (topic.parent / "refs").mkdir()
+        (topic.parent / "refs/shot.webp").write_bytes(b"\xff\x00")
+        (topic.parent / "_drafts").mkdir()
+        (topic.parent / "_drafts/a.md").write_text("not served\n", encoding="utf-8")
         (topic.parent / ".hidden.md").write_text("not served\n", encoding="utf-8")
         (topic.parent / "_draft.md").write_text("not served\n", encoding="utf-8")
         skills = docs.builtin_skills({"config_file_path": str(repo / "mkdocs.yml")})
         self.assertEqual(skills[1], ("reet-demo", "Shows: a thing.", content, {}))
-        self.assertEqual(skills[0][3], {"work.md": "# Work\n"})
+        self.assertEqual(skills[0][3], {"refs/shot.webp": b"\xff\x00", "work.md": b"# Work\n"})
 
         site = repo / "site"
         docs.write_skills(str(site), skills)
@@ -189,7 +193,8 @@ class BuiltinSkills(unittest.TestCase):
         # Topic files are served beside SKILL.md and listed, as the binary does (internal/api/hosted.go).
         known = site / "eyupio/factory-demo/.well-known/agent-skills"
         self.assertEqual((known / "factory-demo/work.md").read_text(encoding="utf-8"), "# Work\n")
-        self.assertEqual(json.loads((known / "index.json").read_text(encoding="utf-8"))["skills"][0]["files"], ["SKILL.md", "work.md"])
+        self.assertEqual(json.loads((known / "index.json").read_text(encoding="utf-8"))["skills"][0]["files"], ["SKILL.md", "refs/shot.webp", "work.md"])
+        self.assertEqual((known / "factory-demo/refs/shot.webp").read_bytes(), b"\xff\x00")
         page = docs.skill_page("https://reet.sh/", *skills[1][:3])
         self.assertIn("add https://reet.sh/eyupio/reet-demo\n", page)
         # The skill's own headings stay inside the fence, so the page keeps one h1.
@@ -200,7 +205,7 @@ class BuiltinSkills(unittest.TestCase):
         self.assertNotIn("## Supporting files", page)
         topics = docs.skill_page("https://reet.sh/", *skills[0][:3], skills[0][3])
         self.assertIn(
-            "## Supporting files\n\n- [work.md](https://reet.sh/eyupio/factory-demo/.well-known/agent-skills/factory-demo/work.md)\n",
+            "## Supporting files\n\n- [refs/shot.webp](https://reet.sh/eyupio/factory-demo/.well-known/agent-skills/factory-demo/refs/shot.webp)\n- [work.md](https://reet.sh/eyupio/factory-demo/.well-known/agent-skills/factory-demo/work.md)\n",
             topics,
         )
 

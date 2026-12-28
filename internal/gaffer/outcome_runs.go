@@ -1307,13 +1307,38 @@ func (s *Service) wakeOutcomes() {
 		default:
 		}
 	}
+	if s.outcomeReconcileWake != nil {
+		select {
+		case s.outcomeReconcileWake <- struct{}{}:
+		default:
+		}
+	}
 }
 
 // startOutcomeSupervisor runs beside the goal supervisor, under its context,
 // and is joined by Close. The caller holds s.mu.
 func (s *Service) startOutcomeSupervisor(ctx context.Context) {
 	s.outcomeWake = make(chan struct{}, 1)
+	s.outcomeReconcileWake = make(chan struct{}, 1)
 	ctx = context.WithValue(ctx, resumeUntil{}, time.Now().Add(outcomeResumeWait))
+	s.wg.Add(1)
+	go func() {
+		defer s.wg.Done()
+		for {
+			if ctx.Err() != nil {
+				return
+			}
+			s.advanceOutcomesRest(ctx)
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(10 * time.Second):
+			case <-s.outcomeWake:
+			}
+		}
+	}()
+	// Merge reconciliation reads GitHub per followed pipeline, so it runs on
+	// its own schedule rather than holding up session launches and handovers.
 	s.wg.Add(1)
 	go func() {
 		defer s.wg.Done()
@@ -1323,18 +1348,23 @@ func (s *Service) startOutcomeSupervisor(ctx context.Context) {
 			if ctx.Err() != nil {
 				return
 			}
-			s.advanceOutcomes(ctx)
+			s.reconcileMerged(ctx)
 			select {
 			case <-ctx.Done():
 				return
 			case <-ticker.C:
-			case <-s.outcomeWake:
+			case <-s.outcomeReconcileWake:
 			}
 		}
 	}()
 }
 
 func (s *Service) advanceOutcomes(ctx context.Context) {
+	s.reconcileMerged(ctx)
+	s.advanceOutcomesRest(ctx)
+}
+
+func (s *Service) advanceOutcomesRest(ctx context.Context) {
 	// A fenced controller starts nothing; the outcomes wait for the lift.
 	if s.store.Fenced() {
 		return
@@ -1917,8 +1947,8 @@ func (s *Service) endFinishedSession(ctx context.Context, o store.GafferOutcome,
 	if rows, err := s.store.GafferOutcomesFor(o.OwnerID); err == nil {
 		for _, other := range rows {
 			for _, piece := range other.Sessions {
-				// Still some pipeline's session in hand.
-				if piece.SessionID == sessionID && piece.State != "done" {
+				// Still another pipeline's session in hand.
+				if piece.SessionID == sessionID && piece.State != "done" && !(other.ID == o.ID && piece.Key == key) {
 					return
 				}
 			}

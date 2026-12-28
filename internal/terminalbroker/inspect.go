@@ -108,7 +108,7 @@ func askInspect(ctx context.Context, p *Peer, req terminalproto.Inspect) (termin
 // to learn which GitHub repository its origin is. Sent only to a connection
 // that reported the inspect capability.
 func (b *Broker) InspectFolder(ctx context.Context, uid int64, agent, dir string) (terminalproto.InspectResult, error) {
-	return b.InspectFolderView(ctx, uid, agent, dir, "status", nil)
+	return b.InspectFolderView(ctx, uid, agent, dir, "status", nil, 0)
 }
 
 // InspectFolderView is InspectFolder for the status or the GitHub view. The
@@ -116,15 +116,16 @@ func (b *Broker) InspectFolder(ctx context.Context, uid int64, agent, dir string
 // machine the account owns. required names the checks a project requires, for
 // the GitHub view: they are sent only to a machine that reported
 // inspect-required-v1, and an older one is asked as before (its answer has no
-// InspectPull.RequiredFirst).
-func (b *Broker) InspectFolderView(ctx context.Context, uid int64, agent, dir, view string, required []string) (terminalproto.InspectResult, error) {
+// InspectPull.RequiredFirst). pull names a pull request by its number when the
+// controller knows one, sent only to a machine that reported inspect-pull-v1.
+func (b *Broker) InspectFolderView(ctx context.Context, uid int64, agent, dir, view string, required []string, pull int) (terminalproto.InspectResult, error) {
 	if view != "status" && view != "github" {
 		return terminalproto.InspectResult{}, terminalproto.ErrInvalid
 	}
 	if view != "github" {
-		required = nil
+		required, pull = nil, 0
 	}
-	req := terminalproto.Inspect{Dir: dir, View: view, Required: required}
+	req := terminalproto.Inspect{Dir: dir, View: view, Required: required, Pull: pull}
 	p, caps, err := b.machinePeer(uid, agent, req)
 	if err != nil {
 		return terminalproto.InspectResult{}, err
@@ -134,6 +135,9 @@ func (b *Broker) InspectFolderView(ctx context.Context, uid int64, agent, dir, v
 	}
 	if !caps.InspectRequired {
 		req.Required = nil
+	}
+	if !caps.InspectPull {
+		req.Pull = 0
 	}
 	body, err := p.ask(ctx, req, inspectCallTimeout)
 	if err != nil {

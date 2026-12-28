@@ -1024,6 +1024,15 @@ func TestOutcomeReviewReportsAcrossPipelinesAndOnlyProposes(t *testing.T) {
 		before = again
 	}
 	launches := len(r.starter.asked())
+	// One cut off at the length limit says so, and does not blame the model for having no tools.
+	whole := r.reply
+	r.reply = func(w http.ResponseWriter, _ *http.Request) {
+		io.WriteString(w, `data: {"choices":[{"delta":{},"finish_reason":"length"}]}`+"\n\ndata: [DONE]\n\n")
+	}
+	if _, err = r.s.ReviewOutcome(context.Background(), r.p, created.ID, before.Revision); err == nil || !strings.Contains(err.Error(), "cut the report off at its length limit") {
+		t.Fatalf("a report cut short: %v", err)
+	}
+	r.reply = whole
 	// Pipelines keep moving while a report is asked for, so an older revision is not a reason to refuse one.
 	got, err := r.s.ReviewOutcome(context.Background(), r.p, created.ID, before.Revision-1)
 	if err != nil {

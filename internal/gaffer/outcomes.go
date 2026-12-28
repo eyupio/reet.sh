@@ -471,7 +471,7 @@ func planFailure(parent context.Context, err error) error {
 	if parent.Err() != nil {
 		return parent.Err()
 	}
-	message := "The provider could not plan this outcome: " + err.Error()
+	message := "The provider could not answer: " + err.Error()
 	if len(message) > 600 {
 		message = strings.ToValidUTF8(message[:600], "") + "…"
 	}

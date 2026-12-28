@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/eyupio/reet.sh/internal/elicore"
 	"github.com/eyupio/reet.sh/internal/store"
@@ -157,7 +158,7 @@ func questionAnswer(raw json.RawMessage, q terminalproto.ACPQuestion) (answers j
 		return nil, "", "", bad
 	}
 	why = strings.TrimSpace(in.Why)
-	if why == "" || len(why) > 300 || !store.ValidWorkerText(why) {
+	if why == "" || utf8.RuneCountInString(why) > 300 || !store.ValidWorkerText(why) {
 		return nil, "", "", bad
 	}
 	out, said, known := map[string]any{}, []string{}, map[string]bool{}

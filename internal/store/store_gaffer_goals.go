@@ -81,7 +81,7 @@ func ValidGafferGoalAdvice(a GafferGoalAdvice) bool {
 	if a.Choice != "again" && a.Choice != "tell" && a.Choice != "move" {
 		return false
 	}
-	return a.Why != "" && len(a.Why) <= 300 && ValidWorkerText(a.Why) && len(a.Text) <= 2000 && (a.Text == "" || ValidWorkerText(a.Text)) && (a.Choice == "tell") == (a.Text != "")
+	return a.Why != "" && utf8.RuneCountInString(a.Why) <= 300 && ValidWorkerText(a.Why) && len(a.Text) <= 2000 && (a.Text == "" || ValidWorkerText(a.Text)) && (a.Choice == "tell") == (a.Text != "")
 }
 
 func (s *Store) migrateGafferGoals() error {

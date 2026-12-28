@@ -493,7 +493,10 @@ func (s *Service) reviewOutcome(parent context.Context, p Principal, id string, 
 	if err = s.current(p, old); err != nil {
 		return s.outcomeView(o), err
 	}
-	if cut || len(calls) != 1 || calls[0].Name != reportOutcomeTool.Name {
+	if cut {
+		return s.outcomeView(o), &ProbeError{"The provider cut the report off at its length limit. Try again, or lower the reasoning effort or choose another model in Gaffer settings."}
+	}
+	if len(calls) != 1 || calls[0].Name != reportOutcomeTool.Name {
 		return s.outcomeView(o), &ProbeError{"This model did not return a report. Choose a model that supports tools in Gaffer settings and try again."}
 	}
 	taken := map[string]bool{}

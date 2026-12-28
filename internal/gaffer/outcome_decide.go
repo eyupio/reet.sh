@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/eyupio/reet.sh/internal/elicore"
 	"github.com/eyupio/reet.sh/internal/store"
@@ -278,11 +279,14 @@ func decision(raw json.RawMessage, choices []string) (choice, why, text string, 
 	if in.Choice != "tell" {
 		text = ""
 	}
-	if !allowed || why == "" || len(why) > 300 || !store.ValidWorkerText(why) || in.Choice == "tell" && (text == "" || len(text) > 2000 || !store.ValidWorkerText(text)) {
+	if !allowed || why == "" || utf8.RuneCountInString(why) > 300 || !store.ValidWorkerText(why) || in.Choice == "tell" && (text == "" || len(text) > 2000 || !store.ValidWorkerText(text)) {
 		return "", "", "", bad
 	}
 	return in.Choice, why, text, nil
 }
+
+// decisionDeadline is how long the provider may take over one decision.
+var decisionDeadline = 90 * time.Second
 
 func (s *Service) askDecision(parent context.Context, p Principal, id string, piece store.GafferOutcomeSession, stop pipelineStop, d *store.GafferOutcomeDecision) (answers json.RawMessage, err error) {
 	o, err := s.store.GafferOutcomeFor(p.UserID, id)
@@ -302,7 +306,7 @@ func (s *Service) askDecision(parent context.Context, p Principal, id string, pi
 	if err != nil {
 		return nil, err
 	}
-	ctx, done, err := s.begin(parent, p, old.ID, 90*time.Second)
+	ctx, done, err := s.begin(parent, p, old.ID, decisionDeadline)
 	if err != nil {
 		return nil, err
 	}
@@ -331,21 +335,27 @@ func (s *Service) askDecision(parent context.Context, p Principal, id string, pi
 			b.WriteString("- " + name + ": " + decisionMeaning[name] + "\n")
 		}
 	}
-	stream, err := backend.Chat(ctx, elicore.Request{Model: cfg.Model, System: system, Messages: []elicore.Message{{Role: elicore.RoleUser, Content: b.String()}}, Tools: tools, MaxTokens: 1024})
+	failed := func(err error) error {
+		if parent.Err() == nil && errors.Is(ctx.Err(), context.DeadlineExceeded) {
+			return errors.New("The provider did not finish the decision within 90 seconds. If it happens again, lower the reasoning effort or choose a faster model in Gaffer settings.")
+		}
+		return planFailure(parent, err)
+	}
+	stream, err := backend.Chat(ctx, elicore.Request{Model: cfg.Model, System: system, Messages: []elicore.Message{{Role: elicore.RoleUser, Content: b.String()}}, Tools: tools, MaxTokens: hostToolMaxTokens})
 	if err != nil {
-		return nil, planFailure(parent, err)
+		return nil, failed(err)
 	}
 	defer stream.Close()
 	d.Model = cfg.Model
 	var calls []elicore.ToolCall
-	cut := false
+	cut, words := false, false
 	for {
 		event, ok := stream.Next(ctx)
 		if !ok {
 			break
 		}
 		if event.Err != nil {
-			return nil, planFailure(parent, event.Err)
+			return nil, failed(event.Err)
 		}
 		if event.ToolCall != nil {
 			calls = append(calls, *event.ToolCall)
@@ -353,7 +363,7 @@ func (s *Service) askDecision(parent context.Context, p Principal, id string, pi
 		if event.Usage != nil {
 			d.UsageReported, d.InputTokens, d.OutputTokens = event.Usage.Reported, event.Usage.InputTokens, event.Usage.OutputTokens
 		}
-		cut = cut || event.Cut
+		cut, words = cut || event.Cut, words || strings.TrimSpace(event.Delta) != ""
 		if event.Done {
 			break
 		}
@@ -364,8 +374,16 @@ func (s *Service) askDecision(parent context.Context, p Principal, id string, pi
 	if err = s.current(p, old); err != nil {
 		return nil, err
 	}
-	if cut || len(calls) != 1 {
-		return nil, errors.New("Gaffer’s model did not return a decision. Choose a model that supports tools in Gaffer settings.")
+	// A model that decided before can miss once, so each sentence says what came back.
+	switch {
+	case cut:
+		return nil, errors.New("The provider cut Gaffer’s answer off at its length limit, before the decision was complete. If it happens again, lower the reasoning effort or choose another model in Gaffer settings.")
+	case len(calls) > 1:
+		return nil, errors.New("Gaffer’s model gave " + strconv.Itoa(len(calls)) + " answers at once instead of one, so none was used.")
+	case len(calls) == 0 && words:
+		return nil, errors.New("Gaffer’s model wrote a reply but did not choose. If it happens again, choose a model that supports tools in Gaffer settings.")
+	case len(calls) == 0:
+		return nil, errors.New("Gaffer’s model ended without a decision or any text reet could read. If it happens again, choose another model in Gaffer settings.")
 	}
 	if stop.about == "agent_question" {
 		switch calls[0].Name {
@@ -381,10 +399,10 @@ func (s *Service) askDecision(parent context.Context, p Principal, id string, pi
 			d.Choice, d.Text = "answer", "Asked: "+clipBytes(stop.question.Question.Message, 400)+" Answered: "+clipBytes(chosen, 400)
 			return answers, nil
 		}
-		return nil, errors.New("Gaffer’s model did not return an answer. Choose a model that supports tools in Gaffer settings.")
+		return nil, errors.New("Gaffer’s model called a tool it was not offered, so nothing was answered.")
 	}
 	if calls[0].Name != "decide" {
-		return nil, errors.New("Gaffer’s model did not return a decision. Choose a model that supports tools in Gaffer settings.")
+		return nil, errors.New("Gaffer’s model called a tool it was not offered, so nothing was decided.")
 	}
 	d.Choice, d.Why, d.Text, err = decision(calls[0].Arguments, stop.choices)
 	return nil, err

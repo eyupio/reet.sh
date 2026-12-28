@@ -21,7 +21,7 @@
   import { keyboardLikelyOpen, PHONE_SCREEN, ViewportTracker, browserViewport } from '../terminal/sizing'
   import { chromeFocus } from '../shell/chrome.svelte'
   import { cloneForStart, vmGone } from '../cloneForStart'
-  import { vmChoice, type RunsSource } from '../vmHost'
+  import { vmChoice, vmFullLine, type RunsSource } from '../vmHost'
   import SlotPicker, { type SlotOption } from './SlotPicker.svelte'
  import InlinePromptMenu from '../prompts/InlinePromptMenu.svelte'
  import PromptPicker from '../prompts/PromptPicker.svelte'
@@ -506,6 +506,11 @@
   // Whether Start makes a reet microVM for the one saved project chosen, and starts the session there.
   const vm = $derived(!!choice && !!shownProjects && inMicroVM(choice, shownProjects, machines ?? []))
   const vmOf = (p: FolderProject | null | undefined) => p ? vmFor(p, machines ?? []) : undefined
+  // Said without opening anything: a start the machine will refuse is known before Start is pressed.
+  const vmsFull = $derived(vm ? [...new Set(picked.map(p => p.host))].map(id => {
+    const m = machines?.find(x => x.agentId === id)
+    return m ? vmFullLine(m.host, m.capabilities?.vmHost, picked.filter(p => p.host === id).length) : ''
+  }).filter(Boolean).join(' ') : '')
   const checkout = $derived(parts.find(p => p.slot === 'checkout')?.text ?? '')
   // The phone's summary line, with the project in bold as the mock-up draws it.
   const summaryParts = $derived.by(() => {
@@ -552,7 +557,7 @@
   // A microVM just made that does not have the agent chosen: a whole sentence in place of "Not installed on …".
   const lacking = $derived(made && choice && target?.parentId && agentChoices(target).some(o => o.agent.id === choice!.agent && o.agent.enabled && !o.available)
     ? `The microVM is ready, but it has no ${toolName(choice.agent)}. Choose another agent to start there.` : '')
-  const shownStatus = $derived([imagesReason, message || (!choice && projectsFailed ? UNREAD : '') || (!locked ? (unread ? VM_UNREAD : lacking || (reason ?? '')) : ''), hint, !locked && !unread && made?.note].filter(Boolean).join(' '))
+  const shownStatus = $derived([imagesReason, message || (!choice && projectsFailed ? UNREAD : '') || (!locked ? (unread ? VM_UNREAD : lacking || (reason ?? '')) : ''), !locked && !reason && vmsFull, hint, !locked && !unread && made?.note].filter(Boolean).join(' '))
   // The session's title, shown before sending (the prompt's first line).
   const titled = $derived(choice?.prompt ? defaultTitle(choice.prompt) : '')
   const promptContext = $derived({ project: one?.name, branch: choice?.branch || one?.baseBranch || '', folder: one?.dir || '', sessionTitle: titled })

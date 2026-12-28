@@ -83,6 +83,8 @@ try {
     // The session navigation, where it is shown beside the session, names the VM's session's machine too.
     // As drawn, too: a machine and the thing on it both keep their own letters.
     if (width > 800) await expect(page.locator('#terminal-sessions li').filter({hasText:'Fix the im'})).toContainText('studio · reet microVM', {useInnerText:true})
+    // Health lists machines, never their VMs, so the panel goes by the VM's own record.
+    if (width > 800) await expect(page.locator('.panel-top .connection')).toHaveText('Machine online')
     await noRawNames(page)
     if (shots) await page.screenshot({path:`${shots}/vm-session-screen-${width}-${theme}.png`})
     // Nothing offers to start on the VM: the chooser names no machine, and Start an agent lists the machines alone.
@@ -102,6 +104,8 @@ try {
    const {page, context, errors} = await open({width, theme, path:'/sessions?agent=vmagent2&session=sv2'})
    try {
     await expect(page.locator('.session-screen .head')).toContainText(DESTROYED)
+    await expect(page.locator('.session-screen .head')).not.toContainText('last known')
+    if (shots) await page.screenshot({path:`${shots}/vm-session-destroyed-${width}-${theme}.png`})
     await noRawNames(page)
     // It says the session has ended, and nothing tells the person to set a machine up: there is none to set up.
     await expect(page.locator('.workspace-notice.ended-banner')).toBeVisible()

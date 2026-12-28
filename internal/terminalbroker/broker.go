@@ -41,7 +41,8 @@ type Broker struct {
 	tickets                map[string]ticket
 	bridges                map[string]*Bridge
 	chats                  map[chatKey]*chatLog
-	queueWorkers           map[chatKey]bool
+	queueWorkers           map[chatKey]chan struct{} // each worker's wake-up
+	queueEvery             time.Duration
 	workerMessagingEnabled func() bool
 	queueOwner             string
 	queueStop              chan struct{}
@@ -293,7 +294,7 @@ func ID() string {
 	return hex.EncodeToString(b[:])
 }
 func New(st *store.Store) *Broker {
-	b := &Broker{st: st, peers: map[key]*Peer{}, tickets: map[string]ticket{}, bridges: map[string]*Bridge{}, chats: map[chatKey]*chatLog{}, approvals: map[chatKey]map[string]bool{}, queueWorkers: map[chatKey]bool{}, queueOwner: ID(), queueStop: make(chan struct{}), endRetries: map[endKey]struct{}{}, forgetDesk: map[endKey]struct{}{}}
+	b := &Broker{st: st, peers: map[key]*Peer{}, tickets: map[string]ticket{}, bridges: map[string]*Bridge{}, chats: map[chatKey]*chatLog{}, approvals: map[chatKey]map[string]bool{}, queueWorkers: map[chatKey]chan struct{}{}, queueEvery: time.Second, queueOwner: ID(), queueStop: make(chan struct{}), endRetries: map[endKey]struct{}{}, forgetDesk: map[endKey]struct{}{}}
 	b.wg.Add(1)
 	go b.sweepEnds()
 	return b
@@ -773,7 +774,7 @@ func (p *Peer) Receive(m terminalproto.Message) error {
 	switch m.Body.(type) {
 	case *terminalproto.ACPControlResult, *terminalproto.ACPPreviewResult, *terminalproto.Result, *terminalproto.Reconcile, *terminalproto.WorktreeState, *terminalproto.WorktreeResult:
 		return nil
-	case *terminalproto.BrowseResult, *terminalproto.BranchesResult, *terminalproto.ModelsResult, *terminalproto.InspectResult, *terminalproto.RepoListResult:
+	case *terminalproto.BrowseResult, *terminalproto.BranchesResult, *terminalproto.ModelsResult, *terminalproto.InspectResult, *terminalproto.RepoListResult, *terminalproto.RepoIssuesResult:
 		// The machine answers a browse by 4 s, a listing by 8 s and a model
 		// list or a repository list by its own deadline, which can be after
 		// the request gave up.
@@ -783,7 +784,7 @@ func (p *Peer) Receive(m terminalproto.Message) error {
 		return nil
 	case *terminalproto.BaseCheckResult, *terminalproto.BranchSyncResult, *terminalproto.BranchPrunePlanResult, *terminalproto.BranchPruneResult,
 		*terminalproto.SoftwareApplyResult, *terminalproto.DiskCleanupResult, *terminalproto.RepoCloneResult, *terminalproto.NativeViewResult, *terminalproto.PaneLogState, *terminalproto.AccountsResult,
-		*terminalproto.RepoCloneState, *terminalproto.RepoCloneRemoved, *terminalproto.SetupFleetResult, *terminalproto.VMMakeResult, *terminalproto.VMEndResult, *terminalproto.VMTemplateResult:
+		*terminalproto.RepoCloneState, *terminalproto.RepoCloneRemoved, *terminalproto.SetupFleetResult, *terminalproto.VMMakeResult, *terminalproto.VMEndResult, *terminalproto.VMTemplateResult, *terminalproto.VMLimitsResult:
 		// An answer whose call already gave up. Refusing it here would end the
 		// machine's connection over an answer that merely came late, so it is
 		// counted and dropped. For a check, a plan, a sync, a view or a clone
@@ -1642,11 +1643,29 @@ func (b *Broker) OnSessionBase(fn func(uid int64, agent, session string, base te
 	b.mu.Unlock()
 }
 
+// closedChat reports whether session is a chat recorded as closed. Machines
+// report every second, so the row is read only for a chat no queue worker runs for.
+func (b *Broker) closedChat(uid int64, session string) bool {
+	k := chatKey{uid, session}
+	b.mu.Lock()
+	idle := b.chats[k] != nil && b.queueWorkers[k] == nil
+	b.mu.Unlock()
+	if !idle {
+		return false
+	}
+	s, err := b.st.TerminalSessionFor(uid, session)
+	return err == nil && s.Structured && s.State.Closed()
+}
+
 // observe applies one authenticated state observation. Only a ready peer can
 // reach the machine to release a worktree, so a close seen while a connection
 // is still synchronizing is left to the peer-ready sweep.
 func (b *Broker) observe(p *Peer, uid int64, agent, session string, generation int64, state terminalproto.SessionState, code *int) error {
+	reopened := state == terminalproto.Running && b.closedChat(uid, session)
 	err := b.st.ObserveTerminalStateFor(uid, agent, session, generation, state, code)
+	if err == nil && reopened {
+		b.startChatQueue(uid, session)
+	}
 	if err == nil && state.Closed() {
 		// A session that closed has no pending end left to resend; an end
 		// in flight already carries what its mark said.

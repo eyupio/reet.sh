@@ -1675,6 +1675,20 @@ try {
   await context.close()
  }
 
+ if (run('a machine with no microVM place left is said before Start')) {
+  const at = running => ({'/api/v2/terminal/machines': () => ({machines:[{agentId:'a1',host:'studio',ready:true,serverEnabled:true,capabilities:caps({vmMake:true, vmEnd:true, vmHost:{maxVMs:2,cpus:2,memoryMiB:4096,diskGiB:20,signIns:['GH_TOKEN'],running}})}]})})
+  const projects = [fproject('fp1','Store rewrite','a1','/home/dev/store',{remote:'acme/store'}), fproject('fp3','Site','a1','/home/dev/site',{remote:'acme/site',position:2})]
+  for (const [running, chosen, line] of [[2,'fp1','so another cannot start'],[1,'fp1,fp3','so 2 more cannot start'],[1,'fp1','']]) {
+   const {context,page,errors} = await launch({projects, routes:at(running)})
+   await page.goto(`${base}/?projects=${chosen}`); await openQuick(page)
+   await expect.poll(() => sentenceText(page)).toContain('in a reet microVM')
+   if (line) await expect(bar(page).locator('.status')).toContainText(`studio is running ${running} of 2 reet microVMs, ${line}. End one, or raise the limit on Machines.`)
+   else await expect(bar(page).locator('.status')).not.toContainText('cannot start')
+   expect(errors).toEqual([])
+   await context.close()
+  }
+ }
+
  if (run('two projects start in two microVMs')) {
   const vmCaps = {vmMake:true, vmEnd:true, vmHost:{maxVMs:2,cpus:2,memoryMiB:4096,diskGiB:20,signIns:['GH_TOKEN']}}
   const clones = [], ends = {}

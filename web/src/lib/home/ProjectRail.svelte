@@ -2,7 +2,7 @@
   import { projectSource } from '../githubRepo'
   import { onMount, tick, type Snippet } from 'svelte'
   import type { FolderProject, ProjectGroup } from '../terminal/api'
-  import { railState, worktreesInUse } from '../home'
+  import { monogram, railState, worktreesInUse } from '../home'
   import { PROJECT_COLOURS, projectColour, projectColourHex, type ProjectColour } from '../projectColour'
   import PanelResizer from '../shell/PanelResizer.svelte'
   import { RAIL_DEFAULT, RAIL_MAX, RAIL_MIN } from '../shell/workspaceLayout'
@@ -108,7 +108,6 @@
     const colour = PROJECT_COLOURS.find(c => c.id === projectColour(p.colour))?.name
     return [p.name, colour && colour !== 'No colour' ? colour : '', machineTag(p), projectSource(p), p.temporary ? 'temporary' : '', p.baseBranch, stateOf(p)?.text, detail?.get(p.id), wt ? worktreesInUse(wt) : ''].filter(Boolean).join(', ')
   }
-  const initial = (name: string) => Array.from(name.trim())[0]?.toUpperCase() ?? '?'
   /** The most projects one start takes (the controller's limit). */
   const MAX_SELECTED = 12
   const isPicked = (p: FolderProject) => selected.includes(p.id)
@@ -240,6 +239,9 @@
   const sortedGroups = $derived(byPosition(groups ?? []))
   const inGroup = (gid: string) => (projects ?? []).filter(p => (p.groupId ?? '') === gid)
   const ungrouped = $derived(inGroup(''))
+  // The strip draws one column, in the order of the full rail: ungrouped first, then each group.
+  const groupRank = (p: FolderProject) => sortedGroups.findIndex(g => g.id === p.groupId)
+  const stripProjects = $derived([...(projects ?? [])].sort((a, b) => groupRank(a) - groupRank(b)))
   // Folded groups are a per-account preference in this browser only.
   // svelte-ignore state_referenced_locally
   const foldedKey = `reet.rail.folded.${userId || 'rail'}`
@@ -411,35 +413,37 @@
       ondragstart={(e) => startDrag(e, p)} ondragend={endDrag}
       onkeydown={(e) => { if (!selecting && (e.key === 'ContextMenu' || e.shiftKey && e.key === 'F10')) void openMenu(p, e.currentTarget) }}>
       <span class="top">
-        {#if selecting}<span class="tick" aria-hidden="true">{#if picked}<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3"><path d="M5 12.5l4.5 4.5L19 7.5" /></svg>{/if}</span>{/if}
         {#if !selecting && onarrange}<span class="grip" aria-hidden="true"><svg viewBox="0 0 12 16" fill="currentColor"><circle cx="3" cy="3.5" r="1.1"/><circle cx="9" cy="3.5" r="1.1"/><circle cx="3" cy="8" r="1.1"/><circle cx="9" cy="8" r="1.1"/><circle cx="3" cy="12.5" r="1.1"/><circle cx="9" cy="12.5" r="1.1"/></svg></span>{/if}
-        {#if projectColourHex(p.colour) !== 'transparent'}<span class="identity" aria-hidden="true"></span>{/if}
-        {#if p.isRepo}
-          <svg class="icon repo" aria-hidden="true" viewBox="0 0 24 24"><path d="M12 2l10 10-10 10L2 12z" /></svg>
+        {#if selecting}
+          <span class="tick" aria-hidden="true">{#if picked}<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3"><path d="M5 12.5l4.5 4.5L19 7.5" /></svg>{/if}</span>
+        {:else if p.isRepo}
+          <svg class="icon repo" class:coloured={!!projectColour(p.colour)} aria-hidden="true" viewBox="0 0 24 24"><path d="M12 2l10 10-10 10L2 12z" /></svg>
         {:else}
-          <svg class="icon folder" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M3 6.5A1.5 1.5 0 014.5 5H9l2 2h8.5A1.5 1.5 0 0121 8.5v9a1.5 1.5 0 01-1.5 1.5h-15A1.5 1.5 0 013 17.5z" /></svg>
+          <svg class="icon folder" class:coloured={!!projectColour(p.colour)} aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M3 6.5A1.5 1.5 0 014.5 5H9l2 2h8.5A1.5 1.5 0 0121 8.5v9a1.5 1.5 0 01-1.5 1.5h-15A1.5 1.5 0 013 17.5z" /></svg>
         {/if}
         <span class="name">{p.name}</span>
       </span>
+      <!-- What is happening there comes first, and only when something is: a quiet project says nothing. -->
+      {#if wt || (state && state.tone !== 'muted')}<span class="meta">
+        {#if state && state.tone !== 'muted'}<span class="state {state.tone}">{state.text}</span>{/if}
+        {#if wt}<span class="wt">{worktreesInUse(wt)}</span>{/if}
+      </span>{/if}
+      {#if detail?.get(p.id)}<span class="detail">{detail.get(p.id)}</span>{/if}
       <span class="meta">
         <span class="tag">{machineTag(p)}</span>
         {#if p.baseBranch}<span class="branch">{p.baseBranch}</span>{/if}
-        {#if state}<span class="state {state.tone}">{state.text}</span>{/if}
-        {#if wt}<span class="wt">{worktreesInUse(wt)}</span>{/if}
       </span>
-      {#if detail?.get(p.id)}<span class="detail">{detail.get(p.id)}</span>{/if}
-      {#if p.origin}<span class="origin" title={`Cloned from github.com/${p.origin}`}>{p.origin}{#if p.temporary}<span class="temporary">{' · temporary'}</span>{/if}</span>
+      {#if p.origin}<span class="origin" title={`Cloned from github.com/${p.origin}`}>{p.origin}{#if p.temporary}<span class="temporary" title={p.keptBecause}>{p.keptBecause ? ' · temporary, kept' : ' · temporary'}</span>{/if}</span>
       {:else if p.remote}<span class="origin" title={`Pushes to github.com/${p.remote}`}>{p.remote}</span>{/if}
-      {#if p.temporary && p.keptBecause}<span class="kept">{p.keptBecause}</span>{/if}
     </button>
     {#if !selecting}
-      {#if onnew}<button type="button" class="start" aria-label={`${startWord} in ${p.name}`} title={startWord === 'New session' ? 'Start a session in this project' : `${startWord} in this project`} onclick={(e) => startCard(p, e.currentTarget)}>
-        <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M12 5v14M5 12h14" /></svg>
-      </button>{/if}
       <button type="button" class="more" aria-label={`More for ${p.name}`} aria-haspopup="menu" aria-expanded={menuFor === p.id}
         aria-controls={menuFor === p.id ? `${id}-menu-${p.id}` : undefined} onclick={(e) => openMenu(p, e.currentTarget)}>
         <svg aria-hidden="true" viewBox="0 0 24 24" fill="currentColor"><circle cx="5" cy="12" r="1.8" /><circle cx="12" cy="12" r="1.8" /><circle cx="19" cy="12" r="1.8" /></svg>
       </button>
+      {#if onnew}<button type="button" class="start" aria-label={`${startWord} in ${p.name}`} title={startWord === 'New session' ? 'Start a session in this project' : `${startWord} in this project`} onclick={(e) => startCard(p, e.currentTarget)}>
+        <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M12 5v14M5 12h14" /></svg>
+      </button>{/if}
     {/if}
     {#if p.note}
       <div class="note" role="note">
@@ -552,9 +556,6 @@
     {/if}
   </div>
   <div class="strip">
-    <button type="button" class="add-icon" aria-label="Add a project" disabled={busy} aria-busy={busy} onclick={(e) => onadd(e.currentTarget)}>
-      <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M12 5v14M5 12h14" /></svg>
-    </button>
     <button type="button" class="manage" bind:this={opener} aria-label={collapsed ? 'Expand the project rail' : toggleName} title={collapsed ? 'Expand the project rail' : toggleName}
       aria-expanded={panelOpen} aria-controls={`${id}-full`} onclick={() => {
         if (collapsed && wide) { expandRail(); return }
@@ -567,6 +568,9 @@
       {/if}
       {#if waiting}<i class="marker" aria-hidden="true"></i>{/if}
     </button>
+    <button type="button" class="add-icon" aria-label="Add a project" disabled={busy} aria-busy={busy} onclick={(e) => onadd(e.currentTarget)}>
+      <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M12 5v14M5 12h14" /></svg>
+    </button>
     {#if selecting}
       <p class="picked-count" title={pickedLine}><span class="vh">{'Chosen: '}</span>{selected.length}</p>
       <!-- Select can start here (a long press on touch), so it can end here too. -->
@@ -574,19 +578,16 @@
         <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M6 6l12 12M18 6L6 18" /></svg>
       </button>
     {/if}
-    {#each projects ?? [] as p (p.id)}
-      {@const wt = worktrees.get(p.id) ?? 0}
+    {#each stripProjects as p, i (p.id)}
       {@const picked = selecting && isPicked(p)}
+      {#if i && groupRank(p) !== groupRank(stripProjects[i - 1])}<span class="rule" aria-hidden="true"></span>{/if}
       <button type="button" class="mini" class:chosen={!selecting && (scopeOfProject(p) || chosen === p.id)} class:picked aria-current={!selecting && chosen === p.id ? 'true' : undefined}
         role={selecting ? 'checkbox' : undefined} aria-checked={selecting ? picked : undefined} aria-disabled={selecting && !picked && full_ ? 'true' : undefined}
         aria-label={label(p)} title={label(p)} style={`--project-colour:${projectColourHex(p.colour)}`}
         onclick={(e) => { if (swallow === p.id && Date.now() < swallowUntil) { swallow = ''; return } if (selecting) toggle(p); else if (onscope) onscope(scopeOfProject(p) ? null : { kind: 'project', id: p.id }); else onchoose(p, e.currentTarget) }}
         oncontextmenu={(e) => cardContextMenu(e, p)} onpointerdown={(e) => pressStart(e, p)} onpointermove={pressMove} onpointerup={pressEnd} onpointercancel={pressEnd} onpointerleave={pressEnd}>
-        <span class="mini-initial" aria-hidden="true">{initial(p.name)}</span>
-        {#if p.baseBranch}<span class="mini-branch" aria-hidden="true">{p.baseBranch}</span>{/if}
-        {#if p.isRepo}<svg class="badge" aria-hidden="true" viewBox="0 0 24 24"><path d="M12 2l10 10-10 10L2 12z" /></svg>{/if}
+        <span class="mini-initial" aria-hidden="true">{monogram(p.name)}</span>
         {#if (running.get(p.id) ?? 0) > 0}<i class="live" aria-hidden="true"></i>{/if}
-        {#if wt}<span class="mini-wt" aria-hidden="true">{wt}</span>{/if}
       </button>
     {/each}
   </div>
@@ -629,7 +630,8 @@
       <button type="button" role="menuitem" onclick={() => { const target = project; pick(o => startCard(target, o)) }}>{startWord} here</button>
       <button type="button" role="menuitem" onclick={() => { const target = project; pick(o => onedit(target, o)) }}>Edit</button>
       <button type="button" role="menuitem" onclick={() => { const target = project; pick(o => onworktrees(target, o)) }}>Worktrees</button>
-      {#if project.temporary && onkeep}<button type="button" role="menuitem" disabled={pending.has(project.id)} onclick={() => { const target = project; closeMenu(true); onkeep?.(target) }}>Keep this project</button>{/if}
+      {#if project.temporary && project.keptBecause}<p class="why" id={`${id}-why`}>{project.keptBecause}</p>{/if}
+      {#if project.temporary && onkeep}<button type="button" role="menuitem" aria-describedby={project.keptBecause ? `${id}-why` : undefined} disabled={pending.has(project.id)} onclick={() => { const target = project; closeMenu(true); onkeep?.(target) }}>Keep this project</button>{/if}
       <button type="button" role="menuitem" disabled={moving || pending.size > 0 || index === 0} onclick={() => { const target = project; closeMenu(true); onmove(target, -1) }}>Move up</button>
       <button type="button" role="menuitem" disabled={moving || pending.size > 0 || index === count - 1} onclick={() => { const target = project; closeMenu(true); onmove(target, 1) }}>Move down</button>
       {#if onmovetogroup}
@@ -658,10 +660,11 @@
   .rail { position: relative; border-right: 1px solid var(--line-soft); align-self: stretch; min-width: 0; line-height: 1.3; }
   .full { position: sticky; top: 0; max-height: 100dvh; overflow-y: auto; padding: 16px 14px; display: flex; flex-direction: column; gap: 12px; min-height: calc(100dvh - 61px); box-sizing: border-box; }
   header { display: flex; align-items: center; }
-  h2 { flex-grow: 1; margin: 0; font: 600 14px/1.3 var(--sans); letter-spacing: 0.01em; color: var(--muted); }
+  h2 { flex-grow: 1; margin: 0; font: 600 14px/1.3 var(--sans); letter-spacing: 0.01em; color: var(--ink); }
   .add { display: flex; align-items: center; gap: 6px; height: 30px; padding: 0 10px; border: 1px solid var(--line-mid); border-radius: 8px; background: transparent; color: var(--ink); font-size: 14px; font-weight: 500; cursor: pointer; }
-  .add svg, .add-icon svg { width: 14px; height: 14px; }
-  .add:hover:not(:disabled), .add-icon:hover:not(:disabled) { border-color: var(--muted); }
+  .add svg { width: 14px; height: 14px; }
+  .add-icon svg { width: 16px; height: 16px; }
+  .add:hover:not(:disabled) { border-color: var(--muted); }
   .add:disabled, .add-icon:disabled { opacity: 0.5; cursor: default; }
   .rail-fold { display: grid; place-items: center; width: 24px; height: 24px; margin: 0 6px 0 0; padding: 0; border: 0; border-radius: 6px; background: transparent; color: var(--muted); cursor: pointer; flex: none; }
   .rail-fold:hover { background: var(--card); color: var(--ink); }
@@ -672,23 +675,23 @@
   .groups { display: flex; flex-direction: column; gap: 8px; }
   .group-block { display: flex; flex-direction: column; gap: 4px; min-width: 0; border-radius: 8px; }
   .group-block.captioned { gap: 6px; }
-  .group-caption { margin: 0 4px; font: 600 14px/1.3 var(--sans); letter-spacing: 0.01em; color: var(--muted); }
+  .group-caption { margin: 0 12px; font: 500 14px/1.3 var(--sans); color: var(--muted); }
   .group-head { display: flex; align-items: center; gap: 2px; padding: 3px 3px 3px 1px; border-radius: 8px; transition: background .15s; }
   .group-head:hover { background: var(--line-soft); }
   .group-fold { flex: none; display: grid; place-items: center; width: 24px; height: 24px; padding: 0; border: 0; border-radius: 6px; background: transparent; color: var(--muted); cursor: pointer; }
   .group-fold:hover { color: var(--ink); }
-  .group-fold svg { width: 12px; height: 12px; transition: transform .16s var(--ease-out, ease); }
-  .folded .group-fold svg { transform: rotate(-90deg); }
+  .group-fold svg { width: 14px; height: 14px; transform: rotate(90deg); transition: transform .16s var(--ease-out); }
+  .folded .group-fold svg { transform: none; }
   .group-name { flex: 1; display: flex; align-items: center; gap: 8px; min-width: 0; padding: 4px 2px; border: 0; border-radius: 6px; background: none; color: var(--ink-soft); font: 600 14px/1.2 var(--sans); text-align: left; cursor: pointer; }
   .group-name:hover { color: var(--ink); }
   .group-name.scoped { color: var(--accent-text); }
   .group-dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--swatch); box-shadow: inset 0 0 0 1px var(--line-deep); }
   .group-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .group-count { flex: none; margin-left: 1px; padding: 0 6px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg-sunk); color: var(--muted); font: 500 14px/16px var(--sans); font-variant-numeric: tabular-nums; }
-  .group-more { flex: none; display: grid; place-items: center; width: 24px; height: 24px; padding: 0; border: 0; border-radius: 6px; background: transparent; color: var(--muted); cursor: pointer; opacity: 0; }
+  .group-count { flex: none; color: var(--muted); font: 400 14px/16px var(--sans); font-variant-numeric: tabular-nums; }
+  .group-more { flex: none; display: grid; place-items: center; width: 28px; height: 28px; padding: 0; border: 0; border-radius: 6px; background: transparent; color: var(--muted); cursor: pointer; opacity: 0; }
   .group-head:hover .group-more, .group-more:focus-visible, .group-more[aria-expanded='true'] { opacity: 1; }
   .group-more svg { width: 14px; height: 14px; }
-  .group-block > .items { margin-left: 10px; padding-left: 8px; border-left: 2px solid var(--line-soft); }
+  section.group-block > .items { margin-left: 12px; padding-left: 4px; border-left: 1px solid var(--line-soft); }
   .group-empty { margin-left: 10px; padding: 12px 10px; border: 1px dashed var(--line-mid); border-radius: 8px; color: var(--muted); font-size: 14px; text-align: center; transition: border-color .15s, background .15s, color .15s; }
   .group-empty.active { border-color: var(--accent); color: var(--accent-text); background: var(--accent-wash); }
   .group-block.drop-group > .group-head { background: var(--accent-wash); }
@@ -701,38 +704,44 @@
   .card[draggable='true'] { cursor: grab; }
   .item.dragging .card { cursor: grabbing; }
   .item { position: relative; display: flex; flex-direction: column; gap: 3px; }
-  .card { display: flex; flex-direction: column; gap: 2px; width: 100%; padding: 7px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--card); color: var(--ink); font: inherit; text-align: left; cursor: pointer; }
+  .card { display: flex; flex-direction: column; gap: 1px; width: 100%; padding: 6px 8px 7px 11px; border: 1px solid var(--line); border-radius: 8px; background: var(--card); color: var(--ink); font: inherit; text-align: left; cursor: pointer; }
   .card:hover { border-color: var(--line-strong); }
   .card.chosen, .card.scoped { border-color: var(--accent); }
   .card.scoped { box-shadow: inset 0 0 0 1px var(--accent); }
-  .top { display: flex; align-items: center; gap: 8px; min-width: 0; padding-right: 58px; }
-  .icon { width: 14px; height: 14px; flex: none; }
-  .grip { flex: none; display: grid; place-items: center; width: 9px; height: 14px; margin-left: -2px; color: var(--faint); opacity: 0; transition: opacity .15s; }
+  .top { display: flex; align-items: center; gap: 8px; min-width: 0; min-height: 26px; padding-right: 54px; }
+  /* Every line starts under the name: one column of marks, one of words. */
+  .meta, .detail, .origin { padding-left: 24px; }
+  .icon { width: 14px; height: 14px; margin: 0 1px; flex: none; }
+  /* The drag handle waits in the card's own margin, so it takes no room from the name. */
+  .grip { position: absolute; top: 13px; left: 2px; display: grid; place-items: center; width: 9px; height: 14px; color: var(--faint); opacity: 0; transition: opacity .15s; }
   .grip svg { width: 8px; height: 12px; }
   .item:hover .grip, .card:focus-visible .grip { opacity: 1; }
   .icon.repo { fill: var(--repo); }
   .icon.folder { color: var(--muted); }
+  /* A project's own colour is worn by its mark. */
+  .icon.repo.coloured { fill: var(--project-colour); }
+  .icon.folder.coloured { color: var(--project-colour); }
   /* A project's name is shown in full, over as many lines as it needs: two names that start the same must stay apart. */
   .name { flex: 1 1 auto; min-width: 0; font-weight: 600; line-height: 1.35; overflow-wrap: anywhere; }
   /* No pill around the machine: the compact row reads as one muted meta line. */
   .tag { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 14px; color: var(--muted); }
-  .meta { display: flex; align-items: center; gap: 6px; min-width: 0; font-size: 14px; color: var(--muted); }
-  .branch { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--mono); }
+  .meta { display: flex; align-items: center; min-width: 0; font-size: 14px; color: var(--muted); }
+  .meta > :not(:first-child)::before { content: '·'; margin: 0 5px; color: var(--muted); font-family: var(--sans); }
+  .branch { flex: 0 10 auto; min-width: 3ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--mono); }
   /* Where a project from GitHub came from, on a line of its own so the machine and branch keep their room. */
-  /* Why reet left a temporary project in place: two lines at most, the whole sentence in the card's menu label. */
-  .kept { display: -webkit-box; -webkit-line-clamp: 2; line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; font-size: 14px; color: var(--muted); overflow-wrap: anywhere; }
-  .temporary { font-family: var(--sans); }
-  .origin { display: block; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--mono); font-size: 14px; color: var(--muted); }
+  .origin { display: block; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 14px; color: var(--muted); }
   .state { flex: none; }
   .detail { display: block; min-width: 0; font-size: 14px; color: var(--muted); font-variant-numeric: tabular-nums; }
-  .state.good { color: var(--good); }
+  .state.good { color: var(--good); font-weight: 500; }
   .state.warn { color: var(--warn); }
-  .wt { margin-left: auto; flex: none; white-space: nowrap; font-variant-numeric: tabular-nums; }
+  .wt { flex: none; white-space: nowrap; font-variant-numeric: tabular-nums; }
   /* The card's menu button shows on hover or keyboard focus with a mouse, and always on touch. */
-  .more, .start { position: absolute; top: 6px; display: grid; place-items: center; width: 26px; height: 26px; padding: 0; border: 1px solid var(--line); border-radius: 8px; background: var(--card-raised); color: var(--ink-soft); cursor: pointer; opacity: 0; }
-  .more { right: 6px; }
+  .more, .start { position: absolute; top: 5px; display: grid; place-items: center; width: 28px; height: 28px; padding: 0; border: 0; border-radius: 6px; background: transparent; color: var(--muted); cursor: pointer; opacity: 0; }
+  .more:hover, .start:hover, .more[aria-expanded='true'] { background: var(--tint); color: var(--ink); }
+  .more { right: 34px; }
+  .item:not(:has(.start)) .more { right: 5px; }
   /* The + is always in reach: it is the one press that starts a session in this project. */
-  .start { right: 38px; opacity: 1; }
+  .start { right: 5px; opacity: 1; }
   .more svg, .start svg { width: 15px; height: 15px; }
   .item:hover .more, .more:focus-visible, .start:focus-visible, .more[aria-expanded='true'] { opacity: 1; }
   .menu { position: fixed; z-index: 30; min-width: 198px; display: flex; flex-direction: column; padding: 4px; border: 1px solid var(--line-strong); border-radius: 8px; background: var(--card-raised); box-shadow: 0 12px 30px var(--scrim); }
@@ -740,8 +749,9 @@
   .menu button:hover:not(:disabled), .menu button:focus-visible { background: var(--line-soft); }
   .menu button:disabled { color: var(--faint); cursor: default; }
   .menu .danger { color: var(--bad); }
-  .identity { flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--project-colour); }
   .colour-label { display: block; padding: 4px 12px 1px; color: var(--muted); font-size: 14px; }
+  /* Why reet left a temporary project in place, in full: its card only says that it did. */
+  .why { max-width: 236px; margin: 4px 0; padding: 6px 12px; border-top: 1px solid var(--line-soft); color: var(--muted); font-size: 14px; line-height: 1.4; overflow-wrap: anywhere; }
   .colours { display: flex; gap: 8px; padding: 4px 12px 6px; }
   .menu .colours button { flex: none; width: 20px; height: 20px; min-height: 0; padding: 0; border: 1px solid var(--line-strong); border-radius: 50%; background: var(--swatch); color: var(--ink); font-size: 14px; line-height: 1; }
   .menu .colours button[aria-checked='true'] { box-shadow: 0 0 0 2px var(--accent); }
@@ -759,9 +769,9 @@
   .none { margin: 0; color: var(--muted); font-size: 14px; }
   .strip { display: none; }
   /* Select: the cards are checkboxes, with a tick box where the menu button was. */
-  .head-more { display: grid; place-items: center; width: 30px; height: 30px; margin-right: 8px; padding: 0; border: 1px solid var(--line-mid); border-radius: 8px; background: transparent; color: var(--ink-soft); cursor: pointer; }
+  .head-more { display: grid; place-items: center; width: 30px; height: 30px; margin-right: 6px; padding: 0; border: 0; border-radius: 6px; background: transparent; color: var(--muted); cursor: pointer; }
   .head-more svg { width: 16px; height: 16px; }
-  .head-more[aria-expanded='true'] { border-color: var(--muted); }
+  .head-more:hover, .head-more[aria-expanded='true'] { background: var(--tint); color: var(--ink); }
   .picking { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
   .picking p { margin: 0; font-size: 14px; color: var(--ink-soft); }
   .tick { flex: none; display: grid; place-items: center; width: 16px; height: 16px; border: 1.5px solid var(--line-deep); border-radius: 4px; color: var(--accent-ink); }
@@ -784,60 +794,40 @@
     /* The card already keeps its content clear of the two buttons, so the top row needs no room of its own. */
     .top { padding-right: 0; }
     .more, .start { opacity: 1; top: 50%; transform: translateY(-50%); width: 44px; height: 44px; border: 0; background: transparent; }
-    .more { right: 4px; }
-    .start { right: 48px; }
+    .start { right: 4px; }
+    .item:has(.start) .more { right: 48px; }
+    .item:not(:has(.start)) .more { right: 4px; }
     .item:has(.note) .more, .item:has(.note) .start { top: 4px; transform: none; }
     .menu { top: 52px; }
     .menu button { min-height: 44px; }
     .ghost { min-height: 44px; }
   }
-  /* 1100 to 1239 px: a 56 px strip with the same cards as buttons, each named in full. */
+  /* The 56 px strip: one tile a project, with two letters of its name on its colour and a dot while something runs there.
+     Each is named in full to a pointer and a screen reader. */
+  .add-icon, .manage, .mini { position: relative; flex-shrink: 0; display: grid; place-items: center; width: 40px; min-height: 40px; padding: 0; border: 1px solid transparent; border-radius: 8px; background: transparent; color: var(--muted); font: 600 14px/1.2 var(--sans); cursor: pointer; }
+  .manage svg { width: 16px; height: 16px; }
+  .add-icon:hover:not(:disabled), .manage:hover { background: var(--tint); color: var(--ink); }
+  .manage[aria-expanded='true'] { border-color: var(--accent); }
+  .marker { position: absolute; top: 4px; right: 4px; width: 8px; height: 8px; border-radius: 50%; background: var(--accent-text); }
+  .mini { border-color: var(--line); background: color-mix(in srgb, var(--project-colour) 18%, var(--card)); color: var(--ink); }
+  .mini:hover { border-color: var(--line-deep); }
+  .mini.chosen, .mini.picked { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
+  .mini[aria-disabled='true'] { opacity: 0.55; }
+  .live { position: absolute; top: -3px; right: -3px; width: 10px; height: 10px; border: 2px solid var(--bg); border-radius: 50%; background: var(--good); }
+  .rule { flex-shrink: 0; width: 24px; height: 1px; background: var(--line-strong); }
+  /* Select's count under the toggle: how many are chosen. */
+  .picked-count { margin: 0; min-width: 28px; padding: 1px 6px; border-radius: 6px; background: var(--accent); color: var(--accent-ink); font: 600 14px/18px var(--sans); font-variant-numeric: tabular-nums; text-align: center; }
+  @media (pointer: coarse) { .add-icon, .manage, .mini { width: 44px; min-height: 44px; } }
+  /* 1100 to 1239 px: always the strip; the full rail opens over the page from it. */
   @media (min-width: 1100px) and (max-width: 1239px) {
     .full { display: none; }
-    .strip { position: sticky; top: 0; display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 16px 0; min-height: calc(100dvh - 61px); box-sizing: border-box; }
-    .add-icon, .manage, .mini { position: relative; display: grid; place-items: center; width: 40px; min-height: 40px; padding: 0; border: 1px solid var(--line-mid); border-radius: 8px; background: var(--card); color: var(--ink); font: inherit; font-weight: 600; cursor: pointer; }
-    .add-icon, .manage { background: transparent; }
-    .manage svg { width: 16px; height: 16px; }
-    .manage[aria-expanded='true'] { border-color: var(--accent); }
-    .marker { position: absolute; top: -3px; right: -3px; width: 8px; height: 8px; border-radius: 50%; background: var(--accent-text); border: 2px solid var(--bg); }
-    /* Each project: its initial, then its base branch (mono, cut short; the whole is in the button's name), the repository
-       diamond, a running dot and the worktrees in use as a small count. */
-    .mini { width: 44px; padding: 4px 0; gap: 1px; align-content: center; }
-    .mini-initial { font-size: 14px; line-height: 1.2; }
-    .mini-branch { max-width: 40px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 400 14px/1.2 var(--mono); color: var(--muted); }
-    .mini.chosen, .mini.picked { border-color: var(--accent); }
-    .mini.picked { box-shadow: inset 0 0 0 1px var(--accent); }
-    .mini[aria-disabled='true'] { opacity: 0.55; }
-    /* Select's count under the toggle: how many are chosen. */
-    .picked-count { margin: 0; min-width: 28px; padding: 1px 6px; border-radius: 6px; background: var(--accent); color: var(--accent-ink); font: 600 14px/18px var(--sans); font-variant-numeric: tabular-nums; text-align: center; }
-    .badge { position: absolute; top: 3px; left: 3px; width: 8px; height: 8px; fill: var(--repo); }
-    .live { position: absolute; top: 4px; right: 4px; width: 7px; height: 7px; border-radius: 50%; background: var(--good); }
-    .mini-wt { position: absolute; bottom: -5px; right: -5px; min-width: 15px; height: 15px; padding: 0 3px; box-sizing: border-box; border: 1px solid var(--line-strong); border-radius: 6px; background: var(--card-raised); color: var(--ink-soft); font: 500 14px/13px var(--sans); font-variant-numeric: tabular-nums; text-align: center; }
-    /* The full rail, opened over the page from the strip. */
+    .strip { position: sticky; top: 0; display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 14px 0; min-height: calc(100dvh - 61px); box-sizing: border-box; }
     .rail.open .full { display: flex; position: fixed; z-index: 20; top: 0; left: 0; box-sizing: content-box; width: 301px; padding-left: env(safe-area-inset-left, 0px); height: 100dvh; max-height: none; min-height: 0; background: var(--bg); border-right: 1px solid var(--line-soft); box-shadow: 12px 0 40px var(--scrim); }
   }
-  @media (pointer: coarse) and (min-width: 1100px) and (max-width: 1239px) { .add-icon, .manage { width: 44px; min-height: 44px; } .mini { min-height: 44px; } }
-  /* A wide desktop rail folded to its 56 px strip: the same strip the
-     1100-1239 px layout uses, with the toggle opening it again. */
+  /* A wide desktop rail folded to the same strip, with the toggle opening it again. */
   @media (min-width: 1240px) {
-    .rail.collapsed { border-right-color: var(--line-soft); }
     .rail.collapsed .full { display: none; }
-    .rail.collapsed .strip { position: sticky; top: 0; display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 16px 0; min-height: calc(100dvh - 61px); box-sizing: border-box; }
-    .rail.collapsed .add-icon, .rail.collapsed .manage, .rail.collapsed .mini { position: relative; display: grid; place-items: center; width: 40px; min-height: 40px; padding: 0; border: 1px solid var(--line-mid); border-radius: 8px; background: var(--card); color: var(--ink); font: inherit; font-weight: 600; cursor: pointer; }
-    .rail.collapsed .add-icon, .rail.collapsed .manage { background: transparent; }
-    .rail.collapsed .manage svg { width: 16px; height: 16px; }
-    .rail.collapsed .manage[aria-expanded='true'] { border-color: var(--accent); }
-    .rail.collapsed .marker { position: absolute; top: -3px; right: -3px; width: 8px; height: 8px; border-radius: 50%; background: var(--accent-text); border: 2px solid var(--bg); }
-    .rail.collapsed .mini { width: 44px; padding: 4px 0; gap: 1px; align-content: center; }
-    .rail.collapsed .mini-initial { font-size: 14px; line-height: 1.2; }
-    .rail.collapsed .mini-branch { max-width: 40px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 400 14px/1.2 var(--mono); color: var(--muted); }
-    .rail.collapsed .mini.chosen, .rail.collapsed .mini.picked { border-color: var(--accent); }
-    .rail.collapsed .mini.picked { box-shadow: inset 0 0 0 1px var(--accent); }
-    .rail.collapsed .mini[aria-disabled='true'] { opacity: 0.55; }
-    .rail.collapsed .picked-count { margin: 0; min-width: 28px; padding: 1px 6px; border-radius: 6px; background: var(--accent); color: var(--accent-ink); font: 600 14px/18px var(--sans); font-variant-numeric: tabular-nums; text-align: center; }
-    .rail.collapsed .badge { position: absolute; top: 3px; left: 3px; width: 8px; height: 8px; fill: var(--repo); }
-    .rail.collapsed .live { position: absolute; top: 4px; right: 4px; width: 7px; height: 7px; border-radius: 50%; background: var(--good); }
-    .rail.collapsed .mini-wt { position: absolute; bottom: -5px; right: -5px; min-width: 15px; height: 15px; padding: 0 3px; box-sizing: border-box; border: 1px solid var(--line-strong); border-radius: 6px; background: var(--card-raised); color: var(--ink-soft); font: 500 14px/13px var(--sans); font-variant-numeric: tabular-nums; text-align: center; }
+    .rail.collapsed .strip { position: sticky; top: 0; display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 14px 0; min-height: calc(100dvh - 61px); box-sizing: border-box; }
   }
   @media (max-width: 1239px) { .rail-fold { display: none; } }
   /* Tablet and phone: the rail is a section on the Sessions screen, with the same cards. */
@@ -850,7 +840,7 @@
     .rail.sessions .add { height: 44px; padding: 0 14px; border-color: var(--line-strong); border-radius: 8px; font-size: 15px; }
   }
   /* The narrowest screens: a project's meta wraps to a second line rather than cutting machine and branch to fragments. */
-  @media (max-width: 374px) { .meta { flex-wrap: wrap; row-gap: 0; } .wt { margin-left: 0; } }
+  @media (max-width: 374px) { .meta { flex-wrap: wrap; row-gap: 0; } }
   /* Inside the workspace navigation panel the rail is a section, not a column: the panel owns the width and the scroll,
      and folding it hides the list while the heading, Add and the fold button stay. */
   .rail.embedded { border-right: 0; align-self: auto; }
@@ -858,5 +848,4 @@
   .rail.embedded .strip { display: none; }
   .rail.embedded .rail-fold { display: grid; }
   .rail.embedded.collapsed .full { display: flex; }
-  .rail.embedded .group-block > .items { margin-left: 6px; padding-left: 6px; }
 </style>

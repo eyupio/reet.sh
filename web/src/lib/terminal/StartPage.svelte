@@ -3,8 +3,7 @@
   import InterfaceMark from '../sessions/InterfaceMark.svelte'
   import { HELD_SENTENCE, STOPPED_LINE, heldWork, statusLabel, stoppedWaiting, type SessionStatus } from '../sessionStatus'
   import type { HealthResponse, SessionStart, TerminalMachine, TerminalSession } from './api'
-  import { fresh, percent } from './health'
-  import type { MachineRow } from './machineRows'
+  import { machineResources, type MachineRow } from './machineRows'
   import { startLine, startTone } from './starts'
 
   // Sessions with no session open: what is running, to go back to, then a card for each machine, which opens a shell
@@ -37,12 +36,14 @@
   const SHOWN = 8
   const failed = $derived(starts.filter(start => start.state === 'failed')), going = $derived(starts.filter(start => start.state !== 'failed'))
   const live = $derived(running.length + going.length)
-  function facts(row: MachineRow) {
-    const reading = health?.machines.find(m => m.agentId === row.agentId)
-    const memory = fresh(reading, now) ? percent(reading?.connection?.report?.memory.totalBytes, reading?.connection?.report?.memory.availableBytes) : null
-    return [machines.find(m => m.agentId === row.agentId)?.capabilities?.osUser, row.cpu !== null && `CPU ${row.cpu}%`, memory !== null && `Memory ${Math.floor(memory)}%`].filter(Boolean).join(' · ')
+  function osUserOf(row: MachineRow) {
+    return machines.find(m => m.agentId === row.agentId)?.capabilities?.osUser
+  }
+  function resourcesOf(row: MachineRow) {
+    return machineResources(health?.machines.find(m => m.agentId === row.agentId), now)
   }
   const count = (n: number) => n === 0 ? 'Nothing running' : n === 1 ? '1 session running' : `${n} sessions running`
+  const levelWord = { normal: '', high: 'High', critical: 'Critical' } as const
 </script>
 
 {#snippet startRows(list: SessionStart[])}
@@ -87,11 +88,33 @@
       <h3 id={`${id}-shell`}>Open a shell on</h3>
       <ul class="cards">
         {#each rows as row (row.agentId)}
+          {@const user = osUserOf(row)}
+          {@const resources = row.word ? [] : resourcesOf(row)}
+          {@const runningCount = sessionsOn(row.agentId)}
+          {@const busy = starting.has(row.agentId)}
           <!-- The second click of a double-click is the same press. -->
-          <li><button type="button" class="card" disabled={!!row.word} aria-busy={starting.has(row.agentId) || undefined} onclick={event => { if (event.detail < 2) onshell(row.agentId) }}>
-            <span class="host"><span class="online" class:on={row.online} aria-hidden="true"></span><b>{row.host}</b></span>
-            {#if row.word}<span class="why">{row.why}</span>
-            {:else}<span>{facts(row)}</span><span>{starting.has(row.agentId) ? 'Starting…' : count(sessionsOn(row.agentId))}</span>{/if}
+          <li><button type="button" class="card" disabled={!!row.word} aria-busy={busy || undefined} onclick={event => { if (event.detail < 2) onshell(row.agentId) }}>
+            <span class="head">
+              <span class="host"><span class="online" class:on={row.online} aria-hidden="true"></span><b>{row.host}</b></span>
+              {#if !row.word && user}<span class="user">{user}</span>{/if}
+            </span>
+            {#if row.word}
+              <span class="why">{row.why}</span>
+            {:else}
+              {#if resources.length}
+                <span class="metrics">
+                  {#each resources as item (item.label)}
+                    {@const word = item.count && item.level !== 'normal' ? 'Full' : levelWord[item.level]}
+                    <span class="metric" data-level={item.level} title={[`${item.label} ${item.count ?? `${item.used}%`}`, word].filter(Boolean).join(' · ')}>
+                      <span class="metric-label">{item.label}</span>
+                      <span class="metric-value">{#if item.count}{item.count}{:else}{item.used}<span class="metric-unit">%</span>{/if}{#if word}<span class="vh"> ({word})</span>{/if}</span>
+                      <span class="meter" aria-hidden="true"><span class="meter-fill" class:nonzero={item.used > 0} style:width={`${item.used}%`}></span></span>
+                    </span>
+                  {/each}
+                </span>
+              {/if}
+              <span class="foot" class:active={runningCount > 0 && !busy} class:busy>{busy ? 'Starting…' : count(runningCount)}</span>
+            {/if}
           </button></li>
         {/each}
       </ul>
@@ -124,19 +147,53 @@
   .where { flex: none; max-width: 45%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); }
   [data-status='waiting'] .where { color: var(--status-waiting); font-weight: 600; }
   .more { margin: 8px 0 0; color: var(--muted); font-size: 14px; }
-  .cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 240px), 1fr)); gap: 12px; }
+  .cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 260px), 1fr)); gap: 14px; }
   .cards li { display: grid; }
-  .card { display: flex; flex-direction: column; gap: 6px; min-width: 0; min-height: 96px; padding: 14px 16px; border: 1px solid var(--line); border-radius: 10px; background: var(--card); color: var(--muted); font: 14px/1.35 var(--sans); text-align: left; cursor: pointer; }
-  .card:hover:not(:disabled) { border-color: var(--accent-text); }
-  .card:focus-visible { outline: 2px solid var(--accent-text); outline-offset: 2px; }
-  .card:disabled { cursor: default; background: none; }
-  .host { display: flex; align-items: center; gap: 9px; min-width: 0; color: var(--ink); font-size: 16px; }
-  .host b { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+  .card { display: flex; flex-direction: column; gap: 14px; min-width: 0; min-height: 96px; padding: 16px; border: 1px solid var(--line); border-radius: 12px; background: var(--card); color: var(--muted); font: 14px/1.35 var(--sans); text-align: left; cursor: pointer; }
+  .card:hover:not(:disabled) { border-color: var(--accent-text); background: var(--card-raised); box-shadow: var(--shadow); }
+  .card:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+  .card[aria-busy='true'] { cursor: progress; }
+  .card:disabled { cursor: default; background: none; border-color: var(--line-soft); }
+  .head { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; min-width: 0; }
+  .host { flex: 1 1 auto; display: flex; align-items: center; gap: 9px; min-width: 0; color: var(--ink); font-size: 16px; line-height: 1.25; }
+  .host b { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; letter-spacing: -0.01em; }
+  .user { flex: 0 1 auto; max-width: 42%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 400 14px/1.25 var(--mono); color: var(--muted); }
   .card:disabled .host { color: var(--ink-soft); }
   .online { flex: none; width: 8px; height: 8px; box-sizing: border-box; border: 2px solid var(--muted); border-radius: 50%; }
   .online.on { border-color: var(--status-working); background: var(--status-working); }
+  .why { margin: 0; color: var(--muted); line-height: 1.45; }
+  .metrics { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+  /* A fourth figure does not fit beside the others on a card. */
+  .metrics:has(> :nth-child(4)) { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .metric { display: grid; gap: 3px; min-width: 0; }
+  .metric-label { font-size: 14px; line-height: 1.2; font-weight: 400; color: var(--muted); }
+  .metric-value { font-size: 16px; line-height: 1.2; font-weight: 600; font-variant-numeric: tabular-nums; letter-spacing: -0.01em; color: var(--ink); }
+  .metric-unit { font-size: 14px; font-weight: 400; color: var(--muted); }
+  .meter { display: block; height: 4px; margin-top: 3px; border-radius: 999px; background: var(--line); overflow: hidden; }
+  .meter-fill { display: block; height: 100%; border-radius: inherit; background: var(--good); }
+  .meter-fill.nonzero { min-width: 4px; }
+  .metric[data-level='high'] .metric-value,
+  .metric[data-level='high'] .metric-unit { color: var(--warn); }
+  .metric[data-level='high'] .meter { background: color-mix(in srgb, var(--warn) 18%, var(--line)); }
+  .metric[data-level='high'] .meter-fill { background: var(--warn); }
+  .metric[data-level='critical'] .metric-value,
+  .metric[data-level='critical'] .metric-unit { color: var(--bad); }
+  .metric[data-level='critical'] .meter { background: color-mix(in srgb, var(--bad) 18%, var(--line)); }
+  .metric[data-level='critical'] .meter-fill { background: var(--bad); }
+  .foot { margin-top: auto; padding-top: 10px; border-top: 1px solid var(--line-soft); font-size: 14px; line-height: 1.3; font-variant-numeric: tabular-nums; color: var(--muted); }
+  .foot.active { color: var(--ink-soft); }
+  .foot.busy { color: var(--accent-text); font-weight: 500; }
   .others { display: flex; flex-wrap: wrap; gap: 10px; }
   .vh { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  @media (prefers-reduced-motion: no-preference) {
+    .card { transition: border-color 160ms var(--ease-out), background-color 160ms var(--ease-out), box-shadow 160ms var(--ease-out), transform 160ms var(--ease-out); }
+    .card:active:not(:disabled) { transform: scale(0.99); }
+    .meter-fill { transition: width 320ms var(--ease-out), background-color 160ms var(--ease-out); }
+  }
+  @media (forced-colors: active) {
+    .meter { border: 1px solid CanvasText; }
+    .meter-fill { background: Highlight; }
+  }
   /* Where a title and its machine do not fit on one line, the machine goes under it. */
   @container (max-width: 560px) {
     .inner { gap: 22px; padding: 20px 14px 28px; }

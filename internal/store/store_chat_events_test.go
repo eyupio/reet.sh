@@ -58,3 +58,32 @@ func TestTerminalChatTranscriptRefusesInvalidEvents(t *testing.T) {
 		t.Fatal("invalid session accepted")
 	}
 }
+
+// The ring folds the later states of one message or tool call into the event that started it, so that event's row is
+// stored again as it grows. A row for anything else is never replaced.
+func TestAppendTerminalChatEventsRewritesOnlyTheSameMessageOrToolCall(t *testing.T) {
+	s, uid, _, _ := terminalFixture(t)
+	const session = "chat-session-0001"
+	for _, step := range []struct{ event, want string }{
+		{`{"kind":"tool","toolCallId":"call_1","status":"pending"}`, `{"kind":"tool","toolCallId":"call_1","status":"pending"}`},
+		{`{"kind":"tool","toolCallId":"call_1","status":"completed"}`, `{"kind":"tool","toolCallId":"call_1","status":"completed"}`},
+		{`{"kind":"tool","toolCallId":"call_2","status":"pending"}`, `{"kind":"tool","toolCallId":"call_1","status":"completed"}`},
+		{`{"kind":"user","text":"hello"}`, `{"kind":"tool","toolCallId":"call_1","status":"completed"}`},
+	} {
+		if err := s.AppendTerminalChatEventFor(uid, session, 1, 1, []byte(step.event)); err != nil {
+			t.Fatal(err)
+		}
+		events, err := s.TerminalChatEventsFor(uid, session)
+		if err != nil || len(events) != 1 || string(events[0].Event) != step.want {
+			t.Fatalf("after %s: %d events, %v", step.event, len(events), err)
+		}
+	}
+	for _, text := range []string{"first", "second"} {
+		if err := s.AppendTerminalChatEventFor(uid, session, 2, 1, []byte(`{"kind":"user","text":"`+text+`"}`)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if events, err := s.TerminalChatEventsFor(uid, session); err != nil || len(events) != 2 || string(events[1].Event) != `{"kind":"user","text":"first"}` {
+		t.Fatalf("a message was replaced: %v", err)
+	}
+}

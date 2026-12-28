@@ -1025,8 +1025,8 @@ try {
   }
  }
 
- // A temporary project (a repository cloned for one start) says so on its card, and why reet has left it in place; Keep
- // this project makes it an ordinary project. Home's rail on a desktop, the Sessions screen's on a phone.
+ // A temporary project (a repository cloned for one start) says so on its card, and its menu says why reet has left it in place;
+ // Keep this project makes it an ordinary project. Home's rail on a desktop, the Sessions screen's on a phone.
  for (const screen of [{width:1280, theme:'light'}, {width:390, height:780, theme:'dark', touch:true}]) {
   if (!run(`temporary project (${screen.width} px)`)) continue
   const KEPT = "The clone on studio is kept: it holds work that isn't on GitHub."
@@ -1036,12 +1036,14 @@ try {
   await page.goto(railPage(screen))
   const card = page.getByRole('button',{name:/^reet\.sh, studio, from GitHub eyupio\/reet\.sh, temporary/}).first()
   await expect(card).toBeVisible()
-  await expect(card).toContainText('eyupio/reet.sh · temporary')
-  await expect(card).toContainText(KEPT)
+  await expect(card).toContainText('eyupio/reet.sh · temporary, kept')
   const more = page.getByRole('button',{name:'More for reet.sh',exact:true}).first()
   await more.scrollIntoViewIfNeeded()
   await more.click()
-  await page.getByRole('menu',{name:'reet.sh'}).getByRole('menuitem',{name:'Keep this project',exact:true}).click()
+  const keep = page.getByRole('menu',{name:'reet.sh'}).getByRole('menuitem',{name:'Keep this project',exact:true})
+  await expect(page.getByRole('menu',{name:'reet.sh'})).toContainText(KEPT)
+  await expect(keep).toHaveAccessibleDescription(KEPT)
+  await keep.click()
   await expect(page.getByText("Kept reet.sh. reet won't remove it or its clone.",{exact:true})).toBeVisible()
   expect(keeps).toEqual(['POST'])
   await expect(page.getByRole('button',{name:/^reet\.sh, studio, from GitHub eyupio\/reet\.sh, main/}).first()).not.toContainText('temporary')

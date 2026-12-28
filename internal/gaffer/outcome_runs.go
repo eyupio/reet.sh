@@ -180,6 +180,9 @@ type OutcomeInput struct {
 	// It is for a client that may not hear back: the browser keeps one per
 	// approval, so a second click after a lost answer is the same request.
 	RequestID string `json:"requestId"`
+	// Issue is the GitHub issue of the project's repository the person started
+	// from. The repository is always the project's own.
+	Issue *store.GafferIssue `json:"issue,omitempty"`
 	// Template is the template version this plan was built from, set only by
 	// a template launch and recorded on the outcome.
 	Template *store.GafferTemplateRef `json:"-"`
@@ -474,6 +477,9 @@ func stagePrompt(o store.GafferOutcome, item store.GafferOutcomeSession, n int) 
 	} else {
 		end += "\n\nThis stage is finished when you have left " + stageDeliverable[stage.Kind] + ". Then stop and say so in one short message."
 	}
+	if stage.Kind == "pr" && o.Issue != nil {
+		end += issueLink(*o.Issue, len(o.Sessions) == 1)
+	}
 	if len(later) > 0 {
 		// Named once each: the later parts of this stage are the same kind.
 		var names []string
@@ -521,6 +527,18 @@ func stagePrompt(o store.GafferOutcome, item store.GafferOutcomeSession, n int) 
 	text += tail
 	base := text + clipTo(brief, briefRoom) + end
 	return base + outcomeImagesSuffix(base, o.Images), true
+}
+
+// issueLink has the pull request name the issue the outcome was started from.
+// It closes the issue when merged only if it is the outcome's one pipeline: the
+// first of several would close an issue that is half done. The repository is
+// named, so a pull request raised on another one never closes its own #N.
+func issueLink(issue store.GafferIssue, only bool) string {
+	name := issue.Repo + "#" + strconv.Itoa(issue.Number)
+	if only {
+		return "\n\nThis work was started from GitHub issue " + name + ". Put “Closes " + name + "” on a line of its own in the pull request's description. Write nothing on the issue itself."
+	}
+	return "\n\nThis work is one of several pipelines for GitHub issue " + name + ". Put “For " + name + "” on a line of its own in the pull request's description, and never “Closes”, “Fixes” or “Resolves” before it: merging this one must not close the issue. Write nothing on the issue itself."
 }
 
 // clipTo cuts text to at most limit bytes on a character boundary, marking
@@ -749,6 +767,19 @@ func (s *Service) planOutcome(uid int64, in OutcomeInput) (o store.GafferOutcome
 		return o, false, invalid("pullLatest", "Choose GitHub's latest code, this machine's copy, or the project's default.")
 	}
 	o = store.GafferOutcome{ID: id, Objective: objective, AgentID: project.Host, ProjectID: project.ID, ProjectName: project.Name, Dir: project.Dir, Tool: in.Tool, Model: model, Effort: effort, Provider: providerSource, Trust: in.Trust, Yolo: in.Yolo, PullLatest: in.PullLatest, Images: append([]string(nil), in.Images...), Automation: in.Automation, ControllerID: in.ControllerID, EachInVM: in.EachInVM, BalanceBelow: balanceBelow, AutoReport: in.AutoReport, ProviderID: provider.ID, MaxReviews: in.MaxReviews, Hours: in.Hours, Sessions: sessions, UsedKeys: outcomeSessionKeys(sessions)}
+	if in.Issue != nil {
+		if in.Issue.Number < 1 || !strings.EqualFold(in.Issue.Repo, project.Repo()) {
+			return o, false, invalid("issue", "That GitHub issue is not from this project's repository.")
+		}
+		title := strings.TrimSpace(in.Issue.Title)
+		if !terminalproto.ValidIssueTitle(title) {
+			return o, false, invalid("issue", "That GitHub issue's title is not valid.")
+		}
+		if len(in.Issue.Revision) > 64 || strings.Trim(in.Issue.Revision, "0123456789abcdef") != "" {
+			return o, false, invalid("issue", "That GitHub issue's revision is not valid.")
+		}
+		o.Issue = &store.GafferIssue{Repo: project.Repo(), Number: in.Issue.Number, Title: title, Revision: in.Issue.Revision}
+	}
 	if in.Template != nil {
 		o.TemplateID, o.TemplateVersion, o.TemplateName = in.Template.ID, in.Template.Version, in.Template.Name
 	}
@@ -1813,7 +1844,9 @@ func (s *Service) advancePipeline(ctx context.Context, o store.GafferOutcome, it
 	if stage.Kind == "merge" && awaitsDelivery(item) {
 		return review(func(row *store.GafferOutcomeSession) { row.Stage = next })
 	}
-	if stage.Kind == "merge" && !item.MergeApproved && !MergesByItself(o, item) {
+	// A merge stage that already ran may have merged: its start asks GitHub
+	// first, and waits for the same approval when it has not.
+	if stage.Kind == "merge" && stage.StartedAt == 0 && !item.MergeApproved && !MergesByItself(o, item) {
 		return set("ready_to_merge", mergeWaitNote(item), func(row *store.GafferOutcomeSession) { row.Stage = next })
 	}
 	if _, err := s.chatPrincipal(uid); err != nil {
@@ -1997,18 +2030,17 @@ func (s *Service) runOutcomeSession(ctx context.Context, o store.GafferOutcome, 
 			}
 			return err == nil
 		}
-		if stage.Kind == "merge" && !item.MergeApproved && !MergesByItself(o, item) {
-			return fail("ready_to_merge", mergeWaitNote(item))
-		}
+		waits := stage.Kind == "merge" && !item.MergeApproved && !MergesByItself(o, item)
 		// A merge that may not start now asks GitHub nothing meanwhile.
-		if stage.Kind == "merge" && item.SessionID == "" && item.UnsureRequest == "" {
+		if stage.Kind == "merge" && !waits && item.SessionID == "" && item.UnsureRequest == "" {
 			if held, proceed := s.queueHeld(ctx, o, item); held {
 				return proceed
 			}
 		}
 		// A merge stage that already ran a session may have merged before it
 		// ended. A merge GitHub already has is not made again: the stage is
-		// recorded done and the pipeline moves on. A first merge asks nothing.
+		// recorded done and the pipeline moves on, with no approval to ask for.
+		// A first merge asks nothing.
 		if stage.Kind == "merge" && stage.StartedAt > 0 && item.SessionID == "" && item.UnsureRequest == "" {
 			if pull := s.mergedPull(ctx, o, item); pull != nil {
 				// Merged at a commit nobody accepted: it is not called accepted.
@@ -2031,7 +2063,7 @@ func (s *Service) runOutcomeSession(ctx context.Context, o store.GafferOutcome, 
 						if row.Key != item.Key || row.Stage != at || at >= len(row.Stages) || row.SessionID != "" || row.UnsureRequest != "" || !controllerHolds(row.State) {
 							continue
 						}
-						row.Stages[at].State, row.Stages[at].EndedAt, row.Stages[at].ClosedBy = "done", now, "controller"
+						row.Stages[at].State, row.Stages[at].EndedAt, row.Stages[at].ClosedBy = "done", now, "github"
 						row.Stages[at].Summary = clipBytes("Already merged on GitHub, so no merge session was started: "+pull.URL, maxHandoverBytes)
 						row.State, row.Note, row.UpdatedAt = "advancing", "Already merged on GitHub. Nothing was merged again.", now
 						merged = true
@@ -2044,6 +2076,9 @@ func (s *Service) runOutcomeSession(ctx context.Context, o store.GafferOutcome, 
 				}
 				return err == nil
 			}
+		}
+		if waits {
+			return fail("ready_to_merge", mergeWaitNote(item))
 		}
 		// What merges is what was accepted, as GitHub has it now. A commit that
 		// arrived after the acceptance, criteria reworded since, or a pull
@@ -2322,15 +2357,22 @@ func (s *Service) runOutcomeSession(ctx context.Context, o store.GafferOutcome, 
 			if staged && item.Stage > 0 {
 				state, note = "unfollowed", "The "+item.Stages[item.Stage].Label()+" stage was not started: "+clipBytes(err.Error(), 400)
 			}
+			// A machine that is away is said to be, rather than in the words of a refusal that asks for a retry.
+			reason := clipBytes(err.Error(), 300)
+			if host := s.machineAway(o, item); host != "" {
+				reason = host + " is not connected."
+			} else if !strings.HasSuffix(reason, ".") {
+				reason += "."
+			}
 			asked := "The session"
 			if staged && item.Stage > 0 {
 				asked = "The " + item.Stages[item.Stage].Label() + " stage"
 			}
 			switch {
 			case unsure == launch.RequestID:
-				note = asked + " was asked for, and reet cannot tell whether it started: " + clipBytes(err.Error(), 300) + " Check the machine once it can be reached: a session that did start is taken up, not started twice."
+				note = asked + " was asked for, and reet cannot tell whether it started: " + reason + " Check the machine once it can be reached: a session that did start is taken up, not started twice."
 			case unsure != "":
-				note = asked + " was not asked for again: " + clipBytes(err.Error(), 300) + " reet cannot tell whether an earlier launch started it. Check the machine once it can be reached: a session that did start is taken up."
+				note = asked + " was not asked for again: " + reason + " reet cannot tell whether an earlier launch started it. Check the machine once it can be reached: a session that did start is taken up."
 			}
 			after, stepErr := s.outcomeStep(uid, o.ID, setOutcomeSession(item.Key, state, note, &wrote, func(row *store.GafferOutcomeSession) {
 				row.UnsureRequest = unsure

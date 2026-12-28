@@ -1,23 +1,24 @@
-skill-buddy
-gaffer-settings
-gaffer-chat
-gaffer-tools
-factory-decision
-gaffer-worker
-gaffer-goal
-stage-follow
-gaffer-followed
-gaffer-floor
-gaffer-outcome
-factory-pieces
-gaffer-factory
-gaffer-factory-session
-gaffer-context
-factory-delivery
-work-order
-pathways
-pathways-choice
-home-followups
-home-waiting
-gaffer-widget-ux
-launcher-rows
+skill-buddy 26
+gaffer-settings 49
+gaffer-chat 160
+gaffer-tools 18
+factory-decision 76
+gaffer-worker 51
+gaffer-goal 106
+stage-follow 18
+gaffer-followed 40
+gaffer-floor 54
+gaffer-outcome 273
+factory-pieces 210
+factory-issues 13
+gaffer-factory 312
+gaffer-factory-session 12
+gaffer-context 42
+factory-delivery 211
+work-order 255
+pathways 261
+pathways-choice 244
+home-followups 28
+home-waiting 140
+gaffer-widget-ux 64
+launcher-rows 6

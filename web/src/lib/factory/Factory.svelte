@@ -3,16 +3,16 @@
   // and what is finished, beside the detail of the one chosen (on a narrow screen, the detail is a screen of its own).
   // Reading the page starts nothing; the only things that act are the buttons, and each says what it does.
   import { onMount, tick } from 'svelte'
-  import { addGafferPipelines, pauseGafferQueue, readGafferFactory, getWorkReport, listGafferOutcomeHistory, type Event as ActivityEvent, sendGafferPipelineBack, setGafferPipelineAutoMerge, getGafferSettings, getProfile, getYoloSetting, archiveGafferOutcome, restoreGafferOutcome, deleteGafferOutcome, archiveGafferPipeline, restoreGafferPipeline, deleteGafferPipeline, listGafferGoals, reviewGafferOutcome, setGafferOutcomeAutomation, setGafferOutcomeYolo, answerGafferApproval, stopGafferOutcome, type GafferGoalOverview, type GafferOutcome as Outcome, type GafferOutcomeSession, type YoloSetting } from '../api'
+  import { addGafferPipelines, pauseGafferQueue, readGafferFactory, readGafferIssue, hideGafferIssue, type FactoryIssue, type FactoryIssues, getWorkReport, listGafferOutcomeHistory, type Event as ActivityEvent, sendGafferPipelineBack, setGafferPipelineAutoMerge, getGafferSettings, getProfile, getYoloSetting, archiveGafferOutcome, restoreGafferOutcome, deleteGafferOutcome, archiveGafferPipeline, restoreGafferPipeline, deleteGafferPipeline, listGafferGoals, reviewGafferOutcome, setGafferOutcomeAutomation, setGafferOutcomeYolo, answerGafferApproval, stopGafferOutcome, type GafferGoalOverview, type GafferOutcome as Outcome, type GafferOutcomeSession, type YoloSetting } from '../api'
   import { CATALOGUE } from '../catalogue'
   import { chatAnswer, chatToolName, folderProjectList, listFolderProjects, listProjectGroups, machineHealth, terminalMachines, terminalSessions, TerminalError, type FolderProject, type ProjectGroup, type SessionStart, type TerminalSession } from '../terminal/api'
   import { UnauthorizedError } from '../api'
-  import { projectRunning, projectWorktrees } from '../home'
+  import { approvalOf, projectRunning, projectWorktrees } from '../home'
   import { clampRailWidth, RAIL_DEFAULT, readWidth } from '../shell/workspaceLayout'
   import ProjectRailHost from '../home/ProjectRailHost.svelte'
   import { GAFFER_GOALS_CHANGED } from '../gafferContext'
   import { onAttentionChanged, signalAttentionChanged } from '../attentionSignal'
-  import { deliveryAnchor, pipelineAnchor, stageInSentence, stageKey, stageName, outcomeFinished, pipelineFinished, strayStageGoal, runMode, type NeedChoice } from '../gafferOutcome'
+  import { deliveryAnchor, pipelineAnchor, stageInSentence, stageKey, stageName, outcomeFinished, pipelineFinished, strayStageGoal, runMode, sendBackStage, type NeedChoice } from '../gafferOutcome'
   import { sourceLabel } from '../clineSource'
   import { planEntries, type MachineAccounts } from '../agentAccounts'
   import { machinePlans, PLAN_REFRESH } from '../planLimits'
@@ -31,11 +31,13 @@
   import ProjectPicker from './ProjectPicker.svelte'
   import FactoryWelcome from './FactoryWelcome.svelte'
   import ListSection from './ListSection.svelte'
+  import IssueList from './IssueList.svelte'
+  import { issueObjective } from './issues'
   import WaitingItem from './WaitingItem.svelte'
   import PipelineDetail, { type DetailActions, type DetailHelpers } from './PipelineDetail.svelte'
   import StagePanel from './StagePanel.svelte'
   import PipelineChoices, { mergesByItself, sessionHref, short, usable } from './PipelineChoices.svelte'
-  import { factoryItems, inSection, unwatched, sectionSummary, yoloOwners as yoloOwnersOf, type FactoryItem, type FactorySection } from './factoryList'
+  import { factoryItems, inSection, uncertain, unwatched, sectionSummary, yoloOwners as yoloOwnersOf, type FactoryItem, type FactorySection } from './factoryList'
   import { pipelineStart } from './pipelineStart'
   import { readSections, writeSections } from './sectionMemory'
 
@@ -46,7 +48,9 @@
   let setup = $state<{ provider: boolean; machine: boolean; project: boolean } | null>(null)
   let wizard = $state<GafferOutcome>()
   let openedHere = false, leavingHome = false
-  let outcomeOpen = $state(false), outcomeButton = $state<HTMLButtonElement>(), outcomeObjective = $state('')
+  let outcomeOpen = $state(false), outcomeButton = $state<HTMLButtonElement>(), outcomeObjective = $state(''), outcomeIssue = $state<{ projectId: string; repo: string; number: number; title: string; revision: string; shortened: boolean } | undefined>()
+  // The GitHub issues that wait to be started, when a project shows them.
+  let issues = $state<FactoryIssues | undefined>(), issueBusy = $state(false)
   // Private templates: the list (opened on one when an address or an outcome names it), the template an outcome is being
   // started from, and the finished outcome whose plan is being saved.
   let templatesOpen = $state(false), templateWanted = $state(''), outcomeTemplate = $state<{ id: string; version: number } | undefined>(), savingTemplate = $state<Outcome | null>(null), templatesButton = $state<HTMLButtonElement>()
@@ -106,6 +110,8 @@
     const id = scope.id
     return (projects ?? []).filter(p => (p.groupId ?? '') === id).map(p => p.id)
   })
+  const issuesShown = $derived(issues && (scopedIds === undefined || scopedIds.includes(issues.projectId)) ? issues : undefined)
+  const issuesWaiting = $derived(issuesShown?.issues.filter(issue => !issue.hidden).length ?? 0)
   const scopeName = $derived(scope ? (scope.kind === 'project' ? (projects ?? []).find(p => p.id === scope?.id)?.name : (groups ?? []).find(g => g.id === scope?.id)?.name) ?? 'Selection' : '')
   const inScope = (record: Outcome) => scopedIds === undefined || scopedIds.includes(record.projectId)
   // A removal or a fresh read that no longer names the chosen project or group ends the scope.
@@ -156,8 +162,8 @@
     try { localStorage.setItem('reet.rail.width', String(railWidth)) } catch { /* The rail keeps its width for this page. */ }
   }
   // Open the composer in the project the page is narrowed to, or the one whose + was pressed.
-  function openOutcome(project = scope?.kind === 'project' ? scope.id : '', objective = '') {
-    outcomeProject = project; outcomeObjective = objective; outcomeAddTo = undefined; outcomeOpener = null
+  function openOutcome(project = scope?.kind === 'project' ? scope.id : '', objective = '', issue: typeof outcomeIssue = undefined) {
+    outcomeProject = project; outcomeObjective = objective; outcomeIssue = issue; outcomeAddTo = undefined; outcomeOpener = null
     openedHere = new URLSearchParams(location.search).get('outcome') !== '1'
     if (openedHere) history.pushState({ ...history.state, outcomeTemplate: $state.snapshot(outcomeTemplate) }, '', addressed({ outcome: '1', project: project || null }))
     else outcomeTemplate = history.state?.outcomeTemplate
@@ -165,7 +171,7 @@
   }
   // Paste a work order, from an outcome: the same dialog, on that outcome, and the focus goes back to the button after.
   let outcomeAddTo = $state<Outcome | undefined>(), outcomeOpener: HTMLElement | null = null
-  function pasteOrder(record: Outcome, opener?: HTMLElement) { outcomeProject = record.projectId; outcomeObjective = ''; outcomeAddTo = latest(record); outcomeOpener = opener ?? null; outcomeOpen = true }
+  function pasteOrder(record: Outcome, opener?: HTMLElement) { outcomeProject = record.projectId; outcomeObjective = ''; outcomeIssue = undefined; outcomeAddTo = latest(record); outcomeOpener = opener ?? null; outcomeOpen = true }
   const listed = $derived((showArchived ? records : floor).filter(inScope))
   // Goals the page draws inside a pipeline are left out of the list of other sessions below.
   const drawn = $derived(records.flatMap(record => record.sessions.flatMap(piece => [piece.conversationId, ...(piece.stages ?? []).map(stage => stage.conversationId), ...(piece.retired ?? [])])).filter((id): id is string => !!id))
@@ -186,10 +192,10 @@
     reading = startedAt
     try {
       // The sessions hold the requests to allow, so they are read with the pipelines that wait on them. Without them the last ones stay.
-      const [{ outcomes: owned, queuePaused: paused }, view, live] = await Promise.all([readGafferFactory(current.signal, quiet), listGafferGoals(current.signal, quiet).then(view => ({ ...view, ahead: view.readAt - Date.now() })), terminalSessions(current.signal).catch(() => undefined)])
+      const [{ outcomes: owned, queuePaused: paused, issues: listed }, view, live] = await Promise.all([readGafferFactory(current.signal, quiet), listGafferGoals(current.signal, quiet).then(view => ({ ...view, ahead: view.readAt - Date.now() })), terminalSessions(current.signal).catch(() => undefined)])
       if (mine !== epoch) return
       // The server's time came with the goals, and has gone on while the slowest of the three was waited for.
-      records = owned; queuePaused = !!paused; goals = view.goals; readAt = Date.now() + view.ahead; error = ''
+      records = owned; issues = listed; queuePaused = !!paused; goals = view.goals; readAt = Date.now() + view.ahead; error = ''
       if (live) { sessions = live; sessionsFailed = false }
       onread?.(owned, view.goals, startedAt)
     } catch (e) { if (mine === epoch && !current.signal.aborted) error = e instanceof Error ? e.message : 'The factory could not be read.' }
@@ -197,6 +203,26 @@
   }
   // What the timers do: nothing while the page is out of sight, or while something on it would be lost by a read.
   const refresh = (quiet = false) => { if (!document.hidden && !outcomeOpen && !choices?.holdsRefresh() && !adding && !reporting && !(reading && Date.now() - reading < 30000)) void load(quiet) }
+  // Start on an issue reads it whole, as it is on GitHub now, and opens the outcome form filled in with it. Nothing runs yet.
+  async function issueAct(act: () => Promise<void>, failed: string) {
+    if (issueBusy) return
+    issueBusy = true; notice = ''; bad = false
+    try { await act() }
+    catch (e) {
+      if (life.signal.aborted) return
+      if (signedOut(e)) { life.abort(); onsignedout?.(new UnauthorizedError()); return }
+      notice = e instanceof Error ? e.message : failed; bad = true
+      void load()
+    } finally { issueBusy = false }
+  }
+  const startIssue = (issue: FactoryIssue) => issueAct(async () => {
+    // The server gives the machine 40 s to answer, and then says why there is none.
+    const whole = await readGafferIssue(issues?.repo ?? '', issue.number, AbortSignal.any([life.signal, AbortSignal.timeout(45_000)]))
+    if (life.signal.aborted || outcomeOpen) return
+    const { objective, shortened } = issueObjective(whole)
+    openOutcome(whole.projectId, objective, { projectId: whole.projectId, repo: whole.repo, number: whole.number, title: whole.title || `Issue #${whole.number}`, revision: whole.revision, shortened })
+  }, 'The issue could not be read.')
+  const hideIssue = (issue: FactoryIssue, hidden: boolean) => issueAct(async () => { await hideGafferIssue(issues?.repo ?? '', issue.number, hidden); await load() }, 'The issue was not changed.')
   // A pause starts no new session, not even a next stage; the sessions at work go on.
   async function pauseQueue(paused: boolean) {
     if (pausing) return
@@ -228,10 +254,13 @@
     const timer = setInterval(() => { clock = Date.now(); refresh() }, 5000)
     const changed = () => void load()
     window.addEventListener(GAFFER_GOALS_CHANGED, changed)
+    // A tab left in the background read nothing, so what it shows is old: it is read again as soon as it is looked at.
+    const shown = () => { if (!document.hidden) { clock = Date.now(); refresh(); void loadRail() } }
+    document.addEventListener('visibilitychange', shown)
     // Something was answered or done elsewhere (the bell, another surface): the list and the sessions' approvals are read
     // again at once. A signal this page sent itself while busy is skipped: the action reads again when it ends.
     const offAttention = onAttentionChanged(() => { if (busy) { missed = true; return } heard = true; queueMicrotask(() => { heard = false }); void load(); void loadRail(true) })
-    return () => { offAttention(); epoch++; controller?.abort(); life.abort(); clearInterval(timer); clearInterval(railTimer); query.removeEventListener('change', resized); small.removeEventListener('change', resized); window.removeEventListener(GAFFER_GOALS_CHANGED, changed) }
+    return () => { offAttention(); epoch++; controller?.abort(); life.abort(); clearInterval(timer); clearInterval(railTimer); query.removeEventListener('change', resized); small.removeEventListener('change', resized); window.removeEventListener(GAFFER_GOALS_CHANGED, changed); document.removeEventListener('visibilitychange', shown) }
   })
   function leaveWizard(cancel = false) {
     if (cancel && history.state?.fromHome && !outcomeAddTo) {
@@ -325,7 +354,7 @@
     }
   }
   // Every finished outcome in view, archived in turn: there is no request that takes several.
-  const clearable = $derived(listed.filter(record => !record.archivedAt && outcomeFinished(record)))
+  const clearable = $derived(listed.filter(record => !record.archivedAt && outcomeFinished(record) && !record.sessions.some(piece => unwatched(piece) || uncertain(piece))))
   async function archiveFinished() {
     if (busy) return
     busy = true; notice = ''; bad = false
@@ -373,10 +402,11 @@
       ? yoloSetting ? 'An owner or admin can allow YOLO for this account in Settings.' : 'Reading whether your account allows YOLO…'
       : without.length ? `${without.map(chatToolName).join(' and ')} ${without.length === 1 ? 'has' : 'have'} no YOLO option reet can use for that.` : ''
     const on = runMode(record) === 'yolo'
-    return { on, partly: runMode(record) === 'partly', canTurnOn: account && !without.length, why, run: () => void setYolo(record, !on) }
+    return { on, partly: runMode(record) === 'partly', canTurnOn: account && !without.length, why, run: (next: boolean) => void setYolo(record, next) }
   }
   // The approval prompt the switch was made from: once on YOLO, its waiting command is allowed so it is not asked twice.
   let yoloAllow = $state<{ sessionId: string; permissionId: string } | null>(null)
+  const unswitched = (titles: string[]) => titles.length ? ` The session in hand for ${titles.map(title => `“${title}”`).join(', ')} could not be switched and keeps its own setting; change it in that session, or it changes with the next stage.` : ''
   async function setYolo(record: Outcome, on: boolean, confirmed = false, allow: { sessionId: string; permissionId: string } | null = null) {
     if (busy || runMode(record) === (on ? 'yolo' : 'ask')) return
     if (on && !confirmed) { yoloAsk = record; yoloAllow = allow; return }
@@ -391,8 +421,23 @@
       // The switch may already have let the command through, so a refusal here is not a failure.
       if (allow) await chatAnswer(allow.sessionId, allow.permissionId, true).catch(() => {})
       signalAttentionChanged()
-      const still = notSwitched.length ? ` The session in hand for ${notSwitched.map(title => `“${title}”`).join(', ')} could not be switched and keeps its own setting; change it in that session, or it changes with the next stage.` : ''
-      notice = (on ? 'This run is on YOLO: its agents act without asking you and Gaffer takes the decisions when a stage stops, in the sessions in hand and in every stage still to start. A stage you set to Ask me keeps asking. A pipeline set to merge by itself waits for you again until you confirm that for YOLO.' : 'This run asks you again: its agents ask before they act, and you take the decisions when a stage stops. A stage you set to YOLO keeps its own mode.') + still
+      notice = (on ? 'This run is on YOLO: its agents act without asking you and Gaffer takes the decisions when a stage stops, in the sessions in hand and in every stage still to start. A stage you set to Ask me keeps asking. A pipeline set to merge by itself waits for you again until you confirm that for YOLO.' : 'This run asks you again: its agents ask before they act, and you take the decisions when a stage stops. A stage you set to YOLO keeps its own mode.') + unswitched(notSwitched)
+    }
+    catch (e) { fail(e, 'That was not changed.') }
+    busy = false
+    await load()
+  }
+  // Approvals on their own: whether the run's agents ask before they act. Who takes its decisions stays as it is.
+  let approvalsAsk = $state<Outcome | null>(null)
+  async function setApprovals(record: Outcome, on: boolean, confirmed = false) {
+    if (busy || !!record.yolo === on) return
+    if (on && !confirmed) { approvalsAsk = record; return }
+    approvalsAsk = null
+    busy = true; notice = ''; bad = false
+    try {
+      const { notSwitched } = await setGafferOutcomeYolo(latest(record), on)
+      signalAttentionChanged()
+      notice = (on ? 'This run’s agents act without asking you. A stage you set to Ask me keeps asking. A pipeline set to merge by itself waits for you again until you confirm that for YOLO.' : 'This run’s agents ask before they act. A stage you set to YOLO keeps its own mode.') + unswitched(notSwitched)
     }
     catch (e) { fail(e, 'That was not changed.') }
     busy = false
@@ -548,7 +593,7 @@
   const held = $derived(new Map((sessions ?? []).flatMap(session => session.pendingPermission?.permissionId ? [[session.id, session.pendingPermission] as const] : [])))
   const approvalFor = (sessionId: string | undefined) => {
     const p = sessionId ? held.get(sessionId) : undefined
-    return p ? { permissionId: p.permissionId, title: p.title || 'A tool call', command: p.command ?? '', path: p.path ?? '', truncated: !!p.truncated, queued: p.queued ?? 0 } : undefined
+    return p ? approvalOf(p) : undefined
   }
   // What waits and works in each project, whatever the page is narrowed to: the picker and the wide rail both say it.
   const projectCounts = $derived.by(() => {
@@ -581,8 +626,8 @@
   const counted = $derived(items.filter(item => !item.archived))
   const count = (section: FactorySection) => counted.filter(item => item.section === section).length
 
-  // Which sections are open, remembered in this browser for this person. The first time, only Waiting for you is.
-  const SECTIONS_FIRST = { waiting: true }
+  // Which sections are open, remembered in this browser for this person. The first time, only Waiting for you and GitHub issues are.
+  const SECTIONS_FIRST = { waiting: true, issues: true }
   const storage = () => { try { return localStorage } catch { return undefined } }
   const sectionsKey = $derived(`reet.factory.sections.${userId}`)
   let opened = $state<Record<string, boolean>>({ ...SECTIONS_FIRST }), openedFor = ''
@@ -739,7 +784,7 @@
   }
   const choose = (choice: NeedChoice, record: Outcome, piece: GafferOutcomeSession) => choice.id === 'review' ? reviewDelivery(record, piece) : choices?.choose(choice, record, piece)
   const actions: DetailActions = {
-    choose, setDecisions, answerApproval, setYolo: (record, on, allow) => void setYolo(record, on, false, allow ?? null), mergeMode, report, loadHistory, stop, putAway, putPipelineAway, deletingPipeline: pair => { deletingPipeline = pair }, pick,
+    choose, setDecisions, setApprovals: (record, on) => void setApprovals(record, on), answerApproval, setYolo: (record, on, allow) => void setYolo(record, on, false, allow ?? null), mergeMode, report, loadHistory, stop, putAway, putPipelineAway, deletingPipeline: pair => { deletingPipeline = pair }, pick,
     retry: (record, piece) => choose({ id: 'restart', label: 'Try again' }, record, piece),
     releasing: record => choices?.release(record), copyReport: (record, opener) => void copyReport(record, opener), pasting: pasteOrder, deleting: record => { deleting = record }, adding: record => { adding = record }, savingTemplate: record => { savingTemplate = record }, openTemplate: id => { templateWanted = id; templatesOpen = true },
     moving: ({ record, piece }) => choose({ id: 'move', label: 'Move on' }, record, piece),
@@ -747,11 +792,11 @@
     merging: ({ record, piece }) => choose({ id: 'merge', label: 'Approve merge' }, record, piece), managing: goal => choices?.manage(goal),
     changed: next => { if (next) records = records.map(item => item.id === next.id ? next : item); return load() },
   }
-  const helpers: DetailHelpers = { crew, planFor, sessionHref, when, usable, mergesByItself, pipelineOf }
+  const helpers: DetailHelpers = { crew, planFor, sessionHref, when, usable, mergesByItself, yoloWhy: record => { const { canTurnOn, why } = yoloFor(record); return canTurnOn ? '' : why }, pipelineOf, policyOf: record => { const found = projects?.find(p => p.id === record.projectId); return found && JSON.stringify(found.deliveryPolicy ?? {}) } }
 </script>
 
 {#snippet entry(item: FactoryItem)}{@const pair = pairs.get(item.id)}{#if pair}{@const record = pair.record}{@const piece = pair.piece}
-  <WaitingItem {item} start={starts.get(item.id)} layout={narrow ? 'card' : 'compact'} pipeline={narrow ? (item.section === 'finished' ? 'dots' : phone ? 'circles' : 'labelled') : 'dots'} selected={!narrow && item.id === selectedId} {busy}
+  <WaitingItem {item} standing start={starts.get(item.id)} layout={narrow ? 'card' : 'compact'} pipeline={narrow ? (item.section === 'finished' ? 'dots' : phone ? 'circles' : 'labelled') : 'dots'} selected={!narrow && item.id === selectedId} {busy}
     yolo={record.state !== 'stopped' && yoloOwners.get(record.id) === item.id ? yoloFor(record) : undefined}
     permission={approvalFor(piece.sessionId)} sessionId={piece.sessionId ?? ''} sessionHref={piece.sessionId ? sessionHref(record, piece.sessionId) : ''} sessionLabel={sessionWord(piece)} putaway={putawayFor(record, piece)} usable={choice => usable(choice, piece)} onchoose={choice => choose(choice, record, piece)}
     ondetails={() => open(item.id)} onanswered={answered} onselectstage={index => (stagePanel = { record, piece, at: index })} id={pipelineAnchor(record.id, piece.key)}/>
@@ -763,6 +808,13 @@
     {#each own as item (item.id)}{@render entry(item)}{:else}<p class="none">{none}</p>{/each}
   </ListSection>
 {/snippet}
+
+{#snippet issuesSection()}{#if issuesShown}
+  <ListSection name="GitHub issues" count={issuesWaiting} summary={issuesShown.projectName} open={!!opened.issues} ontoggle={() => toggleSection('issues')}>
+    <IssueList view={issuesShown} busy={issueBusy} {when} onstart={issue => void startIssue(issue)} onhide={(issue, hidden) => void hideIssue(issue, hidden)}
+      onopen={id => { const record = records.find(item => item.id === id); if (record) open(`${id}.${record.sessions[0].key}`) }}/>
+  </ListSection>
+{/if}{/snippet}
 
 <!-- Sessions the person started themselves, which Gaffer looks after or could: a section of their own, closed at first. -->
 {#snippet floorSection()}
@@ -827,13 +879,14 @@
     <div class="board">
       {#if !detailOpen}<div class="list">
         {@render section('waiting', 'Waiting for you', 'Nothing is waiting for you.')}
+        {@render issuesSection()}
         {@render section('working', 'Working', 'Nothing is working by itself right now.')}
         {@render section('finished', 'Finished or stopped', 'Nothing has finished or stopped yet.')}
         {@render floorSection()}
         {#if !narrow}{@render foot()}{/if}
       </div>{/if}
       {#if selected && selectedPair}{@const record = selectedPair.record}{@const piece = selectedPair.piece}<div class="pane" bind:this={pane}>
-        {#key selected.id}<PipelineDetail {record} {piece} item={selected} start={starts.get(selected.id)} goal={piece.conversationId ? byConversation.get(piece.conversationId) : undefined} goals={byConversation} {busy} {reporting} {copying} {clock} {planClock}
+        {#key selected.id}<PipelineDetail {record} {piece} item={selected} issueWhat={issues?.changed?.find(change => change.outcomeId === record.id)?.what} start={starts.get(selected.id)} goal={piece.conversationId ? byConversation.get(piece.conversationId) : undefined} goals={byConversation} {busy} {reporting} {copying} {clock} {planClock}
           timeline={timeline[record.id]} ticked={ticked(record)} bind:expanded {narrow} reviewShown={reviewFor === selected.id} {removeMode} position={place >= 0 ? { at: place + 1, of: waitingItems.length } : undefined} {actions} {helpers}
           permission={approvalFor(piece.sessionId)} onanswered={answered}
           onback={back} onprev={() => step(-1)} onnext={() => step(1)}/>{/key}
@@ -841,7 +894,7 @@
       {:else if !narrow}<div class="pane resting"><p>Nothing is waiting for you or working. Choose a pipeline in the list to see it here.</p></div>{/if}
     </div>
   {/if}
-  {#if !board && !loading}{@render floorSection()}{/if}
+  {#if !board && !loading}{@render issuesSection()}{@render floorSection()}{/if}
   {#if !(board && !narrow) && !detailOpen}{@render foot()}{/if}
 </div>
 
@@ -851,14 +904,15 @@
 {#if stagePanel}{@const panel = stagePanel}{@const live = records.find(item => item.id === panel.record.id) ?? panel.record}{@const livePiece = live.sessions.find(row => row.key === panel.piece.key) ?? panel.piece}<StagePanel record={live} pipelineKey={panel.piece.key} at={panel.at} onchanged={next => actions.changed(next)} onclose={() => (stagePanel = null)} onrestart={() => { stagePanel = null; choose({ id: 'restart', label: 'Try again' }, live, livePiece) }} />{/if}
 {#if templatesOpen}<Templates openId={templateWanted} {timeZone} {dateFormat} onuse={(id, version) => { templatesOpen = false; address({ template: null }); outcomeTemplate = { id, version }; openOutcome() }} onclose={() => { templatesOpen = false; address({ template: null }); void tick().then(() => templatesButton?.focus({ preventScroll: true })) }}/>{/if}
 {#if savingTemplate}<TemplateSave record={savingTemplate} onclose={() => (savingTemplate = null)} onsaved={saved => { savingTemplate = null; notice = `Saved as template “${saved.content.name}”, version ${saved.version}.`; savedTemplate = { id: saved.id, notice }; bad = false }}/>{/if}
-{#if outcomeOpen}<GafferOutcome bind:this={wizard} page={!outcomeAddTo} template={outcomeTemplate} addTo={outcomeAddTo} {timeZone} {dateFormat} projectId={outcomeProject} initialObjective={outcomeObjective} room={floorRoom(goals.map(row => row.goal))} {userId} onstarted={load} onopen={openStarted} onclose={leaveWizard}/>{/if}
-<PipelineChoices bind:this={choices} bind:busy {userId} {timeZone} {dateFormat} goals={byConversation} {latest} onchanged={load} onnotice={(text, failed = false) => { notice = text; bad = failed }} {onsignedout}/>
+{#if outcomeOpen}<GafferOutcome bind:this={wizard} page={!outcomeAddTo} template={outcomeTemplate} addTo={outcomeAddTo} {timeZone} {dateFormat} projectId={outcomeProject} initialObjective={outcomeObjective} issue={outcomeIssue} room={floorRoom(goals.map(row => row.goal))} {userId} onstarted={load} onopen={openStarted} onclose={leaveWizard}/>{/if}
+<PipelineChoices bind:this={choices} bind:busy {userId} {timeZone} {dateFormat} goals={byConversation} {latest} {notice} onchanged={load} onnotice={(text, failed = false) => { notice = text; bad = failed }} {onsignedout}/>
 {#if reportShown}<CopyByHand title="Work report" text={reportShown} opener={reportOpener} onclose={() => (reportShown = '')}/>{/if}
 {#if deleting}<ConfirmDialog title={`Delete “${short(deleting.objective)}”?`} body="This erases the outcome, its report and its totals from reet for good. The sessions and pull requests it started are not touched. To keep the record out of sight instead, archive it." confirmLabel="Delete outcome" danger oncancel={() => deleting = null} onconfirm={() => deleting && void putAway(deleting, 'delete')}/>{/if}
 {#if deletingPipeline}<ConfirmDialog title={`Delete “${short(deletingPipeline.piece.title)}”?`} body="This erases this pipeline from its outcome for good. Its session and pull request are not touched. To keep the record out of sight instead, archive it." confirmLabel="Delete pipeline" danger oncancel={() => deletingPipeline = null} onconfirm={() => deletingPipeline && void putPipelineAway(deletingPipeline.record, deletingPipeline.piece, 'delete')}/>{/if}
 {#if adding}<AddPipelines record={adding} proposals={chosenProposals(adding)} {busy} error={dialogError} oncancel={() => adding = null} onconfirm={(pipelines, pathway) => void add(pipelines, pathway)}/>{/if}
-{#if sending}{@const upTo = Math.min(sending.piece.stage ?? 0, (sending.piece.stages?.length ?? 1) - 1)}<PipelineNote title={`Send “${sending.piece.title}” back`} intro="The stage you choose, and every stage after it, is done again in a fresh agent session in the same folder and branch. The agent is told your reason. Nothing already committed is undone." label="Why it is going back" placeholder="The review found the export leaks other tenants’ rows." confirmLabel="Send back" stages={[...new Map((sending.piece.stages ?? []).slice(0, upTo + 1).map(item => [stageKey(item), stageName(item)]))].map(([kind, label]) => ({ kind, label }))} {busy} error={dialogError} oncancel={() => sending = null} onconfirm={(text, stage) => void sendBack(text, stage)}/>{/if}
+{#if sending}{@const upTo = Math.min(sending.piece.stage ?? 0, (sending.piece.stages?.length ?? 1) - 1)}<PipelineNote title={`Send “${sending.piece.title}” back`} intro="The stage you choose, and every stage after it, is done again in a fresh agent session in the same folder and branch. The agent is told your reason. Nothing already committed is undone." label="Why it is going back" placeholder="The review found the export leaks other tenants’ rows." confirmLabel="Send back" from={sendBackStage((sending.piece.stages ?? []).slice(0, upTo + 1))} stages={[...new Map((sending.piece.stages ?? []).slice(0, upTo + 1).map(item => [stageKey(item), stageName(item)]))].map(([kind, label]) => ({ kind, label }))} {busy} error={dialogError} oncancel={() => sending = null} onconfirm={(text, stage) => void sendBack(text, stage)}/>{/if}
 {#if yoloAsk}<ConfirmDialog title="Put this whole run on YOLO?" body="Its agents will act without asking you, and Gaffer will take the decisions when a stage stops: in the session each pipeline has in hand now, and in every stage still to start. Commands run and files change with no approval from you. A stage you have set to Ask me keeps asking. Each pipeline still stops at Ready to merge unless you have separately let it merge by itself on YOLO. You can switch back at any time." confirmLabel="Switch to YOLO" oncancel={() => { yoloAsk = null; yoloAllow = null }} onconfirm={() => { const record = yoloAsk!, allow = yoloAllow; void setYolo(record, true, true, allow) }}/>{/if}
+{#if approvalsAsk}<ConfirmDialog title="Let this run’s agents act without asking?" body="Commands run and files change with no approval from you: in the session each pipeline has in hand now, and in every stage still to start. A stage you have set to Ask me keeps asking. Who decides when a stage stops does not change. Each pipeline still stops at Ready to merge unless you separately let it merge by itself on YOLO. You can switch back at any time." confirmLabel="Switch to YOLO" oncancel={() => approvalsAsk = null} onconfirm={() => void setApprovals(approvalsAsk!, true, true)}/>{/if}
 {#if yoloMerge}<ConfirmDialog title={`Let “${yoloMerge.piece.title}” merge by itself on YOLO?`} body="This pipeline’s agent runs on YOLO: it acts without asking you. If it may also merge by itself, nothing stops for you between the code and the merge. It still merges only once every check passes, no review thread is open and there are no conflicts. A merge cannot be undone from here." confirmLabel="Let it merge by itself" oncancel={() => yoloMerge = null} onconfirm={() => { const { record, piece } = yoloMerge!; void mergeMode(record, piece, true, true) }}/>{/if}
 
 <style>

@@ -1,4 +1,4 @@
-import type { FolderProject, MachineHealth, TerminalMachine, TerminalSession, SessionState } from './terminal/api'
+import type { FolderProject, MachineHealth, TerminalMachine, TerminalSession, SessionState, VMHost } from './terminal/api'
 import type { GafferGoalOverview, SyncState } from './api'
 import { ATTENTION_WINDOW_MS, attentionRuleOf, hasPending, isApproval, isBlocked } from './attention'
 import { agoLabel } from './time'
@@ -22,6 +22,8 @@ export type FleetCard = {
   /** Memory in use and space left on the home filesystem, from the same fresh report as the CPU; "No reading" when stale. */
   memory: { label: 'Memory'; percent: number | null; text: string }
   disk: { label: 'Disk'; percent: number | null; availableBytes: number | null }
+  /** What the machine says of hosting microVMs, for how many places are taken; absent when it cannot host any. */
+  vmHost?: VMHost
   /** The distinct worktrees that live sessions on that machine are working in now ("in use"). The listing has no removal
    *  record, so a finished session's worktree is not counted: it may have been removed. */
   worktrees: number
@@ -65,9 +67,9 @@ export type NeedCard = {
   markSeen: boolean
   worktreeTarget: { agentId: string; project: string; repo: string; run: string } | null
   /** The earliest unanswered tool approval of a waiting Gaffer chat: answered from the card without opening it. */
-  approval?: { permissionId: string; title: string; command: string; path: string; truncated: boolean; queued: number }
+  approval?: { permissionId: string; title: string; command: string; path: string; truncated: boolean; queued: number; closesAt?: number }
   /** The earliest unanswered typed question: shown as a preview, answered in the chat where its whole card is. */
-  question?: { questionId: string; message: string; truncated: boolean; queued: number }
+  question?: { questionId: string; message: string; truncated: boolean; queued: number; closesAt?: number }
   /** The dialog a terminal agent waits on: answered from the card with its own options. */
   terminal?: NonNullable<TerminalSession['terminalQuestion']>
   /** The session's agent, named in that dialog's heading. */
@@ -111,6 +113,13 @@ function statusOf(m: MachineHealth, paused: boolean): FleetCard['status'] {
   // The controller has a connection record that is neither connected nor given up on: it is between attempts.
   if (m.state === 'unknown' && m.connection && !m.connection.connected) return 'reconnecting'
   return 'offline'
+}
+
+/** A machine with no health record of its own, as a reet microVM never has: what the list of machines says. Nothing when it
+ *  is not ready for a reason other than being away. */
+export function unreportedStatus(m: Pick<TerminalMachine, 'ready' | 'locked' | 'serverEnabled' | 'capabilities'> | undefined): FleetCard['status'] | undefined {
+  if (!m || m.ready) return m && 'online'
+  return m.locked || m.serverEnabled === false || m.capabilities?.terminalEnabled === false || m.capabilities?.readiness?.endsWith('_unavailable') ? undefined : 'offline'
 }
 
 // One fresh report feeds all three: a stale one would draw load the machine may no longer have.
@@ -164,6 +173,7 @@ export function fleetCards(machines: MachineHealth[], sessions: TerminalSession[
     cpu: cpuOf(m),
     memory: memoryOf(m),
     disk: diskOf(m),
+    vmHost: m.capabilities?.vmHost,
     worktrees: inUse(sessions.filter(s => s.agentId === m.agentId)),
     skills: skillsOf(m.agentId, sync, now),
     installed: machineInstalled(m.agentId, m.host, sync, terminals, m.capabilities),
@@ -311,11 +321,19 @@ export function rowSubtitle(session: HomeSession, owner: SessionOwner | undefine
 }
 
 export function approvalOf(p: NonNullable<TerminalSession['pendingPermission']>): NonNullable<NeedCard['approval']> {
-  return { permissionId: p.permissionId, title: p.title || 'A tool call', command: p.command ?? '', path: p.path ?? '', truncated: !!p.truncated, queued: p.queued ?? 0 }
+  return { permissionId: p.permissionId, title: p.title || 'A tool call', command: p.command ?? '', path: p.path ?? '', truncated: !!p.truncated, queued: p.queued ?? 0, ...(p.closesAt ? { closesAt: p.closesAt } : {}) }
 }
 
 function questionOf(q: NonNullable<TerminalSession['pendingQuestion']>): NonNullable<NeedCard['question']> {
-  return { questionId: q.questionId, message: q.message || 'The agent asked a question', truncated: !!q.truncated, queued: q.queued ?? 0 }
+  return { questionId: q.questionId, message: q.message || 'The agent asked a question', truncated: !!q.truncated, queued: q.queued ?? 0, ...(q.closesAt ? { closesAt: q.closesAt } : {}) }
+}
+
+/** How long a waiting approval or question has left, and what happens then. Whole minutes, never more than there are. */
+export function closesWords(closesAt: number, now: number): string {
+  const left = closesAt - now
+  if (left <= 0) return 'The time to answer is up, so the agent stops.'
+  const minutes = Math.floor(left / 60_000)
+  return `Closes in ${minutes < 1 ? 'under a minute' : `${minutes} ${minutes === 1 ? 'minute' : 'minutes'}`}. If nobody answers, the agent stops.`
 }
 
 function needWorktreeTarget(s: Pick<TerminalSession, 'agentId' | 'worktreePath' | 'worktreeRepo' | 'worktreeBranch'>): NeedCard['worktreeTarget'] {
@@ -492,6 +510,14 @@ export function railState(running: number | null, reporting: boolean | undefined
   if (reporting === false) return { text: 'machine offline', tone: 'warn' }
   // `running` is null when the sessions were not read: nothing is known, so nothing is said (never a false "idle").
   return running === null ? null : { text: 'idle', tone: 'muted' }
+}
+
+/** Two letters that tell a project from its neighbours on the folded rail: the first of its first and last words
+ *  ("reet-cloud" RC, "reet.sh (2)" R2), or the first two of a one-word name. */
+export function monogram(name: string): string {
+  const words = name.match(/[\p{L}\p{N}]+/gu) ?? ['?']
+  const letters = words.length > 1 ? [words[0], words[words.length - 1]].map(word => Array.from(word)[0]) : Array.from(words[0]).slice(0, 2)
+  return letters.join('').toUpperCase()
 }
 
 /**

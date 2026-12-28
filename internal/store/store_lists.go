@@ -44,7 +44,8 @@ type ListSkill struct {
 	// AddedAt is when the skill joined the list; public answers leave it out.
 	AddedAt int64 `json:"addedAt,omitempty"`
 	// ListCount is how many public lists hold the skill; only the Community answer sets it.
-	ListCount int `json:"listCount,omitempty"`
+	ListCount int  `json:"listCount,omitempty"`
+	Builtin   bool `json:"builtin,omitempty"`
 }
 
 // ListMember is a person with access to a shared list. The owner is included.

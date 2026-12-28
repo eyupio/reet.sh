@@ -63,6 +63,8 @@ try {
 
   // The session screen names Claude Code, not OpenCode, and shows an approval with the usual choices.
   await page.waitForFunction(() => window.__chatStream?.url.endsWith('/chat'))
+  // The listing says when the request closes; the card reads it from there.
+  Object.assign(session, { attention: 'waiting', attentionSource: 'chat', pendingPermission: { permissionId: 'p1', closesAt: now + 3_600_000 } })
   await page.evaluate(() => {
     window.__chatStream.emit('reset', { truncated: false })
     window.__chatStream.emit('chat', { seq: 1, kind: 'user', text: 'fix the failing build' })
@@ -71,6 +73,9 @@ try {
   await expect(page.getByRole('textbox', { name: 'Message Claude Code' })).toBeVisible()
   await expect(page.getByText('Ask OpenCode', { exact: false })).toHaveCount(0)
   await expect(page.locator('.approval .command').filter({ hasText: 'go test ./...' })).toBeVisible()
+  // Named by its role: the closed bell holds a hidden card for the same request, on a poll of its own.
+  await expect(page.getByRole('group', { name: 'Approval needed', exact: true })).toContainText(/Closes in \d+ minutes\. If nobody answers, the agent stops\./, { timeout: 20_000 })
+  delete session.pendingPermission
   await page.getByRole('button', { name: 'Allow once' }).click()
   await expect.poll(() => state.answer).toMatchObject({ allow: true })
   await page.evaluate(() => {

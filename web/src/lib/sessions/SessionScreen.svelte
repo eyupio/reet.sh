@@ -10,7 +10,7 @@
   import { loadMachineState, getYoloSetting, type SyncState, type YoloSetting } from '../api'
   import { copyText } from '../clipboard'
   import WorktreeDialog from '../WorktreeDialog.svelte'
-  import { fleetCards, stateWord, type FleetCard } from '../home'
+  import { fleetCards, stateWord, unreportedStatus, type FleetCard } from '../home'
   import { HELD_SENTENCE, STOPPED_LINE, heldWork, sessionStatus, stoppedWaiting } from '../sessionStatus'
   import type { RunMember } from '../projects'
   import { vmEndWarning } from '../vmHost'
@@ -187,16 +187,18 @@
     }
   })
 
-  const host = $derived(machines.find(m => m.agentId === session.agentId)?.host || health.find(m => m.agentId === session.agentId)?.host || 'Unavailable machine')
+  const listed = $derived(machines.find(m => m.agentId === session.agentId))
+  const host = $derived(listed?.host || health.find(m => m.agentId === session.agentId)?.host || 'Unavailable machine')
   const reported = $derived(health.find(m => m.agentId === session.agentId))
   // The fleet strip's own figures for this machine: its reporting state and its skills line.
   const card = $derived.by<FleetCard | undefined>(() => {
     const entry: MachineHealth = reported ?? { agentId: session.agentId, host, state: '' }
     return sync ? fleetCards([entry], sessions, sync, now)[0] : reported ? fleetCards([entry], sessions, { environments: [] }, now)[0] : undefined
   })
-  const status = $derived(reported ? card?.status : undefined)
+  const status = $derived(reported ? card?.status : unreportedStatus(listed))
   const skills = $derived(sync === undefined ? undefined : sync === null ? null : card?.skills ?? null)
-  const away = $derived(!starting && status === 'offline')
+  // A destroyed VM's session is over: what it says is final, not last known.
+  const away = $derived(!starting && status === 'offline' && !listed?.gone)
   const project = $derived(projects?.find(p => p.id === session.projectId)?.name ?? '')
   // The pane's connection, read from its data-connection-state: while it is down the pill says so instead of the session's
   // state ("Running" would claim a live terminal the person cannot reach).

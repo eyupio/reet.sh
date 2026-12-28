@@ -24,6 +24,7 @@ const (
 
 var (
 	ErrGafferOutcomeLimit  = errors.New("Gaffer is still starting three outcomes for this account. Wait for one to settle, or stop it.")
+	ErrGafferIssueStarted  = errors.New("An outcome was already started from that GitHub issue. Delete that outcome to start the issue again.")
 	ErrGafferQueueFull     = errors.New("Thirty outcomes are waiting for their turn. Let one start, or stop one.")
 	ErrGafferOutcomeBusy   = errors.New("That outcome changed. Reload it before trying again.")
 	ErrGafferOutcomeActive = errors.New("That outcome is still moving. Stop following it or let it finish first.")
@@ -118,7 +119,8 @@ type GafferOutcomeStage struct {
 	// ClosedBy is who ended a done stage: "gaffer" (its review handed the
 	// stage over), "person" (they moved it on), "chat" (they told Gaffer to)
 	// "auto" (Gaffer decided to, on an outcome whose decisions it was given)
-	// or "controller" (the MCP connection controlling the outcome moved it on).
+	// "controller" (the MCP connection controlling the outcome moved it on) or
+	// "github" (a merge stage GitHub had already merged, so nothing was started).
 	ClosedBy string `json:"closedBy,omitempty"`
 	// Part and Brief mark one part of a stage that was split: the part's
 	// short name and what it is to do. Parts of a stage sit next to each
@@ -542,8 +544,21 @@ type GafferOutcome struct {
 	TemplateID      string `json:"templateId,omitempty"`
 	TemplateVersion int    `json:"templateVersion,omitempty"`
 	TemplateName    string `json:"templateName,omitempty"`
-	CreatedAt       int64  `json:"createdAt"`
-	UpdatedAt       int64  `json:"updatedAt"`
+	// Issue is the GitHub issue the person started the outcome from. One issue
+	// has one outcome at a time (ErrGafferIssueStarted).
+	Issue     *GafferIssue `json:"issue,omitempty"`
+	CreatedAt int64        `json:"createdAt"`
+	UpdatedAt int64        `json:"updatedAt"`
+}
+
+// GafferIssue names a GitHub issue: its repository ("owner/name"), number and
+// title as they were when the outcome was started.
+type GafferIssue struct {
+	Repo   string `json:"repo"`
+	Number int    `json:"number"`
+	Title  string `json:"title"`
+	// Revision tells its title and text then from an edited one, "" when not known.
+	Revision string `json:"revision,omitempty"`
 }
 
 // MaxGafferOutcomeDecisions is how many of Gaffer's decisions an outcome keeps.
@@ -772,6 +787,15 @@ func (s *Store) CreateGafferOutcomeFor(uid int64, o GafferOutcome) (GafferOutcom
 	}
 	if open >= MaxGafferOutcomes {
 		return o, ErrGafferQueueFull
+	}
+	if o.Issue != nil {
+		var taken bool
+		if err = tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM gaffer_outcomes WHERE user_id=? AND id!=? AND json_extract(data,'$.issue.number')=? AND lower(json_extract(data,'$.issue.repo'))=lower(?))`, uid, o.ID, o.Issue.Number, o.Issue.Repo).Scan(&taken); err != nil {
+			return o, err
+		}
+		if taken {
+			return o, ErrGafferIssueStarted
+		}
 	}
 	o.OwnerID, o.Revision, o.State, o.CreatedAt, o.UpdatedAt = uid, 1, "starting", now(), now()
 	for i := range o.Sessions {

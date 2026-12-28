@@ -452,8 +452,8 @@ folder, as the connector's user. All seven conditions are mandatory:
    own environment, including that password; this is accepted for slice 1.
 3. **No subagents.** `task: deny` removes the `task` tool. OpenCode does not forward a subagent's permission request over
    ACP, so allowing subagents would hang the turn and hide an approval.
-4. **Deadlines.** One card waits at most five minutes. A turn with no outstanding tool or approval is cancelled after ten
-   minutes without an agent event and says "still working" after twenty seconds of silence. A running tool can be quiet
+4. **Deadlines.** One card waits at most five minutes, and says how long it has left. A turn with no outstanding tool or
+   approval is cancelled after ten minutes without an agent event and says "still working" after twenty seconds of silence. A running tool can be quiet
    without being stopped; once it finishes, the silence deadline applies again. Every turn still has a two-hour hard cap.
    Leaving and returning to the chat does not change those deadlines. If OpenCode logged a provider error during that
    silence but did not send it over ACP, reet shows the error and stops the turn instead of waiting for the ten-minute
@@ -518,7 +518,7 @@ The route answers 204, or an error with one of these codes:
 | Code | Status | Sentence | Try again |
 | --- | --- | --- | --- |
 | `chat_reattach_unsupported` | 409 | "Update reet on this machine to reconnect this chat." (machine without the feature or history), or "This chat cannot be reconnected in place." (the agent cannot reconnect a chat here) | no |
-| `chat_reattach_ended` | 409 | "You ended this chat. Continue it with history as a new session." | no (quiet when automatic, see below) |
+| `chat_reattach_ended` | 409 | "This chat was ended. Continue it with history as a new session." | no (quiet when automatic, see below) |
 | `chat_reattach_not_closed` | 409 | "This chat is still running." | yes (quiet when automatic) |
 | `chat_reattach_no_conversation` | 409 | "This chat has no saved conversation to reconnect." | no |
 | `chat_reattach_folder_unknown` | 409 | "The machine has not said which folder this session works in. Update reet on it, or reconnect it, and try again." (its worktree is not on record, and it is never started in the project's own folder instead) | yes |
@@ -726,13 +726,15 @@ lost, so a session survives an upgrade or a reboot rather than asking for a new 
 ## Limits
 
 - **History is kept, bounded.** The controller keeps at most 1,000 events / 256 KiB per reet session in its SQLite database,
-  and the live ring uses the same bounds. The live ring evicts ordinary output before waiting approvals, questions and the
+  and the live ring uses the same bounds. A message or a thought that streams, and a tool call that reports its output again
+  as it grows, count as one event at their latest state (text is split every 8 KiB), so one long command does not push the
+  conversation out. An open page still receives every update as it comes. The live ring evicts ordinary output before waiting approvals, questions and the
   latest status, so a browser reconnect can still show a pending card after a long stream. If pending state alone fills
   the ring, the hard limits still apply. A controller restart or a reboot restores the stored transcript with the session; archiving
   a session drops it. A lost or crashed Gaffer session reconnects in place from OpenCode's own store, and a closed one can be
   reopened as a new session with Continue in Gaffer with history…
 - **The browser's log is bounded too.** Gaffer keeps at most 400 items / 256 KiB of the conversation, drops the
-  oldest history first and says when earlier messages are no longer shown. Waiting approvals and questions are retained
+  oldest history first and says at the top of the log when earlier messages are no longer shown. Waiting approvals and questions are retained
   separately from evictable history: a card never pins the output after it, and tool commands, paths and diffs count towards
   the text budget. If waiting cards alone exceed the budget they stay answerable. A continued chat replaying a long history stays responsive instead of building an
   unbounded page.
@@ -740,16 +742,19 @@ lost, so a session survives an upgrade or a reboot rather than asking for a new 
   in the queue when the turn is busy or an earlier message must go first. On upgraded connectors, the queue holds at most ten
   messages per session in the controller database and is shared by all tabs. Images are uploaded before enqueueing. Closing a browser or restarting
   the controller preserves queued messages; sending normally waits for the actual turn to finish, including cancellation,
-  approvals and compaction. **Edit**, **Remove** and **Retry** use revisions so another tab cannot overwrite a delivery in progress.
+  approvals and compaction. The end of a turn sends the next message at once; a pass each second is the fallback.
+  **Edit**, **Remove** and **Retry** use revisions so another tab cannot overwrite a delivery in progress.
   **Send now** appears when the active agent explicitly supports mid-turn steering. It injects the selected message into that
   turn. Only an explicit `promptRequired` response permits submitting it as a new turn. **Stop and send** cancels first, then
   waits for the actual turn to end. A stop whose acknowledgement is lost or temporarily refused is asked again on the next
   pass; the message stays queued and goes by itself once the turn is over, rather than becoming a failure you must retry.
-  If cancellation ends the session, the message stays available for recovery. The connector also re-reads the native
-  agent's status while it believes a turn started in the Terminal is running, so a busy update that lands after the idle
-  (or an idle the event stream missed) cannot keep a finished chat looking busy and hold the queue.
+  If cancellation ends the session, a **Stop and send** message goes by itself once the chat is reconnected; any other
+  waiting message is kept as not sent, for **Retry**. The agent's answer to a prompt ends its turn, whatever the native view
+  last reported. The connector also re-reads the native agent's status while it believes a turn is running, connected to the
+  event stream or not, so an idle the stream missed cannot keep a finished chat looking busy and hold the queue. Before a
+  stop ends the agent's process over a turn only the native view reports, that status is read once more.
   A lost acknowledgement or controller restart during delivery leaves the message **uncertain** and pauses ordinary queue
-  processing. It is never resent automatically. A failed agent turn also pauses ordinary delivery until an explicit edit or retry. Check the conversation and acknowledge the possible duplicate before retrying.
+  processing. It is never resent automatically. A failed agent turn also pauses what was already queued until an explicit edit or retry; a first message typed after it is sent. Check the conversation and acknowledge the possible duplicate before retrying.
   The queue API is `GET`/`POST`/`PATCH /api/v2/terminal/sessions/{id}/chat/queue`. Enqueues carry a stable client ID; completed
   IDs retain only a receipt until session deletion. Archiving erases queued content. Uploaded images still follow the machine's
   24-hour expiry; an expired image needs to be attached again. Older connectors retain their browser-only queue, which is lost

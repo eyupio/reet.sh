@@ -426,6 +426,16 @@ export const stageInSentence = (stage: { kind: string; name?: string } | string)
 /** What the server calls a stored stage wherever a `stage` is sent or returned: the custom name, else the kind. */
 export const stageKey = (stage: { kind: string; name?: string }): string => stage.kind === 'custom' && stage.name ? stage.name : stage.kind
 
+/** The stage Send back starts on: the one in hand. A merge or a verify does no work again, so from there it is the code
+ *  stage, else the last one that does, as the delivery review offers. */
+export function sendBackStage(stages: readonly { kind: string; name?: string }[]): string {
+  const inHand = stages[stages.length - 1]
+  if (!inHand) return ''
+  if (inHand.kind !== 'merge' && inHand.kind !== 'verify') return stageKey(inHand)
+  const work = stages.filter(stage => stage.kind !== 'merge' && stage.kind !== 'verify')
+  return stageKey(work.find(stage => stage.kind === 'code') ?? work[work.length - 1] ?? inHand)
+}
+
 /** The chosen stages in pipeline order, whatever order they were ticked in. Unknown kinds are dropped. */
 export function orderStages(kinds: Iterable<string>): StageKind[] {
   const chosen = new Set(kinds)
@@ -611,10 +621,10 @@ export function runMode(o: { yolo?: boolean; automation?: boolean }): 'yolo' | '
   return o.yolo && o.automation ? 'yolo' : !o.yolo && !o.automation ? 'ask' : 'partly'
 }
 export const runModeLabel = (o: { yolo?: boolean; automation?: boolean }): string => ({ yolo: 'YOLO', ask: 'Ask me', partly: 'Partly YOLO' })[runMode(o)]
-/** Whether a stage runs on YOLO: its own mode, else the run's. */
-export const stageOnYolo = (o: { yolo?: boolean; automation?: boolean }, stage: { stageMode?: string } | undefined): boolean => stage?.stageMode ? stage.stageMode === 'yolo' : runMode(o) === 'yolo'
+/** Whether a stage's agent acts without asking: its own mode, else the run's approvals, as the controller starts it. */
+export const stageOnYolo = (o: { yolo?: boolean; automation?: boolean }, stage: { stageMode?: string } | undefined): boolean => stage?.stageMode ? stage.stageMode === 'yolo' : !!o.yolo
 
-export type TrackNode = { /** Unique in the pipeline: a split stage has one node for each part. */ key: string; kind: string; /** The part's name, for one part of a split stage. */ part: string; label: string; state: 'done' | 'running' | 'waiting' | 'pending' | 'failed'; tool: string; model: string; effort: string; source?: string; summary: string; /** Why the stage ran on its backup instead of its first choice; empty when it did not. */ balanced: string; /** Another model took over after a usage limit, rather than a backup for a low plan. */ usageFailover: boolean; /** The effort chosen for the stage when its agent did not offer it, so it started on `effort` (the nearest lower level offered) or, with that empty, on the agent's default; empty when nothing was dropped. */ effortNotOffered: string; moved: boolean; /** Gaffer closed the stage itself, on an outcome whose decisions it was given. */ auto: boolean; /** The agent that controls the outcome moved it on. */ controller: boolean; choice: StageChoice | null; /** The tier's name, empty for a stage with none, and the reason for it: Gaffer's assessment, or the work order's where `tierWhyFrom` says so. */ tier: string; tierWhy: string; tierWhyFrom: '' | 'work-order' }
+export type TrackNode = { /** Unique in the pipeline: a split stage has one node for each part. */ key: string; kind: string; /** The part's name, for one part of a split stage. */ part: string; label: string; state: 'done' | 'running' | 'waiting' | 'pending' | 'failed'; tool: string; model: string; effort: string; source?: string; summary: string; /** Why the stage ran on its backup instead of its first choice; empty when it did not. */ balanced: string; /** Another model took over after a usage limit, rather than a backup for a low plan. */ usageFailover: boolean; /** The effort chosen for the stage when its agent did not offer it, so it started on `effort` (the nearest lower level offered) or, with that empty, on the agent's default; empty when nothing was dropped. */ effortNotOffered: string; moved: boolean; /** Gaffer closed the stage itself, on an outcome whose decisions it was given. */ auto: boolean; /** The agent that controls the outcome moved it on. */ controller: boolean; /** GitHub had already merged it, so the merge stage started nothing. */ merged: boolean; choice: StageChoice | null; /** The tier's name, empty for a stage with none, and the reason for it: Gaffer's assessment, or the work order's where `tierWhyFrom` says so. */ tier: string; tierWhy: string; tierWhyFrom: '' | 'work-order' }
 type ChosenStage = { tool: string; model?: string; effort?: string; effortNotOffered?: string; tier?: string; tierWhy?: string; tierWhyFrom?: string; balanced?: string; usageFailover?: boolean; appliedModel?: string; appliedEffort?: string; choiceCheck?: string; choiceNote?: string }
 type PipelinePiece = { state: string; unsureRequest?: string; sessionId?: string; sessionState?: string; stage?: number; stages?: (ChosenStage & { kind: string; part?: string; provider?: string; state: string; summary?: string; closedBy?: string })[] }
 
@@ -651,7 +661,7 @@ export function track(piece: PipelinePiece): TrackNode[] {
       else if (['following', 'starting', 'advancing'].includes(piece.state)) state = 'running'
     }
     // A stage the person moved on was closed on their word, not on Gaffer's review of it.
-    return { key: `${stage.kind}:${index}`, kind: stage.kind, part: stage.part ?? '', label: stage.part ? `${stageName(stage)}: ${stage.part}` : stageName(stage), state, tool: stage.tool, model: stage.model ?? '', effort: stage.effort ?? '', choice: stageChoice(stage), tier: stage.tier ? tierLabel(stage.tier) : '', tierWhy: stage.tierWhy ?? '', tierWhyFrom: stage.tierWhy && stage.tierWhyFrom === 'work-order' ? 'work-order' : '', source: stage.provider, summary: stage.summary ?? '', balanced: stage.balanced ?? '', usageFailover: !!stage.usageFailover, effortNotOffered: stage.effortNotOffered ?? '', moved: stage.state === 'done' && (stage.closedBy === 'person' || stage.closedBy === 'chat'), auto: stage.state === 'done' && stage.closedBy === 'auto', controller: stage.state === 'done' && stage.closedBy === 'controller' }
+    return { key: `${stage.kind}:${index}`, kind: stage.kind, part: stage.part ?? '', label: stage.part ? `${stageName(stage)}: ${stage.part}` : stageName(stage), state, tool: stage.tool, model: stage.model ?? '', effort: stage.effort ?? '', choice: stageChoice(stage), tier: stage.tier ? tierLabel(stage.tier) : '', tierWhy: stage.tierWhy ?? '', tierWhyFrom: stage.tierWhy && stage.tierWhyFrom === 'work-order' ? 'work-order' : '', source: stage.provider, summary: stage.summary ?? '', balanced: stage.balanced ?? '', usageFailover: !!stage.usageFailover, effortNotOffered: stage.effortNotOffered ?? '', moved: stage.state === 'done' && (stage.closedBy === 'person' || stage.closedBy === 'chat'), auto: stage.state === 'done' && stage.closedBy === 'auto', controller: stage.state === 'done' && stage.closedBy === 'controller', merged: stage.state === 'done' && stage.closedBy === 'github' }
   })
 }
 
@@ -935,7 +945,8 @@ export function needsYou(goal: NeedGoal, reason: string | undefined, last: boole
   if (goal.reviewFailed) return { ...recommend(reviewFailedWhy(goal.note), [{ id: 'retry', label: 'Try the review again', primary: true }, { id: 'tell', label: 'Tell the agent…' }, move, restart, { id: 'open', label: 'Open the session' }]), problem: true }
   if (goal.state === 'limit') return recommend(goal.note || 'This stage used its review budget or its time.', [{ id: 'budget', label: 'Give it a new budget', primary: true }, move])
   if (goal.noStep) return recommend('Gaffer reviewed this and chose no next step, so it stopped. Nothing in particular is being asked of you.', [{ id: 'again', label: 'Have Gaffer look again', primary: true }, { id: 'tell', label: 'Tell the agent…' }, move, restart, { id: 'open', label: 'Open the session' }])
-  return recommend(reason || goal.note || 'Gaffer brought this back to you.', [{ id: 'again', label: 'Have Gaffer look again', primary: true }, { id: 'tell', label: 'Tell the agent…' }, move, restart, { id: 'open', label: 'Open the session' }], goal.advice)
+  // The controller's notes say "resume the goal"; the button here is Have Gaffer look again.
+  return recommend((reason || goal.note || 'Gaffer brought this back to you.').replace(/\bresume the goal\b/g, 'have Gaffer look again'), [{ id: 'again', label: 'Have Gaffer look again', primary: true }, { id: 'tell', label: 'Tell the agent…' }, move, restart, { id: 'open', label: 'Open the session' }], goal.advice)
 }
 /** The pipeline's own note when it came back to review after it had been accepted: the work changed under the acceptance. */
 export const CHANGED_AFTER_ACCEPT = 'Delivery review. The work changed after you accepted it'

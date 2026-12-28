@@ -41,10 +41,11 @@ function fixture(){
  }
  return{routes,outcome,box,row}
 }
-async function open(width,{theme='light',height,hash='',tweak,scale}={}){
+async function open(width,{theme='light',height,hash='',tweak,scale,before}={}){
  const f=fixture();tweak?.(f)
  const w=await openWorkspace(browser,{width,height:height??(width<500?844:1000),theme,touch:width<1000,routes:f.routes,scale})
  await w.page.addInitScript(()=>{window.EventSource=class{addEventListener(){}close(){}}})
+ await before?.(w.page)
  await w.page.goto(`${base}/factory${hash}`)
  return{f,w,page:w.page}
 }
@@ -114,8 +115,7 @@ try{
    await page.getByText('Usage and budget',{exact:true}).click()
    await expect(page.getByRole('button',{name:'Goal and limits',exact:true})).toBeVisible()
    await expect(page.getByText('Ask me · You decide · merge waits for you',{exact:true})).toBeVisible()
-   await page.getByText('Settings for this outcome',{exact:true}).click()
-   await page.getByRole('radio',{name:'Gaffer decides',exact:true}).check()
+   await page.getByRole('radio',{name:'Gaffer decides',exact:true}).click()
    await expect.poll(()=>f.box.posted).toEqual([{revision:5,on:true}])
    await page.getByRole('list',{name:'Choose a stage of Export API',exact:true}).getByRole('button',{name:/Review/}).click()
    await expect(page.getByRole('region',{name:'Review stage',exact:true})).toBeVisible()
@@ -371,12 +371,65 @@ try{
    }finally{await w.context.close()}
   })
  }
+ // An edit is shown with its change, and what is shown whole can be allowed for the rest of the session.
+ const editApproval=diff=>f=>{
+  approval(f)
+  f.routes['/api/v2/terminal/sessions'].sessions[0].pendingPermission={permissionId:'perm-1',title:'Edit export.go',path:'internal/export.go',queued:0}
+  const path=`/api/v2/terminal/sessions/${sid}/chat/permissions/perm-1`,answer=f.routes[path]
+  f.routes[path]=request=>request.method()==='GET'?{command:'',path:'internal/export.go',truncated:false,...(diff?{diff}:{})}:answer(request)
+ }
+ for(const width of [1280,390]){
+  await step(`an edit shows its change and is allowed for the session at ${width} px`,async()=>{
+   const {f,w,page}=await open(width,{tweak:editApproval('@@ -1 +1 @@\n-old line\n+new line')})
+   try{
+    const place=width<1100?page.locator(`#pipeline-${oid}-a`):page.getByRole('group',{name:'What do you want to do?',exact:true})
+    await expect(place.getByRole('region',{name:'What it asks to do'})).toHaveText('internal/export.go')
+    const change=place.getByRole('region',{name:'What it changes'})
+    await expect(change.locator('.del')).toHaveText('-old line');await expect(change.locator('.add')).toHaveText('+new line')
+    await expect(place).toContainText('Allowing it for this session keeps applying after this answer.')
+    await place.getByText('Allowing it for this session keeps applying after this answer.').scrollIntoViewIfNeeded()
+    await page.screenshot({path:`${shots}/edit-approval-${width}.png`})
+    expect(await sideways(page)).toBeLessThanOrEqual(width)
+    await place.getByRole('button',{name:'Allow this file for this session',exact:true}).click()
+    await expect.poll(()=>f.box.answers).toEqual([{allow:true,forSession:true}])
+    expect(w.errors).toEqual([]);expect(w.state.unexpected).toEqual([])
+   }finally{await w.context.close()}
+  })
+ }
+ // A server from before this sends no change: the edit is answered once, as it was.
+ await step('an edit whose change is not known is not offered for the session',async()=>{
+  const {w,page}=await open(1280,{tweak:editApproval('')})
+  try{
+   const bar=page.getByRole('group',{name:'What do you want to do?',exact:true})
+   await expect(bar.getByRole('button',{name:'Allow once',exact:true})).toBeEnabled()
+   await expect(bar.getByRole('button',{name:/for this session/})).toHaveCount(0)
+   expect(w.errors).toEqual([]);expect(w.state.unexpected).toEqual([])
+  }finally{await w.context.close()}
+ })
+ // Nothing follows the pipeline while its agent waits for an approval: both are said, and both can be done there.
+ for(const width of [1280,390]){
+  await step(`a pipeline nothing follows says its agent waits, and is answered at ${width} px`,async()=>{
+   const {f,w,page}=await open(width,{tweak:f=>{approval(f);Object.assign(f.outcome.sessions[0],{state:'unfollowed',sessionState:'running',note:'You stopped following this pipeline.'})}})
+   try{
+    const place=width<1100?page.locator(`#pipeline-${oid}-a`):page.locator('main')
+    await expect(place).toContainText('Its agent is waiting for your approval. Its worker is still running, and nothing is following it.')
+    await expect(place.getByRole('button',{name:'Follow again',exact:true}).first()).toBeVisible()
+    await expect(place.getByRole('button',{name:'Switch to YOLO…'})).toHaveCount(0)
+    await place.getByText('Allowing it for this session keeps applying after this answer.').scrollIntoViewIfNeeded()
+    await page.screenshot({path:`${shots}/not-followed-approval-${width}.png`})
+    await place.getByRole('button',{name:'Allow this command for this session',exact:true}).click()
+    await expect.poll(()=>f.box.answers).toEqual([{allow:true,forSession:true}])
+    expect(w.errors).toEqual([]);expect(w.state.unexpected).toEqual([])
+   }finally{await w.context.close()}
+  })
+ }
  await step('a command the machine cut short can only be denied on the page',async()=>{
   const {f,w,page}=await open(1280,{tweak:longApproval(true)})
   try{
    const bar=page.getByRole('group',{name:'What do you want to do?',exact:true})
    await expect.poll(()=>f.box.reads).toBeGreaterThan(0)
    await expect(bar).toContainText('Too long to show here. Open the chat to read it all.')
+   await expect(bar.getByRole('link',{name:'Open the chat',exact:true})).toHaveAttribute('href',`/sessions?session=${sid}`)
    await expect(bar.getByRole('button',{name:'Allow once',exact:true})).toBeDisabled()
    await expect(bar.getByRole('button',{name:'Deny',exact:true})).toBeEnabled()
    expect(w.errors).toEqual([]);expect(w.state.unexpected).toEqual([])
@@ -403,6 +456,64 @@ try{
    }finally{await w.context.close()}
   })
  }
+ // An approval says when it closes: the machine stops the agent when nobody answers, and the page used to say nothing.
+ for(const [width,theme] of [[1280,'light'],[390,'dark']]){
+  await step(`an approval says when it closes at ${width} px`,async()=>{
+   const {f,w,page}=await open(width,{theme,tweak:f=>{approval(f);f.routes['/api/v2/terminal/sessions'].sessions[0].pendingPermission.closesAt=Date.now()+210000}})
+   try{
+    const place=width<1100?page.locator(`#pipeline-${oid}-a`):page.getByRole('group',{name:'What do you want to do?',exact:true})
+    await expect(place).toContainText('Closes in 3 minutes. If nobody answers, the agent stops.')
+    await place.scrollIntoViewIfNeeded();await page.screenshot({path:`${shots}/approval-closes-${width}.png`})
+    // It counts down by itself, and the last minute stands out.
+    f.routes['/api/v2/terminal/sessions'].sessions[0].pendingPermission.closesAt=Date.now()+50000
+    await expect(place.locator('.closes.soon')).toHaveText('Closes in under a minute. If nobody answers, the agent stops.',{timeout:15000})
+    expect(await sideways(page)).toBeLessThanOrEqual(width)
+    expect(w.errors).toEqual([]);expect(w.state.unexpected).toEqual([])
+   }finally{await w.context.close()}
+  })
+ }
+ // What the approval's notice promises holds until the merge is refused or done. A refusal lists each send-back on a line of its own.
+ for(const [end,change] of [['refused',{state:'delivery_review',mergeApproved:false,note:'Delivery review. The check “locked” fails. It has been sent back 2 times, the most it is sent back without you. \nSent back to code by you: One.\nSent back to code by you: Two.\nNothing merges until you accept the delivery again.'}],['done',{state:'done',note:'Finished.'}]])await step(`the merge approval's notice goes once the merge is ${end}`,async()=>{
+  // The page's reads after the approval are answered late, with the list from before it: the notice stays.
+  let old=null,late=0
+  const {f,w,page}=await open(1280,{hash:`?pipeline=${oid}.c`,tweak:f=>{f.routes['/api/v2/gaffer/outcomes']=()=>{if(old)late++;return{outcomes:[old??f.outcome]}};f.routes[`/api/v2/gaffer/outcomes/${oid}/sessions/c/merge`]=()=>{old=structuredClone(f.outcome);Object.assign(f.outcome.sessions[2],{state:'following',mergeApproved:true,note:'The merge stage is under way.'});f.outcome.revision++;return f.outcome}}})
+  try{
+   await page.getByRole('group',{name:'What do you want to do?',exact:true}).getByRole('button',{name:/^Approve the merge/}).click()
+   await page.getByRole('button',{name:'Approve merge',exact:true}).click()
+   const notice=page.getByRole('status').filter({hasText:'Merge approved for “Export docs”.'})
+   await expect(notice).toBeVisible()
+   await expect.poll(()=>late,{timeout:20000}).toBeGreaterThan(2);await expect(notice).toBeVisible();old=null
+   Object.assign(f.outcome.sessions[2],change);f.outcome.revision++
+   await expect(notice).toHaveCount(0,{timeout:20000})
+   if(end==='refused'){const why=page.getByRole('region',{name:'What is waiting',exact:true}).locator('.said');expect((await why.innerText()).split('\n').map(line=>line.trim())).toEqual([expect.stringMatching(/^The check “locked” fails\./),'Sent back to code by you: One.','Sent back to code by you: Two.','Nothing merges until you accept the delivery again.'])
+    await page.screenshot({path:`${shots}/merge-refused-1280.png`})}
+   expect(w.errors).toEqual([]);expect(w.state.unexpected).toEqual([])
+  }finally{await w.context.close()}
+ })
+ // A tab in the background reads nothing. Looked at again it is read at once, not on the next tick: the clock stands still here.
+ await step('a tab that comes back is read at once',async()=>{
+  const {f,w,page}=await open(1280,{before:page=>page.clock.install()})
+  try{
+   const hide=hidden=>page.evaluate(hidden=>{Object.defineProperty(document,'hidden',{configurable:true,get:()=>hidden});document.dispatchEvent(new Event('visibilitychange'))},hidden)
+   await expect(page.getByRole('heading',{name:'Export API',level:2,exact:true})).toBeVisible()
+   await hide(true);await page.clock.pauseAt(new Date(Date.now()+60000))
+   f.outcome.sessions[0].title='Export API, renamed';f.outcome.revision++
+   await hide(false)
+   await expect(page.getByRole('heading',{name:'Export API, renamed',level:2,exact:true})).toBeVisible()
+   expect(w.errors).toEqual([]);expect(w.state.unexpected).toEqual([])
+  }finally{await w.context.close()}
+ })
+ // From Ready to merge, sending back starts on the code: the merge stage does no work again.
+ await step('sending back from Ready to merge starts on the code',async()=>{
+  const {w,page}=await open(1280,{hash:`?pipeline=${oid}.c`})
+  try{
+   const bar=page.getByRole('group',{name:'What do you want to do?',exact:true})
+   await bar.getByRole('button',{name:'Send back…',exact:true}).click()
+   const again=page.getByRole('dialog',{name:'Send “Export docs” back',exact:true}).getByRole('combobox',{name:'Stage to do again',exact:true})
+   await expect(again).toHaveValue('code');await expect(again.getByRole('option')).toHaveText(['Code','Review','Merge'])
+   expect(w.errors).toEqual([]);expect(w.state.unexpected).toEqual([])
+  }finally{await w.context.close()}
+ })
  // F4: the card says Gaffer's recommendation in the detail's words and marks the filled button; without advice it is as before.
  await step('the waiting card says what Gaffer recommends',async()=>{
   const {w,page}=await open(834)
@@ -456,7 +567,8 @@ try{
    await page.getByRole('button',{name:'Not followed: Export button',exact:true}).click()
    await page.locator('.detail summary').filter({hasText:'Settings for this outcome'}).click()
    await expect(page.locator('.detail .rows')).toContainText('Waits for you')
-   await expect(page.getByRole('button',{name:/merge by itself|wait for you before merging/})).toHaveCount(0)
+   await expect(page.getByRole('radiogroup',{name:'When a stage stops',exact:true})).toBeVisible()
+   await expect(page.getByRole('radiogroup',{name:'Merge',exact:true})).toHaveCount(0)
   }finally{await w.context.close()}
  })
  // F2: a read that fails after one that worked keeps the list and says so.
@@ -533,20 +645,19 @@ try{
   })
  }
  // F3d: the run's YOLO confirmation and the merge-on-YOLO confirmation open from the detail and post what they did before.
- await step('YOLO and merge confirmations from the Settings row',async()=>{
+ await step('YOLO and merge confirmations from the run’s settings',async()=>{
   const {f,w,page}=await open(1440,{tweak:f=>{
-   f.box.yolo=[];f.box.modes=[]
+   f.box.yolo=[];f.box.modes=[];f.routes['/api/v2/settings/yolo']={allowed:true}
    f.routes[`/api/v2/gaffer/outcomes/${oid}/yolo`]=request=>{const input=request.postDataJSON();f.box.yolo.push(input);f.outcome.yolo=input.on;f.outcome.revision++;return {outcome:f.outcome,notSwitched:[]}}
    f.routes[`/api/v2/gaffer/outcomes/${oid}/sessions/a/automerge`]=request=>{const input=request.postDataJSON();f.box.modes.push(input);f.outcome.sessions[0].autoMerge=input.on;f.outcome.sessions[0].yoloMergeOk=!!input.yoloConfirmed;f.outcome.revision++;return f.outcome}
   }})
   try{
-   await page.locator('.detail summary').filter({hasText:'Settings for this outcome'}).click()
-   await page.locator('section.detail').getByRole('button',{name:'Put this whole run on YOLO',exact:true}).click()
-   const yolo=page.getByRole('dialog',{name:'Put this whole run on YOLO?',exact:true})
+   await page.locator('section.detail').getByRole('radio',{name:'YOLO',exact:true}).click()
+   const yolo=page.getByRole('dialog',{name:'Let this run’s agents act without asking?',exact:true})
    await expect(yolo).toBeVisible();expect(f.box.yolo).toEqual([])
    await yolo.getByRole('button',{name:'Switch to YOLO',exact:true}).click()
    await expect.poll(()=>f.box.yolo).toEqual([{revision:5,on:true,confirmed:true}])
-   await page.getByRole('button',{name:'Let Export API merge by itself',exact:true}).click()
+   await page.getByRole('radio',{name:'By itself when green',exact:true}).click()
    const merge=page.getByRole('dialog',{name:'Let “Export API” merge by itself on YOLO?',exact:true})
    await expect(merge).toBeVisible();expect(f.box.modes).toEqual([])
    await merge.getByRole('button',{name:'Let it merge by itself',exact:true}).click()

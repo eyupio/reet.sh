@@ -569,7 +569,7 @@ func TestSwitchToChatStartsTheQueueWorker(t *testing.T) {
 		}
 	}
 	b.mu.Lock()
-	running := b.queueWorkers[chatKey{uid, s.ID}]
+	running := b.queueWorkers[chatKey{uid, s.ID}] != nil
 	b.mu.Unlock()
 	if !running {
 		t.Fatal("no queue worker after the switch back to chat")

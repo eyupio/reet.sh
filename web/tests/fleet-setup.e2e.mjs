@@ -3,7 +3,7 @@
 // asking), follow the batch, and undo a machine afterwards. The API is answered from fixtures.
 import { chromium, expect } from '@playwright/test'
 import { mkdir } from 'node:fs/promises'
-import { active, openWorkspace, terminalMachine } from './helpers/workspace.mjs'
+import { active, openWorkspace, scrollingParts, terminalMachine } from './helpers/workspace.mjs'
 
 const base = process.env.REET_UI_URL || 'http://127.0.0.1:4173'
 const browser = await chromium.launch({ headless: true, executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH || '/usr/bin/chromium', args: ['--no-sandbox'] })
@@ -450,6 +450,7 @@ try {
       await readSource(dialog)
       const copyTo = dialog.getByRole('button', { name: 'Copy to 10 machines', exact: true })
       await expect(copyTo).toBeInViewport({ ratio: 1 })
+      expect(await scrollingParts(dialog)).toBe(1)
       await dialog.locator('li[data-machine="Machine 10"]').scrollIntoViewIfNeeded()
       await expect(copyTo).toBeInViewport({ ratio: 1 })
       await expect(dialog.getByRole('region', { name: 'Copy order' }).locator('li')).toHaveCount(10)

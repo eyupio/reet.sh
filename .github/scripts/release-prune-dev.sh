@@ -3,13 +3,14 @@
 #
 # usage: release-prune-dev.sh
 # env:   GH_TOKEN (contents:write, actions:read), GITHUB_REPOSITORY,
-#        KEEP_DAYS (default 14), KEEP_COMMITS (default 20), DRY_RUN (default
+#        KEEP_DAYS (default 7), KEEP_COMMITS (default 20), DRY_RUN (default
 #        true), PUBLISHERS, PUBLISH_WAIT_TRIES, PUBLISH_WAIT_SECONDS
 #
 # scripts/publish-release.sh adds reet_dev_<sha>_<os>_<arch>.tar.gz and
 # checksums-<sha>.txt for every merge and never removes any. The release's API
 # listing grows with them, and an agent that has to read it stops working once
-# it passes its size cap. A commit's assets are deleted here only when
+# it passes its size cap. GitHub also refuses a release's 1001st asset, which is
+# 199 builds: 14 days of them reached it on 28 December 2026. A commit's assets are deleted here only when
 #   - they are all per-commit assets (the legacy rolling names, checksums.txt
 #     and dev-build.txt are never touched);
 #   - the newest of them is older than KEEP_DAYS;
@@ -20,7 +21,7 @@
 set -eu
 
 repo=${GITHUB_REPOSITORY:?GITHUB_REPOSITORY is required}
-keep_days=${KEEP_DAYS:-14}
+keep_days=${KEEP_DAYS:-7}
 keep_commits=${KEEP_COMMITS:-20}
 dry_run=${DRY_RUN:-true}
 work=$(mktemp -d)

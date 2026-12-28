@@ -1,9 +1,11 @@
 package gaffer
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -231,7 +233,7 @@ func stopWhileWaiting(t *testing.T, s *Service, st *store.Store, p Principal, wo
 }
 
 // A person who says no to an approval did not let it expire. The goal says they
-// declined, never that the request waited until it expired.
+// declined, never that the request was closed unanswered.
 func TestAnApprovalThePersonDeclinedIsSaidToHaveBeenDeclined(t *testing.T) {
 	s, st, p := settingsFixture(t)
 	worker := &goalWorker{fakeWorker: fakeWorker{st: st}, accept: true}
@@ -242,7 +244,7 @@ func TestAnApprovalThePersonDeclinedIsSaidToHaveBeenDeclined(t *testing.T) {
 	_, g := goalFixture(t, s, st, p, fake.URL, 4)
 	workerProgress(t, st, g, 1)
 	declined := stopWhileWaiting(t, s, st, p, worker, g, `{"kind":"permission_resolved","permissionId":"p1","allow":false}`, `{"kind":"status","state":"cancelled"}`)
-	if declined.State != "needs_user" || declined.WaitingOnWorker || !strings.HasPrefix(declined.Note, "You declined the working model’s request, so its turn stopped.") || strings.Contains(declined.Note, "expired") || calls.Load() != 0 {
+	if declined.State != "needs_user" || declined.WaitingOnWorker || !strings.HasPrefix(declined.Note, "You declined the working model’s request, so its turn stopped.") || strings.Contains(declined.Note, "before you answered") || calls.Load() != 0 {
 		t.Fatalf("a declined request must not read as expired: %+v calls=%d", declined, calls.Load())
 	}
 }
@@ -255,13 +257,21 @@ func TestAnApprovalThatExpiredIsSaidToHaveExpiredAndAResumeCarriesOn(t *testing.
 	worker := &goalWorker{fakeWorker: fakeWorker{st: st}, accept: true}
 	s.SetWorker(worker)
 	var calls atomic.Int32
-	fake := advancingGoalProvider(&calls)
+	var asked atomic.Value
+	provider := advancingGoalProvider(&calls)
+	defer provider.Close()
+	fake := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		asked.CompareAndSwap(nil, string(body))
+		r.Body = io.NopCloser(bytes.NewReader(body))
+		provider.Config.Handler.ServeHTTP(w, r)
+	}))
 	defer fake.Close()
 	_, g := goalFixture(t, s, st, p, fake.URL, 4)
 	workerProgress(t, st, g, 1)
 	// The request expires: the agent stops waiting and its turn is cancelled.
 	expired := stopWhileWaiting(t, s, st, p, worker, g, `{"kind":"permission_cancelled","permissionId":"p1","reason":"timeout"}`, `{"kind":"status","state":"cancelled"}`)
-	if expired.State != "needs_user" || expired.WaitingOnWorker || !strings.Contains(expired.Note, "until it expired") || calls.Load() != 0 {
+	if expired.State != "needs_user" || expired.WaitingOnWorker || !strings.Contains(expired.Note, "was closed before you answered it") || calls.Load() != 0 {
 		t.Fatalf("an expired request must not read as answered: %+v calls=%d", expired, calls.Load())
 	}
 	// Nothing has happened since, so the next looks leave the goal, and the reason it gives, as they are.
@@ -289,6 +299,10 @@ func TestAnApprovalThatExpiredIsSaidToHaveExpiredAndAResumeCarriesOn(t *testing.
 	after, _ := st.GafferGoalFor(p.UserID, g.ConversationID)
 	if calls.Load() == 0 || strings.Contains(after.Note, "stopped or failed") {
 		t.Fatalf("a resume after the stop must be reviewed, not sent back: %+v calls=%d", after, calls.Load())
+	}
+	// The review is told why the call failed, rather than left to blame the call.
+	if text, _ := asked.Load().(string); !strings.Contains(text, "its request for approval was closed before anyone answered it") {
+		t.Fatalf("the review was not told that the request went unanswered: %s", text)
 	}
 	finishReview(t, s, g)
 }

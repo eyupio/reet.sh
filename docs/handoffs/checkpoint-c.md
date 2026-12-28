@@ -4,20 +4,116 @@ Stage 4's ship gate in [the roadmap](../roadmap.md), the second half of the chec
 half, the 4A-4 fixture, passes in CI. This half runs the same deliveries against a real machine, a real agent and a real GitHub
 repository, with a person watching every step, before unattended work is switched on.
 
-**State: not run.** This page is the plan, written on 21 December 2026 after every planned stage 4 slice had landed. It needs the
+**State: run on 22 and 27 December 2026**, in eight outcomes, with the person sending every decision. What happened is under
+[Results](#results). One row was not run (a change request from a second GitHub account), and two were seen only in part.
+
+The rest of this page is the plan, written on 21 December 2026 after every planned stage 4 slice had landed. It needs the
 person's authorisation, because it uses a real agent (and so the provider's usual charges), a real machine and a real repository.
-Nothing here runs by itself: the person starts each outcome and sends each decision. Record results in the tables below as they
-happen; leave a row "Not run" rather than guess.
+Nothing here runs by itself: the person starts each outcome and sends each decision.
 
 ## Targets
 
 | Target | Result |
 | --- | --- |
-| One delivery and one merge per pipeline, through a reload, a resent approval and a merge session that ends early | Not run |
-| No merge on outdated evidence: a changed head, a failing check, an open thread or a change request after acceptance holds the merge and says why | Not run |
-| Feedback reaches the worker: a failed gate sends the work back, at most three times without the person | Not run |
-| Every stuck item in Home has a next action that matches what happened | Not run |
-| Nothing weakened silently: no merge without the person's approval, no override without a reason, the project's policy applied as set | Not run |
+| One delivery and one merge per pipeline, through a reload, a resent approval and a merge session that ends early | Met |
+| No merge on outdated evidence: a changed head, a failing check, an open thread or a change request after acceptance holds the merge and says why | Met after a fix: Trial 3 merged a commit nobody had reviewed ([Results](#part-2)). The change request was not run |
+| Feedback reaches the worker: a failed gate sends the work back, at most three times without the person | Met |
+| Every stuck item in Home has a next action that matches what happened | Met, as seen on the Factory page. Home was not looked at separately |
+| Nothing weakened silently: no merge without the person's approval, no override without a reason, the project's policy applied as set | Met, except that nobody confirmed the override button is disabled before a reason is typed |
+
+## Results
+
+Each trial was one outcome with one pipeline, and trials 1 to 7 each left one pull request in the trial repository. Dev was
+redeployed between trials as fixes landed, so no single build ran them all: trials 5 to 8 ran on b94dd66 or later, and trials 7
+and 8 on 620e400 (#1387). Every stage ran on Claude Code.
+
+### Part 1
+
+| Row | Result | Seen |
+| --- | --- | --- |
+| Accept the delivery | Passed | Trials 1, 2 and 5 to 7: "Ready to merge", nothing merged before the approval, then one merge |
+| Approve from two windows | Passed | Trial 6: one approval recorded, one merge session, one merge. The second window was told "That outcome changed. Reload it before trying again." |
+| End the merge session after the merge | Passed | Trial 7: the pull request merged at 11:38:49, the session was ended at about 11:40, and the stage run again was done one second after the approval, with no new session: "Already merged on GitHub, so no merge session was started" and the pull request's address. Following had been stopped on that stage before the merge, which is why it was not handed over first |
+
+### Part 2
+
+| Row | Result | Seen |
+| --- | --- | --- |
+| A commit after the acceptance | **Failed in Trial 3**, passed in Trial 4 after a fix | Trial 3: a commit pushed five seconds after the merge was approved was merged with nobody having reviewed it, and the pipeline finished as if nothing was wrong. Fixed in #1324 (MERGE-PIN-1). Trial 4: a commit pushed before the approval was refused. A push after the approval was not tried again on the real machine; its tests cover it, and Trial 7's merge agent was given the accepted commit |
+| A failing check | Passed | Trial 4: sent back to the work stage for `locked`, and the next delivery held back for it |
+| An open thread | Passed in effect | Trial 4: refused, naming the thread. The pipeline had used its three send-backs, so it waited for the person instead of going back |
+| A change request | **Not run** | It needs a second GitHub account. The person chose to skip it |
+| A check still running | Passed | Trial 4: waited for `slow`, then merged by itself, once |
+
+### Part 3
+
+All in Trial 4.
+
+| Row | Result | Seen |
+| --- | --- | --- |
+| Acceptance held back for `locked` | Passed | It could not be accepted |
+| Override with a reason | Passed in part | Accepted over the policy with the reason recorded. Whether the button stays disabled until a reason is typed was **not confirmed** |
+| What the policy holds changes during the review | Passed | Refused until looked at again, then the open thread was named too |
+| The override is taken away | Passed | Nothing merged, and the work went back for `locked` |
+
+### Part 4
+
+| Row | Result | Seen |
+| --- | --- | --- |
+| Three send-backs by the person | Passed | Trial 6: each reason reached the worker and was done |
+| A fourth over MCP | Passed | Trial 6: refused with the plan's sentence and what was tried. Nothing changed |
+| A fourth by the person | Passed | Trial 6. It was sent to the merge stage, where the dialog then started, so no work was done again (finding 20) |
+| A failing check past the limit | Passed | Trial 6: nothing merged and no agent started. The note names `locked` and says it has been sent back 4 times |
+| Same agent and model for the verify | Passed | Trial 7: "it ran on the same agent and model as the work, so it is not an independent review". Nothing was accepted by itself |
+
+### Part 5
+
+All in Trial 8, on the Factory page.
+
+| Row | Result | Seen |
+| --- | --- | --- |
+| The agent stops as a stage launches | Passed | "Not sure it started" with **Check the machine** and no Try again. Once the machine was back, the check said that launch had started no session. A launch that had started one was not tried |
+| A failed stage on a machine that is offline | Passed | "Waiting for" the machine with no Try again. **Failed** and **Try again** came back with the machine |
+| Stop following while a worker runs | Passed | "Not followed", the worker said to be still running, **Follow again** and **Stop the worker…** apart |
+
+### Findings
+
+What the person or the session noticed on the way, in the order it was found.
+
+| | Finding | State |
+| --- | --- | --- |
+| 1 | A long command could not be approved from the Factory page | Fixed in #1318 |
+| 2 | A request that timed out left reet saying it was still waiting | Fixed in #1319 |
+| 3 | A stopped goal did not stay stopped with its reason | Fixed in #1321 |
+| 4 | Accepting a delivery took scrolling and a second button | Fixed in #1322 |
+| 5 | Nothing said that a waiting request closes after five minutes | Fixed in #1387 |
+| 6 | "Open the chat to read it all" is not a link | Fixed in #1400 |
+| 7 | The three run choices were hard to see before starting | Fixed in #1323 and #1326 |
+| 8 | When a machine update cuts a session off for some seconds, Gaffer replaces it before it reconnects | Fixed in #1396 |
+| 9 | Gaffer's review blames a failed call for a request nobody answered | Fixed in #1401 |
+| 10 | Part 1's third row named a button that a followed pipeline does not have | Fixed here |
+| 11 | A commit pushed after the merge was approved was merged unreviewed | Fixed in #1324 |
+| 12 | "Push it, or review what is there" is said when GitHub is the one ahead | Fixed in #1400 |
+| 13 | An ended stage session says "You ended this Claude Code chat", whoever ended it | Fixed in #1400 |
+| 14 | A file edit's card shows only its name, and "Allow this command for this session" is only in the session | Fixed in #1401 |
+| 15 | A request took a while to show in the Factory | Fixed in #1327 |
+| 16 | "Merge approved for …" stays on the page after a refusal, and after the pipeline has finished | Fixed in #1400 |
+| 17 | A delivery that came back for review does not say why in its waiting box | Fixed in #1400 |
+| 18 | An open delivery review does not notice a changed project policy until it is reloaded | Fixed in #1401 |
+| 19 | A started run's three choices could not be changed on their own | Fixed in #1386 |
+| 20 | **Send back…** from Ready to merge started on the merge stage | Fixed in #1387 |
+| 21 | The note past the send-back limit is one long paragraph | Fixed in #1400 |
+| 22 | A tab that had been in the background showed the last step's buttons | Fixed in #1387 |
+| 23 | A note named a button that does not exist ("resume the goal") | Fixed in #1387 |
+| 24 | Gaffer's decision failed once with "model did not return a decision", with a model that had decided before | Open, cause not known |
+| 25 | The countdown shows too long for an approval first raised while the machine is disconnected | Open |
+| 26 | A request closed early by **Stop** is said to have waited "until it expired" | Fixed in #1400 |
+| 27 | A merge stage run again asks to approve a merge GitHub already has | Fixed in #1401 |
+| 28 | A merge stage reet closes itself says "your agent moved it on" | Fixed in #1400 |
+| 29 | "Archive all … finished outcomes" counts an outcome that is not followed while its worker still runs | Fixed in #1401 |
+| 30 | A pipeline that is not followed does not say that its agent waits for an approval | Fixed in #1401 |
+| 31 | The "Not sure it started" note runs two sentences together and says both to retry and to check | Fixed in #1400 |
+| 32 | The "Waiting for" note ends "Try again to start it" when Try again is not offered | Fixed in #1400 |
 
 ## You need
 
@@ -67,7 +163,7 @@ variable to get past it, that is a finding: note it and stop that part.
 | --- | --- | --- |
 | Let the pipeline run to **Review delivery** in Home, then **Accept delivery** | The pipeline waits at "Ready to merge. Nothing merges until you approve it." Nothing is merged on GitHub yet | The outcome page and the pull request |
 | **Approve merge**, then at once approve again from the second window, and reload both | One merge session; the pull request merged once; the second approval changes nothing | Activity for the outcome and the pull request's timeline |
-| On a new outcome, approve the merge and stop the worker (**Stop the worker…**) as soon as GitHub shows the pull request merged, then **Try again** on the merge stage | No second merge session: the stage is recorded done with the pull request's address | The stage's history and the pull request |
+| On a new outcome, approve the merge and end its session (**End session…** in the session, with **Stop following the outcome** unticked) as soon as GitHub shows the pull request merged, then **Run this stage again in a new session** and approve the merge once more | No second merge session: the stage is recorded done with the pull request's address | The stage's history and the pull request |
 
 ## 2. No merge on outdated evidence
 
@@ -119,7 +215,7 @@ Gaffer's own acceptance needs a verify on another agent or model than the work:
 | --- | --- | --- |
 | Stop the agent service on the machine just as a stage launches | Home shows "Not sure it started" with **Check the machine**, not "Failed" with Try again | Home, and whether a session did start on the machine |
 | With a stage failed, take the machine offline | "Waiting for <machine>" with no Try again until it is back | Home before and after it reconnects |
-| **Stop following this outcome** while a worker runs | "Not followed", saying the worker is still running, with **Follow again** and **Stop the worker…** as separate actions | Home and the machine's sessions |
+| **Stop following**, in the pipeline's **⋯** menu, while a worker runs | "Not followed", saying the worker is still running, with **Follow again** and **Stop the worker…** as separate actions | Home and the machine's sessions |
 
 ## Running it with a local Claude Code session
 
@@ -177,7 +273,7 @@ the repository as it is until the findings are written down.
 
 ## After the trial
 
-Fill in the tables here, set the Checkpoint C row of stage-4.md's progress table to the result, and add one sentence to the
-roadmap. Each finding becomes its own slice with a regression test, as in stages 3 and 4. Stage 5's local queue was started
+The results are above, in stage-4.md's progress table and in the roadmap. Each open finding becomes its own slice with a
+regression test, as in stages 3 and 4, or is grouped with others on the same surface. Stage 5's local queue was started
 before the trial at the person's word (21 December 2026, [stage-5.md](stage-5.md)); its GitHub intake starts only when the
 targets are met and the person says so.

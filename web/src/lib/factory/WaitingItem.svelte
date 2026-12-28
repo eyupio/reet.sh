@@ -19,7 +19,7 @@
   // With `sessionHref`, a card that waits on the person also links to the stage's session, so what the agent did can be read before choosing.
   // With `sessionLabel` too, every other card links there under that label: the session is where the work is.
   // `putaway` is the one way to clear a finished outcome from the list itself; `note` says why a card cannot be cleared yet.
-  let { item, start, layout, pipeline, selected = false, busy = false, permission, sessionId = '', sessionHref = '', sessionLabel = '', putaway, note = '', yolo, usable, onchoose, ondetails, detailsHref = '', onanswered, onselectstage, ...rest }: {
+  let { item, start, layout, pipeline, selected = false, busy = false, permission, sessionId = '', sessionHref = '', sessionLabel = '', putaway, note = '', yolo, standing = false, usable, onchoose, ondetails, detailsHref = '', onanswered, onselectstage, ...rest }: {
     item: FactoryItem
     /** How far its start is, for one that has steps to show. */
     start?: SessionStart
@@ -34,7 +34,9 @@
     putaway?: { label: string; run: () => void }
     note?: string
     /** The outcome's run mode switch, drawn only on the one item the Factory page gives it. */
-    yolo?: { on: boolean; partly: boolean; canTurnOn: boolean; why: string; run: () => void }
+    yolo?: { on: boolean; partly: boolean; canTurnOn: boolean; why: string; run: (on: boolean) => void }
+    /** Passed to the approval: the Factory page also shows an edit's change and offers to allow it for the session. */
+    standing?: boolean
     usable: (choice: NeedChoice) => boolean
     onchoose: (choice: NeedChoice) => void
     ondetails: () => void
@@ -54,6 +56,8 @@
     const primary = item.need?.choices.find(choice => choice.primary && usable(choice))
     return primary && { ...primary, label: primary.label.replace(/…$/, '') }
   })
+  // What its agent waits to be allowed. One nothing follows still asks, beside the way to follow it again.
+  const asks = $derived((item.kind === 'approval' || item.kind === 'unwatched') && !!permission && !item.archived)
   // With Gaffer's advice the card says it in the detail's words, and marks the filled button as the detail's bar does.
   const advised = $derived(!item.archived && item.need?.recommend?.by === 'gaffer' ? item.need.recommend : undefined)
   // A worker that ran out of its plan has two ways on: the filled backup, and any other model. Both are offered here, so
@@ -105,17 +109,17 @@
 {/snippet}
 {#snippet yoloLine()}
   {#if yolo}<p class="yolo"><span>Run mode: <strong class:on={yolo.on || yolo.partly}>{yolo.on ? 'YOLO' : yolo.partly ? 'Partly YOLO' : 'Ask me'}</strong></span>
-    {#if yolo.on}<button type="button" class="btn quiet" disabled={busy} aria-label="Make this whole run ask me" onclick={yolo.run}>Make it ask me</button>
-    {:else if yolo.canTurnOn}<button type="button" class="btn quiet" disabled={busy} aria-label="Put this whole run on YOLO" onclick={yolo.run}>Switch run to YOLO…</button>
-    {:else}<span class="why">{yolo.why}</span>{/if}
+    {#if yolo.on || yolo.partly}<button type="button" class="btn quiet" disabled={busy} aria-label="Make this whole run ask me" onclick={() => yolo.run(false)}>Make it ask me</button>{/if}
+    {#if !yolo.on}{#if yolo.canTurnOn}<button type="button" class="btn quiet" disabled={busy} aria-label="Put this whole run on YOLO" onclick={() => yolo.run(true)}>Switch run to YOLO…</button>
+    {:else}<span class="why">{yolo.why}</span>{/if}{/if}
   </p>{/if}
 {/snippet}
 {#snippet approval()}
-  <Approval {sessionId} approval={permission!} {onanswered} />
+  <Approval {sessionId} approval={permission!} {onanswered} {standing} />
 {/snippet}
 <!-- In a row the approval sits in the text column, where its command has room; the buttons column then holds Details alone. -->
 {#snippet buttons(withApproval: boolean = true)}
-  {#if item.kind === 'approval' && permission && !item.archived}
+  {#if item.kind === 'approval' && asks}
     {#if withApproval}{@render approval()}{/if}
   {:else if filled}
     {#snippet fill()}<button type="button" class="btn primary" disabled={busy} aria-busy={busy ? 'true' : undefined} onclick={() => onchoose(filled)}>{filled.label}{#if advised}<span class="sr-only">{' '}Recommended</span>{/if}</button>{/snippet}
@@ -138,7 +142,7 @@
     {@render yoloLine()}
     {#if note}<p class="activity">{note}</p>{/if}
     <!-- An approval's command and its Allow and Deny sit above the row of buttons, so Details never squeezes them. -->
-    {#if item.kind === 'approval' && permission && !item.archived}{@render approval()}{/if}
+    {#if asks}{@render approval()}{/if}
     <div class="buttons" data-floating-clearance="avoid">{@render buttons(false)}{#if session}<a class="btn quiet" href={sessionHref} aria-label={`${session} for ${item.title}`}>{session}</a>{/if}{#if putaway}<button type="button" class="btn quiet" disabled={busy} aria-label={`${putaway.label}: ${short(item.objective)}`} onclick={putaway.run}>{putaway.label}</button>{/if}</div>
   </article>
 {/snippet}
@@ -161,7 +165,7 @@
           {#if item.orchestrator}<span class="orch"><AgentControl name={item.orchestrator} client={item.orchestratorClient} /></span>{/if}
           {@render why()}
           {@render yoloLine()}
-          {#if item.kind === 'approval' && permission && !item.archived}{@render approval()}{/if}
+          {#if asks}{@render approval()}{/if}
         </div>
         <div class="stagecell">{@render stages('dots')}</div>
         <div class="buttons end" data-floating-clearance="avoid">{@render buttons(false)}</div>
@@ -208,7 +212,7 @@
   .title{min-width:0;margin:0;font:inherit;font-weight:700;overflow-wrap:anywhere}
   .objective,.why{min-width:0;margin:0;color:var(--muted);font-size:0.875rem;line-height:1.4;overflow-wrap:anywhere}
   .objective{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:1;line-clamp:1;overflow:hidden}
-  .why{color:var(--ink)}
+  .why{color:var(--ink);white-space:pre-line}
   .yolo{display:flex;flex-wrap:wrap;align-items:center;gap:4px 6px;min-width:0;margin:0;color:var(--muted);font-size:0.875rem;line-height:1.4;overflow-wrap:anywhere}
   .yolo strong{color:var(--ink)}.yolo strong.on{color:var(--warn)}
   .yolo .btn{min-height:44px;padding-inline:10px;color:var(--ink);text-decoration:underline;text-underline-offset:3px}

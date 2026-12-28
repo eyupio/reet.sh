@@ -1,81 +1,87 @@
-public-workspace
-first-run
-first-session
-session-board
-compact-work-items
-attention-contract
-terminal-question
-vm-start
-navigation
-loading
-loading-width
-loading-workspace
-readiness
-single-sign-on
-first-machine
-first-skills
-empty-states
-lists
-community
-supporting-nav
-spaces
-machines-search
-machines-fleet
-list-panel
-machine-vm-host
-written-skill-record
-write-skill
-setups
-inbox
-admin-users
-admin-team
-admin-tickets
-admin-email
-admin-notifications
-admin-backups
-admin-settings
-account-maintenance
-admin-activity
-admin-system-skills
-account-sessions
-account-tokens
-account-profile
-account-security
-account-mcp
-fleet-software
-fleet-setup
-skill-card
-skills-prune
-skills-new
-skill-open
-sync-page
-control
-machine-import
-add-machine
-prompt-editor
-start-agent
-start-agent-source
-terminal-start
-open-terminal
-start-page
-terminal-workspace
-terminal-lifecycle
-terminal-organisation
-terminal-phone
-desks
-desks-phone
-tablet
-terminal-suggestions
-terminal-palette
-terminal-appearance
-terminal-shortcuts
-terminal-links
-terminal-search
-terminal-tabs
-machine-filesystems
-machine-disk-cleanup
-machine-skill-review
-core-skills
-vm-session
-phone-layout
-home-results
+public-workspace 11
+first-run 20
+first-session 96
+session-board 60
+compact-work-items 14
+attention-contract 21
+terminal-question 1
+vm-start 71
+navigation 27
+loading 11
+loading-width 34
+loading-workspace 10
+readiness 4
+single-sign-on 8
+first-machine 9
+first-skills 11
+empty-states 4
+lists 105
+community 14
+supporting-nav 15
+spaces 3
+machines-search 5
+machines-fleet 13
+list-panel 13
+machine-vm-host 17
+written-skill-record 2
+write-skill 112
+setups 82
+inbox 4
+admin-users 3
+admin-team 3
+admin-tickets 3
+admin-email 3
+admin-notifications 3
+admin-backups 23
+admin-settings 4
+account-maintenance 5
+admin-activity 2
+admin-system-skills 3
+account-sessions 4
+account-tokens 3
+account-profile 5
+account-security 3
+account-mcp 7
+fleet-software 42
+fleet-setup 97
+skill-card 4
+skills-prune 62
+skills-new 8
+skill-open 58
+sync-page 11
+control 9
+machine-import 3
+add-machine 31
+prompt-editor 2
+start-agent 81
+start-agent-source 6
+terminal-start 11
+open-terminal 5
+start-page 145
+start-page-chat 100
+start-page-shell 58
+start-page-setup 192
+terminal-workspace 28
+terminal-lifecycle 14
+terminal-organisation 16
+terminal-phone 58
+desks-tabs 88
+desks-panes 96
+desks-starts 185
+desks-bars 50
+desks-phone 11
+tablet 11
+terminal-suggestions 4
+terminal-palette 6
+terminal-appearance 8
+terminal-shortcuts 5
+terminal-links 3
+terminal-search 5
+terminal-tabs 5
+machine-filesystems 2
+machine-disk-cleanup 6
+machine-skill-review 75
+core-skills 50
+vm-session 18
+phone-layout 4
+home-results 3

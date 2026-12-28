@@ -96,7 +96,7 @@ func (s *server) community(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.Header().Set("Cache-Control", "no-store")
-	writeJSON(w, 200, map[string]any{"lists": lists, "skills": skills})
+	writeJSON(w, 200, map[string]any{"lists": lists, "skills": withBuiltins(skills, builtinCatalogue(r))})
 }
 
 func (s *server) updateGroup(w http.ResponseWriter, r *http.Request) {

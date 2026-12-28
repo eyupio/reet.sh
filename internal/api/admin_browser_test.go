@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/eyupio/reet.sh/internal/auth"
+	"github.com/eyupio/reet.sh/internal/softwaremirror"
 )
 
 // adminRoute is one owner or admin route, with a body that gets past the
@@ -75,6 +76,9 @@ func sessionAs(t *testing.T, e enrolAccounts, email, role string) ([]string, int
 
 func TestOwnerAndAdminChangesNeedASignedInBrowser(t *testing.T) {
 	e := newEnrolAccounts(t)
+	// The owner's press on the mirror's cache button would download the real archive.
+	artifact, _ := mirrorTestArtifact(t)
+	e.ts.Config.Handler.(*Server).s.mirror = softwaremirror.New(t.TempDir(), artifact)
 	const refused = "do this from a signed-in browser"
 	viewer, _ := sessionAs(t, e, "viewer@example.com", "viewer")
 	member, memberID := sessionAs(t, e, "member@example.com", "member")

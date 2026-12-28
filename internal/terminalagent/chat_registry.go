@@ -450,10 +450,10 @@ func (s *chatSupervisor) chatBinary(tool string) (acpagent.Spec, string, error) 
 // to start its ACP process again with session/load and the same reet session
 // id, so a controller reconnect adopts the row instead of marking it lost.
 // Every chat an interrupted swap left marked is settled first, each on its own
-// goroutine, so none waits behind another chat's start or holds one up.
-func (s *chatSupervisor) resumePersisted() {
-	records := s.registry.snapshot()
-	for _, rec := range records {
+// goroutine, so none waits behind another chat's start or holds one up. The
+// rest, which queueChats queued, are started one after another.
+func (s *chatSupervisor) resumePersisted(queued []queuedChat) {
+	for _, rec := range s.registry.snapshot() {
 		if rec.Swapping == "" {
 			continue
 		}
@@ -469,14 +469,61 @@ func (s *chatSupervisor) resumePersisted() {
 			s.settleSwap(rec)
 		}()
 	}
-	for _, rec := range records {
+	for _, q := range queued {
 		if s.ctx.Err() != nil {
 			return
 		}
-		if rec.Swapping == "" {
-			s.resumeChat(rec)
+		s.startQueued(q)
+	}
+}
+
+// queuedChat is a recorded chat and the session it is reported as until, and
+// after, its process is started.
+type queuedChat struct {
+	rec chatRecord
+	cs  *chatSession
+}
+
+// queueChats puts every recorded chat in the machine's sessions before any
+// connection can ask for them. Each start may take a minute and they run one
+// after another, and the controller records a chat the machine leaves out as
+// lost, although it is about to come back.
+func (s *chatSupervisor) queueChats() []queuedChat {
+	var queued []queuedChat
+	for _, rec := range s.registry.snapshot() {
+		if rec.Swapping != "" {
+			continue
+		}
+		if cs := s.queueChat(rec); cs != nil {
+			queued = append(queued, queuedChat{rec, cs})
 		}
 	}
+	return queued
+}
+
+// queueChat reports rec as a running chat whose process is still to start. It
+// is nil when the chat is not to be reopened: the machine is locked, which
+// keeps the record for after an unlock, or the session or its conversation is
+// already there.
+func (s *chatSupervisor) queueChat(rec chatRecord) *chatSession {
+	if s.isLocked() {
+		return nil
+	}
+	// A chat a swap was opening keeps its mark until it runs, so it cannot be ended before that.
+	cs := &chatSession{id: rec.ID, title: rec.Title, tool: rec.Tool, dir: rec.Dir, model: rec.Model, effort: rec.Effort, provider: rec.Provider, acpID: rec.ACPSID,
+		state: terminalproto.Running, busy: true, queued: rec.Swapping == "", yolo: rec.Yolo, trust: rec.Trust, worktreePath: rec.WorktreePath, worktreeRepo: rec.WorktreeRepo}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.closed {
+		return nil
+	}
+	if _, exists := s.sessions[rec.ID]; exists || s.conversationInUseLocked(rec.Tool, rec.ACPSID) {
+		return nil
+	}
+	s.sessions[rec.ID] = cs
+	// From here the chat is reported as itself, with its conversation.
+	s.endSettleLocked(rec.ID)
+	return cs
 }
 
 // swapSettleWait bounds how long a starting connector keeps trying when it
@@ -648,22 +695,37 @@ func (s *chatSupervisor) swapLeftTUI(shells swapSettler, id string) int {
 }
 
 func (s *chatSupervisor) resumeChat(rec chatRecord) {
+	if cs := s.queueChat(rec); cs != nil {
+		s.startQueued(queuedChat{rec, cs})
+	}
+}
+
+// startQueued starts a queued chat's process. What the chat needs is checked
+// here and not when it was queued: consent, YOLO or the lock can change while
+// it waits behind the others.
+func (s *chatSupervisor) startQueued(q queuedChat) {
+	rec, cs := q.rec, q.cs
 	// A locked machine starts nothing, and keeps the record for after an unlock.
 	if s.isLocked() {
+		s.ended(cs, -1)
 		return
 	}
-	if s.opts.Consent != nil && s.opts.Consent() != nil {
+	drop := func() {
 		s.registry.remove(rec.ID)
+		s.ended(cs, -1)
+	}
+	if s.opts.Consent != nil && s.opts.Consent() != nil {
+		drop()
 		return
 	}
 	dir, err := terminalhost.ResolveDir(s.opts.Home, rec.Dir)
 	if err != nil {
-		s.registry.remove(rec.ID)
+		drop()
 		return
 	}
 	spec, binary, err := s.chatBinary(rec.Tool)
 	if err != nil {
-		s.registry.remove(rec.ID)
+		drop()
 		return
 	}
 	yolo := rec.Yolo
@@ -672,26 +734,15 @@ func (s *chatSupervisor) resumeChat(rec chatRecord) {
 		yolo = false
 	}
 
-	cs := &chatSession{id: rec.ID, title: rec.Title, tool: rec.Tool, dir: dir, model: rec.Model, effort: rec.Effort, provider: rec.Provider, acpID: rec.ACPSID,
-		state: terminalproto.Running, busy: true, yolo: yolo, trust: rec.Trust, worktreePath: rec.WorktreePath, worktreeRepo: rec.WorktreeRepo}
-	s.mu.Lock()
-	if s.closed {
-		s.mu.Unlock()
-		return
-	}
-	if _, exists := s.sessions[rec.ID]; exists || s.conversationInUseLocked(rec.Tool, rec.ACPSID) {
-		s.mu.Unlock()
-		return
-	}
-	s.sessions[rec.ID] = cs
-	// From here the chat is reported as itself, with its conversation.
-	s.endSettleLocked(rec.ID)
-	s.mu.Unlock()
-
 	startCtx, cancel := context.WithTimeout(s.ctx, 60*time.Second)
 	defer cancel()
 	s.mu.Lock()
-	cs.cancel = cancel
+	if s.closed || rec.Swapping == "" && !cs.queued {
+		// Closing, or the person ended it while it waited.
+		s.mu.Unlock()
+		return
+	}
+	cs.queued, cs.dir, cs.yolo, cs.cancel = false, dir, yolo, cancel
 	s.mu.Unlock()
 
 	// session/load replays the whole conversation to OnEvent. The controller

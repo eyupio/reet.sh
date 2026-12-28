@@ -167,3 +167,6 @@ export async function openMachine(card, tab) {
   if (await name.getAttribute('aria-expanded') !== 'true') await name.click()
   if (tab) await card.getByRole('tab', { name: new RegExp(`^${tab}`) }).click()
 }
+
+/** How many parts of a dialog scroll. More than one shows a scrollbar beside another. */
+export const scrollingParts = dialog => dialog.evaluate(d => [d, ...d.querySelectorAll('*')].filter(e => /auto|scroll/.test(getComputedStyle(e).overflowY) && e.scrollHeight > e.clientHeight).length)

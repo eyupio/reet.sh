@@ -1,6 +1,7 @@
 package terminalbroker
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -162,7 +163,10 @@ type chatLog struct {
 	pending   map[string]struct{}
 	queue     []terminalproto.ACPEvent
 	// questions are the typed questions still waiting, oldest first, for the Needs you summary.
-	questions   []terminalproto.ACPEvent
+	questions []terminalproto.ACPEvent
+	// asked is when each approval and question first came, keyed as pending is. A machine that reconnects sends them
+	// again, which must not move the time they close.
+	asked       map[string]int64
 	waitingAt   int64
 	updatedAt   int64
 	completedAt int64
@@ -184,25 +188,50 @@ type chatLog struct {
 	// how long a quiet chat leaves its tail unpersisted.
 	writes     []chatWrite
 	writeTimer *time.Timer
-	writeMu    sync.Mutex
-	// flushWG counts batches that have left l.writes but have not finished
-	// their store commit. close waits for it before returning.
-	flushWG sync.WaitGroup
-	// flushing is the same count, readable under mu.
-	flushing int
-	closing  bool
+	// writeMu is held from taking a batch until it is committed, so batches are
+	// stored in the order they were queued and a rewritten row never goes back
+	// to an older state. It is taken before mu.
+	writeMu sync.Mutex
+	closing bool
 }
 
 const (
-	maxChatEvents  = 1000
-	maxChatBytes   = 256 << 10
-	maxChatSubs    = 32
+	maxChatEvents = 1000
+	maxChatBytes  = 256 << 10
+	maxChatSubs   = 32
+	// maxFoldedText is how long one ring event's text may grow by folding, so
+	// that a long reply still leaves the ring a part at a time.
+	maxFoldedText  = 8 << 10
 	chatWriteBatch = 32
 	chatWriteDelay = 200 * time.Millisecond
 )
 
 func newChatLog() *chatLog {
-	return &chatLog{subs: map[int]chan ChatEvent{}, pending: map[string]struct{}{}}
+	return &chatLog{subs: map[int]chan ChatEvent{}, pending: map[string]struct{}{}, asked: map[string]int64{}}
+}
+
+// noteAsked keeps when a request first came and forgets one that is answered or closed. The caller holds l.mu.
+func (l *chatLog) noteAsked(event terminalproto.ACPEvent, at int64) {
+	key := event.PermissionID
+	if event.QuestionID != "" {
+		key = "q:" + event.QuestionID
+	}
+	switch event.Kind {
+	case "permission", "question":
+		if l.asked[key] == 0 {
+			l.asked[key] = at
+		}
+	case "permission_resolved", "permission_cancelled", "question_resolved", "question_cancelled":
+		delete(l.asked, key)
+	}
+}
+
+// closesAt is when the machine closes a request unanswered, 0 when it is not known when it came.
+func (l *chatLog) closesAt(key string) int64 {
+	if at := l.asked[key]; at > 0 {
+		return at + terminalproto.RequestAnswerLimit.Milliseconds()
+	}
+	return 0
 }
 
 func (l *chatLog) publish(event terminalproto.ACPEvent) { l.publishEvent(event, true) }
@@ -221,16 +250,18 @@ func (l *chatLog) publishEvent(event terminalproto.ACPEvent, startsTurn bool) {
 	nowMs := time.Now().UnixMilli()
 	l.mu.Lock()
 	l.loadLocked()
-	var batch []chatWrite
-	var trimSeq int64
+	full := false
 	// Persist after unlocking: subscribers and the ring must not wait for a WAL
 	// commit, and one batch commit replaces one fsync per streamed event.
 	defer func() {
 		l.mu.Unlock()
-		l.persist(batch, trimSeq)
+		if full {
+			l.flush()
+		}
 	}()
 	l.live = true
 	l.updatedAt = nowMs
+	l.noteAsked(event, nowMs)
 	switch event.Kind {
 	case "user":
 		if !startsTurn {
@@ -249,6 +280,7 @@ func (l *chatLog) publishEvent(event terminalproto.ACPEvent, startsTurn bool) {
 			l.completedAt = 0
 		case "working":
 			l.running = true
+			l.gaveUp = false
 			if len(l.pending) == 0 {
 				l.lastState = "working"
 			}
@@ -441,8 +473,22 @@ func (l *chatLog) publishEvent(event terminalproto.ACPEvent, startsTurn bool) {
 	}
 	l.seq++
 	published := ChatEvent{Seq: l.seq, ACPEvent: event, size: len(data)}
-	l.events = append(l.events, published)
-	l.bytes += len(data)
+	// kept is what the ring and the store hold. An event that carries on one the
+	// ring has is folded into it under that one's seq, so a reader that replays
+	// the ring still sees rising numbers; live subscribers get the event as it is.
+	kept := published
+	if i, folded := l.foldLocked(event); i >= 0 {
+		if whole, err := json.Marshal(folded); err == nil {
+			data = whole
+			kept = ChatEvent{Seq: l.events[i].Seq, ACPEvent: folded, size: len(whole)}
+			l.bytes += kept.size - l.events[i].size
+			l.events[i] = kept
+		}
+	}
+	if kept.Seq == published.Seq {
+		l.events = append(l.events, kept)
+		l.bytes += kept.size
+	}
 	for len(l.events) > maxChatEvents || l.bytes > maxChatBytes {
 		drop := l.oldestHistoryEvent()
 		l.bytes -= l.events[drop].size
@@ -457,14 +503,17 @@ func (l *chatLog) publishEvent(event terminalproto.ACPEvent, startsTurn bool) {
 		l.truncated = true
 	}
 	if l.st != nil && !l.closing {
-		l.writes = append(l.writes, chatWrite{seq: l.seq, at: nowMs, data: data})
+		write := chatWrite{seq: kept.Seq, at: nowMs, data: data}
+		if i := slices.IndexFunc(l.writes, func(w chatWrite) bool { return w.seq == write.seq }); i >= 0 {
+			l.writes[i] = write
+		} else {
+			l.writes = append(l.writes, write)
+		}
 		if l.writeTimer == nil {
-			l.writeTimer = time.AfterFunc(chatWriteDelay, l.flushLater)
+			l.writeTimer = time.AfterFunc(chatWriteDelay, func() { l.flush() })
 		}
 		l.trims++
-		if len(l.writes) >= chatWriteBatch {
-			batch, trimSeq = l.takeWritesLocked()
-		}
+		full = len(l.writes) >= chatWriteBatch
 	}
 	for id, ch := range l.subs {
 		select {
@@ -478,9 +527,73 @@ func (l *chatLog) publishEvent(event terminalproto.ACPEvent, startsTurn bool) {
 	}
 }
 
+// foldLocked returns the ring event that event carries on, with the two merged,
+// or -1 when it starts something new. It follows the browser's reducer
+// (web/src/lib/chat.ts): a message and a thought stream as deltas, a tool call
+// reports its latest state and leaves out what has not changed. Text is only
+// joined to the last event, since what came between belongs between. What a
+// tool call reports after its turn ended stays after that status, which would
+// otherwise stop it on replay, and its end outside a turn is an event of its
+// own, since Gaffer's goals read the highest seq as progress. The caller holds
+// l.mu.
+func (l *chatLog) foldLocked(event terminalproto.ACPEvent) (int, terminalproto.ACPEvent) {
+	none := terminalproto.ACPEvent{}
+	last := len(l.events) - 1
+	switch {
+	case event.Kind == "agent" && event.MessageID != "" && last >= 0:
+		old := l.events[last].ACPEvent
+		if old.Kind != "agent" || old.MessageID != event.MessageID || len(old.Text)+len(event.Text) > maxFoldedText {
+			return -1, none
+		}
+		old.Text += event.Text
+		old.Bad = old.Bad || event.Bad
+		return last, old
+	case event.Kind == "tool" && event.ToolCallID != "":
+		i := last
+		for i >= 0 && (l.events[i].Kind != "tool" || l.events[i].ToolCallID != event.ToolCallID) {
+			if l.events[i].Kind == "status" && slices.Contains([]string{"idle", "cancelled", "error", "ended"}, l.events[i].State) {
+				return -1, none
+			}
+			i--
+		}
+		if i < 0 {
+			return -1, none
+		}
+		old := l.events[i].ACPEvent
+		over := func(status string) bool { return status == "completed" || status == "failed" || status == "cancelled" }
+		if !l.running && over(event.Status) && !over(old.Status) {
+			return -1, none
+		}
+		if old.ToolKind == "think" || event.ToolKind == "think" {
+			if i != last || old.ToolKind != event.ToolKind || len(old.Text)+len(event.Text) > maxFoldedText {
+				return -1, none
+			}
+			event.Text = old.Text + event.Text
+		}
+		event.MessageID = cmp.Or(event.MessageID, old.MessageID)
+		event.Title = cmp.Or(event.Title, old.Title)
+		event.ToolKind = cmp.Or(event.ToolKind, old.ToolKind)
+		event.Status = cmp.Or(event.Status, old.Status)
+		event.Text = cmp.Or(event.Text, old.Text)
+		event.Command = cmp.Or(event.Command, old.Command)
+		event.Path = cmp.Or(event.Path, old.Path)
+		event.Diff = cmp.Or(event.Diff, old.Diff)
+		event.Additions = cmp.Or(event.Additions, old.Additions)
+		event.Deletions = cmp.Or(event.Deletions, old.Deletions)
+		event.DurationMs = cmp.Or(event.DurationMs, old.DurationMs)
+		event.Bad = event.Bad || old.Bad
+		event.Truncated = event.Truncated || old.Truncated
+		if len(event.Locations) == 0 {
+			event.Locations = old.Locations
+		}
+		return i, event
+	}
+	return -1, none
+}
+
 // takeWritesLocked removes the queued rows and, when the ring has evicted
 // enough entries, the sequence below which the stored transcript can be
-// trimmed. The caller holds l.mu.
+// trimmed. The caller holds l.writeMu and l.mu.
 func (l *chatLog) takeWritesLocked() ([]chatWrite, int64) {
 	if l.writeTimer != nil {
 		l.writeTimer.Stop()
@@ -491,8 +604,6 @@ func (l *chatLog) takeWritesLocked() ([]chatWrite, int64) {
 	}
 	batch := l.writes
 	l.writes = nil
-	l.flushWG.Add(1)
-	l.flushing++
 	var trimSeq int64
 	if l.trims >= 32 && len(l.events) > 0 {
 		l.trims = 0
@@ -501,35 +612,26 @@ func (l *chatLog) takeWritesLocked() ([]chatWrite, int64) {
 	return batch, trimSeq
 }
 
-// flushLater persists a quiet chat's buffer once the write delay expires.
-func (l *chatLog) flushLater() {
+// flush stores the queued rows. It reports whether they are stored.
+func (l *chatLog) flush() bool {
+	l.writeMu.Lock()
+	defer l.writeMu.Unlock()
+	return l.flushWriting()
+}
+
+// flushWriting is flush for a caller that holds l.writeMu. It never runs while
+// l.mu is held.
+func (l *chatLog) flushWriting() bool {
 	l.mu.Lock()
 	batch, trimSeq := l.takeWritesLocked()
 	l.mu.Unlock()
-	l.persist(batch, trimSeq)
-}
-
-// persist writes one batch and trims the stored transcript afterwards. It
-// never runs while l.mu is held. It reports whether the batch is stored.
-func (l *chatLog) persist(batch []chatWrite, trimSeq int64) bool {
-	if len(batch) == 0 {
-		return true
-	}
-	defer func() {
-		l.mu.Lock()
-		l.flushing--
-		l.mu.Unlock()
-		l.flushWG.Done()
-	}()
-	if l.st == nil {
+	if len(batch) == 0 || l.st == nil {
 		return true
 	}
 	events := make([]store.StoredChatEvent, len(batch))
 	for i := range batch {
 		events[i] = store.StoredChatEvent{Seq: batch[i].seq, At: batch[i].at, Event: batch[i].data}
 	}
-	l.writeMu.Lock()
-	defer l.writeMu.Unlock()
 	if err := l.st.AppendTerminalChatEventsFor(l.uid, l.sessionID, events); err != nil {
 		return false
 	}
@@ -543,17 +645,17 @@ func (l *chatLog) persist(batch []chatWrite, trimSeq int64) bool {
 // reads it. A long-running controller otherwise keeps every ended chat's
 // transcript in memory. The attention state stays.
 func (l *chatLog) unload() {
+	l.writeMu.Lock()
+	defer l.writeMu.Unlock()
 	l.mu.Lock()
-	if !l.loaded || l.closing || len(l.subs) > 0 {
-		l.mu.Unlock()
+	keep := !l.loaded || l.closing || len(l.subs) > 0
+	l.mu.Unlock()
+	if keep || !l.flushWriting() {
 		return
 	}
-	batch, trimSeq := l.takeWritesLocked()
-	l.mu.Unlock()
-	stored := l.persist(batch, trimSeq)
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	if stored && len(l.subs) == 0 && len(l.writes) == 0 && l.flushing == 0 {
+	if len(l.subs) == 0 && len(l.writes) == 0 {
 		l.events, l.bytes, l.loaded = nil, 0, false
 	}
 }
@@ -625,13 +727,13 @@ func (b *Broker) ApplyChatAttention(uid int64, s *store.TerminalSession) {
 			s.PendingPermission = &store.PendingPermission{
 				PermissionID: first.PermissionID, Title: first.Title, ToolKind: first.ToolKind,
 				Command: cmd, Path: first.Path, Truncated: first.Truncated || shortened,
-				Queued: len(l.queue) - 1,
+				Queued: len(l.queue) - 1, ClosesAt: l.closesAt(first.PermissionID),
 			}
 		}
 		if len(l.questions) > 0 && l.questions[0].Question != nil {
 			first := l.questions[0]
 			message, shortened := previewText(first.Question.Message, 240)
-			s.PendingQuestion = &store.PendingQuestion{QuestionID: first.QuestionID, Message: message, Truncated: shortened, Queued: len(l.questions) - 1}
+			s.PendingQuestion = &store.PendingQuestion{QuestionID: first.QuestionID, Message: message, Truncated: shortened, Queued: len(l.questions) - 1, ClosesAt: l.closesAt("q:" + first.QuestionID)}
 		}
 		if l.waitingAt > s.BellAt {
 			s.BellAt = l.waitingAt
@@ -759,16 +861,14 @@ func (l *chatLog) close() {
 		l.heldTimer.Stop()
 		l.heldTimer = nil
 	}
-	batch, trimSeq := l.takeWritesLocked()
 	for id, ch := range l.subs {
 		delete(l.subs, id)
 		close(ch)
 	}
 	l.mu.Unlock()
-	l.persist(batch, trimSeq)
-	// A timer callback may already have taken a batch and be committing it.
-	// Wait for it before the caller deletes the transcript or shuts down.
-	l.flushWG.Wait()
+	// This also waits for a batch another flush is committing, before the caller
+	// deletes the transcript or shuts down.
+	l.flush()
 }
 
 func (b *Broker) chatLog(uid int64, session string) *chatLog {
@@ -805,6 +905,7 @@ func (l *chatLog) loadLocked() {
 		}
 		l.events = append(l.events, ChatEvent{Seq: e.Seq, ACPEvent: event, size: len(e.Event)})
 		l.bytes += len(e.Event)
+		l.noteAsked(event, e.At)
 	}
 	if len(l.events) == 0 {
 		return
@@ -1030,6 +1131,7 @@ func unwatchedNotice(agent, machine string) string {
 func (b *Broker) publishChat(uid int64, session string, event terminalproto.ACPEvent) {
 	b.mu.Lock()
 	l := b.chats[chatKey{uid, session}]
+	wake := b.queueWorkers[chatKey{uid, session}]
 	b.mu.Unlock()
 	if l != nil {
 		l.publish(event)
@@ -1040,6 +1142,14 @@ func (b *Broker) publishChat(uid int64, session string, event terminalproto.ACPE
 			event.Kind == "question_cancelled" || event.Kind == "user"
 		if b.st != nil && attentionKind {
 			b.saveChatAttention(uid, session, l)
+		}
+	}
+	if event.Kind == "status" && (event.State == "idle" || event.State == "cancelled") {
+		// An error is left to the next pass: it pauses the queue, and more of
+		// the turn can still follow it.
+		select {
+		case wake <- struct{}{}:
+		default:
 		}
 	}
 	resolved := event.Kind == "permission_resolved" && event.Allow != nil
@@ -1283,7 +1393,9 @@ func (b *Broker) promptChat(ctx context.Context, uid int64, session, text string
 		if errors.Is(ack, ErrACPBusy) {
 			return ack
 		}
-		b.chatLog(uid, session).publish(echo)
+		// The turn may be over, or never have begun, by the time of this answer.
+		// The machine's own working status is what says one started.
+		b.chatLog(uid, session).publishEvent(echo, false)
 	}
 	if ack != nil {
 		name := terminalproto.ToolName(s.Tool)
@@ -1333,20 +1445,21 @@ func (b *Broker) CancelChat(ctx context.Context, uid int64, session string) erro
 	return chatAck(reply, err)
 }
 
-// PermissionTextChat is the whole command of an approval that still waits, and whether the machine cut it short.
-func (b *Broker) PermissionTextChat(uid int64, s store.TerminalSession, permissionID string) (command string, truncated, ok bool) {
+// PendingPermissionChat is an approval that still waits, with the whole of its command or change. Truncated says the
+// machine cut it short.
+func (b *Broker) PendingPermissionChat(uid int64, s store.TerminalSession, permissionID string) (terminalproto.ACPEvent, bool) {
 	l := b.restoreChat(uid, s)
 	if l == nil {
-		return "", false, false
+		return terminalproto.ACPEvent{}, false
 	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	for _, event := range l.queue {
 		if event.PermissionID == permissionID {
-			return event.Command, event.Truncated, true
+			return event, true
 		}
 	}
-	return "", false, false
+	return terminalproto.ACPEvent{}, false
 }
 
 func (b *Broker) PermissionChat(ctx context.Context, uid int64, session, permissionID string, allow, forSession bool) error {

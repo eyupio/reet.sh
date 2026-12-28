@@ -345,3 +345,9 @@ test('a turn reet stopped waiting on says so, not that it finished', () => {
   assert.equal(view.target, 'Work it started may still be running.')
   assert.equal(chatLine(view), 'Stopped waiting')
 })
+
+test('an idle chat whose prompt has left the kept history still says the turn finished', () => {
+  const chat = state(prompt, working, tool('one', 'completed'), { kind: 'status', state: 'idle' })
+  assert.equal(gafferProgress({ ...chat, truncated: true, items: chat.items.slice(1) }).label, 'Turn finished')
+  assert.equal(gafferProgress(state({ kind: 'status', state: 'idle' })).label, 'Ready for a job')
+})

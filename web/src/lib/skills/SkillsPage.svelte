@@ -16,7 +16,7 @@
   import SkillsBulkBar from './SkillsBulkBar.svelte'
   import UndoToast, { type UndoMessage } from './UndoToast.svelte'
   import { addListSkill, addListSkills, addSkill, addSkillTags, ApiError, deleteSkills, getSkillContent, loadSkillsPage, patchSkill, publishSkill, retryMachineSkills, retrySkill, setSkillStatus, skillNotice, tagSkills, undeleteSkills, UnauthorizedError, updateFromOriginal, useMachineVersion, type ListRef, type SkillRow } from '../api'
-  import { deleteConfirm, focusAfterRemoval, followers, groupRows, onMachines, pausedSentence, retryText, sourceTitle, syncSentence, toastText, type SkillGrouping } from './skillsPage'
+  import { deleteConfirm, focusAfterRemoval, followers, groupRows, matchesSearch, onMachines, pausedSentence, retryText, sourceTitle, syncSentence, toastText, type SkillGrouping } from './skillsPage'
   import { other, SkillsPageState, TABS, type Sort, type Tab } from './skillsState.svelte'
   import { skillsExport } from './exportFilters.svelte'
 
@@ -111,6 +111,7 @@
 
   let addInput = $state('')
   let adding = $state(false)
+  let addingBuiltin = $state('')
   let addError = $state('')
   let addEl = $state<HTMLInputElement>()
 
@@ -156,6 +157,8 @@
     return parts.join(' ')
   })
 
+  const archivedMatch = $derived(page.tab === 'active' && !page.filterCount && !!page.q.trim()
+    && !page.shown.length && page.held.archived?.some(row => matchesSearch(row, page.q)))
   const emptyText = $derived(page.filtering
     ? page.q.trim() ? `Nowt matches “${page.q.trim()}”.` : 'Nowt matches these filters.'
     : page.tab === 'archived' ? 'Nowt archived. Archive a skill to take it off your machines and keep it here.'
@@ -565,31 +568,28 @@
     return text
   }
 
-  async function add(e: SubmitEvent) {
-    e.preventDefault()
-    const value = addInput.trim()
+  async function add(value: string, builtin = false) {
     if (!value || adding) return
     adding = true
+    addingBuiltin = builtin ? value : ''
     addError = ''
     try {
       const added = await page.write(() => addSkill(value), undefined, { shared: true })
-      addInput = ''
+      if (!builtin) addInput = ''
       say(!added.created && added.status === 'archived' ? `${added.name} is in your library as Archived. Restore it to put it on machines that follow your library.`
         : !added.created ? `${added.name} is already in your library.`
         : page.machines ? `Added ${added.name} · going to machines that follow your library` : `Added ${added.name} to your library.`)
       await read(page.tab)
       void read(other(page.tab), true)
     } catch (err) {
-      if (err instanceof UnauthorizedError) {
-        fail(err)
-        return
-      }
+      if (builtin || err instanceof UnauthorizedError) return fail(err)
       addError = friendlyAddError(err)
       await tick()
       addEl?.focus()
       addEl?.select()
     } finally {
       adding = false
+      addingBuiltin = ''
     }
   }
 
@@ -749,11 +749,11 @@
       <!-- The Sync page reads the machines as this line does: one row each, with what failed and a Retry. -->
       {#if page.readOk}<a class="sync-chip" href="/sync" data-tone={sync.tone}><span class="dot" aria-hidden="true"></span>{sync.text}</a>{/if}
       {#if canWrite}
-        <form class="add" onsubmit={add} aria-busy={adding}>
+        <form class="add" onsubmit={e => { e.preventDefault(); void add(addInput.trim()) }} aria-busy={adding}>
           <label class="vh" for="add-skill">Add a skill</label>
           <input id="add-skill" bind:this={addEl} bind:value={addInput} type="text" autocomplete="off" placeholder="Paste a skills.sh link or npx command"
             aria-invalid={addError ? 'true' : undefined} aria-describedby={addError ? 'add-skill-error' : undefined} />
-          <button type="submit" class="btn primary" disabled={adding || !addInput.trim()} aria-busy={adding}>{adding ? 'Adding…' : 'Add'}</button>
+          <button type="submit" class="btn primary" disabled={adding || !addInput.trim()} aria-busy={adding}>{adding && !addingBuiltin ? 'Adding…' : 'Add'}</button>
           <a class="btn" href="/hosting">Write a skill</a>
         </form>
         {#if addError}<p class="add-error" id="add-skill-error" role="alert">{addError}</p>{/if}
@@ -785,7 +785,7 @@
       <div class="find" role="group" aria-label="Find skills">
         <div class="search">
           <Icon name="search" size={18} />
-          <input type="search" aria-label="Search skills" placeholder="Search" bind:this={searchEl} bind:value={page.q} />
+          <input type="search" aria-label="Search skills" placeholder={page.tab === 'active' ? 'Search library and built-ins' : 'Search archived skills'} bind:this={searchEl} bind:value={page.q} />
         </div>
         <ToolMenu label="Filters" icon="filter" count={page.filterCount}>
           <button type="button" class="btn liked" aria-pressed={page.onlyLiked} onclick={() => (page.onlyLiked = !page.onlyLiked)}>
@@ -876,11 +876,34 @@
           </ul>
         {/each}
       </div>
-    {:else}
+    {:else if archivedMatch}
+      <div class="card empty">
+        <button type="button" class="btn" onclick={() => choose('archived')}>Show matches in Archived</button>
+      </div>
+    {:else if !page.suggestions.length}
       <div class="card empty">
         <p>{emptyText}</p>
         {#if page.filtering}<button type="button" class="btn" onclick={() => page.clearFilters()}>Clear filters</button>{/if}
       </div>
+    {/if}
+    {#if page.suggestions.length}
+      <section aria-label="Built-in skills">
+        <h2 class="group">Built-in skills <small>{page.suggestions.length}</small></h2>
+        <ul class="card">
+          {#each page.suggestions as skill (skill.id)}
+            <li class="suggestion">
+              <div>
+                <a href={skill.url}>{skill.name}</a>
+                <p>{skill.description}</p>
+              </div>
+              {#if canWrite}
+                <button type="button" class="btn" disabled={adding} aria-label={`Add to library · ${skill.name}`}
+                  onclick={() => add(skill.url, true)}>{addingBuiltin === skill.url ? 'Adding…' : 'Add to library'}</button>
+              {/if}
+            </li>
+          {/each}
+        </ul>
+      </section>
     {/if}
   </div>
 
@@ -998,6 +1021,12 @@
     .lists :global([data-skill].flash) { animation: flash 2s var(--ease-out); }
     @keyframes flash { 0%, 60% { background: var(--tint); } 100% { background: transparent; } }
   }
+  .suggestion { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; padding: 16px 20px; }
+  .suggestion + .suggestion { border-top: 1px solid var(--line); }
+  .suggestion div { flex: 1 1 340px; min-width: 0; overflow-wrap: anywhere; }
+  .suggestion .btn { min-height: 44px; }
+  .suggestion a { font-weight: 600; color: var(--accent-text); }
+  .suggestion p { color: var(--ink-soft); margin: 4px 0 0; line-height: 1.5; }
   .empty { padding: 40px 20px; text-align: center; color: var(--muted); display: grid; justify-items: center; gap: 12px; }
   .empty p { margin: 0; font-size: 1rem; }
 
@@ -1011,6 +1040,8 @@
   }
   @media (max-width: 560px) {
     .skills-page { gap: 16px; }
+    .find { flex-wrap: wrap; }
+    .search { flex-basis: 100%; max-width: none; }
     .lede { display: none; }
     .add input { flex: 1 1 100%; }
     .add .btn { flex: 1; }

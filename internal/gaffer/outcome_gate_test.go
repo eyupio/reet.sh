@@ -161,11 +161,10 @@ func TestAMergeGitHubAlreadyHasIsNotStartedAgain(t *testing.T) {
 	r.starter.mu.Unlock()
 	r.endSession(t, merge.SessionID, false)
 	r.retry(t, created.ID)
-	r.mergeWaits(t, created.ID, 2)
-	r.approveMerge(t, created.ID)
-	done := r.piece(t, created.ID, func(p store.GafferOutcomeSession) bool { return p.State == "done" })
+	// Nor is the person asked to approve a merge that is already made.
+	done := r.piece(t, created.ID, func(p store.GafferOutcomeSession) bool { return p.State == "done" || p.State == "ready_to_merge" })
 	r.startsNothingMore(t, 2)
-	if got := done.Stages[1]; got.State != "done" || got.ClosedBy != "controller" || !strings.Contains(got.Summary, pull) {
+	if got := done.Stages[1]; done.State != "done" || got.State != "done" || got.ClosedBy != "github" || !strings.Contains(got.Summary, pull) {
 		t.Fatalf("the merge stage: %+v", got)
 	}
 }

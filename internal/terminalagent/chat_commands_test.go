@@ -4,6 +4,7 @@ package terminalagent
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"testing"
 
@@ -52,6 +53,19 @@ func TestCommandsActionAnswersTheAnnouncedList(t *testing.T) {
 	other, err := h.control(t.Context(), "session-0123456789", terminalproto.ACPControl{Action: "get"})
 	if err != nil || other.Commands != nil {
 		t.Fatalf("a get carried commands: %+v %v", other, err)
+	}
+}
+
+// A chat that is reopening after a restart has no process yet. That is "not
+// now", so the controller keeps the messages queued for it.
+func TestAChatBeingRestoredIsBusyNotClosed(t *testing.T) {
+	sup := newChatSupervisor(t.Context(), terminalhost.ManagerOptions{Home: t.TempDir()})
+	h := &chatHost{sup: sup, link: &chatLink{}}
+	sup.mu.Lock()
+	sup.sessions["session-0123456789"] = &chatSession{id: "session-0123456789", state: terminalproto.Running, busy: true}
+	sup.mu.Unlock()
+	if _, err := h.control(t.Context(), "session-0123456789", terminalproto.ACPControl{Action: "get"}); !errors.Is(err, terminalhost.ErrOperationConflict) {
+		t.Fatalf("got %v, want a conflict", err)
 	}
 }
 

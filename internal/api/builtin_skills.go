@@ -2,8 +2,11 @@ package api
 
 import (
 	"embed"
+	"net/http"
 	"strings"
+	"sync"
 
+	"github.com/eyupio/reet.sh/internal/ref"
 	"github.com/eyupio/reet.sh/internal/store"
 )
 
@@ -44,4 +47,62 @@ func builtinSkill(username, slug string) (store.HostedSkill, bool) {
 		}
 	}
 	return store.HostedSkill{Slug: slug, Description: desc, Content: content, Files: files, Published: true}, true
+}
+
+type builtinSummary struct {
+	ID          string `json:"id"`
+	Name        string `json:"name"`
+	Description string `json:"description"`
+	URL         string `json:"url"`
+	Source      string `json:"source"`
+}
+
+// Only the metadata is common to all requests. Hosted identities include
+// the controller's address, which can differ between visits.
+var builtinMetadata = sync.OnceValue(func() []builtinSummary {
+	entries, err := builtinSkills.ReadDir("builtin_skills")
+	if err != nil {
+		panic(err) // directory required by go:embed
+	}
+	var summaries []builtinSummary
+	for _, entry := range entries {
+		if sk, ok := builtinSkill(builtinOwner, entry.Name()); ok {
+			summaries = append(summaries, builtinSummary{Name: sk.Slug, Description: sk.Description})
+		}
+	}
+	return summaries
+})
+
+func builtinCatalogue(r *http.Request) []builtinSummary {
+	base := requestOrigin(r) + "/" + builtinOwner + "/"
+	out := make([]builtinSummary, 0, len(builtinMetadata()))
+	for _, sk := range builtinMetadata() {
+		rf, err := ref.ParseAt(base+sk.Name, r.Host)
+		if err == nil && rf.SourceType == "hosted" {
+			sk.ID, sk.URL, sk.Source = rf.ID, rf.URL, rf.Source
+			out = append(out, sk)
+		}
+	}
+	return out
+}
+
+// A public list can already contain a built-in. Keep its real counts and
+// position, but always show the description shipped with this controller.
+func withBuiltins(skills []store.ListSkill, catalogue []builtinSummary) []store.ListSkill {
+	positions := make(map[string]int, len(skills))
+	for i, sk := range skills {
+		positions[sk.ID] = i
+	}
+	for _, sk := range catalogue {
+		i, exists := positions[sk.ID]
+		if !exists {
+			i = len(skills)
+			skills = append(skills, store.ListSkill{})
+		}
+		row := &skills[i]
+		row.Builtin = true
+		row.ID, row.Source, row.SourceType, row.URL = sk.ID, sk.Source, "hosted", sk.URL
+		row.Slug, row.Name, row.Description = sk.Name, sk.Name, sk.Description
+	}
+	return skills
 }

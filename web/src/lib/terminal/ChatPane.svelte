@@ -2,8 +2,9 @@
   import Sentence from '../Sentence.svelte'
  import { onDestroy, onMount, tick, untrack, type Snippet } from 'svelte'
  import { fly } from 'svelte/transition'
- import { checkQuestionDraft, endedReason, reattachCopy, diffCounts, displayPath, dropQueuedPrompt, editQueuedPrompt, emptyDraft, enqueuePrompt, fieldLabel, formatDuration, initialChat, isWorking, own, pendingPermissions, pendingQuestions, promoteQueuedPrompt, rejectLabel, summarizeAnswers, thoughtPreview, toolLabel, toolState, approvalOutcome, foldApprovals, toolTarget, type ChatState, type ChatItem, type QueuedPrompt, type QuestionAnswers, type QuestionDraft } from '../chat'
+ import { checkQuestionDraft, endedReason, reattachCopy, diffClass, diffCounts, displayPath, dropQueuedPrompt, editQueuedPrompt, emptyDraft, enqueuePrompt, fieldLabel, formatDuration, initialChat, isWorking, own, pendingPermissions, pendingQuestions, promoteQueuedPrompt, rejectLabel, summarizeAnswers, thoughtPreview, toolLabel, toolState, approvalOutcome, foldApprovals, toolTarget, type ChatState, type ChatItem, type QueuedPrompt, type QuestionAnswers, type QuestionDraft } from '../chat'
  import { signalAttentionChanged } from '../attentionSignal'
+ import ClosesIn from '../shell/ClosesIn.svelte'
  import { composerPrefill } from '../sessions/composerPrefill'
  import { prefillText } from '../sessions/fixMessages'
  import { alreadyThere } from '../sessions/fixDelivery'
@@ -89,7 +90,8 @@ import { offersContinueAfterReattach, offersTrustedReattach, reattachDetail, rea
    *  switch; undefined until the stream has opened and its replay has been applied, as the chat cannot say before then. */
   onbusy?: (busy: boolean | undefined) => void; onstate?: (state: ChatState, progress: ChatProgressState) => void } = $props()
 
- let chat: ChatState = $state(initialChat())
+ // Raw: the reducer replaces it on every batch and never changes it in place, and a deep proxy of a long log costs milliseconds each time.
+ let chat: ChatState = $state.raw(initialChat())
  $effect(() => { onstate?.(chat, progressState) })
  let selectedModel = $state(''), currentModel = $state(''), changingModel = $state(false)
  let modelSession = '', modelValue = ''
@@ -743,13 +745,6 @@ const promptBlocked = $derived(!!locked || reattaching || sending || uploading |
  function isOpen(key: string) { return expanded[key] ?? false }
  function toggle(key: string) { expanded[key] = !isOpen(key) }
  function lineCount(text: string) { return text ? text.replace(/\n$/, '').split('\n').length : 0 }
- function diffClass(line: string) {
-  if (line.startsWith('+++') || line.startsWith('---')) return 'line meta'
-  if (line.startsWith('@@')) return 'line hunk'
-  if (line.startsWith('+')) return 'line add'
-  if (line.startsWith('-')) return 'line del'
-  return 'line'
- }
  const ICON_PATHS: Record<string, string[]> = {
   execute: ['M4 17l6-6-6-6', 'M12 19h8'],
   read: ['M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z', 'M14 2v6h6'],
@@ -864,10 +859,10 @@ const promptBlocked = $derived(!!locked || reattaching || sending || uploading |
    {/if}
   </div>
  {/if}
- {#if chat.truncated && !reattaching}<p class="notice bad">Earlier messages in this reet session are no longer available.</p>{/if}
  {#if feedback}<p class="notice bad" role="alert">{feedback}</p>{/if}
  <div class="log" class:still={!!left} role="log" bind:this={log} onscroll={onScroll}>
   {#if left}<span class="reach" style:top={`${left.top}px`} aria-hidden="true"></span>{/if}
+  {#if chat.truncated && !reattaching}<p class="notice">Earlier messages in this reet session are no longer shown.</p>{/if}
   {#if !first}{@render opening?.line()}{/if}
   {#if rows.length === 0}
    <div class="empty"><h3>Ask {toolName} to change this project.</h3>{#if tool === 'codex'}<p>{#if !agentModes?.length}{toolName} asks you according to its approvals mode. The modes show here once this machine reports them.{:else if codexModesPredate2x(agentModes)}{toolName} runs commands inside its sandbox. It asks only when it wants to leave the sandbox, and in the mode where it decides for itself it may not ask at all. Choose the approvals mode below.{:else}{toolName} starts read only and asks before it changes a file. In the mode where it decides for itself it may not ask at all. Choose the approvals mode below.{/if}</p>{:else}<p>It asks before it edits a file or runs a command. Allow once for one card, or allow that command or file for the rest of this session.</p>{/if}</div>
@@ -979,6 +974,7 @@ const promptBlocked = $derived(!!locked || reattaching || sending || uploading |
       {#if item.decision}
        <p class="decision">{approvalOutcome(item).note}</p>
       {:else}
+       {#if session.pendingPermission?.permissionId === item.permissionId}<ClosesIn closesAt={session.pendingPermission.closesAt} />{/if}
        <div class="approval-actions">
         <button type="button" class="btn" disabled={!!locked || !!answering} title={locked || undefined} onclick={() => void answer(item.permissionId, false)}>{rejectLabel(tool)}</button>
         <button type="button" class="btn primary" disabled={!!locked || !!answering || item.truncated} title={locked || undefined} onclick={() => void answer(item.permissionId, true)}>Allow once</button>
@@ -1043,6 +1039,7 @@ const promptBlocked = $derived(!!locked || reattaching || sending || uploading |
        {/if}
       {/each}
       {#if questionNote[item.questionId]}<p class="notice bad" role="alert">{questionNote[item.questionId]}</p>{/if}
+      {#if session.pendingQuestion?.questionId === item.questionId}<ClosesIn closesAt={session.pendingQuestion.closesAt} />{/if}
       <div class="approval-actions">
        <button type="button" class="btn" disabled={!!asking} title="Stops what the agent was doing" onclick={() => void respondQuestion(item, 'cancel')}>Cancel question</button>
        <button type="button" class="btn" disabled={!!locked || !!asking} title={locked || 'Let the agent carry on without an answer'} onclick={() => void respondQuestion(item, 'decline')}>Skip</button>
@@ -1072,7 +1069,7 @@ const promptBlocked = $derived(!!locked || reattaching || sending || uploading |
     {#if promptMenu.trigger}
      <InlinePromptMenu bind:this={promptMenu.el} prompts={promptMenu.library?.prompts ?? []} skills={promptMenu.library?.skills ?? {}} query={promptMenu.trigger.query} context={promptContext} loading={promptMenu.loading} error={promptMenu.error} oninsert={pickPrompt} onclose={() => promptMenu.close(false)} />
     {/if}
-    {#if liveControls}<ChatQueue sessionId={session.id} controls={runtime} active={!ended} reloadKey={queuePulse} />{/if}
+    {#if liveControls}<ChatQueue sessionId={session.id} controls={runtime} active={!ended} reloadKey={`${queuePulse}:${working}`} />{/if}
     {#if runtimeNote}<p class="notice" role="status">{runtimeNote}</p>{/if}
     {#if queued.length}
      <section class="queue" aria-label="Queued messages">

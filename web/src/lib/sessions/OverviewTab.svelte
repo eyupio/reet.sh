@@ -47,7 +47,7 @@
   const attention = $derived(chat && chat.connection === 'open' ? pendingQuestions(chat)[0]?.question.message || pendingPermissions(chat)[0]?.title || (chat.status.state === 'waiting' ? 'The agent is waiting for your answer.' : '') : session.pendingQuestion?.message || session.pendingPermission?.title || (session.attention === 'waiting' ? 'The agent is waiting for your answer.' : ''))
   const branch = $derived(workspace?.branch || session.worktreeBranch || '')
   // The overview never changes height when the agent moves on: each of these fills a slot of fixed size (one line, or a box that scrolls), so the sections after them stay where they are.
-  const headline = $derived(attention ? 'Your input is needed' : activity.active[0] ? activity.active[0].title || toolLabel(activity.active[0].toolKind) : session.attention === 'working' ? 'The agent is working' : 'Session at a glance')
+  const headline = $derived(attention ? 'Your input is needed' : activity.active[0] ? activity.active[0].title || toolLabel(activity.active[0].toolKind) : shownSession.attention === 'working' ? 'The agent is working' : 'Session at a glance')
   const sourceSentence = $derived(chat?.connection === 'reconnecting' ? 'Showing the last known activity' : sessionState.source.charAt(0).toUpperCase() + sessionState.source.slice(1))
   const subline = $derived(heldWork(shownSession) ? `${turnEndedAgo(session.heldSince, now)}; work still running.`
     : stoppedWaiting(shownSession) ? `Stopped waiting; work may still be running on ${host}.`

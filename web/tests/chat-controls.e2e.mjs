@@ -390,7 +390,27 @@ try {
   expect(targets.length).toBeGreaterThanOrEqual(7)
   expect(targets.filter(t => t.w < 44 || t.h < 44), 'queue targets under 44 px').toEqual([])
   expect(await phone.page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
-  expect(phone.errors).toEqual([])
+  // Alone, a message that was not sent never reads as one that will go, and why a change was refused outlives the next poll.
+  queue = [row('d', 'failed')]
+  await expect(list).toContainText('Not sent. Retry or remove.')
+  await expect(list).not.toContainText('Sends between turns')
+  const queueURL = '**/chat/queue'
+  await phone.page.route(queueURL, r => r.request().method() === 'PATCH' ? r.fulfill({ status: 409, json: { error: 'That queued message changed.' } }) : r.fallback())
+  await list.getByRole('button', { name: 'Remove', exact: true }).click()
+  await expect(list.getByRole('alert')).toContainText('That queued message changed.')
+  await phone.page.waitForResponse(r => r.url().endsWith('/chat/queue') && r.request().method() === 'GET')
+  await phone.page.waitForResponse(r => r.url().endsWith('/chat/queue') && r.request().method() === 'GET')
+  await expect(list.getByRole('alert')).toContainText('That queued message changed.')
+  // A turn that starts or ends reads the queue again at once, so a message that has gone is not also shown as waiting.
+  queue = [row('e', 'queued')]
+  await expect(list).toContainText('Sends between turns')
+  await phone.page.evaluate(() => { const real = window.setTimeout; window.setTimeout = (run, wait, ...rest) => real(run, wait === 1500 ? 1e9 : wait, ...rest) })
+  await phone.page.waitForResponse(r => r.url().endsWith('/chat/queue') && r.request().method() === 'GET')
+  await expect.poll(() => phone.page.evaluate(() => document.querySelectorAll('.server-queue li').length)).toBe(1)
+  queue = []
+  await phone.page.evaluate(() => window.__chatStream.emit('chat', { seq: 90, kind: 'status', state: 'idle' }))
+  await expect(list).toHaveCount(0)
+  expect(phone.errors.filter(e => !/409/.test(e))).toEqual([])
  } finally { await phone.context.close() }
  console.log('Live controls and durable queue UI passed.')
 } finally { await context.close(); await browser.close() }

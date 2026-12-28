@@ -127,19 +127,19 @@ func (s *server) terminalChatCancel(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, map[string]bool{"cancelled": true})
 }
 
-// terminalChatPermissionText is the whole command an approval asks to run, for a card whose list row holds only its
-// start. truncated is whether the machine itself cut it, which can only be denied.
+// terminalChatPermissionText is the whole command an approval asks to run, or the change it asks to make, for a card
+// whose list row holds only its start. truncated is whether the machine itself cut it, which can only be denied.
 func (s *server) terminalChatPermissionText(w http.ResponseWriter, r *http.Request) {
 	session, ok := s.terminalChatTarget(w, r)
 	if !ok {
 		return
 	}
-	command, truncated, ok := s.terminals.PermissionTextChat(s.uid(r), session, r.PathValue("permissionId"))
+	asked, ok := s.terminals.PendingPermissionChat(s.uid(r), session, r.PathValue("permissionId"))
 	if !ok {
 		writeErr(w, 404, "that approval is no longer waiting")
 		return
 	}
-	writeJSON(w, 200, map[string]any{"command": command, "truncated": truncated})
+	writeJSON(w, 200, map[string]any{"command": asked.Command, "path": asked.Path, "diff": asked.Diff, "truncated": asked.Truncated})
 }
 
 func (s *server) terminalChatPermission(w http.ResponseWriter, r *http.Request) {
@@ -448,7 +448,7 @@ func (s *server) terminalReattachError(w http.ResponseWriter, err error) {
 		writeErrCode(w, 409, "chat_reattach_unsupported", "", "This chat cannot be reconnected in place.", "")
 	case errors.Is(err, terminalbroker.ErrACPClosed):
 		// A person ended it: continuing is a deliberate new row.
-		writeErrCode(w, 409, "chat_reattach_ended", "", "You ended this chat. Continue it with history as a new session.", "")
+		writeErrCode(w, 409, "chat_reattach_ended", "", "This chat was ended. Continue it with history as a new session.", "")
 	case errors.Is(err, terminalbroker.ErrReattachNotClosed):
 		writeErrCode(w, 409, "chat_reattach_not_closed", "", err.Error(), "")
 	case errors.Is(err, terminalbroker.ErrReattachArchived):

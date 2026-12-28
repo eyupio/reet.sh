@@ -13,6 +13,8 @@ type Command struct {
 	Args                        []string
 	Children                    []Command
 	Expand                      bool
+	// Edit has Enter open the arguments first, for a command that needs one or changes this machine.
+	Edit bool
 }
 
 func Commands() []Command {
@@ -61,7 +63,24 @@ func Commands() []Command {
 			{Name: "agent disk-housekeeping", Title: "Disk housekeeping", Summary: "See the local cleanup policy and latest report or removal", Args: []string{"agent", "disk-housekeeping", "status"}},
 			{Name: "agent session start", Title: "Start a session", Summary: "Press e to add --project, --folder or --repo and --agent; starts in a reet microVM unless --on-machine", Args: []string{"agent", "session", "start"}},
 			{Name: "agent session list", Title: "List sessions", Summary: "Sessions running on this machine and in its reet microVMs; reet agent session end ID ends one", Args: []string{"agent", "session", "list"}},
-			{Name: "agent vm", Title: "Virtual machines", Summary: "Whether this machine can host VMs, its limits and its VMs; on, off, limits, start, stop and destroy change them, start enrols a new VM under this machine, prepare makes the template they start as, signin names the keys and tokens each VM is handed, and setup asks about each of those steps in turn", Args: []string{"agent", "vm", "status"}},
+			{Name: "agent vm", Title: "Virtual machines", Summary: "Set up reet microVMs on this machine, then start, stop and look after them", Args: []string{"agent", "vm"}, Children: []Command{
+				{Name: "agent vm setup", Title: "Set up VMs", Summary: "Asks about each step in turn: turning VMs on, making the template, the sign-ins and the fence", Args: []string{"agent", "vm", "setup"}},
+				{Name: "agent vm status", Title: "VM status", Summary: "What this machine is missing, its limits, its template and its VMs", Args: []string{"agent", "vm", "status"}},
+				{Name: "agent vm prepare", Title: "Prepare the template", Summary: "Make the template new reet microVMs start as, which takes several minutes; add --agent NAME or --setup FILE to choose what is in it", Args: []string{"agent", "vm", "prepare"}, Edit: true},
+				{Name: "agent vm start", Title: "Start a VM", Summary: "Add the VM's name; a new name makes a VM and enrols it under this machine", Args: []string{"agent", "vm", "start"}, Edit: true},
+				{Name: "agent vm stop", Title: "Stop a VM", Summary: "Add the VM's name; its disk is kept", Args: []string{"agent", "vm", "stop"}, Edit: true},
+				{Name: "agent vm destroy", Title: "Destroy a VM", Summary: "Add the VM's name and --confirm; deletes its disk for good", Args: []string{"agent", "vm", "destroy"}, Edit: true},
+				{Name: "agent vm signin claude", Title: "Sign VMs in to Claude", Summary: "Sign in to Claude here once for every fenced VM", Args: []string{"agent", "vm", "signin", "claude"}},
+				{Name: "agent vm signin set", Title: "Hand VMs a sign-in", Summary: "Add a name such as GH_TOKEN; its value is asked for next and is not shown", Args: []string{"agent", "vm", "signin", "set"}, Edit: true},
+				{Name: "agent vm signin remove", Title: "Stop handing a sign-in", Summary: "Add the name of the sign-in VMs should no longer be handed", Args: []string{"agent", "vm", "signin", "remove"}, Edit: true},
+				{Name: "agent vm limits", Title: "VM limits", Summary: "Add --vms, --cpus, --memory-mib or --disk-gib with a number; with none, shows the limits", Args: []string{"agent", "vm", "limits"}, Edit: true},
+				{Name: "agent vm on", Title: "Turn VMs on", Summary: "Let reet start VMs on this machine", Args: []string{"agent", "vm", "on"}, Edit: true},
+				{Name: "agent vm off", Title: "Turn VMs off", Summary: "Start no more VMs here; those running keep running", Args: []string{"agent", "vm", "off"}, Edit: true},
+				{Name: "agent vm only", Title: "VMs only", Summary: "Start agents in VMs and nowhere else on this machine; change on to off to undo it", Args: []string{"agent", "vm", "only", "on"}, Edit: true},
+				{Name: "agent vm fence", Title: "Fence VMs", Summary: "Start VMs with no network of their own and stand-in keys; change on to off to undo it", Args: []string{"agent", "vm", "fence", "on"}, Edit: true},
+				{Name: "agent vm allow list", Title: "Allowed hosts", Summary: "The hosts a fenced VM may reach", Args: []string{"agent", "vm", "allow", "list"}},
+				{Name: "agent vm allow add", Title: "Allow a host", Summary: "Add a host fenced VMs may reach; change add to remove to undo it", Args: []string{"agent", "vm", "allow", "add"}, Edit: true},
+			}},
 			{Name: "agent follow-moves", Title: "Follow moves", Summary: "Whether this machine follows a moved controller; on or off changes it", Args: []string{"agent", "follow-moves", "status"}},
 			{Name: "agent terminal", Title: "Agent terminal access", Summary: "This machine's terminal access; setup, enable or disable changes it", Args: []string{"agent", "terminal", "status"}},
 			{Name: "agent service", Title: "Agent service", Summary: "The system service that keeps the agent running; install or uninstall changes it", Args: []string{"agent", "service", "status"}},
@@ -114,6 +133,9 @@ func Reference(out io.Writer) {
 		fmt.Fprintf(out, "## reet %s\n\n%s.\n\n", c.Name, strings.TrimSuffix(c.Summary, "."))
 		for _, child := range c.Children {
 			fmt.Fprintf(out, "- `reet %s` — %s.\n", strings.Join(child.Args, " "), child.Summary)
+			for _, step := range child.Children {
+				fmt.Fprintf(out, "    - `reet %s` — %s.\n", strings.Join(step.Args, " "), step.Summary)
+			}
 		}
 		if len(c.Children) > 0 {
 			fmt.Fprintln(out)

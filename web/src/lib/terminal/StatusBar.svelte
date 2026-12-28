@@ -4,6 +4,7 @@
   import { paletteHost } from '../shell/paletteHost.svelte'
   import { keyLabels } from './shortcuts'
   import { age, bytes, fresh, percent, value } from './health'
+  import { vmUse } from '../vmHost'
 
   // The bar at the foot of a desk and of a session: the machine and folder input goes to, that machine's readings, and
   // on the right what the page adds (its own switches and states). A page with no terminal gives its own facts instead.
@@ -19,15 +20,18 @@
   const connection = $derived(health?.connection)
   const report = $derived(connection?.report)
   const current = $derived(!unavailable && fresh(health, now))
-  const samples = $derived([
+  const vms = $derived(connection?.connected ? vmUse(health?.capabilities?.vmHost) : undefined)
+  const samples = $derived<{ label: string; used: number | null; detail: string; text?: string; full?: boolean }[]>([
     { label: 'CPU', used: value(report?.cpuPercent), detail: 'CPU utilisation visible to the machine agent' },
     { label: 'Memory', used: percent(report?.memory.totalBytes, report?.memory.availableBytes), detail: `Memory used · ${bytes(value(report?.memory.availableBytes))} available` },
-    { label: 'Disk', used: percent(report?.disk.totalBytes, report?.disk.availableBytes), detail: `Disk used on the agent’s home filesystem · ${bytes(value(report?.disk.availableBytes))} free` },
+    { label: 'Disk', used: percent(report?.disk?.totalBytes, report?.disk?.availableBytes), detail: `Disk used on the agent’s home filesystem · ${bytes(value(report?.disk?.availableBytes))} free` },
+    ...(vms ? [{ label: 'microVMs', used: vms.running / vms.max * 100, text: `${vms.running} of ${vms.max}`, full: vms.full, detail: `${vms.running} of ${vms.max} microVMs running` }] : []),
   ])
-  const level = (used: number | null) => used === null ? 'Unavailable' : !current ? 'Last known' : used >= 95 ? 'Critical' : used >= 80 ? 'High' : 'Normal'
+  // Every microVM place taken is high, never critical: what runs goes on, and only another cannot start.
+  const level = ({ used, full }: { used: number | null; full?: boolean }) => used === null ? 'Unavailable' : !current ? 'Last known' : full !== undefined ? (full ? 'High' : 'Normal') : used >= 95 ? 'Critical' : used >= 80 ? 'High' : 'Normal'
   const any = $derived(samples.some(s => s.used !== null))
-  const state = $derived(!any ? 'No readings' : !current ? 'Last known' : samples.some(s => level(s.used) === 'Critical') ? 'Critical usage'
-    : samples.some(s => level(s.used) === 'High') ? 'High usage' : 'Normal usage')
+  const state = $derived(!any ? 'No readings' : !current ? 'Last known' : samples.some(s => level(s) === 'Critical') ? 'Critical usage'
+    : samples.some(s => level(s) === 'High') ? 'High usage' : 'Normal usage')
   const sampleAge = $derived(age(connection?.reportAt, now))
   const pressure = $derived(current ? health?.storage?.find(row => row.pressure === 'critical')
     ?? health?.storage?.find(row => row.pressure === 'low') : undefined)
@@ -45,10 +49,10 @@
     <span class="folder" title={dir}>{dir}</span>
     {#if any}<dl aria-label="Resource utilisation">
       {#each samples as sample (sample.label)}
-        {@const reading = level(sample.used)}
+        {@const reading = level(sample)}
         <div class="reading" data-level={reading} title={`${sample.detail} · ${reading}`}>
           <dt>{sample.label}</dt>
-          <dd>{sample.used === null ? '·' : `${Math.floor(sample.used)}%`}<span class="sr"> · {reading}</span></dd>
+          <dd>{sample.used === null ? '·' : sample.text ?? `${Math.floor(sample.used)}%`}<span class="sr"> · {reading}</span></dd>
           <span class="meter" aria-hidden="true"><span style:transform={`scaleX(${Math.min(100, Math.max(0, sample.used ?? 0)) / 100})`}></span></span>
         </div>
       {/each}
@@ -72,7 +76,8 @@
   .host { flex: 0 1 auto; display: inline-flex; align-items: center; gap: 6px; min-width: 0; color: var(--ink); }
   .host b { min-width: 0; overflow: hidden; text-overflow: ellipsis; font-weight: 600; }
   svg { flex: none; width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 1.25; stroke-linecap: round; }
-  .folder { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; font: 14px var(--mono); }
+  /* The folder gives way before the machine's name does. */
+  .folder { flex: 0 9999 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; font: 14px var(--mono); }
   dl { flex: none; display: flex; gap: 14px; margin: 0; }
   .reading { display: inline-flex; align-items: center; gap: 5px; }
   dd { margin: 0; color: var(--ink-soft); font-variant-numeric: tabular-nums; }
@@ -103,6 +108,6 @@
   .stacked { height: auto; padding: 8px 12px; border-top: 0; background: transparent; white-space: normal; }
   .stacked .target { flex-wrap: wrap; gap: 6px 12px; }
   .stacked .folder { flex: 1 1 0; white-space: nowrap; }
-  .stacked dl { flex: 1 0 100%; justify-content: space-between; }
+  .stacked dl { flex: 1 0 100%; flex-wrap: wrap; gap: 6px 14px; justify-content: space-between; }
   .stacked .pressure { min-height: 44px; display: inline-flex; align-items: center; }
 </style>

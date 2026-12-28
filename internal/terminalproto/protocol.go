@@ -165,6 +165,9 @@ type Capabilities struct {
 	// RepoList is sent only on a connection that negotiated repo-list-v1:
 	// the machine can list the GitHub repositories its gh sign-in reaches.
 	RepoList bool `json:"repoList,omitempty"`
+	// RepoIssues is sent only on a connection that negotiated repo-issues-v1:
+	// the machine can read a repository's labelled issues with its gh sign-in.
+	RepoIssues bool `json:"repoIssues,omitempty"`
 	// AgentAccounts is sent only on a connection that negotiated
 	// agent-accounts-v1, and only while terminal access is on: the machine
 	// can say which agents are signed in and read their plan allowance.
@@ -314,6 +317,9 @@ type Capabilities struct {
 	// VMTemplate is sent only when vm-agents-v1 was negotiated, by a machine that makes its template again when asked
 	// (VMTemplate). Like VMMake it follows terminal access and VMs being on.
 	VMTemplate bool `json:"vmTemplate,omitempty"`
+	// VMLimits is sent only when vm-limits-v1 was negotiated, by a machine that changes its VM limits when asked
+	// (VMLimits). Like VMMake it follows terminal access and VMs being on.
+	VMLimits bool `json:"vmLimits,omitempty"`
 	// ProjectWork is sent only when project-work-v1 was negotiated: the machine can merge or discard work that
 	// landed beside a folder.
 	ProjectWork     bool      `json:"projectWork,omitempty"`
@@ -423,6 +429,9 @@ func (c Capabilities) Validate() error {
 	if c.RepoList {
 		features = append(features, RepoListFeature)
 	}
+	if c.RepoIssues {
+		features = append(features, RepoIssuesFeature)
+	}
 	if c.AgentAccounts {
 		features = append(features, AgentAccountsFeature)
 	}
@@ -449,6 +458,9 @@ func (c Capabilities) Validate() error {
 	}
 	if c.VMTemplate {
 		features = append(features, VMAgentsFeature)
+	}
+	if c.VMLimits || c.VMHost != nil && c.VMHost.Running != nil {
+		features = append(features, VMLimitsFeature)
 	}
 	if c.ProjectWork {
 		features = append(features, ProjectWorkFeature)
@@ -573,6 +585,9 @@ func (c Capabilities) ValidateFor(features string) error {
 	if c.RepoList && !(c.Worktree && SupportsRepoList(features)) {
 		return ErrInvalid
 	}
+	if c.RepoIssues && !(c.Worktree && SupportsRepoIssues(features)) {
+		return ErrInvalid
+	}
 	if c.PaneLog && !(c.TerminalControl && SupportsPaneLog(features)) {
 		return ErrInvalid
 	}
@@ -613,6 +628,9 @@ func (c Capabilities) ValidateFor(features string) error {
 		return ErrInvalid
 	}
 	if (c.VMTemplate || c.VMHost != nil && c.VMHost.HasAgents()) && !SupportsVMAgents(features) {
+		return ErrInvalid
+	}
+	if (c.VMLimits || c.VMHost != nil && c.VMHost.Running != nil) && !SupportsVMLimits(features) {
 		return ErrInvalid
 	}
 	if c.ProjectWork && !SupportsProjectWork(features) {
@@ -1265,6 +1283,10 @@ func Decode(data []byte) (Message, error) {
 		b = &VMTemplate{}
 	case "vm_template_result":
 		b = &VMTemplateResult{}
+	case "vm_limits":
+		b = &VMLimits{}
+	case "vm_limits_result":
+		b = &VMLimitsResult{}
 	case "project_work":
 		b = &ProjectWork{}
 	case "project_work_result":
@@ -1273,6 +1295,10 @@ func Decode(data []byte) (Message, error) {
 		b = &RepoList{}
 	case "repo_list_result":
 		b = &RepoListResult{}
+	case "repo_issues":
+		b = &RepoIssues{}
+	case "repo_issues_result":
+		b = &RepoIssuesResult{}
 	case "accounts":
 		b = &Accounts{}
 	case "accounts_result":

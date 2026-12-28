@@ -640,8 +640,8 @@ session's page say no more than that. After the start, anyone in the session can
 - a layout, focus and motion matrix
 
 `web/src/lib/terminal/starts.test.mjs` covers the words and rules of the session's page while it starts, and
-`web/tests/start-page.e2e.mjs` the page itself. `web/tests/vm-start.e2e.mjs` covers clones, microVMs and **Change the
-setup**, and `web/tests/desks.e2e.mjs` a start from a desk.
+`web/tests/start-page.e2e.mjs` the page itself, with `start-page-chat`, `start-page-shell` and `start-page-setup` beside it. `web/tests/vm-start.e2e.mjs` covers clones, microVMs and **Change the
+setup**, and `web/tests/desks-starts.e2e.mjs` a start from a desk.
 
 `web/src/lib/launchBar.test.mjs` covers the launch bar's rules, and `web/tests/launch.e2e.mjs` the bar
 on Home: the sentence and each slot, the rail card and New session here, the base sent only when

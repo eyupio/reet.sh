@@ -70,7 +70,7 @@ Nothing is sent to skills.sh except read-only page fetches for names and descrip
 - **Focused navigation.** Account and Admin dropdowns lead to individual pages with a section menu. Mobile/tablet navigation folds into Menu; team usage becomes compact cards with expandable report details. Server-only heartbeats stay in diagnostics, outside shelf filters and status badges. Jump finds sessions, folder projects, skills and machines; the Machines page filters the fleet by host, alias or a skill any scope reported.
 - **Your defaults.** Personal settings keep your preferences across browsers, including how much of Gaffer's progress card opens at first.
 - **Machine progress.** Skills show installation, removal, failures and offline work. Accepted changes remain pending until the machine reports the result.
-- **Add skills.** Paste an install command, skills.sh URL or `owner/repo/skill`. Community Save and a list's Add all let you choose Active or Archived.
+- **Add skills.** Search **Skills → Active** for a built-in such as `reet-web-ui-audit` and choose **Add to library** to make it Active. You can also paste an install command, skills.sh URL or `owner/repo/skill`. Community Save and a list's Add all let you choose Active or Archived.
 - **Review discoveries.** Skills found in the managed home folders of machines that follow your library appear under **New on a machine**. **Keep** captures the files into reet and makes the skill Active; **Archive** keeps it off those machines. An inventory scan does not add it to your library.
 - **Copy feedback.** Copy buttons confirm success with a brief checkmark reveal; reduced-motion preferences use a gentle fade.
 - **Disk pressure.** Machines shows free space and inodes for reported filesystems and warns when pressure starts, worsens or clears. No files are deleted.
@@ -121,7 +121,7 @@ The compose file uses the prebuilt image `ghcr.io/eyupio/reet.sh` (no local buil
 
 A **list** keeps a set of skills and shared list notes together. New lists default to **Personal**. Choose **Selected people**, a **Team or organisation** (with extra named people and individual exclusions), **Public community**, or an enabled **Unlisted link**. Each choice previews its audience before saving. Editors change skills and list notes; list owners manage audiences. Instance administrators retain administrative access, and read-only accounts stay read-only.
 
-Use **Lists** to browse All, Mine, Shared with me and Teams, and open one to search it, put its skills in order and add the ones you want to your library. **Community** is a separate, anonymous directory of deliberately published lists and their skills. Personal shelf notes, people, memberships, exclusions and machine reports are never published with a list. Existing signed-in-only lists keep their previous access under **Legacy instance audience**; they do not become public.
+Use **Lists** to browse All, Mine, Shared with me and Teams, and open one to search it, put its skills in order and add the ones you want to your library. **Community** is a public directory of built-in skills, deliberately published lists and the skills those lists share. Personal shelf notes, people, memberships, exclusions and machine reports are never published with a list. Existing signed-in-only lists keep their previous access under **Legacy instance audience**; they do not become public.
 
 **Teams** manages organisations, teams and their members. Sharing with a group follows its membership automatically; exclusions override group and individual access for ordinary accounts. Existing unlisted links remain controlled by the owner's link-sharing switch. See [sharing and audience rules](docs/sharing.md) for permissions, publication, migration and limitations.
 
@@ -257,6 +257,14 @@ The commands reet copies out name the `skills` CLI version reet itself runs and 
 ## Skills that fit the work
 
 Gaffer suggests relevant skills in agent sessions and for each Factory stage. Review guidance before adding it to a message, or pin up to two small skills to a future stage. Built-ins work without installing a plugin; personal Active skills and public community sources join the same lookup. **More → Skill insights** shows choices and prepared stage prompts without inventing savings. Administrators maintain the built-in catalogue under **Instance administration → System skills**, with versioned defaults in the repository. Connected agents can progressively discover and load guidance with `reet_recommend_skills` and `reet_load_skill` over the hosted MCP server. See [skill suggestions and insights](docs/skill-buddy.md).
+
+For a web UI review, use [reet-web-ui-audit](internal/api/builtin_skills/reet-web-ui-audit/SKILL.md) at
+`/eyupio/reet-web-ui-audit` on your controller. Try “Audit the journey from Home to a waiting session on phone,
+tablet and desktop. Check whether the warning clears everywhere after I resolve it.”
+
+For slow GitHub Actions checks, use [reet-faster-ci](internal/api/builtin_skills/reet-faster-ci/SKILL.md) at
+`/eyupio/reet-faster-ci`. It works for any language, on GitHub-hosted and self-hosted runners. Try “Make our pull request
+checks much faster, and tell me what we give up”, or ask it to audit CI and change nothing.
 
 ## Adding skills
 

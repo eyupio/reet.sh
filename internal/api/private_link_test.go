@@ -27,13 +27,16 @@ func TestPrivateControlKeepsTheLinkForEveryMachineAnswer(t *testing.T) {
 		"repo_clone_state":         terminalproto.RepoCloneState{Reason: terminalproto.RepoCloneFailed},
 		"repo_clone_removed":       terminalproto.RepoCloneRemoved{Reason: terminalproto.RepoCloneChanged},
 		"repo_list_result":         terminalproto.RepoListResult{Reason: terminalproto.RepoListFailed},
+		"repo_issues_result":       terminalproto.RepoIssuesResult{Reason: terminalproto.RepoListFailed},
 		"accounts_result":          terminalproto.AccountsResult{Reason: terminalproto.AccountsTimedOut},
 		"setup_fleet_result":       terminalproto.SetupFleetResult{Op: terminalproto.SetupOpApply, State: terminalproto.SetupRefused, Reason: terminalproto.SetupReasonBusy},
 		"vm_make_result":           terminalproto.VMMakeResult{Reason: terminalproto.VMMakeFailed, Detail: "vm-a did not enrol."},
 		"vm_end_result":            terminalproto.VMEndResult{Reason: terminalproto.VMMakeFailed, Detail: "vm-a could not be removed."},
 		"vm_template_result":       terminalproto.VMTemplateResult{Reason: terminalproto.VMMakeFailed, Detail: "It could not."},
+		"vm_limits_result":         terminalproto.VMLimitsResult{Reason: terminalproto.VMMakeFailed, Detail: "It could not."},
 	} {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			h := newGM6Harness(t)
 			caps, err := h.st.RemoteCapabilitiesFor(h.uid, h.agent.ID)
 			if err != nil {

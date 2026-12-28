@@ -9,6 +9,7 @@
   import { effortLabel } from '../crewChoices'
   import { CATALOGUE } from '../catalogue'
   import InterfaceMark from '../sessions/InterfaceMark.svelte'
+  import { vmUse } from '../vmHost'
   import { chatUsageView } from '../chatUsage'
   import { chatUsages, rememberChatUsage } from '../chatUsageStore'
 
@@ -47,9 +48,10 @@
   const isFresh = $derived(fresh(health, serverNow))
   const cpu = $derived(value(report?.cpuPercent))
   const memory = $derived(percent(report?.memory.totalBytes, report?.memory.availableBytes))
-  const disk = $derived(value(report?.disk.availableBytes))
-  const diskTotal = $derived(value(report?.disk.totalBytes))
+  const disk = $derived(value(report?.disk?.availableBytes))
+  const diskTotal = $derived(value(report?.disk?.totalBytes))
   const diskUsed = $derived(disk != null && diskTotal != null && diskTotal > 0 ? (diskTotal - disk) / diskTotal * 100 : null)
+  const vms = $derived(health?.connection?.connected ? vmUse(health.capabilities?.vmHost) : undefined)
   const observed = $derived(isFresh ? `Updated ${age(health?.connection?.reportAt, serverNow)}` : report ? `Last known · ${age(health?.connection?.reportAt, serverNow)}` : 'No resource readings yet')
   const reading = (n: number | null, suffix = '%') => n == null ? '—' : `${n.toFixed(n < 10 ? 1 : 0)}${suffix}`
   const theatre = $derived(`${href}&theatre=1`)
@@ -124,7 +126,8 @@
   <dl class="resources">
     <div class="cpu"><dt>CPU</dt><dd>{cpu == null ? '—' : reading(cpu)}</dd><span class="meter" aria-hidden="true"><span style:width={`${Math.max(0, Math.min(100, cpu ?? 0))}%`}></span></span></div>
     <div class="memory"><dt>Memory</dt><dd>{reading(memory)}</dd><span class="meter" aria-hidden="true"><span style:width={`${Math.max(0, Math.min(100, memory ?? 0))}%`}></span></span></div>
-    <div class="disk"><dt>Disk</dt><dd>{disk == null ? '—' : bytes(disk)}</dd><span class="meter" aria-hidden="true"><span style:width={`${Math.max(0, Math.min(100, diskUsed ?? 0))}%`}></span></span></div>
+    <div class="disk" title={disk == null ? undefined : `${bytes(disk)} free`}><dt>Disk</dt><dd>{reading(diskUsed)}</dd><span class="meter" aria-hidden="true"><span style:width={`${Math.max(0, Math.min(100, diskUsed ?? 0))}%`}></span></span></div>
+    {#if vms}<div class="vms"><dt>microVMs</dt><dd>{vms.running} of {vms.max}</dd><span class="meter" aria-hidden="true"><span style:width={`${Math.min(100, vms.running / vms.max * 100)}%`}></span></span></div>{/if}
   </dl>
 
   {#if live && session.structured && (thought || canYolo)}
@@ -171,7 +174,7 @@
   .agent { margin: 2px 0 0; color: var(--muted); font-size: 0.875rem; overflow-wrap: anywhere; }
   .usage { margin: 2px 0 0; color: var(--muted); font-size: 0.875rem; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
   .usage.low { color: var(--warn); }
-  .resources { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin: 9px 0 0; padding-top: 9px; border-top: 1px solid var(--line-soft); }
+  .resources { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 8px; margin: 9px 0 0; padding-top: 9px; border-top: 1px solid var(--line-soft); }
   .resources > div { display: grid; gap: 4px; min-width: 0; }
   dt { color: var(--muted); font-size: 0.875rem; }
   dd { margin: 0; font: 600 0.875rem/1.2 var(--mono); font-variant-numeric: tabular-nums; }

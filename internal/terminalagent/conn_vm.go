@@ -88,6 +88,16 @@ func (r *agentReq) handleVMTemplate() error {
 	return r.send(r.callCtx, r.reply)
 }
 
+// handleVMLimits saves the machine's VM limits, for the VMs started from then on.
+func (r *agentReq) handleVMLimits(op *terminalproto.VMLimits) error {
+	if r.opts.SetVMLimits == nil || !allowed(r.opts.Consent) {
+		r.reply.Body = terminalproto.VMLimitsResult{Reason: terminalproto.VMMakeDenied}
+	} else {
+		r.reply.Body = r.opts.SetVMLimits(*op)
+	}
+	return r.send(r.callCtx, r.reply)
+}
+
 func (r *agentReq) handleProjectWork(op *terminalproto.ProjectWork) error {
 	callCtx, opts := r.callCtx, r.opts
 	if opts.ProjectWork == nil || !allowed(opts.Consent) {

@@ -251,6 +251,10 @@ test('a pipeline nothing follows whose worker still runs waits for the person, w
   assert.deepEqual(items[0].need.choices.map(c => [c.id, !!c.primary]), [['follow-again', true], ['stop-worker', false]])
   assert.equal(items[0].nodes[0].state, 'waiting')
   assert.equal(items[1].nodes[0].state, 'failed')
+  // Its agent may be waiting for an approval as well: that is said too, on the card and in the detail.
+  const [asks] = f.factoryItems([record], new Map(), new Set([record.sessions[0].sessionId]))
+  assert.match(asks.why, /^Its agent is waiting for your approval\. .*nothing is following it/)
+  assert.equal(asks.need.why, asks.why)
 })
 
 test('a pipeline is blocked only once the one it starts after has stopped short or gone', () => {
@@ -291,4 +295,12 @@ test('a pipeline is starting while its first session is asked for or its microVM
   assert.equal(of('starting', { state: 'ready', steps: made }, { stage: 1 }).kind, 'running')
   assert.equal(of('waiting', { state: 'ready', steps: made }, { stage: 1 }).kind, 'queued')
   assert.equal(of('starting', { state: 'ready', steps: made }, { sessionId: 's1' }).kind, 'running')
+})
+
+test('a pipeline that waits for its machine does not end by offering Try again', () => {
+  const record = { id: 'o1', objective: 'x', projectId: 'p', agentId: 'm1', sessions: [piece('a', 'failed', { sessionId: '', note: 'Not started: the machine started no session from that launch. Try again to start it.' })] }
+  const [away] = f.factoryItems([record], new Map(), new Set(), new Map([['m1', 'Workshop']]))
+  assert.equal(away.why, 'Workshop is not connected, so nothing can start there. Try again is offered once it is back. Not started: the machine started no session from that launch.')
+  const [back] = f.factoryItems([record], new Map())
+  assert.match(back.why, /Try again to start it\.$/)
 })

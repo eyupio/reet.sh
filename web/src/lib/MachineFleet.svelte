@@ -3,7 +3,7 @@
   import Sentence from './Sentence.svelte'
   import { MediaQuery } from 'svelte/reactivity'
   import { lockedStatus, runningLine, runningOnMachine } from './machineLock'
-  import { vmsOf } from './vmHost'
+  import { vmsOf, vmUse, type VMLimits } from './vmHost'
   import { LOCKED_SENTENCE, cardReadiness, folderProjectList, terminalMachines, terminalSessions, startHref, type FolderProject, type HealthResponse, type SessionStart, type TerminalMachine, type TerminalSession } from './terminal/api'
   import { openTerminalHref } from './terminal/openTerminal'
   import StartAgentDialog from './StartAgentDialog.svelte'
@@ -12,7 +12,7 @@
   import DiskCleanupReview from './terminal/DiskCleanupReview.svelte'
   import { diskPressure, fresh as healthFresh, percent, value } from './terminal/health'
   import type { Machine, SyncAgent, SyncEnvironment, SyncJob, SyncSkills, SyncState } from './api'
-  import { ApiError, getSyncState, controlSyncAgent, controlSyncJob, forgetEnvironment, forgetMachine, updateSyncAgent } from './api'
+  import { ApiError, getSyncState, controlSyncAgent, controlSyncJob, forgetEnvironment, forgetMachine, setVMLimits, updateSyncAgent } from './api'
   import { agentBuild, agentOnline, OFFLINE_AFTER_MS, agentGroups, agentUpdateState, agentUpdateTarget, fleetOrder, groupLabel, machineMatchesSearch, OS_NAMES, REMOVE_MACHINE_BODY, REMOVE_TOKEN_NOTE, updateAvailable, updateJobFor, updateStateLabel, type FleetPlace, type FleetSort } from './machines'
   import { machineStatus } from './machineSetup'
   import MachineCommands from './MachineCommands.svelte'
@@ -138,7 +138,7 @@
   function place(machine: Machine): FleetPlace {
     const agent = agentFor(machine), group = fleetGroup(machine)
     const wrong = group === 'attention' && (!!pressure(agent) || !!skills?.machines.find(report => report.agentId === agent?.id)?.failed.length)
-    return { host: machine.host, look: wrong ? 0 : LOOK[group], seen: lastReport(machine), disk: value(readingFor(agent)?.connection?.report?.disk.availableBytes) }
+    return { host: machine.host, look: wrong ? 0 : LOOK[group], seen: lastReport(machine), disk: value(readingFor(agent)?.connection?.report?.disk?.availableBytes) }
   }
   // The open machine, once the person has opened it or used its detail, keeps its place whatever a save or a poll makes of
   // it: moving it takes the focus, and a filter it no longer matches would take the form and what it has just said. Its
@@ -291,16 +291,20 @@
       disk === 'critical' ? 'Disk nearly full' : disk === 'low' ? 'Low disk space' : '',
       machineStatus(machine) === 'current' ? '' : stateLabel(machine),
       ['current', 'unknown', 'cancelled'].includes(update) ? '' : updateStateLabel(update),
+      vmPlaces(agent)?.full ? 'All microVM places in use' : '',
       agent?.legacyToken ? 'Personal token' : '',
     ].filter(Boolean)
   }
-  // Its three figures, or nothing for a machine that has never sent any.
-  function figures(agent: SyncAgent | undefined): { label: string; name: string; used: number; high: boolean }[] {
+  const vmPlaces = (agent: SyncAgent | undefined) => { const reading = readingFor(agent); return reading?.connection?.connected ? vmUse(reading.capabilities?.vmHost) : undefined }
+  // Its figures, or nothing for a machine that has never sent any.
+  function figures(agent: SyncAgent | undefined): { label: string; name: string; used: number; text: string; high: boolean }[] {
     const report = readingFor(agent)?.connection?.report
     if (!report) return []
     const disk = pressure(agent)
-    return ([['CPU', 'CPU', value(report.cpuPercent)], ['Mem', 'Memory', percent(report.memory.totalBytes, report.memory.availableBytes)], ['Disk', 'Disk', percent(report.disk.totalBytes, report.disk.availableBytes)]] as const)
-      .flatMap(([label, name, used]) => used === null ? [] : [{ label, name, used: Math.round(used), high: name === 'Disk' && !!disk || used >= 90 }])
+    const vms = vmPlaces(agent)
+    const usage = ([['CPU', 'CPU', value(report.cpuPercent)], ['Mem', 'Memory', percent(report.memory.totalBytes, report.memory.availableBytes)], ['Disk', 'Disk', percent(report.disk?.totalBytes, report.disk?.availableBytes)]] as const)
+      .flatMap(([label, name, used]) => used === null ? [] : [{ label, name, used: Math.round(used), text: `${Math.round(used)}%`, high: name === 'Disk' && !!disk || used >= 90 }])
+    return vms ? [...usage, { label: 'VMs', name: 'microVMs', used: Math.min(100, vms.running / vms.max * 100), text: `${vms.running} of ${vms.max}`, high: vms.full }] : usage
   }
   // Machines enrolled with a personal API token. More than one is said once, above the list, and each row only marks itself.
   const legacyCount = $derived(shownMachines.filter((machine) => agentFor(machine)?.legacyToken).length)
@@ -524,6 +528,13 @@
   async function rebuildTemplate(id: string, host: string) {
     if (await run(`template-${id}`, () => controlSyncAgent(id, 'template'))) onnotice(`${host} is making its template again. It takes several minutes; this card says when it is done.`)
   }
+  async function changeVMLimits(id: string, host: string, limits: VMLimits): Promise<boolean> {
+    if (!await run(`limits-${id}`, () => setVMLimits(id, limits))) return false
+    // The machine reports them within seconds; the card says them now.
+    health = { ...health, machines: health.machines.map(item => item.agentId === id && item.capabilities?.vmHost ? { ...item, capabilities: { ...item.capabilities, vmHost: { ...item.capabilities.vmHost, ...limits } } } : item) }
+    onnotice(`Changed the VM limits on ${host}.`)
+    return true
+  }
   async function startVM(vm: { id: string; name: string }, host: string) {
     if (await run(`start-${vm.id}`, () => controlSyncAgent(vm.id, 'start'))) onnotice(`Started ${vm.name} on ${host} again.`)
   }
@@ -637,7 +648,7 @@
   {/if}
   {#if shownMachines.length}
     <div class="split">
-      <div class="machine-list" class:compact={view.rows === 'compact' && machines.length > 1} class:no-terminals={!terminalAccess} bind:this={list}>
+      <div class="machine-list" class:compact={view.rows === 'compact' && machines.length > 1} class:no-terminals={!terminalAccess} class:with-vms={shownMachines.some(machine => vmPlaces(agentFor(machine)))} bind:this={list}>
         {#each shownMachines as machine (machine.host)}
           {@const enrolled = agentFor(machine)}
           {@const locked = isLocked(enrolled)}
@@ -669,7 +680,7 @@
               </div>
               {#if meters.length}
                 <dl class="meters" class:last-known={lastKnown} title={lastKnown ? 'Last known' : undefined}>
-                  {#each meters as figure (figure.name)}<div class:high={figure.high}><dt aria-label={figure.name}>{figure.label}</dt><dd>{figure.used}%</dd><span class="bar" aria-hidden="true"><i style:width={`${figure.used}%`}></i></span></div>{/each}
+                  {#each meters as figure (figure.name)}<div class:high={figure.high}><dt aria-label={figure.name}>{figure.label}</dt><dd>{figure.text}</dd><span class="bar" aria-hidden="true"><i style:width={`${figure.used}%`}></i></span></div>{/each}
                 </dl>
               {/if}
               {#if terminalAccess && enrolled && !open}
@@ -700,6 +711,7 @@
                   oncommands={() => (commandsFor = machine)}
                   oncleanup={(opener) => { if (enrolled) cleanup = { agent: enrolled.id, host: machine.host, opener } }}
                   onrebuild={() => { if (enrolled) void rebuildTemplate(enrolled.id, enrolled.host) }}
+                  onlimits={async (limits) => !!enrolled && changeVMLimits(enrolled.id, enrolled.host, limits)}
                   onstartvm={(vm) => void startVM(vm, machine.host)}
                   ondestroyvm={(vm) => askDestroyVM(vm, machine.host)}
                   onreview={() => { if (enrolled) openReview(enrolled, enrolled.version === 'dev' ? 'dev' : 'latest') }}
@@ -861,6 +873,9 @@
   @keyframes sync-pulse { 50% { opacity: 0.35; } }
 
   .meters { grid-area: meters; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin: 0; font-size: 0.875rem; line-height: 1.35; font-variant-numeric: tabular-nums; }
+  /* Every row keeps the same columns, a machine with no VMs too. */
+  .with-vms .meters { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; }
+  .meters dd { white-space: nowrap; }
   .meters dt { color: var(--muted); }
   .meters dd { margin: 0; color: var(--ink); font-weight: 500; }
   .bar { display: block; height: 3px; margin-top: 4px; border-radius: 999px; background: var(--line); overflow: hidden; }

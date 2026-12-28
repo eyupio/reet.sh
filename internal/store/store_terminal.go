@@ -58,6 +58,8 @@ func (s *Store) migrateTerminal() error {
 		{"terminal_sessions", "model TEXT NOT NULL DEFAULT ''"},
 		{"terminal_sessions", "effort TEXT NOT NULL DEFAULT ''"},
 		{"terminal_sessions", "yolo INTEGER NOT NULL DEFAULT 0 CHECK(yolo IN (0,1))"},
+		// A chat on YOLO whose machine restarted reet: whether its project still allows that is asked before it goes on.
+		{"terminal_sessions", "yolo_recheck INTEGER NOT NULL DEFAULT 0"},
 		{"terminal_sessions", "project_id TEXT"},
 		{"terminal_sessions", "dir TEXT NOT NULL DEFAULT ''"},
 		{"terminal_sessions", "structured INTEGER NOT NULL DEFAULT 0 CHECK(structured IN (0,1))"},
@@ -286,12 +288,19 @@ func (s *Store) BeginRemoteConnectionFor(uid int64, agentID, instanceID string, 
 			return err
 		}
 		var generation int64
-		err := tx.QueryRow(`SELECT generation FROM remote_agent_capabilities WHERE agent_id=? AND user_id=?`, agentID, uid).Scan(&generation)
+		var last string
+		err := tx.QueryRow(`SELECT generation,instance_id FROM remote_agent_capabilities WHERE agent_id=? AND user_id=?`, agentID, uid).Scan(&generation, &last)
 		if err != nil && !errors.Is(err, sql.ErrNoRows) {
 			return err
 		}
 		if generation >= terminalproto.MaxCounter {
 			return ErrTerminalConflict
+		}
+		// Another process there: it brings its chats back as they were, on YOLO included.
+		if last != "" && last != instanceID {
+			if _, err := tx.Exec(`UPDATE terminal_sessions SET yolo_recheck=1 WHERE user_id=? AND agent_id=? AND yolo=1`, uid, agentID); err != nil {
+				return err
+			}
 		}
 		c = RemoteAgentCapabilities{agentID, generation + 1, instanceID, caps, now()}
 		raw, _ := json.Marshal(caps)
@@ -395,6 +404,9 @@ type TerminalSession struct {
 	Provider  string  `json:"provider"`
 	Yolo      bool    `json:"yolo"`
 	ProjectID *string `json:"projectId"`
+	// YoloRecheck marks a session on YOLO whose machine has restarted reet since: its project is asked again whether it
+	// allows that before the agent is told anything more.
+	YoloRecheck bool `json:"-"`
 	// OnDesk marks a session held in a desk pane. The listing carries it so Home, Sessions and the session panel can
 	// leave it out without a second read of the desks, which may fail; the Desk page still reads every session.
 	OnDesk bool `json:"onDesk,omitempty"`
@@ -478,14 +490,14 @@ type PendingPermission struct {
 	ClosesAt     int64  `json:"closesAt,omitempty"`
 }
 
-const terminalSessionCols = `id,agent_id,title,state,created_at,updated_at,exit_code,worktree_path,worktree_repo,worktree_branch,base_relation,base_start,base_name,CASE WHEN worktree_path<>'' THEN worktree_path ELSE dir END,tool,model,effort,yolo,project_id,structured,acp_session_id,activity_at,bell_at,attention_observed,EXISTS(SELECT 1 FROM terminal_operations o WHERE o.session_id=terminal_sessions.id AND o.user_id=terminal_sessions.user_id AND o.agent_id=terminal_sessions.agent_id AND o.kind='end' AND o.parameters='{"removeHistory":true}'),completed_at,chat_status,held_since,agent_mode,substr(prompt,1,300),length(prompt)>300,live_dir,live_dir_at,provider,EXISTS(SELECT 1 FROM desk_sessions ds WHERE ds.user_id=terminal_sessions.user_id AND ds.session_id=terminal_sessions.id)`
+const terminalSessionCols = `id,agent_id,title,state,created_at,updated_at,exit_code,worktree_path,worktree_repo,worktree_branch,base_relation,base_start,base_name,CASE WHEN worktree_path<>'' THEN worktree_path ELSE dir END,tool,model,effort,yolo,project_id,structured,acp_session_id,activity_at,bell_at,attention_observed,EXISTS(SELECT 1 FROM terminal_operations o WHERE o.session_id=terminal_sessions.id AND o.user_id=terminal_sessions.user_id AND o.agent_id=terminal_sessions.agent_id AND o.kind='end' AND o.parameters='{"removeHistory":true}'),completed_at,chat_status,held_since,agent_mode,substr(prompt,1,300),length(prompt)>300,live_dir,live_dir_at,provider,yolo_recheck,EXISTS(SELECT 1 FROM desk_sessions ds WHERE ds.user_id=terminal_sessions.user_id AND ds.session_id=terminal_sessions.id)`
 
 func readTerminal(row interface{ Scan(...any) error }) (TerminalSession, error) {
 	var t TerminalSession
 	var exit sql.NullInt64
 	var project sql.NullString
 	var attentionObserved int
-	err := row.Scan(&t.ID, &t.AgentID, &t.Title, &t.State, &t.CreatedAt, &t.UpdatedAt, &exit, &t.WorktreePath, &t.WorktreeRepo, &t.WorktreeBranch, &t.BaseRelation, &t.BaseStart, &t.BaseName, &t.Dir, &t.Tool, &t.Model, &t.Effort, &t.Yolo, &project, &t.Structured, &t.ACPSessionID, &t.ActivityAt, &t.BellAt, &attentionObserved, &t.RemoveHistory, &t.CompletedAt, &t.ChatStatus, &t.HeldSince, &t.AgentMode, &t.PromptExcerpt, &t.PromptMore, &t.LiveDir, &t.LiveDirAt, &t.Provider, &t.OnDesk)
+	err := row.Scan(&t.ID, &t.AgentID, &t.Title, &t.State, &t.CreatedAt, &t.UpdatedAt, &exit, &t.WorktreePath, &t.WorktreeRepo, &t.WorktreeBranch, &t.BaseRelation, &t.BaseStart, &t.BaseName, &t.Dir, &t.Tool, &t.Model, &t.Effort, &t.Yolo, &project, &t.Structured, &t.ACPSessionID, &t.ActivityAt, &t.BellAt, &attentionObserved, &t.RemoveHistory, &t.CompletedAt, &t.ChatStatus, &t.HeldSince, &t.AgentMode, &t.PromptExcerpt, &t.PromptMore, &t.LiveDir, &t.LiveDirAt, &t.Provider, &t.YoloRecheck, &t.OnDesk)
 	t.AttentionObserved = attentionObserved != 0
 	if exit.Valid {
 		n := int(exit.Int64)
@@ -1343,7 +1355,7 @@ func (s *Store) SetTerminalYoloFor(uid int64, sessionID string, yolo bool) error
 	if !terminalproto.ValidID(sessionID) {
 		return terminalproto.ErrInvalid
 	}
-	r, err := s.db.Exec(`UPDATE terminal_sessions SET yolo=?,updated_at=? WHERE id=? AND user_id=? AND structured=1 AND state IN ('creating','running','end_requested') AND EXISTS(SELECT 1 FROM users WHERE id=? AND disabled_at=0 AND role<>'viewer')`, yolo, now(), sessionID, uid, uid)
+	r, err := s.db.Exec(`UPDATE terminal_sessions SET yolo=?,yolo_recheck=0,updated_at=? WHERE id=? AND user_id=? AND structured=1 AND state IN ('creating','running','end_requested') AND EXISTS(SELECT 1 FROM users WHERE id=? AND disabled_at=0 AND role<>'viewer')`, yolo, now(), sessionID, uid, uid)
 	if err != nil {
 		return err
 	}
@@ -1355,6 +1367,12 @@ func (s *Store) SetTerminalYoloFor(uid int64, sessionID string, yolo bool) error
 		return ErrRemoteNotFound
 	}
 	return nil
+}
+
+// ClearYoloRecheckFor takes the mark off a session whose project still allows YOLO.
+func (s *Store) ClearYoloRecheckFor(uid int64, sessionID string) error {
+	_, err := s.db.Exec(`UPDATE terminal_sessions SET yolo_recheck=0 WHERE id=? AND user_id=?`, sessionID, uid)
+	return err
 }
 
 // SetTerminalStructuredFor switches a running OpenCode session between the

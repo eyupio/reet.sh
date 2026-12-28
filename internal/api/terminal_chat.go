@@ -231,7 +231,7 @@ func (s *server) terminalChatTarget(w http.ResponseWriter, r *http.Request) (sto
 }
 
 func (s *server) terminalChatError(w http.ResponseWriter, err error) {
-	if machineLocked(w, err) {
+	if machineLocked(w, err) || projectNoYolo(w, err) {
 		return
 	}
 	switch {

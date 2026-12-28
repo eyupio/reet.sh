@@ -1,0 +1,105 @@
+package terminalbroker
+
+import (
+	"context"
+	"errors"
+
+	"github.com/eyupio/reet.sh/internal/store"
+	"github.com/eyupio/reet.sh/internal/terminalproto"
+)
+
+// ProjectNoYoloError refuses YOLO in a project that does not allow it. Nothing was started or sent.
+// Unread says that trying again can help: the setting could not be read, or YOLO could not be turned off in a chat
+// that came back on it.
+type ProjectNoYoloError struct {
+	Sentence string
+	Unread   bool
+}
+
+func (e *ProjectNoYoloError) Error() string { return e.Sentence }
+
+// noYoloRefusal is the refusal for an answer of the store's rule, or nil. then follows "does not allow YOLO", and
+// undone is what did not happen when the rule could not be read.
+func noYoloRefusal(p *store.FolderProject, err error, then, undone string) error {
+	if err != nil {
+		return &ProjectNoYoloError{Sentence: "reet could not read whether this project allows YOLO, so " + undone + ". Try again.", Unread: true}
+	}
+	if p != nil {
+		return &ProjectNoYoloError{Sentence: p.Name + " does not allow YOLO" + then}
+	}
+	return nil
+}
+
+// NoYoloStart is why a start on YOLO is refused, or nil, given what the store's rule answered for where it would run.
+func NoYoloStart(p *store.FolderProject, err error) error {
+	return noYoloRefusal(p, err, ". Start on Ask me instead.", "nothing was started")
+}
+
+// CheckProjectYolo is why an agent may not start on YOLO in dir on a machine, for a project ("" for none) and with
+// extra folders, or nil. A folder it is only to read counts too: YOLO does not keep it from writing there.
+func (b *Broker) CheckProjectYolo(uid int64, agent, projectID, dir string, with []terminalproto.WithDir) error {
+	if err := NoYoloStart(b.st.NoYoloProjectFor(uid, agent, projectID, dir)); err != nil {
+		return err
+	}
+	for _, d := range with {
+		p, err := b.st.NoYoloProjectFor(uid, agent, "", d.Dir)
+		if err := noYoloRefusal(p, err, ". Start on Ask me, or leave it out of this session.", "nothing was started"); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// sessionYoloRefusal is why a session may not be put on YOLO, or started again on it, or nil.
+func (b *Broker) sessionYoloRefusal(uid int64, s store.TerminalSession, then string) error {
+	p, err := b.sessionNoYolo(uid, s)
+	return noYoloRefusal(p, err, then, "nothing was changed")
+}
+
+// sessionNoYolo is the project that keeps a session off YOLO, or nil. Every session it is asked of is or was a chat, and
+// a chat is started without extra folders (Create.validWith), so its own folder and project are the whole of it.
+func (b *Broker) sessionNoYolo(uid int64, s store.TerminalSession) (*store.FolderProject, error) {
+	projectID := ""
+	if s.ProjectID != nil {
+		projectID = *s.ProjectID
+	}
+	return b.st.NoYoloProjectFor(uid, s.AgentID, projectID, s.Dir)
+}
+
+// settleYoloRecheck asks again whether a chat's project allows YOLO, once reet restarted on its machine and brought the
+// chat back on it, and puts the chat on Ask me when it does not. It is asked before anything that can start the agent
+// working; undone is what does not happen when it refuses. The caller has the machine's peer already, so a restart
+// after this read fails the caller's own request.
+func (b *Broker) settleYoloRecheck(ctx context.Context, uid int64, session, undone string) error {
+	s, err := b.st.TerminalSessionFor(uid, session)
+	if err != nil || !s.Yolo || !s.YoloRecheck {
+		return err
+	}
+	l := b.chatLog(uid, session)
+	l.settleMu.Lock()
+	defer l.settleMu.Unlock()
+	// Another message may have settled it while this one waited.
+	if s, err = b.st.TerminalSessionFor(uid, session); err != nil || !s.Yolo || !s.YoloRecheck {
+		return err
+	}
+	p, err := b.sessionNoYolo(uid, s)
+	if err != nil {
+		return noYoloRefusal(nil, err, "", undone)
+	}
+	if p == nil {
+		// A mark that stays only means one more check.
+		_ = b.st.ClearYoloRecheckFor(uid, session)
+		return nil
+	}
+	err = b.SetChatYolo(ctx, uid, session, false)
+	switch {
+	case errors.Is(err, ErrACPBusy):
+		return err
+	case errors.Is(err, ErrACPApprovalUnsupported):
+		return noYoloRefusal(p, nil, ", and this chat cannot be put on Ask me while it runs, so "+undone+". End the chat, then continue it on Ask me.", undone)
+	case err != nil:
+		return &ProjectNoYoloError{Sentence: p.Name + " does not allow YOLO, and reet could not turn it off in this chat, so " + undone + ". Try again.", Unread: true}
+	}
+	l.publish(terminalproto.ACPEvent{Kind: "notice", Text: "reet restarted on this machine, and " + p.Name + " does not allow YOLO. This chat now asks you first."})
+	return nil
+}

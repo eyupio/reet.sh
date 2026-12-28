@@ -78,6 +78,11 @@ func (b *Broker) Serve(ctx context.Context, uid int64, source, id string, c *web
 	if t.agent != s.AgentID || t.generation != p.Generation {
 		return ErrTicket
 	}
+	if t.opts.NativeView {
+		if err := b.settleYoloRecheck(ctx, uid, s.ID, viewNotOpened); err != nil {
+			return err
+		}
+	}
 	validate := func() bool {
 		if !authorize() {
 			return false

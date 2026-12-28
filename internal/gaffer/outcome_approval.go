@@ -22,8 +22,13 @@ func (s *Service) RequestOutcomeApproval(uid int64, id string, connID int64, kin
 	if kind != "yolo" || reason == "" || utf8.RuneCountInString(reason) > MaxApprovalReason {
 		return store.GafferOutcome{}, invalid("approval", "Ask for kind \"yolo\" with a reason of up to 400 characters.")
 	}
+	cur, err := s.store.GafferOutcomeFor(uid, id)
+	if err != nil {
+		return cur, err
+	}
+	forbidden := s.yoloRefusal(cur, store.GafferOutcomeSession{}, ". Nothing was asked.", "nothing was asked")
 	var refused string
-	same := false
+	same, noYolo := false, false
 	o, err := s.outcomeStep(uid, id, func(o *store.GafferOutcome) bool {
 		switch {
 		case o.ArchivedAt > 0:
@@ -34,6 +39,8 @@ func (s *Service) RequestOutcomeApproval(uid int64, id string, connID int64, kin
 			refused = "This outcome already runs on YOLO."
 		case !outcomeTakesYolo(o.Tool, o.Sessions):
 			refused = "One of this outcome's agents has no YOLO option reet can use."
+		case forbidden != "":
+			noYolo = true
 		case o.ApprovalAsk != nil && o.ApprovalAsk.Reason == reason:
 			// Asking again with the same words changes nothing, so the person's open answer stays valid.
 			same = true
@@ -48,6 +55,9 @@ func (s *Service) RequestOutcomeApproval(uid int64, id string, connID int64, kin
 	}
 	if refused != "" {
 		return o, &SteeringRefused{refused + " Nothing was asked."}
+	}
+	if noYolo {
+		return o, &SteeringRefused{forbidden}
 	}
 	if same {
 		return o, nil

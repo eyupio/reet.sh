@@ -166,6 +166,16 @@ type folderProjectInput struct {
 	// Isolation is where an agent may work: anywhere (""), only in a worktree or a microVM ("worktree"), or only in a
 	// microVM ("vm").
 	Isolation *string `json:"isolation"`
+	// NoYolo keeps every agent in the project off reet's YOLO. Turning it on turns DefaultYolo off.
+	NoYolo *bool `json:"noYolo"`
+}
+
+// checkYolo refuses YOLO as the default of a project that does not allow it. p is the project with the body applied.
+func (in folderProjectInput) checkYolo(p store.FolderProject) *projectRefusal {
+	if p.NoYolo && in.DefaultYolo != nil && *in.DefaultYolo {
+		return &projectRefusal{422, "yolo_conflict", "defaultYolo", "This project does not allow YOLO, so its sessions cannot open with it. Choose Ask me under Approvals.", ""}
+	}
+	return nil
 }
 
 // checkNote refuses a note other than "": only the migration writes one.
@@ -201,6 +211,9 @@ func (in folderProjectInput) apply(p store.FolderProject) store.FolderProject {
 	}
 	if in.DefaultYolo != nil {
 		p.DefaultYolo = *in.DefaultYolo
+	}
+	if in.NoYolo != nil {
+		p.NoYolo = *in.NoYolo
 	}
 	if in.DeliveryPolicy != nil {
 		p.DeliveryPolicy = *in.DeliveryPolicy
@@ -447,6 +460,8 @@ type folderProjectView struct {
 	IssueLabel string `json:"issueLabel,omitempty"`
 	// Isolation is where an agent may work, absent when anywhere.
 	Isolation string `json:"isolation,omitempty"`
+	// NoYolo is whether the project keeps its agents off reet's YOLO, absent when it does not.
+	NoYolo bool `json:"noYolo,omitempty"`
 	// GroupID is the group that holds the project ("" for ungrouped).
 	GroupID string `json:"groupId,omitempty"`
 	// Note is the migration's one-time notice: the saved Projects (by name)
@@ -460,7 +475,7 @@ type folderProjectView struct {
 
 func viewFolderProject(p store.FolderProject, names map[string]string) folderProjectView {
 	return folderProjectView{ID: p.ID, Host: p.Host, Machine: names[p.Host], Dir: p.Dir, Name: p.Name, IsRepo: p.IsRepo, BaseBranch: p.BaseBranch, WorktreeDefault: p.WorktreeDefault, PullLatest: p.PullLatest,
-		DefaultTool: p.DefaultTool, DefaultModel: p.DefaultModel, DefaultEffort: p.DefaultEffort, DefaultYolo: p.DefaultYolo, HasStarterPrompt: p.StarterPrompt != "", DeliveryPolicy: p.DeliveryPolicy, IssueLabel: p.IssueLabel, Isolation: p.Isolation, Colour: p.Colour, Origin: p.Origin, Cloned: p.Cloned, CopiedFrom: p.CopiedFrom, Temporary: p.Temporary, KeptBecause: p.KeptBecause, Remote: p.Remote, Note: p.Note, Position: p.Position,
+		DefaultTool: p.DefaultTool, DefaultModel: p.DefaultModel, DefaultEffort: p.DefaultEffort, DefaultYolo: p.DefaultYolo, HasStarterPrompt: p.StarterPrompt != "", DeliveryPolicy: p.DeliveryPolicy, IssueLabel: p.IssueLabel, Isolation: p.Isolation, NoYolo: p.NoYolo, Colour: p.Colour, Origin: p.Origin, Cloned: p.Cloned, CopiedFrom: p.CopiedFrom, Temporary: p.Temporary, KeptBecause: p.KeptBecause, Remote: p.Remote, Note: p.Note, Position: p.Position,
 		CreatedAt: p.CreatedAt, UpdatedAt: p.UpdatedAt, Version: p.Version}
 }
 
@@ -656,6 +671,10 @@ func (s *server) folderProjectCreate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	p := in.apply(store.FolderProject{})
+	if refusal := in.checkYolo(p); refusal != nil {
+		refusal.write(w)
+		return
+	}
 	if refusal := s.checkFolderProject(uid, names, &p, nil); refusal != nil {
 		refusal.write(w)
 		return
@@ -672,6 +691,9 @@ func (s *server) folderProjectCreate(w http.ResponseWriter, r *http.Request) {
 	}
 	if saved.Isolation != "" {
 		detail["isolation"] = saved.Isolation
+	}
+	if saved.NoYolo {
+		detail["noYolo"] = true
 	}
 	if saved.IssueLabel != "" {
 		detail["issueLabel"] = saved.IssueLabel
@@ -717,6 +739,10 @@ func (s *server) folderProjectUpdate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	p := in.apply(current)
+	if refusal := in.checkYolo(p); refusal != nil {
+		refusal.write(w)
+		return
+	}
 	if refusal := s.checkFolderProject(uid, names, &p, &current); refusal != nil {
 		refusal.write(w)
 		return
@@ -731,7 +757,7 @@ func (s *server) folderProjectUpdate(w http.ResponseWriter, r *http.Request) {
 	// Not while reet removes it as a temporary project: see temporaryGate.
 	// An edit that leaves the delivery policy out keeps the stored one.
 	if !unlessRemoving(uid, current.ID, func() {
-		saved, before, err = s.st.PatchFolderProjectFor(uid, p, expect, in.DeliveryPolicy != nil, in.Isolation != nil)
+		saved, before, err = s.st.PatchFolderProjectFor(uid, p, expect, in.DeliveryPolicy != nil, in.Isolation != nil, in.NoYolo != nil)
 	}) {
 		writeErrCode(w, http.StatusConflict, "project_removing", "", sentenceTemporaryRemoving, "")
 		return
@@ -747,9 +773,12 @@ func (s *server) folderProjectUpdate(w http.ResponseWriter, r *http.Request) {
 	if saved.DeliveryPolicy != before.DeliveryPolicy {
 		detail["deliveryPolicy"] = saved.DeliveryPolicy
 	}
-	// Turning it off loosens where agents may work, so both ways are recorded.
+	// Turning either off loosens what agents may do, so both ways are recorded.
 	if saved.Isolation != before.Isolation {
 		detail["isolation"] = saved.Isolation
+	}
+	if saved.NoYolo != before.NoYolo {
+		detail["noYolo"] = saved.NoYolo
 	}
 	if saved.IssueLabel != before.IssueLabel {
 		detail["issueLabel"] = saved.IssueLabel

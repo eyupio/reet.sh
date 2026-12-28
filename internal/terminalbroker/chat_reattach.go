@@ -142,6 +142,11 @@ func (b *Broker) reattachChat(ctx context.Context, uid int64, session string, tr
 	if s.Yolo && !b.yoloAllowed() {
 		return ErrYoloNotAllowed
 	}
+	if s.Yolo {
+		if err := b.sessionYoloRefusal(uid, s, ", and this chat was on it. Continue it on Ask me as a new session."); err != nil {
+			return err
+		}
+	}
 	p, err := b.peer(uid, s.AgentID, true)
 	if err != nil {
 		return err
@@ -178,6 +183,10 @@ func (b *Broker) reattachChat(ctx context.Context, uid int64, session string, tr
 	}
 	if terminalproto.ValidTitle(s.Title) {
 		in.Title = s.Title
+	}
+	if s.YoloRecheck {
+		// Just asked above, so the chat need not be asked again at its next message.
+		_ = b.st.ClearYoloRecheckFor(uid, session)
 	}
 	// The machine streams the post-load status and interrupted-tool closes
 	// before it answers: the ring must exist first. It is never closed here,

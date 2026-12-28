@@ -494,7 +494,7 @@ func TestAVMWhoseSessionsCannotBeReadIsKept(t *testing.T) {
 		f := vmDestroyFixture(t, vmEndCaps())
 		f.answering(func(terminalproto.Body) terminalproto.Body { return terminalproto.VMEndResult{} })
 		vm := f.addVM(t, f.agent, "vm-left")
-		if err := f.st.VMMaking(f.uid, f.agent, "vm-left"); err != nil {
+		if err := f.st.VMMaking(f.uid, f.agent, "vm-left", "", ""); err != nil {
 			t.Fatal(err)
 		}
 		f.connect(t, vm.ID, cloneRemoveCaps())
@@ -529,7 +529,7 @@ func TestARefusedStartDoesNotHurryTheCleanUpOfItsVM(t *testing.T) {
 		f := vmDestroyFixture(t, vmEndCaps())
 		f.answering(func(terminalproto.Body) terminalproto.Body { return terminalproto.VMEndResult{} })
 		vm := f.addVM(t, f.agent, "vm-left")
-		if err := f.st.VMMaking(f.uid, f.agent, "vm-left"); err != nil {
+		if err := f.st.VMMaking(f.uid, f.agent, "vm-left", "", ""); err != nil {
 			t.Fatal(err)
 		}
 		f.connect(t, vm.ID, cloneRemoveCaps())

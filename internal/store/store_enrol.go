@@ -246,8 +246,13 @@ func enrolVMTx(tx *sql.Tx, uid int64, parentID, name, version, commit, secret st
 	if err := vmNameFreeTx(tx, uid, host); err != nil {
 		return SyncAgent{}, err
 	}
+	// Kept on the VM: its own project can be moved or removed while the code stays. A VM that no start asked for has none.
+	var project, repo string
+	if err := tx.QueryRow(`SELECT project_id,repo FROM vm_making WHERE user_id=? AND host=? AND name=?`, uid, parentID, name).Scan(&project, &repo); err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return SyncAgent{}, err
+	}
 	a := SyncAgent{ID: syncID(), Host: host, Version: cleanAgentBuild(version), Commit: cleanAgentBuild(commit), LastSeen: now(), SkillPolicy: parent.SkillPolicy, EnrolledVia: EnrolledByCode, ParentID: parentID, Paused: parent.Paused}
-	_, err = tx.Exec(`INSERT INTO sync_agents(id,user_id,host,secret_hash,version,source_commit,last_seen,paused,auto_update,enrolled_via,skill_policy,parent_id) VALUES(?,?,?,?,?,?,?,?,0,?,?,?)`, a.ID, uid, a.Host, secretHash(secret), a.Version, a.Commit, a.LastSeen, a.Paused, EnrolledByCode, a.SkillPolicy, parentID)
+	_, err = tx.Exec(`INSERT INTO sync_agents(id,user_id,host,secret_hash,version,source_commit,last_seen,paused,auto_update,enrolled_via,skill_policy,parent_id,source_project_id,source_repo) VALUES(?,?,?,?,?,?,?,?,0,?,?,?,?,?)`, a.ID, uid, a.Host, secretHash(secret), a.Version, a.Commit, a.LastSeen, a.Paused, EnrolledByCode, a.SkillPolicy, parentID, project, repo)
 	return a, err
 }
 

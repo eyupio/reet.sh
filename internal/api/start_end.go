@@ -28,7 +28,7 @@ var accountStopWait = 15 * time.Second
 // What a start asks about.
 const (
 	pauseSkills = "skills" // its VM had none of the library's
-	pauseYOLO   = "yolo"   // its VM, or the account by now, does not take it
+	pauseYOLO   = "yolo"   // its VM, or its project or the account by now, does not take it
 )
 
 // startPause is what a paused start asks its person, and until when.
@@ -176,7 +176,9 @@ func (s *server) askFirst(ctx context.Context, uid int64, key string, launch *te
 		return
 	}
 	// Whatever else is wrong, the create itself says.
-	if err := refusal(true); errors.Is(err, terminalbroker.ErrYoloNotAllowed) || errors.Is(err, terminalbroker.ErrYoloRefused) {
+	err = refusal(true)
+	var project *terminalbroker.ProjectNoYoloError
+	if errors.As(err, &project) && !project.Unread || errors.Is(err, terminalbroker.ErrYoloNotAllowed) || errors.Is(err, terminalbroker.ErrYoloRefused) {
 		if ask(pauseYOLO, s.createFailureOf(err, uid, launch.AgentID, launch.Tool).Sentence) {
 			launch.Yolo = false
 		}

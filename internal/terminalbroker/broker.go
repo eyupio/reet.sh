@@ -1207,6 +1207,10 @@ func (b *Broker) checkCreate(uid int64, agent, request string, in terminalproto.
 			if !b.yoloAllowed() {
 				return nil, in, ErrYoloNotAllowed
 			}
+			with, _ := terminalproto.ParseWith(in.With) // checked with the launch's shape above
+			if err := b.CheckProjectYolo(uid, agent, in.ProjectID, in.Dir, with); err != nil {
+				return nil, in, err
+			}
 		case lookupErr != nil:
 			return nil, in, lookupErr
 		}
@@ -1870,6 +1874,10 @@ func (b *Broker) Ticket(uid int64, source, session string, opts Options) (string
 		caps, err := b.st.RemoteCapabilitiesFor(uid, s.AgentID)
 		if err != nil || caps.Generation != p.Generation || !caps.Capabilities.NativeView {
 			return "", ErrDenied
+		}
+		// What is typed in that view starts a turn that no message of reet's does.
+		if err := b.settleYoloRecheck(context.Background(), uid, session, viewNotOpened); err != nil {
+			return "", err
 		}
 	}
 	b.mu.Lock()

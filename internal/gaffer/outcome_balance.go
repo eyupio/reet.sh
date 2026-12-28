@@ -438,6 +438,9 @@ func (s *Service) recoverPipelineWorker(uid int64, id, key, session string, revi
 		if replacement == nil || automatic && (!stageAutomation(o, stage) || stage.UsageFailover) {
 			break
 		}
+		if err := s.againOnYolo(o, piece); err != nil {
+			return o, err
+		}
 		request, err := newChatID()
 		if err != nil {
 			return o, err
@@ -532,6 +535,9 @@ func (s *Service) rebalanceStopped(ctx context.Context) {
 			}
 			if _, err := s.chatPrincipal(o.OwnerID); err != nil {
 				continue
+			}
+			if s.againOnYolo(o, piece) != nil {
+				continue // left for the person, its session as it is
 			}
 			key, at, session := piece.Key, piece.Stage, piece.SessionID
 			if running {

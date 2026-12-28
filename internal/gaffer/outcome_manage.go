@@ -114,6 +114,9 @@ func (s *Service) RestartPipelineStage(uid int64, id, key, session string, revis
 		if err != nil || g.State != "needs_user" || g.WaitingOnWorker || g.ActiveTurnID != "" {
 			break
 		}
+		if err := s.againOnYolo(current, piece); err != nil {
+			return s.outcomeView(current), err
+		}
 		o, err := s.retryPipeline(uid, id, key, revision, nil, session)
 		if err != nil {
 			return o, err
@@ -374,6 +377,9 @@ func (s *Service) addPipelinesOnce(uid int64, id string, in AddPipelinesInput) (
 					}
 				}
 			}
+		}
+		if why := s.yoloRefusal(current, store.GafferOutcomeSession{}, ", and this run is on it. Put the run on Ask me, then add them.", "nothing was changed"); why != "" {
+			return current, invalid("yolo", why)
 		}
 	}
 	// An outcome whose pipelines each work in a microVM of their own takes added pipelines only where each can have
@@ -1025,6 +1031,14 @@ func (s *Service) sendPipelineBack(uid int64, id, key, kind, by string, why func
 	}
 	if target < 0 {
 		return s.outcomeView(o), invalid("back", "Choose the stage in hand or one before it.")
+	}
+	if by == sentByPerson || by == sentByMCP {
+		// Anyone else's is recorded all the same, and its stage is stopped as it starts.
+		again := *piece
+		again.Stage = target
+		if err := s.againOnYolo(o, again); err != nil {
+			return s.outcomeView(o), err
+		}
 	}
 	// A pipeline in delivery review has no stage at work: its last goal was
 	// closed when that stage was handed over, so there is none to stop, and a

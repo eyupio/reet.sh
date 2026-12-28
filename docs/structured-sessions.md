@@ -113,8 +113,8 @@ below); it is off for every account until then.
   the adapter's stored conversation (the replay is dropped), and a closed one can continue with its history, in the same folder,
   machine and account only. A conversation the adapter never stored is refused with its own sentence.
 - **Images.** The adapter advertises image prompts and an attachment reaches it as an image block.
-- **YOLO.** A chat takes YOLO through the same three gates as every other agent: the account setting, the machine switch and the
-  confirmation.
+- **YOLO.** A chat takes YOLO through the same gates as every other agent: the account setting, its project's (`noYolo`), the machine
+  switch and the confirmation.
 - **Sign-in.** reet never starts a login. Without one on the machine the first prompt comes back as "Sign in to Claude on that
   machine first.", with `code: "login"` on its status event.
 - **A machine with Claude Code but no adapter** says so: the Start dialog and the machine's Agents settings say reet on that
@@ -173,7 +173,7 @@ real-model turn has been run on any adapter: what each 2.x mode asks for, usage 
 - **Steering.** A message sent to a running Codex turn is injected into it. If no turn is running, 2.x answers `promptRequired` and reet
   submits the message once as a new prompt; 1.x started a turn itself (`startedNewTurn`), which reet could only report as unconfirmed.
 - **Images.** The adapter advertises image prompts and an attachment reaches the provider's request as an image input.
-- **YOLO.** A chat takes YOLO through the same three gates as every other agent, and answers permission cards for you only in `read-only` and
+- **YOLO.** A chat takes YOLO through the same gates as every other agent, and answers permission cards for you only in `read-only` and
   `workspace-write`, the two modes that ask the person. In `agent` mode Codex's own reviewer decides, so a card that still arrives is left to you, whether it arrives after YOLO is on or was already
   waiting when you turned it on.
 - **Sign-in.** reet never starts a login. A machine with no Codex folder at all (someone who has never used Codex), or a folder with no login
@@ -527,12 +527,14 @@ The route answers 204, or an error with one of these codes:
 | `chat_reattach_conflict` | 409 | "This conversation is open in another session." | yes |
 | `chat_reattach_yolo_not_allowed` | 409 | "An owner or admin can allow YOLO for this account in Settings." | no |
 | `chat_reattach_yolo_refused` | 409 | "YOLO is turned off on this machine, so this YOLO chat cannot be reconnected." | no |
+| `project_no_yolo` | 409 | "Site does not allow YOLO, and this chat was on it. Continue it on Ask me as a new session." (with the project's name) | yes, and it is refused again while the project has `noYolo` |
+| `project_no_yolo_unread` | 409 | "reet could not read whether this project allows YOLO, so nothing was changed. Try again." | yes |
 | `chat_reattach_capacity` | 409 | "This machine has reached its session limit." | no |
 | `chat_reattach_trust` | 409 | "This folder has agent plugins, which run as code on this machine, so reet did not reconnect automatically. Reconnect only if you trust it." with a `detail` naming the plugin files | no; **Trust this folder and reconnect** and Continue with history are offered |
 | `chat_reattach_failed` | 502 | "The machine did not bring this chat back. Try again, or start a new chat." | yes |
 
 A wait that times out or finds the machine offline answers 503 "Reconnecting took too long. Try again.". A YOLO chat is a
-YOLO launch: the controller checks the account's **Allow YOLO** setting before it asks the machine. The machine marks a
+YOLO launch: the controller checks the account's **Allow YOLO** setting, then the project's `noYolo`, before it asks the machine. The machine marks a
 "still starting" conflict with the result detail `starting` (the only detail a `conflict` result may carry) only for a
 controller that advertised **`chat-reattach-detail-v1`**; any other controller gets a plain `conflict`. A plain
 `conflict` means another session owns the conversation. Because the marker is negotiated, the controller and the machine
@@ -574,7 +576,8 @@ continuation replaces its older restart record so the next connector start resto
   again (the machine's own restart restores a trusted chat as it does any chat started with trust, see above). The card
   shows only the plugin files from the machine's detail. A trusted attempt refused for another reason shows that reason as usual. The header menu offers **Continue in
   Gaffer with history…** again for that chat.
-- A YOLO chat is refused, not downgraded, if the account no longer allows YOLO or the machine's local YOLO consent is off.
+- A YOLO chat is refused, not downgraded, if the account or its project no longer allows YOLO, or the machine's local
+  YOLO consent is off.
 - While the machine is offline the pane shows the idle ended note, not a waiting state, and a failure uses up the one
   automatic attempt (**Try again** or **Reconnect** still works).
 - Claude and Codex chats are not covered.
@@ -619,10 +622,11 @@ command or file for the session. The agent's completion update and the person's 
 
 A structured session's header shows **Ask me** and **YOLO** for a live chat on a machine that negotiated
 `acp-approval-v1`. Switching to YOLO asks for the same per-session confirmation as a launch and passes the same gates:
-the account's Allow YOLO setting, the machine's `yolo` capability and the agent's reviewed YOLO option. The controller
+the account's Allow YOLO setting, the project's `noYolo` (409 `project_no_yolo`, or `project_no_yolo_unread` when it
+cannot be read), the machine's `yolo` capability and the agent's reviewed YOLO option. The controller
 then sends `acp_mode`; the connector sets its own auto-answer for this chat and answers any card already waiting (a Codex chat is answered only in the modes that ask the person, and a card in "Let Codex decide" is left to you). The
 store's `yolo` flag, the YOLO badge and the audit (`yolo-mode`, then one `yolo-allow` row per turn that counts the answers given in it) follow. Switching back
-to Ask me stops the auto-answer immediately. A connector older than `acp-approval-v1` reports no `acpApproval` capability,
+to Ask me stops the auto-answer immediately, and never reads the project's setting. A connector older than `acp-approval-v1` reports no `acpApproval` capability,
 so the switch is not offered; terminal sessions keep the mode they launched with. A refusal is sentence-shaped and leaves
 the mode as it was.
 
@@ -657,7 +661,8 @@ When the shared terminal view is not available, the header's **Terminal** button
   it, or reconnect it, and try again."
 - **YOLO stays YOLO, and is checked again.** A YOLO session moving to the OpenCode TUI starts it with `--auto`, so the
   switch is refused if the account no longer allows YOLO ("An owner or admin can allow YOLO for this account in
-  Settings."), before anything is stopped. The switch is audited (`session-mode`, with `yolo`), and a YOLO switch to the
+  Settings."), before anything is stopped. A project with `noYolo` refuses it in both directions (409
+  `project_no_yolo`), also before anything is stopped, because either way starts the agent again. The switch is audited (`session-mode`, with `yolo`), and a YOLO switch to the
   OpenCode TUI also records a `yolo-launch` event like a launch when the switch request is answered (a switch settled
   later by a reconnect is not audited).
 - **Terminal scrollback is not carried over.** Gaffer rebuilds the conversation from OpenCode's own store with
@@ -718,6 +723,12 @@ lost, so a session survives an upgrade or a reboot rather than asking for a new 
   plugins is not reopened without a confirmation. YOLO is re-checked against the account and the machine's local switch,
   and a chat whose YOLO is no longer allowed reopens asking. A missing or broken OpenCode installation, an unresolvable
   folder, or a disabled machine environment drops the record.
+- **The project's `noYolo` is asked before a restored YOLO chat works again.** A machine that connects as a new reet
+  process has its YOLO sessions marked (`terminal_sessions.yolo_recheck`); a dropped connection marks none. The next
+  message, queued message, steer or shared terminal view settles the mark first (`settleYoloRecheck`). A project that
+  allows YOLO only clears it. One that does not has the chat put on Ask me, with a notice in the chat, and what was asked
+  then goes ahead. When the setting cannot be read, or the machine does not confirm the change, nothing is sent and the
+  reason is given. A chat whose machine did not restart goes on as it was.
 - **Bounded and forgetful.** Records older than seven days are dropped, and a record that fails to reopen is retried at
   most three connector starts. A failed restore retains its conversation id so the person can explicitly try
   **Continue with history** (or **Reconnect**, on a machine with `chat-reattach-v1`) without restarting the connector. A connector that stops does not leave its chats in the controller's quota: the controller marks a

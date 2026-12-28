@@ -65,6 +65,8 @@ const routesFor=box=>({'/api/v2/gaffer/crew':savedCrew,'/api/v2/machines/a1/acco
    {name:'lint',state:'SUCCESS',url:'https://github.com/eyupio/reet.sh/actions/runs/1/job/4',startedAt:now-7*60000,completedAt:now-3*60000},
   ]}},
  [`/api/v2/gaffer/outcomes/${'e'.repeat(32)}/history`]:{events:story},
+ // What the finished importer pipeline took: one of its three agents reported no cost.
+ [`/api/v2/gaffer/outcomes/${'d'.repeat(32)}/deliveries`]:{deliveries:[{outcome:'d'.repeat(32),pipeline:'a',title:'Importer retry',finishedAt:now-86400000,tookMs:100*60000,waitedMs:35*60000,waits:3,sentBack:{you:1,agent:0,gaffer:0,gate:1},usage:{sessions:3,tokensFrom:3,inputTokens:9000,outputTokens:800,cachedTokens:0,costFrom:2,costs:[{currency:'USD',micros:1230000}]}}]},
  [`/api/v2/gaffer/outcomes/${'e'.repeat(32)}/automation`]:request=>{const input=request.postDataJSON();box.who.push(input.on);outcomes[0].automation=input.on;return outcomes[0]},
  [`/api/v2/gaffer/outcomes/${'e'.repeat(32)}/sessions/c/merge`]:request=>{const body=request.postDataJSON();box.merges.push(body);const o=outcomes[0],piece=o.sessions[2];if(box.loseMerge){box.loseMerge--;return{status:502,json:{error:'Bad gateway'}}}Object.assign(piece,{state:'following',mergeApproved:true,note:'The merge stage is under way.'});piece.stages[7].state='running';o.revision++;return o},
  [`/api/v2/gaffer/outcomes/${'e'.repeat(32)}/sessions/b/advance`]:request=>{box.moved.push(request.postDataJSON());const o=outcomes[0],piece=o.sessions[1];piece.stages[piece.stage].state='done';piece.stage++;piece.stages[piece.stage].state='running';piece.note='The review stage is under way.';o.revision++;return o},
@@ -75,7 +77,7 @@ const routesFor=box=>({'/api/v2/gaffer/crew':savedCrew,'/api/v2/machines/a1/acco
  [`/api/v2/gaffer/outcomes/${'e'.repeat(32)}/sessions`]:request=>{const input=request.postDataJSON();box.added.push(input);const o=outcomes[0];o.revision++;o.report.proposals=[];for(const item of input.sessions)o.sessions.push({key:'z',title:item.title,prompt:item.prompt,state:'waiting',note:'Waiting its turn.',updatedAt:now,stage:0,stages:item.stages.map(x=>st(x.kind,'claude','','pending'))});o.state='starting';return o},
  [`/api/v2/gaffer/outcomes/${'d'.repeat(32)}/sessions/b/retry`]:request=>{box.retries.push(request.postDataJSON());const piece=outcomes[1].sessions[1];Object.assign(piece,{state:'waiting',note:'Waiting its turn.'});outcomes[1].revision++;return outcomes[1]}})
 
-const watch=(w,box)=>w.page.on('request',r=>{if(new URL(r.url()).pathname.startsWith('/api/')&&new URL(r.url()).pathname!=='/api/v2/skill-buddy/recommendations'&&r.method()!=='GET')box.writes.push(`${r.method()} ${new URL(r.url()).pathname}`)})
+const watch=(w,box)=>w.page.on('request',r=>{if(new URL(r.url()).pathname.endsWith('/deliveries'))box.figures=(box.figures||0)+1;if(new URL(r.url()).pathname==='/api/v2/gaffer/outcomes'&&r.method()==='GET')box.outcomes=(box.outcomes||0)+1;if(new URL(r.url()).pathname.startsWith('/api/')&&new URL(r.url()).pathname!=='/api/v2/skill-buddy/recommendations'&&r.method()!=='GET')box.writes.push(`${r.method()} ${new URL(r.url()).pathname}`)})
 try {
   for(const [width,theme] of [[1440,'light'],[390,'light'],[1440,'dark']]){
     const box={writes:[],merges:[],reviews:[],added:[],retries:[],moved:[],modes:[],told:[],back:[],who:[]}
@@ -286,6 +288,16 @@ try {
       await expect(finished).toContainText('Finished');await expect(await row(finished,'Settings for this outcome')).toContainText('By itself when green')
       // Its pull request is linked beside Check the result, from the handover when its machine says nothing of one.
       await expect(finished.locator('p.note').getByRole('link',{name:'Open pull request acme/importer#31 (opens GitHub in a new tab)',exact:true})).toHaveAttribute('href','https://github.com/acme/importer/pull/31')
+      // What it took is read when its usage is opened, and says what its agents did not report.
+      const spent=await row(finished,'Usage and budget'),figures=spent.getByLabel('What it took',{exact:true})
+      await expect(figures).toContainText('1 h 40 min');await expect(figures).toContainText('35 min, over 3 waits');await expect(figures).toContainText('Twice, 1 by you and 1 by the merge check')
+      await expect(figures).toContainText('US$1.23, from 2 of 3 sessions. No cost is held for the rest')
+      if(process.env.REET_SHOTS){await spent.scrollIntoViewIfNeeded();await page.screenshot({path:`${process.env.REET_SHOTS}/figures-${width}-${theme}.png`})}
+      // The page reads its outcomes again every few seconds, and the figures stay as they are.
+      const figureReads=box.figures,outcomeReads=box.outcomes
+      await expect.poll(()=>box.outcomes,{timeout:15000}).toBeGreaterThan(outcomeReads+1)
+      expect(box.figures).toBe(figureReads);await expect(figures).toBeVisible()
+      await spent.locator('summary').click()
       // A pipeline's own goal is not listed again among the other sessions; a session started by hand is.
       await toList()
       const othersHead=page.getByRole('button',{name:/^Other sessions/})

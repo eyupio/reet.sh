@@ -1148,6 +1148,9 @@ func (s *server) runMCPFactory(ctx context.Context, access mcpAccess, name strin
 	if choseCrew {
 		detail["chose_crew"] = true
 	}
+	if name == "reet_decide_delivery" {
+		detail["decision"] = str("decision")
+	}
 	if changed != nil {
 		detail["stage"] = str("stage")
 		if name == "reet_choose_stage_skill" {

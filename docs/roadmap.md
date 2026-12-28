@@ -116,6 +116,8 @@ Use the [device ledger](device-checks.md) and [real-agent procedures](handoffs/r
 
 **Ship when** an owner can trace a sample delivery's time, retries and known cost back to its events. Missing data must never appear as zero cost.
 
+**Status** — planned in `docs/handoffs/stage-6.md`, with what the person decided on 28 December 2026: these figures come before stage 5's supervised backlog, they go on the Usage page, and there are no spending limits yet. A finished pipeline shows its time to finish, its waits for the person, what was sent back and the cost its agents reported (DELIVERY-FIGURES-6). The Factory section on the Usage page, the fixture and the baseline are still to come.
+
 ## Scope and handoff discipline
 
 The active backlog is above. Use [Factory behaviour](factory.md), the [handoff index](https://github.com/eyupio/reet.sh/blob/main/handoff.md) and its log for evidence. The old Gaffer pause sequence and historical delivery plans do not set the implementation order. Keep their approval boundaries and outstanding real-world checks.

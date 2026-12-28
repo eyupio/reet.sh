@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net/http/httptest"
 	"strings"
 	"testing"
 
@@ -245,6 +246,13 @@ func TestMCPControlFactorySwitch(t *testing.T) {
 	}
 }
 
+// oneCommit is a machine whose every folder is at the same commit.
+type oneCommit struct{ outcomeStarter }
+
+func (oneCommit) OutcomeWorkState(context.Context, int64, string, string, bool, []string) (terminalproto.InspectResult, error) {
+	return terminalproto.InspectResult{Repo: true, Head: strings.Repeat("a", 40)}, nil
+}
+
 // A delivery decided over MCP is of the review as it was read: the read gives
 // the criteria and the revisions, and a decision made on older ones is refused
 // by the same check the review page's decision gets.
@@ -253,7 +261,7 @@ func TestFactoryMCPDeliveryDecisionIsOfTheReviewAsItWasRead(t *testing.T) {
 	s, user, write := factoryMCPFixture(t)
 	write.Connection.FactoryDecisions = true
 	o := factoryRecord(t, s, user.ID, "c", "delivery_review", func(p *store.GafferOutcomeSession) {
-		p.Stage, p.CriteriaRevision, p.ReviewRevision = 1, 1, 3
+		p.Stage, p.CriteriaRevision, p.ReviewRevision, p.WorkDir = 1, 1, 3, "/tmp/x"
 		p.Criteria = []store.GafferCriterion{{ID: "c1", Text: "The export downloads as CSV.", Revision: 1}}
 	})
 	out, err := s.executeMCPFactory(context.Background(), write, "reet_get_factory_outcome", map[string]any{"outcome_id": o.ID})
@@ -268,6 +276,21 @@ func TestFactoryMCPDeliveryDecisionIsOfTheReviewAsItWasRead(t *testing.T) {
 	}
 	if now, err := s.st.GafferOutcomeFor(user.ID, o.ID); err != nil || now.Sessions[0].State != "delivery_review" || len(now.Sessions[0].Deliveries) != 0 {
 		t.Fatalf("a refused decision was recorded: %v", err)
+	}
+	// The log says which decision it was, and the outcome's figures count it.
+	s.gafferProviders.SetSessionStarter(oneCommit{outcomeStarter{s: s}})
+	args["review_revision"], args["decision"], args["stage"], args["notes"], args["statuses"] = float64(3), "send_back", "code", "The header is missing.", map[string]any{"c1": "unverified"}
+	args["commit"] = strings.Repeat("a", 40)
+	if _, err := s.executeMCPFactory(context.Background(), write, "reet_decide_delivery", args); err != nil {
+		t.Fatal(err)
+	}
+	s.event(user.ID, "gaffer", "gaffer-pipeline-done", "", map[string]any{"outcome": o.ID, "pipeline": "a", "title": "Part"})
+	r := httptest.NewRequest("GET", "/api/v2/gaffer/outcomes/"+o.ID+"/deliveries", nil)
+	r.SetPathValue("id", o.ID)
+	w := httptest.NewRecorder()
+	s.gafferOutcomeDeliveries(w, r.WithContext(context.WithValue(r.Context(), userContextKey{}, user)))
+	if body := w.Body.String(); w.Code != 200 || !strings.Contains(body, `"sentBack":{"you":0,"agent":1,"gaffer":0,"gate":0}`) || !strings.Contains(body, `"title":"Part"`) || strings.Contains(body, "tookMs") {
+		t.Fatalf("the figures: %d %s", w.Code, body)
 	}
 }
 

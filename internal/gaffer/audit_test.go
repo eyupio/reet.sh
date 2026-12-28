@@ -116,6 +116,10 @@ func TestAPipelinesMovesAreRecordedWithTheirReason(t *testing.T) {
 			t.Fatalf("session text reached the activity log: %+v", row)
 		}
 	}
+	// A start says which stage it is, so what the log lacks of an old pipeline can be told.
+	if first, last := log.all()[0], log.all()[5]; first.detail["index"] != 0 || last.detail["index"] != 2 {
+		t.Fatalf("starts without their stage's place: %+v %+v", first, last)
+	}
 	// Each done stage keeps who closed it, so the page can mark a stage nobody reviewed.
 	final := mustOutcome(t, r, created.ID).Sessions[0].Stages
 	if final[0].ClosedBy != "gaffer" || final[1].ClosedBy != "person" || final[2].ClosedBy != "gaffer" || final[3].ClosedBy != "" {

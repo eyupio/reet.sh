@@ -3,6 +3,7 @@ package store
 import (
 	"database/sql"
 	"errors"
+	"sort"
 	"strings"
 
 	"github.com/eyupio/reet.sh/internal/terminalproto"
@@ -131,6 +132,17 @@ func (s *Store) recordTerminalSessionUsageAt(uid int64, session string, r Termin
 			if err != nil && !errors.Is(err, sql.ErrNoRows) {
 				return err
 			}
+			if currency == "" {
+				// No total to compare with. A session removed from the history had one: its dated reports add up to it, from
+				// the last change of agent or currency on.
+				// shortcut: a count that fell before the removal adds up to more than it was, keep the last count on the event if that shows.
+				if err := tx.QueryRow(`SELECT COALESCE(SUM(cost_micros),0) FROM terminal_usage_events WHERE user_id=?4 AND session_id=?1 AND cost_currency=?2 AND tool=?3 AND rowid>COALESCE((SELECT MAX(rowid) FROM terminal_usage_events WHERE user_id=?4 AND session_id=?1 AND cost_currency<>'' AND (cost_currency<>?2 OR tool<>?3)),0)`, session, r.CostCurrency, owned.Tool, uid).Scan(&was); err != nil {
+					return err
+				}
+				if was > 0 {
+					currency, tool = r.CostCurrency, owned.Tool
+				}
+			}
 			if currency == r.CostCurrency && (tool == "" || tool == owned.Tool) && r.CostMicros >= was {
 				added = r.CostMicros - was
 				costChanged = added != 0
@@ -178,4 +190,101 @@ func (s *Store) TerminalSessionUsageFor(uid int64, session string) (TerminalSess
 func (s *Store) ClearTerminalSessionContext(uid int64, session string) error {
 	_, err := s.db.Exec(`UPDATE terminal_session_usage SET context_used=0,context_size=0 WHERE user_id=? AND session_id=?`, uid, session)
 	return err
+}
+
+// SessionsUsage is what the agents of some sessions reported, added up. Tokens
+// and Cost say how many of the Sessions reported each: the rest are missing
+// from the sums, not zero in them.
+type SessionsUsage struct {
+	Sessions     int   `json:"sessions"`
+	TokensFrom   int   `json:"tokensFrom"`
+	InputTokens  int64 `json:"inputTokens"`
+	OutputTokens int64 `json:"outputTokens"`
+	CachedTokens int64 `json:"cachedTokens"`
+	// ThoughtTokens are the reasoning tokens, which an agent may or may not have counted in its output.
+	ThoughtTokens int64         `json:"thoughtTokens"`
+	CostFrom      int           `json:"costFrom"`
+	Costs         []SessionCost `json:"costs"`
+}
+
+// SessionCost is an amount in millionths of one currency.
+type SessionCost struct {
+	Currency string `json:"currency"`
+	Micros   int64  `json:"micros"`
+}
+
+// SessionsUsageFor adds up what the given sessions' agents reported. A
+// session's total holds only its agent's last count, and goes when the session
+// is removed from the history. Its dated reports hold every count, for at least
+// 90 days. So each figure is the larger of the two.
+func (s *Store) SessionsUsageFor(uid int64, sessions []string) (SessionsUsage, error) {
+	out := SessionsUsage{Sessions: len(sessions), Costs: []SessionCost{}}
+	sums := map[string]int64{}
+	for _, id := range sessions {
+		one, err := s.TerminalSessionUsageFor(uid, id)
+		if err != nil {
+			return out, err
+		}
+		costs := map[string]int64{}
+		if one.CostCurrency != "" {
+			costs[one.CostCurrency] = one.CostMicros
+		}
+		if err := s.addDatedUsage(uid, id, &one, costs); err != nil {
+			return out, err
+		}
+		if one.InputTokens+one.OutputTokens+one.CachedTokens+one.ThoughtTokens > 0 {
+			out.TokensFrom++
+		}
+		if len(costs) > 0 {
+			out.CostFrom++
+		}
+		out.InputTokens += one.InputTokens
+		out.OutputTokens += one.OutputTokens
+		out.CachedTokens += one.CachedTokens
+		out.ThoughtTokens += one.ThoughtTokens
+		for currency, micros := range costs {
+			sums[currency] += micros
+		}
+	}
+	for currency, micros := range sums {
+		out.Costs = append(out.Costs, SessionCost{currency, micros})
+	}
+	sort.Slice(out.Costs, func(i, j int) bool { return out.Costs[i].Currency < out.Costs[j].Currency })
+	return out, nil
+}
+
+// addDatedUsage raises a session's figures to what its dated reports add up to.
+// Without a total to compare with, a session older than those reports are kept
+// may have lost the first of them, so it is left as not reported.
+func (s *Store) addDatedUsage(uid int64, session string, one *TerminalSessionUsage, costs map[string]int64) error {
+	if !one.Reported {
+		var created int64
+		err := s.db.QueryRow(`SELECT created_at FROM terminal_sessions WHERE user_id=? AND id=?`, uid, session).Scan(&created)
+		if errors.Is(err, sql.ErrNoRows) || err == nil && created < now()-usageEventsKeep.Milliseconds() {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+	}
+	rows, err := s.db.Query(`SELECT cost_currency,SUM(input_tokens),SUM(output_tokens),SUM(cached_tokens),SUM(thought_tokens),SUM(cost_micros) FROM terminal_usage_events WHERE user_id=? AND session_id=? GROUP BY cost_currency`, uid, session)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	var in, out, cached, thought int64
+	for rows.Next() {
+		var currency string
+		var i, o, c, t, micros int64
+		if err := rows.Scan(&currency, &i, &o, &c, &t, &micros); err != nil {
+			return err
+		}
+		in, out, cached, thought = in+i, out+o, cached+c, thought+t
+		if currency != "" {
+			costs[currency] = max(costs[currency], micros)
+		}
+	}
+	one.InputTokens, one.OutputTokens = max(one.InputTokens, in), max(one.OutputTokens, out)
+	one.CachedTokens, one.ThoughtTokens = max(one.CachedTokens, cached), max(one.ThoughtTokens, thought)
+	return rows.Err()
 }

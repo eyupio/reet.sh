@@ -98,7 +98,7 @@ function costText(cost: UsageCost): string {
   const amount = cost.micros / 1_000_000
   try { return new Intl.NumberFormat('en-GB', { style: 'currency', currency: cost.currency, minimumFractionDigits: 2, maximumFractionDigits: amount > 0 && amount < 0.01 ? 6 : 2 }).format(amount) } catch { return `${amount.toFixed(2)} ${cost.currency}` }
 }
-const costList = (costs: UsageCost[]) => new Intl.ListFormat('en-GB', { style: 'long', type: 'conjunction' }).format(costs.map(costText))
+export const costList = (costs: UsageCost[]) => new Intl.ListFormat('en-GB', { style: 'long', type: 'conjunction' }).format(costs.map(costText))
 /** The figures of one row after its tokens: Reasoning where the agent reported it, and the cost where it reported one. */
 const tokenDetail = (row: { input: number; output: number; cached: number; thought?: number }) =>
   [`Input ${tokens(row.input || 0)}`, `Output ${tokens(row.output || 0)}`, ...(row.thought ? [`Reasoning ${tokens(row.thought)}`] : []), ...(row.cached ? [`Cached (read and written) ${tokens(row.cached)}`] : [])].join(' · ')

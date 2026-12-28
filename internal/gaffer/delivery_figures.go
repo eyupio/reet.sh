@@ -52,6 +52,7 @@ type deliveryRun struct {
 	// the next look; one that lasts longer is another request, for the person.
 	answer  bool
 	stopped bool  // a stage stopped, so a missing start may be one that never came about
+	halted  bool  // the person stopped its outcome; a launch in flight then may still answer, and say that it is not followed
 	stoodAt int64 // when it last stopped or failed; zero once it moves again
 	done    bool
 	// decided is an agent's decision on a delivery that the log does not
@@ -129,6 +130,7 @@ func runsIn(events []store.Event) []*deliveryRun {
 			for _, run := range order {
 				if run.Outcome == d.Outcome {
 					run.answered(ev.At, true)
+					run.halted = true
 					if !run.done && run.stoodAt == 0 && (run.began != 0 || run.partial) {
 						run.stoodAt = ev.At
 					}
@@ -156,7 +158,7 @@ func runsIn(events []store.Event) []*deliveryRun {
 		switch ev.Action {
 		// What is logged once a pipeline moves. Trying it again is not that: it may be logged after the next failure.
 		case "gaffer-stage-started", "gaffer-pipeline-waiting-delivery", "gaffer-pipeline-waiting-merge", "gaffer-pipeline-done":
-			run.stoodAt = 0
+			run.stoodAt, run.halted = 0, false
 		}
 		switch ev.Action {
 		case "gaffer-stage-started":
@@ -187,14 +189,19 @@ func runsIn(events []store.Event) []*deliveryRun {
 			if d.Session != "" {
 				run.noStart() // it started, and only was not followed: since when is not logged
 			}
-			run.wait(ev.At)
+			if !run.halted || d.Session == "" {
+				run.wait(ev.At)
+			}
 			run.uses(d.Session)
 		case "gaffer-session-ended":
 			run.uses(d.Session)
 		case "gaffer-stage-rebalanced":
 			run.answered(ev.At, d.Automatic != nil && !*d.Automatic)
+		case "gaffer-pipeline-retried":
+			run.halted = false
+			run.answered(ev.At, true)
 		case "gaffer-goal-released", "gaffer-goal-started", "gaffer-goal-access-reviewed", "gaffer-goal-controller",
-			"gaffer-pipeline-moved-on", "gaffer-pipeline-retried", "gaffer-pipeline-merge-approved":
+			"gaffer-pipeline-moved-on", "gaffer-pipeline-merge-approved":
 			run.answered(ev.At, true)
 		case "gaffer-goal-controlled":
 			if d.Action == "resume" {

@@ -18,7 +18,7 @@
   const FOLD = 10
   let answer = $state.raw<PeriodDeliveries | null>(null)
   let loading = $state(true), failed = $state(false), all = $state(false)
-  let request: AbortController | undefined
+  let request: AbortController | undefined, readAt = 0
   const stale = $derived(answer !== null && (answer.from !== from || answer.to !== to))
   const rows = $derived(answer?.deliveries ?? [])
   const figures = $derived(periodFigures(rows))
@@ -35,7 +35,7 @@
     try {
       const next = await readPeriodDeliveries(from, to, mine.signal, quiet)
       if (mine.signal.aborted) return
-      answer = next; failed = false
+      answer = next; failed = false; readAt = Date.now()
     } catch (e) {
       if (mine.signal.aborted) return
       if (e instanceof UnauthorizedError) { onsignedout?.(e); return }
@@ -49,7 +49,10 @@
     void load(start, end)
     // Each minute while the page is in view, as the figures above are.
     const timer = setInterval(() => { if (document.visibilityState === 'visible' && !loading) void load(start, end, true) }, 60_000)
-    return () => { clearInterval(timer); request?.abort() }
+    // Back in view after a while: the figures above are read at once, and so are these.
+    const visible = () => { if (document.visibilityState === 'visible' && !loading && Date.now() - readAt >= 60_000) void load(start, end, true) }
+    document.addEventListener('visibilitychange', visible)
+    return () => { clearInterval(timer); document.removeEventListener('visibilitychange', visible); request?.abort() }
   })
 </script>
 

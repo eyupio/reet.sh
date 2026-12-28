@@ -140,7 +140,7 @@ figure an agent reported, not a bill.
   pipeline is still counted, but is no longer marked Factory or counted as a Factory stage. The **Factory** section does
   not depend on them: it comes from the activity log, which is kept for a year unless `REET_EVENTS_KEEP_DAYS` says otherwise.
 - **A pipeline can be missing from the stopped line.** One cancelled before it started leaves no event, nor does one that
-  was between two stages when you stopped further starts. Failures to make a microVM are counted from the version that
+  was between two stages when you stopped further starts, or one whose first session was still being taken up. Failures to make a microVM are counted from the version that
   added this section on.
 - **The cost of an old delivery can be low** when some of its sessions were removed from the history: their reports are
   kept for about 90 days.

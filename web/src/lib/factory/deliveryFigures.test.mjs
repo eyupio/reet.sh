@@ -71,7 +71,7 @@ test('the usual time is the middle one, from the pipelines whose start is known'
   const none = Array(5).fill(unknown)
   assert.equal(figure(none, 'time'), 'Not known | It needs 5 with a known start: none of 5 have one')
   assert.equal(figure(none, 'waited'), 'Not known | From none of 5')
-  assert.equal(figure(none, 'first'), 'Not known | Nothing sent back')
+  assert.equal(figure(none, 'first'), 'Not known | From none of 5')
   assert.equal(figure(none, 'back'), 'Not known | From none of 5')
   assert.equal(words.unknownLine(taking(1, 2, 3, 4, 5)), '')
   assert.equal(words.unknownLine([...taking(1, 2, 3, 4), unknown]), 'The activity log does not hold the start of 1 pipeline, so its time, waits and send-backs are not counted. Its tokens and cost may be short.')

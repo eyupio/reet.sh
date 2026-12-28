@@ -62,7 +62,7 @@ export function periodFigures(all: DeliveryFigures[]): { key: string; label: str
       ? { value: 'Not known', detail: `It needs ${ENOUGH} with a known start: ${known.length || 'none'} of ${n} ${known.length === 1 ? 'has' : 'have'} one` }
       : { value: took(times.length % 2 ? times[half] : (times[half - 1] + times[half]) / 2), detail: `The middle one, ${from}` }) },
     { key: 'waited', label: 'Waiting for you', value: !known.length ? 'Not known' : add(d => d.waits) ? took(add(d => d.waitedMs)) : 'None', detail: known.length ? `Of ${took(add(d => d.tookMs!))} in all, ${from}` : `F${from.slice(1)}` },
-    { key: 'first', label: 'Done first time', value: known.length ? `${known.filter(d => !Object.values(d.sentBack).some(Boolean)).length} of ${known.length}` : 'Not known', detail: 'Nothing sent back' },
+    { key: 'first', label: 'Done first time', value: known.length ? `${known.filter(d => !Object.values(d.sentBack).some(Boolean)).length} of ${known.length}` : 'Not known', detail: known.length ? 'Nothing sent back' : `F${from.slice(1)}` },
     { key: 'back', label: 'Sent back', value: sentBackText({ sentBack, tookMs: known.length ? 0 : undefined }), detail: `F${from.slice(1)}` },
     { key: 'tokens', label: 'Reported tokens', value: used.any ? tokens(add(d => d.usage.inputTokens + d.usage.outputTokens, all)) : 'None held', detail: used.detail },
     { key: 'cost', label: 'Reported cost', value: priced.any ? costList([...costs].sort(([a], [b]) => a < b ? -1 : 1).map(([currency, micros]) => ({ currency, micros }))) : 'None held', detail: priced.detail },

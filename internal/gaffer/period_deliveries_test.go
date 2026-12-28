@@ -123,6 +123,8 @@ func TestStoppingAnOutcomeEndsTheWait(t *testing.T) {
 	l.gaffer(10, "gaffer-stage-started", "stage", "code", "index", 0, "session", "s1")
 	l.gaffer(20, "gaffer-goal-needs-you", "conversation", "c1")
 	l.add(25, "ui", "gaffer-outcome-following-stopped", map[string]any{"outcome": "o1"})
+	// A launch in flight at the stop answers after it.
+	l.gaffer(26, "gaffer-pipeline-stopped", "state", "unfollowed", "session", "s3")
 	l.add(900, "ui", "gaffer-pipeline-retried", map[string]any{"outcome": "o1", "pipeline": "p1"})
 	l.gaffer(901, "gaffer-stage-started", "stage", "code", "index", 0, "session", "s2")
 	l.gaffer(910, "gaffer-pipeline-done")

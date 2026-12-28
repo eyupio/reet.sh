@@ -1391,6 +1391,18 @@ try {
     await expect(section.getByRole('alert').locator('p')).toHaveText('The Factory figures could not be read. What is below is from the last read, for another period.')
     expect(factoryReads.length).toBe(4)
     await context.close()
+    // Hidden for a while, nothing is read; back in view it is read at once, as the figures above are.
+    const away = await open({ path: '', factory: deliveries(6) })
+    await away.page.clock.install({ time: now })
+    await away.page.addInitScript(() => { Object.defineProperty(document, 'visibilityState', { get: () => window.away ? 'hidden' : 'visible' }) })
+    await away.page.goto(`${base}/usage`)
+    await expect(away.page.locator('[data-delivery]')).toHaveCount(6)
+    await away.page.evaluate(() => { window.away = true })
+    await away.page.clock.runFor(61_000)
+    expect(away.factoryReads).toHaveLength(1)
+    await away.page.evaluate(() => { window.away = false; document.dispatchEvent(new Event('visibilitychange')) })
+    await expect.poll(() => away.factoryReads.length).toBe(2)
+    await away.context.close()
   }
 
   if (run('sizes')) {

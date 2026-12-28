@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"strings"
 	"sync/atomic"
@@ -296,6 +297,11 @@ func TestADecisionIsOneListedChoiceWithAReason(t *testing.T) {
 		`{"choice":"restart","why":"x"}`:                                              "",
 		`{"choice":"move"}`:                                                           "",
 		`{"choice":"move","why":"x","agent":"claude"}`:                                "",
+		// The tool allows 300 characters. A curly apostrophe is one of them, and three bytes.
+		`{"choice":"move","why":"` + strings.Repeat("’", 300) + `"}`:                    "move",
+		`{"choice":"move","why":"` + strings.Repeat("’", 301) + `"}`:                    "",
+		`{"choice":"tell","why":"x","instruction":"` + strings.Repeat("’", 2000) + `"}`: "tell",
+		`{"choice":"tell","why":"x","instruction":"` + strings.Repeat("’", 2001) + `"}`: "",
 	} {
 		choice, _, _, err := decision(json.RawMessage(raw), choices)
 		if choice != want || (err == nil) != (want != "") {
@@ -313,6 +319,9 @@ func TestAStageQuestionCarriesGaffersRecommendation(t *testing.T) {
 	summary, advice, err := goalQuestion(call(`{"summary":"The tests are missing.","recommend":"tell","why":"The endpoint is there but untested.","instruction":"Add tests for the export endpoint."}`))
 	if err != nil || summary != "The tests are missing." || advice == nil || advice.Choice != "tell" || advice.Text != "Add tests for the export endpoint." {
 		t.Fatalf("%q %+v %v", summary, advice, err)
+	}
+	if _, advice, err = goalQuestion(call(`{"summary":"x","recommend":"tell","why":"` + strings.Repeat("’", 300) + `","instruction":"` + strings.Repeat("’", 2000) + `"}`)); err != nil || advice == nil {
+		t.Fatal("a recommendation with a reason and an instruction as long as the tool allows was dropped")
 	}
 	for _, args := range []string{`{"summary":"x","recommend":"merge","why":"y"}`, `{"summary":"x","recommend":"move"}`, `{"summary":"x"}`} {
 		if summary, advice, err = goalQuestion(call(args)); err != nil || summary != "x" || advice != nil {
@@ -369,5 +378,102 @@ func TestABusyProviderLeavesAStopUndecidedAndItsDecisionUnspent(t *testing.T) {
 	}
 	if used := r.piece(t, created.ID, func(p store.GafferOutcomeSession) bool { return p.Stage == 1 }).Stages[0].Decided; used != 1 {
 		t.Fatalf("the refusals spent decisions: %d", used)
+	}
+}
+
+// decideOnce lets the rig's provider answer one stopped stage and returns what was recorded.
+func decideOnce(t *testing.T, r *outcomeRig) store.GafferOutcomeDecision {
+	t.Helper()
+	r.s.StartGoalSupervisor()
+	in := pipelineInput(r, false)
+	in.Automation = true
+	created, err := r.s.CreateOutcome(r.p.UserID, in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stopStage(t, r, r.piece(t, created.ID, func(p store.GafferOutcomeSession) bool { return p.State == "following" }))
+	r.s.autoDecisions(context.Background())
+	return decisions(t, r, created.ID, 1)[0]
+}
+
+// A thinking model spends the answer's own room before it calls the tool.
+func TestADecisionHasRoomForAModelThatThinksFirst(t *testing.T) {
+	r := outcomeFixture(t)
+	r.reply = func(w http.ResponseWriter, req *http.Request) {
+		var asked struct {
+			Max int `json:"max_tokens"`
+		}
+		_ = json.NewDecoder(req.Body).Decode(&asked)
+		if asked.Max < 1400 {
+			io.WriteString(w, `data: {"choices":[{"delta":{},"finish_reason":"length"}]}`+"\n\ndata: [DONE]\n\n")
+			return
+		}
+		io.WriteString(w, `data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"d1","type":"function","function":{"name":"decide","arguments":"{\"choice\":\"move\",\"why\":\"Done.\"}"}}]},"finish_reason":"tool_calls"}]}`+"\n\ndata: [DONE]\n\n")
+	}
+	if d := decideOnce(t, r); d.Failed || d.Choice != "move" {
+		t.Fatalf("decision: %+v", d)
+	}
+}
+
+// A failed decision says what came back, and is asked for once.
+func TestAFailedDecisionSaysWhatCameBack(t *testing.T) {
+	call := func(i int, name string) string {
+		return fmt.Sprintf(`{"choices":[{"delta":{"tool_calls":[{"index":%d,"id":"d%d","type":"function","function":{"name":%q,"arguments":"{\"choice\":\"move\",\"why\":\"Done.\"}"}}]}}]}`, i, i, name)
+	}
+	end := func(reason string) string { return `{"choices":[{"delta":{},"finish_reason":"` + reason + `"}]}` }
+	for _, c := range []struct {
+		name, want string
+		frames     []string
+	}{
+		{"cut off", "off at its length limit", []string{end("length")}},
+		{"text only", "wrote a reply but did not choose", []string{`{"choices":[{"delta":{"content":"I would move on."}}]}`, end("stop")}},
+		{"nothing", "ended without a decision", []string{end("stop")}},
+		{"two calls", "gave 2 answers at once", []string{call(0, "decide"), call(1, "decide"), end("tool_calls")}},
+		{"another tool", "called a tool it was not offered", []string{call(0, "move_on"), end("tool_calls")}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			r := outcomeFixture(t)
+			var asked atomic.Int32
+			r.reply = func(w http.ResponseWriter, _ *http.Request) {
+				asked.Add(1)
+				io.WriteString(w, "data: "+strings.Join(append(c.frames, "[DONE]"), "\n\ndata: ")+"\n\n")
+			}
+			d := decideOnce(t, r)
+			r.s.autoDecisions(context.Background())
+			time.Sleep(60 * time.Millisecond)
+			if !d.Failed || !strings.Contains(d.Why, c.want) || asked.Load() != 1 {
+				t.Fatalf("asked %d times, recorded %+v", asked.Load(), d)
+			}
+		})
+	}
+}
+
+func TestADecisionThatTakesTooLongSaysSo(t *testing.T) {
+	r := outcomeFixture(t)
+	decisionDeadline = 200 * time.Millisecond
+	t.Cleanup(func() { decisionDeadline = 90 * time.Second })
+	r.reply = func(w http.ResponseWriter, req *http.Request) {
+		w.(http.Flusher).Flush()
+		<-req.Context().Done()
+	}
+	if d := decideOnce(t, r); !d.Failed || !strings.Contains(d.Why, "did not finish the decision within 90 seconds") {
+		t.Fatalf("decision: %+v", d)
+	}
+}
+
+// Saving the provider stops what it is doing. That is no failure of the provider.
+func TestADecisionStoppedByAChangeOfSettingsSaysSo(t *testing.T) {
+	r := outcomeFixture(t)
+	rows, err := r.s.List(r.p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.reply = func(w http.ResponseWriter, req *http.Request) {
+		w.(http.Flusher).Flush()
+		r.s.cancelProvider(r.p.UserID, rows[0].ID)
+		<-req.Context().Done()
+	}
+	if d := decideOnce(t, r); !d.Failed || !strings.Contains(d.Why, "settings changed while it was deciding") {
+		t.Fatalf("decision: %+v", d)
 	}
 }

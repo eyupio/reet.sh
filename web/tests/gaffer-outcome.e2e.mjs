@@ -79,7 +79,7 @@ function fixture({planFails=false,settles=true,crew=null,crewFails=false,crewEmp
       return {status:202,json:{id:planId,state:'running'}}
     },
     // box.planStep holds the plan at a step, as a slow provider would; box.planBreaks fails it there.
-    [`/api/v2/gaffer/providers/${pid}/plan/${planId}`]:request=>{if(request.method()==='DELETE')return{status:204,json:{}};if(box.planBreaks)return{status:500,json:{error:'The provider could not plan this outcome: 503 from the provider.'}};return box.planStep?{state:'running',phase:box.planStep}:planAnswer},
+    [`/api/v2/gaffer/providers/${pid}/plan/${planId}`]:request=>{if(request.method()==='DELETE')return{status:204,json:{}};if(box.planBreaks)return{status:500,json:{error:'The provider could not answer: 503 from the provider.'}};return box.planStep?{state:'running',phase:box.planStep}:planAnswer},
     '/api/v2/gaffer/outcomes/check':request=>{
       expect(request.method()).toBe('POST')
       box.planChecks++
@@ -1583,7 +1583,7 @@ try {
       await expect(progress).toHaveCount(0);await expect(ask).toBeEnabled();await expect(outcome.getByRole('alert')).toHaveCount(0)
       f.box.planBreaks=true;await ask.click()
       await expect(steps).toHaveText(['✕Sending to Workshop Gaffer, failed','·gaffer-model is writing the plan','·Checking the plan'])
-      await expect(outcome.getByRole('alert')).toHaveText('The provider could not plan this outcome: 503 from the provider.')
+      await expect(outcome.getByRole('alert')).toHaveText('The provider could not answer: 503 from the provider.')
       await expect(stop).toHaveCount(0);await expect(ask).toBeEnabled()
       await outcome.screenshot({path:`${shots}/gaffer-outcome-plan-failed-${width}-${theme}.png`})
       expect(w.errors).toEqual([])

@@ -352,9 +352,10 @@ func (r *outcomeRig) change(t *testing.T, id string, change func(*store.GafferOu
 }
 
 // waitsToMake waits until a pipeline is at the lock that has one microVM made at a time.
+// It must be parked there: prepareVM takes another lock on its way, before it has written anything.
 func waitsToMake(t *testing.T) {
 	t.Helper()
-	atLock, stacks := regexp.MustCompile(`\nsync\.\(\*Mutex\)\.Lock\(.*\n.*\n.*\.prepareVM\(`), make([]byte, 1<<20)
+	atLock, stacks := regexp.MustCompile(`\[sync\.Mutex\.Lock.*\n(?:.+\n)*?sync\.\(\*Mutex\)\.Lock\(.*\n.*\n.*\.prepareVM\(`), make([]byte, 1<<20)
 	for deadline := time.Now().Add(15 * time.Second); !atLock.Match(stacks[:runtime.Stack(stacks, true)]); time.Sleep(time.Millisecond) {
 		if time.Now().After(deadline) {
 			t.Fatal("no pipeline waits to make its microVM")

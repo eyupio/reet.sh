@@ -105,7 +105,7 @@ What the person or the session noticed on the way, in the order it was found.
 | 21 | The note past the send-back limit is one long paragraph | Fixed in #1400 |
 | 22 | A tab that had been in the background showed the last step's buttons | Fixed in #1387 |
 | 23 | A note named a button that does not exist ("resume the goal") | Fixed in #1387 |
-| 24 | Gaffer's decision failed once with "model did not return a decision", with a model that had decided before | Open, cause not known |
+| 24 | Gaffer's decision failed once with "model did not return a decision", with a model that had decided before | Likely causes removed in #1436; not confirmed, and the next failure says what came back |
 | 25 | The countdown shows too long for an approval first raised while the machine is disconnected | Fixed in #1434 |
 | 26 | A request closed early by **Stop** is said to have waited "until it expired" | Fixed in #1400 |
 | 27 | A merge stage run again asks to approve a merge GitHub already has | Fixed in #1401 |

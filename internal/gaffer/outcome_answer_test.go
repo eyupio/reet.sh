@@ -166,6 +166,9 @@ func TestAnAnswerIsOnlyWhatTheQuestionOffers(t *testing.T) {
 	if err != nil || string(answers) != `{"checks":["unit","lint"]}` || why != "Fast and enough." || chosen != "Unit tests, lint" {
 		t.Fatalf("%s %q %q %v", answers, why, chosen, err)
 	}
+	if _, _, _, err := questionAnswer(json.RawMessage(`{"answers":{"checks":["unit"]},"why":"`+strings.Repeat("’", 300)+`"}`), multi); err != nil {
+		t.Fatal("a reason of 300 characters, as the tool allows, was refused")
+	}
 	for _, raw := range []string{
 		`{"answers":{"checks":["unit","lint","e2e"]},"why":"x"}`,
 		`{"answers":{"checks":[]},"why":"x"}`,

@@ -471,7 +471,7 @@ func planFailure(parent context.Context, err error) error {
 	if parent.Err() != nil {
 		return parent.Err()
 	}
-	message := "The provider could not plan this outcome: " + err.Error()
+	message := "The provider could not answer: " + err.Error()
 	if len(message) > 600 {
 		message = strings.ToValidUTF8(message[:600], "") + "…"
 	}
@@ -557,8 +557,8 @@ func outcomeSessions(raw json.RawMessage, max int, pathways []store.GafferPathwa
 		// words, shown to the person and never run.
 		rated := map[string]bool{}
 		for _, rating := range item.Ratings {
-			why := strings.TrimSpace(rating.Why)
-			if !validStageTier(rating.Tier) || rated[rating.Stage] || len(why) > 300 || why != "" && !store.ValidWorkerText(why) {
+			why := clipBytes(rating.Why, MaxTierWhyBytes)
+			if !validStageTier(rating.Tier) || rated[rating.Stage] || why != "" && !store.ValidWorkerText(why) {
 				return "", nil, nil, malformed
 			}
 			rated[rating.Stage] = true
@@ -579,9 +579,9 @@ func outcomeSessions(raw json.RawMessage, max int, pathways []store.GafferPathwa
 		for _, part := range item.Parts {
 			name := strings.TrimSpace(part.Title)
 			brief := strings.TrimSpace(pipelineText.Replace(part.Brief))
-			why := strings.TrimSpace(part.Why)
+			why := clipBytes(part.Why, MaxTierWhyBytes)
 			if !stageTakesParts(part.Stage) || !terminalproto.ValidTitle(name) || brief == "" || len(brief) > maxPartBriefBytes || !store.ValidWorkerText(brief) ||
-				part.Tier != "" && !validStageTier(part.Tier) || len(why) > 300 || why != "" && !store.ValidWorkerText(why) {
+				part.Tier != "" && !validStageTier(part.Tier) || why != "" && !store.ValidWorkerText(why) {
 				return "", nil, nil, malformed
 			}
 			for _, have := range split[part.Stage] {

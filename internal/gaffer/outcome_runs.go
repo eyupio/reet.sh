@@ -2228,6 +2228,9 @@ func (s *Service) runOutcomeSession(ctx context.Context, o store.GafferOutcome, 
 			note := "Waiting for room: Gaffer follows at most " + strconv.Itoa(store.MaxActiveGafferGoals) + " sessions at once. This starts when one of them is finished, stopped or paused."
 			if item.Note != note {
 				if _, err := s.outcomeStep(uid, o.ID, setOutcomeSession(item.Key, "waiting", note, &wrote, func(row *store.GafferOutcomeSession) {
+					if row.Place == "plan" {
+						row.Place, row.PlanResets = "waiting", 0
+					}
 					// The agent of a microVM that was just made is not started yet: its step waits again, as after a stop.
 					if vm := row.VM; row.Stage == 0 && vm != nil && len(vm.Steps) > 0 {
 						vm.Steps[len(vm.Steps)-1].State = "stopped"

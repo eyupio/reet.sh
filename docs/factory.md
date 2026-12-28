@@ -615,9 +615,11 @@ A stage whose agent's plan has nothing left does not start only to stop. The pip
 when the plan resets if the machine reports that, and starts by itself then. It holds no place meanwhile, so work on
 another agent goes on. **Start it anyway** in its Details starts that stage without waiting.
 
-reet waits only when it is sure: figures less than six hours old show 0% left for the stage's own model, and for each of
-its backups too. An agent without plan figures, such as one on an API key, starts as before. When an agent stops at its
-usage limit, reet reads the figures again before it starts more on that agent. A stage that has already stopped is not
+reet waits only when it is sure: figures less than six hours old show 0% left for the stage's own model, and for each
+backup it has still to try. An agent without plan figures, such as one on an API key, starts as before, and so does an
+OpenCode model that is not on the Go plan. A pipeline in a microVM goes by the sign-ins in that microVM, so it is made
+first. When an agent stops at its usage limit, reet asks the machine for new figures before it starts the next stage
+there; if the machine does not answer, that stage starts as before. A stage that has already stopped is not
 taken up again by itself: see [A worker reached its usage limit](#a-worker-reached-its-usage-limit).
 
 ### Start from a GitHub issue

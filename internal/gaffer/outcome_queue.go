@@ -21,15 +21,14 @@ const placeRecheck = 5
 func (s *Service) takePlace(ctx context.Context, o store.GafferOutcome, item store.GafferOutcomeSession) (placed, proceed bool) {
 	uid := o.OwnerID
 	// Read before the lock: asking the machine again can take a few seconds.
-	agent, resets := s.planUsedUp(o, item)
+	note, resets := s.planUsedUp(o, item)
 	// One pipeline is placed at a time, so two outcomes never take the last place together.
 	s.placeMu.Lock()
 	defer s.placeMu.Unlock()
 	if held, proceed := s.queueHeld(ctx, o, item); held {
 		return false, proceed
 	}
-	if agent != "" {
-		note := agent + "’s plan is used up on this machine. This starts by itself when it resets."
+	if note != "" {
 		return false, s.waitInLine(ctx, o, item, "plan", note, resets)
 	}
 	crew, err := s.store.GafferCrewFor(uid)
@@ -62,6 +61,11 @@ func (s *Service) takePlace(ctx context.Context, o store.GafferOutcome, item sto
 				free--
 			case row.Place == "waiting" && other.State == "starting" && queuedBefore(other, i, o, item):
 				ahead++
+			case row.Place == "plan" && other.State == "starting" && queuedBefore(other, i, o, item):
+				// Its plan is back, and it has not looked yet: it goes first all the same.
+				if held, _ := s.usedUp(other, row); held == "" {
+					ahead++
+				}
 			}
 		}
 	}
@@ -73,7 +77,7 @@ func (s *Service) takePlace(ctx context.Context, o store.GafferOutcome, item sto
 		_, err := s.outcomeStep(uid, o.ID, setOutcomeSession(item.Key, item.State, item.Note, &wrote, func(row *store.GafferOutcomeSession) { row.Place, row.Next, row.PlanResets = "held", 0, 0 }))
 		return err == nil && wrote, err == nil
 	}
-	note := "Waiting for its turn: your Factory crew lets " + strconv.Itoa(limit) + " pipelines work at once on this machine. This starts by itself when one finishes or waits for you."
+	note = "Waiting for its turn: your Factory crew lets " + strconv.Itoa(limit) + " pipelines work at once on this machine. This starts by itself when one finishes or waits for you."
 	if limit == 1 {
 		note = "Waiting for its turn: your Factory crew lets one pipeline work at a time on this machine. This starts by itself when that one finishes or waits for you."
 	}
@@ -154,7 +158,7 @@ func (s *Service) QueuePipeline(uid int64, id, key string, revision int64, choic
 			case choice == "start" && row.Place == "after":
 				row.After, row.Place, row.Note = "", "", turnNote(needsVM(*o, *row))
 			case choice == "start" && row.Place == "plan":
-				row.PlanAnyway, row.Place, row.PlanResets, row.Note = row.Stage+1, "", 0, turnNote(needsVM(*o, *row))
+				row.PlanAnyway, row.Place, row.PlanResets, row.Note = launchRequest(*row), "", 0, turnNote(needsVM(*o, *row))
 			case choice == "next" && row.Place == "waiting":
 				row.Next = now
 			case choice == "stop" && (row.Place == "after" || (row.Place == "waiting" || row.Place == "plan") && !begun(*row)):

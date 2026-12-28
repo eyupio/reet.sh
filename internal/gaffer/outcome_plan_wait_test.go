@@ -27,7 +27,9 @@ func usedUntil(used int, resets time.Time) terminalproto.AccountLimit {
 	return limit
 }
 
-func waitsForPlan(p store.GafferOutcomeSession) bool { return p.State == "waiting" && p.Place == "plan" }
+func waitsForPlan(p store.GafferOutcomeSession) bool {
+	return p.State == "waiting" && p.Place == "plan"
+}
 
 // oneOn is a pipeline of one code stage on the agent given.
 func (r *outcomeRig) oneOn(t *testing.T, title, tool, model string) store.GafferOutcome {
@@ -49,7 +51,7 @@ func TestQueuedWorkWaitsForAPlanThatIsUsedUp(t *testing.T) {
 	resets := now.Add(3 * time.Hour)
 	r.plans(t, now, planAccount("opencode", now, usedUntil(100, resets)))
 	r.s.StartGoalSupervisor()
-	first, second := r.oneOn(t, "Export", "opencode", "opencode/primary"), r.oneOn(t, "Import", "opencode", "opencode/primary")
+	first, second := r.oneOn(t, "Export", "opencode", "opencode-go/primary"), r.oneOn(t, "Import", "opencode", "opencode-go/primary")
 	for _, o := range []store.GafferOutcome{first, second} {
 		row := r.at(t, o.ID, 0, waitsForPlan)
 		if row.PlanResets != resets.UnixMilli() || !strings.Contains(row.Note, "plan is used up on this machine") {
@@ -84,9 +86,9 @@ func TestAPipelineWaitingForItsPlanHoldsBackNoOther(t *testing.T) {
 	limit := window("week", 100, "primary")
 	r.plans(t, now, planAccount("opencode", now, limit, window("session", 10, "")))
 	r.s.StartGoalSupervisor()
-	held := r.oneOn(t, "Export", "opencode", "opencode/primary")
+	held := r.oneOn(t, "Export", "opencode", "opencode-go/primary")
 	r.at(t, held.ID, 0, waitsForPlan)
-	other := r.oneOn(t, "Import", "opencode", "paid/other")
+	other := r.oneOn(t, "Import", "opencode", "opencode-go/other")
 	r.at(t, other.ID, 0, isFollowed)
 	o := mustOutcome(t, r, held.ID)
 	if _, err := r.s.QueuePipeline(r.p.UserID, o.ID, o.Sessions[0].Key, o.Revision, "stop"); err != nil {
@@ -119,20 +121,23 @@ func TestOnlyFreshFiguresForEveryChoiceHoldAStage(t *testing.T) {
 		{"a backup with some left", now, []terminalproto.AgentAccount{planAccount("opencode", now, usedUntil(100, late)), planAccount("codex", now, usedUntil(50, soon))}, store.GafferOutcomeStage{Backup: backup}, false, time.Time{}},
 		{"a backup without figures", now, []terminalproto.AgentAccount{planAccount("opencode", now, usedUntil(100, late))}, store.GafferOutcomeStage{Backup: backup}, false, time.Time{}},
 		{"a backup used up, back first", now, []terminalproto.AgentAccount{planAccount("opencode", now, usedUntil(100, late)), planAccount("codex", now, usedUntil(100, soon))}, store.GafferOutcomeStage{Backup: backup}, true, soon},
+		{"on its first backup, a second to try", now, []terminalproto.AgentAccount{planAccount("opencode", now, usedUntil(100, late)), planAccount("codex", now, usedUntil(100, late)), planAccount("claude", now, usedUntil(20, late))}, store.GafferOutcomeStage{Tool: "codex", Model: "gpt", UsageFailover: true, Backup: backup, More: []store.GafferStageAgent{{Tool: "claude", Model: "opus"}}}, false, time.Time{}},
+		{"on its last backup", now, []terminalproto.AgentAccount{planAccount("opencode", now, usedUntil(10, late)), planAccount("codex", now, usedUntil(100, late))}, store.GafferOutcomeStage{Tool: "codex", Model: "gpt", UsageFailover: true, Backup: backup}, true, late},
+		{"an OpenCode model on its own key", now, []terminalproto.AgentAccount{planAccount("opencode", now, usedUntil(100, late))}, store.GafferOutcomeStage{Tool: "opencode", Model: "openrouter/some"}, false, time.Time{}},
 		{"already on its backup", now, []terminalproto.AgentAccount{planAccount("opencode", now, usedUntil(100, late))}, store.GafferOutcomeStage{Tool: "codex", Model: "gpt", UsageFailover: true, Backup: backup}, false, time.Time{}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			r.plans(t, c.read, c.accounts...)
 			if c.stage.Tool == "" {
-				c.stage.Tool, c.stage.Model = "opencode", "cheap/coder"
+				c.stage.Tool, c.stage.Model = "opencode", "opencode-go/coder"
 			}
-			agent, resets := r.s.planUsedUp(store.GafferOutcome{OwnerID: r.p.UserID, AgentID: r.project.Host}, store.GafferOutcomeSession{Stages: []store.GafferOutcomeStage{c.stage}})
+			note, resets := r.s.planUsedUp(store.GafferOutcome{OwnerID: r.p.UserID, AgentID: r.project.Host}, store.GafferOutcomeSession{Stages: []store.GafferOutcomeStage{c.stage}})
 			want := int64(0)
 			if !c.resets.IsZero() {
 				want = c.resets.UnixMilli()
 			}
-			if (agent != "") != c.held || resets != want {
-				t.Fatalf("held for %q until %d, want held %v until %d", agent, resets, c.held, want)
+			if (note != "") != c.held || resets != want {
+				t.Fatalf("said %q until %d, want held %v until %d", note, resets, c.held, want)
 			}
 		})
 	}
@@ -150,7 +155,7 @@ func TestAStopAtTheUsageLimitHasTheFiguresReadAgain(t *testing.T) {
 		return r.st.SaveMachineAccountsFor(r.p.UserID, r.project.Host, []terminalproto.AgentAccount{planAccount("opencode", at, usedUntil(100, at.Add(time.Hour)))}, at.UnixMilli())
 	})
 	r.s.StartGoalSupervisor()
-	first := r.oneOn(t, "Export", "opencode", "opencode/primary")
+	first := r.oneOn(t, "Export", "opencode", "opencode-go/primary")
 	row := r.at(t, first.ID, 0, isFollowed)
 	if reads.Load() != 0 {
 		t.Fatal("fresh figures were read again")
@@ -159,11 +164,200 @@ func TestAStopAtTheUsageLimitHasTheFiguresReadAgain(t *testing.T) {
 	if err := r.st.AppendTerminalChatEventFor(r.p.UserID, row.SessionID, 1, time.Now().UnixMilli(), []byte(`{"kind":"status","state":"error","detail":"Free usage limit reached. Free models work in OpenCode."}`)); err != nil {
 		t.Fatal(err)
 	}
-	second := r.oneOn(t, "Import", "opencode", "opencode/primary")
+	goal, err := r.st.GafferGoalFor(r.p.UserID, row.ConversationID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.s.reviewGoal(t.Context(), goal)
+	second := r.oneOn(t, "Import", "opencode", "opencode-go/primary")
 	r.at(t, second.ID, 0, waitsForPlan)
-	third := r.oneOn(t, "Report", "opencode", "opencode/primary")
+	third := r.oneOn(t, "Report", "opencode", "opencode-go/primary")
 	r.at(t, third.ID, 0, waitsForPlan)
 	if n := len(r.starter.asked()); n != 1 || reads.Load() != 1 {
 		t.Fatalf("%d sessions started, figures read %d times", n, reads.Load())
+	}
+}
+
+// A stop is remembered after its stage has moved to a backup, and one on a backup counts as well.
+func TestALimitStopIsRememberedOnceItsStageMovedOn(t *testing.T) {
+	r, now := outcomeFixture(t), time.Now()
+	left := func(used int, at time.Time) []terminalproto.AgentAccount {
+		return []terminalproto.AgentAccount{planAccount("opencode", at, usedUntil(100, at.Add(time.Hour))), planAccount("codex", at, usedUntil(used, at.Add(time.Hour)))}
+	}
+	r.plans(t, now, left(95, now)...)
+	asked, answer := make(chan struct{}, 9), make(chan struct{})
+	r.s.SetAccountRefresher(func(context.Context, int64, string) error {
+		asked <- struct{}{}
+		<-answer
+		at := time.Now()
+		return r.st.SaveMachineAccountsFor(r.p.UserID, r.project.Host, left(100, at), at.UnixMilli())
+	})
+	o := store.GafferOutcome{OwnerID: r.p.UserID, AgentID: r.project.Host}
+	item := store.GafferOutcomeSession{Stages: []store.GafferOutcomeStage{{Tool: "opencode", Model: "opencode-go/coder", Backup: &store.GafferStageAgent{Tool: "codex", Model: "gpt"}}}}
+	if note, _ := r.s.planUsedUp(o, item); note != "" || len(asked) != 0 {
+		t.Fatalf("held on a plan with some left: %q, asked %d times", note, len(asked))
+	}
+	r.s.limitStop(r.p.UserID, r.project.Host, now.UnixMilli()+1)
+	time.Sleep(3 * time.Millisecond)
+	// Two look at once: the second waits for the answer the first asked for.
+	notes := make(chan string, 2)
+	for range 2 {
+		go func() { note, _ := r.s.planUsedUp(o, item); notes <- note }()
+	}
+	<-asked
+	time.Sleep(50 * time.Millisecond)
+	close(answer)
+	for range 2 {
+		if note := <-notes; !strings.HasPrefix(note, "The plans of ") {
+			t.Fatalf("started on figures older than the stop: %q", note)
+		}
+	}
+	if len(asked) != 0 {
+		t.Fatal("asked more than once for one stop")
+	}
+	// With something left on the backup, balancing after a stop goes by the new figures too.
+	at := time.Now()
+	r.plans(t, at, planAccount("opencode", at, usedUntil(70, at.Add(time.Hour))), planAccount("codex", at, usedUntil(20, at.Add(time.Hour))))
+	r.s.SetAccountRefresher(func(context.Context, int64, string) error {
+		now := time.Now()
+		return r.st.SaveMachineAccountsFor(r.p.UserID, r.project.Host, left(20, now), now.UnixMilli())
+	})
+	time.Sleep(3 * time.Millisecond)
+	r.s.limitStop(r.p.UserID, r.project.Host, time.Now().UnixMilli())
+	if stage, _ := r.s.balanceStage(o, item.Stages[0]); stage.Tool != "codex" {
+		t.Fatalf("balanced on figures older than the stop: %+v", stage)
+	}
+}
+
+// With no room to follow a session, a pipeline that waited for its plan says so, and names no reset time.
+func TestAPipelineWaitingForItsPlanSaysWhenThereIsNoRoom(t *testing.T) {
+	r, now := outcomeFixture(t), time.Now()
+	r.s.StartGoalSupervisor()
+	goals := r.follow(t, store.MaxActiveGafferGoals)
+	r.control(t, goals[0], "pause")
+	r.plans(t, now, planAccount("opencode", now, usedUntil(100, now.Add(time.Hour))))
+	o := r.oneOn(t, "Export", "opencode", "opencode-go/primary")
+	r.at(t, o.ID, 0, waitsForPlan)
+	r.control(t, goals[0], "resume")
+	r.s.wakeOutcomes()
+	row := r.at(t, o.ID, 0, func(p store.GafferOutcomeSession) bool { return strings.HasPrefix(p.Note, "Waiting for room") })
+	if row.Place != "waiting" || row.PlanResets != 0 {
+		t.Fatalf("%+v", row)
+	}
+	r.control(t, goals[0], "pause")
+	r.s.wakeOutcomes()
+	r.at(t, o.ID, 0, waitsForPlan)
+}
+
+// Outcomes that wait for a plan start nothing, so they do not use up the three that may be starting.
+func TestOutcomesWaitingForAPlanDoNotCountAsStarting(t *testing.T) {
+	r, now := outcomeFixture(t), time.Now()
+	r.plans(t, now, planAccount("opencode", now, usedUntil(100, now.Add(time.Hour))))
+	r.s.StartGoalSupervisor()
+	for _, title := range []string{"One", "Two", "Three"} {
+		r.at(t, r.oneOn(t, title, "opencode", "opencode-go/primary").ID, 0, waitsForPlan)
+	}
+	r.at(t, r.oneOn(t, "Four", "opencode", "paid/other").ID, 0, isFollowed)
+}
+
+// When the plan is back, the order is as in line, whoever looks first.
+func TestAfterAResetTheOlderOutcomeGoesFirst(t *testing.T) {
+	r, now := outcomeFixture(t), time.Now()
+	r.atOnce(t, 1)
+	r.plans(t, now, planAccount("opencode", now, usedUntil(100, now.Add(time.Hour))))
+	// No supervisor runs, so only this test looks, in the order it chooses.
+	made := func(id string) store.GafferOutcome {
+		o, err := r.st.CreateGafferOutcomeFor(r.p.UserID, store.GafferOutcome{ID: strings.Repeat(id, 32), Objective: "x", AgentID: r.project.Host, ProjectID: r.project.ID, Tool: "opencode", Model: "opencode-go/primary",
+			Sessions: []store.GafferOutcomeSession{{Key: "a", Title: "x", RequestID: strings.Repeat(id, 32)}}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return o
+	}
+	older, newer := made("a"), made("b")
+	look := func(o store.GafferOutcome) (bool, string) {
+		ctx := context.WithValue(t.Context(), mergeHoldsKey{}, mergeHolds{})
+		o = mustOutcome(t, r, o.ID)
+		placed, _ := r.s.takePlace(ctx, o, o.Sessions[0])
+		return placed, mustOutcome(t, r, o.ID).Sessions[0].Place
+	}
+	for _, o := range []store.GafferOutcome{older, newer} {
+		if _, place := look(o); place != "plan" {
+			t.Fatalf("%s: %q", o.Objective, place)
+		}
+	}
+	r.plans(t, time.Now(), planAccount("opencode", time.Now(), usedUntil(5, now.Add(time.Hour))))
+	if placed, place := look(newer); placed || place != "waiting" {
+		t.Fatalf("the newer one took the place first: %v %q", placed, place)
+	}
+	if placed, place := look(older); !placed || place != "held" {
+		t.Fatalf("the older one was not placed: %v %q", placed, place)
+	}
+}
+
+// A paused queue is said before a used-up plan, and drops the plan's time; one start anyway covers one start only.
+func TestAPauseAndOneStartAnywayAgainstAUsedUpPlan(t *testing.T) {
+	r, now := outcomeFixture(t), time.Now()
+	r.plans(t, now, planAccount("opencode", now, usedUntil(100, now.Add(time.Hour))))
+	r.s.StartGoalSupervisor()
+	in := r.in
+	in.Sessions = []OutcomeSession{{Title: "Export", Prompt: "Do it. Do not merge.", Stages: []OutcomeStageInput{{Kind: "code", Tool: "opencode", Model: "opencode-go/primary"}, {Kind: "review", Tool: "opencode", Model: "opencode-go/primary"}}}}
+	o, err := r.s.CreateOutcome(r.p.UserID, in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.at(t, o.ID, 0, waitsForPlan)
+	if err := r.st.SetGafferQueuePausedFor(r.p.UserID, true); err != nil {
+		t.Fatal(err)
+	}
+	r.s.wakeOutcomes()
+	if row := r.at(t, o.ID, 0, hasNoTurn); row.PlanResets != 0 || !strings.HasPrefix(row.Note, "Paused") {
+		t.Fatalf("%+v", row)
+	}
+	if err := r.st.SetGafferQueuePausedFor(r.p.UserID, false); err != nil {
+		t.Fatal(err)
+	}
+	r.s.wakeOutcomes()
+	r.at(t, o.ID, 0, waitsForPlan)
+	held := mustOutcome(t, r, o.ID)
+	started, err := r.s.QueuePipeline(r.p.UserID, o.ID, held.Sessions[0].Key, held.Revision, "start")
+	if err != nil {
+		t.Fatal(err)
+	}
+	row := started.Sessions[0]
+	if note, _ := r.s.usedUp(started, row); note != "" {
+		t.Fatalf("still held after start anyway: %q", note)
+	}
+	// The next stage, and the same one done again, are judged afresh.
+	next := row
+	next.Stage = 1
+	next.Stages = append([]store.GafferOutcomeStage(nil), row.Stages...)
+	next.Stages[1].RequestID = strings.Repeat("b", 32)
+	again := row
+	again.Stages = append([]store.GafferOutcomeStage(nil), row.Stages...)
+	again.Stages[0].RequestID = strings.Repeat("c", 32)
+	for name, row := range map[string]store.GafferOutcomeSession{"next stage": next, "done again": again} {
+		if note, _ := r.s.usedUp(started, row); note == "" {
+			t.Fatalf("%s: one start anyway covered it as well", name)
+		}
+	}
+}
+
+// The agent of a pipeline in a microVM uses the VM's sign-ins, not its host's.
+func TestAPipelineInAMicroVMIsJudgedOnTheVMsOwnFigures(t *testing.T) {
+	r, now := outcomeFixture(t), time.Now()
+	r.plans(t, now, planAccount("opencode", now, usedUntil(100, now.Add(time.Hour))))
+	o := store.GafferOutcome{OwnerID: r.p.UserID, AgentID: r.project.Host, Tool: "opencode", Model: "opencode-go/primary", EachInVM: true}
+	item := store.GafferOutcomeSession{}
+	if note, _ := r.s.planUsedUp(o, item); note != "" {
+		t.Fatalf("held before its microVM is made: %q", note)
+	}
+	item.VM = &store.GafferPipelineVM{State: "ready", AgentID: r.project.Host}
+	if note, _ := r.s.planUsedUp(o, item); note == "" {
+		t.Fatal("its own used-up plan did not hold it")
+	}
+	item.VM.AgentID = "another-machine"
+	if note, _ := r.s.planUsedUp(o, item); note != "" {
+		t.Fatalf("held on its host's figures: %q", note)
 	}
 }

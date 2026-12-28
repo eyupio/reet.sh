@@ -118,7 +118,7 @@ export function factoryItems(records: ListRecord[], goals: ReadonlyMap<string, L
         : kind === 'unavailable' ? `${host} is not connected, so nothing can start there. Try again is offered once it is back.${piece.note ? ` ${piece.note.replace(/ Try again to (start it( afresh)?|make its VM)\.$/, '')}` : ''}`
         : kind === 'checking' ? `The ${inHand.part ? `“${inHand.part}” part of the ` : ''}${stageKey(inHand)} stage’s agent finished its turn. Gaffer is checking the work before it moves on.`
         : kind === 'controller' ? piece.controllerNote || piece.note || ''
-        : kind === 'queued' && piece.place === 'plan' && piece.planResets ? `${piece.note ?? ''} That is due ${new Date(piece.planResets).toLocaleString([], { weekday: 'long', hour: '2-digit', minute: '2-digit' })}.`
+        : kind === 'queued' && piece.place === 'plan' && (piece.planResets ?? 0) > Date.now() ? `${piece.note ?? ''} That is due ${new Date(piece.planResets!).toLocaleString([], { weekday: 'long', day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit' })}.`
         : piece.note ?? ''
       items.push({
         id: `${record.id}.${piece.key}`, sessionId: piece.sessionId ?? '', outcomeId: record.id, key: piece.key, title: piece.title, objective: record.objective, projectId: record.projectId,

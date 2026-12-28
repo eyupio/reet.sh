@@ -1,9 +1,11 @@
 package vmhost
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -40,7 +42,7 @@ func TestFetchImageKeepsOnlyWhatMatches(t *testing.T) {
 	} {
 		dir := t.TempDir()
 		serve, status = c.serve, c.status
-		if _, err := FetchImage(context.Background(), dir, image); err == nil || err.Error() != c.want {
+		if _, err := FetchImage(context.Background(), dir, image, io.Discard); err == nil || err.Error() != c.want {
 			t.Errorf("%s: %v", name, err)
 		}
 		if got := left(dir); len(got) != 0 {
@@ -50,21 +52,22 @@ func TestFetchImageKeepsOnlyWhatMatches(t *testing.T) {
 
 	dir := t.TempDir()
 	serve, status, requests = body, http.StatusOK, 0
-	path, err := FetchImage(context.Background(), dir, image)
+	var arrived bytes.Buffer
+	path, err := FetchImage(context.Background(), dir, image, &arrived)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if b, _ := os.ReadFile(path); string(b) != body || len(left(dir)) != 1 {
+	if b, _ := os.ReadFile(path); string(b) != body || len(left(dir)) != 1 || arrived.String() != body {
 		t.Fatalf("kept %d bytes at %s, beside %v", len(b), path, left(dir))
 	}
-	if again, err := FetchImage(context.Background(), dir, image); err != nil || again != path || requests != 1 {
+	if again, err := FetchImage(context.Background(), dir, image, &arrived); err != nil || again != path || requests != 1 || arrived.Len() != len(body) {
 		t.Fatalf("a second fetch: %s, %v, after %d requests", again, err, requests)
 	}
 	// A kept file that has been changed is not trusted: it is fetched again.
 	if err := os.WriteFile(path, []byte("tampered"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := FetchImage(context.Background(), dir, image); err != nil || requests != 2 {
+	if _, err := FetchImage(context.Background(), dir, image, io.Discard); err != nil || requests != 2 {
 		t.Fatalf("a fetch over a changed file: %v, after %d requests", err, requests)
 	}
 	if b, _ := os.ReadFile(path); string(b) != body {
@@ -93,7 +96,7 @@ func TestFetchImageGivesUpOnASilentServerAndClearsOldImages(t *testing.T) {
 	sum := sha256.Sum256([]byte(body))
 	image := Image{URL: server.URL, SHA256: hex.EncodeToString(sum[:]), Size: int64(len(body))}
 	dir := t.TempDir()
-	if _, err := FetchImage(context.Background(), dir, image); err == nil || !strings.HasSuffix(err.Error(), "the server stopped answering") {
+	if _, err := FetchImage(context.Background(), dir, image, io.Discard); err == nil || !strings.HasSuffix(err.Error(), "the server stopped answering") {
 		t.Fatalf("a silent server: %v", err)
 	}
 	old, cut, now := filepath.Join(dir, "image-0123456789ab.img"), filepath.Join(dir, "image-1.part"), filepath.Join(dir, "image-2.part")
@@ -107,7 +110,7 @@ func TestFetchImageGivesUpOnASilentServerAndClearsOldImages(t *testing.T) {
 		t.Fatal(err)
 	}
 	silent.Store(false)
-	path, err := FetchImage(context.Background(), dir, image)
+	path, err := FetchImage(context.Background(), dir, image, io.Discard)
 	if err != nil {
 		t.Fatal(err)
 	}

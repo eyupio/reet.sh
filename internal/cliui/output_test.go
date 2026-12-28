@@ -97,7 +97,7 @@ func TestCancellingOutputWorkKeepsTheRendererAlive(t *testing.T) {
 		}
 		return m, nil
 	}
-	code, quit, err := RunOutput(context.Background(), strings.NewReader(""), io.Discard, "x", func(ctx context.Context, _ io.Writer) (int, error) {
+	code, quit, _, err := RunOutput(context.Background(), strings.NewReader(""), io.Discard, "x", false, func(ctx context.Context, _ io.Writer) (int, error) {
 		close(started)
 		<-ctx.Done()
 		return 130, nil
@@ -179,5 +179,24 @@ func TestScrollingStopsAtTheEndsAndHoldsStillAsOutputArrives(t *testing.T) {
 	fmt.Fprint(buf, "last\n")
 	if m, _ = updateOutput(m, outputUpdate{}); !strings.Contains(m.View().Content, "last") {
 		t.Fatal("End does not follow new output")
+	}
+}
+
+func TestOnlyACommandThatMayAskOffersTheTerminal(t *testing.T) {
+	press := tea.KeyPressMsg{Code: 't', Text: "t"}
+	for _, mayAsk := range []bool{true, false} {
+		for _, width := range []int{80, 40} {
+			m := outputModel{width: width, height: 12, running: true, mayAsk: mayAsk, buf: newOutputBuffer()}
+			if m, cmd := updateOutput(m, press); m.again || cmd != nil {
+				t.Fatal("ran it again while it was running")
+			}
+			m, _ = updateOutput(m, outputResult{code: 1})
+			if strings.Contains(m.View().Content, "terminal   q quit") != (mayAsk && width == 80) || strings.Contains(m.View().Content, "in the terminal") != mayAsk {
+				t.Fatal(m.View().Content)
+			}
+			if m, cmd := updateOutput(m, press); m.again != mayAsk || (cmd != nil) != mayAsk || m.quit {
+				t.Fatalf("mayAsk=%v again=%v quit=%v", mayAsk, m.again, m.quit)
+			}
+		}
 	}
 }

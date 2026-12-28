@@ -44,3 +44,9 @@ func HomeStatus(config string) (good bool, text, next string) {
 	}
 	return true, strings.Join(said, " · "), ""
 }
+
+// Enrolled is whether this machine has an enrolment of its own to report with.
+func Enrolled(config string) bool {
+	c, err := loadAgentConfig(config)
+	return err == nil && c.ID != "" && c.Secret != ""
+}

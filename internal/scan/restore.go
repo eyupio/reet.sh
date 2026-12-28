@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/eyupio/reet.sh/internal/quote"
 	"github.com/eyupio/reet.sh/internal/store"
 )
 
@@ -98,7 +99,7 @@ func runAgentRestore(args []string, out io.Writer) error {
 			fmt.Fprintf(out, "%s  %s  from %s\n", b.Date, b.Name, b.Folder)
 		}
 		for _, b := range jobs {
-			fmt.Fprintf(out, "%s  %s  from %s  (reet agent restore --backup %s)\n", b.Date, b.Name, b.Folder, shellQuote(b.Path))
+			fmt.Fprintf(out, "%s  %s  from %s  (reet agent restore --backup %s)\n", b.Date, b.Name, b.Folder, quote.Shell(b.Path))
 		}
 		return nil
 	}

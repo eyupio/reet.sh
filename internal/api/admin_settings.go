@@ -43,17 +43,17 @@ func (s *server) probeSkillsSh(ctx context.Context) bool {
 func (s *server) adminStatus(w http.ResponseWriter, r *http.Request) {
 	_, counts, err := s.st.ListFor(s.uid(r), store.Filter{})
 	if err != nil {
-		writeErr(w, 500, err.Error())
+		writeFault(w, "could not read your library", err)
 		return
 	}
 	envs, err := s.st.ListEnvironmentsFor(s.uid(r))
 	if err != nil {
-		writeErr(w, 500, err.Error())
+		writeFault(w, "could not read the machine reports", err)
 		return
 	}
 	events, err := s.st.ListAllEvents(100, "")
 	if err != nil {
-		writeErr(w, 500, err.Error())
+		writeFault(w, "could not read the activity", err)
 		return
 	}
 	size, _ := s.st.Size()
@@ -130,7 +130,7 @@ func (s *server) adminSettings(w http.ResponseWriter, r *http.Request) {
 		detail["instanceName"], values["instance_name"] = name, name
 	}
 	if err := s.st.SetSettings(values); err != nil {
-		writeErr(w, 500, err.Error())
+		writeFault(w, "could not change the instance settings", err)
 		return
 	}
 	s.eventRequest(r, "settings", "", detail)

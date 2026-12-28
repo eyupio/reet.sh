@@ -14,6 +14,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/eyupio/reet.sh/internal/quote"
 )
 
 var prefixPattern = regexp.MustCompile(`^[a-z][a-z0-9-]{0,20}$`)
@@ -205,31 +207,20 @@ func (p ServicePlan) systemdUnit(description, after string, command []string) st
 func (p ServicePlan) plist(label string, command []string, logPath string) string {
 	var args strings.Builder
 	for _, arg := range p.cleanEnvironment(command[0]) {
-		args.WriteString("<string>" + xmlEscape(arg) + "</string>")
+		args.WriteString("<string>" + quote.XML(arg) + "</string>")
 	}
 	for _, arg := range command[1:] {
-		args.WriteString("<string>" + xmlEscape(arg) + "</string>")
+		args.WriteString("<string>" + quote.XML(arg) + "</string>")
 	}
-	return `<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd"><plist version="1.0"><dict><key>Label</key><string>` + xmlEscape(label) + `</string><key>ProgramArguments</key><array>` + args.String() + `</array><key>RunAtLoad</key><true/><key>KeepAlive</key><true/><key>Umask</key><integer>63</integer><key>WorkingDirectory</key><string>` + xmlEscape(p.Layout.Dir) + `</string><key>StandardOutPath</key><string>` + xmlEscape(logPath) + `</string><key>StandardErrorPath</key><string>` + xmlEscape(logPath) + `</string><key>ProcessType</key><string>Background</string><key>ThrottleInterval</key><integer>5</integer></dict></plist>`
+	return `<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd"><plist version="1.0"><dict><key>Label</key><string>` + quote.XML(label) + `</string><key>ProgramArguments</key><array>` + args.String() + `</array><key>RunAtLoad</key><true/><key>KeepAlive</key><true/><key>Umask</key><integer>63</integer><key>WorkingDirectory</key><string>` + quote.XML(p.Layout.Dir) + `</string><key>StandardOutPath</key><string>` + quote.XML(logPath) + `</string><key>StandardErrorPath</key><string>` + quote.XML(logPath) + `</string><key>ProcessType</key><string>Background</string><key>ThrottleInterval</key><integer>5</integer></dict></plist>`
 }
 
 func systemdExec(args []string) string {
 	quoted := make([]string, len(args))
 	for i, arg := range args {
-		quoted[i] = systemdQuote(arg)
+		quoted[i] = quote.Systemd(arg)
 	}
 	return strings.Join(quoted, " ")
-}
-
-func systemdQuote(value string) string {
-	value = strings.ReplaceAll(value, "%", "%%")
-	value = strings.ReplaceAll(value, "$", "$$")
-	return strconv.Quote(value)
-}
-
-func xmlEscape(value string) string {
-	replacer := strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;", "\"", "&quot;", "'", "&apos;")
-	return replacer.Replace(value)
 }
 
 // safeEnvironment is what a machine's tmux and agent services keep from the
@@ -455,7 +446,7 @@ func ControlAgentService(ctx context.Context, plan ServicePlan, action string) e
 	}
 	binding := systemdExec([]string{"--config", plan.ConfigPath})
 	if runtime.GOOS == "darwin" {
-		binding = "<string>--config</string><string>" + xmlEscape(plan.ConfigPath) + "</string>"
+		binding = "<string>--config</string><string>" + quote.XML(plan.ConfigPath) + "</string>"
 	}
 	if !strings.Contains(string(data), binding) {
 		return errors.New("installed agent service belongs to another enrollment; inspect it locally")

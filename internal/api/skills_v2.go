@@ -117,7 +117,7 @@ func skillsPageError(w http.ResponseWriter, err error) {
 	case errors.Is(err, store.ErrPrivateSkillInvalid):
 		writeErr(w, 400, "That is not a change the Skills page can make.")
 	default:
-		writeErr(w, 500, err.Error())
+		writeFault(w, "could not change the skills", err)
 	}
 }
 

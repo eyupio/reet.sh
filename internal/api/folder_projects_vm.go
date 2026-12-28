@@ -113,6 +113,8 @@ func (s *server) vmForClone(ctx context.Context, id string, job *cloneJob) (vm, 
 	switch {
 	case errors.Is(err, terminalbroker.ErrLocked):
 		return vm, host, "vm_locked", host.Host + " is locked. Unlock it on the machine first."
+	case errors.Is(err, terminalbroker.ErrReadOnly):
+		return vm, host, "read_only", sentenceReadOnlyNow
 	case errors.Is(err, terminalbroker.ErrVMMakeUnsupported):
 		return vm, host, "vm_unsupported", sentenceNoVMs(host.Host)
 	case err != nil:

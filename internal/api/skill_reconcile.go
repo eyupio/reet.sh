@@ -126,7 +126,7 @@ func (s *server) removeOwnCopy(w http.ResponseWriter, r *http.Request) {
 		writeErrCode(w, 409, errConflict, "", err.Error(), "")
 		return
 	case err != nil:
-		writeErr(w, 500, err.Error())
+		writeFault(w, "could not ask that machine to remove the copy", err)
 		return
 	}
 	s.eventRequest(r, "sync-skills-remove-copy", "", map[string]any{"agent": in.AgentID, "folder": in.Folder, "name": in.Name, "force": in.Force})
@@ -144,22 +144,22 @@ func (s *server) syncSkillsState(w http.ResponseWriter, r *http.Request) {
 	uid, now := s.uid(r), time.Now()
 	machines, err := s.st.SyncMachinesFor(uid, now)
 	if err != nil {
-		writeErr(w, 500, err.Error())
+		writeFault(w, "could not read the skills on that machine", err)
 		return
 	}
 	work, err := s.st.SkillWorkFor(uid, now)
 	if err != nil {
-		writeErr(w, 500, err.Error())
+		writeFault(w, "could not read the skills on that machine", err)
 		return
 	}
 	desired, err := s.st.DesiredSkillsFor(uid, now)
 	if err != nil {
-		writeErr(w, 500, err.Error())
+		writeFault(w, "could not read the skills on that machine", err)
 		return
 	}
 	activity, err := s.st.SkillActivityFor(uid, syncActivityShown)
 	if err != nil {
-		writeErr(w, 500, err.Error())
+		writeFault(w, "could not read the skills on that machine", err)
 		return
 	}
 	writeJSON(w, 200, map[string]any{"machines": machines, "activity": activity, "work": work, "active": len(desired.Active)})
@@ -187,7 +187,7 @@ func (s *server) retrySyncSkills(w http.ResponseWriter, r *http.Request) {
 		writeErrCode(w, 409, errConflict, "", err.Error(), "")
 		return
 	case err != nil:
-		writeErr(w, 500, err.Error())
+		writeFault(w, "could not try the skills on that machine again", err)
 		return
 	}
 	s.eventRequest(r, "sync-skills-retry", "", map[string]any{"agent": in.AgentID, "names": names})
@@ -217,7 +217,7 @@ func (s *server) skillsAgentIdentity(w http.ResponseWriter, r *http.Request) (st
 	}
 	if protocol := announcedSkillsProtocol(r); protocol != a.SkillsProtocol {
 		if err := s.st.SetAgentSkillsProtocolFor(s.uid(r), a.ID, protocol); err != nil {
-			writeErr(w, 500, err.Error())
+			writeFault(w, "could not change the skills on that machine", err)
 			return a, false
 		}
 		a.SetSkillsProtocol(protocol)
@@ -266,7 +266,7 @@ func (s *server) pollSkillsAgent(w http.ResponseWriter, r *http.Request, a store
 		// claimed that the machine was never told about.
 		desired, err := s.st.DesiredSkillsFor(uid, time.Now())
 		if err != nil {
-			writeErr(w, 500, err.Error())
+			writeFault(w, "could not read the skills on that machine", err)
 			return
 		}
 		if desired.Version != in.SkillsVersion {
@@ -279,7 +279,7 @@ func (s *server) pollSkillsAgent(w http.ResponseWriter, r *http.Request, a store
 	s.maybeAutoUpdateAgent(r, a)
 	job, err := s.st.ClaimSyncJob(uid, a)
 	if err != nil {
-		writeErr(w, 500, err.Error())
+		writeFault(w, "could not change the skills on that machine", err)
 		return
 	}
 	reply["job"] = job
@@ -350,7 +350,7 @@ func (s *server) reportSkills(w http.ResponseWriter, r *http.Request) {
 	}
 	uid := s.uid(r)
 	if err := s.st.RecordSkillReportFor(uid, a.ID, rep, time.Now()); err != nil {
-		writeErr(w, 500, err.Error())
+		writeFault(w, "could not change the skills on that machine", err)
 		return
 	}
 	// A report from an already-issued legacy pass can carry a backup

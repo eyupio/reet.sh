@@ -6,6 +6,7 @@ import (
 	"net/http/cookiejar"
 	"net/http/httptest"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -650,7 +651,7 @@ func TestADisabledAccountsSessionsTokensAndTerminalsAreEnded(t *testing.T) {
 	if code, _ := e.body(owner, "POST", "/api/v2/auth/sign-in", `{"email":"owner@example.com","password":"`+ownerPassword+`"}`); code != 200 {
 		t.Fatal("owner sign-in")
 	}
-	code, body := e.body(owner, "PATCH", "/api/v2/admin/users", `{"id":`+itoa64(u.ID)+`,"disabled":true}`)
+	code, body := e.body(owner, "PATCH", "/api/v2/admin/users", `{"id":`+strconv.FormatInt(u.ID, 10)+`,"disabled":true}`)
 	if code != 200 {
 		t.Fatalf("disable = %d %s", code, body)
 	}
@@ -979,5 +980,103 @@ func TestOwnershipIsNotHandedToAnAccountThatHasNoPassword(t *testing.T) {
 	}
 	if got := mustUser(t, e, "owner@example.com"); got.Role != "owner" {
 		t.Fatalf("the owner is now %q", got.Role)
+	}
+}
+
+// However a session is ended, the terminals open under it are closed at once.
+func TestEndingSessionsClosesWhatHangsOffThem(t *testing.T) {
+	const password = "long-enough-password"
+	hash, err := auth.HashPassword(password)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, tc := range map[string]struct {
+		end  func(t *testing.T, e *ssoEnv, u store.User, here *http.Client)
+		here bool // the browser that asks gets a new session, or is another's
+	}{
+		"one of them": {end: func(t *testing.T, e *ssoEnv, u store.User, here *http.Client) {
+			if code, body := e.body(here, "DELETE", "/api/v2/profile/sessions/"+auth.HashToken("other"), ""); code != 204 {
+				t.Fatal(code, body)
+			}
+		}},
+		"all the others": {end: func(t *testing.T, e *ssoEnv, u store.User, here *http.Client) {
+			if code, body := e.body(here, "POST", "/api/v2/profile/sessions/end-others", `{}`); code != 200 || !strings.Contains(body, `"ended":1`) {
+				t.Fatal(code, body)
+			}
+		}},
+		"a new password": {here: true, end: func(t *testing.T, e *ssoEnv, u store.User, here *http.Client) {
+			if code, body := e.body(here, "POST", "/api/v2/profile/password", `{"current":"`+password+`","password":"another-long-password"}`); code != 200 {
+				t.Fatal(code, body)
+			}
+			if _, ok := e.signedInAs(here); !ok {
+				t.Error("the browser that changed the password was signed out")
+			}
+		}},
+		"an administrator's reset": {here: true, end: func(t *testing.T, e *ssoEnv, u store.User, _ *http.Client) {
+			owner := e.client()
+			if code, _ := e.body(owner, "POST", "/api/v2/auth/sign-in", `{"email":"owner@example.com","password":"`+ownerPassword+`"}`); code != 200 {
+				t.Fatal("owner sign-in")
+			}
+			if code, body := e.body(owner, "POST", "/api/v2/admin/users/reset", `{"id":`+strconv.FormatInt(u.ID, 10)+`}`); code != 200 {
+				t.Fatal(code, body)
+			}
+		}},
+		"a reset link": {here: true, end: func(t *testing.T, e *ssoEnv, u store.User, here *http.Client) {
+			if err := e.st.CreatePasswordReset(auth.HashToken("link"), u.ID, time.Now().Add(time.Hour).UnixMilli()); err != nil {
+				t.Fatal(err)
+			}
+			if code, body := e.body(e.client(), "POST", "/api/v2/auth/reset", `{"token":"link","password":"another-long-password"}`); code != 200 {
+				t.Fatal(code, body)
+			}
+		}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := newSSOEnv(t, ssoOpts{})
+			u, err := e.st.CreateUser("ada@example.com", "Ada", "member", hash)
+			if err != nil {
+				t.Fatal(err)
+			}
+			here := e.client()
+			if code, _ := e.body(here, "POST", "/api/v2/auth/sign-in", `{"email":"ada@example.com","password":"`+password+`"}`); code != 200 {
+				t.Fatal("sign-in")
+			}
+			if err := e.st.CreateSession(auth.HashToken("other"), u.ID, time.Now().Add(time.Hour).UnixMilli(), "other"); err != nil {
+				t.Fatal(err)
+			}
+			tc.end(t, e, u, here)
+			want := 1
+			if tc.here {
+				want = 2
+			}
+			if len(e.ended) != want || !slices.Contains(e.ended, auth.HashToken("other")) {
+				t.Errorf("closed %v, want %d with the other browser's", e.ended, want)
+			}
+		})
+	}
+}
+
+// A viewer's change to what their agents may do in the Factory is refused before any part of the request is saved.
+func TestAViewersRefusedMCPSettingsSaveNothing(t *testing.T) {
+	const password = "long-enough-password"
+	hash, _ := auth.HashPassword(password)
+	e := newSSOEnv(t, ssoOpts{})
+	u, err := e.st.CreateUser("ada@example.com", "Ada", "viewer", hash)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := e.client()
+	if code, _ := e.body(c, "POST", "/api/v2/auth/sign-in", `{"email":"ada@example.com","password":"`+password+`"}`); code != 200 {
+		t.Fatal("sign-in")
+	}
+	before, _, err := e.st.MCPBrowser(u.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	change := `{"browserEnabled":` + strconv.FormatBool(!before) + `,"factory":{"approveMerges":true}}`
+	if code, body := e.body(c, "PATCH", "/api/v2/mcp", change); code != 403 {
+		t.Error(code, body)
+	}
+	if after, _, _ := e.st.MCPBrowser(u.ID); after != before {
+		t.Error("the refused request changed the browser's access")
 	}
 }

@@ -366,6 +366,7 @@ func (s *Service) SetPreferences(userID int64, role string, prefs []Preference) 
 	for _, t := range For(role) {
 		allowed[t.Key] = t
 	}
+	chosen := map[string]store.NotifyPref{}
 	for _, p := range prefs {
 		t, ok := allowed[p.Key]
 		if !ok {
@@ -377,11 +378,9 @@ func (s *Service) SetPreferences(userID int64, role string, prefs []Preference) 
 		if p.Mode != store.NotifyImmediate && p.Mode != store.NotifyNone {
 			return errors.New("a notification is emailed immediately or kept in the centre only")
 		}
-		if err := s.Store.SetNotificationPref(userID, p.Key, store.NotifyPref{Enabled: p.Enabled, Mode: p.Mode}); err != nil {
-			return err
-		}
+		chosen[p.Key] = store.NotifyPref{Enabled: p.Enabled, Mode: p.Mode}
 	}
-	return nil
+	return s.Store.SetNotificationPrefs(userID, chosen)
 }
 
 // DefaultView is one kind as the owner's defaults page draws it.
@@ -419,6 +418,7 @@ type Default struct {
 
 // SetDefaults stores the owner's platform defaults.
 func (s *Service) SetDefaults(by string, defaults []Default) error {
+	chosen := map[string]store.NotifyDefault{}
 	for _, d := range defaults {
 		t, ok := Lookup(d.Kind)
 		if !ok {
@@ -430,13 +430,9 @@ func (s *Service) SetDefaults(by string, defaults []Default) error {
 		if d.Mode != store.NotifyImmediate && d.Mode != store.NotifyNone {
 			return errors.New("a notification is emailed immediately or kept in the centre only")
 		}
-		if err := s.Store.SetPlatformNotifyDefault(d.Kind, store.NotifyDefault{
-			Enabled: d.Enabled, Mode: d.Mode, Owner: d.Owner, Admin: d.Admin,
-		}, by); err != nil {
-			return err
-		}
+		chosen[d.Kind] = store.NotifyDefault{Enabled: d.Enabled, Mode: d.Mode, Owner: d.Owner, Admin: d.Admin}
 	}
-	return nil
+	return s.Store.SetPlatformNotifyDefaults(chosen, by)
 }
 
 // retention is how long a read notification is kept.

@@ -441,11 +441,9 @@ func (s *Store) CreatePasswordReset(tokenHash string, userID, expiresAt int64) e
 // ResetPasswordWithToken spends a reset link, sets the password, ends every
 // session and revokes every API token and MCP connection in one
 // transaction. It returns the account, so the caller can send a security
-// notice; a used, unknown, disabled or expired link returns ok false.
-func (s *Store) ResetPasswordWithToken(tokenHash, passwordHash string, at int64) (User, bool, error) {
-	var u User
-	ok := false
-	err := s.withTx(func(tx *sql.Tx) error {
+// notice, and the sessions it ended; a used, unknown, disabled or expired link returns ok false.
+func (s *Store) ResetPasswordWithToken(tokenHash, passwordHash string, at int64) (u User, ended []string, ok bool, err error) {
+	err = s.withTx(func(tx *sql.Tx) error {
 		err := tx.QueryRow(`SELECT u.id,u.email,u.name,u.role,u.password_hash,u.created_at,u.disabled_at
 			FROM password_resets r JOIN users u ON u.id=r.user_id
 			WHERE r.token_hash=? AND r.used_at=0 AND r.expires_at>? AND u.disabled_at=0`, tokenHash, at).
@@ -462,7 +460,7 @@ func (s *Store) ResetPasswordWithToken(tokenHash, passwordHash string, at int64)
 		if _, err := tx.Exec(`UPDATE users SET password_hash=? WHERE id=?`, passwordHash, u.ID); err != nil {
 			return err
 		}
-		if _, err := tx.Exec(`DELETE FROM sessions WHERE user_id=?`, u.ID); err != nil {
+		if ended, err = endSessionsTx(tx, u.ID, ""); err != nil {
 			return err
 		}
 		// Whoever knew the old password may have made a token with it.
@@ -472,7 +470,7 @@ func (s *Store) ResetPasswordWithToken(tokenHash, passwordHash string, at int64)
 		ok = true
 		return nil
 	})
-	return u, ok, err
+	return u, ended, ok, err
 }
 
 // ---------------------------------------------------------------------------

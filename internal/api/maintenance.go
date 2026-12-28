@@ -147,7 +147,7 @@ func (s *server) changeMaintenance(w http.ResponseWriter, r *http.Request, t mai
 		set[t.key("min_age_days")] = strconv.Itoa(*in.MinAgeDays)
 	}
 	if err := s.st.SetSettings(set); err != nil {
-		writeErr(w, http.StatusInternalServerError, err.Error())
+		writeFault(w, "could not change the clean-up settings", err)
 		return
 	}
 	s.event(s.uid(r), eventSource(r), action, "", map[string]any{"by": s.currentUser(r).Name})
@@ -373,7 +373,7 @@ func (s *server) maintenanceWorktreeScan(w http.ResponseWriter, r *http.Request)
 	defer cancel()
 	items, more, err := s.sweepWorktrees(ctx, s.uid(r), age, false, false)
 	if err != nil {
-		writeErr(w, http.StatusInternalServerError, err.Error())
+		writeFault(w, "could not read the worktrees", err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"items": items, "more": more, "minAgeDays": age})

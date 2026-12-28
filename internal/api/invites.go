@@ -53,7 +53,7 @@ func (s *server) adminInvite(w http.ResponseWriter, r *http.Request) {
 	}
 	expires := time.Now().Add(7 * 24 * time.Hour)
 	if err := s.st.CreateInvite(auth.HashToken(raw), email, role, actor.ID, expires.UnixMilli()); err != nil {
-		writeErr(w, 500, err.Error())
+		writeFault(w, "could not create the invite", err)
 		return
 	}
 	s.event(actor.ID, eventSource(r), "invite", "", map[string]any{"email": email, "role": role})

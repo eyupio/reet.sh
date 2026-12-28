@@ -47,7 +47,7 @@ func (s *server) branchPruneSetting() (branchPruneSettingView, error) {
 func (s *server) branchPruneSettingGet(w http.ResponseWriter, r *http.Request) {
 	out, err := s.branchPruneSetting()
 	if err != nil {
-		writeErr(w, http.StatusInternalServerError, err.Error())
+		writeFault(w, "could not read the branch clean-up setting", err)
 		return
 	}
 	writeJSON(w, http.StatusOK, out)
@@ -76,13 +76,13 @@ func (s *server) branchPruneSettingPut(w http.ResponseWriter, r *http.Request) {
 		branchPruneByKey:      name,
 		branchPruneAtKey:      strconv.FormatInt(at, 10),
 	}); err != nil {
-		writeErr(w, http.StatusInternalServerError, err.Error())
+		writeFault(w, "could not change the branch clean-up setting", err)
 		return
 	}
 	s.eventRequest(r, action, "", map[string]any{"afterWorktree": *in.AfterWorktree})
 	out, err := s.branchPruneSetting()
 	if err != nil {
-		writeErr(w, http.StatusInternalServerError, err.Error())
+		writeFault(w, "could not read the branch clean-up setting", err)
 		return
 	}
 	writeJSON(w, http.StatusOK, out)

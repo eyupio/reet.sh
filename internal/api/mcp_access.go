@@ -221,25 +221,13 @@ func (s *server) mcpSettings(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 403, "choose a permission available to your account")
 		return
 	}
-	if err = s.st.SetMCPBrowser(s.uid(r), browser, scope); err != nil {
-		writeErr(w, 500, "could not save browser access")
+	if in.Factory != nil && s.role(r) == "viewer" {
+		writeErr(w, 403, "viewer accounts are read-only")
 		return
 	}
-	if in.Enabled != nil {
-		if err := s.st.SetMCPEnabled(s.uid(r), *in.Enabled); err != nil {
-			writeErr(w, 500, "could not save MCP settings")
-			return
-		}
-	}
-	if in.Factory != nil {
-		if s.role(r) == "viewer" {
-			writeErr(w, 403, "viewer accounts are read-only")
-			return
-		}
-		if err := s.st.SetMCPFactoryAccess(s.uid(r), *in.Factory); err != nil {
-			writeErr(w, 500, "could not save Factory access")
-			return
-		}
+	if err = s.st.SaveMCPSettings(s.uid(r), browser, scope, in.Enabled, in.Factory); err != nil {
+		writeFault(w, "could not save MCP settings", err)
+		return
 	}
 	s.eventRequest(r, "mcp-access", "", map[string]any{"factory": in.Factory, "enabled": in.Enabled, "browserEnabled": browser, "browserScope": scope})
 	s.mcpStatus(w, r)

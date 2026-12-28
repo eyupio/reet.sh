@@ -113,7 +113,7 @@ func (s *server) mailSettingsView(r *http.Request) (mailSettingsView, error) {
 func (s *server) mailSettings(w http.ResponseWriter, r *http.Request) {
 	v, err := s.mailSettingsView(r)
 	if err != nil {
-		writeErr(w, http.StatusInternalServerError, err.Error())
+		writeFault(w, "could not read the email settings", err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"settings": v})
@@ -218,7 +218,7 @@ func (s *server) testMail(w http.ResponseWriter, r *http.Request) {
 	}
 	rendered, err := mail.Compose(mail.TplTest, mail.Data{Name: u.Name, Email: u.Email, Instance: c.Host, Base: c.BaseURL})
 	if err != nil {
-		writeErr(w, http.StatusInternalServerError, err.Error())
+		writeFault(w, "could not write the test email", err)
 		return
 	}
 	tr, err := (&mail.SMTP{Config: c}).SendTraced(r.Context(), mail.Message{
@@ -261,12 +261,12 @@ func (s *server) mailOutbox(w http.ResponseWriter, r *http.Request) {
 	}
 	ms, err := s.st.MailListing(r.URL.Query().Get("state"), 200)
 	if err != nil {
-		writeErr(w, http.StatusInternalServerError, err.Error())
+		writeFault(w, "could not read the outbox", err)
 		return
 	}
 	counts, err := s.st.MailCounts()
 	if err != nil {
-		writeErr(w, http.StatusInternalServerError, err.Error())
+		writeFault(w, "could not read the outbox", err)
 		return
 	}
 	cfg := s.mail.Current()
@@ -316,7 +316,7 @@ func (s *server) resendMail(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusUnprocessableEntity, "that message carried a sign-in link that is spent; send a new one")
 		return
 	case err != nil:
-		writeErr(w, http.StatusInternalServerError, err.Error())
+		writeFault(w, "could not change the outbox", err)
 		return
 	}
 	s.eventRequest(r, "mail-resend", "", map[string]any{"id": m.ID, "to": m.To, "template": m.Template})
@@ -411,7 +411,7 @@ func (s *server) resetPassword(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusInternalServerError, "could not set the new password")
 		return
 	}
-	u, ok, err := s.st.ResetPasswordWithToken(auth.HashToken(token), hash, time.Now().UnixMilli())
+	u, ended, ok, err := s.st.ResetPasswordWithToken(auth.HashToken(token), hash, time.Now().UnixMilli())
 	if err != nil {
 		writeFault(w, "could not set the new password", err)
 		return
@@ -421,6 +421,7 @@ func (s *server) resetPassword(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.cutTokenMachines(u.ID)
+	s.endSessions(ended)
 	s.event(u.ID, eventSource(r), "password-reset", "", map[string]any{"name": u.Name, "email": u.Email})
 	s.emitPasswordChanged(u, time.Now())
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "message": "Your password changed. Every session was signed out, and every API token and MCP connection was revoked."})
@@ -449,7 +450,7 @@ func (s *server) groupNotifyAccess(w http.ResponseWriter, r *http.Request) (stor
 		return store.Group{}, false
 	}
 	if err != nil {
-		writeErr(w, http.StatusInternalServerError, err.Error())
+		writeFault(w, "could not read that team", err)
 		return store.Group{}, false
 	}
 	if g.Role != "owner" && g.Role != "manager" {
@@ -493,7 +494,7 @@ func (s *server) saveGroupNotifications(w http.ResponseWriter, r *http.Request) 
 	}
 	n, err := s.st.TeamNotifyFor(g.ID)
 	if err != nil {
-		writeErr(w, http.StatusInternalServerError, err.Error())
+		writeFault(w, "could not read that team", err)
 		return
 	}
 	if in.Enabled != nil {

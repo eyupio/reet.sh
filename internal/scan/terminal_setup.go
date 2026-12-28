@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/eyupio/reet.sh/internal/clientconfig"
+	"github.com/eyupio/reet.sh/internal/quote"
 	"github.com/eyupio/reet.sh/internal/terminalhost"
 	"github.com/eyupio/reet.sh/internal/terminalproto"
 )
@@ -28,7 +29,7 @@ type TerminalSetupOptions struct {
 func OfferTerminalHostSetup(options TerminalSetupOptions, in io.Reader, out io.Writer) {
 	resume := "reet agent terminal setup"
 	if options.Config != "" {
-		resume += " --config '" + strings.ReplaceAll(options.Config, "'", "'\\''") + "'"
+		resume += " --config " + quote.Shell(options.Config)
 	}
 	if !clientconfig.Interactive(in) {
 		fmt.Fprintf(out, "Terminal access is a separate local opt-in. Run %s in your terminal to connect this machine.\n", resume)

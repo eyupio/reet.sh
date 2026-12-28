@@ -19,8 +19,10 @@ import (
 )
 
 var (
-	ErrDenied   = errors.New("terminal access denied")
-	ErrOffline  = errors.New("terminal machine is reconnecting")
+	ErrDenied  = errors.New("terminal access denied")
+	ErrOffline = errors.New("terminal machine is reconnecting")
+	// ErrReadOnly means the account may not change its machines, or no longer may; nothing was sent.
+	ErrReadOnly = errors.New("this account is read-only")
 	ErrConflict = errors.New("terminal attachment conflicts with current writer")
 	ErrTicket   = errors.New("terminal ticket expired or already used")
 	// ErrLocked is a machine its owner locked there (reet agent lock). It is

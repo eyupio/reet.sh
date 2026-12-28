@@ -484,6 +484,8 @@ func (s *server) startKeptVM(asked context.Context, uid int64, name string, host
 	switch {
 	case errors.Is(err, terminalbroker.ErrLocked):
 		return host.Host + " is locked. Unlock it on the machine first."
+	case errors.Is(err, terminalbroker.ErrReadOnly):
+		return sentenceReadOnlyNow
 	case errors.Is(err, terminalbroker.ErrVMMakeUnsupported):
 		return cannot
 	case terminalbroker.Unheard(err):
@@ -645,7 +647,7 @@ func (s *server) finishSyncJob(w http.ResponseWriter, r *http.Request) {
 		}
 		// A storage or transaction failure may clear up; keep the agent's
 		// durable result for another attempt instead of calling it a refusal.
-		writeErr(w, 500, err.Error())
+		writeFault(w, "could not save that result", err)
 		return
 	}
 	writeJSON(w, 200, map[string]bool{"ok": true})

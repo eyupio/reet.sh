@@ -84,6 +84,13 @@ func (b *Broker) machinePeer(uid int64, agent string, body terminalproto.Body) (
 	return p, caps.Capabilities, nil
 }
 
+// mayChange reports whether uid may still have reet change its machines. Work that runs in the background asks as it is
+// about to send, as the account may have been made read-only since the work was asked for.
+func (b *Broker) mayChange(uid int64) bool {
+	can, err := b.st.CanChangeMachines(uid)
+	return err == nil && can
+}
+
 // ask sends one read-only request and waits for its answer. A request whose
 // connection ends is ErrOffline; one that is not answered in time on a live
 // connection is ErrMachineTimeout. Answers are matched to requests by their

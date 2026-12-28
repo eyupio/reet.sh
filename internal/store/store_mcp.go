@@ -93,7 +93,11 @@ func (s *Store) MCPEnabled(userID int64) (bool, error) {
 }
 
 func (s *Store) SetMCPEnabled(userID int64, enabled bool) error {
-	_, err := s.db.Exec(`INSERT INTO mcp_access(user_id,enabled) VALUES(?,?) ON CONFLICT(user_id) DO UPDATE SET enabled=excluded.enabled`, userID, enabled)
+	return setMCPEnabled(s.db, userID, enabled)
+}
+
+func setMCPEnabled(db execer, userID int64, enabled bool) error {
+	_, err := db.Exec(`INSERT INTO mcp_access(user_id,enabled) VALUES(?,?) ON CONFLICT(user_id) DO UPDATE SET enabled=excluded.enabled`, userID, enabled)
 	return err
 }
 
@@ -205,7 +209,11 @@ func (s *Store) MCPFactoryAccess(userID int64) (FactoryAccess, error) {
 }
 
 func (s *Store) SetMCPFactoryAccess(userID int64, f FactoryAccess) error {
-	_, err := s.db.Exec(`INSERT INTO mcp_access(user_id,approve_merges,choose_crew,factory_decisions,control_factory,stop_workers) VALUES(?,?,?,?,?,?) ON CONFLICT(user_id) DO UPDATE SET approve_merges=excluded.approve_merges,choose_crew=excluded.choose_crew,factory_decisions=excluded.factory_decisions,control_factory=excluded.control_factory,stop_workers=excluded.stop_workers`, userID, f.ApproveMerges, f.ChooseCrew, f.FactoryDecisions, f.ControlFactory, f.StopWorkers)
+	return setMCPFactoryAccess(s.db, userID, f)
+}
+
+func setMCPFactoryAccess(db execer, userID int64, f FactoryAccess) error {
+	_, err := db.Exec(`INSERT INTO mcp_access(user_id,approve_merges,choose_crew,factory_decisions,control_factory,stop_workers) VALUES(?,?,?,?,?,?) ON CONFLICT(user_id) DO UPDATE SET approve_merges=excluded.approve_merges,choose_crew=excluded.choose_crew,factory_decisions=excluded.factory_decisions,control_factory=excluded.control_factory,stop_workers=excluded.stop_workers`, userID, f.ApproveMerges, f.ChooseCrew, f.FactoryDecisions, f.ControlFactory, f.StopWorkers)
 	return err
 }
 
@@ -289,10 +297,24 @@ func (s *Store) MCPBrowser(userID int64) (bool, string, error) {
 	return enabled, scope, err
 }
 
-func (s *Store) SetMCPBrowser(userID int64, enabled bool, scope string) error {
+// SaveMCPSettings saves the browser's access with, when they are given, the master switch and the Factory access: all of
+// them or none.
+func (s *Store) SaveMCPSettings(userID int64, browser bool, scope string, enabled *bool, factory *FactoryAccess) error {
 	if scope != "read" && scope != "write" {
 		return errors.New("scope must be read or write")
 	}
-	_, err := s.db.Exec(`INSERT INTO mcp_access(user_id,browser_enabled,browser_scope) VALUES(?,?,?) ON CONFLICT(user_id) DO UPDATE SET browser_enabled=excluded.browser_enabled,browser_scope=excluded.browser_scope`, userID, enabled, scope)
-	return err
+	return s.withTx(func(tx *sql.Tx) error {
+		if _, err := tx.Exec(`INSERT INTO mcp_access(user_id,browser_enabled,browser_scope) VALUES(?,?,?) ON CONFLICT(user_id) DO UPDATE SET browser_enabled=excluded.browser_enabled,browser_scope=excluded.browser_scope`, userID, browser, scope); err != nil {
+			return err
+		}
+		if enabled != nil {
+			if err := setMCPEnabled(tx, userID, *enabled); err != nil {
+				return err
+			}
+		}
+		if factory != nil {
+			return setMCPFactoryAccess(tx, userID, *factory)
+		}
+		return nil
+	})
 }

@@ -13,6 +13,7 @@ import (
 
 	"github.com/eyupio/reet.sh/internal/agentaccounts"
 	"github.com/eyupio/reet.sh/internal/clientconfig"
+	"github.com/eyupio/reet.sh/internal/quote"
 	"github.com/eyupio/reet.sh/internal/vmegress"
 	"github.com/eyupio/reet.sh/internal/vmhost"
 )
@@ -32,7 +33,7 @@ func vmSetupCommand(config string) string {
 	if config == agentConfigPath() {
 		return "reet agent vm setup"
 	}
-	return "reet agent vm setup --config '" + strings.ReplaceAll(config, "'", "'\\''") + "'"
+	return "reet agent vm setup --config " + quote.Shell(config)
 }
 
 // vmConfirm asks a yes or no question until it has one of them; Enter is def.

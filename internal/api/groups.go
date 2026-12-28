@@ -13,7 +13,7 @@ import (
 func (s *server) groups(w http.ResponseWriter, r *http.Request) {
 	groups, err := s.st.GroupsFor(s.uid(r), s.role(r))
 	if err != nil {
-		writeErr(w, 500, err.Error())
+		writeFault(w, "could not read the teams", err)
 		return
 	}
 	writeJSON(w, 200, map[string]any{"groups": groups})

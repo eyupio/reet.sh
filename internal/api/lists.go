@@ -36,7 +36,7 @@ func (s *server) listAccess(w http.ResponseWriter, r *http.Request) (store.ListA
 		return store.ListAccess{}, false
 	}
 	if err != nil {
-		writeErr(w, http.StatusInternalServerError, err.Error())
+		writeFault(w, "could not read that list", err)
 		return store.ListAccess{}, false
 	}
 	return access, true
@@ -49,7 +49,7 @@ func (s *server) writeListDetail(w http.ResponseWriter, r *http.Request, id int6
 		return
 	}
 	if err != nil {
-		writeErr(w, http.StatusInternalServerError, err.Error())
+		writeFault(w, "could not read that list", err)
 		return
 	}
 	d.LinkEnabled = s.linkListsEnabled()
@@ -63,7 +63,7 @@ func (s *server) writeListDetail(w http.ResponseWriter, r *http.Request, id int6
 func (s *server) listLists(w http.ResponseWriter, r *http.Request) {
 	lists, err := s.st.ListListsFor(s.uid(r), s.role(r))
 	if err != nil {
-		writeErr(w, http.StatusInternalServerError, err.Error())
+		writeFault(w, "could not read your lists", err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
@@ -147,7 +147,7 @@ func (s *server) updateList(w http.ResponseWriter, r *http.Request) {
 	oldVisibility := access.List.Visibility
 	audience, err := s.st.AudienceFor(access.List.ID)
 	if err != nil {
-		writeErr(w, 500, err.Error())
+		writeFault(w, "could not read that list", err)
 		return
 	}
 	beforeAudience := audience
@@ -189,7 +189,7 @@ func (s *server) deleteList(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := s.st.DeleteList(access.List.ID); err != nil {
-		writeErr(w, http.StatusInternalServerError, err.Error())
+		writeFault(w, "could not change that list", err)
 		return
 	}
 	s.eventRequest(r, "list-delete", "", map[string]any{"list": access.List.Name, "id": access.List.ID})
@@ -282,7 +282,7 @@ func (s *server) removeListSkill(w http.ResponseWriter, r *http.Request) {
 			writeErr(w, http.StatusNotFound, "that skill is not on this list")
 			return
 		}
-		writeErr(w, http.StatusInternalServerError, err.Error())
+		writeFault(w, "could not change that list", err)
 		return
 	}
 	for _, id := range ids {
@@ -336,7 +336,7 @@ func (s *server) addListMember(w http.ResponseWriter, r *http.Request) {
 	}
 	user, ok, err := s.st.UserByEmail(store.NormalizeListEmail(in.Email))
 	if err != nil {
-		writeErr(w, http.StatusInternalServerError, err.Error())
+		writeFault(w, "could not read that account", err)
 		return
 	}
 	if !ok {
@@ -377,7 +377,7 @@ func (s *server) updateListMember(w http.ResponseWriter, r *http.Request) {
 	}
 	user, ok, err := s.st.UserByID(in.UserID)
 	if err != nil {
-		writeErr(w, http.StatusInternalServerError, err.Error())
+		writeFault(w, "could not read that account", err)
 		return
 	}
 	if !ok {
@@ -417,7 +417,7 @@ func (s *server) removeListMember(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusNotFound, "that person is not on this list")
 		return
 	} else if err != nil {
-		writeErr(w, http.StatusInternalServerError, err.Error())
+		writeFault(w, "could not change that list", err)
 		return
 	}
 	s.eventRequest(r, "list-member-remove", "", map[string]any{"list": access.List.Name, "id": access.List.ID, "userId": userID})
@@ -441,7 +441,7 @@ func (s *server) transferList(w http.ResponseWriter, r *http.Request) {
 	}
 	user, ok, err := s.st.UserByID(in.UserID)
 	if err != nil {
-		writeErr(w, http.StatusInternalServerError, err.Error())
+		writeFault(w, "could not read that account", err)
 		return
 	}
 	if !ok {
@@ -495,7 +495,7 @@ func (s *server) addListToShelf(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err != nil {
-		writeErr(w, http.StatusInternalServerError, err.Error())
+		writeFault(w, "could not change that list", err)
 		return
 	}
 	s.kickSkillCopies(s.uid(r))

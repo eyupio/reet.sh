@@ -2082,6 +2082,9 @@ func (s *Service) runOutcomeSession(ctx context.Context, o store.GafferOutcome, 
 			if held, proceed := s.queueHeld(ctx, o, item); held {
 				return proceed
 			}
+			if note, resets := s.planUsedUp(o, item); note != "" {
+				return s.waitInLine(ctx, o, item, "plan", note, resets)
+			}
 		}
 		// A merge stage that already ran a session may have merged before it
 		// ended. A merge GitHub already has is not made again: the stage is

@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/eyupio/reet.sh/internal/store"
+	"github.com/eyupio/reet.sh/internal/terminalproto"
 )
 
 // planUsedUp says why a pipeline waits for the plan of the agent it is about to
@@ -16,7 +17,8 @@ func (s *Service) planUsedUp(o store.GafferOutcome, item store.GafferOutcomeSess
 		return "", 0
 	}
 	machine, _, _ := o.MachineFor(item)
-	if kept, _, err := s.store.MachineAccountsFor(o.OwnerID, machine); err == nil {
+	// A machine that is away is not asked: that would use up its turn to be asked once it is back.
+	if kept, _, err := s.store.MachineAccountsFor(o.OwnerID, machine); err == nil && s.machineAway(o, item) == "" {
 		s.refreshStale(o.OwnerID, machine, kept.CheckedAt)
 	}
 	return s.usedUp(o, item)
@@ -46,6 +48,12 @@ func (s *Service) usedUp(o store.GafferOutcome, item store.GafferOutcomeSession)
 	kept, ok, err := s.store.MachineAccountsFor(o.OwnerID, machine)
 	if err != nil || !ok {
 		return "", 0
+	}
+	for i := range kept.Accounts {
+		// A read that failed leaves the last figures with their own time, and a used-up plan is not back for that.
+		if account := &kept.Accounts[i]; account.LimitsAt > 0 {
+			account.LimitsState = terminalproto.AccountLimitsRead
+		}
 	}
 	now, unsaid := time.Now(), false
 	for _, choice := range choices {

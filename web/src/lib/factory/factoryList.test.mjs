@@ -279,7 +279,7 @@ test('a pipeline in line for a machine that is away names it, and asks nothing o
 })
 
 test('a pipeline whose plan is used up says when it resets, and asks nothing of the person', () => {
-  const at = Date.now() + 20 * 86400_000, day = String(new Date(at).getDate()), note = 'Claude Code’s plan is used up on this machine. This starts by itself when it resets.'
+  const at = Date.now() + 20 * 86400_000, day = new Date(at).toLocaleString([], { day: 'numeric' }), note = 'Claude Code’s plan is used up on this machine. This starts by itself when it resets.'
   const of = extra => f.factoryItems([{ id: 'o1', objective: 'x', projectId: 'p', sessions: [piece('a', 'waiting', { place: 'plan', note, ...extra })] }], new Map())[0]
   const known = of({ planResets: at })
   assert.deepEqual([known.kind, known.section, known.chip], ['queued', 'working', 'Waiting for its plan'])

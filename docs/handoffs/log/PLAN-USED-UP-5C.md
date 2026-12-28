@@ -18,7 +18,8 @@ its place up and the next pipeline started on the same used-up plan, so one plan
   Every stage start may now ask for figures older than 30 minutes, at most once in ten minutes a machine and for five
   seconds. Before, only a stage with a backup did.
 
-An independent review of the first version reproduced its faults one by one; each is put right here with a test.
+Two independent reviews, of the first version and of the reworked one, reproduced its faults one by one. They are put right
+here, each with a test, but for the ones named below.
 
 MicroVM code: one word in `internal/store` lets the step list of a pipeline held this way stand as it does in line.
 
@@ -26,8 +27,12 @@ Not covered:
 
 - Balancing (as before) judges an OpenCode model on any key by the Go plan, and a pipeline in a microVM by its host.
 - A microVM that sleeps while it waits gives no figures after six hours, so its stage then starts.
-- A stage that has already stopped stays the person's. One on a used-up backup, with another to try, starts, stops and asks
-  the person, as before.
+- A stage that has already stopped is handled as before, by the person or once by **Gaffer decides**. One on a used-up
+  backup, with another to try, starts, stops and asks the person, as before.
+- A machine asked within 30 seconds of its last read answers with that read. A stop inside those seconds can let one more
+  pipeline start before the figures show it.
+- A pull request the person merges themselves while its merge stage waits for a plan is seen when the wait ends, as with a
+  paused queue. **Start it anyway** ends the wait; nothing is merged twice.
 - A plan shared by two machines is judged on each machine's own reading.
 - No real agent or plan was used. Whether every agent's own limit message is recognised is not known (`UsageLimited` knows
   seven phrases).

@@ -204,7 +204,11 @@ func TestALimitStopIsRememberedOnceItsStageMovedOn(t *testing.T) {
 	for range 2 {
 		go func() { note, _ := r.s.planUsedUp(o, item); notes <- note }()
 	}
-	<-asked
+	select {
+	case <-asked:
+	case <-time.After(10 * time.Second):
+		t.Fatal("a stop had nothing read again")
+	}
 	time.Sleep(50 * time.Millisecond)
 	close(answer)
 	for range 2 {
@@ -360,4 +364,79 @@ func TestAPipelineInAMicroVMIsJudgedOnTheVMsOwnFigures(t *testing.T) {
 	if note, _ := r.s.planUsedUp(o, item); note != "" {
 		t.Fatalf("held on its host's figures: %q", note)
 	}
+}
+
+// A held pipeline has its figures read again every half hour. One failed read leaves the old ones, and lets nothing go.
+func TestAFailedReadDoesNotLetHeldWorkGo(t *testing.T) {
+	r, read := outcomeFixture(t), time.Now().Add(-31*time.Minute)
+	account := planAccount("opencode", read, usedUntil(100, read.Add(3*time.Hour)))
+	r.plans(t, read, account)
+	account.LimitsState = terminalproto.AccountLimitsFailed
+	r.s.SetAccountRefresher(func(context.Context, int64, string) error {
+		return r.st.SaveMachineAccountsFor(r.p.UserID, r.project.Host, []terminalproto.AgentAccount{account}, time.Now().UnixMilli())
+	})
+	o := store.GafferOutcome{OwnerID: r.p.UserID, AgentID: r.project.Host, Tool: "opencode", Model: "opencode-go/primary"}
+	if note, _ := r.s.planUsedUp(o, store.GafferOutcomeSession{}); note == "" {
+		t.Fatal("a failed read let held work go")
+	}
+	if kept, _, _ := r.st.MachineAccountsFor(o.OwnerID, o.AgentID); kept.Accounts[0].LimitsState != terminalproto.AccountLimitsFailed {
+		t.Fatal("the figures were not read again")
+	}
+}
+
+// While its machine is away nothing is asked, so it is asked as soon as it is back.
+func TestAMachineThatComesBackIsAskedBeforeItsWorkStarts(t *testing.T) {
+	r, read := outcomeFixture(t), time.Now().Add(-8*time.Hour)
+	r.plans(t, read, planAccount("opencode", read, usedUntil(100, read.Add(48*time.Hour))))
+	machine := &awayStarter{outcomeStarterFake: r.starter}
+	machine.away.Store(true)
+	r.s.SetSessionStarter(machine)
+	r.s.SetAccountRefresher(func(context.Context, int64, string) error {
+		if machine.away.Load() {
+			return nil
+		}
+		now := time.Now()
+		return r.st.SaveMachineAccountsFor(r.p.UserID, r.project.Host, []terminalproto.AgentAccount{planAccount("opencode", now, usedUntil(100, now.Add(40*time.Hour)))}, now.UnixMilli())
+	})
+	o := store.GafferOutcome{OwnerID: r.p.UserID, AgentID: r.project.Host, Tool: "opencode", Model: "opencode-go/primary"}
+	r.s.planUsedUp(o, store.GafferOutcomeSession{})
+	machine.away.Store(false)
+	if note, _ := r.s.planUsedUp(o, store.GafferOutcomeSession{}); note == "" {
+		t.Fatal("its old figures were not read again once it was back")
+	}
+}
+
+// A merge held for its plan asks GitHub nothing until the plan is back.
+func TestAMergeWaitingForItsPlanAsksGitHubNothing(t *testing.T) {
+	r, now := outcomeFixture(t), time.Now()
+	r.plans(t, now, planAccount("opencode", now, usedUntil(100, now.Add(time.Hour))))
+	var asked atomic.Int32
+	r.setWork(func(_ string, github bool) (terminalproto.InspectResult, error) {
+		if github {
+			asked.Add(1)
+		}
+		return baseWork(github, mergedPullResult(fixedHead, "OPEN", 0)), nil
+	})
+	r.s.StartGoalSupervisor()
+	planned, err := r.s.DryRunOutcome(r.p.UserID, r.in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	planned.Sessions = planned.Sessions[:1]
+	row := &planned.Sessions[0]
+	row.WorkDir, row.MergeApproved, row.PullNumber = "/work/export", true, 7
+	row.Stages = []store.GafferOutcomeStage{{Kind: "merge", Tool: "opencode", Model: "opencode-go/primary", RequestID: row.RequestID}}
+	o, err := r.st.CreateGafferOutcomeFor(r.p.UserID, planned)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.s.wakeOutcomes()
+	r.at(t, o.ID, 0, waitsForPlan)
+	time.Sleep(300 * time.Millisecond)
+	if asked.Load() != 0 {
+		t.Fatalf("asked GitHub %d times", asked.Load())
+	}
+	r.plans(t, time.Now(), planAccount("opencode", time.Now(), usedUntil(5, now.Add(time.Hour))))
+	r.s.wakeOutcomes()
+	r.at(t, o.ID, 0, func(store.GafferOutcomeSession) bool { return asked.Load() > 0 })
 }

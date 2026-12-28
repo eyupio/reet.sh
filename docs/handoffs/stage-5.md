@@ -35,6 +35,7 @@ For GitHub intake (27 December 2026):
 | 5B-2 A project opts in with a label, its issues wait on the Factory page, and the person starts one | ISSUES-LIST-5B | Merged in #1406 |
 | 5B-3 The pull request closes its issue, and the pipeline says when the issue changed | ISSUES-LINK-5B | Merged in #1407 |
 | 5B-4 The intake's fixture: one issue becomes one outcome, once | ISSUES-GATE-5B | Merged in #1409 |
+| 5C-1 Queued work waits for a plan that is used up | PLAN-USED-UP-5C | #HOLD |
 | One real issue, run by the person to a merged pull request | ISSUES-REAL-5B | Run on 28 December 2026 |
 
 Update this table in the pull request that lands a slice.

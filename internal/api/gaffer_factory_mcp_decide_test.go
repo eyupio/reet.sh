@@ -249,7 +249,7 @@ func TestMCPControlFactorySwitch(t *testing.T) {
 // oneCommit is a machine whose every folder is at the same commit.
 type oneCommit struct{ outcomeStarter }
 
-func (oneCommit) OutcomeWorkState(context.Context, int64, string, string, bool, []string) (terminalproto.InspectResult, error) {
+func (oneCommit) OutcomeWorkState(context.Context, int64, string, string, bool, []string, int) (terminalproto.InspectResult, error) {
 	return terminalproto.InspectResult{Repo: true, Head: strings.Repeat("a", 40)}, nil
 }
 

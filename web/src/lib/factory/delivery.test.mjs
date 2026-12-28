@@ -149,16 +149,12 @@ test('criteria may be edited only where the server allows it', () => {
   for (const state of ['starting', 'advancing', 'done', 'failed', 'cancelled']) assert.ok(!d.EDITABLE_STATES.includes(state), state)
 })
 
-test('a delivery is accepted only with evidence for every criterion at this commit', () => {
-  const ev = (historical = false) => ({ id: 'e', kind: 'note', at: 1, historical })
-  const r = review(['passed', 'unverified', 'unverified'])
-  r.criteria[0].evidence = [ev()]
-  r.criteria[1].evidence = [ev(true)]
-  assert.equal(d.acceptBlocker(r), 'Add evidence for criteria 2 and 3 before accepting: a note on what you checked is enough.')
-  r.criteria[1].evidence.push(ev())
-  assert.equal(d.acceptBlocker(r), 'Add evidence for criterion 3 before accepting: a note on what you checked is enough.')
-  r.criteria[2].evidence = [ev()]
+test('a criterion with no evidence at this commit does not block accepting, and is named first', () => {
+  const r = review(['unverified', 'unverified'])
+  r.criteria[0].evidence = [{ id: 'e', kind: 'note', at: 1, historical: true }]
   assert.equal(d.acceptBlocker(r), '')
+  assert.equal(d.acceptAsks(r), true)
+  assert.equal(d.acceptConfirm(r).title, 'Accept with 2 not Passed?')
 })
 
 test('the verify stage stopping for the person, and Gaffer’s own decisions, are told apart', () => {

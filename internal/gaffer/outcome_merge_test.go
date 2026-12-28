@@ -342,3 +342,46 @@ func TestAMergeBehindTheStageInHandDoesNotEndAPostMergeStage(t *testing.T) {
 		t.Fatalf("post-merge session: %+v %v", row, err)
 	}
 }
+
+// Merging from the session while the delivery waits for review leaves the
+// folder on the base branch. The review stays on the commit that merged, with
+// its evidence, and accepting it finishes the pipeline with no merge session.
+func TestAMergeDuringDeliveryReviewKeepsItsEvidenceAndFinishesOnAccept(t *testing.T) {
+	r := outcomeFixture(t)
+	r.s.StartGoalSupervisor()
+	created, err := r.s.CreateOutcome(r.p.UserID, deliveryInput(r, false))
+	if err != nil {
+		t.Fatal(err)
+	}
+	toReview(t, r, created.ID)
+	r.evidenced(t, created.ID, r.review(t, created.ID), 100)
+	r.settle(t, created.ID)
+	r.change(t, created.ID, func(o *store.GafferOutcome) { o.Sessions[0].PullNumber = 7 })
+
+	merged := mergedPullResult(fixedHead, "MERGED", time.Now().UnixMilli())
+	merged.Base = "main"
+	r.setWork(func(_ string, github bool) (terminalproto.InspectResult, error) {
+		got := baseWork(github, merged)
+		got.Branch, got.Head = "main", strings.Repeat("b", 40)
+		return got, nil
+	})
+	v := r.review(t, created.ID)
+	if v.Commit != fixedHead || len(withoutEvidenceNow(v)) != 0 || v.Criteria[0].Status != CriterionPassed {
+		t.Fatalf("review after the merge: %+v", v)
+	}
+	launches := len(r.starter.asked())
+	if _, _, _, _, err := r.s.DecideDelivery(context.Background(), r.p.UserID, created.ID, "a", decisionFor(v, "accept", 1)); err != nil {
+		t.Fatal(err)
+	}
+	done := r.piece(t, created.ID, func(p store.GafferOutcomeSession) bool { return p.State == "done" })
+	if done.Stages[done.Stage].ClosedBy != "github" || len(r.starter.asked()) != launches {
+		t.Fatalf("after accepting: %+v launches %d -> %d", done, launches, len(r.starter.asked()))
+	}
+
+	// Work started again since the merge is new work, not what merged.
+	item := done
+	item.Stages = []store.GafferOutcomeStage{{Kind: "code", StartedAt: merged.MergedAt + 1}}
+	if mergedAndLeft(terminalproto.InspectResult{Branch: "main", Pull: merged}, item) {
+		t.Fatal("work sent back after the merge was read as merged")
+	}
+}

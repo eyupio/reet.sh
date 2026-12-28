@@ -691,12 +691,29 @@ func (s *Service) readDeliveryHead(ctx context.Context, o store.GafferOutcome, i
 		head.state, head.note = commitNone, "This folder is not a Git repository, so the decision is recorded without a commit."
 	case got.Head != "" && terminalproto.ValidCommit(got.Head):
 		head.state, head.commit = commitVerified, got.Head
+		if mergedAndLeft(got, item) {
+			head.commit = got.Pull.HeadOID
+		}
 	case got.Repo:
 		head.state, head.note = commitUnverified, "The machine did not report the commit this work is at. Update reet on that machine, then look again."
 	default:
 		head.state, head.note = commitUnreachable, "The machine could not read this folder just now. Try again in a moment."
 	}
 	return head
+}
+
+// mergedAndLeft reports whether the pull request was merged and the folder then
+// moved to the branch it merged into, as `gh pr merge --delete-branch` leaves
+// it. The work is then the commit that merged, not wherever that branch is now.
+// Work started again since the merge is new work, read from the folder.
+func mergedAndLeft(got terminalproto.InspectResult, item store.GafferOutcomeSession) bool {
+	p := got.Pull
+	if p == nil || p.MergedAt == 0 || p.HeadOID == "" || got.Branch == "" || got.Branch != p.Base {
+		return false
+	}
+	return !slices.ContainsFunc(item.Stages, func(st store.GafferOutcomeStage) bool {
+		return st.Kind != "merge" && st.Kind != "verify" && st.StartedAt > p.MergedAt
+	})
 }
 
 // DeliveryPull is the pull request of the reviewed work, as GitHub has it.
@@ -911,7 +928,7 @@ func (v DeliveryReviewView) LiveStatuses() (map[string]string, bool) {
 }
 
 // withoutEvidenceNow is the numbers of the criteria with no evidence for the
-// commit in hand, which a delivery is not accepted without.
+// commit in hand, which an MCP connection cannot accept a delivery without.
 func withoutEvidenceNow(v DeliveryReviewView) []string {
 	var out []string
 	for i, c := range v.Criteria {
@@ -1564,7 +1581,9 @@ func (s *Service) DecideDelivery(ctx context.Context, uid int64, id, key string,
 			}
 			override = &store.GafferDeliveryOverride{Reason: reason, Checks: facts.failing, Threads: facts.threads, ChangesRequested: facts.changes}
 		}
-		if bare := withoutEvidenceNow(view); len(bare) > 0 {
+		// A person may accept a criterion nobody recorded evidence for: the
+		// page asks them first, naming how many are not Passed.
+		if bare := withoutEvidenceNow(view); in.ByMCP && len(bare) > 0 {
 			return o, DeliveryReviewView{}, none, false, invalid("decision", "Add evidence for "+criteriaNamed(bare)+" before accepting: a note on what you checked is enough.")
 		}
 	}

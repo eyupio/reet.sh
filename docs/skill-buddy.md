@@ -191,6 +191,20 @@ prepared** means reet included the guidance in a stage launch accepted by the
 machine; it does not prove the agent followed it. Tokens and check results belong
 to the whole session. Current insights do not claim time, money or token savings.
 
+## What a skill sends back
+
+The skills published at `/eyupio/reet-…` can report their own mistakes. When a run shows that a rule was wrong, missing or
+out of date, the agent shows the text and asks once whether it may send this, and later findings, as public GitHub issues
+on reet's repository. The answer is kept in `~/.config/reet/skill-feedback` on that machine, as `yes` or `no`, and covers
+every reet skill. After a yes the agent sends without asking and puts the link in its report. Write `no` in the file to stop,
+or delete it to be asked again. A run with nobody to ask sends nothing.
+
+The skills tell the agent to send the general lesson only: no names, paths, code, logs or findings about your product. These
+are instructions to an agent, not a filter: after a yes nobody checks the text before it is public, so answer `no` where
+that is not acceptable.
+
+An issue changes nothing by itself. A maintainer reads it, and a skill changes only through a reviewed pull request.
+
 ## Maintain system skills
 
 An owner or administrator opens **Instance administration → System skills**.

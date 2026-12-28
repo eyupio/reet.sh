@@ -266,6 +266,11 @@ For slow GitHub Actions checks, use [reet-faster-ci](internal/api/builtin_skills
 `/eyupio/reet-faster-ci`. It works for any language, on GitHub-hosted and self-hosted runners. Try “Make our pull request
 checks much faster, and tell me what we give up”, or ask it to audit CI and change nothing.
 
+The `reet-*` skills can send back what they got wrong. When a run shows that a rule was wrong, missing or out of date, the
+agent shows you the text and asks once whether it may send it as a public issue on this repository. Your answer covers
+later findings from every reet skill and is kept in `~/.config/reet/skill-feedback` on that machine: write `no` there to
+stop, or delete the file to be asked again. A skill sends general lessons only, never your code, names, paths or logs.
+
 ## Adding skills
 
 Your library holds the copy your machines install. Add a link or write a skill to make it Active, or use Community Save to choose Active or Archived. Open a skill to edit, publish, review changes from its original, or recover a saved version. See [one source for each skill](docs/skills-single-source.md).

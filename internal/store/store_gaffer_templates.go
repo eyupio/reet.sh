@@ -55,6 +55,8 @@ type GafferTemplatePipeline struct {
 	AutoMerge bool                      `json:"autoMerge"`
 	Stages    []GafferTemplateStage     `json:"stages"`
 	Criteria  []GafferTemplateCriterion `json:"criteria,omitempty"`
+	// After is the title of an earlier pipeline of the template that must be done before this one starts.
+	After string `json:"after,omitempty"`
 }
 
 type GafferTemplateContent struct {

@@ -814,7 +814,7 @@
       objective = read.objective
       suggestion = undefined; pathwayId = answer.pathwayId; pathwayTouched = !!answer.pathwayId
       summary = ''; reply = ''; planThread = []; declined = false
-      sessions = workOrderSessions(read)
+      sessions = workOrderSessions(read, into?.sessions)
       rememberDraft()
       steering = (answer.steering ?? []).map(one => ({ ...one, on: true }))
       applied = null; asideWhy = ''; view = 'sheet'

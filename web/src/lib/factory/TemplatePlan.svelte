@@ -16,6 +16,7 @@
 </script>
 
 {#snippet card(pipeline: TemplateContent['pipelines'][number], p: number)}
+    {#if pipeline.after}<p class="hint">Starts after “{pipeline.after}” is done.</p>{/if}
     <details><summary>Prompt</summary><p class="prompt">{pipeline.prompt}</p></details>
     <ul class="stages" aria-label={`Stages of ${pipeline.title}`}>
       {#each pipeline.stages as stage, s (s)}<li>

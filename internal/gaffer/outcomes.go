@@ -84,7 +84,8 @@ type OutcomeSession struct {
 	// from: the pipeline keeps their order and may have custom stages.
 	Pathway *store.GafferPathwayRef `json:"-"`
 	// After is the title of an earlier pipeline of the same outcome that must
-	// be done before this one starts. It is the person's own, as Criteria are.
+	// be done before this one starts. Gaffer's plan has no field for it:
+	// it comes from the person, a template, a work order or an MCP client.
 	After string `json:"after,omitempty"`
 }
 

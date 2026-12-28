@@ -659,6 +659,9 @@ it, or, when you add to a running outcome, after one it already has.
 - It works from the project's own code, so it has the other pipeline's work only once that is merged. Start from GitHub's
   latest code to have it.
 - A waiting pipeline takes no place under **Pipelines at once on a machine**. It joins the line when the other is done.
+- A work order says it with `after: <pipeline title>` under the pipeline's heading, and an agent connected over MCP with
+  `after` on a pipeline it starts or adds. You see it on the plan and can change it before you approve a work order. A
+  template keeps it, and says so on its plan and in what changed between two versions.
 
 ## Decisions that wait for you
 

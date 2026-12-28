@@ -58,7 +58,7 @@ A start looks like this. `request_id` is required: 32 lowercase hexadecimal char
 - `problems` is a list of `{line, text}`; line 0 is about the whole text. Fix every one and check again. When there
   are any, `ok` is false and `plan` is empty.
 - `plan` has one entry per pipeline: its `title`, its `stages` (each with `kind`, `name`, a `part` for a split stage
-  and a `tier` only when the order gave one) and the number of `criteria`. A pipeline on a pathway lists the
+  and a `tier` only when the order gave one), the number of `criteria` and, when it has one, the title it starts `after`. A pipeline on a pathway lists the
   pathway's stage names.
 - `note` says what reet could not match, such as an unknown project, and, if you gave `crew`, whether this connection
   may have it applied. With `project_id` it also says, with the line, when a crew model ends in something that is not

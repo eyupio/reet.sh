@@ -58,6 +58,7 @@ export function diffLines(diff: TemplateDiff): { general: string[]; pipelines: {
     const lines: string[] = []
     if (p.promptChanged) lines.push('The prompt changed.')
     if (p.autoMergeChanged) lines.push('The merge setting changed.')
+    if (p.afterChanged) lines.push(p.after ? `It now starts after ${quoted(p.after)} is done.` : 'It now starts at once.')
     if (p.stagesChanged && list(p.stagesBefore) !== list(p.stagesAfter)) lines.push(`Stages were ${list(p.stagesBefore)}; now ${list(p.stagesAfter)}.`)
     lines.push(...p.stageEdits.map(editLine))
     for (const text of p.criteria.added) lines.push(`Criterion added: ${quoted(text)}`)
@@ -92,10 +93,10 @@ export function mergeLine(auto: string[]): string {
   return `${names} ${auto.length === 1 ? 'merges by itself' : 'merge by themselves'} once checks pass.`
 }
 
-/** One line for a pipeline of a template: its title, stages, criteria and how it ends. */
-export function pipelineLine(p: { title: string; autoMerge: boolean; stages: { kind: string }[]; criteria: unknown[] }): string {
+/** One line for a pipeline of a template: its title, what it starts after, stages, criteria and how it ends. */
+export function pipelineLine(p: { title: string; autoMerge: boolean; stages: { kind: string }[]; criteria: unknown[]; after?: string }): string {
   const criteria = `${p.criteria.length} ${p.criteria.length === 1 ? 'criterion' : 'criteria'}`
-  return [p.title, list(p.stages.map(stage => stage.kind)), criteria, p.autoMerge ? 'merges by itself' : 'stops at Ready to merge'].join(' · ')
+  return [p.title, ...(p.after ? [`starts after ${quoted(p.after)}`] : []), list(p.stages.map(stage => stage.kind)), criteria, p.autoMerge ? 'merges by itself' : 'stops at Ready to merge'].join(' · ')
 }
 
 /** Whether the server would save this outcome as a template: it has started, and every pipeline finished, or had its delivery accepted and did not then fail. */

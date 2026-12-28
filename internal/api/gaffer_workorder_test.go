@@ -109,6 +109,16 @@ func TestWorkOrderCheckContinuesNeedsARunningOutcomeOfTheCaller(t *testing.T) {
 	if code, a, body := checkWorkOrder(t, owner, srv, workOrderText(line(mine.ID))); code != 200 || len(a.Problems) != 0 || a.Order == nil {
 		t.Fatalf("running: %d %s", code, body)
 	}
+	// It may start after a pipeline that outcome has, and after no other.
+	after := func(title string) string {
+		return "---\nreet: work-order/1\n" + line(mine.ID) + "---\n\n## Pipeline: Docs\n\nafter: " + title + "\n\nWrite them.\n"
+	}
+	if _, a, body := checkWorkOrder(t, owner, srv, after("Export API")); a.Order == nil || !strings.Contains(string(a.Order.Sessions[0]), `"after":"Export API"`) {
+		t.Fatalf("after a running one: %s", body)
+	}
+	if _, a, body := checkWorkOrder(t, owner, srv, after("Nowhere")); a.Order != nil || len(a.Problems) != 1 || !strings.Contains(a.Problems[0].Text, "neither in this outcome") {
+		t.Fatalf("after none: %s", body)
+	}
 	_, _, notMine := checkWorkOrder(t, owner, srv, workOrderText(line(theirs.ID)))
 	_, _, missing := checkWorkOrder(t, owner, srv, workOrderText(line(strings.Repeat("9", 32))))
 	_, _, finished := checkWorkOrder(t, owner, srv, workOrderText(line(done.ID)))

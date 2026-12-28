@@ -393,3 +393,42 @@ func TestACrewLineWithOtherBackupsIsMarkedWhenNotApplied(t *testing.T) {
 		t.Fatalf("an applied crew was marked: %v", item)
 	}
 }
+
+func TestMCPSaysWhatAPipelineStartsAfter(t *testing.T) {
+	t.Parallel()
+	s, user, write, project, _ := factoryMCPPathways(t)
+	ctx := context.Background()
+	start := pathwayStartArgs(project, "", nil)
+	start["pipelines"] = []any{map[string]any{"title": "API", "prompt": "Write it."}, map[string]any{"title": "Button", "prompt": "Add it.", "after": "API"}}
+	if _, err := s.executeMCPFactory(ctx, write, "reet_start_outcome", start); err != nil {
+		t.Fatal(err)
+	}
+	rows, _ := s.st.GafferOutcomesFor(user.ID)
+	o := rows[0]
+	if o.Sessions[0].After != "" || o.Sessions[1].After != o.Sessions[0].Key {
+		t.Fatalf("started: %+v", o.Sessions)
+	}
+	order := func(after string) string {
+		return "---\nreet: work-order/1\ncontinues: " + o.ID + "\n---\n\n## Pipeline: Docs\n\nafter: " + after + "\n\nWrite them.\n"
+	}
+	add := func(after string) error {
+		_, err := s.executeMCPFactory(ctx, write, "reet_add_pipelines", map[string]any{"outcome_id": o.ID, "confirm": true, "work_order": order(after)})
+		return err
+	}
+	out, err := s.executeMCPFactory(ctx, write, "reet_check_work_order", map[string]any{"work_order": order("Button")})
+	if err != nil || out["ok"] != true || out["plan"].([]map[string]any)[0]["after"] != "Button" {
+		t.Fatalf("check: %v %v", out, err)
+	}
+	if out, err = s.executeMCPFactory(ctx, write, "reet_check_work_order", map[string]any{"work_order": order("Nowhere")}); err != nil || out["ok"] != false {
+		t.Fatalf("check of a title nobody has: %v %v", out, err)
+	}
+	if err = add("Nowhere"); err == nil {
+		t.Fatal("a pipeline that waits for nobody was added")
+	}
+	if err = add("Button"); err != nil {
+		t.Fatal(err)
+	}
+	if o, err = s.st.GafferOutcomeFor(user.ID, o.ID); err != nil || len(o.Sessions) != 3 || o.Sessions[2].After != o.Sessions[1].Key {
+		t.Fatalf("added: %+v %v", o.Sessions, err)
+	}
+}

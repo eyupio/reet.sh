@@ -21,7 +21,7 @@ sent back and what its agents said it cost, and can follow each figure back to w
 | Slice | Handoff entry | State |
 | --- | --- | --- |
 | 6-1 One delivery's time, waits, send-backs and cost, on its pipeline | DELIVERY-FIGURES-6 | Merged in #1421 |
-| 6-2 The Factory section on the Usage page | USAGE-FACTORY-6 | Merged in #PRNUM |
+| 6-2 The Factory section on the Usage page | USAGE-FACTORY-6 | Merged in #1431 |
 | 6-3 The fixture: every figure is traced to its events, and a missing one is never zero | FIGURES-GATE-6 | Not started |
 | The supervised backlog, run by the person | | After 6-3 |
 

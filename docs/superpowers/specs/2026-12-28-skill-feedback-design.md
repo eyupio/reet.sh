@@ -1,6 +1,6 @@
 # Skills that improve from use
 
-Date: 28 December 2026. Status: waiting for approval.
+Date: 28 December 2026. Status: approved and built (SKILL-FEEDBACK-1).
 
 ## Why
 
@@ -44,7 +44,7 @@ timings, what worked, what was tried and rejected. The next run reads it before 
 ## What changes
 
 1. One section, the same words everywhere, in the 14 skills that do work. In `reet-faster-ci` it is a topic file,
-   `feedback.md`, because its `SKILL.md` is 103 bytes under the 12,000 that reet loads.
+   `feedback.md`, because its `SKILL.md` was 103 bytes under the 12,000 that reet loads.
 2. `.github/ISSUE_TEMPLATE/skill_feedback.yml`, for a person without `gh`: blank issues are switched off here.
 3. General fixes to the 14: a description that says when to use the skill, no "My skill" heading, evidence rules and a line
    against testing on production where missing, out-of-date facts, clashes between skills. Voice, passes and report file

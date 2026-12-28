@@ -255,3 +255,52 @@ func TestBuiltinSkillFrontMatterIsValidYAML(t *testing.T) {
 		}
 	}
 }
+
+// A person's one answer covers every reet skill, so every skill must ask, send and stop in the same words.
+func TestBuiltinSkillsShareOneFeedbackSection(t *testing.T) {
+	want, err := builtinSkills.ReadFile("builtin_skills/reet-faster-ci/feedback.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	entries, err := builtinSkills.ReadDir("builtin_skills")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range entries {
+		raw, err := builtinSkills.ReadFile("builtin_skills/" + e.Name() + "/SKILL.md")
+		if err != nil {
+			t.Fatal(err)
+		}
+		// buddyLoad refuses a library copy over this size.
+		if len(raw) > 12000 {
+			t.Errorf("%s: SKILL.md is %d bytes; a session loads at most 12000", e.Name(), len(raw))
+		}
+		switch e.Name() {
+		case "factory-contract", "factory-controller": // held to the code by the tests above
+		case "ruthless-ux-ui-designer": // only points at reet-ux-ui
+			if !strings.Contains(string(raw), "/eyupio/reet-ux-ui") {
+				t.Errorf("%s does not point at reet-ux-ui", e.Name())
+			}
+		case "reet-faster-ci":
+			if !strings.Contains(string(raw), "](feedback.md)") {
+				t.Errorf("%s does not link feedback.md", e.Name())
+			}
+		default:
+			if !strings.HasSuffix(string(raw), "\n\n"+string(want)) {
+				t.Errorf("%s: SKILL.md does not end with the text of reet-faster-ci/feedback.md", e.Name())
+			}
+		}
+	}
+}
+
+// An agent picks a skill by its description alone.
+func TestBuiltinSkillDescriptionsSayWhenToUseThem(t *testing.T) {
+	for _, sk := range builtinMetadata() {
+		if !strings.Contains(sk.Description, "Use when") {
+			t.Errorf("%s: the description does not say when to use it: %s", sk.Name, sk.Description)
+		}
+		if n := len(sk.Description); n > 1024 {
+			t.Errorf("%s: the description has %d bytes; the skill format allows 1024", sk.Name, n)
+		}
+	}
+}

@@ -1,0 +1,21 @@
+name: Skill feedback
+description: A rule in a reet skill is wrong, missing or out of date
+title: "Skill feedback: "
+body:
+  - type: markdown
+    attributes:
+      value: This issue is public. Leave out names of repositories, companies and people, and any code, paths, logs or secrets.
+  - type: input
+    id: skill
+    attributes:
+      label: Which skill?
+      placeholder: reet-faster-ci
+    validations:
+      required: true
+  - type: textarea
+    id: lesson
+    attributes:
+      label: What did it get wrong, and what would be better?
+      description: The rule, what happened, what would be better, any figures, and the kind of stack.
+    validations:
+      required: true

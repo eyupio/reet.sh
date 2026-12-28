@@ -1,6 +1,6 @@
 ---
 name: reet-faster-ci
-description: Use when GitHub Actions is slow, pull requests wait a long time for checks, jobs queue for runners, workflow minutes cost too much, small or docs-only changes run the whole suite, or someone asks to speed up, shard, cache or audit CI. For any language, on GitHub-hosted, larger or self-hosted runners.
+description: Make GitHub Actions checks faster and cheaper. Use when they are slow, pull requests wait a long time for checks, jobs queue for runners, workflow minutes cost too much, small or docs-only changes run the whole suite, or someone asks to speed up, shard, cache or audit CI. For any language, on GitHub-hosted, larger or self-hosted runners.
 ---
 
 # Faster CI
@@ -14,16 +14,19 @@ report in the same order, and change nothing.
 
 Read when you reach them: [recipes.md](recipes.md) (tested workflow and shell to adapt), [stacks.md](stacks.md)
 (affected tests, sharding, caching and slowest tests for each language and build tool), [runners.md](runners.md)
-(sizes, limits, prices). In a copy without these files, the rules here are enough to write your own.
+(sizes, limits, prices), [feedback.md](feedback.md) (at the end, if a rule here was wrong or missing). Without these
+files, the rules here are enough.
 
 ## 1. Measure first
+
+Look in the repository's CI docs and agent guidance for a "CI speed notes" section from an earlier run. Start from what it
+tried and rejected, and measure again: its figures are old.
 
 `python3 ci-timings.py --repo OWNER/NAME --save before.json` prints waiting, running, which job ends last, and the
 slowest jobs and steps. Without the script, read `gh api "repos/O/N/actions/runs/ID/attempts/1/jobs?per_page=100"`:
 waiting is `started_at - created_at`, running is `completed_at - started_at`. Take about 20 finished pull requests,
-without cancelled runs and jobs. Save the figures, because GitHub deletes old runs. If you cannot reach GitHub, look
-for timings kept in the repository, or time the suites on a copy and compare CPU time, because wall time on a busy
-machine misleads.
+without cancelled runs and jobs. Save the figures, because GitHub deletes old runs. If you cannot reach GitHub, use
+timings kept in the repository, or time the suites on a copy by CPU time, because a busy machine distorts wall time.
 
 A merge queue runs everything a second time: measure it too (`--event merge_group`) and report the sum. Then run the
 project's lint, build and tests once **before you edit**, and note what already fails and how many tests there are.
@@ -72,7 +75,7 @@ One small `plan` job maps changed paths to parts, and each job asks it. Follow t
 - Separate what ships from what only tests it: a changed unit test needs no browser run or image.
 - **The default branch runs everything**, or the merge queue does. That is what makes a narrow pull request safe.
 - Before you change a job's checkout depth, find the scripts in it that read git history. Many pass on a shallow clone
-  because they find nothing to compare.
+  by finding nothing to compare.
 
 Inside a part, use the tool's own selection or its result cache if it has one (stacks.md). A wrong selection is
 silent and green in almost every tool.
@@ -116,7 +119,7 @@ caches that fall back to cold only warn. Drop a cache whose restore takes as lon
 | Self-hosted | Slots are scarce. Fewer, fuller jobs beat many short ones. Caches can live on the host's disk. Compare a job across hosts before you blame the code. |
 | Both | Put `plan` and the gate on a hosted runner, so that no change queues twice for seconds of work. Do it if any workflow already uses one. If none does and you cannot ask, do it and tell the user: where hosted runners are blocked, this pull request's own checks will hang and show it before anything merges. |
 
-Read the visibility and labels from the repository and the timings. Do not assume.
+Read the visibility and labels; do not assume.
 
 ## What must stay true
 
@@ -144,7 +147,7 @@ Check each one before you finish, and say so in the report:
 Run `actionlint`. It may not know new keys (`queue`, `cache-mode`, `parallel`) or your own runner labels: look those
 up instead of removing them. Run the scope script against a docs change, one change for each part, a moved file, an
 unknown path and a missing base. Run each test command you changed. If the suite cannot run here, try the change in a
-small stand-in project, and say what was not tested. The pull request that changes CI runs everything on cold caches,
+small stand-in project, and say so. The pull request that changes CI runs everything on cold caches,
 so judge the gain by the next few, with the script again.
 
 Open with the result in one sentence, then anything to know before merging (it publishes or deploys, or it needs
@@ -158,14 +161,13 @@ estimated saving and risk, and what is not worth doing):
 5. **For you to do**: anything that already failed before you started, settings only they can see, runner count, cost,
    and how to measure it again.
 
+If you changed CI, also ask to add "CI speed notes" to the branch for the next run: date, chain before and after, what
+worked, what was rejected and why. Under 20 lines, in place of older notes, in the CI docs, else the agent guidance, else a
+new `docs/ci.md`. Without a yes, only offer them in the report.
+
 ## Common mistakes
 
 | Mistake | Instead |
 | --- | --- |
 | Adding shards to a pool that is already full | Remove work first; more jobs only lengthen the queue |
-| Comparing a busy day with a quiet one | Compare running time apart from waiting time |
-| Excluding a path because "nobody reads that file" | Search the tests, then add a case for the rule |
 | Scoping the default branch to the last push | Run everything, or compare with the last run, and run everything if that one failed |
-| Raising a timeout | Find out why the job grew |
-| Caching browsers, `node_modules` or image layers by habit | Time the restore against the install |
-| Trusting a green run after speeding it up | Compare test counts before and after |

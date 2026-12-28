@@ -77,7 +77,7 @@ func (s *server) ticketList(w http.ResponseWriter, r *http.Request) {
 	}
 	tickets, err := s.st.TicketsFor(s.uid(r), s.role(r), filter)
 	if err != nil {
-		writeErr(w, http.StatusInternalServerError, err.Error())
+		writeFault(w, "could not read the tickets", err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"tickets": tickets})
@@ -124,7 +124,7 @@ func (s *server) ticketAccess(w http.ResponseWriter, r *http.Request) (store.Tic
 		return store.Ticket{}, store.User{}, false
 	}
 	if err != nil {
-		writeErr(w, http.StatusInternalServerError, err.Error())
+		writeFault(w, "could not read the tickets", err)
 		return store.Ticket{}, store.User{}, false
 	}
 	u := s.currentUser(r)
@@ -151,7 +151,7 @@ func (s *server) ticketDetail(w http.ResponseWriter, r *http.Request) {
 	}
 	messages, err := s.st.TicketMessages(t.ID, false)
 	if err != nil {
-		writeErr(w, http.StatusInternalServerError, err.Error())
+		writeFault(w, "could not read the tickets", err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"ticket": t, "messages": messages})
@@ -207,7 +207,7 @@ func (s *server) ticketClose(w http.ResponseWriter, r *http.Request) {
 	}
 	if t.Status != store.TicketClosed {
 		if err := s.st.SetTicketStatus(t.ID, store.TicketClosed); err != nil {
-			writeErr(w, http.StatusInternalServerError, err.Error())
+			writeFault(w, "could not change the tickets", err)
 			return
 		}
 	}
@@ -228,12 +228,12 @@ func (s *server) adminTicketQueue(w http.ResponseWriter, r *http.Request) {
 	}
 	tickets, err := s.st.TicketsFor(s.uid(r), s.role(r), filter)
 	if err != nil {
-		writeErr(w, http.StatusInternalServerError, err.Error())
+		writeFault(w, "could not read the tickets", err)
 		return
 	}
 	counts, err := s.st.TicketCounts()
 	if err != nil {
-		writeErr(w, http.StatusInternalServerError, err.Error())
+		writeFault(w, "could not read the tickets", err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"tickets": tickets, "counts": counts})
@@ -251,12 +251,12 @@ func (s *server) adminTicketDetail(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err != nil {
-		writeErr(w, http.StatusInternalServerError, err.Error())
+		writeFault(w, "could not read the tickets", err)
 		return
 	}
 	messages, err := s.st.TicketMessages(t.ID, true)
 	if err != nil {
-		writeErr(w, http.StatusInternalServerError, err.Error())
+		writeFault(w, "could not read the tickets", err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"ticket": t, "messages": messages})
@@ -289,7 +289,7 @@ func (s *server) adminTicketMessage(w http.ResponseWriter, r *http.Request, inte
 		return
 	}
 	if err != nil {
-		writeErr(w, http.StatusInternalServerError, err.Error())
+		writeFault(w, "could not read the tickets", err)
 		return
 	}
 	u := s.currentUser(r)

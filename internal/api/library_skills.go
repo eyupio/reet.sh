@@ -81,7 +81,7 @@ func (s *server) list(w http.ResponseWriter, r *http.Request) {
 		skills, err = s.withLibraryOnlySkills(s.uid(r), filter, skills, &counts)
 	}
 	if err != nil {
-		writeErr(w, 500, err.Error())
+		writeFault(w, "could not read your library", err)
 		return
 	}
 	if compact {
@@ -310,7 +310,7 @@ func (s *server) add(w http.ResponseWriter, r *http.Request) {
 		existed, err = s.st.LiveLibrarySkillFor(s.uid(r), "", rf.ID)
 	}
 	if err != nil {
-		writeErr(w, 500, err.Error())
+		writeFault(w, "could not read your library", err)
 		return
 	}
 	var sk store.Skill
@@ -326,7 +326,7 @@ func (s *server) add(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err != nil {
-		writeErr(w, 500, err.Error())
+		writeFault(w, "could not change your library", err)
 		return
 	}
 	s.enqueue(rf)
@@ -352,7 +352,7 @@ func (s *server) patch(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err != nil {
-		writeErr(w, 500, err.Error())
+		writeFault(w, "could not change your library", err)
 		return
 	}
 	action, detail := patchEvent(sk, in.Patch)

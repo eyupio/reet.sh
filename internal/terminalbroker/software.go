@@ -40,7 +40,7 @@ func (b *Broker) SoftwareApply(ctx context.Context, uid int64, agentID string, i
 		return terminalproto.SoftwareApplyResult{}, err
 	}
 	caps, err := b.st.RemoteCapabilitiesFor(uid, agentID)
-	if err != nil || caps.Generation != p.Generation {
+	if err != nil || caps.Generation != p.Generation || !b.mayChange(uid) {
 		return terminalproto.SoftwareApplyResult{}, ErrNotSent
 	}
 	if !caps.Capabilities.SoftwareApply {

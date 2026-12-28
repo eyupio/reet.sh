@@ -226,7 +226,7 @@ func (s *server) importSkills(w http.ResponseWriter, r *http.Request) {
 	// Resolve legacy names once before IDs, pruning and inventories are computed.
 	aliases, err := s.st.MachineAliasesFor(s.uid(r))
 	if err != nil {
-		writeErr(w, 500, err.Error())
+		writeFault(w, "could not read the machines", err)
 		return
 	}
 	canonicalize := func(host string) string {
@@ -388,12 +388,12 @@ func (s *server) importSkills(w http.ResponseWriter, r *http.Request) {
 func (s *server) environments(w http.ResponseWriter, r *http.Request) {
 	envs, err := s.st.SyncEnvironmentsFor(s.uid(r))
 	if err != nil {
-		writeErr(w, 500, err.Error())
+		writeFault(w, "could not read the machines", err)
 		return
 	}
 	machines, err := s.st.GroupMachinesFor(s.uid(r), envs)
 	if err != nil {
-		writeErr(w, 500, err.Error())
+		writeFault(w, "could not read the machines", err)
 		return
 	}
 	q := r.URL.Query()

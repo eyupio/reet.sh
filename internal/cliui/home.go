@@ -11,6 +11,8 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
+
+	"github.com/eyupio/reet.sh/internal/quote"
 )
 
 type menuState struct {
@@ -381,7 +383,7 @@ func QuoteArgs(args []string) string {
 			words = append(words, arg)
 			continue
 		}
-		words = append(words, "'"+strings.ReplaceAll(arg, "'", "'\\''")+"'")
+		words = append(words, quote.Shell(arg))
 	}
 	return strings.Join(words, " ")
 }

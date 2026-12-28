@@ -38,7 +38,7 @@ func (s *server) yoloSetting() (yoloSettingView, error) {
 func (s *server) yoloSettingGet(w http.ResponseWriter, r *http.Request) {
 	out, err := s.yoloSetting()
 	if err != nil {
-		writeErr(w, http.StatusInternalServerError, err.Error())
+		writeFault(w, "could not read the YOLO setting", err)
 		return
 	}
 	writeJSON(w, http.StatusOK, out)
@@ -66,7 +66,7 @@ func (s *server) yoloSettingPut(w http.ResponseWriter, r *http.Request) {
 		yoloSettingByKey: name,
 		yoloSettingAtKey: strconv.FormatInt(at, 10),
 	}); err != nil {
-		writeErr(w, http.StatusInternalServerError, err.Error())
+		writeFault(w, "could not change the YOLO setting", err)
 		return
 	}
 	action := "yolo-disallowed"
@@ -76,7 +76,7 @@ func (s *server) yoloSettingPut(w http.ResponseWriter, r *http.Request) {
 	s.eventRequest(r, action, "", map[string]any{"allowed": *in.Allowed})
 	out, err := s.yoloSetting()
 	if err != nil {
-		writeErr(w, http.StatusInternalServerError, err.Error())
+		writeFault(w, "could not read the YOLO setting", err)
 		return
 	}
 	writeJSON(w, http.StatusOK, out)

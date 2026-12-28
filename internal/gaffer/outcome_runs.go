@@ -1937,6 +1937,15 @@ func (s *Service) runOutcomeSession(ctx context.Context, o store.GafferOutcome, 
 	}
 	// A pipeline that works in a microVM of its own gets it before its first session starts.
 	if o.EachInVM && item.SessionID == "" && item.UnsureRequest == "" {
+		// The account is read before the VM is made, as it is again before the session starts.
+		if _, err := s.chatPrincipal(uid); err != nil {
+			wrote := false
+			after, err := s.outcomeStep(uid, o.ID, setOutcomeSession(item.Key, "failed", "Not started: this account can no longer start sessions.", &wrote, nil))
+			if err == nil && wrote {
+				s.auditPipeline(after, item.Key)
+			}
+			return err == nil
+		}
 		if needsVM(o, item) {
 			// Making a VM is the machine's work too, so it waits for the pipeline's turn.
 			placed, proceed := s.takePlace(ctx, o, item)

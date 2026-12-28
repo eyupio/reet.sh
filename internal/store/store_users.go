@@ -1290,11 +1290,7 @@ func (s *Store) RestoreSnapshotFor(userID int64, snapshot Snapshot) (skipped []s
 					userID, k.ID, tagID, source, b2i(&tag.Hidden)); err != nil {
 					return err
 				}
-				if source == "topic" {
-					if _, err := tx.Exec(`INSERT OR IGNORE INTO topic_skills(tag_id,skill_id) VALUES(?,?)`, tagID, k.ID); err != nil {
-						return err
-					}
-				}
+				// topic_skills is every account's, so a snapshot never writes it: only the topic sync does.
 			}
 			for _, tag := range k.HiddenTags {
 				tagID, err := upsertTagTx(tx, tag.Name)
@@ -1542,15 +1538,90 @@ func (s *Store) UpdateUserRole(id int64, role string) error {
 	return nil
 }
 
-func (s *Store) SetUserPassword(id int64, hash string) error {
-	res, err := s.db.Exec(`UPDATE users SET password_hash=? WHERE id=?`, hash, id)
+// UpdateUserAccess changes an account's role, whether it is disabled, or both, in one transaction; nil leaves that one
+// as it is. Disabling also ends every session, which it returns, and revokes every token.
+func (s *Store) UpdateUserAccess(id int64, role *string, disabled *bool) (ended []string, err error) {
+	if role != nil && *role != "owner" && *role != "admin" && *role != "member" && *role != "viewer" {
+		return nil, errors.New("invalid role")
+	}
+	err = s.withTx(func(tx *sql.Tx) error {
+		if role != nil {
+			if err := changeUserTx(tx, `UPDATE users SET role=? WHERE id=?`, *role, id); err != nil {
+				return err
+			}
+		}
+		if disabled == nil {
+			return nil
+		}
+		if !*disabled {
+			return changeUserTx(tx, `UPDATE users SET disabled_at=? WHERE id=?`, 0, id)
+		}
+		if err := changeUserTx(tx, `UPDATE users SET disabled_at=? WHERE id=?`, now(), id); err != nil {
+			return err
+		}
+		if ended, err = endSessionsTx(tx, id, ""); err != nil {
+			return err
+		}
+		return revokeUserTokensTx(tx, id)
+	})
+	return ended, err
+}
+
+// execer is the database or a transaction on it.
+type execer interface {
+	Exec(query string, args ...any) (sql.Result, error)
+}
+
+func changeUserTx(tx *sql.Tx, update string, args ...any) error {
+	res, err := tx.Exec(update, args...)
 	if err != nil {
 		return err
 	}
 	if n, _ := res.RowsAffected(); n == 0 {
 		return ErrNotFound
 	}
-	return s.DeleteUserSessions(id)
+	return nil
+}
+
+// endSessionsTx deletes an account's sessions but keep, and returns their ids, so that what hangs off them can be closed.
+func endSessionsTx(tx *sql.Tx, userID int64, keep string) ([]string, error) {
+	rows, err := tx.Query(`DELETE FROM sessions WHERE user_id=? AND id<>? RETURNING id`, userID, keep)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var ids []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		ids = append(ids, id)
+	}
+	return ids, rows.Err()
+}
+
+// CanChangeMachines reports whether the account may have reet change anything on its machines: it is there, not
+// disabled and not read-only.
+func (s *Store) CanChangeMachines(userID int64) (bool, error) {
+	var can bool
+	err := s.db.QueryRow(`SELECT EXISTS(SELECT 1 FROM users WHERE id=? AND disabled_at=0 AND role<>'viewer')`, userID).Scan(&can)
+	return can, err
+}
+
+// SetUserPassword sets the password an administrator reset, ends every session, which it returns, and revokes every
+// token, in one transaction.
+func (s *Store) SetUserPassword(id int64, hash string) (ended []string, err error) {
+	err = s.withTx(func(tx *sql.Tx) error {
+		if err := changeUserTx(tx, `UPDATE users SET password_hash=? WHERE id=?`, hash, id); err != nil {
+			return err
+		}
+		if ended, err = endSessionsTx(tx, id, ""); err != nil {
+			return err
+		}
+		return revokeUserTokensTx(tx, id)
+	})
+	return ended, err
 }
 
 // ErrNotOwner means the account asking to hand over ownership no longer has it.

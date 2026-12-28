@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/eyupio/reet.sh/internal/quote"
 	"github.com/eyupio/reet.sh/internal/terminalproto"
 	"golang.org/x/sys/unix"
 )
@@ -66,7 +67,7 @@ func paneLogCommand(path string) (string, error) {
 	if strings.Contains(binary, "#[") || strings.Contains(path, "#[") {
 		return "", fmt.Errorf("%w: tmux cannot be given a path that holds #[", ErrUnsafePath)
 	}
-	command := "exec " + shellQuoteLiteral(binary) + " " + PaneLogCopyCommand + " " + strconv.FormatInt(paneLogMaxBytes, 10) + " " + shellQuoteLiteral(path)
+	command := "exec " + quote.Shell(binary) + " " + PaneLogCopyCommand + " " + strconv.FormatInt(paneLogMaxBytes, 10) + " " + quote.Shell(path)
 	return strings.NewReplacer("#", "##", "%", "%%").Replace(command), nil
 }
 

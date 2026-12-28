@@ -438,6 +438,8 @@ func sentenceNoCopy(machine string, projectWork bool) string {
 	return "Update reet on " + machine + " to copy folders into VMs."
 }
 
+const sentenceReadOnlyNow = "This account is read-only now, so nothing was started."
+
 func sentenceRepoCloneOld(machine string) string {
 	return "Update reet on " + machine + " to add projects from GitHub. It also needs git and the GitHub CLI."
 }
@@ -561,6 +563,8 @@ func (s *server) saveCloned(job cloneJob, result terminalproto.RepoCloneResult) 
 // owner/name as the person wrote it.
 func cloneRefusal(err error, result terminalproto.RepoCloneResult, machine, repo string) (code, sentence string) {
 	switch {
+	case errors.Is(err, terminalbroker.ErrReadOnly):
+		return "read_only", sentenceReadOnlyNow
 	case errors.Is(err, terminalbroker.ErrRepoCloneUnsupported):
 		return "repo_clone_unsupported", sentenceRepoCloneOld(machine)
 	case errors.Is(err, terminalbroker.ErrOffline):

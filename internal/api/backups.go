@@ -79,7 +79,7 @@ func (s *server) adminBackups(w http.ResponseWriter, r *http.Request) {
 	}
 	view, err := svc.Status(r.Context(), adminOwner())
 	if err != nil {
-		writeErr(w, 500, err.Error())
+		writeFault(w, "could not read the backups", err)
 		return
 	}
 	writeJSON(w, 200, view)
@@ -144,7 +144,7 @@ func (s *server) adminBackupRemotes(w http.ResponseWriter, r *http.Request) {
 	}
 	view, err := svc.Status(r.Context(), adminOwner())
 	if err != nil {
-		writeErr(w, 500, err.Error())
+		writeFault(w, "could not read the backups", err)
 		return
 	}
 	writeJSON(w, 200, map[string]any{"remotes": view.Remotes})
@@ -253,7 +253,7 @@ func (s *server) userBackups(w http.ResponseWriter, r *http.Request) {
 	}
 	view, err := svc.Status(r.Context(), s.uid(r))
 	if err != nil {
-		writeErr(w, 500, err.Error())
+		writeFault(w, "could not read the backups", err)
 		return
 	}
 	writeJSON(w, 200, view)
@@ -288,7 +288,7 @@ func (s *server) userBackupRemotes(w http.ResponseWriter, r *http.Request) {
 	}
 	view, err := svc.Status(r.Context(), s.uid(r))
 	if err != nil {
-		writeErr(w, 500, err.Error())
+		writeFault(w, "could not read the backups", err)
 		return
 	}
 	writeJSON(w, 200, map[string]any{"remotes": view.Remotes})
@@ -421,7 +421,7 @@ func (s *server) saveBackupSettings(w http.ResponseWriter, r *http.Request, svc 
 	}
 	current, err := svc.Settings(r.Context(), ownerID)
 	if err != nil {
-		writeErr(w, 500, err.Error())
+		writeFault(w, "could not read the backup settings", err)
 		return
 	}
 	every, keep := current.EverySeconds, current.Keep
@@ -595,7 +595,7 @@ func (s *server) downloadBackup(w http.ResponseWriter, r *http.Request, svc *bac
 	if r.URL.Query().Get("format") == "zip" {
 		packed, err := zipBackup(id, payload)
 		if err != nil {
-			writeErr(w, 500, err.Error())
+			writeFault(w, "could not pack that backup", err)
 			return
 		}
 		name := id + ".zip"
@@ -689,7 +689,7 @@ func (s *server) adminImportPending(w http.ResponseWriter, r *http.Request) {
 	}
 	rep, err := backup.PendingImport(s.st.Dir())
 	if err != nil {
-		writeErr(w, 500, err.Error())
+		writeFault(w, "could not read the backups", err)
 		return
 	}
 	out := map[string]any{"pending": rep}
@@ -748,7 +748,7 @@ func (s *server) adminImportStage(w http.ResponseWriter, r *http.Request) {
 		if name == "file" {
 			f, err := os.CreateTemp(s.st.Dir(), ".reet-upload-*")
 			if err != nil {
-				writeErr(w, 500, err.Error())
+				writeFault(w, "could not take the upload", err)
 				return
 			}
 			upload = f.Name()
@@ -826,7 +826,7 @@ func (s *server) adminImportCancel(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := backup.CancelImport(s.st.Dir()); err != nil {
-		writeErr(w, 500, err.Error())
+		writeFault(w, "could not cancel the restore", err)
 		return
 	}
 	s.event(s.uid(r), "backup", "backup-import-cancelled", "", nil)

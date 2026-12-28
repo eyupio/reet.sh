@@ -11,7 +11,7 @@ import (
 func (s *server) tags(w http.ResponseWriter, r *http.Request) {
 	tags, err := s.st.ListTagsFor(s.uid(r))
 	if err != nil {
-		writeErr(w, 500, err.Error())
+		writeFault(w, "could not read the tags", err)
 		return
 	}
 	writeJSON(w, 200, map[string]any{"tags": tags})
@@ -32,7 +32,7 @@ func (s *server) skillTags(w http.ResponseWriter, r *http.Request) {
 	}
 	// Tags go only on a skill in the person's own library; check before writing anything.
 	if _, ok, err := s.st.GetFor(s.uid(r), in.ID); err != nil {
-		writeErr(w, 500, err.Error())
+		writeFault(w, "could not read the tags", err)
 		return
 	} else if !ok {
 		writeErr(w, 404, "skill not found")
@@ -40,19 +40,19 @@ func (s *server) skillTags(w http.ResponseWriter, r *http.Request) {
 	}
 	if len(in.Add) > 0 {
 		if err := s.st.AddSkillTagsFor(s.uid(r), in.ID, in.Add); err != nil {
-			writeErr(w, 500, err.Error())
+			writeFault(w, "could not change the tags", err)
 			return
 		}
 	}
 	for _, id := range in.Remove {
 		if err := s.st.RemoveSkillTagFor(s.uid(r), in.ID, id); err != nil {
-			writeErr(w, 500, err.Error())
+			writeFault(w, "could not change the tags", err)
 			return
 		}
 	}
 	sk, ok, err := s.st.GetFor(s.uid(r), in.ID)
 	if err != nil {
-		writeErr(w, 500, err.Error())
+		writeFault(w, "could not read the tags", err)
 		return
 	}
 	if !ok {
@@ -78,7 +78,7 @@ func (s *server) tagMany(w http.ResponseWriter, r *http.Request) {
 	}
 	n, err := s.st.TagManyFor(s.uid(r), in.IDs, in.Add, in.Remove)
 	if err != nil {
-		writeErr(w, 500, err.Error())
+		writeFault(w, "could not change the tags", err)
 		return
 	}
 	s.eventRequest(r, "bulk-tag", "", map[string]any{"count": n, "added": in.Add, "removed": in.Remove})
@@ -93,6 +93,10 @@ func (s *server) renameTag(w http.ResponseWriter, r *http.Request) {
 	if !decode(w, r, &in) {
 		return
 	}
+	if strings.TrimSpace(in.Name) == "" {
+		writeErr(w, 400, "tag name is required")
+		return
+	}
 	err := s.st.RenameTag(in.ID, in.Name)
 	if errors.Is(err, store.ErrNotFound) {
 		writeErr(w, 404, "tag not found")
@@ -103,7 +107,7 @@ func (s *server) renameTag(w http.ResponseWriter, r *http.Request) {
 			writeErr(w, 409, "that tag already exists")
 			return
 		}
-		writeErr(w, 500, err.Error())
+		writeFault(w, "could not rename that tag", err)
 		return
 	}
 	s.eventRequest(r, "tag-rename", "", map[string]any{"name": in.Name})
@@ -119,7 +123,7 @@ func (s *server) mergeTags(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := s.st.MergeTags(in.From, in.Into); err != nil {
-		writeErr(w, 500, err.Error())
+		writeFault(w, "could not change the tags", err)
 		return
 	}
 	s.eventRequest(r, "tag-merge", "", map[string]any{"from": in.From, "into": in.Into})

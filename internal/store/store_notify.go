@@ -243,8 +243,19 @@ func (s *Store) NotificationPrefs(userID int64) (map[string]NotifyPref, error) {
 	return out, rows.Err()
 }
 
-// SetNotificationPref records one person's choice for one kind.
-func (s *Store) SetNotificationPref(userID int64, kind string, p NotifyPref) error {
+// SetNotificationPrefs records one person's choices, by kind: all of them or none.
+func (s *Store) SetNotificationPrefs(userID int64, prefs map[string]NotifyPref) error {
+	return s.withTx(func(tx *sql.Tx) error {
+		for kind, p := range prefs {
+			if err := setNotificationPref(tx, userID, kind, p); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}
+
+func setNotificationPref(tx *sql.Tx, userID int64, kind string, p NotifyPref) error {
 	validTarget := userID != 0 && kind != ""
 	if !validTarget || !validNotifyMode(p.Mode) {
 		return errors.New("a notification preference needs a person, a kind and a mode of immediate or none")
@@ -253,7 +264,7 @@ func (s *Store) SetNotificationPref(userID int64, kind string, p NotifyPref) err
 	if p.Enabled {
 		enabled = 1
 	}
-	_, err := s.db.Exec(`INSERT INTO notify_prefs(user_id,kind,enabled,mode,updated_at) VALUES(?,?,?,?,?)
+	_, err := tx.Exec(`INSERT INTO notify_prefs(user_id,kind,enabled,mode,updated_at) VALUES(?,?,?,?,?)
 		ON CONFLICT(user_id,kind) DO UPDATE SET enabled=excluded.enabled,mode=excluded.mode,updated_at=excluded.updated_at`,
 		userID, kind, enabled, p.Mode, now())
 	return err
@@ -282,8 +293,19 @@ func (s *Store) PlatformNotifyDefaults() (map[string]NotifyDefault, error) {
 	return out, rows.Err()
 }
 
-// SetPlatformNotifyDefault records the owner's default for one kind.
-func (s *Store) SetPlatformNotifyDefault(kind string, d NotifyDefault, by string) error {
+// SetPlatformNotifyDefaults records the owner's defaults, by kind: all of them or none.
+func (s *Store) SetPlatformNotifyDefaults(defaults map[string]NotifyDefault, by string) error {
+	return s.withTx(func(tx *sql.Tx) error {
+		for kind, d := range defaults {
+			if err := setPlatformNotifyDefault(tx, kind, d, by); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}
+
+func setPlatformNotifyDefault(tx *sql.Tx, kind string, d NotifyDefault, by string) error {
 	if kind == "" || !validNotifyMode(d.Mode) {
 		return errors.New("a platform default needs a kind and a mode of immediate or none")
 	}
@@ -297,7 +319,7 @@ func (s *Store) SetPlatformNotifyDefault(kind string, d NotifyDefault, by string
 	if d.Admin {
 		admin = 1
 	}
-	_, err := s.db.Exec(`INSERT INTO notify_platform_defaults(kind,enabled,mode,owner,admin,updated_at,updated_by) VALUES(?,?,?,?,?,?,?)
+	_, err := tx.Exec(`INSERT INTO notify_platform_defaults(kind,enabled,mode,owner,admin,updated_at,updated_by) VALUES(?,?,?,?,?,?,?)
 		ON CONFLICT(kind) DO UPDATE SET enabled=excluded.enabled,mode=excluded.mode,owner=excluded.owner,admin=excluded.admin,
 			updated_at=excluded.updated_at,updated_by=excluded.updated_by`,
 		kind, enabled, d.Mode, owner, admin, now(), by)

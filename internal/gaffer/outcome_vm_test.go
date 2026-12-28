@@ -1038,3 +1038,35 @@ func TestPipelinesAddedToAVMOutcomeNeedRoomFirst(t *testing.T) {
 		t.Fatalf("added with room: %v", err)
 	}
 }
+
+func TestAPipelineOfAnAccountMadeAViewerMakesNoVM(t *testing.T) {
+	r := outcomeFixture(t)
+	vms := &vmsFake{known: true, free: 5}
+	// Nothing runs while it is fenced, so the account is a viewer before the pipelines begin.
+	if _, err := r.st.SetFence(""); err != nil {
+		t.Fatal(err)
+	}
+	created := eachInVM(t, r, vms)
+	if err := r.st.UpdateUserRole(r.p.UserID, "viewer"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.st.LiftFence(); err != nil {
+		t.Fatal(err)
+	}
+	r.s.wakeOutcomes()
+	o := created
+	for end := time.Now().Add(15 * time.Second); o.State == "starting" && time.Now().Before(end); time.Sleep(5 * time.Millisecond) {
+		var err error
+		if o, err = r.st.GafferOutcomeFor(r.p.UserID, created.ID); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if vms.made != 0 || len(r.starter.asked()) != 0 {
+		t.Errorf("made %d VMs and started %d sessions", vms.made, len(r.starter.asked()))
+	}
+	for _, item := range o.Sessions {
+		if item.State != "failed" || item.SessionID != "" {
+			t.Errorf("%s is %s", item.Key, item.State)
+		}
+	}
+}

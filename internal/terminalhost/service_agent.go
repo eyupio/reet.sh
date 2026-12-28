@@ -6,6 +6,8 @@ import (
 	"os"
 	"runtime"
 	"strings"
+
+	"github.com/eyupio/reet.sh/internal/quote"
 )
 
 // InstallAgent installs monitoring and skill sync independently of terminal
@@ -17,7 +19,7 @@ func InstallAgent(ctx context.Context, plan ServicePlan) error {
 		}
 		binding := systemdExec([]string{"--config", plan.ConfigPath})
 		if runtime.GOOS == "darwin" {
-			binding = "<string>--config</string><string>" + xmlEscape(plan.ConfigPath) + "</string>"
+			binding = "<string>--config</string><string>" + quote.XML(plan.ConfigPath) + "</string>"
 		}
 		if !strings.Contains(string(data), binding) {
 			return errors.New("installed agent service belongs to another enrollment; inspect it locally")

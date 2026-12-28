@@ -480,7 +480,7 @@ func (s *server) retrySkillCopies(w http.ResponseWriter, r *http.Request) {
 	}
 	n, err := s.st.RetrySkillCopiesFor(s.uid(r), items, in.WithoutBlocked)
 	if err != nil {
-		writeErr(w, 500, err.Error())
+		writeFault(w, "could not change the skill copies", err)
 		return
 	}
 	// A written skill is copied from reet's own storage, so the page read after this already shows how it went.

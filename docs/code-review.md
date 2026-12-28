@@ -1,5 +1,13 @@
 # Reet code review — Pass A: correctness, security and data integrity
 
+## What came of it
+
+Each finding ends with its outcome. Fifteen are fixed, one of them (11) in
+part, in the same pull request as this review. Finding 13 has its test but not
+its restructuring, and 14 and 15 are not done. The findings themselves are as
+they were written against `abe84f45`, so their line numbers and the statements
+that nothing was changed describe the review, not the code after it.
+
 ## Scope and method
 
 First review pass over the default branch (`main` at `abe84f45`), following the
@@ -69,6 +77,13 @@ background runner check that the owning account is still an active writer
 before calling a machine. Add a regression test for demoting an account with a
 running software or clone job.
 
+**Outcome: fixed.** The broker refuses to make a VM, clone a repository, change
+software or apply a setup for an account that is a viewer by then, a pipeline
+checks the account before it makes a VM, and a change to viewer (by an
+administrator or by a sign-in group) stops the account's starts. A clone that a
+machine was already sent finishes and is recorded, and removals stay allowed so
+that what was made can be cleaned up.
+
 #### 2. Credential-change paths swallow session/token revocation failures and report success
 
 **Where:** `internal/api/profile.go:403-413`, `internal/api/admin_users.go:182-189` (compare `internal/api/mail.go:414-426`)
@@ -95,6 +110,10 @@ query the session ids before deleting them and call `s.endSessions(ids)` (or
 `terminals.RevokeSource`) so open bridges close at once, and emit the security
 notice on admin reset as the self-service reset does.
 
+**Outcome: fixed.** The password, the sessions and the tokens change in one
+transaction, open terminals close at once, and an administrator's reset sends
+the security notice.
+
 ### Minor
 
 #### 3. `mcpSettings` applies earlier changes before refusing a viewer's Factory fields
@@ -119,6 +138,10 @@ transaction. If viewer access to the `enabled`/browser flags is not intended,
 wrap the route in `requireWriter` and keep the read-only viewer behaviour for
 `mcpStatus`.
 
+**Outcome: fixed.** The Factory fields are refused first, and the settings are
+saved in one transaction. What a viewer may switch is unchanged (see the open
+question below).
+
 #### 4. Profile name and profile settings are not saved together despite the comment
 
 **Where:** `internal/api/profile.go:319-332`
@@ -137,6 +160,8 @@ was applied.
 one transaction, or make the second write failure roll back the name; record
 the audit only after the transaction commits.
 
+**Outcome: fixed.** One transaction saves both.
+
 #### 5. Notification preference/default updates partially apply invalid requests
 
 **Where:** `internal/notify/notify.go:364-385` and `421-440`
@@ -154,6 +179,9 @@ order of entries.
 **Suggested fix:** Validate every entry first, then write all accepted entries
 in a single store transaction (a batch helper for preferences and defaults), so
 a refused save changes nothing.
+
+**Outcome: fixed.** Every entry is checked first, and one transaction saves
+them.
 
 #### 6. A crafted library restore can write global curated-topic mappings
 
@@ -175,6 +203,8 @@ used by other accounts, crossing the intended per-account ownership boundary.
 snapshot. Restore only the user's `skill_tags`; if a topic tag is to be
 recognised, validate it against the existing curated topic mapping instead of
 inserting into `topic_skills`.
+
+**Outcome: fixed.** A restore no longer writes `topic_skills`.
 
 #### 7. Ending or resetting browser sessions does not immediately revoke live terminal/chat bridges
 
@@ -200,6 +230,9 @@ miss in future changes.
 call `s.endSessions(ids)` from all session-ending/reset paths, or have the
 store return the deleted ids so the API layer can fence sources consistently.
 
+**Outcome: fixed.** The store returns the ids it ended, and every one of these
+paths passes them to `endSessions`.
+
 #### 8. Admin user update applies role and disabled changes as separate writes
 
 **Where:** `internal/api/admin_users.go:70-109`
@@ -220,6 +253,9 @@ not acknowledge.
 and session/token revocations in one store transaction (or at minimum write
 `disabled` first when both are supplied and document the partial-failure
 behaviour).
+
+**Outcome: fixed.** Both are checked first and saved in one transaction, with
+the sessions and tokens that disabling ends.
 
 ## Uncertain or decision-needed
 
@@ -305,6 +341,9 @@ add a check (for example in `mcp/test/export-tools.mjs` or a Go test reading
 `mcp_tools.json`) that every exported tool is named in `mcp/README.md` and that
 the counts in `docs/mcp.md` match the contract, or generate those counts.
 
+**Outcome: fixed.** Both pages match the contract, and
+`internal/api/mcp_docs_test.go` compares them with it.
+
 #### 10. `writeJSON` silently returns an empty body when marshalling fails
 
 **Where:** `internal/api/http_helpers.go:9-18`
@@ -322,6 +361,8 @@ JSON parse error with a 2xx status, and the server log has no trace of it.
 **Suggested fix:** On a marshal error, log the error and write a deliberate
 `500` JSON error instead of `WriteHeader(code)` with no body; add a unit test
 using a value that cannot be marshalled.
+
+**Outcome: fixed.** It logs the error and answers `500` with a JSON error.
 
 #### 11. Two JSON decoders with different validation and body limits
 
@@ -348,6 +389,12 @@ otherwise similar endpoints.
 route-appropriate limits (or rename the permissive helper and document why a
 route needs it), and add a test that trailing JSON is rejected.
 
+**Outcome: fixed in part.** `decode` now refuses anything after the first JSON
+value. It still accepts unknown fields, by choice: machines and pages from
+another version send fields that this one does not know, and refusing them would
+break an upgrade. Its comment says so and points new routes to
+`decodeStrictJSON`.
+
 #### 12. Security-sensitive quoting and escaping helpers are duplicated
 
 **Where:** POSIX single-quote helpers:
@@ -370,6 +417,8 @@ reviewers must remember to inspect every copy.
 **Suggested fix:** Put the shell-quoting helper and the systemd/XML escaping
 helpers in small shared packages (or one existing utility package) with
 table-driven tests, and replace the copies.
+
+**Outcome: fixed.** `internal/quote` holds the one copy of each, with tests.
 
 #### 13. Factory MCP permissions and tool metadata are re-listed by name in several places
 
@@ -402,6 +451,11 @@ embedded `mcp_tools.json` plus a small exceptions table. Split `runMCPFactory`
 into per-tool or per-group handlers, and add a test that every name in
 `mcp_tools.json` has exactly one classification.
 
+**Outcome: fixed in part.** A test checks that every tool in `mcp_tools.json` is
+classified exactly once and as its own annotation says. **Not done:** describing
+the tools in one table and splitting `runMCPFactory`, which is a restructuring
+for a pull request of its own.
+
 #### 14. Several core orchestration functions are 300 to 600 lines long
 
 **Where:** `internal/gaffer/outcome_runs.go:1900-2522`
@@ -424,6 +478,10 @@ inconsistent state transition when a new branch is added.
 persist, report/rollback) into helpers on the same package type, keeping the
 existing tests running throughout, and add focused tests for each extracted
 phase before changing behaviour.
+
+**Outcome: not done.** Splitting these functions changes no behaviour and
+touches the busiest code in the repository, so it is left for pull requests of
+their own.
 
 #### 15. `GafferOutcome.svelte` has grown into a 2,500-line multi-feature component
 
@@ -449,6 +507,9 @@ options, crew editor, results), passing state and callbacks; move pure
 derivations into `gafferOutcome.ts`-style modules covered by the existing
 node unit tests.
 
+**Outcome: not done.** As with finding 14, splitting the component is left for a
+pull request of its own.
+
 #### 16. Fifteen of the sixteen email templates have no render test
 
 **Where:** `internal/mail/templates.go:90-97` (`Templates`) and `:99-414`
@@ -469,6 +530,8 @@ instance.
 supplies representative `Data` containing a `Link` and HTML-sensitive
 characters, calls `Compose`, and asserts a non-empty subject and both bodies,
 the link in each body, and that `<script>` is escaped in HTML.
+
+**Outcome: fixed.** `internal/mail/templates_test.go` renders every template.
 
 #### 17. Most handlers bypass `writeFault` and return raw store errors
 
@@ -493,6 +556,10 @@ pattern is easy to copy into new handlers.
 reserve `writeErr` for intentional caller-facing refusals; consider a small
 test or static check that rejects `writeErr(..., err.Error())` in new code.
 
+**Outcome: fixed.** Handlers answer an unexpected fault through `writeFault`.
+Four backup actions in `backups.go` keep their own text, because it tells the
+owner what to put right, and a test keeps the list at those four.
+
 #### 18. Benchmark gate installs `benchstat@latest` on every run
 
 **Where:** `.github/workflows/benchmarks.yml:42-44`
@@ -509,6 +576,8 @@ to their diff.
 
 **Suggested fix:** Pin a specific `benchstat` version (and update it
 deliberately), as the other workflow actions are pinned.
+
+**Outcome: fixed.** The version is pinned.
 
 ## Scope of the second pass
 

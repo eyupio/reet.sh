@@ -12,6 +12,8 @@ import (
 	"strings"
 
 	"golang.org/x/term"
+
+	"github.com/eyupio/reet.sh/internal/quote"
 )
 
 const maxBytes = 16 << 10
@@ -53,7 +55,6 @@ func Validate(key, value string) error {
 	}
 	return nil
 }
-func quote(s string) string { return "'" + strings.ReplaceAll(s, "'", "'\\''") + "'" }
 func read(path string) (map[string]string, error) {
 	values := map[string]string{}
 	info, err := os.Lstat(path)
@@ -98,7 +99,7 @@ func read(path string) (map[string]string, error) {
 			return nil, errors.New("invalid client.env; use reet configure to manage defaults")
 		}
 		value := strings.ReplaceAll(raw[1:len(raw)-1], "'\\''", "'")
-		if quote(value) != raw {
+		if quote.Shell(value) != raw {
 			return nil, errors.New("invalid quoting in client.env")
 		}
 		if _, exists := values[key]; exists {
@@ -162,7 +163,7 @@ func Save(changes map[string]string) (string, error) {
 	b.WriteString("# reet CLI defaults; read as data, never executed. No tokens belong here.\n")
 	for _, key := range []string{"REET_VERSION", "REET_URL"} {
 		if value := values[key]; value != "" {
-			fmt.Fprintf(&b, "%s=%s\n", key, quote(value))
+			fmt.Fprintf(&b, "%s=%s\n", key, quote.Shell(value))
 		}
 	}
 	f, err := os.CreateTemp(dir, ".client-env-*")

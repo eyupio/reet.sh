@@ -161,7 +161,7 @@ func (s *server) skillPublish(w http.ResponseWriter, r *http.Request) {
 	}
 	username, err := s.st.PublishingUsername(uid)
 	if err != nil {
-		writeErr(w, 500, err.Error())
+		writeFault(w, "could not read your username", err)
 		return
 	}
 	// A skill the person wrote follows Write a skill's switch: its public

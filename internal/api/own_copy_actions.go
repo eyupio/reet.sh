@@ -66,7 +66,7 @@ func writeOwnCopyError(w http.ResponseWriter, err error) {
 	case errors.As(err, &refused):
 		writeErrCode(w, 409, errConflict, "", err.Error(), "")
 	case err != nil:
-		writeErr(w, 500, err.Error())
+		writeFault(w, "could not ask the machine for that change", err)
 	}
 }
 
@@ -103,7 +103,7 @@ func (s *server) ownCopyComparison(w http.ResponseWriter, r *http.Request) {
 	uid := s.uid(r)
 	desired, err := s.st.DesiredSkillsFor(uid, time.Now())
 	if err != nil {
-		writeErr(w, 500, err.Error())
+		writeFault(w, "could not read that copy", err)
 		return
 	}
 	var skill store.DesiredSkill
@@ -125,7 +125,7 @@ func (s *server) ownCopyComparison(w http.ResponseWriter, r *http.Request) {
 			if errors.Is(err, store.ErrPrivateSkillMissing) {
 				writeErr(w, 404, "This skill has no saved copy in your library yet.")
 			} else {
-				writeErr(w, 500, err.Error())
+				writeFault(w, "could not read that copy", err)
 			}
 			return
 		}
@@ -134,7 +134,7 @@ func (s *server) ownCopyComparison(w http.ResponseWriter, r *http.Request) {
 	out := ownCopyComparisonResponse{Folder: folder, Name: name, Changes: []ownCopyChange{}, LibraryRevision: skill.Revision, LibraryDigest: skill.Digest}
 	res, found, err := s.st.OwnCopyReadResultFor(uid, agentID, folder, name)
 	if err != nil {
-		writeErr(w, 500, err.Error())
+		writeFault(w, "could not read that copy", err)
 		return
 	}
 	switch {
@@ -218,7 +218,7 @@ func (s *server) useOwnCopyAsLibrary(w http.ResponseWriter, r *http.Request) {
 	uid := s.uid(r)
 	desired, err := s.st.DesiredSkillsFor(uid, time.Now())
 	if err != nil {
-		writeErr(w, 500, err.Error())
+		writeFault(w, "could not read that copy", err)
 		return
 	}
 	var skill store.DesiredSkill
@@ -239,7 +239,7 @@ func (s *server) useOwnCopyAsLibrary(w http.ResponseWriter, r *http.Request) {
 	}
 	res, found, err := s.st.OwnCopyReadResultFor(uid, in.AgentID, in.Folder, in.Name)
 	if err != nil {
-		writeErr(w, 500, err.Error())
+		writeFault(w, "could not read that copy", err)
 		return
 	}
 	if !found || res.Error != "" || res.Digest == "" || len(res.Files) == 0 {

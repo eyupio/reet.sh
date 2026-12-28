@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/eyupio/reet.sh/internal/clientconfig"
+	"github.com/eyupio/reet.sh/internal/quote"
 )
 
 func interactiveCommand(in io.Reader, out io.Writer) func(context.Context, string, ...string) error {
@@ -32,7 +33,7 @@ func terminalSetupCommand(d *deployment, state string) []string {
 func quotedCommand(args []string) string {
 	out := make([]string, len(args))
 	for i, arg := range args {
-		out[i] = shellQuote(arg)
+		out[i] = quote.Shell(arg)
 	}
 	return strings.Join(out, " ")
 }

@@ -52,12 +52,12 @@ func (s *server) notificationList(w http.ResponseWriter, r *http.Request) {
 	unreadOnly := r.URL.Query().Get("unread") == "1" || strings.EqualFold(r.URL.Query().Get("unread"), "true")
 	rows, err := s.st.NotificationsFor(s.uid(r), unreadOnly, limit)
 	if err != nil {
-		writeErr(w, http.StatusInternalServerError, err.Error())
+		writeFault(w, "could not read the notifications", err)
 		return
 	}
 	unread, err := s.st.UnreadNotifications(s.uid(r))
 	if err != nil {
-		writeErr(w, http.StatusInternalServerError, err.Error())
+		writeFault(w, "could not read the notifications", err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"notifications": rows, "unread": unread})
@@ -69,7 +69,7 @@ func (s *server) notificationCount(w http.ResponseWriter, r *http.Request) {
 	}
 	unread, err := s.st.UnreadNotifications(s.uid(r))
 	if err != nil {
-		writeErr(w, http.StatusInternalServerError, err.Error())
+		writeFault(w, "could not read the notifications", err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"unread": unread})
@@ -91,7 +91,7 @@ func (s *server) notificationRead(w http.ResponseWriter, r *http.Request) {
 		read = *in.Read
 	}
 	if _, err := s.st.MarkNotificationsRead(s.uid(r), in.IDs, read); err != nil {
-		writeErr(w, http.StatusInternalServerError, err.Error())
+		writeFault(w, "could not change the notifications", err)
 		return
 	}
 	unread, _ := s.st.UnreadNotifications(s.uid(r))
@@ -104,7 +104,7 @@ func (s *server) notificationPreferences(w http.ResponseWriter, r *http.Request)
 	}
 	views, err := s.notify.Preferences(s.role(r))
 	if err != nil {
-		writeErr(w, http.StatusInternalServerError, err.Error())
+		writeFault(w, "could not read the notifications", err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"preferences": views})
@@ -127,7 +127,7 @@ func (s *server) saveNotificationPreferences(w http.ResponseWriter, r *http.Requ
 	s.eventRequest(r, "notification-prefs", "", map[string]any{"changed": len(in.Preferences)})
 	views, err := s.notify.Preferences(s.role(r))
 	if err != nil {
-		writeErr(w, http.StatusInternalServerError, err.Error())
+		writeFault(w, "could not read the notifications", err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"preferences": views, "done": "Saved. Your choices apply to the next notification."})
@@ -139,7 +139,7 @@ func (s *server) notificationDefaults(w http.ResponseWriter, r *http.Request) {
 	}
 	views, err := s.notify.Defaults()
 	if err != nil {
-		writeErr(w, http.StatusInternalServerError, err.Error())
+		writeFault(w, "could not read the notifications", err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"defaults": views})
@@ -162,7 +162,7 @@ func (s *server) saveNotificationDefaults(w http.ResponseWriter, r *http.Request
 	s.eventRequest(r, "notification-defaults", "", map[string]any{"changed": len(in.Defaults)})
 	views, err := s.notify.Defaults()
 	if err != nil {
-		writeErr(w, http.StatusInternalServerError, err.Error())
+		writeFault(w, "could not read the notifications", err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"defaults": views, "done": "Saved. These are the defaults for everybody who has not chosen otherwise."})

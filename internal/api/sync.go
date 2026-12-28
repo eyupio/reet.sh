@@ -15,17 +15,17 @@ import (
 func (s *server) syncState(w http.ResponseWriter, r *http.Request) {
 	envs, err := s.st.SyncEnvironmentsFor(s.uid(r))
 	if err != nil {
-		writeErr(w, 500, err.Error())
+		writeFault(w, "could not read the machines", err)
 		return
 	}
 	machines, err := s.st.GroupMachinesFor(s.uid(r), envs)
 	if err != nil {
-		writeErr(w, 500, err.Error())
+		writeFault(w, "could not read the machines", err)
 		return
 	}
 	all, err := s.st.SyncAgentsWithVMsFor(s.uid(r))
 	if err != nil {
-		writeErr(w, 500, err.Error())
+		writeFault(w, "could not read the machines", err)
 		return
 	}
 	// VMs are listed apart, so that everything that reads the machines has none; Machines folds them under their host.
@@ -53,12 +53,12 @@ func (s *server) syncState(w http.ResponseWriter, r *http.Request) {
 	}
 	jobs, err := s.st.SyncJobsFor(s.uid(r))
 	if err != nil {
-		writeErr(w, 500, err.Error())
+		writeFault(w, "could not read the machines", err)
 		return
 	}
 	updateJobs, err := s.st.LatestUpdateJobsFor(s.uid(r))
 	if err != nil {
-		writeErr(w, 500, err.Error())
+		writeFault(w, "could not read the machines", err)
 		return
 	}
 	releases := agentupdate.Info{}
@@ -70,7 +70,7 @@ func (s *server) syncState(w http.ResponseWriter, r *http.Request) {
 func (s *server) forgetEnvironment(w http.ResponseWriter, r *http.Request) {
 	id := r.URL.Query().Get("id")
 	if err := s.st.ForgetEnvironmentFor(s.uid(r), id); err != nil {
-		writeErr(w, 500, err.Error())
+		writeFault(w, "could not change the machines", err)
 		return
 	}
 	s.eventRequest(r, "forget-environment", "", map[string]string{"environment": id})

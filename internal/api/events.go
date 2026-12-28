@@ -102,7 +102,7 @@ func (s *server) events(w http.ResponseWriter, r *http.Request) {
 		Before: before, After: after,
 	})
 	if err != nil {
-		writeErr(w, 500, err.Error())
+		writeFault(w, "could not read the activity", err)
 		return
 	}
 	out := map[string]any{"events": events, "has_more": hasMore, "next_before": nil, "next_after": nil}

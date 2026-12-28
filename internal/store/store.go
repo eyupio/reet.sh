@@ -1605,11 +1605,6 @@ func (s *Store) DeleteSession(id string) error {
 	return err
 }
 
-func (s *Store) DeleteUserSessions(userID int64) error {
-	_, err := s.db.Exec(`DELETE FROM sessions WHERE user_id=?`, userID)
-	return err
-}
-
 func (s *Store) PruneSessions(at int64) error {
 	_, err := s.db.Exec(`DELETE FROM sessions WHERE expires_at<=?`, at)
 	return err

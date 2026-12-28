@@ -2371,7 +2371,7 @@
     @keyframes trail-pulse{50%{transform:scale(.9);opacity:.8}}
   }
   @media(max-width:599px){.result-head{gap:10px;padding:12px}.result-head .objective{font-size:1.15rem}}
-  @media(prefers-reduced-motion:reduce){.steps li,.steps .n,.results li,.results a,.results a svg,.launch-meter i,.plan-rail i::after{transition:none}.results a:hover svg{transform:none}}
+  @media(prefers-reduced-motion:reduce){.steps li,.steps .n,.results li,.results a,.results a svg,.launch-meter i,.plan-rail > i::after{transition:none}.results a:hover svg{transform:none}}
   .plan-progress{position:relative;display:grid;grid-template-columns:auto minmax(0,1fr);gap:10px 12px;padding:14px 16px;border:1px solid color-mix(in srgb,var(--accent) 36%,var(--line));border-radius:14px;background:linear-gradient(135deg,color-mix(in srgb,var(--accent) 9%,var(--card)),var(--card) 68%);overflow:hidden}
   .plan-progress::after{content:'';position:absolute;inset:0;pointer-events:none;background:linear-gradient(105deg,transparent 30%,color-mix(in srgb,var(--accent) 14%,transparent) 50%,transparent 70%);transform:translateX(-100%)}
   .plan-progress.failed{border-color:color-mix(in srgb,var(--bad) 45%,var(--line));background:linear-gradient(135deg,color-mix(in srgb,var(--bad) 8%,var(--card)),var(--card) 68%)}
@@ -2379,12 +2379,12 @@
   .plan-aura{position:relative;z-index:1;align-self:start;line-height:0}
   .plan-body{position:relative;z-index:1;display:grid;gap:10px;min-width:0}
   .plan-rail{display:grid;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);gap:6px}
-  .plan-rail i{height:4px;border-radius:999px;background:color-mix(in srgb,var(--ink) 12%,transparent);overflow:hidden;position:relative}
-  .plan-rail i::after{content:'';position:absolute;inset:0;border-radius:inherit;background:var(--accent);transform:scaleX(0);transform-origin:left;transition:transform .45s var(--ease-out)}
-  .plan-rail i.done::after{background:var(--good);transform:scaleX(1)}
-  .plan-rail i.now::after{background:linear-gradient(90deg,var(--accent),color-mix(in srgb,var(--accent) 55%,var(--warn)),var(--accent));background-size:220% 100%;transform:scaleX(1)}
-  .plan-progress.failed .plan-rail i:not(.done)::after{background:color-mix(in srgb,var(--bad) 45%,transparent);transform:scaleX(1)}
-  .plan-progress.failed .plan-rail i.now::after{background:var(--bad)}
+  .plan-rail > i{height:4px;border-radius:999px;background:color-mix(in srgb,var(--ink) 12%,transparent);overflow:hidden;position:relative}
+  .plan-rail > i::after{content:'';position:absolute;inset:0;border-radius:inherit;background:var(--accent);transform:scaleX(0);transform-origin:left;transition:transform .45s var(--ease-out)}
+  .plan-rail > i.done::after{background:var(--good);transform:scaleX(1)}
+  .plan-rail > i.now::after{background:linear-gradient(90deg,var(--accent),color-mix(in srgb,var(--accent) 55%,var(--warn)),var(--accent));background-size:220% 100%;transform:scaleX(1)}
+  .plan-progress.failed .plan-rail > i:not(.done)::after{background:color-mix(in srgb,var(--bad) 45%,transparent);transform:scaleX(1)}
+  .plan-progress.failed .plan-rail > i.now::after{background:var(--bad)}
   .plan-progress ol{list-style:none;margin:0;padding:0;display:grid;gap:6px}
   .plan-progress li{position:relative;display:grid;grid-template-columns:24px minmax(0,1fr);gap:8px;align-items:start;color:var(--muted);overflow-wrap:anywhere}
   .plan-progress li:not(:last-child)::before{content:'';position:absolute;left:11px;top:24px;bottom:-6px;width:2px;border-radius:2px;background:var(--line)}
@@ -2397,7 +2397,7 @@
   .plan-foot{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px;color:var(--muted);font-variant-numeric:tabular-nums}
   @media(prefers-reduced-motion:no-preference){
     .plan-progress::after{animation:plan-sweep 2.6s var(--ease-out) infinite}
-    .plan-progress:not(.failed) .plan-rail i.now::after{animation:plan-flow 1.4s linear infinite}
+    .plan-progress:not(.failed) .plan-rail > i.now::after{animation:plan-flow 1.4s linear infinite}
     .plan-progress li[aria-current] .mark{animation:plan-wait 1.4s ease-in-out infinite}
     @keyframes plan-sweep{to{transform:translateX(100%)}}
     @keyframes plan-flow{to{background-position:-220% 0}}

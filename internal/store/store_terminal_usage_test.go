@@ -1,6 +1,9 @@
 package store
 
-import "testing"
+import (
+	"reflect"
+	"testing"
+)
 
 func TestTerminalSessionUsageAddsTokensAndKeepsTheLastContextReport(t *testing.T) {
 	st, err := openTemplateStore(t)
@@ -189,5 +192,58 @@ func TestUsageKeptBeforeCostAndReasoningStillReads(t *testing.T) {
 	recordUsage(t, s, uid, session.ID, TerminalUsageReport{Input: 1, Thought: 3, CostMicros: 9, CostCurrency: "USD"})
 	if u, _ := s.TerminalSessionUsageFor(uid, session.ID); u.InputTokens != 101 || u.ThoughtTokens != 3 || u.CostMicros != 9 {
 		t.Fatalf("after a new report: %+v", u)
+	}
+}
+
+// A delivery's cost names what it leaves out, and a session removed from the history is still counted from its dated reports.
+func TestSessionsUsageSaysHowManyReportedAndKeepsARemovedSession(t *testing.T) {
+	s, uid, a, c := terminalFixture(t)
+	paid := usageSession(t, s, uid, a, c, "claude", "made-up-small", "Paid")
+	removed := usageSession(t, s, uid, a, c, "claude", "made-up-small", "Removed")
+	unpriced := usageSession(t, s, uid, a, c, "codex", "made-up-small", "No cost")
+	other := usageSession(t, s, uid, a, c, "opencode", "made-up-free", "Pounds, and free")
+	silent := usageSession(t, s, uid, a, c, "claude", "made-up-small", "Silent")
+	recordUsage(t, s, uid, paid.ID, TerminalUsageReport{Input: 10, Output: 1, Cached: 3, CostMicros: 40_000, CostCurrency: "USD"})
+	recordUsage(t, s, uid, removed.ID, TerminalUsageReport{Input: 20, Output: 2, CostMicros: 100_000, CostCurrency: "USD"})
+	recordUsage(t, s, uid, removed.ID, TerminalUsageReport{Input: 5, CostMicros: 160_000, CostCurrency: "USD"})
+	recordUsage(t, s, uid, unpriced.ID, TerminalUsageReport{Input: 100, Output: 50})
+	recordUsage(t, s, uid, other.ID, TerminalUsageReport{Input: 1, CostCurrency: "GBP"})
+	if _, err := s.db.Exec(`UPDATE terminal_sessions SET state='ended' WHERE id=?`, removed.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.ArchiveTerminalFor(uid, removed.ID); err != nil {
+		t.Fatal(err)
+	}
+	if u, err := s.TerminalSessionUsageFor(uid, removed.ID); err != nil || u.Reported {
+		t.Fatalf("the removed session keeps its total: %+v %v", u, err)
+	}
+	ids := []string{paid.ID, removed.ID, unpriced.ID, other.ID, silent.ID}
+	got, err := s.SessionsUsageFor(uid, ids)
+	want := SessionsUsage{Sessions: 5, TokensFrom: 4, InputTokens: 136, OutputTokens: 53, CachedTokens: 3, CostFrom: 3, Costs: []SessionCost{{"GBP", 0}, {"USD", 200_000}}}
+	if err != nil || !reflect.DeepEqual(got, want) {
+		t.Fatalf("got  %+v\nwant %+v %v", got, want, err)
+	}
+	if other, err := s.SessionsUsageFor(uid+99, ids); err != nil || other.TokensFrom != 0 || other.CostFrom != 0 || len(other.Costs) != 0 {
+		t.Fatalf("another account read them: %+v %v", other, err)
+	}
+}
+
+// The log is read oldest first, for one account, and only the events asked for.
+func TestActionEventsForReadsOnlyWhatItWasAskedFor(t *testing.T) {
+	s, uid, _, _ := terminalFixture(t)
+	for _, ev := range []struct {
+		uid    int64
+		action string
+	}{{uid, "first"}, {uid, "other"}, {uid + 99, "first"}, {uid, "second"}} {
+		if err := s.AddEventFor(ev.uid, "test", ev.action, "", map[string]any{}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got, err := s.ActionEventsFor(uid, 0, []string{"second", "first"})
+	if err != nil || len(got) != 2 || got[0].Action != "first" || got[1].Action != "second" {
+		t.Fatalf("%+v %v", got, err)
+	}
+	if late, err := s.ActionEventsFor(uid, got[1].At+1, []string{"first", "second"}); err != nil || len(late) != 0 {
+		t.Fatalf("before the time asked for: %+v %v", late, err)
 	}
 }

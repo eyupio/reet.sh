@@ -85,6 +85,7 @@
   import StartSaid from '../terminal/StartSaid.svelte'
   import { cameBackWhy } from './delivery'
   import { issueChanged, issueUrl } from './issues'
+  import DeliveryFigures from './DeliveryFigures.svelte'
   import DeliveryReview from './DeliveryReview.svelte'
   import TemplateLine from './TemplateLine.svelte'
   import { canSaveAsTemplate } from './templates'
@@ -127,6 +128,8 @@
   } = $props()
 
   const uid = $props.id()
+  // What a finished pipeline took is read only once its section is open.
+  let usageOpen = $state(false)
   // The delivery's two decisions, given by its review while one is waited for.
   let decision = $state<Snippet>()
   // A pipeline that has just had its last criterion removed keeps its card for this visit, so the notice and the focus have somewhere to be.
@@ -498,9 +501,10 @@
       </div>
     </details>
 
-    <details class="row">
+    <details class="row" ontoggle={event => usageOpen = event.currentTarget.open}>
       <summary><span class="label">Usage and budget</span><span class="headline">{usageLine}</span></summary>
       <div class="body">
+        {#if usageOpen && piece.state === 'done'}<DeliveryFigures outcome={record.id} pipeline={piece.key} updatedAt={piece.updatedAt}/>{/if}
         <dl class="facts" aria-label="This pipeline">
           {#if goal && goal.goal.state === 'active'}<div><dt>Reviews left</dt><dd>{Math.max(0, goal.goal.maxReviews - goal.goal.usedReviews)} of {goal.goal.maxReviews}</dd></div>
             <div><dt>Time left</dt><dd>{timeLeft(goal.goal.expiresAt, clock)}</dd></div>{/if}

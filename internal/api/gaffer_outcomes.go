@@ -40,6 +40,7 @@ func (s *server) registerGafferOutcomeRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/v2/gaffer/crew-options", access(s.gafferCrewOptions))
 	mux.HandleFunc("GET /api/v2/gaffer/outcomes/{id}/work-report", access(s.gafferWorkReport))
 	mux.HandleFunc("GET /api/v2/gaffer/outcomes/{id}/history", access(s.gafferOutcomeHistory))
+	mux.HandleFunc("GET /api/v2/gaffer/outcomes/{id}/deliveries", access(s.gafferOutcomeDeliveries))
 	mux.HandleFunc("POST /api/v2/gaffer/outcomes/{id}/stop", access(s.gafferOutcomeStop))
 	mux.HandleFunc("POST /api/v2/gaffer/outcomes/{id}/stop-following", access(s.gafferOutcomeStopFollowing))
 	mux.HandleFunc("POST /api/v2/gaffer/outcomes/{id}/archive", access(s.gafferOutcomeArchive(true)))
@@ -156,6 +157,18 @@ func (s *server) gafferOutcomeHistory(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Cache-Control", "no-store")
 	writeJSON(w, 200, map[string]any{"events": events})
+}
+
+// gafferOutcomeDeliveries is what each finished pipeline of an outcome took:
+// its time, its waits for the person, what was sent back and the reported cost.
+func (s *server) gafferOutcomeDeliveries(w http.ResponseWriter, r *http.Request) {
+	deliveries, err := s.gafferProviders.OutcomeDeliveries(s.uid(r), r.PathValue("id"))
+	if err != nil {
+		gafferOutcomeError(w, err)
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	writeJSON(w, 200, map[string]any{"deliveries": deliveries})
 }
 
 // outcomeRequest is the body of the create route and of the plan check.

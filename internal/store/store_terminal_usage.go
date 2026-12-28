@@ -3,6 +3,7 @@ package store
 import (
 	"database/sql"
 	"errors"
+	"sort"
 	"strings"
 
 	"github.com/eyupio/reet.sh/internal/terminalproto"
@@ -178,4 +179,81 @@ func (s *Store) TerminalSessionUsageFor(uid int64, session string) (TerminalSess
 func (s *Store) ClearTerminalSessionContext(uid int64, session string) error {
 	_, err := s.db.Exec(`UPDATE terminal_session_usage SET context_used=0,context_size=0 WHERE user_id=? AND session_id=?`, uid, session)
 	return err
+}
+
+// SessionsUsage is what the agents of some sessions reported, added up. Tokens
+// and Cost say how many of the Sessions reported each: the rest are missing
+// from the sums, not zero in them.
+type SessionsUsage struct {
+	Sessions     int           `json:"sessions"`
+	TokensFrom   int           `json:"tokensFrom"`
+	InputTokens  int64         `json:"inputTokens"`
+	OutputTokens int64         `json:"outputTokens"`
+	CachedTokens int64         `json:"cachedTokens"`
+	CostFrom     int           `json:"costFrom"`
+	Costs        []SessionCost `json:"costs"`
+}
+
+// SessionCost is an amount in millionths of one currency.
+type SessionCost struct {
+	Currency string `json:"currency"`
+	Micros   int64  `json:"micros"`
+}
+
+// SessionsUsageFor adds up what the given sessions' agents reported. A session
+// removed from the history has no total any more; its dated reports, kept for
+// at least 90 days, are added up instead.
+func (s *Store) SessionsUsageFor(uid int64, sessions []string) (SessionsUsage, error) {
+	out := SessionsUsage{Sessions: len(sessions), Costs: []SessionCost{}}
+	costs := map[string]int64{}
+	for _, id := range sessions {
+		one, err := s.TerminalSessionUsageFor(uid, id)
+		if err != nil {
+			return out, err
+		}
+		if one.Reported {
+			if one.CostCurrency != "" {
+				costs[one.CostCurrency] += one.CostMicros
+				out.CostFrom++
+			}
+		} else if err := s.datedSessionUsage(uid, id, &one, costs, &out.CostFrom); err != nil {
+			return out, err
+		}
+		if one.InputTokens+one.OutputTokens+one.CachedTokens > 0 {
+			out.TokensFrom++
+		}
+		out.InputTokens += one.InputTokens
+		out.OutputTokens += one.OutputTokens
+		out.CachedTokens += one.CachedTokens
+	}
+	for currency, micros := range costs {
+		out.Costs = append(out.Costs, SessionCost{currency, micros})
+	}
+	sort.Slice(out.Costs, func(i, j int) bool { return out.Costs[i].Currency < out.Costs[j].Currency })
+	return out, nil
+}
+
+func (s *Store) datedSessionUsage(uid int64, session string, sum *TerminalSessionUsage, costs map[string]int64, costFrom *int) error {
+	rows, err := s.db.Query(`SELECT cost_currency,SUM(input_tokens),SUM(output_tokens),SUM(cached_tokens),SUM(cost_micros) FROM terminal_usage_events WHERE user_id=? AND session_id=? GROUP BY cost_currency`, uid, session)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	priced := false
+	for rows.Next() {
+		var currency string
+		var in, out, cached, micros int64
+		if err := rows.Scan(&currency, &in, &out, &cached, &micros); err != nil {
+			return err
+		}
+		sum.InputTokens, sum.OutputTokens, sum.CachedTokens = sum.InputTokens+in, sum.OutputTokens+out, sum.CachedTokens+cached
+		if currency != "" {
+			costs[currency] += micros
+			priced = true
+		}
+	}
+	if priced {
+		*costFrom++
+	}
+	return rows.Err()
 }

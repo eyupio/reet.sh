@@ -1681,3 +1681,26 @@ func (s *Store) AddEventUnlessRepeatedFor(userID int64, source, action string, d
 		now(), userID, "", source, action, "", string(b), userID, action, string(b), now()-window.Milliseconds())
 	return err
 }
+
+// ActionEventsFor lists an account's events of the given actions from since on, oldest first.
+func (s *Store) ActionEventsFor(userID, since int64, actions []string) ([]Event, error) {
+	names, err := json.Marshal(actions)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := s.db.Query(`SELECT id,at,source,action,detail FROM events
+ WHERE user_id=? AND at>=? AND action IN (SELECT value FROM json_each(?)) ORDER BY id`, userID, since, string(names))
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []Event{}
+	for rows.Next() {
+		var ev Event
+		if err = rows.Scan(&ev.ID, &ev.At, &ev.Source, &ev.Action, &ev.Detail); err != nil {
+			return nil, err
+		}
+		out = append(out, ev)
+	}
+	return out, rows.Err()
+}

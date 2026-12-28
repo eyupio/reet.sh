@@ -126,6 +126,7 @@ type outputModel struct {
 	running, cancelling bool
 	cancelled           bool
 	quit, stop          bool
+	asking              string // the key that asked to cancel, until it is answered
 	code                int
 	buf                 *outputBuffer
 	done                <-chan outputResult
@@ -165,12 +166,28 @@ func (m outputModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if msg.err != nil && !m.cancelled {
 			m.code = 1
 		}
+		m.asking = ""
+		if m.quit {
+			m.stop = true
+			return m, tea.Quit
+		}
 		return m, nil
 	case tea.KeyPressMsg:
+		if m.asking != "" && msg.String() != "ctrl+c" {
+			if msg.String() == "y" {
+				m.cancel()
+				m.cancelling, m.cancelled = true, true
+				m.quit = m.asking == "q" // once the command has stopped
+			}
+			m.asking = ""
+			return m, nil
+		}
+		m.asking = ""
 		switch msg.String() {
 		case "q":
-			if m.running {
-				m.cancel()
+			if m.running && !m.cancelling {
+				m.asking = "q"
+				return m, nil
 			}
 			m.quit, m.stop = true, true
 			return m, tea.Quit
@@ -185,10 +202,9 @@ func (m outputModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, tea.Quit
 		case "esc", "enter":
 			if m.running {
-				if !m.cancelling {
-					m.cancel()
-					m.cancelling = true
-					m.cancelled = true
+				// Enter never cancels: it is the key that started the command.
+				if msg.String() == "esc" && !m.cancelling {
+					m.asking = "esc"
 				}
 				return m, nil
 			}
@@ -254,11 +270,19 @@ func (m outputModel) View() tea.View {
 		rows = append(rows, "")
 	}
 
-	footer := "↑/↓ scroll   Enter / Esc home   q quit"
+	footer, role := "↑/↓ scroll   Enter / Esc home   q quit", "muted"
 	if m.running {
-		footer = "↑/↓ scroll   Esc / Ctrl+C cancel"
+		footer, role = "↑/↓ scroll   Esc cancel   q cancel and quit", "muted"
+		switch {
+		case m.cancelling:
+			footer = "↑/↓ scroll   Waiting for it to stop"
+		case m.asking == "q":
+			footer, role = "Cancel it and quit?   y yes   any other key no", "warn"
+		case m.asking != "":
+			footer, role = "Cancel it?   y yes   any other key no", "warn"
+		}
 	}
-	rows = append(rows, styled(fit("  "+footer, m.width), "muted", Colour()))
+	rows = append(rows, styled(fit("  "+footer, m.width), role, Colour()))
 
 	view := tea.NewView(fit(header, m.width) + "\n" + strings.Join(rows, "\n"))
 	view.AltScreen = true

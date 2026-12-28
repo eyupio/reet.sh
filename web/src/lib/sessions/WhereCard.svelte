@@ -9,13 +9,16 @@
   import { middleEllipsis } from './middleEllipsis'
 
   // Facts only: the Overview owns the section and its heading, so this stays a plain block that cannot pick up that component's section rules.
-  let { session, host, status, project, branch, base, remote, now }: {
+  let { session, folder, host, status, project, branch, base, remote, now }: {
+    /** The checkout the machine says the session is in now, when it follows it. */
+    folder?: string
     session: TerminalSession; host: string; status: FleetCard['status'] | undefined; project: string
     branch: string; base?: string; remote?: string; now: number
   } = $props()
   // A repo name comes from a git remote, which anyone can set: only a plain owner/name becomes a link, and only to github.com.
   const repoLink = $derived(remote && /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(remote) && remote.split('/').every(part => part !== '.' && part !== '..') ? safeInsightURL(`https://github.com/${remote}`) : undefined)
-  const path = $derived(session.worktreePath || session.dir || '')
+  const path = $derived(session.worktreePath || folder || session.dir || '')
+  const moved = $derived(!!folder && folder !== session.dir)
   const agent = $derived([session.tool, modelLabel(session.model), session.effort].filter(Boolean).join(' · '))
   const line = $derived(runLine(session, now))
   // "Started 14:02 · running 1h 12m" drops its label here; a finished session's "Ran 1h 12m" gains the start it lacks.
@@ -30,7 +33,7 @@
   <div><dt>Machine</dt><dd>{host} <span class="state" class:warn={status === 'offline' || status === 'paused'} class:good={status === 'online'}>● {status || 'no report yet'}</span></dd></div>
   <div><dt>Project</dt><dd>{project || 'None'}</dd></div>
   <div class="copyable"><dt>Branch</dt><dd><span class="mono" title={branch}>{branch || 'Not recorded'}</span>{#if base}<span class="base" title={`Pull request base: ${base}`}>Base → {base}</span>{/if}{#if branch}<CopyButton compact text={branch} ariaLabel="Copy branch name" />{/if}</dd></div>
-  <div class="wrap"><dt>Worktree</dt><dd>{session.worktreePath ? 'Own worktree' : 'Shared checkout'}</dd>{#if path}<dd class="full"><span class="mono path" title={path}>{middleEllipsis(path)}</span><CopyButton compact text={path} ariaLabel="Copy worktree path" /></dd>{/if}</div>
+  <div class="wrap"><dt>Worktree</dt><dd>{session.worktreePath ? 'Own worktree' : moved ? 'Following the session' : 'Shared checkout'}</dd>{#if path}<dd class="full"><span class="mono path" title={path}>{middleEllipsis(path)}</span><CopyButton compact text={path} ariaLabel="Copy worktree path" /></dd>{/if}</div>
   <div><dt>Agent</dt><dd title={agent}>{agent || 'Not recorded'}</dd></div>
   <div><dt>Started</dt><dd>{started}</dd></div>
   {#if startedFrom}<div class="wrap from"><dt>Started from</dt><dd class="full">{startedFrom}</dd></div>{/if}

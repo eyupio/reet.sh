@@ -163,24 +163,46 @@ func ownsTerminal(args []string) bool {
 	if len(args) == 0 {
 		return true
 	}
+	if slices.Contains(args, "--help") || slices.Contains(args, "-h") {
+		return false // help never prompts, and the output view scrolls
+	}
 	action := ""
 	if len(args) > 1 && !strings.HasPrefix(args[1], "-") {
 		action = args[1]
 	}
 	switch args[0] {
-	case "configure", "install", "init", "upgrade", "update", "serve":
+	case "configure", "install", "init", "upgrade", "update", "serve", "healthcheck":
 		return true
 	case "terminal":
 		return action == "start" || action == "restart"
 	case "setup":
-		return action == "profile" || action == "restore" || action == "rollback"
+		return action == "profile" || action == "restore" || action == "rollback" ||
+			(action == "verify" || action == "backup" && !slices.Contains(args, "--preview")) && !passphraseInFile(args)
 	case "backup":
 		return action == "restore" || action == "open" || action == "escrow" ||
 			action == "unescrow" || action == "keygen"
 	case "branches":
 		return action == "prune"
 	case "agent":
-		return action == "enroll"
+		if len(args) > 2 && (action == "vm" && (args[2] == "setup" || args[2] == "signin") || action == "terminal" && args[2] == "setup") {
+			return true
+		}
+		return action == "enroll" || action == "skill" && slices.Contains(args, "--upload") && !slices.Contains(args, "--yes")
+	}
+	return false
+}
+
+// passphraseInFile is whether a setup command is told which file holds its passphrase, so it asks for none.
+func passphraseInFile(args []string) bool {
+	for i, arg := range args {
+		name, file, given := strings.Cut(arg, "=")
+		if name != "--password-file" {
+			continue
+		}
+		if !given && i+1 < len(args) {
+			file = args[i+1]
+		}
+		return file != "" && file != "-"
 	}
 	return false
 }

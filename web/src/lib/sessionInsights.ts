@@ -9,7 +9,7 @@ export type InsightPull = { number: number; title: string; url: string; state: s
   reviews?: { approved: number; changesRequested: number; commented: number; requested: number }
   threads?: { open: number; resolved: number; more?: boolean }
   detailKnown?: boolean }
-export type SessionInsight = { reason?: string; checkedAt?: number; repo?: boolean; branch?: string; ahead: number; behind: number; upstream?: boolean; changed: number; changedMore?: boolean; countsKnown?: boolean; conflicts: number; files?: InsightFile[]; more?: boolean; text?: string; binary?: boolean; pull?: InsightPull; remote?: string }
+export type SessionInsight = { reason?: string; checkedAt?: number; /** The folder that was read, from a machine that follows the session (inspect-follow-v1). */ dir?: string; repo?: boolean; branch?: string; ahead: number; behind: number; upstream?: boolean; changed: number; changedMore?: boolean; countsKnown?: boolean; conflicts: number; files?: InsightFile[]; more?: boolean; text?: string; binary?: boolean; pull?: InsightPull; remote?: string }
 export type InsightView = 'status' | 'files' | 'file' | 'diff' | 'github'
 
 export function checkTone(state: string): 'good' | 'bad' | 'warn' {
@@ -38,6 +38,7 @@ export function insightReason(reason?: string): string {
     not_repo: 'This folder is not a Git repository root. You can still browse its files.',
     git_failed: 'Git status could not be read safely. Check Git on the machine, then refresh.',
     no_pr: 'No pull request was found for this branch.',
+    earlier_pull: 'This branch’s last pull request was finished before this session started. A new one shows here once it is opened.',
     github_unavailable: 'GitHub status is unavailable. This needs a github.com origin and the GitHub CLI signed in on this machine.',
     unreadable: 'This path could not be read. Links, special files and Git metadata are excluded.',
   }

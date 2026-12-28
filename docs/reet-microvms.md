@@ -80,7 +80,8 @@ and neither is any command run with `REET_NON_INTERACTIVE=1`: each says in one l
 | Stop handing one | `reet agent vm signin remove GH_TOKEN` |
 | See what is missing, the limits and the VMs | `reet agent vm status` |
 
-Each command ends with what is left to do.
+Each command ends with what is left to do. They are also in reet's terminal home: run `reet` and choose **Virtual
+machines**.
 
 ## Sign-ins
 

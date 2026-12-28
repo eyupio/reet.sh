@@ -3,6 +3,7 @@ package terminalbroker
 import (
 	"context"
 	"errors"
+	"strings"
 	"time"
 
 	"github.com/eyupio/reet.sh/internal/terminalproto"
@@ -21,7 +22,9 @@ var (
 	inspectBusyBudget = 20 * time.Second
 )
 
-// InspectSession binds every view to an account-owned session's recorded workspace.
+// InspectSession binds every view to an account-owned session's workspace: its
+// own worktree, or, for a terminal in a shared checkout, the checkout its
+// machine says it is working in now.
 func (b *Broker) InspectSession(ctx context.Context, uid int64, session, view, path string) (terminalproto.InspectResult, error) {
 	if (terminalproto.Inspect{Dir: "/", View: view, Path: path}).Validate() != nil {
 		return terminalproto.InspectResult{}, terminalproto.ErrInvalid
@@ -34,10 +37,15 @@ func (b *Broker) InspectSession(ctx context.Context, uid int64, session, view, p
 	if dir == "" {
 		dir = s.Dir
 	}
-	if dir == "" {
+	// A later session can work in a worktree an earlier one made, with only Dir to say so.
+	shared := s.WorktreePath == "" && !strings.Contains(s.Dir, "/.reet/worktrees/")
+	req := terminalproto.Inspect{Dir: dir, View: view, Path: path}
+	if shared && !s.Structured {
+		req.Session = s.ID
+	}
+	if dir == "" && req.Session == "" {
 		return terminalproto.InspectResult{Reason: "unavailable"}, nil
 	}
-	req := terminalproto.Inspect{Dir: dir, View: view, Path: path}
 	p, caps, err := b.machinePeer(uid, s.AgentID, req)
 	if err != nil {
 		return terminalproto.InspectResult{}, err
@@ -45,7 +53,27 @@ func (b *Broker) InspectSession(ctx context.Context, uid int64, session, view, p
 	if !caps.Inspect {
 		return terminalproto.InspectResult{}, ErrInspectUnsupported
 	}
-	return askInspect(ctx, p, req)
+	if !caps.InspectFollow {
+		req.Session = ""
+	}
+	if dir == "" && req.Session == "" {
+		return terminalproto.InspectResult{Reason: "unavailable"}, nil
+	}
+	result, err := askInspect(ctx, p, req)
+	if shared && result.Pull != nil && finishedBefore(result.Pull, s.CreatedAt) {
+		result.Pull, result.Reason = nil, InspectEarlierPull
+	}
+	return result, err
+}
+
+// InspectEarlierPull is the controller's own reason for leaving out a pull
+// request: a shared checkout stays on whatever branch it was last used for, so
+// one merged or closed before the session began is not the session's.
+const InspectEarlierPull = "earlier_pull"
+
+func finishedBefore(p *terminalproto.InspectPull, started int64) bool {
+	finished := max(p.MergedAt, p.ClosedAt)
+	return finished > 0 && finished < started
 }
 
 // askInspect sends an inspect request and asks again while the machine says

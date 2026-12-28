@@ -350,7 +350,7 @@ func (s *server) removeSwept(ctx context.Context, uid int64, item sweepItem, aut
 	}
 	s.event(uid, "maintenance", "worktree-remove", "", detail)
 	s.recordRunWorktreeRemoved(uid, item.AgentID, item.Repo, item.Run)
-	s.autoPruneAfterWorktree(uid, item.AgentID, item.Run)
+	s.autoPruneAfterWorktree(uid, item.AgentID, item.Repo, item.Run)
 	return item
 }
 

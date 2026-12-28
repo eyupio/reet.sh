@@ -90,7 +90,9 @@ func outputLimit(args []string) int {
 	isWorktreeList := len(args) > 1 && args[0] == "worktree" && args[1] == "list"
 	// A list of the files a branch (or a patch) changed grows with it: cut at
 	// gitOutputLimit it would read as a shorter list that is wholly on origin.
-	isChangedFiles := len(args) > 0 && (args[0] == "diff" && slices.Contains(args, "--name-only") ||
+	// So does a change shown in full, to be compared with another.
+	isChangedFiles := len(args) > 0 && ((args[0] == "diff" || args[0] == "log") && slices.Contains(args, "--name-only") ||
+		args[0] == "diff" && slices.Contains(args, "--full-index") ||
 		args[0] == "apply" && slices.Contains(args, "--numstat"))
 	if isListing || isWorktreeList || isChangedFiles {
 		return gitListLimit

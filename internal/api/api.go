@@ -42,11 +42,15 @@ type server struct {
 	// vmWakes holds a one-place channel for each kept VM being started again, by its agent id: its lock, which a
 	// waiter can leave when its own context ends.
 	vmWakes sync.Map
-	st      *store.Store
-	f       meta.Fetcher
-	token   string
-	version string
-	commit  string
+	// autoPrunes holds, for each machine whose branches are being cleaned up after a worktree went, the repositories still
+	// to do. A machine answers one such request at a time.
+	autoPruneMu sync.Mutex
+	autoPrunes  map[string][]string
+	st          *store.Store
+	f           meta.Fetcher
+	token       string
+	version     string
+	commit      string
 	// mcpAPI is the API handler reet's own tools are run against, for Gaffer.
 	mcpAPI         http.Handler
 	debug          bool

@@ -1,6 +1,6 @@
 # Machine maintenance
 
-Housekeeping for your machines, in **Account → Maintenance**. It has two tasks, each with its own schedule and last-run line: the reet microVMs that were left behind, and the worktrees of finished sessions. A worktree is removed only when its work is saved, and every branch is kept. A microVM goes with what is in it.
+Housekeeping for your machines, in **Account → Maintenance**. It has two tasks, each with its own schedule and last-run line: the reet microVMs that were left behind, and the worktrees of finished sessions. A worktree is removed only when its work is saved, and its branch is kept until its work is [in main](branch-pruning.md#automation). A microVM goes with what is in it.
 
 ## MicroVMs
 
@@ -50,7 +50,7 @@ A session started in a saved git repository always gets a worktree of its own. T
 
 A session is never removed from history while its worktree stays behind. Removing it removes the worktree first:
 
-- Nothing unsaved: the worktree is removed at once. The branch is always kept.
+- Nothing unsaved: the worktree is removed at once. Its branch is kept unless its work is already [in main](branch-pruning.md#automation).
 - Uncommitted changes: the removal is refused (`worktree_unsaved`) with the changed files and a fingerprint. Only a repeat of the request that confirms those exact changes (`discard`, the counts and the fingerprint) deletes them. The web UI asks with a warning.
 - Anything else (the session not yet stopped, unreferenced commits, hidden changes, a nested repository): the removal is refused and the session stays, with nothing lost.
 - The machine offline or failing: the removal is refused and the session stays, with its worktree still there. The web offers to remove the session anyway after a confirmation; that leaves the worktree where it is and keeps its branch.

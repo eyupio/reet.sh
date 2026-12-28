@@ -229,8 +229,8 @@ func TestTerminalRolloutFlagAndSecureOriginFailClosed(t *testing.T) {
 		}
 	}
 	defaultServer := newServer(st, deadFetcher(t), "", WithAuthMode(AuthAccounts), WithPublicURL("https://reet.example"))
-	defer defaultServer.terminals.Close()
-	defer defaultServer.healthHub.Close()
+	// All of it: a worker left running writes to the store while its folder is being removed.
+	defer (&Server{s: defaultServer}).Close()
 	if defaultServer.terminalEnabled() {
 		t.Fatal("remote shells enabled by default")
 	}

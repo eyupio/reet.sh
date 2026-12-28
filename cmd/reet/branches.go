@@ -246,7 +246,7 @@ func printBranchPlan(out io.Writer, folder string, plan terminalproto.BranchPrun
 		}
 	}
 	if plan.More {
-		fmt.Fprintln(out, "\nOnly the first 200 branches are listed.")
+		fmt.Fprintln(out, "\nNot every branch is listed. Prune these, then run this again for the rest.")
 	}
 }
 
@@ -257,7 +257,7 @@ func branchesWhy(skip, base string) string {
 	case "unpushed":
 		return "it has commits its remote doesn't"
 	case "checked_out":
-		return "a worktree has it checked out"
+		return "a worktree has it checked out or is working on it"
 	case "current":
 		return "it is the branch checked out in the folder"
 	case "default":

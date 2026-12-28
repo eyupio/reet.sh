@@ -20,6 +20,7 @@ func TestAStalledImportUploadDoesNotHoldTheImportLock(t *testing.T) {
 	}
 	t.Cleanup(func() { st.Close() })
 	s := newServer(st, meta.Fetcher{}, "")
+	t.Cleanup(func() { (&Server{s: s}).Close() })
 
 	body, stall := io.Pipe()
 	done := make(chan struct{})

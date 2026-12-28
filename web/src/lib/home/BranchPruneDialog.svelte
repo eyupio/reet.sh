@@ -31,7 +31,7 @@
     switch (skip) {
       case 'not_merged': return `its work isn't in ${base}`
       case 'unpushed': return "it has commits its remote doesn't"
-      case 'checked_out': return 'a worktree has it checked out'
+      case 'checked_out': return 'a worktree has it checked out or is working on it'
       case 'current': return 'it is the branch checked out in the folder'
       case 'default': return "it is the repository's default branch"
       case 'base': return 'it is the branch merged work is measured against'
@@ -96,7 +96,7 @@
     {#if result}
       <p class="notice" role="status">
         {#if result.deleted.length}
-          Deleted {result.deleted.length} {result.deleted.length === 1 ? 'branch' : 'branches'}. Their commits stay in {base}, and remote branches are unchanged.
+          Deleted {result.deleted.length} {result.deleted.length === 1 ? 'branch' : 'branches'}. Their work is in {base}, and remote branches are unchanged.
         {:else}
           Nothing was deleted. The branches changed since the plan, so reet left them alone.
         {/if}
@@ -121,7 +121,7 @@
       {:else}
         <div class="warning" role="note">
           <strong>This deletes {safe.length} local {safe.length === 1 ? 'branch' : 'branches'}.</strong>
-          reet never deletes unmerged work, the current or default branch, or one checked out in a worktree. The commits stay in {base}; only the local branch names go, and remote branches are left alone.
+          reet never deletes unmerged work, the current or default branch, or one checked out in a worktree. Their work stays in {base}; only the local branches go, and remote branches are left alone.
         </div>
         <h3>Will be deleted</h3>
         <ul class="branches" aria-label="Branches to delete">{#each safe as branch (branch.name)}<li><span class="mono">{branch.name}</span></li>{/each}</ul>
@@ -130,7 +130,7 @@
         <h3>Kept</h3>
         <ul class="branches" aria-label="Branches kept">{#each kept as branch (branch.name)}<li><span class="mono">{branch.name}</span><small>{why(branch.skip)}</small></li>{/each}</ul>
       {/if}
-      {#if plan.more}<p class="hint">Only the first 200 branches are listed. Prune these, then look again for the rest.</p>{/if}
+      {#if plan.more}<p class="hint">Not every branch is listed. Prune these, then look again for the rest.</p>{/if}
       {#if problem}<p class="notice bad" role="alert">{problem}</p>{/if}
     {/if}
   </div>

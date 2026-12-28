@@ -60,11 +60,17 @@ function daily(from, to) {
   return { ...figures(from, to), days: Array.from({ length: count }, (_, at) => ({ date: new Date(from + at * day + 12 * hour).toISOString().slice(0, 10), input: at === 2 ? 0 : (at + 1) * 1_000, output: 0, reports: at === 2 ? 0 : 3 })) }
 }
 
+// Factory pipelines that finished: the first is kept, sent back twice and priced; every other one in turn is kept.
+const delivered = (n, over = {}) => ({ outcome: 'f'.repeat(32), pipeline: `p${n}`, title: `Pipeline ${n}`, finishedAt: now - n * hour, tookMs: n * 10 * minute, waitedMs: n === 1 ? 5 * minute : 0, waits: n === 1 ? 1 : 0, sentBack: { you: n === 1 ? 1 : 0, agent: 0, gaffer: 0, gate: n === 1 ? 1 : 0 },
+  usage: { sessions: 3, tokensFrom: 3, inputTokens: 100_000, outputTokens: 20_000, cachedTokens: 0, thoughtTokens: 0, costFrom: n === 1 ? 2 : 0, costs: n === 1 ? [{ currency: 'USD', micros: 1_230_000 }] : [] }, kept: n % 2 === 1, ...over })
+const deliveries = (count, over = {}) => (from, to) => ({ from, to, since: now - 200 * day, stopped: 0, deliveries: Array.from({ length: count }, (_, at) => delivered(at + 1)), ...over })
+
 // This account reads its dates as day, month, year; the page must not take that from the browser, which is set to American.
-async function open({ width = 1440, height = 900, touch = false, theme = 'light', dateFormat = 'dmy', machines = [machine('a1', 'studio'), machine('a2', 'laptop')], plans = { a1: accounts([claudePlan, codexKey, opencodePlan, copilotPlan, agyPlan, clinePlan, ollamaPlan]), a2: accounts([]) }, usage = (from, to) => figures(from, to), opencode = () => opencodeUsage, cline = () => clineUsage, cloud = ollama, routes = {}, path = '/usage', scale, status } = {}) {
-  const asked = [], reads = [], sourceReads = []
+async function open({ width = 1440, height = 900, touch = false, theme = 'light', dateFormat = 'dmy', machines = [machine('a1', 'studio'), machine('a2', 'laptop')], plans = { a1: accounts([claudePlan, codexKey, opencodePlan, copilotPlan, agyPlan, clinePlan, ollamaPlan]), a2: accounts([]) }, usage = (from, to) => figures(from, to), opencode = () => opencodeUsage, cline = () => clineUsage, cloud = ollama, factory = deliveries(0), routes = {}, path = '/usage', scale, status } = {}) {
+  const asked = [], reads = [], sourceReads = [], factoryReads = []
   const opened = await openWorkspace(browser, { width, height, touch, theme, dateFormat, scale, status, terminalStatus: active, terminalMachines: machines, sessionFocus: false, routes: {
     '/api/v2/usage': request => { const q = new URL(request.url()).searchParams, from = Number(q.get('from')), to = Number(q.get('to')); const by = q.get('by'); asked.push({ from, to, by }); return usage(from, to, asked.length, by) },
+    '/api/v2/usage/factory': request => { const q = new URL(request.url()).searchParams, from = Number(q.get('from')), to = Number(q.get('to')); factoryReads.push({ from, to }); return factory(from, to, factoryReads.length) },
     '/api/v2/ollama/usage': request => { sourceReads.push({ tool: 'ollama', query: new URL(request.url()).search }); return cloud(new URL(request.url()).searchParams.get('range')) },
     '/api/v2/usage/opencode': request => { sourceReads.push({ tool: 'opencode', query: new URL(request.url()).search }); return opencode() },
     '/api/v2/usage/cline': request => {
@@ -79,7 +85,7 @@ async function open({ width = 1440, height = 900, touch = false, theme = 'light'
   } })
   await opened.page.addInitScript(() => { window.EventSource = class { addEventListener() {} close() {} } })
   if (path) await opened.page.goto(`${base}${path}`)
-  return { ...opened, asked, reads, sourceReads }
+  return { ...opened, asked, reads, sourceReads, factoryReads }
 }
 // A plan's own row, and the line an agent with no plan to read is on.
 const plan = (page, tool) => page.locator(`[data-usage-plan-agent=${tool}]`)
@@ -1312,11 +1318,87 @@ try {
     await context.close()
   }
 
+  if (run('factory')) {
+    const section = page => page.locator('[data-usage-factory]'), cards = page => page.locator('[data-delivery]')
+    for (const [width, touch, theme] of [[1440, false, 'light'], [1440, false, 'dark'], [390, true, 'light'], [390, true, 'dark']]) {
+      const { page, context, errors, state } = await open({ width, touch, theme, scale: 2, factory: deliveries(6, { stopped: 1 }) })
+      const figure = key => page.locator(`[data-factory-figure=${key}] dd`)
+      await expect(section(page)).toContainText('6 Factory pipelines finished in this period.')
+      await expect(figure('time')).toHaveText(['35 min', 'The middle one, from 6 of 6'])
+      await expect(figure('waited')).toHaveText(['5 min', 'Of 3 h 30 min in all, from 6 of 6'])
+      await expect(figure('first')).toHaveText(['5 of 6', 'Nothing sent back'])
+      await expect(figure('back')).toHaveText(['Twice, 1 by you and 1 by the merge check', 'From 6 of 6'])
+      await expect(figure('tokens')).toHaveText(['720k', 'From 6 of 6'])
+      await expect(figure('cost')).toHaveText(['US$1.23', 'From 1 of 6, 1 of them not for every session'])
+      await expect(section(page).locator('[data-factory-stopped]')).toHaveText('1 pipeline stopped or failed in this period and has not carried on. It is in no other figure.')
+      // Newest first, in the server's order. One that reet still has opens in Factory; one that is gone is only named.
+      await expect(cards(page).locator('.title')).toHaveText([1, 2, 3, 4, 5, 6].map(n => `Pipeline ${n}`))
+      await expect(cards(page).first().getByRole('link', { name: 'Pipeline 1' })).toHaveAttribute('href', `/factory?pipeline=${'f'.repeat(32)}.p1`)
+      await expect(cards(page).first().locator('dd')).toHaveText([/\d/, '10 min', '5 min', 'Twice, 1 by you and 1 by the merge check', 'US$1.23, from 2 of 3 sessions. No cost is held for the rest'])
+      await expect(cards(page).nth(1).getByRole('link')).toHaveCount(0)
+      await expect(cards(page).nth(1)).toContainText('No longer in Factory')
+      expect(await noSideways(page), `${width} ${theme}`).toBe(true)
+      await section(page).screenshot({ path: `${shots}/factory-${width}-${theme}.png` })
+      expect(state.unexpected).toEqual([]); expect(errors).toEqual([])
+      await context.close()
+    }
+    // Few are listed without figures over them; none is one line; what stopped is still said, and so is a short log.
+    const few = await open({ factory: deliveries(3, { since: now - minute }) })
+    await expect(section(few.page)).toContainText('3 Factory pipelines finished in this period. Figures over them all are shown from 5 on.')
+    await expect(few.page.locator('[data-factory-figure]')).toHaveCount(0)
+    await expect(cards(few.page)).toHaveCount(3)
+    await expect(section(few.page)).toContainText('counted since')
+    await few.context.close()
+    // An account whose agents never reported a token has its pipelines all the same.
+    const none = await open({ factory: deliveries(0, { stopped: 2 }), usage: (from, to) => ({ from, to, since: 0, agents: zero(), gaffer: [], sessions: [], more: false }) })
+    await expect(section(none.page)).toContainText('No Factory pipeline finished in this period.')
+    await expect(section(none.page)).toContainText('2 pipelines stopped or failed')
+    await none.context.close()
+    // Another period is read, another grouping is not. Past ten the list is folded.
+    const many = await open({ factory: deliveries(21) })
+    await expect(cards(many.page)).toHaveCount(10)
+    await section(many.page).getByRole('button', { name: 'Show all 21 pipelines' }).click()
+    await expect(cards(many.page)).toHaveCount(21)
+    await section(many.page).getByRole('button', { name: 'Show 10 pipelines' }).click()
+    await expect(cards(many.page)).toHaveCount(10)
+    await press(many.page, 'Group by', 'Machine')
+    await expect.poll(() => many.asked.some(a => a.by === 'machine')).toBe(true)
+    expect(many.factoryReads).toHaveLength(1)
+    await press(many.page, 'Period', '7 days')
+    await expect.poll(() => many.factoryReads.length).toBe(2)
+    expect(many.factoryReads[1].from).toBeLessThan(many.factoryReads[0].from)
+    await many.context.close()
+  }
+
+  if (run('factory failed')) {
+    // A read that fails leaves the rest of the page standing, first or later, and the keyboard keeps its place.
+    let down = true
+    const { page, context, factoryReads } = await open({ path: '', factory: (from, to) => down ? { status: 500, json: { error: 'down' } } : deliveries(6)(from, to) })
+    await page.clock.install({ time: now })
+    await page.goto(`${base}/usage`)
+    const section = page.locator('[data-usage-factory]')
+    await expect(section.getByRole('alert').locator('p')).toHaveText('The Factory figures could not be read.')
+    await expect(page.locator('[data-usage-totals]')).toHaveText('100k tokens across 2 sessions')
+    down = false
+    await enter(section.getByRole('button', { name: 'Try again' }))
+    await expect(section.locator('[data-delivery]')).toHaveCount(6)
+    await expect(section.getByRole('heading', { name: 'Factory' })).toBeFocused()
+    down = true
+    await page.clock.runFor(61_000)
+    await expect(section.getByRole('alert').locator('p')).toHaveText('The Factory figures could not be read. What is below is from the last read.')
+    await expect(section.locator('[data-delivery]')).toHaveCount(6)
+    await press(page, 'Period', '7 days')
+    await expect(section.getByRole('alert').locator('p')).toHaveText('The Factory figures could not be read. What is below is from the last read, for another period.')
+    expect(factoryReads.length).toBe(4)
+    await context.close()
+  }
+
   if (run('sizes')) {
     for (const [width, touch] of [[320, true], [390, true], [834, true], [1024, false], [1440, false]]) {
       for (const theme of ['light', 'dark']) {
-        const { page, context, errors } = await open({ width, height: 900, touch, theme, scale: 2 })
+        const { page, context, errors } = await open({ width, height: 900, touch, theme, scale: 2, factory: deliveries(21, { stopped: 1 }) })
         await expect(page.locator('[data-usage-row]').first()).toBeVisible()
+        await expect(page.locator('[data-delivery]').first()).toBeVisible()
         await expect(page.locator('[data-usage-sessions] [data-session]').first()).toBeVisible()
         await expect(page.locator('[data-usage-plan-agent=ollama]')).toBeVisible()
         // Every section, with what opens in place open.

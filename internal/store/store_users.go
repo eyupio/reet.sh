@@ -1759,7 +1759,7 @@ func (s *Store) ActionEventsFor(userID, since int64, actions []string) ([]Event,
 	if err != nil {
 		return nil, err
 	}
-	rows, err := s.db.Query(`SELECT id,at,source,action,detail FROM events
+	rows, err := s.read.Query(`SELECT id,at,source,action,detail FROM events
  WHERE user_id=? AND at>=? AND action IN (SELECT value FROM json_each(?)) ORDER BY id`, userID, since, string(names))
 	if err != nil {
 		return nil, err
@@ -1774,4 +1774,14 @@ func (s *Store) ActionEventsFor(userID, since int64, actions []string) ([]Event,
 		out = append(out, ev)
 	}
 	return out, rows.Err()
+}
+
+// EventsSinceFor is when the oldest event kept for an account happened; zero when there is none.
+func (s *Store) EventsSinceFor(userID int64) (int64, error) {
+	var at int64
+	err := s.read.QueryRow(`SELECT at FROM events WHERE user_id=? ORDER BY id LIMIT 1`, userID).Scan(&at)
+	if errors.Is(err, sql.ErrNoRows) {
+		return 0, nil
+	}
+	return at, err
 }

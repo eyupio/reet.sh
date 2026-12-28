@@ -2,6 +2,7 @@ package store
 
 import (
 	"reflect"
+	"strings"
 	"testing"
 )
 
@@ -306,5 +307,42 @@ func TestSessionsUsageCountsACostThatBeganAgain(t *testing.T) {
 	}
 	if u, err := s.SessionsUsageFor(uid, []string{three.ID}); err != nil || u.Sessions != 1 || u.CostFrom != 0 || u.TokensFrom != 0 {
 		t.Fatalf("old: %+v %v", u, err)
+	}
+}
+
+func TestEventsSinceIsTheAccountsOwnOldest(t *testing.T) {
+	s, uid, _, _ := terminalFixture(t)
+	other, err := s.CreateUser("since-other@example.test", "Other", "admin", "hash")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if at, err := s.EventsSinceFor(other.ID); err != nil || at != 0 {
+		t.Fatalf("no events: %d %v", at, err)
+	}
+	for _, at := range []int64{500, 900} {
+		if err := s.AddEventFor(uid, "ui", "first", "", nil); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := s.db.Exec(`UPDATE events SET at=? WHERE id=(SELECT MAX(id) FROM events)`, at); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := s.AddEventFor(other.ID, "ui", "first", "", nil); err != nil {
+		t.Fatal(err)
+	}
+	if at, err := s.EventsSinceFor(uid); err != nil || at != 500 {
+		t.Fatalf("%d %v", at, err)
+	}
+	if at, err := s.EventsSinceFor(other.ID); err != nil || at <= 900 {
+		t.Fatalf("another account: %d %v", at, err)
+	}
+}
+
+// Every delivery of a period reads each of its sessions, so that read must not go through every report.
+func TestASessionsDatedUsageIsFoundByItsIndex(t *testing.T) {
+	s, uid, _, _ := terminalFixture(t)
+	var plan string
+	if err := s.db.QueryRow(`EXPLAIN QUERY PLAN SELECT SUM(input_tokens) FROM terminal_usage_events WHERE user_id=? AND session_id=?`, uid, "x").Scan(new(int), new(int), new(int), &plan); err != nil || !strings.Contains(plan, "terminal_usage_events_session") {
+		t.Fatalf("%s %v", plan, err)
 	}
 }

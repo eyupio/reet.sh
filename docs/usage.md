@@ -38,6 +38,24 @@ the row, and choose the next one.
 Agents that reported nothing are named underneath, with the reason. **Gaffer's model requests** has its own section when
 Gaffer made any, also when no agent has reported anything.
 
+## Factory
+
+What Factory finished in the period: a **delivery** is one pipeline whose stages are all done, and it belongs to the
+period it finished in. From five on, figures over them all come first:
+
+- **Usual time to finish**: the middle one, from the first stage starting to the last one done. It needs five whose start
+  the activity log holds.
+- **Waiting for you**: how much of all that time they stood waiting for your answer, review or merge approval.
+- **Done first time** and **Sent back**: how many were never sent back, and how often the others were, by whom.
+- **Reported tokens** and **Reported cost**, as the agents gave them. Two currencies are never added together.
+
+Each says how many pipelines it rests on. What is not known is left out and said, never counted as nothing. Under five,
+only the list is shown, because one long pipeline would be most of any figure over them all.
+
+Then each pipeline, newest first, with its own figures. Press its name to open it in Factory. One that reet no longer
+keeps stays in the list, without a link. Pipelines that stopped or failed and have not carried on are counted on a line
+of their own and are in no other figure.
+
 ## Plan limits
 
 One row for each provider account reet can read, with what is left of each window and when it starts again. The machine
@@ -119,7 +137,13 @@ figure an agent reported, not a bill.
   certain not to have reached the controller waits: a report adds to the totals, so one whose send failed part-way
   (it may have arrived) is dropped rather than sent twice, and a report sent as the connection broke can still be lost.
 - **Factory marks rely on the pipelines the controller keeps** (the latest 30). A stage's session from an older
-  pipeline is still counted, but is no longer marked Factory or counted as a Factory stage.
+  pipeline is still counted, but is no longer marked Factory or counted as a Factory stage. The **Factory** section does
+  not depend on them: it comes from the activity log, which is kept for a year unless `REET_EVENTS_KEEP_DAYS` says otherwise.
+- **A pipeline can be missing from the stopped line.** One cancelled before it started leaves no event, nor does one that
+  was between two stages when you stopped further starts. Failures to make a microVM are counted from the version that
+  added this section on.
+- **The cost of an old delivery can be low** when some of its sessions were removed from the history: their reports are
+  kept for about 90 days.
 - **Gaffer's figures go when a Gaffer conversation is deleted.**
 - **Counts are kept for at least 90 days.** Rows older than 90 days are removed the next time that account reports
   usage (a few hundred at a time), so an account that reports nothing keeps its older rows until then. A period is
@@ -158,6 +182,12 @@ report, `cost_micros` and `cost_currency`, an empty currency meaning no cost rep
 machine name and project are in
 `terminal_usage_sessions`); events older than 90 days are removed, a bounded batch at a time, when the same account's
 next report is written. Pass `tz` as an IANA time zone to include daily buckets.
+
+The Factory section reads `GET /api/v2/usage/factory?from=<ms>&to=<ms>`, with the same access and range rules. It answers
+`{from, to, since, stopped, deliveries}`: `since` is the oldest event of the account's activity log, and each delivery has
+its `outcome`, `pipeline`, `title`, `finishedAt`, `tookMs` (absent when the log does not hold its start), `waitedMs`,
+`waits`, `sentBack`, `usage` and `kept` (whether it can still be opened). The figures are worked out from the log at each
+read; nothing is stored.
 
 `/api/v2/usage/opencode` and `/api/v2/usage/cline` accept the same optional `from`, `to` and `tz` for controller
 history. Call them without a range for their legacy whole-history UTC reports. `/api/v2/ollama/usage` is the rolling provider history

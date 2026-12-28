@@ -21,7 +21,7 @@ sent back and what its agents said it cost, and can follow each figure back to w
 | Slice | Handoff entry | State |
 | --- | --- | --- |
 | 6-1 One delivery's time, waits, send-backs and cost, on its pipeline | DELIVERY-FIGURES-6 | Merged in #1421 |
-| 6-2 The Factory section on the Usage page | USAGE-FACTORY-6 | Not started |
+| 6-2 The Factory section on the Usage page | USAGE-FACTORY-6 | Merged in #PRNUM |
 | 6-3 The fixture: every figure is traced to its events, and a missing one is never zero | FIGURES-GATE-6 | Not started |
 | The supervised backlog, run by the person | | After 6-3 |
 
@@ -83,4 +83,5 @@ saw. Those figures are the baseline the roadmap asks for.
 
 - Fixtures only, until the person runs the backlog. No model is asked anything to make these figures.
 - Reading the figures changes nothing: no gate, limit or start depends on them.
-- No microVM changes. A pipeline that works in a microVM has the same events and is counted the same way.
+- No microVM changes but one, which the person agreed to on 28 December 2026: a microVM that could not be made is logged, so
+  that the pipeline counts as failed. How microVMs work is untouched, and their pipelines are counted the same way.

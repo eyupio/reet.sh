@@ -469,7 +469,8 @@ The detail's rows hold the rest:
   Once the pipeline is finished, it also says what the work took: the time from its first stage starting to its last one
   done, how much of that it waited for you, how often it was sent back and by whom, and the cost its agents reported. The
   figures come from the activity log. Where the log or an agent did not say, the page says so, and a cost names how many
-  sessions it leaves out. The cost is the agents' own figure, not a bill.
+  sessions it leaves out. The cost is the agents' own figure, not a bill. The same figures over every pipeline that finished
+  in a period are under **Factory** on the [Usage page](usage.md#factory).
 - **What Gaffer decided**: the decisions Gaffer took for this outcome, described below.
 - **History**: what happened to the outcome's pipelines, newest first, including what was done over MCP. It is read
   again each time you open it.

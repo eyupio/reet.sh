@@ -577,7 +577,8 @@ reason in the controller's own words:
 | `gaffer-delivery-sent-back` | You sent a delivery back to `stage`. `needsWork` counts the criteria that needed work. With `by` `gaffer`, the verify stage sent it back by itself. |
 | `gaffer-pipeline-waiting-merge` | Every stage before the merge is done and the merge waits for you. |
 | `gaffer-pipeline-done` | Every stage is done. |
-| `gaffer-pipeline-stopped` | A stage could not be started or followed; the reason says why. |
+| `gaffer-pipeline-stopped` | A stage could not be started or followed, or the pipeline's microVM could not be made; the reason says why. |
+| `gaffer-outcome-following-stopped` | The outcome was stopped: by you, or by ending its session together with the outcome. |
 | `gaffer-goal-needs-you` | The stage's goal went to **Needs you**: Gaffer's review asked for your decision, a review failed, the session ended, access changed, or an instruction's delivery could not be confirmed. |
 | `gaffer-goal-held` | The working agent is waiting for your answer or approval, so Gaffer waits too. Recorded once, not at every look. |
 | `gaffer-goal-released` | You answered the agent and Gaffer is following again. |

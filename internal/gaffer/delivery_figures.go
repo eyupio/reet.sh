@@ -1,7 +1,9 @@
 package gaffer
 
 import (
+	"cmp"
 	"encoding/json"
+	"slices"
 
 	"github.com/eyupio/reet.sh/internal/store"
 )
@@ -49,7 +51,8 @@ type deliveryRun struct {
 	// answer notes that Gaffer has answered a held question. The hold ends at
 	// the next look; one that lasts longer is another request, for the person.
 	answer  bool
-	stopped bool // a stage stopped, so a missing start may be one that never came about
+	stopped bool  // a stage stopped, so a missing start may be one that never came about
+	stoodAt int64 // when it last stopped or failed; zero once it moves again
 	done    bool
 	// decided is an agent's decision on a delivery that the log does not
 	// name: a delivery stops for one only before its merge or at its end, so
@@ -93,9 +96,20 @@ func (r *deliveryRun) sentBack(at int64, count *int, theirs bool) {
 // none is.
 var mcpAnswers = map[string]bool{"reet_approve_pipeline_merge": true, "reet_move_pipeline_on": true, "reet_retry_pipeline": true}
 
-// deliveriesIn reads an account's Factory events, oldest first, and returns
-// the figures of each pipeline that is done at the end of them.
+// deliveriesIn is the figures of each pipeline that is done at the end of the events.
 func deliveriesIn(events []store.Event) []DeliveryFigures {
+	out := []DeliveryFigures{}
+	for _, run := range runsIn(events) {
+		if run.done {
+			out = append(out, run.DeliveryFigures)
+		}
+	}
+	return out
+}
+
+// runsIn reads an account's Factory events, oldest first, and returns every
+// pipeline they name as it stands at the end of them.
+func runsIn(events []store.Event) []*deliveryRun {
 	runs := map[string]*deliveryRun{}
 	var order []*deliveryRun
 	talks := map[string]*deliveryRun{} // by conversation, for the answers that name nothing else
@@ -111,10 +125,13 @@ func deliveriesIn(events []store.Event) []DeliveryFigures {
 			continue
 		}
 		if ev.Action == "gaffer-outcome-following-stopped" || d.Tool == "reet_stop_outcome" {
-			// Stopped by the person: nothing is asked of them any more.
+			// Stopped by the person: nothing is asked of them any more, and what was at work stands still.
 			for _, run := range order {
 				if run.Outcome == d.Outcome {
 					run.answered(ev.At, true)
+					if !run.done && run.stoodAt == 0 && (run.began != 0 || run.partial) {
+						run.stoodAt = ev.At
+					}
 				}
 			}
 			continue
@@ -135,6 +152,11 @@ func deliveriesIn(events []store.Event) []DeliveryFigures {
 		}
 		if d.Title != "" {
 			run.Title = d.Title
+		}
+		switch ev.Action {
+		// What is logged once a pipeline moves. Trying it again is not that: it may be logged after the next failure.
+		case "gaffer-stage-started", "gaffer-pipeline-waiting-delivery", "gaffer-pipeline-waiting-merge", "gaffer-pipeline-done":
+			run.stoodAt = 0
 		}
 		switch ev.Action {
 		case "gaffer-stage-started":
@@ -161,7 +183,7 @@ func deliveriesIn(events []store.Event) []DeliveryFigures {
 			run.noStart()
 			run.wait(ev.At)
 		case "gaffer-pipeline-stopped":
-			run.stopped = true
+			run.stopped, run.stoodAt = true, ev.At
 			if d.Session != "" {
 				run.noStart() // it started, and only was not followed: since when is not logged
 			}
@@ -219,17 +241,12 @@ func deliveriesIn(events []store.Event) []DeliveryFigures {
 			run.began, run.done, run.decided, run.FinishedAt = 0, true, false, ev.At
 		}
 	}
-	out := []DeliveryFigures{}
 	for _, run := range order {
-		if !run.done {
-			continue
-		}
 		if !run.partial {
 			run.TookMs = &run.took
 		}
-		out = append(out, run.DeliveryFigures)
 	}
-	return out
+	return order
 }
 
 func (r *deliveryRun) uses(session string) {
@@ -271,5 +288,65 @@ func (s *Service) OutcomeDeliveries(uid int64, id string) ([]DeliveryFigures, er
 		}
 		out = append(out, d)
 	}
+	return out, nil
+}
+
+// FinishedDelivery is one row of the Usage page's Factory section.
+type FinishedDelivery struct {
+	DeliveryFigures
+	// Kept is whether reet still has the pipeline, so that it can be opened.
+	Kept bool `json:"kept"`
+}
+
+// PeriodDeliveries is what the account's Factory finished in a period.
+type PeriodDeliveries struct {
+	// Since is the oldest thing the account's activity log holds; zero when it holds nothing.
+	Since int64 `json:"since"`
+	// Stopped is the pipelines that stopped or failed in the period and have not moved since. They are in no other figure.
+	Stopped    int                `json:"stopped"`
+	Deliveries []FinishedDelivery `json:"deliveries"`
+}
+
+// DeliveriesIn is the pipelines that finished in [from, to), newest first.
+func (s *Service) DeliveriesIn(uid, from, to int64) (PeriodDeliveries, error) {
+	out := PeriodDeliveries{Deliveries: []FinishedDelivery{}}
+	var err error
+	if out.Since, err = s.store.EventsSinceFor(uid); err != nil {
+		return out, err
+	}
+	// The whole log is read: a delivery can have started long before the period, and one sent back after it belongs to a later one.
+	events, err := s.store.ActionEventsFor(uid, 0, deliveryEvents)
+	if err != nil {
+		return out, err
+	}
+	outcomes, err := s.store.GafferOutcomesFor(uid)
+	if err != nil {
+		return out, err
+	}
+	kept := map[string]string{}
+	for _, o := range outcomes {
+		for _, piece := range o.Sessions {
+			kept[o.ID+" "+piece.Key] = piece.Title
+		}
+	}
+	for _, run := range runsIn(events) {
+		if !run.done {
+			if from <= run.stoodAt && run.stoodAt < to {
+				out.Stopped++
+			}
+			continue
+		}
+		if run.FinishedAt < from || run.FinishedAt >= to {
+			continue
+		}
+		d := FinishedDelivery{DeliveryFigures: run.DeliveryFigures}
+		title, ok := kept[d.Outcome+" "+d.Pipeline]
+		d.Kept, d.Title = ok, cmp.Or(d.Title, title)
+		if d.Usage, err = s.store.SessionsUsageFor(uid, d.sessions); err != nil {
+			return out, err
+		}
+		out.Deliveries = append(out.Deliveries, d)
+	}
+	slices.SortStableFunc(out.Deliveries, func(a, b FinishedDelivery) int { return cmp.Compare(b.FinishedAt, a.FinishedAt) })
 	return out, nil
 }

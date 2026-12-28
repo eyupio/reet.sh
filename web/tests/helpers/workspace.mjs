@@ -86,6 +86,7 @@ export async function openWorkspace(browser, {width, height=812, theme='light', 
   // The Usage page's read: nothing counted yet, and no agents listed. A test that wants figures answers the route itself.
   if(path==='/api/v2/skill-buddy/recommendations')return json({skills:[],stage:'',editable:true,scope:'fixture'})
   if(path==='/api/v2/usage'){const q=new URL(route.request().url()).searchParams;return json({from:Number(q.get('from')),to:Number(q.get('to')),since:0,agents:[],gaffer:[],sessions:[],more:false})}
+  if(path==='/api/v2/usage/factory'){const q=new URL(route.request().url()).searchParams;return json({from:Number(q.get('from')),to:Number(q.get('to')),since:0,stopped:0,deliveries:[]})}
   if(path==='/api/v2/gaffer/goals'&&route.request().method()==='GET')return json({goals:[],readAt:Date.now()})
   if(path==='/api/v2/gaffer/outcomes'&&route.request().method()==='GET')return json({outcomes:[]})
   // Factory pathways, read by the dialogs that start work: none unless a test answers the route itself.

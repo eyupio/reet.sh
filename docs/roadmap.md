@@ -116,7 +116,7 @@ Use the [device ledger](device-checks.md) and [real-agent procedures](handoffs/r
 
 **Ship when** an owner can trace a sample delivery's time, retries and known cost back to its events. Missing data must never appear as zero cost.
 
-**Status** — planned in `docs/handoffs/stage-6.md`, with what the person decided on 28 December 2026: these figures come before stage 5's supervised backlog, they go on the Usage page, and there are no spending limits yet. A finished pipeline shows its time to finish, its waits for the person, what was sent back and the cost its agents reported (DELIVERY-FIGURES-6). The Factory section on the Usage page, the fixture and the baseline are still to come.
+**Status** — planned in `docs/handoffs/stage-6.md`, with what the person decided on 28 December 2026: these figures come before stage 5's supervised backlog, they go on the Usage page, and there are no spending limits yet. A finished pipeline shows its time to finish, its waits for the person, what was sent back and the cost its agents reported (DELIVERY-FIGURES-6). The Usage page's **Factory** section gives those figures over every pipeline that finished in the chosen period (USAGE-FACTORY-6). The fixture and the baseline are still to come.
 
 ## Scope and handoff discipline
 

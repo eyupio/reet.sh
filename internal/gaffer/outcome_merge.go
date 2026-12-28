@@ -13,6 +13,8 @@ import (
 // own cycle, so a merge by someone else during a following stage ends that
 // session and moves the pipeline on instead of leaving the agent running.
 func (s *Service) reconcileMerged(ctx context.Context) {
+	s.reconciling.Lock()
+	defer s.reconciling.Unlock()
 	rows, err := s.store.FollowedGafferOutcomes()
 	if err != nil {
 		return

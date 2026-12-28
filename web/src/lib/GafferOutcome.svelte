@@ -790,6 +790,14 @@
         await tick(); problemList?.focus()
         return
       }
+      const rows = workOrderSessions(read, into?.sessions)
+      // The pipeline it waits for went between the check and this read: it must not start at once instead.
+      const lost = rows.findIndex((row, at) => read.sessions[at].after && !row.after)
+      if (lost >= 0) {
+        orderProblems = [{ line: 0, text: `“${rows[lost].title}” starts after “${read.sessions[lost].after}”, which is no longer in this outcome. Correct its after: line, or remove it.` }]
+        await tick(); problemList?.focus()
+        return
+      }
       // Nothing is changed until every check has passed. Each read starts from the saved crew, so an earlier work
       // order's suggestion never outlives it. (The server refuses crew with a pathway, so the two never arrive together.)
       dropOrder()
@@ -814,7 +822,7 @@
       objective = read.objective
       suggestion = undefined; pathwayId = answer.pathwayId; pathwayTouched = !!answer.pathwayId
       summary = ''; reply = ''; planThread = []; declined = false
-      sessions = workOrderSessions(read)
+      sessions = rows
       rememberDraft()
       steering = (answer.steering ?? []).map(one => ({ ...one, on: true }))
       applied = null; asideWhy = ''; view = 'sheet'
@@ -1082,6 +1090,8 @@
     if (!adding) return base
     return {
       ...base,
+      // The check reads these as a new outcome, which has none of the running pipelines one may start after.
+      sessions: base.sessions.map(({ after: _, ...item }) => item),
       objective: adding.objective,
       projectId: adding.projectId,
       tool: adding.tool,

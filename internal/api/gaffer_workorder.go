@@ -72,21 +72,16 @@ func (s *server) gafferWorkOrderCheck(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if order.Continues != "" {
-		running, err := s.workOrderRunning(uid, order.Continues)
+		o, running, err := s.workOrderRunning(uid, order.Continues)
 		if err != nil {
 			gafferOutcomeError(w, err)
 			return
 		}
 		if !running {
 			problems = append(problems, gaffer.WorkOrderProblem{Line: 0, Text: workOrderNotRunning})
-		} else if len(order.Tells)+len(order.SendBacks) > 0 {
-			o, err := s.gafferProviders.Outcome(uid, order.Continues)
-			if err != nil {
-				gafferOutcomeError(w, err)
-				return
-			}
+		} else {
 			steering, steerProblems := workOrderSteering(o, order)
-			problems = append(problems, steerProblems...)
+			problems = append(append(problems, steerProblems...), gaffer.WorkOrderAfterProblems(o, order)...)
 			out["steering"] = steering
 		}
 	}
@@ -254,18 +249,18 @@ func (s *server) workOrderPathway(uid int64, name string) (found store.GafferPat
 	return found, problem, nil
 }
 
-// workOrderRunning says whether an outcome of the person's can still be
-// continued. One answer for not yours, not there, archived and finished, so
+// workOrderRunning reads an outcome of the person's and says whether it can
+// still be continued. One answer for not yours, not there, archived and finished, so
 // nothing leaks. An error is a fault reading the store, never "not there".
-func (s *server) workOrderRunning(uid int64, id string) (bool, error) {
+func (s *server) workOrderRunning(uid int64, id string) (store.GafferOutcome, bool, error) {
 	o, err := s.gafferProviders.Outcome(uid, id)
 	if errors.Is(err, store.ErrNotFound) {
-		return false, nil
+		return o, false, nil
 	}
 	if err != nil {
-		return false, err
+		return o, false, err
 	}
-	return o.ArchivedAt == 0 && o.State != "stopped" && !o.Finished(), nil
+	return o, o.ArchivedAt == 0 && o.State != "stopped" && !o.Finished(), nil
 }
 
 // gafferWorkReport is an outcome as the Markdown an outside agent reads.

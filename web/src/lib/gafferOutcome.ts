@@ -1031,7 +1031,7 @@ export function decisionText(d: { about: string; choice?: string; failed?: boole
 // its fields, and its crew is a suggestion for this outcome only.
 /** One crew suggestion: the first choice and the backups the work order names for its tier, in the order they are tried. */
 export type WorkOrderMember = { tool: string; model?: string; effort?: string; backups?: { tool: string; model?: string; effort?: string }[] }
-export type WorkOrder = { objective: string; project?: string; pathway?: string; continues?: string; crew?: Partial<Record<CrewTier, WorkOrderMember>>; sessions: { title: string; prompt: string; stages?: { kind: string; tier?: string; tierWhy?: string; part?: string; brief?: string }[]; criteria?: string[] }[] }
+export type WorkOrder = { objective: string; project?: string; pathway?: string; continues?: string; crew?: Partial<Record<CrewTier, WorkOrderMember>>; sessions: { title: string; prompt: string; stages?: { kind: string; tier?: string; tierWhy?: string; part?: string; brief?: string }[]; criteria?: string[]; /** The title of the pipeline it starts after. */ after?: string }[] }
 /** A paste's lines as gaffer.ParseWorkOrder counts them: a leading byte order mark dropped, and \r\n, a lone \r and \n
  *  each one line end. */
 const orderLines = (text: string): string[] => text.replace(/^\uFEFF/, '').split(/\r\n|\r|\n/)
@@ -1040,9 +1040,11 @@ export function isWorkOrder(text: string): boolean {
   const lines = orderLines(text)
   return lines.some((line, at) => line.trim() === '---' && (lines[at + 1] ?? '').trim().startsWith('reet: work-order/'))
 }
-/** A work order's pipelines as the plan review's rows: stages, tiers, parts and criteria. */
-export function workOrderSessions(order: WorkOrder): PlanSession[] {
-  return order.sessions.map((item, at) => ({ key: `order-${at + 1}`, title: item.title, prompt: item.prompt, from: 'order' as const, stages: item.stages?.length ? orderStages([...new Set(item.stages.map(stage => stage.kind))]) : [...DEFAULT_STAGES], ...planRatings(item.stages), ...(item.criteria?.length ? { criteria: [...item.criteria] } : {}) }))
+/** A work order's pipelines as the plan review's rows: stages, tiers, parts, criteria and what each starts after, one
+ *  above it or one of `running`, the pipelines of the outcome the order adds to. */
+export function workOrderSessions(order: WorkOrder, running: readonly { key: string; title: string }[] = []): PlanSession[] {
+  const rows: PlanSession[] = order.sessions.map((item, at) => ({ key: `order-${at + 1}`, title: item.title, prompt: item.prompt, from: 'order' as const, stages: item.stages?.length ? orderStages([...new Set(item.stages.map(stage => stage.kind))]) : [...DEFAULT_STAGES], ...planRatings(item.stages), ...(item.criteria?.length ? { criteria: [...item.criteria] } : {}) }))
+  return rows.map((row, at) => { const after = order.sessions[at].after && afterChoices(rows, at, running).find(choice => choice.title === order.sessions[at].after)?.id; return after ? { ...row, after } : row })
 }
 /** The crew with a work order's suggestions in place: each tier it names takes that agent, model and effort, and the
  *  backups the work order names for it, else the saved backups that tier had (one that is the suggested first choice

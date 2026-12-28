@@ -337,6 +337,7 @@ func TestTheStoredChoicesOutliveARestartAndWinOverTheEnvironment(t *testing.T) {
 		t.Fatalf("%v %v", p, err)
 	}
 	restarted := newServer(e.st, deadFetcher(t), "bootstrap", WithAuthMode(AuthAccounts), WithOIDC(p))
+	t.Cleanup(func() { (&Server{s: restarted}).Close() })
 	if !p.AutoCreate() || p.Behaviour().DefaultRole != "member" {
 		t.Fatal("a restart under a different environment used the environment")
 	}

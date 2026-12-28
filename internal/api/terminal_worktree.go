@@ -6,7 +6,6 @@ import (
 	"log"
 	"net/http"
 	"strconv"
-	"time"
 
 	"github.com/eyupio/reet.sh/internal/terminalbroker"
 	"github.com/eyupio/reet.sh/internal/terminalproto"
@@ -202,7 +201,7 @@ func (s *server) terminalWorktreeRemove(w http.ResponseWriter, r *http.Request) 
 			branch := worktreeBranch(in.Project, in.Run)
 			s.event(uid, eventSource(r), "worktree-remove", "", map[string]string{"machine": in.AgentID, "host": s.machineHost(uid, in.AgentID), "branch": branch, "confirmedBy": "status"})
 			s.recordRunWorktreeRemoved(uid, in.AgentID, in.Repo, in.Run)
-			s.autoPruneAfterWorktree(uid, in.AgentID, in.Run)
+			s.autoPruneAfterWorktree(uid, in.AgentID, in.Repo, in.Run)
 			writeJSON(w, 200, map[string]any{"ok": true, "branch": branch, "confirmedBy": "status"})
 			return
 		}
@@ -217,57 +216,8 @@ func (s *server) terminalWorktreeRemove(w http.ResponseWriter, r *http.Request) 
 	}
 	s.event(uid, eventSource(r), "worktree-remove", "", detail)
 	s.recordRunWorktreeRemoved(uid, in.AgentID, in.Repo, in.Run)
-	s.autoPruneAfterWorktree(uid, in.AgentID, in.Run)
+	s.autoPruneAfterWorktree(uid, in.AgentID, in.Repo, in.Run)
 	writeJSON(w, 200, map[string]any{"ok": true, "path": removed.Path, "branch": removed.Branch})
-}
-
-// autoPruneAfterWorktree runs the account's maintenance after a worktree is
-// removed (on unless an admin turned it off): fast-forward the repository the
-// worktree came from to its remote main, then plan and prune its merged local
-// branches. The sync comes first so that work merged on the remote counts as
-// merged locally. It runs off the request, changes the folder only by a
-// fast-forward of a clean checkout of main, and deletes only the proven-safe
-// set; anything that fails is left for the person to see.
-func (s *server) autoPruneAfterWorktree(uid int64, agent, run string) {
-	if !s.branchPruneAfterWorktree() {
-		return
-	}
-	dir, ok, err := s.st.RunMemberDirForWorktree(uid, agent, run)
-	if err != nil || !ok {
-		return
-	}
-	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
-		defer cancel()
-		if synced, err := s.terminals.SyncBranch(ctx, uid, agent, terminalproto.BranchSync{Dir: dir}); err == nil {
-			s.event(uid, "ui", "branch-sync", "", map[string]any{
-				"machine": agent, "host": s.machineHost(uid, agent), "dir": dir,
-				"base": synced.Base, "status": string(synced.Status), "automatic": true,
-			})
-		}
-		plan, err := s.terminals.BranchPrunePlan(ctx, uid, agent, terminalproto.BranchPrunePlan{Dir: dir})
-		invalidPlan := plan.Reason != "" || plan.Base == ""
-		if err != nil || invalidPlan {
-			return
-		}
-		targets := make([]terminalproto.BranchPruneTarget, 0, len(plan.Branches))
-		for _, b := range plan.Branches {
-			if b.Skip == "" {
-				targets = append(targets, terminalproto.BranchPruneTarget{Name: b.Name, OID: b.OID})
-			}
-		}
-		if len(targets) == 0 {
-			return
-		}
-		result, err := s.terminals.PruneBranches(ctx, uid, agent, terminalproto.BranchPrune{Dir: dir, Base: plan.Base, Branches: targets})
-		if err != nil || result.Reason != "" {
-			return
-		}
-		s.event(uid, "ui", "branches-prune", "", map[string]any{
-			"machine": agent, "host": s.machineHost(uid, agent), "dir": dir,
-			"deleted": result.Deleted, "skipped": len(result.Skipped), "automatic": true,
-		})
-	}()
 }
 
 // auditLateWorktreeRemoval records a removal whose ok answer reached the
@@ -276,6 +226,7 @@ func (s *server) autoPruneAfterWorktree(uid int64, agent, run string) {
 func (s *server) auditLateWorktreeRemoval(uid int64, target terminalbroker.WorktreeTarget, result terminalproto.WorktreeResult) {
 	s.event(uid, "ui", "worktree-remove", "", map[string]string{"machine": target.Agent, "host": s.machineHost(uid, target.Agent), "path": result.Path, "branch": result.Branch, "late": "true"})
 	s.recordRunWorktreeRemoved(uid, target.Agent, target.Repo, target.Run)
+	s.autoPruneAfterWorktree(uid, target.Agent, target.Repo, target.Run)
 }
 
 // recordRunWorktreeRemoved moves the account's run member that made this

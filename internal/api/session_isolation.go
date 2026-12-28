@@ -270,7 +270,7 @@ func (s *server) releaseSessionWorktree(ctx context.Context, uid int64, sess sto
 	s.event(uid, "ui", "worktree-remove", "", detail)
 	_ = s.st.MarkWorktreeGone(uid, sess.AgentID, sess.WorktreePath)
 	s.recordRunWorktreeRemoved(uid, sess.AgentID, sess.WorktreeRepo, run)
-	s.autoPruneAfterWorktree(uid, sess.AgentID, run)
+	s.autoPruneAfterWorktree(uid, sess.AgentID, sess.WorktreeRepo, run)
 	return nil
 }
 
@@ -321,6 +321,7 @@ func (s *server) releaseExtraWorktrees(ctx context.Context, uid int64, sess stor
 		}
 		_ = s.st.MarkWorktreeGone(uid, sess.AgentID, w.Path)
 		s.recordRunWorktreeRemoved(uid, sess.AgentID, w.Repo, run)
+		s.autoPruneAfterWorktree(uid, sess.AgentID, w.Repo, run)
 	}
 	return nil
 }

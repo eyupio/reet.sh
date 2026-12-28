@@ -11,7 +11,7 @@ are read right too, as the figures are worked out on each read.
 **A question from Gaffer over 2,000 bytes** failed the review and was lost. It is now clipped, as a handover already was.
 
 **A refusal.** The provider adapters kept only "cut at the length limit". `elicore.Event.Refused` now carries Anthropic's
-`refusal` and `content_filter` from the OpenAI protocol, and the four readers say so: plan, report, decision, and the turn
+`refusal`, and `content_filter` and the `refusal` field of the OpenAI protocol, and the four readers say so: plan, report, decision, and the turn
 behind chats and stage reviews.
 
 - A chat keeps the words that came and what its tools did, with a sentence that the provider declined to finish.

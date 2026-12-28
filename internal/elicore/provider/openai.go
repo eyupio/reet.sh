@@ -234,6 +234,7 @@ func newOpenAIDecoder() Decoder {
 			Choices []struct {
 				Delta struct {
 					Content   string       `json:"content"`
+					Refusal   string       `json:"refusal"`
 					ToolCalls []oaToolCall `json:"tool_calls"`
 				} `json:"delta"`
 				FinishReason *string `json:"finish_reason"`
@@ -256,6 +257,11 @@ func newOpenAIDecoder() Decoder {
 		for _, ch := range chunk.Choices {
 			if ch.Delta.Content != "" {
 				out = append(out, elicore.Event{Delta: ch.Delta.Content})
+			}
+			if ch.Delta.Refusal != "" {
+				// The model's own refusal comes in place of content and ends as any answer does.
+				refused = true
+				out = append(out, elicore.Event{Delta: ch.Delta.Refusal})
 			}
 			for _, tc := range ch.Delta.ToolCalls {
 				idx := len(calls)

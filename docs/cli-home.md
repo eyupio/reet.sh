@@ -45,6 +45,12 @@ shell's scrollback. Passwords, confirmations and child processes work as before.
 That screen has no scrollback of its own: run the command directly when you need
 to keep long output. Help always opens in the output view, where it scrolls.
 
+**Scan** and **Doctor** run in the output view, unless this machine has no server or
+token to use and is not enrolled: then they open on that screen and ask. What they
+need is sometimes only known once the controller has answered, such as when it
+rejects a token, so their output offers `t`, which runs the command again where it
+can ask.
+
 While a command runs in the output view, Escape asks whether to cancel it, and `q`
 whether to cancel it and quit: `y` does, any other key keeps it running. Enter
 does nothing, and Ctrl+C cancels straight away.

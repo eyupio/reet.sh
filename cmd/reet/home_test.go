@@ -170,7 +170,50 @@ func TestInvalidUpgradeContinuationCannotSkipAnotherCommand(t *testing.T) {
 	}
 }
 
+func TestScanAndDoctorGetTheTerminalOnlyWhenTheyHaveToAsk(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		env  map[string]string
+		args []string
+		own  bool // of both, unless args names one
+	}{
+		{"nothing set", nil, nil, true},
+		{"no token", map[string]string{"REET_URL": "https://reet.example"}, nil, true},
+		{"no server", map[string]string{"REET_TOKEN": "x"}, nil, true},
+		{"both set", map[string]string{"REET_URL": "https://reet.example", "REET_TOKEN": "x"}, nil, false},
+		{"server given", map[string]string{"REET_TOKEN": "x"}, []string{"--server", "https://reet.example"}, false},
+		{"structured", nil, []string{"--json"}, false},
+		{"help", nil, []string{"--help"}, false},
+		{"dry run", nil, []string{"scan", "--dry-run"}, false},
+		{"token given", map[string]string{"REET_URL": "https://reet.example"}, []string{"scan", "--token=x"}, false},
+		{"doctor's own pair", map[string]string{"REET_CONTROLLER_URL": "https://reet.example", "REET_CONTROLLER_TOKEN": "x"}, []string{"doctor"}, false},
+		{"scan has no such pair", map[string]string{"REET_CONTROLLER_URL": "https://reet.example", "REET_CONTROLLER_TOKEN": "x"}, []string{"scan"}, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			home := t.TempDir()
+			for key, value := range map[string]string{"HOME": home, "XDG_CONFIG_HOME": filepath.Join(home, "config"), "REET_ENV_FILE": "",
+				"REET_URL": "", "REET_TOKEN": "", "REET_CONTROLLER_URL": "", "REET_CONTROLLER_TOKEN": ""} {
+				t.Setenv(key, value)
+			}
+			for key, value := range tc.env {
+				t.Setenv(key, value)
+			}
+			runs := [][]string{append([]string{"scan"}, tc.args...), append([]string{"doctor"}, tc.args...)}
+			if len(tc.args) > 0 && !strings.HasPrefix(tc.args[0], "-") {
+				runs = [][]string{tc.args}
+			}
+			for _, args := range runs {
+				if got := ownsTerminal(args); got != tc.own {
+					t.Errorf("%v owns terminal=%v, want %v", args, got, tc.own)
+				}
+			}
+		})
+	}
+}
+
 func TestOwnsTerminalClassification(t *testing.T) {
+	t.Setenv("REET_URL", "https://reet.example")
+	t.Setenv("REET_TOKEN", "x")
 	for _, tc := range []struct {
 		args []string
 		own  bool

@@ -19,8 +19,9 @@ const outputLimit = 4 << 20
 // RunOutput runs work that cannot prompt and keeps its output in the terminal
 // interface. The caller writes both stdout and stderr to the writer; the view
 // streams it, then stays open with the final exit status until the user
-// returns home or quits.
-func RunOutput(ctx context.Context, in io.Reader, out io.Writer, label string, work func(context.Context, io.Writer) (int, error)) (int, bool, error) {
+// returns home or quits. For a command that may need to ask something, mayAsk
+// offers t, and again is true when it is to be run where it can.
+func RunOutput(ctx context.Context, in io.Reader, out io.Writer, label string, mayAsk bool, work func(context.Context, io.Writer) (int, error)) (code int, quit, again bool, err error) {
 	// The child has its own cancellable context. Cancelling it must keep the
 	// renderer alive so the view can show the cancelled result and still let
 	// the user return home.
@@ -35,7 +36,7 @@ func RunOutput(ctx context.Context, in io.Reader, out io.Writer, label string, w
 		close(finished)
 		done <- outputResult{code: code, err: err}
 	}()
-	model := outputModel{label: label, width: 80, height: 24, follow: true, running: true, buf: buf, done: done, cancel: cancelWork}
+	model := outputModel{label: label, width: 80, height: 24, follow: true, running: true, mayAsk: mayAsk, buf: buf, done: done, cancel: cancelWork}
 	final, uiErr := runOutputProgram(ctx, in, out, model)
 	select {
 	case <-finished:
@@ -46,7 +47,7 @@ func RunOutput(ctx context.Context, in io.Reader, out io.Writer, label string, w
 		}
 	}
 	<-finished
-	return final.code, final.quit, uiErr
+	return final.code, final.quit, final.again, uiErr
 }
 
 // runOutputProgram is replaceable so model tests do not need a terminal.
@@ -126,6 +127,7 @@ type outputModel struct {
 	running, cancelling bool
 	cancelled           bool
 	quit, stop          bool
+	mayAsk, again       bool
 	asking              string // the key that asked to cancel, until it is answered
 	code                int
 	buf                 *outputBuffer
@@ -227,6 +229,11 @@ func (m outputModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 			m.stop = true
 			return m, tea.Quit
+		case "t":
+			if m.mayAsk && !m.running {
+				m.again, m.stop = true, true
+				return m, tea.Quit
+			}
 		case "up", "k":
 			m.follow = false
 			m.offset++
@@ -287,6 +294,12 @@ func (m outputModel) View() tea.View {
 	}
 
 	footer, role := "↑/↓ scroll   Enter / Esc home   q quit", "muted"
+	if m.mayAsk {
+		footer = "↑/↓ scroll   Enter / Esc home   t run in the terminal   q quit"
+		if m.width < 64 {
+			footer = "Enter home  t in the terminal  q quit"
+		}
+	}
 	if m.running {
 		footer, role = "↑/↓ scroll   Esc cancel   q cancel and quit", "muted"
 		switch {

@@ -26,6 +26,9 @@ func TestHomeStatusSaysWhatIsSoAndWhatComesNext(t *testing.T) {
 	}
 
 	config, h := vmMachine(t)
+	if Enrolled(missing) || !Enrolled(config) {
+		t.Fatal("Enrolled is wrong")
+	}
 	says(config, false, "agent is stopped", "Start the agent")
 	set := func(change func(*agentConfig)) {
 		t.Helper()

@@ -1,6 +1,6 @@
 // The Factory page's list: every pipeline of every outcome, sorted into what waits for the person, what is working and
 // what is finished. Pure, so the page only draws it.
-import { stageKey, track, waitingDecisions } from '../gafferOutcome'
+import { stageKey, stageOnYolo, track, waitingDecisions } from '../gafferOutcome'
 import type { Need, TrackNode } from '../gafferOutcome'
 
 export type FactorySection = 'waiting' | 'working' | 'finished'
@@ -66,6 +66,23 @@ const machineOf = (record: { agentId?: string }, piece: { vm?: { agentId?: strin
 /** Whether nothing follows a pipeline whose worker's session is still running. */
 export const unwatched = (piece: { state: string; sessionId?: string; sessionState?: string; unsureRequest?: string }) => piece.state === 'unfollowed' && !!piece.sessionId && piece.sessionState === 'running' && !piece.unsureRequest
 const UNWATCHED: Need = { why: 'Its worker is still running, and nothing is following it. Follow it again to have Gaffer check its work, or stop the worker.', choices: [{ id: 'follow-again', label: 'Follow again', primary: true }, { id: 'stop-worker', label: 'Stop the worker…' }] }
+
+/** Whether a pipeline that stopped would only be refused again: its stage in hand is on YOLO, and its project does not
+ *  allow that. It can go on asking the person instead. Never while a launch is uncertain or its worker still runs. */
+export const askMeInstead = (record: { yolo?: boolean; archivedAt?: number }, piece: { state: string; stage?: number; stages?: { state: string; stageMode?: string }[]; unsureRequest?: string; sessionId?: string; sessionState?: string; archivedAt?: number }, project: { noYolo?: boolean } | undefined): boolean => {
+  const stage = piece.stages?.[piece.stage ?? 0]
+  return !!project?.noYolo && !record.archivedAt && !piece.archivedAt && (piece.state === 'failed' || piece.state === 'unfollowed')
+    && !uncertain(piece) && !unwatched(piece) && stage?.state !== 'done' && stageOnYolo(record, stage)
+}
+
+/** What Continue on Ask me does besides the stage itself, said beside the button before it is pressed; '' when nothing. */
+export const askMeNote = (piece: { stage?: number; stages?: { kind?: string }[] }): string => {
+  const stage = piece.stages?.[piece.stage ?? 0]
+  return !stage ? 'This puts the whole run on Ask me first.' : stage.kind === 'merge' ? 'The merge then waits for you.' : ''
+}
+
+/** Why no pipeline can be added to an outcome on YOLO, from what its project's setting says (`yoloRule`); '' when one can. */
+export const addOnYoloWhy = (record: { yolo?: boolean }, rule: string): string => record.yolo && rule ? `${rule.slice(0, -1)}, and this run is on it. Put the run on Ask me, then add them.` : ''
 
 /** Whether a pipeline waits for one of its outcome that stopped short, or is gone: it will not start by itself. */
 export const blocked = (record: { sessions: { key: string; state: string }[] }, piece: { state: string; after?: string; place?: string }) =>

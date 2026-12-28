@@ -4,7 +4,7 @@ import assert from 'node:assert/strict'
 import ts from 'typescript'
 
 const source = ts.transpileModule(readFileSync(new URL('./vmHost.ts', import.meta.url), 'utf8'), { compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 } }).outputText
-const { vmHostOff, vmHostLine, vmHostMissing, vmHostDetail, vmAgentsLine, vmsOf, vmCount, vmEndWarning, sessionMachines, vmChoice, vmUse, vmFullLine, vmLimitsForm, vmLimitsChanged } = await import(`data:text/javascript;base64,${Buffer.from(source).toString('base64')}`)
+const { vmHostOff, vmHostLine, vmHostMissing, vmHostDetail, vmAgentsLine, vmsOf, vmCount, vmEndWarning, sessionMachines, vmChoice, vmUse, vmFullLine, vmLimitsForm, vmLimitsChanged, yoloRule } = await import(`data:text/javascript;base64,${Buffer.from(source).toString('base64')}`)
 
 const limits = { maxVMs: 2, cpus: 2, memoryMiB: 4096, diskGiB: 20 }
 const ago = at => `at ${at}`
@@ -159,6 +159,11 @@ test('a project that keeps its agents to microVMs leaves the machine itself no c
   assert.deepEqual([refused.offer, refused.only], [false, true])
   assert.equal(refused.why, `${rule} ${at(undefined).why}`)
   assert.equal(at(able, { ...gh, agentIn: { ...site, isolation: 'worktree' } }).only, undefined)
+})
+
+test('a project that does not allow YOLO is named as why, and any other says nothing', () => {
+  assert.equal(yoloRule({ name: 'Site', noYolo: true }), 'Site does not allow YOLO.')
+  for (const project of [{ name: 'Site', noYolo: false }, { name: 'Site' }, undefined]) assert.equal(yoloRule(project), '')
 })
 
 test('a VM is offered only when there is a source for its code', () => {

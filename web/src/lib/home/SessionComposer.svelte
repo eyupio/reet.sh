@@ -14,7 +14,7 @@
   import { insertSkillPrompt } from '../skillPrompt'
   import { chatTrustText, machineModels, machineSkills, refreshMachineModels, structuredAgent, TerminalError, type FolderProject, type TerminalMachine } from '../terminal/api'
   import { cleanDraftOptions, draftOptionRules, ideaProblem, type StartPlace } from '../draftOptions'
-  import { vmChoice, type RunsSource } from '../vmHost'
+  import { vmChoice, yoloRule, type RunsSource } from '../vmHost'
   import RunsChoice from '../RunsChoice.svelte'
   import SlotPicker, { type SlotOption } from '../launch/SlotPicker.svelte'
   import type { DraftImage, SessionDraft } from '../sessionBoard'
@@ -111,6 +111,8 @@
   const canPlanChat = $derived(!!structuredAgent(machine?.capabilities, tool) || !!draft?.chat && draft.agentId === agentId && draft.tool === tool)
   // The project keeps agents to a worktree or a microVM, so this is no choice here.
   const isolated = $derived(!!project?.isolation && !saveVM), freshTree = $derived(worktree || isolated)
+  // The project does not allow YOLO, so the item is saved on Ask me.
+  const yoloOff = $derived(yoloRule(project)), onYolo = $derived(yolo && !yoloOff)
   const rules = $derived(draftOptionRules({ tool, isRepo: !!project?.isRepo, canChat: canPlanChat, chat }))
   // Starting is only offered while the refined item could actually start; saving first would strand it half-done.
   const blocker = $derived(startNow && startCheck ? startCheck({ agentId, tool, projectId: mode === 'project' ? projectId : '', dir, imageCount: images.length, effort, chat: rules.chat }) : null)
@@ -353,7 +355,7 @@
     // The composer has no control for the source, so a saved Cline chat keeps its own; only a new item, or one whose machine, agent or chat choice changed, takes the account default.
     const provider = draft && draft.agentId === agentId && draft.tool === tool && draft.chat === true && rules.chat ? draft.provider ?? '' : launchSource(tool, rules.chat, machine?.capabilities, profile.defaultClineSource ?? '')
     try {
-      const saved = await saveDraft({ title: title.trim() || defaultTitle(prompt), prompt, idea, projectId: mode === 'project' ? projectId : '', agentId, dir, tool, model: model.trim(), effort, provider, ...cleanDraftOptions({ tool, isRepo: !!project?.isRepo, canChat: canPlanChat, chat, worktree: freshTree, base, trust, yolo }), vm: saveVM, vmFrom: saveVM ? vmCode : undefined, images, version: draft?.version ?? 0 }, draft?.id, AbortSignal.timeout(20_000))
+      const saved = await saveDraft({ title: title.trim() || defaultTitle(prompt), prompt, idea, projectId: mode === 'project' ? projectId : '', agentId, dir, tool, model: model.trim(), effort, provider, ...cleanDraftOptions({ tool, isRepo: !!project?.isRepo, canChat: canPlanChat, chat, worktree: freshTree, base, trust, yolo: onYolo }), vm: saveVM, vmFrom: saveVM ? vmCode : undefined, images, version: draft?.version ?? 0 }, draft?.id, AbortSignal.timeout(20_000))
       onsaved(saved)
     } catch (e) { onerror(e); message = e instanceof TerminalError ? e.message : "Couldn't save this session. Your draft is still here." }
     finally { busy = false }
@@ -401,14 +403,14 @@
         <div class="section-title">How should it run?</div>
         <div class="options">
           <RunsChoice {id} choice={runs} host={machine?.host ?? ''} {onMachine} from={source} onchange={next => { onMachine = next.onMachine; from = next.from }} />
-          <div class="field"><span>Approvals</span><div class="mode" role="group" aria-label="Approvals"><button type="button" class:on={!yolo} aria-pressed={!yolo} onclick={() => yolo = false}>Ask me</button><button type="button" class:on={yolo} aria-pressed={yolo} onclick={() => yolo = true}>YOLO</button></div></div>
+          <div class="field"><span>Approvals</span><div class="mode" role="group" aria-label="Approvals"><button type="button" class:on={!onYolo} aria-pressed={!onYolo} onclick={() => yolo = false}>Ask me</button><button type="button" class:on={onYolo} aria-pressed={onYolo} disabled={!!yoloOff} aria-describedby={yoloOff ? `${id}-yolo-off` : undefined} onclick={() => yolo = true}>YOLO</button></div>{#if yoloOff}<p class="hint" id={`${id}-yolo-off`}>{yoloOff}</p>{/if}</div>
           {#if rules.showChat}<div class="field"><span>Opens in</span><div class="mode" role="group" aria-label="Opens in"><button use:gafferTooltip type="button" class:on={chat} aria-pressed={chat} onclick={() => chat = true}>Chat</button><button type="button" class:on={!chat} aria-pressed={!chat} onclick={() => chat = false}>{toolName(tool)} TUI</button></div></div>{/if}
           {#if rules.showWorktree}<label class="check"><input type="checkbox" bind:checked={() => freshTree, v => { worktree = v }} disabled={isolated} /> Start in a fresh worktree{#if isolated} <small>This project requires it</small>{/if}</label>
             {#if freshTree}<label class="field"><span>Base branch <small>Optional · leave empty for the default</small></span><input aria-label="Base branch" bind:value={base} placeholder="main" maxlength="200" /></label>{/if}{/if}
           {#if rules.showTrust}<label class="check"><input type="checkbox" bind:checked={trust} /> {chatTrustText(tool)}</label>{/if}
         </div>
         {#if rules.chat && !structuredAgent(machine?.capabilities, tool)}<p class="hint">Gaffer is saved for this plan. Reconnect or update this machine before starting it.</p>{/if}
-        {#if yolo}<p class="hint yolo-hint" role="note">YOLO is saved as a plan only. You’ll be asked to confirm, with the account and machine checks, when you start it.</p>{/if}
+        {#if onYolo}<p class="hint yolo-hint" role="note">YOLO is saved as a plan only. You’ll be asked to confirm, with the account and machine checks, when you start it.</p>{/if}
         {#if startNow}<p class="hint">Starting saves this to your backlog first, so nothing is lost if the session can’t start.</p>
         {:else}<p class="hint">{machine && !machine.ready ? 'This machine is offline. You can save now and start when it reconnects.' : 'Saving to the backlog keeps everything ready for later.'}</p>{/if}
       </fieldset>
@@ -472,6 +474,7 @@
   .mode { display: inline-flex; align-self: flex-start; border: 1px solid var(--line); border-radius: 8px; padding: 3px; background: var(--bg-sunk); margin-bottom: 16px; }
   .mode button { padding: 8px 12px; border: 1px solid transparent; border-radius: 6px; background: transparent; color: var(--muted); font: 500 14px var(--sans); cursor: pointer; }
   .mode button.on { background: var(--card); color: var(--ink); border-color: var(--line); box-shadow: 0 1px 3px color-mix(in srgb, var(--ink) 6%, transparent); }
+  .mode button[disabled] { opacity: .55; cursor: default; }
   .location { font-size: 14px; color: var(--muted); overflow-wrap: anywhere; margin-top: -8px; }
   .location span { color: var(--line-strong); padding: 0 6px; }
   .folder { display: flex; gap: 8px; }
@@ -482,7 +485,7 @@
   .picker .value { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .picker .chev { flex: none; display: inline-flex; align-items: center; color: var(--muted); }
   .picker .chev svg { width: 14px; height: 14px; }
-  .hint { font-size: 14px; color: var(--muted); margin: 0; line-height: 1.6; }
+  .hint { font-size: 14px; font-weight: 400; color: var(--muted); margin: 0; line-height: 1.6; }
   .missing-skills { color: var(--warn); }
   .idea-toggle { display: flex; align-items: flex-start; gap: 8px; margin-bottom: 16px; padding: 12px 16px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg-sunk); font-size: 14px; cursor: pointer; }
   .idea-toggle input { width: auto; margin-top: 3px; }

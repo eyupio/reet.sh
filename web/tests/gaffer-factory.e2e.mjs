@@ -1225,6 +1225,138 @@ try {
       expect(w.errors).toEqual([])
     } finally { await w.context.close() }
   }
+  // A project that does not allow YOLO: no run or stage of it can be put on YOLO, a stage it refused goes on asking the
+  // person, and Ask me is there throughout.
+  for(const [width,theme] of [[1440,'light'],[390,'dark']]){
+    const wide=width>=1100,y='7'.repeat(32),n='6'.repeat(32),plain='9'.repeat(32),rule='billing does not allow YOLO.'
+    const stop=what=>`${what}: billing does not allow YOLO. Set this stage to Ask me, then try again.`,code=(state,extra={})=>[st('code','claude','',state,extra),st('merge','claude','','pending')]
+    const run=(id,objective,yolo,rows)=>({...outcomes[0],id,revision:1,objective,yolo,automation:yolo,decisions:[],sessions:rows.map((row,i)=>({key:'abcd'[i],prompt:'p',updatedAt:now,stage:0,note:'The code stage is under way.',...row}))})
+    const held=run(y,'Export the billing ledger.',true,[
+      {title:'Ledger API',state:'failed',note:stop('Not started'),stages:code('pending')},
+      {title:'Ledger button',state:'unfollowed',stage:1,note:stop('The Merge stage was not started'),stages:[st('code','claude','','done'),st('merge','claude','','pending')]},
+      {title:'Ledger docs',state:'following',sessionId:'s1',conversationId:'1'.repeat(32),stages:code('running',{sessionId:'s1'})},
+      {title:'Ledger help',state:'failed',unsureRequest:'q',note:'Not sure it started.',stages:code('pending')}])
+    held.report={text:'Nothing covers the changelog.',at:now,model:'gaffer-model',usageReported:false,proposals:[{title:'Changelog entry',prompt:'Add it.',why:'Missing.',stages:['code','pr']}]}
+    const agents=run(n,'Tidy the billing page.',false,[{title:'Page tidy',state:'following',sessionId:'s2',conversationId:'2'.repeat(32),stages:code('running',{sessionId:'s2'})}])
+    Object.assign(agents,{controllerId:4,controllerName:'Orchestrator',approvalAsk:{reason:'The checks are slow.',at:now}})
+    const bare=run(plain,'Old billing run.',true,[{title:'One session',state:'failed',note:stop('Not started').replace('this stage','this run'),stages:[]}])
+    const records=[held,agents,bare],box={sent:[],refuse:1,open:false}
+    // What the page is shown of them, kept back while the test looks at a press before the list was read again.
+    let frozen=null
+    const changes=(o,name,act)=>[`/api/v2/gaffer/outcomes/${o.id}/${name}`,request=>{const body=request.postDataJSON();box.sent.push([name,body]);if(body.revision!==o.revision)return {status:409,json:{error:'That outcome changed. Reload it before trying again.'}};const answer=act(body);if(answer)return answer;o.revision++;return structuredClone(name.endsWith('mode')?{outcome:o,notSwitched:false}:name==='yolo'?{outcome:o,notSwitched:[]}:o)}]
+    const again=piece=>()=>{Object.assign(piece,{state:'waiting',note:'Waiting its turn.'})},moded=(piece,at)=>({mode})=>{if(mode)piece.stages[at].stageMode=mode;else delete piece.stages[at].stageMode}
+    const [api,button,docs]=held.sessions
+    const w=await openWorkspace(browser,{width,height:width<500?844:1100,theme,touch:width<500,terminalMachines:machines,routes:{...routesFor({}),
+      '/api/v2/settings/yolo':()=>({allowed:!box.open}),'/api/v2/folder-projects':()=>({projects:projects.map(p=>p.id==='p1'&&!box.open?{...p,noYolo:true}:p),savedWaiting:0}),
+      '/api/v2/gaffer/goals':{goals:[goals[1]],readAt:now},'/api/v2/gaffer/outcomes':()=>({outcomes:frozen??records}),
+      '/api/v2/terminal/sessions':{sessions:sessions.map(s=>s.id==='s2'?{...s,pendingPermission:{permissionId:'perm-1',title:'go test ./...',command:'go test ./...',queued:0}}:s)},
+      ...Object.fromEntries([
+        changes(held,'sessions/a/stages/0/mode',moded(api,0)),changes(held,'sessions/a/retry',()=>box.refuse-->0?{status:409,json:{error:'The Factory is busy. Try again.'}}:again(api)()),
+        changes(held,'sessions/b/stages/1/mode',moded(button,1)),changes(held,'sessions/b/retry',again(button)),
+        changes(held,'sessions/c/stages/0/mode',moded(docs,0)),changes(held,'yolo',({on})=>{held.yolo=on}),
+        changes(bare,'yolo',({on})=>{bare.yolo=on}),changes(bare,'sessions/a/retry',again(bare.sessions[0]))])}})
+    try {
+      const page=w.page,bar=page.getByRole('group',{name:'What do you want to do?',exact:true}),onAsk=page.getByRole('button',{name:'Continue on Ask me',exact:true})
+      const said=page.getByRole('status'),alarm=page.getByRole('alert'),shot=name=>page.screenshot({path:`${shots}/no-yolo-${name}-${width}-${theme}.png`,fullPage:true})
+      const fits=async()=>expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(width)
+      if(wide){
+        // Home's glance: a stage that follows the run's YOLO can be put on Ask me, and then not back.
+        await page.goto(base+'/')
+        // What waits there offers what can work, not a Try again that would be refused, and says when it changes more than the stage.
+        for(const [title,says] of [['Ledger API',''],['One session','This puts the whole run on Ask me first.']]){
+          const row=page.getByRole('article').filter({has:page.getByRole('heading',{name:title,exact:true})}),go=row.getByRole('button',{name:'Continue on Ask me',exact:true})
+          await expect(go).toBeVisible();await expect(go).toHaveAccessibleDescription(says);await expect(row.getByRole('button',{name:'Try again',exact:true})).toHaveCount(0)
+          if(says)await expect(row.getByText(says,{exact:true})).toBeVisible()
+        }
+        await page.getByRole('region',{name:'Factory, working without you',exact:true}).getByRole('link',{name:/^Ledger docs, /}).focus()
+        const glance=page.getByRole('group',{name:'Details for Ledger docs',exact:true}),modes=glance.getByRole('group',{name:/^Approvals for/})
+        await expect(glance).toContainText(rule);await expect(modes.getByRole('button',{name:'YOLO',exact:true})).toHaveCount(0)
+        await modes.getByRole('button',{name:'Ask me',exact:true}).press('Enter')
+        await expect(glance).toContainText('This stage asks you before it acts.')
+        for(const name of ['YOLO','Run mode']){const off=modes.getByRole('button',{name,exact:true});await expect(off).toBeDisabled();await expect(off).toHaveAccessibleDescription(rule)}
+        // The button that was pressed keeps the focus, and does nothing while YOLO is off.
+        await expect(modes.getByRole('button',{name:'YOLO',exact:true})).toBeFocused();await page.keyboard.press('Enter')
+        await shot('glance')
+        expect(box.sent.splice(0)).toEqual([['sessions/c/stages/0/mode',{revision:1,mode:'ask'}]])
+      }else{
+        docs.stages[0].stageMode='ask'
+        // On a phone the card itself offers what can work, not a Try again that would be refused.
+        await page.goto(base+'/factory')
+        const card=page.locator(`#pipeline-${y}-a`)
+        await expect(card.getByRole('button',{name:'Continue on Ask me',exact:true})).toBeVisible();await expect(card.getByRole('button',{name:'Try again',exact:true})).toHaveCount(0)
+        await expect(card.locator('.yolo')).toHaveText(/^Run mode: YOLO/)
+        const whole=page.locator(`#pipeline-${plain}-a`),says='This puts the whole run on Ask me first.'
+        await expect(whole.getByRole('button',{name:'Continue on Ask me',exact:true})).toHaveAccessibleDescription(says);await expect(whole.getByText(says,{exact:true})).toBeVisible()
+        await fits();await shot('list')
+      }
+      // The stage's own panel: Ask me stays, YOLO and following a run that is on it do not.
+      await page.goto(`${base}/factory?pipeline=${y}.c`)
+      await page.getByRole('list',{name:'Choose a stage of Ledger docs',exact:true}).getByRole('button').first().click()
+      const panel=page.getByRole('region',{name:'Mode for this stage',exact:true})
+      await expect(panel.getByRole('button',{name:'Ask me',exact:true})).toBeEnabled();await expect(panel.getByText(rule,{exact:true})).toBeVisible()
+      for(const name of ['YOLO','Follow the run (YOLO)']){const off=panel.getByRole('button',{name,exact:true});await expect(off).toBeDisabled();await expect(off).toHaveAccessibleDescription(rule)}
+      await fits();await panel.scrollIntoViewIfNeeded();await shot('stage')
+      // Nothing is added to a run that is on YOLO there.
+      await page.goto(`${base}/factory?pipeline=${y}.c`)
+      await page.getByText('Gaffer’s report',{exact:true}).click();await page.getByRole('button',{name:'Add 1 pipeline',exact:true}).click()
+      const add=page.getByRole('dialog',{name:'Add “Changelog entry”?',exact:true})
+      await expect(add.getByRole('status')).toContainText(['billing does not allow YOLO, and this run is on it. Put the run on Ask me, then add them.']);await expect(add.getByRole('button',{name:'Add pipeline',exact:true})).toBeDisabled()
+      await shot('add');await add.getByRole('button',{name:'Cancel',exact:true}).click()
+      // A launch that may have started is checked, never started again on another mode.
+      await page.goto(`${base}/factory?pipeline=${y}.d`)
+      await expect(bar.getByRole('button',{name:'Check the machine',exact:true})).toBeVisible();await expect(onAsk).toHaveCount(0)
+      // The refused stage is put on Ask me, then tried again. When only the second step fails it says so, and pressed
+      // again before the page has read the change it only tries again.
+      await page.goto(`${base}/factory?pipeline=${y}.a`)
+      await expect(bar.getByRole('button',{name:'Continue on Ask me',exact:true})).toHaveClass(/primary/);await expect(bar.getByRole('button',{name:'Try again',exact:true})).not.toHaveClass(/primary/)
+      expect((await onAsk.boundingBox()).height).toBeGreaterThanOrEqual(44);await fits();await shot('refused')
+      const at=held.revision;frozen=structuredClone(records)
+      await onAsk.click()
+      await expect(alarm).toContainText('“Ledger API” now asks you at this stage. It was not tried again. The Factory is busy. Try again.');await shot('halfway')
+      await expect(onAsk).toBeEnabled();await onAsk.click()
+      await expect(said.filter({hasText:'Ledger API'})).toHaveText('“Ledger API” now asks you at this stage. Trying it again.')
+      expect(box.sent.splice(0)).toEqual([['sessions/a/stages/0/mode',{revision:at,mode:'ask'}],['sessions/a/retry',{revision:at+1}],['sessions/a/retry',{revision:at+1}]])
+      frozen=null
+      // A merge stage says that the merge then waits.
+      await page.goto(`${base}/factory?pipeline=${y}.b`)
+      await expect(onAsk).toHaveAccessibleDescription('The merge then waits for you.');await fits();await shot('merge')
+      const merges=held.revision;await onAsk.click()
+      await expect(said.filter({hasText:'Ledger button'})).toHaveText('“Ledger button” now asks you at this stage. The merge waits for you. Trying it again.')
+      expect(box.sent.splice(0)).toEqual([['sessions/b/stages/1/mode',{revision:merges,mode:'ask'}],['sessions/b/retry',{revision:merges+1}]])
+      // With no stages there is only the run's mode to change.
+      await page.goto(`${base}/factory?pipeline=${plain}.a`)
+      await expect(onAsk).toHaveAccessibleDescription('This puts the whole run on Ask me first.');await onAsk.click()
+      await expect(said.filter({hasText:'whole run'})).toHaveText('This whole run now asks you. Trying it again.')
+      expect(box.sent.splice(0)).toEqual([['yolo',{revision:1,on:false}],['sessions/a/retry',{revision:2}]])
+      // The run itself: Ask me can be chosen, and YOLO not again.
+      await page.goto(`${base}/factory?pipeline=${y}.c`)
+      const approvals=page.getByRole('radiogroup',{name:'Approvals',exact:true})
+      await approvals.getByRole('radio',{name:'Ask me',exact:true}).click();await expect(approvals.getByRole('radio',{name:'Ask me',exact:true})).toBeChecked()
+      await expect(approvals.getByRole('radio',{name:'YOLO',exact:true})).toBeDisabled();await expect(page.locator('.setting').filter({has:approvals})).toContainText(rule)
+      expect(box.sent.splice(0)).toMatchObject([['yolo',{on:false}]])
+      // On a run that asks, a merge stage with a YOLO of its own is set to ask too: following the run it could merge by itself.
+      Object.assign(button,{state:'unfollowed',autoMerge:true});button.stages[1].stageMode='yolo'
+      await page.goto(`${base}/factory?pipeline=${y}.b`)
+      await expect(onAsk).toHaveAccessibleDescription('The merge then waits for you.')
+      const own=held.revision;await onAsk.click()
+      await expect(said.filter({hasText:'Ledger button'})).toHaveText('“Ledger button” now asks you at this stage. The merge waits for you. Trying it again.')
+      expect(box.sent.splice(0)).toEqual([['sessions/b/stages/1/mode',{revision:own,mode:'ask'}],['sessions/b/retry',{revision:own+1}]])
+      // An agent's request can be declined, not approved, and its command is answered without the offer to switch.
+      await page.goto(`${base}/factory?pipeline=${n}.a`)
+      const asks=page.getByRole('group',{name:'Orchestrator asks you to approve YOLO',exact:true}),yes=asks.getByRole('button',{name:'Approve YOLO',exact:true})
+      await expect(yes).toBeDisabled();await expect(yes).toHaveAccessibleDescription(rule);await expect(asks.getByText(rule,{exact:true})).toBeVisible();await expect(asks.getByRole('button',{name:'Decline',exact:true})).toBeEnabled()
+      await expect(bar.getByRole('button',{name:'Allow once',exact:true})).toBeVisible();await expect(page.getByRole('button',{name:'Switch to YOLO…',exact:true})).toHaveCount(0)
+      // Taking control would not help, so that is not the reason given.
+      await expect(page.locator('.setting').filter({has:page.getByRole('radiogroup',{name:'Approvals',exact:true})})).toContainText(rule)
+      // Polled: the button fades to its disabled colours once the project is read.
+      await expect.poll(async()=>(await contrastOf(asks)).least).toBeGreaterThanOrEqual(4.5);await fits();await shot('request')
+      // In a project without the rule the server answers for the account, whose setting the page may have read too early.
+      box.open=true;await page.reload()
+      await expect(yes).toBeEnabled();await expect(asks.getByText(/allow YOLO/)).toHaveCount(0)
+      await expect(page.getByRole('button',{name:'Switch to YOLO…',exact:true})).toBeVisible()
+      expect(box.sent).toEqual([]);expect(w.errors).toEqual([])
+    } finally { await w.context.close() }
+  }
   // How Gaffer works is set once for the account: looking after sessions is pre-approved, and pipelines do not merge by themselves, until changed.
   {
     const box={writes:[],merges:[],reviews:[],added:[],retries:[],moved:[],modes:[],told:[],back:[],who:[],crews:[]}

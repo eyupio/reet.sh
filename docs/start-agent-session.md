@@ -203,10 +203,11 @@ group): the project's folder on the machine is copied in, and the work comes bac
   project was saved that way. Choosing **YOLO** in the bar opens the confirmation dialog; confirming
   turns it on for this launch and does **not** start anything, so Start stays the person's decision.
   A project default is confirmed the same way when Start is pressed. YOLO is available only when an
-  owner or admin has allowed it for the account, the machine accepts it and the agent has a reviewed
-  option. The controller refuses it with 403 `yolo_not_allowed` or 409 `yolo_refused` otherwise.
+  owner or admin has allowed it for the account, the project does not have [No YOLO in this
+  project](projects.md#no-yolo-in-this-project), the machine accepts it and the agent has a reviewed
+  option. The controller refuses it with 403 `yolo_not_allowed`, 409 `project_no_yolo` or 409 `yolo_refused` otherwise.
   Claude Code takes a thinking level, a resume (Continue) and YOLO in a terminal launch, and a Claude Code
-  chat takes YOLO through the same three gates. Opening a stored Claude Code conversation in its terminal is not offered yet.
+  chat takes YOLO through the same gates. Opening a stored Claude Code conversation in its terminal is not offered yet.
 - **The rail.** Choosing a rail card narrows the board to that project. Its **+** and **New session
   here** open the Start an agent dialog with that project's machine, folder and defaults already
   chosen; `/?project=<id>` opens the launch modal on it once. **Select projects** in the heading's
@@ -308,7 +309,7 @@ A lost reply keeps the same run request for **Try the same request again**, and 
 speed (429 `project_rate_limited`). Other refusals are in this start's own words, for example "One of
 those projects is still starting. Wait for it to finish, then start again." (409 `run_in_progress`)
 and "Choose 2 to 12 different projects." YOLO applies to every member, after the same account,
-machine and agent gates.
+project, machine and agent gates.
 
 ## The dialog
 
@@ -447,8 +448,8 @@ terminal they stay over it until you put them away, as over [a plain terminal](#
   them after your prompt, in order. One that the chat did not take is shown, with **Send it again**. What you typed
   and did not send is still in the box when the chat opens. A terminal takes no messages until it is there.
 - **Answer.** An agent in a microVM may ask you something first. If your skills had not arrived, **Start without
-  them** goes on without. If the microVM or your account does not take YOLO, **Start, asking me first** goes on with
-  approvals. After two hours without an answer nothing is started.
+  them** goes on without. If the microVM, its project or your account does not take YOLO, **Start, asking me first**
+  goes on with approvals. After two hours without an answer nothing is started.
 
 ### If it does not start
 
@@ -618,8 +619,8 @@ until the session is there.
 - The opening prompt can't start with `-`. For Claude Code, Codex and Cline it must be at least two words.
 - No agent status (working, waiting or idle), no resuming an earlier conversation and no Windows
   machines. Several folders start together only from Home's Select (2 to 12 folder projects).
-- YOLO is off unless an owner or admin allows it for the account, the machine accepts it and the
-  session is confirmed. A machine can refuse it locally with `reet terminal yolo off`.
+- YOLO is off unless an owner or admin allows it for the account, the project does not forbid it, the
+  machine accepts it and the session is confirmed. A machine can refuse it locally with `reet terminal yolo off`.
 - YOLO is recorded per launch; a structured session records each permission reet answers.
 
 ## What this does not establish

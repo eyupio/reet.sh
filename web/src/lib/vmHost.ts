@@ -120,6 +120,11 @@ export function isolationRule(project: AgentPlace | undefined): string {
   return !project?.isolation ? '' : `${project.name} only lets agents work in ${project.isolation === 'vm' ? 'a microVM' : 'a worktree or a microVM'}.`
 }
 
+/** What a project's setting says of reet's YOLO, for a choice it takes away; '' when it allows it. */
+export function yoloRule(project: { name: string; noYolo?: boolean } | undefined): string {
+  return project?.noYolo ? `${project.name} does not allow YOLO.` : ''
+}
+
 export type RunsSource = 'github' | 'folder'
 export type VMChoice = { offer: boolean; only?: true; why: string; line: string; /** How many VM places are taken, said under the line; `full` when no other fits. */ use?: { text: string; full: boolean }; sources: { id: RunsSource; label: string; off?: string }[]; from: RunsSource }
 

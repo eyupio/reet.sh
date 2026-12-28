@@ -37,7 +37,8 @@
   import PipelineDetail, { type DetailActions, type DetailHelpers } from './PipelineDetail.svelte'
   import StagePanel from './StagePanel.svelte'
   import PipelineChoices, { mergesByItself, sessionHref, short, usable } from './PipelineChoices.svelte'
-  import { factoryItems, inSection, uncertain, unwatched, sectionSummary, yoloOwners as yoloOwnersOf, type FactoryItem, type FactorySection } from './factoryList'
+  import { addOnYoloWhy, askMeInstead, askMeNote, factoryItems, inSection, uncertain, unwatched, sectionSummary, yoloOwners as yoloOwnersOf, type FactoryItem, type FactorySection } from './factoryList'
+  import { yoloRule } from '../vmHost'
   import { pipelineStart } from './pipelineStart'
   import { readSections, writeSections } from './sectionMemory'
 
@@ -395,14 +396,16 @@
   // The account's Allow YOLO setting, read once: a hint before the click; the server's refusal is still always shown.
   let yoloSetting = $state<YoloSetting | null>(null)
   const outcomeTools = (record: Outcome) => [...new Set([record.tool, ...record.sessions.flatMap(piece => (piece.stages ?? []).map(stage => stage.tool))].filter(Boolean))]
+  const projectOf = (record: Outcome) => projects?.find(p => p.id === record.projectId)
   function yoloFor(record: Outcome) {
-    const account = yoloSetting?.allowed === true
+    const account = yoloSetting?.allowed === true, rule = yoloRule(projectOf(record))
     const without = outcomeTools(record).filter(id => !CATALOGUE.find(agent => agent.id === id)?.yolo)
     const why = !account
       ? yoloSetting ? 'An owner or admin can allow YOLO for this account in Settings.' : 'Reading whether your account allows YOLO…'
+      : rule ? rule
       : without.length ? `${without.map(chatToolName).join(' and ')} ${without.length === 1 ? 'has' : 'have'} no YOLO option reet can use for that.` : ''
     const on = runMode(record) === 'yolo'
-    return { on, partly: runMode(record) === 'partly', canTurnOn: account && !without.length, why, run: (next: boolean) => void setYolo(record, next) }
+    return { on, partly: runMode(record) === 'partly', canTurnOn: !why, why, run: (next: boolean) => void setYolo(record, next) }
   }
   // The approval prompt the switch was made from: once on YOLO, its waiting command is allowed so it is not asked twice.
   let yoloAllow = $state<{ sessionId: string; permissionId: string } | null>(null)
@@ -787,12 +790,12 @@
     merging: ({ record, piece }) => choose({ id: 'merge', label: 'Approve merge' }, record, piece), managing: goal => choices?.manage(goal),
     changed: next => { if (next) records = records.map(item => item.id === next.id ? next : item); return load() },
   }
-  const helpers: DetailHelpers = { crew, planFor, sessionHref, when, usable, mergesByItself, yoloWhy: record => { const { canTurnOn, why } = yoloFor(record); return canTurnOn ? '' : why }, pipelineOf, policyOf: record => { const found = projects?.find(p => p.id === record.projectId); return found && JSON.stringify(found.deliveryPolicy ?? {}) } }
+  const helpers: DetailHelpers = { crew, planFor, sessionHref, when, usable, mergesByItself, yoloWhy: record => { const { canTurnOn, why } = yoloFor(record); return canTurnOn ? '' : why }, noYolo: record => yoloRule(projectOf(record)), askMe: (record, piece) => askMeInstead(record, piece, projectOf(record)), pipelineOf, policyOf: record => { const found = projectOf(record); return found && JSON.stringify(found.deliveryPolicy ?? {}) } }
 </script>
 
 {#snippet entry(item: FactoryItem)}{@const pair = pairs.get(item.id)}{#if pair}{@const record = pair.record}{@const piece = pair.piece}
   <WaitingItem {item} standing start={starts.get(item.id)} layout={narrow ? 'card' : 'compact'} pipeline={narrow ? (item.section === 'finished' ? 'dots' : phone ? 'circles' : 'labelled') : 'dots'} selected={!narrow && item.id === selectedId} {busy}
-    yolo={record.state !== 'stopped' && yoloOwners.get(record.id) === item.id ? yoloFor(record) : undefined}
+    yolo={record.state !== 'stopped' && yoloOwners.get(record.id) === item.id ? yoloFor(record) : undefined} askMe={askMeInstead(record, piece, projectOf(record))} askMeNote={askMeNote(piece)}
     permission={approvalFor(piece.sessionId)} sessionId={piece.sessionId ?? ''} sessionHref={piece.sessionId ? sessionHref(record, piece.sessionId) : ''} sessionLabel={sessionWord(piece)} putaway={putawayFor(record, piece)} usable={choice => usable(choice, piece)} onchoose={choice => choose(choice, record, piece)}
     ondetails={() => open(item.id)} onanswered={answered} onselectstage={index => (stagePanel = { record, piece, at: index })} id={pipelineAnchor(record.id, piece.key)}/>
 {/if}{/snippet}
@@ -896,7 +899,7 @@
 </div>
 </div>
 
-{#if stagePanel}{@const panel = stagePanel}{@const live = records.find(item => item.id === panel.record.id) ?? panel.record}{@const livePiece = live.sessions.find(row => row.key === panel.piece.key) ?? panel.piece}<StagePanel record={live} pipelineKey={panel.piece.key} at={panel.at} onchanged={next => actions.changed(next)} onclose={() => (stagePanel = null)} onrestart={() => { stagePanel = null; choose({ id: 'restart', label: 'Try again' }, live, livePiece) }} />{/if}
+{#if stagePanel}{@const panel = stagePanel}{@const live = records.find(item => item.id === panel.record.id) ?? panel.record}{@const livePiece = live.sessions.find(row => row.key === panel.piece.key) ?? panel.piece}<StagePanel record={live} pipelineKey={panel.piece.key} at={panel.at} noYolo={yoloRule(projectOf(live))} onchanged={next => actions.changed(next)} onclose={() => (stagePanel = null)} onrestart={() => { stagePanel = null; choose({ id: 'restart', label: 'Try again' }, live, livePiece) }} />{/if}
 {#if templatesOpen}<Templates openId={templateWanted} {timeZone} {dateFormat} onuse={(id, version) => { templatesOpen = false; address({ template: null }); outcomeTemplate = { id, version }; openOutcome() }} onclose={() => { templatesOpen = false; address({ template: null }); void tick().then(() => templatesButton?.focus({ preventScroll: true })) }}/>{/if}
 {#if savingTemplate}<TemplateSave record={savingTemplate} onclose={() => (savingTemplate = null)} onsaved={saved => { savingTemplate = null; notice = `Saved as template “${saved.content.name}”, version ${saved.version}.`; savedTemplate = { id: saved.id, notice }; bad = false }}/>{/if}
 {#if outcomeOpen}<GafferOutcome bind:this={wizard} page={!outcomeAddTo} template={outcomeTemplate} addTo={outcomeAddTo} {timeZone} {dateFormat} projectId={outcomeProject} initialObjective={outcomeObjective} issue={outcomeIssue} room={floorRoom(goals.map(row => row.goal))} {userId} onstarted={load} onopen={openStarted} onclose={leaveWizard}/>{/if}
@@ -904,7 +907,7 @@
 {#if reportShown}<CopyByHand title="Work report" text={reportShown} opener={reportOpener} onclose={() => (reportShown = '')}/>{/if}
 {#if deleting}<ConfirmDialog title={`Delete “${short(deleting.objective)}”?`} body="This erases the outcome, its report and its totals from reet for good. The sessions and pull requests it started are not touched. To keep the record out of sight instead, archive it." confirmLabel="Delete outcome" danger oncancel={() => deleting = null} onconfirm={() => deleting && void putAway(deleting, 'delete')}/>{/if}
 {#if deletingPipeline}<ConfirmDialog title={`Delete “${short(deletingPipeline.piece.title)}”?`} body="This erases this pipeline from its outcome for good. Its session and pull request are not touched. To keep the record out of sight instead, archive it." confirmLabel="Delete pipeline" danger oncancel={() => deletingPipeline = null} onconfirm={() => deletingPipeline && void putPipelineAway(deletingPipeline.record, deletingPipeline.piece, 'delete')}/>{/if}
-{#if adding}<AddPipelines record={adding} proposals={chosenProposals(adding)} {busy} error={dialogError} oncancel={() => adding = null} onconfirm={(pipelines, pathway) => void add(pipelines, pathway)}/>{/if}
+{#if adding}<AddPipelines record={adding} proposals={chosenProposals(adding)} yoloWhy={addOnYoloWhy(latest(adding), yoloRule(projectOf(adding)))} {busy} error={dialogError} oncancel={() => adding = null} onconfirm={(pipelines, pathway) => void add(pipelines, pathway)}/>{/if}
 {#if sending}{@const upTo = Math.min(sending.piece.stage ?? 0, (sending.piece.stages?.length ?? 1) - 1)}<PipelineNote title={`Send “${sending.piece.title}” back`} intro="The stage you choose, and every stage after it, is done again in a fresh agent session in the same folder and branch. The agent is told your reason. Nothing already committed is undone." label="Why it is going back" placeholder="The review found the export leaks other tenants’ rows." confirmLabel="Send back" from={sendBackStage((sending.piece.stages ?? []).slice(0, upTo + 1))} stages={[...new Map((sending.piece.stages ?? []).slice(0, upTo + 1).map(item => [stageKey(item), stageName(item)]))].map(([kind, label]) => ({ kind, label }))} {busy} error={dialogError} oncancel={() => sending = null} onconfirm={(text, stage) => void sendBack(text, stage)}/>{/if}
 {#if yoloAsk}<ConfirmDialog title="Put this whole run on YOLO?" body="Its agents will act without asking you, and Gaffer will take the decisions when a stage stops: in the session each pipeline has in hand now, and in every stage still to start. Commands run and files change with no approval from you. Each pipeline then merges once every check passes, no review thread is open and there are no conflicts, one already at Ready to merge included. A merge cannot be undone from here. A stage you have set to Ask me keeps asking. You can switch back, or have a merge wait for you, at any time before it merges." confirmLabel="Switch to YOLO" oncancel={() => { yoloAsk = null; yoloAllow = null }} onconfirm={() => { const record = yoloAsk!, allow = yoloAllow; void setYolo(record, true, true, allow) }}/>{/if}
 

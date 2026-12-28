@@ -98,6 +98,10 @@ Each VM's git also takes the name and email this machine's git commits with (`gi
 A session started with YOLO in a VM does not stop at Claude Code's own "Bypass Permissions" warning: you said yes in
 reet. On the machine itself Claude Code still shows it.
 
+A VM made from a project set to [No YOLO in this project](projects.md#no-yolo-in-this-project) follows that project: no
+agent in it starts on YOLO. A YOLO start that would need a new VM is refused before the VM is made. That section says
+what holds for a VM made by a repository's name, and for a repository cloned into a VM later.
+
 OpenCode in a VM is signed in with an API key for each provider: `OLLAMA_API_KEY`, `OPENCODE_API_KEY`,
 `OPENROUTER_API_KEY`, `GOOGLE_GENERATIVE_AI_API_KEY`, `GROQ_API_KEY`, `DEEPSEEK_API_KEY`, `XAI_API_KEY` or
 `MISTRAL_API_KEY`. Where this machine's OpenCode is signed in to one of them with a key, `reet agent vm setup` asks

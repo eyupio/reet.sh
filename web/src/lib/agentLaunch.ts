@@ -232,6 +232,8 @@ const RUN_SENTENCES: Record<string, string> = {
   // The machine's owner locked it (reet agent lock); the same sentence readiness() gives.
   machine_locked: 'Locked on the machine. Only someone there can unlock it, with `reet agent unlock`.',
   isolation_required: 'This project does not let agents work where this one would have. Start it again in a worktree, or in a microVM if the project asks for one.',
+  project_no_yolo: 'This project does not allow YOLO. Start a new session in it on Ask me.',
+  project_no_yolo_unread: 'reet could not read whether this project allows YOLO, so nothing was started. Try again.',
   unknown_position: 'Choose repositories that are in this Project, each once.',
   not_failed: 'Only a repository that failed can be tried again.',
   terminals_disabled: "Remote terminals are switched off on this server, so agents can't be started.",
@@ -297,7 +299,7 @@ export function refusalText(status: number, code?: string, message?: string): st
   if (c === 'git_failed') return msg.startsWith("git couldn't") ? (message ?? '') : "Git couldn't make a worktree there."
   if (status === 404 && c === 'not_found') return msg.includes('worktree') ? "That worktree isn't on that machine. It may have been removed already." : "That Project isn't on this account."
   // The server names the project and what to do; a run's member has only the code, and gets the sentence below.
-  if (c === 'isolation_required' && message) return message
+  if (['isolation_required', 'project_no_yolo', 'project_no_yolo_unread'].includes(c) && message) return message
   const known = codeSentence(c)
   if (known) return known
   if (status === 409 && c === 'launch_unsupported') return 'Update reet on that machine to start agents.'
@@ -375,7 +377,7 @@ const REFUSED_FIELDS: Record<string, RefusedField> = {
 }
 const REFUSED_CODES: Record<string, RefusedField> = {
   machine_locked: 'machine', vm_locked: 'machine', machine_offline: 'machine', machine_unavailable: 'machine', launch_unsupported: 'machine', vm_unsupported: 'machine',
-  vm_copy_unsupported: 'machine', repo_clone_unsupported: 'machine', uploads_off: 'machine', upload_unsupported: 'machine', yolo_not_allowed: 'yolo', yolo_refused: 'yolo', other_code: 'project',
+  vm_copy_unsupported: 'machine', repo_clone_unsupported: 'machine', uploads_off: 'machine', upload_unsupported: 'machine', yolo_not_allowed: 'yolo', yolo_refused: 'yolo', project_no_yolo: 'yolo', other_code: 'project',
 }
 /** Which field of the form a definite refusal is about, so focus can go there: the one the server names, else its code's. */
 export function refusalField(code = '', field = ''): '' | RefusedField {

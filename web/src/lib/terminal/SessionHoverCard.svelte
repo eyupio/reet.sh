@@ -16,7 +16,7 @@
   // The card a session row shows on hover or keyboard focus: what the session is, where it runs, what its agent has
   // reported using, the machine's last resource readings, and quick ways in. It repeats the row's own label rather than
   // replacing it. A structured chat's live effort and approvals can be changed here too, as they can on its screen.
-  let { session, host, project, colour = '', health, caps, serverNow, href, onactions, onchanged }: {
+  let { session, host, project, colour = '', health, caps, yoloOff = '', serverNow, href, onactions, onchanged }: {
     session: TerminalSession
     host: string
     project?: string
@@ -24,6 +24,8 @@
     health?: MachineHealth
     /** The session's machine, so live controls are asked for only where that machine offers them. */
     caps?: Capabilities
+    /** Why YOLO may not be turned on here (the project's rule), or ''. Turning it off stays available. */
+    yoloOff?: string
     serverNow: number
     href: string
     /** Open the session's full actions menu from this control. */
@@ -32,6 +34,7 @@
     onchanged?: () => void | Promise<void>
   } = $props()
 
+  const id = $props.id()
   // A chat's figure is read from the controller's own record as the card opens, and the last one read shows at once.
   const usage = $derived(session.structured ? chatUsageView($chatUsages[session.id], toolName(session.tool)) : null)
   $effect(() => {
@@ -97,7 +100,7 @@
   }
 
   async function setMode(next: 'ask' | 'yolo') {
-    if (busy || configuring || next === (yolo ? 'yolo' : 'ask')) return
+    if (busy || configuring || next === (yolo ? 'yolo' : 'ask') || next === 'yolo' && yoloOff) return
     if (next === 'yolo' && !yoloAsked) { yoloAsked = true; notice = null; return }
     busy = 'mode'; yoloAsked = false; notice = null
     try {
@@ -142,12 +145,14 @@
       {#if canYolo}
         <div class="approval" role="group" aria-label="Approvals">
           <span class:on={yolo}>{yolo ? 'YOLO' : 'Asks you'}</span>
-          <button type="button" class:yolo={!yolo} onclick={() => void setMode(yolo ? 'ask' : 'yolo')}>{yolo ? 'Ask me' : yoloAsked ? 'Confirm YOLO' : 'YOLO'}</button>
+          <!-- aria-disabled, not disabled: Ask me turns into this button, and the focus stays on it. -->
+          <button type="button" class:yolo={!yolo} aria-disabled={!yolo && yoloOff ? 'true' : undefined} aria-describedby={!yolo && yoloOff ? `${id}-yolo-off` : undefined} onclick={() => void setMode(yolo ? 'ask' : 'yolo')}>{yolo ? 'Ask me' : yoloAsked ? 'Confirm YOLO' : 'YOLO'}</button>
           {#if yoloAsked && !yolo}<button type="button" onclick={() => (yoloAsked = false)}>Cancel</button>{/if}
         </div>
       {/if}
     </div>
-    {#if canYolo && yoloAsked}<p class="caution">YOLO answers every request without asking you first.</p>{/if}
+    {#if canYolo && !yolo && yoloOff}<p class="caution" id={`${id}-yolo-off`}>{yoloOff}</p>
+    {:else if canYolo && yoloAsked}<p class="caution">YOLO answers every request without asking you first.</p>{/if}
   {/if}
   {#if notice}<p class="notice" class:bad={notice.bad} role="status">{notice.text}</p>{/if}
 
@@ -188,8 +193,8 @@
   .approval > span.on { color: var(--warn); font-weight: 600; }
   .approval button, .actions button, .actions a { display: inline-flex; align-items: center; min-height: 30px; padding: 0 9px; border: 1px solid var(--line); border-radius: 7px; background: transparent; color: var(--ink); font: 500 0.875rem var(--sans); text-decoration: none; cursor: pointer; white-space: nowrap; }
   .approval button.yolo { border-color: var(--warn); color: var(--warn); }
-  .approval button:hover:not(:disabled), .actions button:hover, .actions a:hover { border-color: var(--muted); }
-  .approval button:disabled { opacity: 0.55; cursor: default; }
+  .approval button:hover:not([aria-disabled='true']), .actions button:hover, .actions a:hover { border-color: var(--muted); }
+  .approval button[aria-disabled='true'] { opacity: 0.55; cursor: default; }
   .caution { margin: 6px 0 0; color: var(--warn); font-size: 0.875rem; }
   .notice { margin: 8px 0 0; color: var(--good); font-size: 0.875rem; }
   .notice.bad { color: var(--bad); }

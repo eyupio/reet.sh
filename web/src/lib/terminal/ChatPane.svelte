@@ -820,7 +820,8 @@ const promptBlocked = $derived(!!locked || reattaching || sending || uploading |
   {@const failure = reattachCopy('failed', reattach?.reason)}
   {@const retry = onreattach && reattachRetryable(reattach?.code) ? onreattach : undefined}
   <!-- After a folder-trust refusal the explicit Continue with history (a new row) is offered again (ruling R10), beside
-       the explicit Trust this folder and reconnect (in place). Neither is ever pressed for the person. -->
+       the explicit Trust this folder and reconnect (in place). A chat on YOLO in a project that does not allow it is
+       offered the same new row, which is always on Ask me. Neither is ever pressed for the person. -->
   {@const trusted = offersContinueAfterReattach(reattach) ? oncontinue : undefined}
   {@const trustReconnect = offersTrustedReattach(reattach) ? ontrustreattach : undefined}
   <div class="ended-note lost" role="alert">
@@ -831,7 +832,7 @@ const promptBlocked = $derived(!!locked || reattaching || sending || uploading |
    <div class="ended-actions">
     {#if retry}<button type="button" class="btn primary" onclick={retry}>Try again</button>{/if}
     {#if trustReconnect}<button type="button" class="btn primary" disabled={continuation?.phase === 'pending'} onclick={trustReconnect}>Trust this folder and reconnect</button>{/if}
-    {#if trusted}<button type="button" class="btn" class:primary={!trustReconnect} disabled={continueOff || continuation?.phase === 'pending'} aria-busy={continuation?.phase === 'pending' ? 'true' : undefined} onclick={trusted}>{continueLabel || 'Continue with history'}</button>{/if}
+    {#if trusted}<button type="button" class="btn" class:primary={!trustReconnect} disabled={continueOff || continuation?.phase === 'pending'} aria-busy={continuation?.phase === 'pending' ? 'true' : undefined} onclick={trusted}>{continueLabel || (reattach?.code === 'project_no_yolo' ? 'Continue on Ask me' : 'Continue with history')}</button>{/if}
     {#if onnewchat}<button type="button" class="btn" class:primary={!retry && !trusted && !trustReconnect} disabled={newChatOff} onclick={event => onnewchat(event.currentTarget)}>Start a new chat</button>{/if}
    </div>
   </div>

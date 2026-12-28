@@ -47,6 +47,7 @@ Every reply is `Cache-Control: no-store`. `projects` stays a reserved hosted use
 | Base branch | blank or a valid git branch name of at most 255 bytes |
 | Worktree for each session | `inherit` (the account default), `yes` or `no` |
 | Where agents may work | blank (anywhere), `worktree` or `vm`, only on a git repository (422 `invalid_isolation`, `isolation_needs_git`), and not `vm` for a project that is itself on a microVM (422 `isolation_in_vm`): see [Keep agents out of the project's folder](#keep-agents-out-of-the-projects-folder) |
+| No YOLO in this project | on or off (`noYolo`), for any project. On, the project's sessions cannot open on YOLO by default: turning it on clears that default, and a save that asks for both is 422 `yolo_conflict`. See [No YOLO in this project](#no-yolo-in-this-project) |
 | Latest code from GitHub | `inherit` (the account default), `yes` or `no`; carried to the machine as GitHub's own branch, `origin/<base>`, when the base is named |
 | Colour | blank, or `red`, `amber`, `green`, `blue` or `violet` (422 `invalid_colour`) |
 | Starter prompt | the opening-prompt rules: at most 8,000 bytes, valid text, no control characters but line breaks, not starting with `-`; for Claude Code and Codex at least two words |
@@ -95,6 +96,48 @@ machine. The form says so when the machine cannot run microVMs now, and still sa
 - The setting covers the saved folder and the worktrees reet made from it. A separate copy of the same repository on the
   machine is not covered, nor is an agent someone starts by hand in a terminal. A worktree reet has no record of
   making is refused when it has the name of the project's folder.
+
+## No YOLO in this project
+
+Tick **No YOLO in this project** in a project's form (`noYolo: true`) and no agent starts there on reet's YOLO, is put on
+it, or is started again on it. It is for any project, a git repository or not. The server refuses it on every way of
+starting: a session, a queued task, Factory and a start in several projects, which is then refused as a whole. The refusal
+names the project (409 `project_no_yolo` for a session), and nothing is sent to the machine. **Ask me** is always
+available. The page turns the YOLO choice off with the reason where it knows the project; elsewhere the server's reason
+is shown.
+
+It covers the saved folder and those inside it, the worktrees reet made from it, and the [reet
+microVMs](reet-microvms.md) made from it. It also covers a session in another project that is given this folder as well.
+
+**Work already on YOLO** when you turn it on:
+
+- A chat on YOLO carries on, and can take more messages, until it stops. Choose **Ask me** in the chat to change it now.
+  An agent on YOLO in its own terminal carries on until it ends.
+- A chat that stopped is not reconnected on YOLO. **Continue on Ask me** carries its conversation on in a new session.
+- When reet restarts on the machine and brings such a chat back, the chat is put on **Ask me** before your next message
+  is sent, and a notice in it says why.
+- Switching such a session between its chat and the agent's own terminal is refused, because that starts the agent again.
+- In Factory the agent at work finishes, and the next stage is refused: see [YOLO](factory.md#yolo).
+
+When reet cannot read the setting, it starts or changes nothing on YOLO (409 `project_no_yolo_unread`): try again.
+
+**What it does not cover:**
+
+- Codex's own **Let Codex decide** mode, and **Allow this command/file for this session** on an approval card.
+- An agent you start by hand in a terminal, with whatever flags you type.
+- A separate copy of the repository, made by hand or on another machine: save it as a project and
+  turn it on there too.
+- A link to the folder under another path, the same path in other capitals on a Mac, and an agent started in a folder
+  above the project.
+- Once you remove the project from reet, nothing holds its rule any more. A microVM made from it is not covered either,
+  even if you add the folder again.
+- After you move the project to another folder, an older worktree is still covered only if one of its sessions was started
+  for the project.
+
+**In a microVM** the rule is that of the project the VM was made from, not of another project of the same repository. A VM
+made by typing a repository's name follows a project of that repository on the same machine, once reet knows which
+repository the project is. A repository you clone later into a microVM that exists already is looked up the same way,
+but only as an agent starts on YOLO, not before the clone, and only while its project in that microVM is saved in reet.
 
 ## The rail
 
@@ -385,11 +428,12 @@ plain sentence, and a field refusal names the field so the dialog can move focus
   Project's first folder still on the account. Unknown ids, another account's and removed ones are the
   same 404 `project_not_found`.
 - `POST /folder-projects` with `{host, dir, isRepo?, name?, baseBranch?, worktreeDefault?, pullLatest?,
-  defaultTool?, defaultModel?, defaultEffort?, defaultYolo?, starterPrompt?}` → 201 and an `ETag`. `host` is the
+  defaultTool?, defaultModel?, defaultEffort?, defaultYolo?, noYolo?, starterPrompt?}` → 201 and an `ETag`. `host` is the
   machine's enrollment id. `defaultTool` accepts any agent reet can start (including Cline); a default model needs
   a default agent, and a default effort needs an agent whose preset takes one. `defaultYolo` is a boolean that
   preselects YOLO for sessions in the project; it does not bypass the account, machine, agent or confirmation
-  checks. Every read returns it.
+  checks. Every read returns it. `noYolo` keeps [YOLO out of the project](#no-yolo-in-this-project); a read leaves it
+  out when it is off.
 - `GET /folder-projects/{id}` → the project **with** `starterPrompt`, for the edit form, and its
   `ETag` (the version, quoted).
 - `PATCH /folder-projects/{id}` with `If-Match` and any of the create fields: absent keeps, `""`
@@ -429,7 +473,7 @@ plain sentence, and a field refusal names the field so the dialog can move focus
 
 A FolderProject is `{id, host, machine, dir, name, isRepo, baseBranch, worktreeDefault, pullLatest, defaultTool,
 defaultModel, defaultEffort, hasStarterPrompt, starterPrompt?, note, position, createdAt, updatedAt, version,
-origin?, cloned?, temporary?, keptBecause?, remote?}`; `origin` (`owner/name`) and `cloned` are there only for a project added
+origin?, cloned?, temporary?, keptBecause?, remote?, noYolo?}`; `origin` (`owner/name`) and `cloned` are there only for a project added
 from GitHub, `remote` (`owner/name`) only for a repository added by path whose machine reported an `origin` on github.com, `temporary` only for a temporary project, and `keptBecause` only once reet has left one in place. A
 `from-github` body may carry `temporary: true` (Home's launch bar and Factory send it; **Start an agent** has the server clone, by
 [a start](terminal-launch.md#starts-the-server-carries)), `vm: true` (the machine makes
@@ -769,9 +813,9 @@ projects" and "Browsed folders from ~ (3 pages)". The old runs' `project-run`, `
 - **Worktrees in use, not worktrees made.** No record says which worktrees reet made and has not
   removed, so the rail and fleet cards count only those live sessions are in. A worktree left by an
   ended session (outside an old run) is not listed anywhere.
-- **YOLO is gated.** The account setting, the machine's acceptance, the agent's reviewed option and
+- **YOLO is gated.** The account setting, [the project's](#no-yolo-in-this-project), the machine's acceptance, the agent's reviewed option and
   a per-session confirmation are all required, for one project and for several. A refusal is 403
-  `yolo_not_allowed` or 409 `yolo_refused`.
+  `yolo_not_allowed`, 409 `yolo_refused` or 409 `project_no_yolo`.
 - **Old runs listed: the newest 20 per saved Project** (what the run list answers); older runs and their
   worktrees are not listed.
 - **Rail menu reorder only.** Moving is one place at a time from the menu; there is no drag.

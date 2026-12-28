@@ -200,6 +200,35 @@ try{
    expect(w.state.unexpected).toEqual([]);expect(w.errors).toEqual([])
   }finally{await w.context.close()}
  }
+ // In a project that does not allow YOLO the card's YOLO is off, with the reason; a chat already on it can go back to Ask me.
+ for(const [width,theme] of [[1440,'light'],[1440,'dark'],[390,'light'],[390,'dark']]){
+  const modes=[]
+  const w=await open(width,theme,f=>{
+   f.routes['/api/v2/folder-projects'].projects[0].noYolo=true
+   f.routes['/api/v2/terminal/machines'].machines[0].capabilities.yolo=true
+   f.routes[`/api/v2/terminal/sessions/${sid}/chat/approval-mode`]=request=>{modes.push(request.postDataJSON().mode);return{}}
+  }),page=w.page
+  try{
+   await page.getByRole('group',{name:'Home view',exact:true}).getByRole('button',{name:'List',exact:true}).click()
+   const resume=page.getByRole('region',{name:'Continue working',exact:true}),card=page.locator('.glance .session-card'),row=resume.getByRole('link',{name:/Export API · code/})
+   await row.focus()
+   const yolo=card.getByRole('group',{name:'Approvals'}).getByRole('button',{name:'YOLO',exact:true})
+   await expect(yolo).toBeDisabled()
+   await expect(yolo).toHaveAccessibleDescription('billing does not allow YOLO.')
+   await expect(card.getByText('billing does not allow YOLO.',{exact:true})).toBeVisible()
+   await page.screenshot({path:`${shots}/home-no-yolo-${width}-${theme}.png`,animations:'disabled'})
+   w.f.box.sessions[0].yolo=true
+   await page.reload()
+   await row.focus()
+   await expect(card.getByText('billing does not allow YOLO.',{exact:true})).toHaveCount(0)
+   await card.getByRole('group',{name:'Approvals'}).getByRole('button',{name:'Ask me',exact:true}).press('Enter')
+   await expect.poll(()=>modes).toEqual(['ask'])
+   // The button is now a YOLO that is off. It keeps the focus, and pressing it does nothing.
+   await expect(yolo).toBeDisabled();await expect(yolo).toBeFocused()
+   await page.keyboard.press('Enter');await expect(yolo).toBeVisible();expect(modes).toEqual(['ask'])
+   expect(w.state.unexpected).toEqual([]);expect(w.errors).toEqual([])
+  }finally{await w.context.close()}
+ }
  // Acting from Home: the decision's filled button opens the Factory page's confirmation, and confirming moves it on once.
  {
   const w=await open(1440),page=w.page

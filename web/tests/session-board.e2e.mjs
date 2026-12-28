@@ -617,6 +617,42 @@ try {
     expect(errors).toEqual([])
     await context.close()
   }
+  // A project that does not allow YOLO: an item saved on it is not started, on the machine or in a microVM, and says what to
+  // do. Its editor has Ask me chosen and saves that. A start already asked for is left to its answer, and once saved on Ask me it can start.
+  for (const [width, theme, touch, vm] of [[1440, 'light', false, false], [390, 'dark', true, true]]) {
+    const more = { '/api/v2/folder-projects': { projects: [{ ...projects[0], noYolo: true }, ...projects.slice(1)], savedWaiting: 0 } }
+    const { page, context, box, errors } = await workspace(width, theme, touch, '/', more, { drafts: [
+      draft('draft-yolo', 'Queued on YOLO', 'Fix it.', { yolo: true, ...(vm && { vm, vmFrom: 'github' }) }), draft('draft-asked', 'Asked for already', 'Fix it.', { yolo: true, starting: true, preparedPrompt: 'Fix it.' })] })
+    const why = 'Reet does not allow YOLO. Open this item and save it on Ask me.'
+    const card = title => page.locator('.session-card').filter({ has: page.getByRole('heading', { name: title, exact: true }) })
+    if (touch) await page.getByRole('button', { name: /^Backlog/ }).first().click()
+    await expect(card('Queued on YOLO').getByText(why, { exact: true })).toBeVisible()
+    await expect(card('Queued on YOLO').getByRole('button', { name: 'Start', exact: true })).toBeDisabled()
+    await expect(card('Asked for already').getByRole('button', { name: 'Retry start', exact: true })).toBeEnabled()
+    await card('Queued on YOLO').scrollIntoViewIfNeeded()
+    await page.screenshot({ path: `../work/screenshots/no-yolo-board-${width}-${theme}.png` })
+    await page.getByRole('button', { name: 'Edit Queued on YOLO', exact: true }).click()
+    const composer = page.getByRole('dialog'), approvals = composer.getByRole('group', { name: 'Approvals' })
+    const yolo = approvals.getByRole('button', { name: 'YOLO', exact: true }), ask = approvals.getByRole('button', { name: 'Ask me', exact: true })
+    await expect(yolo).toBeDisabled()
+    await expect(yolo).toHaveAccessibleDescription('Reet does not allow YOLO.')
+    await expect(ask).toBeEnabled()
+    await expect(ask).toHaveAttribute('aria-pressed', 'true')
+    await expect(composer.getByText(/YOLO is saved as a plan only/)).toHaveCount(0)
+    await approvals.scrollIntoViewIfNeeded()
+    await page.screenshot({ path: `../work/screenshots/no-yolo-composer-${width}-${theme}.png` })
+    // Another project allows it, so the choice that was saved is there again.
+    await composer.getByLabel('Project', { exact: true }).selectOption('p2')
+    await expect(yolo).toHaveAttribute('aria-pressed', 'true')
+    await composer.getByLabel('Project', { exact: true }).selectOption('p1')
+    await composer.getByRole('button', { name: 'Save changes' }).click()
+    await expect.poll(() => box.updates.length).toBe(1)
+    expect(box.updates[0]).toMatchObject({ yolo: false, projectId: 'p1' })
+    await expect(card('Queued on YOLO').getByRole('button', { name: 'Start', exact: true })).toBeEnabled()
+    expect(box.starts).toEqual([])
+    expect(errors).toEqual([])
+    await context.close()
+  }
   // Editing a VM item while its machine offers no VM keeps it a VM item; picking On the machine is what changes it.
   {
     const item = draft('draft-vm2', 'Keep me in a VM', 'Typo to fix.', { vm: true, vmFrom: 'folder' })

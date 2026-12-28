@@ -314,3 +314,31 @@ test('a pipeline that waits for its machine does not end by offering Try again',
   const [back] = f.factoryItems([record], new Map())
   assert.match(back.why, /Try again to start it\.$/)
 })
+
+test('a stage its project refused on YOLO is offered on Ask me, never while its launch or its worker is in doubt', () => {
+  const stage = { kind: 'code', tool: 'claude', state: 'pending' }, no = { noYolo: true }, run = { yolo: true }
+  const stopped = (extra = {}) => piece('a', 'failed', { sessionId: '', stages: [stage], ...extra })
+  assert.equal(f.askMeInstead(run, stopped(), no), true)
+  assert.equal(f.askMeInstead(run, stopped({ state: 'unfollowed' }), no), true)
+  assert.equal(f.askMeInstead({}, stopped({ stages: [{ ...stage, stageMode: 'yolo' }] }), no), true)
+  assert.equal(f.askMeInstead(run, stopped({ stages: [] }), no), true)
+  for (const [record, one, project] of [
+    [run, stopped(), {}], [run, stopped(), undefined], [{}, stopped(), no], [run, stopped({ stages: [{ ...stage, stageMode: 'ask' }] }), no],
+    [run, stopped({ unsureRequest: 'r1' }), no], [run, stopped({ state: 'unfollowed', sessionId: 's1' }), no], [run, stopped({ state: 'cancelled' }), no],
+    [run, stopped({ state: 'following' }), no], [run, stopped({ stages: [{ ...stage, state: 'done' }] }), no], [{ ...run, archivedAt: 1 }, stopped(), no], [run, stopped({ archivedAt: 1 }), no],
+  ]) assert.equal(f.askMeInstead(record, one, project), false)
+})
+
+test('Continue on Ask me says when it changes more than the stage', () => {
+  const stages = [{ kind: 'code' }, { kind: 'merge' }]
+  assert.equal(f.askMeNote({ stages }), '')
+  assert.equal(f.askMeNote({ stage: 1, stages }), 'The merge then waits for you.')
+  assert.equal(f.askMeNote({ stages: [] }), 'This puts the whole run on Ask me first.')
+  assert.equal(f.askMeNote({}), 'This puts the whole run on Ask me first.')
+})
+
+test('nothing is added to a run on YOLO in a project that does not allow it', () => {
+  assert.equal(f.addOnYoloWhy({ yolo: true }, 'Site does not allow YOLO.'), 'Site does not allow YOLO, and this run is on it. Put the run on Ask me, then add them.')
+  assert.equal(f.addOnYoloWhy({}, 'Site does not allow YOLO.'), '')
+  assert.equal(f.addOnYoloWhy({ yolo: true }, ''), '')
+})

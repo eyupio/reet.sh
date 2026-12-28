@@ -5,7 +5,8 @@
   import { toolName } from '../agentLaunch'
   import { modelLabel } from '../models'
   import { hostLabel } from '../projects'
-  import { sessionHref, type MachineHealth, type TerminalMachine } from '../terminal/api'
+  import { yoloRule } from '../vmHost'
+  import { sessionHref, type FolderProject, type MachineHealth, type TerminalMachine } from '../terminal/api'
   import { GROUP_CHOICES, shortAge, stateWord, type GroupBy, type Group, type HomeSession, type SessionOwner } from '../home'
   import { HELD_SENTENCE, STOPPED_LINE, heldWork, resultLine, sessionStatus, statusLabel, stoppedWaiting } from '../sessionStatus'
   import SessionActions from '../sessions/SessionActions.svelte'
@@ -17,7 +18,7 @@
   // In flight: live sessions, and finished ones for a day, grouped by Project, Machine or State. Each row says the state word
   // and where it came from (R10): a terminal session reports no steps, so there is no progress bar. A row opens the session;
   // its actions menu (a right-click, Shift+F10 or the menu key) offers the same actions as on the Sessions page.
-  let { heading = 'In flight', factory = new Map(), groups, owners, machines, names = machines, offline, now, loaded, failed = false, groupBy, onchoose, projectColours = new Map<string, string>(),
+  let { heading = 'In flight', factory = new Map(), groups, owners, machines, names = machines, offline, now, loaded, failed = false, groupBy, onchoose, projectColours = new Map<string, string>(), projects = [],
     terminals = [], removeDefault = false, factorySessionEndDefault = FACTORY_SESSION_END_DEFAULT, onDesks = 0, onchanged, onnotice, onsignedout }: {
     heading?: string
     /** Shells running on desks, which are not listed here: with any, nothing running is not said. */
@@ -39,6 +40,8 @@
     onchoose: (groupBy: GroupBy) => void
     /** Folder project id → its rail colour id, ""/absent for none. */
     projectColours?: Map<string, string>
+    /** The folder projects, for what a session's project says of YOLO. */
+    projects?: FolderProject[]
     /** The machines' terminal records, for a session whose machine has the server turned off. */
     terminals?: TerminalMachine[]
     /** The profile's choice for a session that ends: remove it from history too. */
@@ -152,7 +155,7 @@
                 </div>
                 {#if card && card.item.id === s.id}
                   <Glance anchor={card.anchor} onkeep={keep} onclose={() => (card = null)}>
-                    <SessionHoverCard session={s} host={hostOf(s.agentId)} project={owners.get(s.id)?.name} colour={s.projectId ? projectColours.get(s.projectId) ?? '' : ''} health={machines.find(m => m.agentId === s.agentId)} caps={terminals.find(m => m.agentId === s.agentId)?.capabilities} serverNow={now} href={sessionHref(s)}
+                    <SessionHoverCard session={s} host={hostOf(s.agentId)} project={owners.get(s.id)?.name} colour={s.projectId ? projectColours.get(s.projectId) ?? '' : ''} health={machines.find(m => m.agentId === s.agentId)} caps={terminals.find(m => m.agentId === s.agentId)?.capabilities} yoloOff={yoloRule(projects.find(p => p.id === s.projectId))} serverNow={now} href={sessionHref(s)}
                       onactions={event => void actions?.openMenu(event, s)} onchanged={onchanged}/>
                   </Glance>
                 {/if}

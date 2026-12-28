@@ -938,6 +938,31 @@ try {
       expect(w.errors).toEqual([])
     } finally { await w.context.close() }
   }
+  // A project that does not allow YOLO: its choice says why it is off, one picked before goes back to Ask me, and so does what it brought with it.
+  for(const [width,theme] of [[1440,'light'],[390,'dark']]){
+    const f=fixture()
+    f.routes['/api/v2/folder-projects']=()=>({projects:[folder('p-notes','notes','a1','workshop',false),{...folder('p-billing','billing','a1','workshop'),noYolo:true}],savedWaiting:0})
+    const w=await openWorkspace(browser,{width,height:width<500?844:1000,theme,touch:width<500,terminalMachines:machines,routes:f.routes})
+    try {
+      const {outcome}=await openOutcome(w)
+      await outcome.locator('details.advanced > summary').click()
+      await outcome.getByRole('textbox',{name:'Outcome',exact:true}).fill(objective)
+      const project=outcome.getByRole('combobox',{name:'Project',exact:true}),approvals=outcome.getByRole('radiogroup',{name:'Approvals',exact:true}),yolo=approvals.getByRole('radio',{name:'YOLO',exact:true}),ask=approvals.getByRole('radio',{name:'Ask me',exact:true})
+      const plan=async()=>{await outcome.getByRole('button',{name:'Ask Gaffer for a plan',exact:true}).click();await fullPlan(outcome)}
+      await project.selectOption('p-notes');await plan()
+      await yolo.click();await w.page.getByRole('alertdialog',{name:'Turn on YOLO for this launch?',exact:true}).getByRole('button',{name:'Turn on YOLO',exact:true}).click()
+      await expect(yolo).toBeChecked()
+      await outcome.getByRole('button',{name:'Back',exact:true}).first().click();await project.selectOption('p-billing');await plan()
+      await expect(yolo).toBeDisabled();await expect(ask).toBeChecked();await expect(ask).toBeEnabled()
+      await expect(outcome.getByText('billing does not allow YOLO.',{exact:true})).toBeVisible()
+      await expect(outcome.getByRole('radiogroup',{name:'When a stage stops',exact:true}).getByRole('radio',{name:'I decide',exact:true})).toBeChecked()
+      expect(await outcome.evaluate(el=>el.scrollWidth<=el.clientWidth)).toBe(true)
+      await approvals.scrollIntoViewIfNeeded();await w.page.screenshot({path:`${shots}/no-yolo-outcome-${width}-${theme}.png`})
+      await outcome.getByRole('button',{name:/^Review [0-9]+ pipeline/}).click();await outcome.getByRole('button',{name:/^Approve and start/}).click()
+      await expect.poll(()=>f.box.approved.length,{timeout:15000}).toBe(1);expect(f.box.approved[0]).toMatchObject({projectId:'p-billing',yolo:false,automation:false})
+      expect(w.errors).toEqual([])
+    } finally { await w.context.close() }
+  }
   // A machine set to VM only has no On the machine choice: pipelines run in microVMs, and the plan is approved for them.
   {
     const f=fixture()

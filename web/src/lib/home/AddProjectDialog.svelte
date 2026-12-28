@@ -79,6 +79,9 @@
   // Where agents may work here: anywhere ('') or only in a worktree or a microVM. Kept on a folder that is no repository until
   // the person turns it off, so a move never does that for them.
   let isolation = $state<ProjectIsolation>(initial?.isolation ?? '')
+  // No agent here on reet's YOLO. The default is Ask me while it is on; turning it off again before a save brings the choice back.
+  let noYolo = $state(initial?.noYolo ?? false)
+  const opensOnYolo = $derived(defaultYolo && !noYolo)
   // The machine's own agents: Cline only where the connector takes agents-v2 and reports it installed. A saved agent
   // that the machine no longer offers stays visible, so an edit elsewhere never drops it by itself.
   const agentOptions = $derived.by(() => {
@@ -116,7 +119,7 @@
   // A save met someone else's change: Save waits until the latest version is loaded, so the stale one is never sent again.
   let stale = $state(false), reloadButton = $state<HTMLButtonElement>()
   // What this person had changed when the latest version was loaded, to use again on top of it.
-  type Mine = Partial<{ host: string; dir: string; name: string; worktreeDefault: WorktreeDefault; pullLatest: PullLatest; starterPrompt: string; baseBranch: string; defaultTool: string; defaultModel: string; defaultEffort: string; defaultYolo: boolean; deliveryPolicy: PolicyFields; issueLabel: string; isolation: ProjectIsolation }>
+  type Mine = Partial<{ host: string; dir: string; name: string; worktreeDefault: WorktreeDefault; pullLatest: PullLatest; starterPrompt: string; baseBranch: string; defaultTool: string; defaultModel: string; defaultEffort: string; defaultYolo: boolean; deliveryPolicy: PolicyFields; issueLabel: string; isolation: ProjectIsolation; noYolo: boolean }>
   let mine = $state<Mine | null>(null)
   let branches = $state<string[]>([]), branchNote = $state('')
   // The project's model list and this account's favourites are suggestions only: a failed read changes the status line,
@@ -367,7 +370,8 @@
       if (defaultTool) input.defaultTool = defaultTool
       if (model) input.defaultModel = model
       if (effort) input.defaultEffort = effort
-      if (defaultYolo) input.defaultYolo = true
+      if (opensOnYolo) input.defaultYolo = true
+      if (noYolo) input.noYolo = true
       if (!samePolicy(policy, policyFields())) input.deliveryPolicy = cleanPolicy(policy)
       return input
     }
@@ -393,10 +397,11 @@
     if (defaultTool !== (editing.defaultTool ?? '')) input.defaultTool = defaultTool
     if (model !== (editing.defaultModel ?? '')) input.defaultModel = model
     if (effort !== (editing.defaultEffort ?? '')) input.defaultEffort = effort
-    if (defaultYolo !== (editing.defaultYolo ?? false)) input.defaultYolo = defaultYolo
+    if (opensOnYolo !== (editing.defaultYolo ?? false)) input.defaultYolo = opensOnYolo
     if (!samePolicy(policy, policyFields(editing.deliveryPolicy))) input.deliveryPolicy = cleanPolicy(policy)
     if (issueLabel.trim() !== (editing.issueLabel ?? '')) input.issueLabel = issueLabel.trim()
     if (isolation !== (editing.isolation ?? '')) input.isolation = isolation
+    if (noYolo !== (editing.noYolo ?? false)) input.noYolo = noYolo
     return input
   }
 
@@ -407,7 +412,7 @@
     if (fold) fold.open = true
     await tick()
     if (life.signal.aborted) return
-    const target = ({ host: 'machine', dir: 'folder', name: 'name', worktreeDefault: 'worktree', isolation: 'isolation', starterPrompt: 'prompt', baseBranch: 'branch', pullLatest: 'latest', defaultTool: 'tool', defaultModel: 'model', defaultEffort: 'effort', defaultYolo: 'approvals', deliveryPolicy: 'checks', issueLabel: 'issues' } as Record<string, string>)[field]
+    const target = ({ host: 'machine', dir: 'folder', name: 'name', worktreeDefault: 'worktree', isolation: 'isolation', noYolo: 'no-yolo', starterPrompt: 'prompt', baseBranch: 'branch', pullLatest: 'latest', defaultTool: 'tool', defaultModel: 'model', defaultEffort: 'effort', defaultYolo: 'approvals', deliveryPolicy: 'checks', issueLabel: 'issues' } as Record<string, string>)[field]
     let el = target ? dialog?.querySelector<HTMLElement>(`#${CSS.escape(`${id}-${target}`)}`) : null
     // A disabled model picker has no agent to pick for: the agent select is the field to fix.
     if (el instanceof HTMLButtonElement && el.disabled) el = dialog?.querySelector<HTMLElement>(`#${CSS.escape(`${id}-tool`)}`) ?? null
@@ -433,7 +438,7 @@
   }
 
   // The fields as they read now, by the name a change sends.
-  const fields = (): Required<Mine> => ({ host, dir, name: name.trim(), worktreeDefault, pullLatest, starterPrompt, baseBranch: baseBranch.trim(), defaultTool, defaultModel: cleanModel(defaultModel), defaultEffort, defaultYolo, deliveryPolicy: { ...policy }, issueLabel: issueLabel.trim(), isolation })
+  const fields = (): Required<Mine> => ({ host, dir, name: name.trim(), worktreeDefault, pullLatest, starterPrompt, baseBranch: baseBranch.trim(), defaultTool, defaultModel: cleanModel(defaultModel), defaultEffort, defaultYolo: opensOnYolo, deliveryPolicy: { ...policy }, issueLabel: issueLabel.trim(), isolation, noYolo })
   function fill(p: Mine) {
     if (p.host !== undefined) host = p.host
     if (p.dir !== undefined) dir = p.dir
@@ -449,6 +454,7 @@
     if (p.deliveryPolicy !== undefined) policy = { ...p.deliveryPolicy }
     if (p.issueLabel !== undefined) issueLabel = p.issueLabel
     if (p.isolation !== undefined) isolation = p.isolation
+    if (p.noYolo !== undefined) noYolo = p.noYolo
   }
   // Someone else saved first: read the latest version (with its starter prompt), put it in the fields, and keep what this
   // person had changed in a list they can use again with one press. Nothing is saved until they press Save.
@@ -462,7 +468,7 @@
       if (life.signal.aborted) return
       editing = latest
       fill({ host: latest.host, dir: latest.dir, name: latest.name, worktreeDefault: latest.worktreeDefault, pullLatest: latest.pullLatest, starterPrompt: latest.starterPrompt ?? '',
-        baseBranch: latest.baseBranch, defaultTool: latest.defaultTool ?? '', defaultModel: latest.defaultModel ?? '', defaultEffort: latest.defaultEffort ?? '', defaultYolo: latest.defaultYolo ?? false, deliveryPolicy: policyFields(latest.deliveryPolicy), issueLabel: latest.issueLabel ?? '', isolation: latest.isolation ?? '' })
+        baseBranch: latest.baseBranch, defaultTool: latest.defaultTool ?? '', defaultModel: latest.defaultModel ?? '', defaultEffort: latest.defaultEffort ?? '', defaultYolo: latest.defaultYolo ?? false, deliveryPolicy: policyFields(latest.deliveryPolicy), issueLabel: latest.issueLabel ?? '', isolation: latest.isolation ?? '', noYolo: latest.noYolo ?? false })
       known.clear(); notes.clear(); knowSaved(latest); checkSeq++; clearBranches()
       fieldNote = null
       mine = changed.length ? Object.fromEntries(changed.map(k => [k, now[k]])) as Mine : null
@@ -504,6 +510,7 @@
     if (m.deliveryPolicy !== undefined) out.push({ label: 'Delivery policy', value: policyWords(m.deliveryPolicy) })
     if (m.issueLabel !== undefined) out.push({ label: 'GitHub issues with the label', value: shown(m.issueLabel) })
     if (m.isolation !== undefined) out.push({ label: 'Where agents may work', value: ISOLATION_WORDS[m.isolation] })
+    if (m.noYolo !== undefined) out.push({ label: 'No YOLO in this project', value: m.noYolo ? 'On' : 'Off' })
     return out
   }
 
@@ -685,6 +692,11 @@
         {/if}
 
         <div class="field">
+          <label class="check"><input id={`${id}-no-yolo`} type="checkbox" bind:checked={noYolo} aria-describedby={`${id}-no-yolo-hint`} />No YOLO in this project</label>
+          <p class="hint" id={`${id}-no-yolo-hint`}>No agent starts or continues on reet's YOLO here, in its worktrees and microVMs too. An agent already on YOLO carries on until it stops; its next stage or reconnect on YOLO is refused. Codex's own Let Codex decide mode, and an agent you start by hand in a terminal, are not covered.</p>
+        </div>
+
+        <div class="field">
           <label class="label" for={`${id}-latest`}>Latest code from GitHub</label>
           <div class="select-wrap">
             <select id={`${id}-latest`} bind:value={pullLatest}>
@@ -750,13 +762,14 @@
             <div class="field">
               <label class="label" for={`${id}-approvals`}>Approvals</label>
               <div class="select-wrap">
-                <select id={`${id}-approvals`} bind:value={defaultYolo} onchange={edited}>
+                <select id={`${id}-approvals`} bind:value={() => opensOnYolo, v => { defaultYolo = v }} onchange={edited} aria-describedby={noYolo ? `${id}-approvals-off` : undefined}>
                   <option value={false}>Ask me before each command or edit</option>
-                  <option value={true}>YOLO — run without asking</option>
+                  <option value={true} disabled={noYolo}>YOLO — run without asking</option>
                 </select>
                 <svg class="chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M6 9l6 6 6-6" /></svg>
               </div>
-              {#if defaultYolo}<p class="hint yolo-hint">Sessions in this project open with YOLO selected. Each start still asks you to confirm, and every launch is audited.</p>{/if}
+              {#if noYolo}<p class="hint" id={`${id}-approvals-off`}>YOLO is off while No YOLO in this project is on.</p>{/if}
+              {#if opensOnYolo}<p class="hint yolo-hint">Sessions in this project open with YOLO selected. Each start still asks you to confirm, and every launch is audited.</p>{/if}
             </div>
           </div>
         </details>

@@ -279,7 +279,7 @@ When you approve a plan you choose how its agents run:
   and **Deny** then answer on the page. Answer it there or in the session and the
   pipeline carries on by itself: Gaffer reviews the work already there. Gaffer never answers an approval for you.
 - **YOLO**. Every session of the outcome starts without approvals. It is offered
-  only when your account allows YOLO, the machine accepts it and every agent in
+  only when your account and the project allow YOLO, the machine accepts it and every agent in
   the crew has a YOLO option, and only after a confirmation that lists those
   checks. It is never remembered, no plan and no model can ask for it, and the
   controller checks again at every start and records each one. On YOLO the agents

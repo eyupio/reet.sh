@@ -1493,6 +1493,37 @@ try {
   await context.close()
  }
 
+ if (run('a project that does not allow YOLO keeps a live chat from turning it on, never from turning it off')) {
+  for (const [width, theme] of [[1536,'light'],[1536,'dark'],[390,'light'],[390,'dark']]) {
+   const chats = opencodeSessions().map(s => ({...s, projectId:'p1'}))
+   const {context,page,errors} = await open({width, theme, touch:width === 390, sessions:[...sessions(), ...chats], projects:projects().map(p => p.id === 'p1' ? {...p, noYolo:true} : p), chat:true,
+    machines:switchMachines().map(m => m.agentId === 'a1' ? {...m, capabilities:{...m.capabilities, yolo:true}} : m)})
+   const modes = []
+   await page.route('**/api/v2/settings/yolo', route => route.fulfill({json:{allowed:true}}))
+   await page.route('**/chat/approval-mode', route => { modes.push(route.request().postDataJSON().mode); return route.fulfill({status:204, body:''}) })
+   await page.goto(`${base}/sessions?agent=a1&session=s9`)
+   const approvals = screen(page).getByRole('group',{name:'Approvals'})
+   await openActions(page)
+   await approvals.getByRole('button',{name:'YOLO',exact:true}).click()
+   const dialog = page.getByRole('alertdialog',{name:'Turn on YOLO for this session?'})
+   await expect(dialog.locator('.gates li.bad')).toHaveText(/reet allows YOLO\s*reet does not allow YOLO\./)
+   await expect(dialog.getByRole('button',{name:'Turn on YOLO',exact:true})).toBeDisabled()
+   expect(await noSideScroll(page)).toBe(true)
+   if (shots) { await mkdir(shots,{recursive:true}); await page.screenshot({path:`${shots}/no-yolo-session-${width}-${theme}.png`, animations:'disabled'}) }
+   await dialog.getByRole('button',{name:'Keep asking me',exact:true}).click()
+   expect(modes).toEqual([])
+   // One already on YOLO when the project was changed can still be put on Ask me.
+   chats[2].yolo = true
+   await page.route('**/api/v2/terminal/sessions', route => route.fulfill({json:{sessions:chats}}))
+   await page.reload()
+   await openActions(page)
+   await approvals.getByRole('button',{name:'Ask me',exact:true}).click()
+   await expect.poll(() => modes).toEqual(['ask'])
+   expect(errors).toEqual([])
+   await context.close()
+  }
+ }
+
  if (run('a Codex chat on YOLO needs an explicit yes before its terminal runs without the sandbox')) {
   const codexChat = session('s10','a1','Codex chat on YOLO',6*MIN,{tool:'codex',dir:'/home/dev/reet',structured:true,yolo:true,acpSessionId:'0199a213-81c0-7800-8aa1-bbab2a035a53'})
   const machines = switchMachines().map(m => m.agentId === 'a1' ? {...m, capabilities:{...m.capabilities, sessionModeAgents:true, acpAgents:[{tool:'codex',adapter:'codex-acp',state:'available',history:true,approval:true,modes:['read-only','agent']}]}} : m)

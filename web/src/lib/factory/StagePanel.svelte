@@ -16,10 +16,12 @@ import type { MachineModels, ModelFavourite } from '../models'
 import { addableStages, stageChangeBlocker, stageRemoveBlocker } from './stageEdit'
 import { mergesByItself } from './PipelineChoices.svelte'
 
-let { record, pipelineKey, at, onchanged, onclose, onrestart, inline = false }: {
+let { record, pipelineKey, at, noYolo = '', onchanged, onclose, onrestart, inline = false }: {
   record: GafferOutcome
   pipelineKey: string
   at: number
+  /** What its project's setting says of YOLO (`yoloRule`); empty when it allows it. */
+  noYolo?: string
   onchanged?: (outcome: GafferOutcome) => void
   onclose: () => void
   /** Ends the stage in hand's session and runs it again, for a stage whose change waits for its next start. */
@@ -226,11 +228,12 @@ function close() { onclose() }
           {#if modeLocked}<p class="note">{stage.stageMode === 'yolo' ? 'YOLO' : stage.stageMode === 'ask' ? 'Ask me' : `Followed the run (${runModeLabel(outcome)})`}</p>
           {:else}
             <div class="modes" role="group" aria-labelledby={`${uid}-mode`}>
-              <button type="button" class="btn quiet" aria-pressed={modeNow === 'yolo'} disabled={busy} onclick={() => void setMode('yolo')}>YOLO</button>
+              <button type="button" class="btn quiet" aria-pressed={modeNow === 'yolo'} disabled={busy || !!noYolo && modeNow !== 'yolo'} aria-describedby={noYolo ? `${uid}-no-yolo` : undefined} onclick={() => void setMode('yolo')}>YOLO</button>
               <button type="button" class="btn quiet" aria-pressed={modeNow === 'ask'} disabled={busy} onclick={() => void setMode('ask')}>Ask me</button>
             </div>
-            <p class="note">{#if stage.stageMode}Set for this stage only. <button type="button" class="btn quiet" disabled={busy} onclick={() => void setMode('')}>Follow the run ({runModeLabel(outcome)})</button>{:else}Same as the run ({runModeLabel(outcome)}).{#if mergesAnyway} It merges by itself when green. Choose Ask me to have it wait for you.{/if}{/if}</p>
-            {#if yoloAsked}<div class="confirm" role="group" aria-label="Put this stage on YOLO?">
+            <p class="note">{#if stage.stageMode}Set for this stage only. <button type="button" class="btn quiet" disabled={busy || !!noYolo && !!outcome.yolo} aria-describedby={noYolo && outcome.yolo ? `${uid}-no-yolo` : undefined} onclick={() => void setMode('')}>Follow the run ({runModeLabel(outcome)})</button>{:else}Same as the run ({runModeLabel(outcome)}).{#if mergesAnyway} It merges by itself when green. Choose Ask me to have it wait for you.{/if}{/if}</p>
+            {#if noYolo}<p class="note" id={`${uid}-no-yolo`}>{noYolo}</p>{/if}
+            {#if yoloAsked && !noYolo}<div class="confirm" role="group" aria-label="Put this stage on YOLO?">
               <p class="note">On YOLO this stage’s agent runs commands and changes files without asking you, and Gaffer decides what happens when the stage stops. It does not change who decides the merge.</p>
               <div class="actions">
                 <button type="button" class="btn primary" disabled={busy} onclick={() => void setMode('yolo')}>Put this stage on YOLO</button>

@@ -1208,8 +1208,8 @@ try{
       // A saved “Gaffer decides” shows as chosen without opening anything.
       await expect(dialog.getByRole('radiogroup',{name:'When a stage stops',exact:true}).getByRole('radio',{name:'Gaffer decides',exact:true})).toBeChecked()
       const merge=dialog.getByRole('radiogroup',{name:'Merge',exact:true})
-      await expect(merge.getByRole('radio',{name:'Wait for me',exact:true})).toBeChecked()
-      await merge.getByRole('radio',{name:'By itself when green',exact:true}).check()
+      // YOLO brought the merge with it: the run goes to merged unless that is changed here.
+      await expect(merge.getByRole('radio',{name:'By itself when green',exact:true})).toBeChecked()
       await dialog.getByRole('button',{name:'Change limits, reports and trust',exact:true}).click()
       await page.keyboard.press('Escape')
       await expect(drawer).toBeHidden()
@@ -1245,7 +1245,7 @@ try{
       await merge.getByRole('radio',{name:'By itself when green',exact:true}).check()
       await dialog.getByRole('button',{name:/^Approve and start/}).click()
       await expect.poll(()=>f.box.approved.length).toBe(1)
-      expect(f.box.approved[0]).toMatchObject({yolo:true,automation:true,trust:false,autoMerge:true,maxReviews:7})
+      expect(f.box.approved[0]).toMatchObject({yolo:true,automation:true,trust:false,autoMerge:true,yoloMerge:true,maxReviews:7})
       expect(w.errors).toEqual([])
     }finally{await w.context.close()}
   }

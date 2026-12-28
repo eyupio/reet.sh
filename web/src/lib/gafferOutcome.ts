@@ -616,6 +616,12 @@ export function sessionCount(plan: unknown[]): number {
   return plan.length
 }
 
+/** What still comes to the person where Gaffer decides: never a merge that goes by itself, nor an approval on YOLO. */
+export function stillYours(yolo: boolean, merges: boolean): string {
+  const parts = [...(merges ? [] : ['merges']), ...(yolo ? [] : ['approvals'])]
+  const said = `${parts.join(', ')}${parts.length ? ' and ' : ''}questions that need your own words still come to you.`
+  return said[0].toUpperCase() + said.slice(1)
+}
 /** A run's mode: YOLO when its agents ask for no approvals and Gaffer takes its decisions, Ask me when neither, else partly. */
 export function runMode(o: { yolo?: boolean; automation?: boolean }): 'yolo' | 'ask' | 'partly' {
   return o.yolo && o.automation ? 'yolo' : !o.yolo && !o.automation ? 'ask' : 'partly'

@@ -86,10 +86,10 @@ export const mergeWords = (autoMerge: boolean): string => (autoMerge ? 'Merges b
 /** The review limits every session of a run from the template gets. */
 export const limitsWords = (c: { maxReviews: number; hours: number }): string => `Up to ${c.maxReviews} ${c.maxReviews === 1 ? 'review' : 'reviews'} and ${c.hours} ${c.hours === 1 ? 'hour' : 'hours'} for each session.`
 /** The line beside Start naming the template's pipelines that merge by themselves; empty when none does. */
-export function mergeLine(auto: string[], yoloHolds: boolean): string {
+export function mergeLine(auto: string[]): string {
   if (!auto.length) return ''
   const names = auto.length === 1 ? quoted(auto[0]) : `${auto.slice(0, -1).map(quoted).join(', ')} and ${quoted(auto.at(-1)!)}`
-  return `${names} ${auto.length === 1 ? 'merges by itself' : 'merge by themselves'} once checks pass.${yoloHolds ? ' On YOLO they still stop at Ready to merge until you confirm on the Factory page that they may merge by themselves.' : ''}`
+  return `${names} ${auto.length === 1 ? 'merges by itself' : 'merge by themselves'} once checks pass.`
 }
 
 /** One line for a pipeline of a template: its title, stages, criteria and how it ends. */

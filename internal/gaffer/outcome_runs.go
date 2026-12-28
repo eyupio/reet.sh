@@ -155,6 +155,9 @@ type OutcomeInput struct {
 	// AutoMerge lets every pipeline of this outcome merge by itself once it is
 	// green, unless a pipeline says otherwise. It is the person's own choice.
 	AutoMerge bool `json:"autoMerge"`
+	// YoloMerge is that the confirmation the person gave said YOLO covers
+	// merging. A page loaded before it did sends Yolo and AutoMerge alone.
+	YoloMerge bool `json:"yoloMerge"`
 	// EachInVM has every pipeline work in a reet microVM of its own, made
 	// when its first stage starts, instead of in the project's folder.
 	EachInVM bool `json:"eachInVm"`
@@ -765,6 +768,9 @@ func (s *Service) planOutcome(uid int64, in OutcomeInput) (o store.GafferOutcome
 	}
 	if in.PullLatest != "" && in.PullLatest != "yes" && in.PullLatest != "no" {
 		return o, false, invalid("pullLatest", "Choose GitHub's latest code, this machine's copy, or the project's default.")
+	}
+	for i := range sessions {
+		sessions[i].YoloMergeOK = in.Yolo && in.YoloMerge && sessions[i].AutoMerge
 	}
 	o = store.GafferOutcome{ID: id, Objective: objective, AgentID: project.Host, ProjectID: project.ID, ProjectName: project.Name, Dir: project.Dir, Tool: in.Tool, Model: model, Effort: effort, Provider: providerSource, Trust: in.Trust, Yolo: in.Yolo, PullLatest: in.PullLatest, Images: append([]string(nil), in.Images...), Automation: in.Automation, ControllerID: in.ControllerID, EachInVM: in.EachInVM, BalanceBelow: balanceBelow, AutoReport: in.AutoReport, ProviderID: provider.ID, MaxReviews: in.MaxReviews, Hours: in.Hours, Sessions: sessions, UsedKeys: outcomeSessionKeys(sessions)}
 	if in.Issue != nil {
@@ -1497,7 +1503,7 @@ func setUnlessStopped(key, state, note string, wrote *bool, more func(*store.Gaf
 
 // mergeWaitNote is what a pipeline held at its merge stage says.
 func mergeWaitNote(item store.GafferOutcomeSession) string {
-	if item.AutoMerge {
+	if item.AutoMerge && !mergeAsks(item) {
 		return "Ready to merge. This pipeline’s agent runs on YOLO, so the merge waits for you unless you confirmed it may merge by itself."
 	}
 	return "Ready to merge. Nothing merges until you approve it."

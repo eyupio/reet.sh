@@ -805,6 +805,12 @@ test('matchedStageSkills matches standard, custom and split stage parts from che
   assert.deepEqual(o.matchedStageSkills(checked, 0, 'review'), [{ id: 'b', name: 'B' }])
 })
 
+test('what still comes to the person leaves out what the run does by itself', () => {
+  assert.equal(o.stillYours(false, false), 'Merges, approvals and questions that need your own words still come to you.')
+  assert.equal(o.stillYours(true, false), 'Merges and questions that need your own words still come to you.')
+  assert.equal(o.stillYours(true, true), 'Questions that need your own words still come to you.')
+})
+
 test('a run is on YOLO only with both switches, and a stage’s own mode wins', () => {
   assert.equal(o.runMode({ yolo: true, automation: true }), 'yolo')
   assert.equal(o.runMode({}), 'ask')

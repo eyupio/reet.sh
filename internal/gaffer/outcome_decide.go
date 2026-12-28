@@ -531,17 +531,20 @@ type SessionYolo interface {
 // SetOutcomeYolo puts a started outcome on YOLO, or takes it off: the stages
 // still to start take the new choice, and the session each pipeline has in
 // hand is switched now. It is the person's own choice, as at approval; the
-// account's Allow YOLO setting is the caller's to check. A pipeline set to
-// merge by itself waits for the person again until they confirm that
-// separately for YOLO. It returns the titles of pipelines whose session in
-// hand could not be switched and so still asks.
-func (s *Service) SetOutcomeYolo(ctx context.Context, uid int64, id string, revision int64, on bool) (store.GafferOutcome, []string, error) {
+// account's Allow YOLO setting is the caller's to check. merge says that their
+// confirmation covered merging too: every pipeline then merges by itself, one
+// already at Ready to merge included. Without it a pipeline set to merge by
+// itself waits for the person again. Taking YOLO off takes back the merges it
+// gave. It returns the titles of pipelines whose session in hand could not be
+// switched and so still asks.
+func (s *Service) SetOutcomeYolo(ctx context.Context, uid int64, id string, revision int64, on, merge bool) (store.GafferOutcome, []string, error) {
 	if _, err := s.chatPrincipal(uid); err != nil {
 		return store.GafferOutcome{}, nil, err
 	}
-	archived, refused, controlled := false, false, false
+	merge = merge && on
+	archived, refused, controlled, wake := false, false, false, false
 	o, err := s.store.UpdateGafferOutcomeFor(uid, id, revision, func(o *store.GafferOutcome) bool {
-		if archived = o.ArchivedAt > 0; archived || o.Yolo == on {
+		if archived = o.ArchivedAt > 0; archived || o.Yolo == on && !merge {
 			return false
 		}
 		// YOLO hands the decisions to Gaffer, which the agent controlling the outcome holds,
@@ -555,8 +558,21 @@ func (s *Service) SetOutcomeYolo(ctx context.Context, uid int64, id string, revi
 		o.Yolo = on
 		o.ApprovalAsk = nil
 		for i := range o.Sessions {
-			// A yes given for an earlier spell on YOLO is not carried into this one.
-			o.Sessions[i].YoloMergeOK = false
+			row := &o.Sessions[i]
+			if merge {
+				if at := mergeStage(*row); at >= 0 && row.State != "done" {
+					row.AutoMerge, row.YoloMergeOK = true, true
+					if row.State == "ready_to_merge" && MergesByItself(*o, *row) {
+						settleStoppedOutcome(o)
+						row.State, row.Note, row.UpdatedAt = "advancing", "You put this run on YOLO. Starting the merge stage.", time.Now().UnixMilli()
+						o.State, wake = "starting", true
+					}
+				}
+				continue
+			}
+			// A yes given for an earlier spell on YOLO is not carried into this one, nor past its end.
+			row.AutoMerge = row.AutoMerge && (on || !row.YoloMergeOK)
+			row.YoloMergeOK = false
 		}
 		return true
 	})
@@ -572,7 +588,10 @@ func (s *Service) SetOutcomeYolo(ctx context.Context, uid int64, id string, revi
 	if refused {
 		return s.outcomeView(o), nil, invalid("yolo", "One of this outcome's agents has no YOLO option reet can use.")
 	}
-	s.audit(uid, "gaffer-outcome-yolo", map[string]any{"outcome": id, "on": on})
+	s.audit(uid, "gaffer-outcome-yolo", map[string]any{"outcome": id, "on": on, "merge": merge})
+	if wake {
+		s.wakeOutcomes()
+	}
 	s.mu.Lock()
 	setter, _ := s.starter.(SessionYolo)
 	s.mu.Unlock()

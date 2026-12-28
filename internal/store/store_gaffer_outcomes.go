@@ -260,9 +260,9 @@ type GafferOutcomeSession struct {
 	// this on each stage instead.
 	Applied   *GafferAppliedChoice `json:"applied,omitempty"`
 	AutoMerge bool                 `json:"autoMerge,omitempty"`
-	// YoloMergeOK is the person's separate confirmation that a pipeline whose
-	// agent runs on YOLO may also merge by itself. Without it such a pipeline
-	// stops at Ready to merge whatever AutoMerge says.
+	// YoloMergeOK is that the person's yes to YOLO covered this pipeline merging
+	// by itself. Without it a pipeline whose agent runs on YOLO stops at Ready to
+	// merge whatever AutoMerge says.
 	YoloMergeOK   bool `json:"yoloMergeOk,omitempty"`
 	MergeApproved bool `json:"mergeApproved,omitempty"`
 	// MergeApprovalID is the request ID of the person's approval, so the same

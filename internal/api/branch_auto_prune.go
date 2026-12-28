@@ -4,7 +4,7 @@ import (
 	"context"
 	"errors"
 	"log"
-	"strconv"
+	"slices"
 	"time"
 
 	"github.com/eyupio/reet.sh/internal/terminalbroker"
@@ -23,8 +23,9 @@ const maxAutoPrunePasses = 10
 // fast-forward of a clean checkout of main, and deletes only the proven-safe
 // set; anything that fails is logged and left for the person to see.
 //
-// One clean-up runs for a repository at a time. Worktrees removed while it
-// does, as when many go at once, ask for one more after it between them.
+// A machine answers one such request at a time, and refuses another meanwhile,
+// so its repositories are done one after the other. Worktrees removed while one
+// is being done, as when many go at once, ask for one more go between them.
 func (s *server) autoPruneAfterWorktree(uid int64, agent, repo, run string) {
 	if !s.branchPruneAfterWorktree() {
 		return
@@ -36,28 +37,31 @@ func (s *server) autoPruneAfterWorktree(uid int64, agent, repo, run string) {
 	if err != nil || !ok {
 		return
 	}
-	key := strconv.FormatInt(uid, 10) + "/" + agent + "/" + dir
 	s.autoPruneMu.Lock()
 	defer s.autoPruneMu.Unlock()
-	if _, running := s.autoPrunes[key]; running {
-		s.autoPrunes[key] = true
+	waiting, running := s.autoPrunes[agent]
+	if slices.Contains(waiting, dir) {
 		return
 	}
 	if s.autoPrunes == nil {
-		s.autoPrunes = map[string]bool{}
+		s.autoPrunes = map[string][]string{}
 	}
-	s.autoPrunes[key] = false
+	s.autoPrunes[agent] = append(waiting, dir)
+	if running {
+		return
+	}
 	go func() {
 		for {
-			s.syncAndPrune(uid, agent, dir)
 			s.autoPruneMu.Lock()
-			if !s.autoPrunes[key] {
-				delete(s.autoPrunes, key)
+			waiting := s.autoPrunes[agent]
+			if len(waiting) == 0 {
+				delete(s.autoPrunes, agent)
 				s.autoPruneMu.Unlock()
 				return
 			}
-			s.autoPrunes[key] = false
+			s.autoPrunes[agent] = waiting[1:]
 			s.autoPruneMu.Unlock()
+			s.syncAndPrune(uid, agent, waiting[0])
 		}
 	}()
 }

@@ -111,8 +111,8 @@ from, in this order:
    `gh-pages`, `release/…` and the like.
 
 This follows every worktree reet has a record of making: a session's own, those
-of its extra folders, and a project run's. Worktrees removed together share one
-clean-up. A branch you made and have not committed to yet has nothing that main
+of its extra folders, and a project run's. A machine does one repository at a
+time, and worktrees removed together share a clean-up. A branch you made and have not committed to yet has nothing that main
 lacks, so it goes too unless it is checked out.
 
 It is **on by default**. An owner or admin can turn it off in

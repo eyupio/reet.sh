@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -18,10 +19,20 @@ type pruneMachine struct {
 	branches map[string][]string
 	plans    chan string   // the folder each plan was asked for
 	hold     chan struct{} // when set, a plan waits for it
+	asked    atomic.Int32  // how many prune requests are being answered
+	overlap  atomic.Bool   // a machine would have refused one of them
 }
 
 func (m *pruneMachine) answer(body terminalproto.Body) terminalproto.Body {
 	oid := strings.Repeat("a", 40)
+	switch body.(type) {
+	case terminalproto.BranchSync, terminalproto.BranchPrunePlan, terminalproto.BranchPrune:
+		if m.asked.Add(1) > 1 {
+			m.overlap.Store(true)
+		}
+		defer m.asked.Add(-1)
+		time.Sleep(time.Millisecond)
+	}
 	switch b := body.(type) {
 	case terminalproto.WorktreeStatus:
 		return terminalproto.WorktreeState{Path: map[string]string{"site": worktreeTestPath, "lib": withTestLibPath}[b.Repo], Branch: worktreeTestBranch}
@@ -85,6 +96,9 @@ func TestRemovingASessionPrunesTheMergedBranchesOfItsRepositories(t *testing.T) 
 		t.Fatal(hold)
 	}
 	autoPrunesDone(t, f.srv.s)
+	if m.overlap.Load() {
+		t.Fatal("two repositories of one machine were asked about at once")
+	}
 	if got := fmt.Sprint(m.branches); got != fmt.Sprint(map[string][]string{"/home/tester/site": {"develop"}, "/home/tester/lib": {}, "/home/tester/docs": {"reet/e"}}) {
 		t.Fatal("left", got)
 	}

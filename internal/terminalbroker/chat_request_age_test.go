@@ -24,6 +24,11 @@ func TestALateRequestClosesWhenItsMachineClosesIt(t *testing.T) {
 			}
 		}
 	}
+	// Seen first with no age, as before an update: the age that comes with the next send puts the time right.
+	bare, bareQ := e, q
+	bare.WaitingMs, bareQ.WaitingMs = 0, 0
+	receive(t, p, s.ID, bare)
+	receive(t, p, s.ID, bareQ)
 	receive(t, p, s.ID, e)
 	receive(t, p, s.ID, q)
 	check("first")

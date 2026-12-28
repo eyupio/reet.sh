@@ -18,3 +18,8 @@ Still open. A refusal and a content filter read as "ended without a decision", o
 when some text came first, because the provider adapters drop the stop reason. A part's brief (1,000 characters offered,
 1,200 bytes kept), a report's summary (3,000 and 4,000) and the summary of a stage's question (2,000 and 2,000) have the
 same mismatch. A server that numbers its only tool call 1 and not 0 is read as giving two answers; none is known to.
+
+An unstable test was put right on the way: `TestWaitingForItsTurnIsWrittenOnlyWhereItIsNews` failed once in this pull
+request's checks. It read the goroutines to see that a pipeline waits for its turn, and also took the short lock at the
+start of `prepareVM` for that wait. It now asks for a goroutine that is parked. With that first lock made slow, the old
+test failed 10 times of 10 and the new one never. The product code was right.

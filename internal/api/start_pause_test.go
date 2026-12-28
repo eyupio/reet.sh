@@ -680,7 +680,7 @@ func TestAVMDestroyedWhileItsStartWaits(t *testing.T) {
 	})
 	t.Run("then stopped", func(t *testing.T) {
 		f, id := destroyed(t)
-		f.browser().stopBegins(t, id)
+		f.browser().stopTaken(t, id)
 		got := f.browser().stopEnds(t, id)
 		if got.State != "stopped" || got.Sentence != "" || len(f.ended()) != 1 || len(f.createsSent()) != 0 {
 			t.Fatalf("the start: %+v, asked %+v", got, f.sentRequests())

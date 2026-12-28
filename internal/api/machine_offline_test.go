@@ -12,6 +12,9 @@ import (
 	"github.com/eyupio/reet.sh/internal/terminalproto"
 )
 
+// tellsOwnStore gives a server its notifier as it is built: its storage monitor may read it from then on.
+func tellsOwnStore(s *server) { s.notify = &notify.Service{Store: s.st} }
+
 // operatorMachine enrols a machine that has reported terminal access on.
 func operatorMachine(t *testing.T, s *server, uid int64, host string) (store.SyncAgent, store.RemoteAgentCapabilities) {
 	t.Helper()
@@ -31,8 +34,7 @@ func operatorMachine(t *testing.T, s *server, uid int64, host string) (store.Syn
 // disconnection a later one replaced, and not twice within an hour.
 func TestAMachineLeftOfflineIsReportedToItsOwnerOnce(t *testing.T) {
 	t.Parallel()
-	s, user, _ := factoryMCPFixture(t)
-	s.notify = &notify.Service{Store: s.st}
+	s, user, _ := factoryMCPFixture(t, tellsOwnStore)
 	agent, caps := operatorMachine(t, s, user.ID, "build-box")
 	told := func() int {
 		t.Helper()

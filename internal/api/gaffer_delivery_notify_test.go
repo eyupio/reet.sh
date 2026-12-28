@@ -1,17 +1,12 @@
 package api
 
-import (
-	"testing"
-
-	"github.com/eyupio/reet.sh/internal/notify"
-)
+import "testing"
 
 // Gaffer's acceptance of a delivery reaches the person in the notification
 // centre, once per accepted commit, saying what was found and opening the review.
 func TestGafferAcceptingADeliveryTellsThePersonOnce(t *testing.T) {
 	t.Parallel()
-	s, user, _ := factoryMCPFixture(t)
-	s.notify = &notify.Service{Store: s.st}
+	s, user, _ := factoryMCPFixture(t, tellsOwnStore)
 	detail := map[string]any{"outcome": "o1", "pipeline": "a", "commit": "abc", "title": "Export button", "criteria": 3, "rounds": 1}
 	s.tellDeliveryAccepted(user.ID, detail)
 	s.tellDeliveryAccepted(user.ID, detail)

@@ -8,7 +8,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/eyupio/reet.sh/internal/notify"
 	"github.com/eyupio/reet.sh/internal/terminalbroker"
 	"github.com/eyupio/reet.sh/internal/terminalproto"
 )
@@ -145,10 +144,9 @@ func TestRemovingAnOfflineMachineStillRemovesIt(t *testing.T) {
 // A removed machine is never reported offline, whether it dropped before the
 // removal or because of it.
 func TestARemovedMachineIsNotReportedOffline(t *testing.T) {
-	srv, st, agent, _, _ := privateFixture(t, AuthAccounts, "")
+	srv, st, agent, _, _ := privateFixtureWith(t, AuthAccounts, "", false, tellsOwnStore)
 	uid, _ := st.DefaultOwner()
 	cookie := terminalLogin(t, st, uid)
-	srv.s.notify = &notify.Service{Store: st}
 	caps, err := st.BeginRemoteConnectionFor(uid, agent.ID, terminalbroker.ID(), terminalproto.Capabilities{ProtocolVersion: 1, OS: "linux", OSUser: "test", TerminalEnabled: true, TerminalControl: true, HealthEnabled: true, Readiness: terminalproto.Ready})
 	if err != nil {
 		t.Fatal(err)

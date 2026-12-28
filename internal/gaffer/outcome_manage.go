@@ -469,7 +469,7 @@ func (s *Service) reviewOutcome(parent context.Context, p Principal, id string, 
 	defer stream.Close()
 	report := store.GafferOutcomeReport{Model: cfg.Model, Auto: auto}
 	var calls []elicore.ToolCall
-	cut := false
+	cut, refused := false, false
 	for {
 		event, ok := stream.Next(ctx)
 		if !ok {
@@ -484,7 +484,7 @@ func (s *Service) reviewOutcome(parent context.Context, p Principal, id string, 
 		if event.Usage != nil {
 			report.UsageReported, report.InputTokens, report.OutputTokens = event.Usage.Reported, event.Usage.InputTokens, event.Usage.OutputTokens
 		}
-		cut = cut || event.Cut
+		cut, refused = cut || event.Cut, refused || event.Refused
 		if event.Done {
 			break
 		}
@@ -497,6 +497,9 @@ func (s *Service) reviewOutcome(parent context.Context, p Principal, id string, 
 	}
 	if cut {
 		return s.outcomeView(o), &ProbeError{"The provider cut the report off at its length limit. Try again, or lower the reasoning effort or choose another model in Gaffer settings."}
+	}
+	if refused {
+		return s.outcomeView(o), &ProbeError{providerRefused + ", so there is no report. Choose another model in Gaffer settings and try again."}
 	}
 	if len(calls) != 1 || calls[0].Name != reportOutcomeTool.Name {
 		return s.outcomeView(o), &ProbeError{"This model did not return a report. Choose a model that supports tools in Gaffer settings and try again."}

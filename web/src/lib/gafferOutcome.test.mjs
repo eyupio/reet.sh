@@ -423,6 +423,8 @@ test('a pipeline that needs the person says why and offers what they can do, the
     'The working model’s request was closed before you answered it, and its turn stopped. Read what it asked in its session, then have Gaffer look again: Gaffer reviews where it stopped and can set it going again.')
   const idle = o.needsYou({ state: 'needs_user', note: 'long note', noStep: true }, undefined, true)
   assert.deepEqual(ids(idle), ['again', 'tell', 'move', 'restart', 'open']); assert.equal(idle.choices[2].label, 'Finish this stage'); assert.match(idle.why, /chose no next step/)
+  const refused = o.needsYou({ state: 'needs_user', note: 'The provider declined to answer (a refusal, or its content filter), so Gaffer chose no next step and has stopped here. Tell the agent what to do next, resume the goal to have Gaffer look again, or choose another model in Gaffer settings.', noStep: true }, undefined, true)
+  assert.deepEqual(ids(refused), ids(idle)); assert.match(refused.why, /^The provider declined to answer .* do next, have Gaffer look again, or choose/)
   const asked = o.needsYou({ state: 'needs_user', note: 'Gaffer needs your decision. Read its latest review.' }, 'Gaffer brought a question back to you.', false)
   assert.equal(asked.why, 'Gaffer brought a question back to you.'); assert.equal(asked.choices[0].primary, true); assert.equal(asked.choices[2].label, 'Move to next stage')
 })

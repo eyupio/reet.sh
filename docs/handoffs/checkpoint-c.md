@@ -269,7 +269,7 @@ the repository as it is until the findings are written down.
 - Continuous or scheduled work (stage 5). The trial is supervised throughout and does not switch unattended work on.
 - More than one machine, or a machine with an older agent that reports no pull request head (the gates then hold nothing
   against it, as documented).
-- The 40-check cap on what the machine inspects, recorded and unscheduled in stage-4.md.
+- The 40-check cap on what the machine inspects. It was fixed later for a current machine (CHECK-CAP-4C in stage-4.md).
 
 ## After the trial
 

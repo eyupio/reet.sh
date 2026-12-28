@@ -213,7 +213,7 @@ func newOpenAIDecoder() Decoder {
 	var calls []*partial
 	// cut is set when a choice finishes with length: the provider's ceiling,
 	// not the model's choice, ended the answer.
-	var cut bool
+	var cut, refused bool
 	flush := func() []elicore.Event {
 		var out []elicore.Event
 		for _, c := range calls {
@@ -228,7 +228,7 @@ func newOpenAIDecoder() Decoder {
 	}
 	return func(e ServerEvent) ([]elicore.Event, error) {
 		if strings.TrimSpace(e.Data) == "[DONE]" {
-			return append(flush(), elicore.Event{Done: true, Cut: cut}), nil
+			return append(flush(), elicore.Event{Done: true, Cut: cut, Refused: refused}), nil
 		}
 		var chunk struct {
 			Choices []struct {
@@ -284,6 +284,7 @@ func newOpenAIDecoder() Decoder {
 				if *ch.FinishReason == "length" {
 					cut = true
 				}
+				refused = refused || *ch.FinishReason == "content_filter"
 				out = append(out, flush()...)
 			}
 		}

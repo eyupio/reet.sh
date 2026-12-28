@@ -313,6 +313,9 @@ func (s *Service) reviewDueGoals(ctx context.Context) {
 // instructing the working model, asking the person anything or handing over.
 const goalNoStepNote = "Gaffer reviewed this and chose no next step, so it has stopped here. Nothing is being asked of you in particular: tell the agent what to do next, resume the goal to have Gaffer look again, or move the work on if it is done."
 
+// goalRefusedNote is what it says when the provider declined to answer that review.
+const goalRefusedNote = providerRefused + ", so Gaffer chose no next step and has stopped here. Tell the agent what to do next, resume the goal to have Gaffer look again, or choose another model in Gaffer settings."
+
 const (
 	// goalAccessNote is a goal whose session, provider or grants are no longer the ones it was set on.
 	goalAccessNote    = "Session access, provider or sharing permission changed. Review before resuming."
@@ -600,7 +603,7 @@ func (s *Service) reviewGoal(ctx context.Context, g store.GafferGoal) {
 					return
 				case ok && (controls.Working || controls.Configuring || controls.Compacting):
 				case ok:
-					observe("needs_user", "Gaffer’s instruction has waited "+minutes(waited)+" without reaching the working model, which is not busy. Check its session; the instruction is still queued. Resume the goal to try again.", time.Minute)
+					observe("needs_user", "Gaffer’s instruction has waited "+minutes(waited)+" without reaching the working model, which is not busy. Check its session; the instruction is still queued. To try again, resume the goal.", time.Minute)
 					return
 				default:
 					observe("needs_user", "Gaffer’s instruction has waited "+minutes(waited)+" undelivered and the working session could not be reached. Check the machine and the session, then resume the goal.", time.Minute)

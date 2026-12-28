@@ -270,6 +270,22 @@ func TestOpenAICompatibleSaysWhenTheProviderCutTheAnswer(t *testing.T) {
 	}
 }
 
+func TestAProviderThatDeclinesToAnswerSaysSo(t *testing.T) {
+	for _, refused := range []bool{true, false} {
+		open, claude := newOpenAIServer(t), newAnthropicServer(t)
+		open.Refused, claude.Refused = refused, refused
+		for name, p := range map[string]elicore.Provider{
+			"openai":    NewOpenAICompatible(Config{BaseURL: open.URL, Model: "m"}),
+			"anthropic": NewAnthropic(Config{BaseURL: claude.URL, Model: "m", APIKey: "k"}),
+		} {
+			events := drain(t, p, hello())
+			if end := events[len(events)-1]; !end.Done || end.Refused != refused || end.Cut {
+				t.Errorf("%s, refused %v: %+v", name, refused, end)
+			}
+		}
+	}
+}
+
 // A provider told how hard to think is told on every request, the check
 // included, so a model that does not take the setting says so under Test and
 // not in the middle of a conversation. One told nothing is sent nothing: a

@@ -109,6 +109,116 @@ func TestEveryAnswerEndsAWait(t *testing.T) {
 	}
 }
 
+// "Moved on" is logged once the move is made, and can come after what it led to.
+func TestAMoveLoggedLateDoesNotEndTheWaitItLedTo(t *testing.T) {
+	for _, waiting := range []string{"gaffer-pipeline-waiting-delivery", "gaffer-pipeline-waiting-merge"} {
+		for name, late := range map[string]func(*logged){
+			"moved on": func(l *logged) {
+				l.add(21, "ui", "gaffer-pipeline-moved-on", map[string]any{"outcome": "o1", "pipeline": "p1"})
+			},
+			"moved on over MCP": func(l *logged) {
+				l.add(21, "mcp", "mcp-factory-control", map[string]any{"outcome": "o1", "pipeline": "p1", "tool": "reet_move_pipeline_on"})
+			},
+			"handed over":    func(l *logged) { l.gaffer(21, "gaffer-stage-handed-over", "stage", "verify", "by", "person") },
+			"Gaffer decided": func(l *logged) { l.gaffer(21, "gaffer-decision", "choice", "move", "failed", false) },
+			"released":       func(l *logged) { l.gaffer(21, "gaffer-goal-released", "conversation", "c1") },
+		} {
+			l := &logged{}
+			l.gaffer(10, "gaffer-stage-started", "stage", "verify", "index", 0, "session", "s1", "conversation", "c1")
+			l.gaffer(20, waiting)
+			late(l)
+			l.add(50, "ui", map[string]string{"gaffer-pipeline-waiting-delivery": "gaffer-delivery-accepted", "gaffer-pipeline-waiting-merge": "gaffer-pipeline-merge-approved"}[waiting], map[string]any{"outcome": "o1", "pipeline": "p1"})
+			l.gaffer(60, "gaffer-pipeline-done")
+			if d := onlyDelivery(t, l); d.WaitedMs != 30*minute || d.Waits != 1 {
+				t.Errorf("%s, %s: waited %d min in %d waits", waiting, name, d.WaitedMs/minute, d.Waits)
+			}
+		}
+	}
+}
+
+// The wait before is still told from the one in hand, and is the person's only when they ended it.
+func TestTheWaitBeforeALateMoveIsCountedOnItsOwn(t *testing.T) {
+	for name, c := range map[string]struct {
+		before        string
+		late          func(*logged)
+		waited, waits int64
+	}{
+		"the person moved it on": {"gaffer-goal-needs-you", func(l *logged) { l.gaffer(21, "gaffer-stage-handed-over", "by", "person") }, 40, 2},
+		"Gaffer moved it on": {"gaffer-goal-needs-you", func(l *logged) {
+			l.gaffer(21, "gaffer-stage-handed-over", "by", "auto")
+			l.gaffer(21, "gaffer-decision", "choice", "move", "failed", false)
+		}, 30, 1},
+		"tried again": {"gaffer-pipeline-stopped", func(l *logged) {
+			l.add(21, "ui", "gaffer-pipeline-retried", map[string]any{"outcome": "o1", "pipeline": "p1"})
+		}, 40, 2},
+		"tried again over MCP": {"gaffer-pipeline-stopped", func(l *logged) {
+			l.add(21, "mcp", "mcp-factory-control", map[string]any{"outcome": "o1", "pipeline": "p1", "tool": "reet_retry_pipeline"})
+		}, 40, 2},
+		"nothing says": {"gaffer-goal-needs-you", func(*logged) {}, 40, 2},
+	} {
+		l := &logged{}
+		l.gaffer(5, "gaffer-stage-started", "stage", "verify", "index", 0, "session", "s1")
+		l.gaffer(10, c.before)
+		l.gaffer(20, "gaffer-pipeline-waiting-merge")
+		c.late(l)
+		l.gaffer(50, "gaffer-pipeline-merge-approved")
+		l.gaffer(60, "gaffer-pipeline-done")
+		if d := onlyDelivery(t, l); d.WaitedMs != c.waited*minute || int64(d.Waits) != c.waits {
+			t.Errorf("%s: waited %d min in %d waits", name, d.WaitedMs/minute, d.Waits)
+		}
+	}
+}
+
+// A merge allowed for the whole run is not logged as an answer: the stop after it, once tried again, ends the wait.
+func TestAStopLeavesTheDecisionItCameFrom(t *testing.T) {
+	l := &logged{}
+	l.gaffer(5, "gaffer-stage-started", "stage", "code", "index", 0, "session", "s1")
+	l.gaffer(10, "gaffer-pipeline-waiting-merge")
+	l.gaffer(20, "gaffer-pipeline-stopped")
+	l.add(30, "ui", "gaffer-pipeline-retried", map[string]any{"outcome": "o1", "pipeline": "p1"})
+	l.gaffer(330, "gaffer-stage-started", "stage", "merge", "index", 1, "session", "s2")
+	l.gaffer(340, "gaffer-pipeline-done")
+	if d := onlyDelivery(t, l); d.WaitedMs != 20*minute || d.Waits != 1 {
+		t.Errorf("waited %d min in %d waits", d.WaitedMs/minute, d.Waits)
+	}
+}
+
+// What is left of a hold that Gaffer has just answered is not a wait of the person's.
+func TestAHoldGafferAnsweredIsNotCountedBeforeADecision(t *testing.T) {
+	l := &logged{}
+	l.gaffer(5, "gaffer-stage-started", "stage", "code", "index", 0, "session", "s1")
+	l.gaffer(10, "gaffer-goal-held", "conversation", "c1")
+	l.gaffer(11, "gaffer-decision", "choice", "answer", "failed", false)
+	l.gaffer(11, "gaffer-pipeline-waiting-delivery")
+	l.rows[len(l.rows)-1].At += 10_000
+	l.gaffer(41, "gaffer-delivery-accepted")
+	l.gaffer(50, "gaffer-pipeline-done")
+	if d := onlyDelivery(t, l); d.WaitedMs != 30*minute-10_000 || d.Waits != 1 {
+		t.Errorf("waited %d ms in %d waits", d.WaitedMs, d.Waits)
+	}
+}
+
+// So can the acceptance of a delivery, after the wait for its merge.
+func TestAnAcceptanceLoggedLateDoesNotEndTheWaitForTheMerge(t *testing.T) {
+	for name, late := range map[string]func(*logged){
+		"page": func(l *logged) { l.gaffer(21, "gaffer-delivery-accepted") },
+		"MCP": func(l *logged) {
+			l.add(21, "mcp", "mcp-factory-control", map[string]any{"outcome": "o1", "pipeline": "p1", "tool": "reet_decide_delivery", "decision": "accept"})
+		},
+	} {
+		l := &logged{}
+		l.gaffer(5, "gaffer-stage-started", "stage", "verify", "index", 0, "session", "s1")
+		l.gaffer(10, "gaffer-pipeline-waiting-delivery")
+		l.gaffer(20, "gaffer-pipeline-waiting-merge")
+		late(l)
+		l.gaffer(50, "gaffer-pipeline-merge-approved")
+		l.gaffer(60, "gaffer-pipeline-done")
+		if d := onlyDelivery(t, l); d.WaitedMs != 40*minute || d.Waits != 2 {
+			t.Errorf("%s: waited %d min in %d waits", name, d.WaitedMs/minute, d.Waits)
+		}
+	}
+}
+
 func TestWhatGafferDecidedIsNotAWaitForThePerson(t *testing.T) {
 	l := &logged{}
 	l.gaffer(10, "gaffer-stage-started", "stage", "code", "index", 0, "session", "s1")

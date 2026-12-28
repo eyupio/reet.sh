@@ -313,7 +313,7 @@ func (s *Service) executePlan(ctx context.Context, outer context.Context, p Prin
 	defer stream.Close()
 	step(PlanWriting)
 	var calls []elicore.ToolCall
-	cut := false
+	cut, refused := false, false
 	for {
 		event, ok := stream.Next(ctx)
 		if !ok {
@@ -328,7 +328,7 @@ func (s *Service) executePlan(ctx context.Context, outer context.Context, p Prin
 		if event.Usage != nil {
 			plan.UsageReported, plan.InputTokens, plan.OutputTokens = event.Usage.Reported, event.Usage.InputTokens, event.Usage.OutputTokens
 		}
-		cut = cut || event.Cut
+		cut, refused = cut || event.Cut, refused || event.Refused
 		if event.Done {
 			break
 		}
@@ -342,6 +342,9 @@ func (s *Service) executePlan(ctx context.Context, outer context.Context, p Prin
 	}
 	if cut {
 		return plan, &ProbeError{"The provider stopped before the plan was complete. Try fewer sessions or a shorter objective, or write the plan yourself."}
+	}
+	if refused {
+		return plan, &ProbeError{providerRefused + ", so there is no plan. Reword the objective, choose another model in Gaffer settings, or write the plan yourself."}
 	}
 	if len(calls) != 1 || calls[0].Name != planSessionsTool.Name {
 		return plan, &ProbeError{"This model did not return a plan. Choose a model that supports tools, or write the plan yourself."}

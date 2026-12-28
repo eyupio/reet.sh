@@ -50,7 +50,15 @@ type deliveryRun struct {
 	held    bool  // that wait is an agent's question or approval, which ends only when its goal is released
 	// answer notes that Gaffer has answered a held question. The hold ends at
 	// the next look; one that lasts longer is another request, for the person.
-	answer  bool
+	answer bool
+	// deciding is what the wait asks a decision on, a delivery or a merge.
+	// Nothing hands over, moves on or answers an agent from there, so what says
+	// so belongs to the step before: it is logged once the step is made, and
+	// the controller can log where the step led first.
+	deciding string
+	// before is how long the wait before that one stood, until its late line
+	// says whose it was.
+	before  int64
 	stopped bool  // a stage stopped, so a missing start may be one that never came about
 	halted  bool  // the person stopped its outcome; a launch in flight then may still answer, and say that it is not followed
 	stoodAt int64 // when it last stopped or failed; zero once it moves again
@@ -71,13 +79,52 @@ func (r *deliveryRun) wait(at int64) {
 // noStart notes that the log begins part-way through the pipeline: it is at work with no start before it.
 func (r *deliveryRun) noStart() { r.partial = r.partial || r.began == 0 && !r.done }
 
+// decide starts the wait for a decision on a delivery or a merge.
+func (r *deliveryRun) decide(at int64, what string) {
+	r.noStart()
+	if r.waiting != 0 && (r.deciding == "" || r.deciding == "delivery" && what == "merge") {
+		r.settle(true)
+		if !r.justAnswered(at) {
+			r.before = at - r.waiting
+		}
+		r.waiting, r.held = 0, false
+	}
+	r.wait(at)
+	r.deciding = what
+}
+
+// justAnswered is whether the wait in hand is only the hold that Gaffer's own answer is about to end.
+func (r *deliveryRun) justAnswered(at int64) bool {
+	return r.answer && at-r.waiting <= 2*heldGoalRecheck.Milliseconds()
+}
+
+// settle counts the wait before the one in hand, unless Gaffer ended it.
+func (r *deliveryRun) settle(theirs bool) {
+	if r.before != 0 && theirs {
+		r.WaitedMs += r.before
+		r.Waits++
+	}
+	r.before = 0
+}
+
+// moved ends the wait of a step the pipeline has left. When the wait for the decision that followed is in hand, it is
+// the one before it.
+func (r *deliveryRun) moved(at int64, theirs bool) {
+	if r.deciding != "" {
+		r.settle(theirs)
+		return
+	}
+	r.answered(at, theirs)
+}
+
 // answered ends the wait in hand. theirs is false when Gaffer, not the person, ended it.
 func (r *deliveryRun) answered(at int64, theirs bool) {
-	if r.waiting != 0 && theirs && !(r.answer && at-r.waiting <= 2*heldGoalRecheck.Milliseconds()) {
+	r.settle(true)
+	if r.waiting != 0 && theirs && !r.justAnswered(at) {
 		r.WaitedMs += at - r.waiting
 		r.Waits++
 	}
-	r.waiting, r.held, r.answer = 0, false, false
+	r.waiting, r.held, r.answer, r.deciding = 0, false, false, ""
 }
 
 func (r *deliveryRun) sentBack(at int64, count *int, theirs bool) {
@@ -95,7 +142,7 @@ func (r *deliveryRun) sentBack(at int64, count *int, theirs bool) {
 // mcpAnswers are the MCP tools that settle what a pipeline waits for. An answer
 // to its agent is not one: more may be waiting, and the goal's release says when
 // none is.
-var mcpAnswers = map[string]bool{"reet_approve_pipeline_merge": true, "reet_move_pipeline_on": true, "reet_retry_pipeline": true}
+var mcpAnswers = map[string]bool{"reet_move_pipeline_on": true, "reet_retry_pipeline": true}
 
 // deliveriesIn is the figures of each pipeline that is done at the end of the events.
 func deliveriesIn(events []store.Event) []DeliveryFigures {
@@ -175,16 +222,23 @@ func runsIn(events []store.Event) []*deliveryRun {
 			run.uses(d.Session)
 		case "gaffer-stage-handed-over":
 			run.noStart()
-			run.answered(ev.At, d.By != "auto")
+			run.moved(ev.At, d.By != "auto")
 			run.uses(d.Session)
 		case "gaffer-goal-held":
 			run.noStart()
 			run.held = run.held || run.waiting == 0
 			run.wait(ev.At)
-		case "gaffer-goal-needs-you", "gaffer-goal-limit", "gaffer-pipeline-waiting-delivery", "gaffer-pipeline-waiting-merge":
+		case "gaffer-goal-needs-you", "gaffer-goal-limit":
 			run.noStart()
 			run.wait(ev.At)
+		case "gaffer-pipeline-waiting-delivery":
+			run.decide(ev.At, "delivery")
+		case "gaffer-pipeline-waiting-merge":
+			run.decide(ev.At, "merge")
 		case "gaffer-pipeline-stopped":
+			// It has left any decision, which not every way of settling one logs.
+			run.settle(true)
+			run.deciding = ""
 			run.stopped, run.stoodAt = true, ev.At
 			if d.Session != "" {
 				run.noStart() // it started, and only was not followed: since when is not logged
@@ -196,12 +250,14 @@ func runsIn(events []store.Event) []*deliveryRun {
 		case "gaffer-session-ended":
 			run.uses(d.Session)
 		case "gaffer-stage-rebalanced":
-			run.answered(ev.At, d.Automatic != nil && !*d.Automatic)
+			run.moved(ev.At, d.Automatic != nil && !*d.Automatic)
 		case "gaffer-pipeline-retried":
 			run.halted = false
-			run.answered(ev.At, true)
+			run.moved(ev.At, true)
 		case "gaffer-goal-released", "gaffer-goal-started", "gaffer-goal-access-reviewed", "gaffer-goal-controller",
-			"gaffer-pipeline-moved-on", "gaffer-pipeline-merge-approved":
+			"gaffer-pipeline-moved-on":
+			run.moved(ev.At, true)
+		case "gaffer-pipeline-merge-approved":
 			run.answered(ev.At, true)
 		case "gaffer-goal-controlled":
 			if d.Action == "resume" {
@@ -211,13 +267,21 @@ func runsIn(events []store.Event) []*deliveryRun {
 			if d.Failed {
 				break
 			}
+			if run.deciding != "" {
+				run.settle(false)
+				break
+			}
 			again := run.held && d.Choice == "answer"
 			run.answered(ev.At, false)
 			if again {
 				run.waiting, run.held, run.answer = ev.At, true, true
 			}
 		case "gaffer-delivery-accepted":
-			run.answered(ev.At, d.By != "gaffer")
+			if run.deciding == "merge" {
+				run.settle(d.By != "gaffer")
+			} else {
+				run.answered(ev.At, d.By != "gaffer")
+			}
 		case "gaffer-delivery-sent-back":
 			switch d.By {
 			case "gate":
@@ -234,10 +298,16 @@ func runsIn(events []store.Event) []*deliveryRun {
 			case d.Tool == "reet_send_pipeline_back" || d.Tool == "reet_decide_delivery" && d.Decision == "send_back":
 				run.sentBack(ev.At, &run.SentBack.Agent, true)
 			case d.Tool == "reet_decide_delivery":
-				run.answered(ev.At, true)
+				if run.deciding == "merge" {
+					run.settle(true)
+				} else {
+					run.answered(ev.At, true)
+				}
 				run.decided = d.Decision == ""
-			case mcpAnswers[d.Tool]:
+			case d.Tool == "reet_approve_pipeline_merge":
 				run.answered(ev.At, true)
+			case mcpAnswers[d.Tool]:
+				run.moved(ev.At, true)
 			}
 		case "gaffer-pipeline-done":
 			run.answered(ev.At, true)

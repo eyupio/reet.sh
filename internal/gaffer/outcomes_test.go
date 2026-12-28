@@ -51,6 +51,18 @@ func planProvider(t *testing.T, s *Service, p Principal, url string, enabled boo
 	return got
 }
 
+// refusedAnswer is what a provider sends when its content filter stops an answer part-way.
+const refusedAnswer = `data: {"choices":[{"delta":{"content":"I can’t help."},"finish_reason":"content_filter"}]}` + "\n\ndata: [DONE]\n\n"
+
+func TestAPlanTheProviderRefusedSaysSo(t *testing.T) {
+	s, _, p := settingsFixture(t)
+	server, _ := planServer(t, func() string { return refusedAnswer })
+	row := planProvider(t, s, p, server.URL, true)
+	if _, err := s.PlanOutcome(context.Background(), p, row.ID, OutcomePlanInput{Revision: row.Revision, Objective: "Ship it.", Sessions: 2}); err == nil || !strings.HasPrefix(err.Error(), providerRefused+", so there is no plan.") {
+		t.Fatalf("a refused plan: %v", err)
+	}
+}
+
 func TestPlanOutcomeReturnsAnEditablePlanFromTheTypedObjectiveOnly(t *testing.T) {
 	s, st, p := settingsFixture(t)
 	args := `{"summary":"Two independent halves.","sessions":[{"title":"Export API","prompt":"Add the CSV export endpoint with tests. Raise a pull request. Do not merge."},{"title":"   ","prompt":"Add the export button to the billing page.\nRaise a pull request. Do not merge."}]}`

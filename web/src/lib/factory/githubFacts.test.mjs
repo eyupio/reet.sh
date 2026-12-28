@@ -57,3 +57,13 @@ test('Gaffer fixes count only its own pipeline and only choices that put a stage
   assert.deepEqual(facts.gafferFixes(decisions, 'b'), { count: 1, stages: ['pr'] })
   assert.deepEqual(facts.gafferFixes(undefined, 'a'), { count: 0, stages: [] })
 })
+
+test('the pull request is the one GitHub gave, else the one address the handovers name', () => {
+  const at = n => `https://github.com/acme/site/pull/${n}`
+  assert.deepEqual(facts.pullLink(at(9), [`See ${at(8)}`]), { url: at(9), label: 'acme/site#9' })
+  assert.deepEqual(facts.pullLink(undefined, ['Done.', undefined, `Opened ${at(9)} (open).`, `${at(9)}/files is read.`]), { url: at(9), label: 'acme/site#9' })
+  assert.equal(facts.pullLink(undefined, [`Opened ${at(9)}, after ${at(8)}.`]), undefined)
+  assert.equal(facts.pullLink(undefined, [`Opened ${at(141)}…`]), undefined)
+  assert.equal(facts.pullLink('http://github.com/acme/site/pull/9', ['Opened https://github.com.example.org/acme/site/pull/9']), undefined)
+  assert.equal(facts.pullLink(undefined, []), undefined)
+})

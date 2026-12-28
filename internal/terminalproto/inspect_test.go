@@ -214,3 +214,31 @@ func TestInspectRequiredChecksBoundaries(t *testing.T) {
 		t.Fatal("feature not parsed")
 	}
 }
+
+func TestInspectPullNumberBoundariesAndFeature(t *testing.T) {
+	for _, ok := range []Inspect{
+		{Dir: "/r", View: "github", Pull: 1},
+		{Dir: "/r", View: "github", Pull: 2_000_000_000},
+	} {
+		if err := ok.Validate(); err != nil {
+			t.Errorf("refused %+v: %v", ok, err)
+		}
+	}
+	for _, bad := range []Inspect{
+		{Dir: "/r", View: "status", Pull: 7},
+		{Dir: "/r", View: "github", Pull: -1},
+		{Dir: "/r", View: "github", Pull: 2_000_000_001},
+	} {
+		if bad.Validate() == nil {
+			t.Errorf("accepted %+v", bad)
+		}
+	}
+	c := Capabilities{ProtocolVersion: Version, OS: "linux", OSUser: "a", HealthEnabled: true, TerminalEnabled: true, Readiness: Ready,
+		TerminalControl: true, Inspect: true, InspectPull: true}
+	if c.ValidateFor(InspectFeature) == nil || c.ValidateFor(InspectFeature+","+InspectPullFeature) != nil || c.Validate() != nil {
+		t.Fatal("inspect-pull-v1 capability not tied to its feature")
+	}
+	if !SupportsInspectPull("a, inspect-pull-v1") || SupportsInspectPull(InspectFeature) {
+		t.Fatal("feature not parsed")
+	}
+}

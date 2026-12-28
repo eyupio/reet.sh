@@ -272,6 +272,9 @@ type Capabilities struct {
 	// InspectRequired is sent only when inspect-required-v1 was negotiated,
 	// with Inspect: a GitHub inspect may then name the checks to report first.
 	InspectRequired bool `json:"inspectRequired,omitempty"`
+	// InspectPull is sent only when inspect-pull-v1 was negotiated, with
+	// Inspect: a GitHub inspect may then name a pull request by its number.
+	InspectPull bool `json:"inspectPull,omitempty"`
 	// TerminalCommand is sent only when terminal-command-v1 was negotiated:
 	// the machine can type one literal command and Enter into a running session.
 	TerminalCommand bool `json:"terminalCommand,omitempty"`
@@ -368,6 +371,9 @@ func (c Capabilities) Validate() error {
 	}
 	if c.InspectRequired {
 		features = append(features, InspectRequiredFeature)
+	}
+	if c.InspectPull {
+		features = append(features, InspectPullFeature)
 	}
 	for _, tool := range c.Tools {
 		if tool == "antigravity" {
@@ -520,6 +526,9 @@ func (c Capabilities) ValidateFor(features string) error {
 		return ErrInvalid
 	}
 	if c.InspectRequired && !(c.Inspect && SupportsInspectRequired(features)) {
+		return ErrInvalid
+	}
+	if c.InspectPull && !(c.Inspect && SupportsInspectPull(features)) {
 		return ErrInvalid
 	}
 	unsupported := c.ACPAgents != nil && !SupportsACPAgents(features)

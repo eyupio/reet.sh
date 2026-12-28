@@ -240,6 +240,10 @@ type GafferOutcomeSession struct {
 	Stages  []GafferOutcomeStage `json:"stages,omitempty"`
 	Stage   int                  `json:"stage"`
 	WorkDir string               `json:"workDir,omitempty"`
+	// PullNumber and PullURL are the pipeline's pull request once GitHub has
+	// named one, so its merge is read by number after GitHub deletes the branch.
+	PullNumber int    `json:"pullNumber,omitempty"`
+	PullURL    string `json:"pullUrl,omitempty"`
 	// UnsureRequest is the request of a launch that was not answered in time.
 	// Its session may have started all the same, so the next attempt asks
 	// under this request first and takes that session up if it is there.

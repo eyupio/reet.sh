@@ -1335,6 +1335,7 @@ func (s *Service) advanceOutcomes(ctx context.Context) {
 	}
 	s.releaseGoneSessions()
 	s.endLeftBehind()
+	s.reconcileMerged(ctx)
 	s.rebalanceStopped(ctx)
 	s.autoReports(ctx)
 	s.autoDecisions(ctx)
@@ -1911,8 +1912,8 @@ func (s *Service) endFinishedSession(ctx context.Context, o store.GafferOutcome,
 	if rows, err := s.store.GafferOutcomesFor(o.OwnerID); err == nil {
 		for _, other := range rows {
 			for _, piece := range other.Sessions {
-				// Still some pipeline's session in hand.
-				if piece.SessionID == sessionID && piece.State != "done" {
+				// Still another pipeline's session in hand.
+				if piece.SessionID == sessionID && piece.State != "done" && !(other.ID == o.ID && piece.Key == key) {
 					return
 				}
 			}

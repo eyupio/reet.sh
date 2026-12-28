@@ -444,7 +444,8 @@ Where the machine can read GitHub through its GitHub CLI sign-in, the detail als
 pipeline: the pull request's number, state and link, what its CI checks are doing, how long the run has taken, and how
 many of Gaffer's decisions put a stage right. **CI stages** opens the list of checks with each state and a link to it.
 The figures come from the session in hand, whose folder and branch the pipeline shares, and are silent when GitHub
-cannot be read. A finished outcome's bar offers **Archive outcome** and **Delete outcome…**; **Delete** still asks
+cannot be read. A finished pipeline links its pull request beside **Check the result**. When its machine cannot be asked,
+a microVM that was destroyed say, the link is the address its handovers name. A finished outcome's bar offers **Archive outcome** and **Delete outcome…**; **Delete** still asks
 first, and the outcome's menu keeps both choices. A finished pipeline whose outcome is still on the line offers
 **Archive pipeline** and **Delete pipeline…** instead, so it can be put away on its own.
 

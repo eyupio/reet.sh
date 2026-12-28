@@ -88,7 +88,7 @@
   import DeliveryReview from './DeliveryReview.svelte'
   import TemplateLine from './TemplateLine.svelte'
   import { canSaveAsTemplate } from './templates'
-  import { ciRun, ciWord, gafferFixes } from './githubFacts'
+  import { ciRun, ciWord, gafferFixes, pullLink } from './githubFacts'
   import type { FactoryItem } from './factoryList'
 
   let { record, piece, item, issueWhat, start, goal, goals, busy, reporting, copying = '', clock, planClock, timeline, ticked, expanded = $bindable(), narrow = false, reviewShown = false, removeMode = 'archive', position, permission, onanswered, actions, helpers, onback, onprev, onnext }: {
@@ -180,6 +180,7 @@
   const github = $derived(piece.sessionId ? $sessionInsights[piece.sessionId]?.github : undefined)
   const pull = $derived(github?.pull)
   const pullURL = $derived(safeInsightURL(pull?.url))
+  const result = $derived(item.section === 'finished' ? pullLink(pull?.url, (piece.stages ?? []).map(stage => stage.summary)) : undefined)
   const checks = $derived(pull?.checks ?? [])
   const checksWord = $derived(ciWord(checks))
   const ciClock = $derived(ciRun(checks, clock))
@@ -390,7 +391,7 @@
 
   <!-- What waits for the person comes first: on a phone the skill suggestions would push it off the screen. -->
   {#snippet skills()}{#if node && selected >= 0}<SkillBuddy compact={item.section !== 'waiting'} context={{outcomeId: record.id, pipeline: piece.key, stage: selected}} disabled={locked} sessionHref={piece.stages?.[selected]?.sessionId ? helpers.sessionHref(record, piece.stages[selected].sessionId!) : ''}/>{/if}{/snippet}
-  {#if item.section !== 'waiting' && item.why && !begins}<p class="note">{#if item.section === 'working'}<strong>Nothing is needed from you.</strong>{' '}{/if}{item.why}</p>{/if}
+  {#if item.section !== 'waiting' && item.why && !begins}<p class="note">{#if item.section === 'working'}<strong>Nothing is needed from you.</strong>{' '}{/if}{item.why}{#if result}{' '}<a href={result.url} target="_blank" rel="noopener noreferrer">Open pull request {result.label}<span class="sr-only">{' '}(opens GitHub in a new tab)</span></a>{/if}</p>{/if}
 
   {#if item.section === 'waiting'}<section class="waits" aria-label="What is waiting">
     <p class="waits-head">{usageLimited ? 'Worker usage limit reached' : 'Waiting for you'}</p>
@@ -623,7 +624,7 @@
   .waits{display:grid;gap:6px;padding:12px 16px;border-radius:10px;background:var(--tint);border:1px solid var(--accent)}
   .waits-head{font-weight:600}
   .advice{overflow-wrap:anywhere}.said{color:var(--muted);overflow-wrap:anywhere}
-  .note{color:var(--ink)}
+  .note{color:var(--ink)}.note a{color:var(--accent-text);font-weight:600;overflow-wrap:anywhere}
   .said{white-space:pre-line}
   .first-steps{display:grid;gap:16px;min-width:0}
   h2:focus{outline:none}h2:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
@@ -689,5 +690,5 @@
   .sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
   a:focus-visible,button:focus-visible,summary:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
   @media(max-width:560px){.choices .btn,.choices .lead{flex:1 1 auto}.history li{grid-template-columns:minmax(0,1fr);gap:0}.row .headline{margin-left:24px;flex-basis:100%}}
-  @media(pointer:coarse){.inline{min-height:44px}.menu ul button{min-height:44px}}
+  @media(pointer:coarse){.inline{min-height:44px}.note a{display:inline-flex;align-items:center;min-height:44px}.menu ul button{min-height:44px}}
 </style>

@@ -23,7 +23,7 @@ const outcomes=[{id:'e'.repeat(32),revision:5,objective:'Ship CSV export for bil
  {key:'b',title:'Export button',prompt:'p',state:'following',note:'The code stage is under way.',sessionId:'s2',conversationId:'2'.repeat(32),updatedAt:now,stage:2,stages:line(2,true)},
  {key:'c',title:'Export docs',prompt:'p',state:'ready_to_merge',note:'Ready to merge. Nothing merges until you approve it.',sessionId:'s3',conversationId:'3'.repeat(32),updatedAt:now,stage:7,stages:line(7,false)},
 ]},{id:'d'.repeat(32),revision:2,objective:'Fix the flaky importer test.',state:'settled',note:'',agentId:'a1',projectId:'p1',projectName:'importer',dir:'/work/importer',tool:'claude',providerId:pid,maxReviews:12,hours:24,createdAt:now-86400000,updatedAt:now,sessions:[
- {key:'a',title:'Importer retry',prompt:'p',state:'done',note:'Every stage is done. Check the result; only you mark the work complete.',sessionId:'s4',conversationId:'4'.repeat(32),updatedAt:now,stage:3,autoMerge:true,stages:['code','test','pr','merge'].map(k=>st(k,'claude','','done',{summary:'ok'}))},
+ {key:'a',title:'Importer retry',prompt:'p',state:'done',note:'Every stage is done. Check the result; only you mark the work complete.',sessionId:'s4',conversationId:'4'.repeat(32),updatedAt:now,stage:3,autoMerge:true,stages:['code','test','pr','merge'].map(k=>st(k,'claude','','done',{summary:k==='pr'?'Opened https://github.com/acme/importer/pull/31.':'ok'}))},
 ]}]
 const goals=[goal('1'.repeat(32),'s1','Export API','active',false,'The endpoint and its tests are committed. The review found one missing error case and is fixing it.'),goal('2'.repeat(32),'s2','Export button','needs_user',true,'The button is in, but the design leaves the empty state open. Which of the two do you want?'),goal('5'.repeat(32),'s5','Login tokens','active',false,'Checks are green.')]
 // A session the person started and asked Gaffer to look after names no outcome.
@@ -284,6 +284,8 @@ try {
       // A finished pipeline that was allowed to merge says so.
       const finished=await choose('Finished or stopped','Importer retry','Finished')
       await expect(finished).toContainText('Finished');await expect(await row(finished,'Settings for this outcome')).toContainText('By itself when green')
+      // Its pull request is linked beside Check the result, from the handover when its machine says nothing of one.
+      await expect(finished.locator('p.note').getByRole('link',{name:'Open pull request acme/importer#31 (opens GitHub in a new tab)',exact:true})).toHaveAttribute('href','https://github.com/acme/importer/pull/31')
       // A pipeline's own goal is not listed again among the other sessions; a session started by hand is.
       await toList()
       const othersHead=page.getByRole('button',{name:/^Other sessions/})

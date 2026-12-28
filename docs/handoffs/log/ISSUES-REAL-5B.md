@@ -19,7 +19,8 @@ What it found:
 
 - With its only issue started, the list said "No open issue has the label reet", which was not so. It says "No issue with the
   label reet is waiting to start" now. The browser suite `factory-issues` covers it.
-- **Open:** a finished pipeline says "Check the result", but the pull request's address is only plain text in the handover.
+- A finished pipeline says "Check the result", and the link to the pull request was only in the **GitHub** block further down,
+  which goes when the machine does. Fixed in PULL-LINK-5B.
 
 Not proven by the run:
 

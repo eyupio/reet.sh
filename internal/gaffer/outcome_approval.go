@@ -70,7 +70,7 @@ func (s *Service) AnswerOutcomeApproval(ctx context.Context, uid int64, id strin
 	var left []string
 	o := cur
 	if approve {
-		o, left, err = s.SetOutcomeYolo(ctx, uid, id, revision, true)
+		o, left, err = s.SetOutcomeYolo(ctx, uid, id, revision, true, false)
 	} else {
 		o, err = s.store.UpdateGafferOutcomeFor(uid, id, revision, func(o *store.GafferOutcome) bool {
 			o.ApprovalAsk = nil

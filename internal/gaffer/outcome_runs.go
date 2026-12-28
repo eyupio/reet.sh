@@ -766,6 +766,10 @@ func (s *Service) planOutcome(uid int64, in OutcomeInput) (o store.GafferOutcome
 	if in.PullLatest != "" && in.PullLatest != "yes" && in.PullLatest != "no" {
 		return o, false, invalid("pullLatest", "Choose GitHub's latest code, this machine's copy, or the project's default.")
 	}
+	for i := range sessions {
+		// Choosing both at the approval is the person's yes to merging on YOLO.
+		sessions[i].YoloMergeOK = in.Yolo && sessions[i].AutoMerge
+	}
 	o = store.GafferOutcome{ID: id, Objective: objective, AgentID: project.Host, ProjectID: project.ID, ProjectName: project.Name, Dir: project.Dir, Tool: in.Tool, Model: model, Effort: effort, Provider: providerSource, Trust: in.Trust, Yolo: in.Yolo, PullLatest: in.PullLatest, Images: append([]string(nil), in.Images...), Automation: in.Automation, ControllerID: in.ControllerID, EachInVM: in.EachInVM, BalanceBelow: balanceBelow, AutoReport: in.AutoReport, ProviderID: provider.ID, MaxReviews: in.MaxReviews, Hours: in.Hours, Sessions: sessions, UsedKeys: outcomeSessionKeys(sessions)}
 	if in.Issue != nil {
 		if in.Issue.Number < 1 || !strings.EqualFold(in.Issue.Repo, project.Repo()) {
@@ -1497,7 +1501,7 @@ func setUnlessStopped(key, state, note string, wrote *bool, more func(*store.Gaf
 
 // mergeWaitNote is what a pipeline held at its merge stage says.
 func mergeWaitNote(item store.GafferOutcomeSession) string {
-	if item.AutoMerge {
+	if item.AutoMerge && !mergeAsks(item) {
 		return "Ready to merge. This pipeline’s agent runs on YOLO, so the merge waits for you unless you confirmed it may merge by itself."
 	}
 	return "Ready to merge. Nothing merges until you approve it."

@@ -1108,7 +1108,7 @@ func TestALaunchWhoseReplyWasLostIsTakenUpAfterTheLaunchWasChanged(t *testing.T)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err = r.s.SetOutcomeYolo(context.Background(), r.p.UserID, created.ID, r.settle(t, created.ID).Revision, true); err != nil {
+	if _, _, err = r.s.SetOutcomeYolo(context.Background(), r.p.UserID, created.ID, r.settle(t, created.ID).Revision, true, false); err != nil {
 		t.Fatal(err)
 	}
 	r.retry(t, created.ID)
@@ -1139,7 +1139,7 @@ func TestASessionTakenUpAfterAChangeNeedsItsFolder(t *testing.T) {
 		t.Fatal(err)
 	}
 	failed := r.piece(t, created.ID, func(p store.GafferOutcomeSession) bool { return p.State == "failed" })
-	if _, _, err = r.s.SetOutcomeYolo(context.Background(), r.p.UserID, created.ID, r.settle(t, created.ID).Revision, true); err != nil {
+	if _, _, err = r.s.SetOutcomeYolo(context.Background(), r.p.UserID, created.ID, r.settle(t, created.ID).Revision, true, false); err != nil {
 		t.Fatal(err)
 	}
 	r.retry(t, created.ID)

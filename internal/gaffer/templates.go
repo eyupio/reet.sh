@@ -53,6 +53,9 @@ type TemplateLaunchInput struct {
 	AutoReport   bool   `json:"autoReport"`
 	Automation   bool   `json:"automation"`
 	BalanceBelow int    `json:"balanceBelow"`
+	// AutoMerge is the merge choice for every pipeline of this start. Absent
+	// keeps what each was saved with.
+	AutoMerge *bool `json:"autoMerge"`
 	// SkippedSkills are the gaps the person was shown and agreed to start
 	// without, each as TemplateSkillGap.Key.
 	SkippedSkills []string `json:"skippedSkills"`
@@ -147,7 +150,8 @@ func templateFromOutcome(o store.GafferOutcome) (store.GafferTemplateContent, er
 		return c, invalid("outcomeId", "A template starts at most "+strconv.Itoa(MaxOutcomeSessions)+" pipelines, and this outcome has "+strconv.Itoa(len(o.Sessions))+".")
 	}
 	for _, p := range o.Sessions {
-		pipeline := store.GafferTemplatePipeline{Title: p.Title, Prompt: p.Prompt, AutoMerge: p.AutoMerge}
+		// A merge that came with YOLO is not kept, as YOLO is not: a later start on Ask me would merge by itself.
+		pipeline := store.GafferTemplatePipeline{Title: p.Title, Prompt: p.Prompt, AutoMerge: p.AutoMerge && !p.YoloMergeOK}
 		for _, st := range p.Stages {
 			stage := store.GafferTemplateStage{Kind: st.Kind, Part: st.Part, Brief: st.Brief, Tier: st.Tier, TierWhy: st.TierWhy, TierWhyFrom: st.TierWhyFrom}
 			for _, sk := range st.SkillGuidance {
@@ -558,6 +562,9 @@ func (s *Service) LaunchTemplate(uid int64, id string, in TemplateLaunchInput, l
 	}
 	sessions := templateSessions(t.Content)
 	for i := range sessions {
+		if in.AutoMerge != nil {
+			sessions[i].AutoMerge = in.AutoMerge
+		}
 		for j := range sessions[i].Stages {
 			size := 0
 			for _, ref := range t.Content.Pipelines[i].Stages[j].Skills {

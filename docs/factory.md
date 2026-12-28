@@ -473,8 +473,8 @@ The detail's rows hold the rest:
 
 **How the run works** is under the stages, always in view while the outcome is unfinished: **Approvals** (**Ask me** or
 **YOLO**), **When a stage stops** (**I decide** or **Gaffer decides**) and **Merge** (**Wait for me** or **By itself when
-green**), the three choices you made at the launch. Each is changed on its own, with one press. Turning YOLO on asks you
-to confirm first. The first two are for every pipeline of the outcome and Merge is for this one. On a phone they follow
+green**), the three choices you made at the launch. Turning YOLO on asks you to confirm first and sets all three, so the
+run goes to merged without you; each can then be changed on its own, with one press. The first two are for every pipeline of the outcome and Merge is for this one. On a phone they follow
 what waits for you.
 
 The outcome's menu holds **Stop starting sessions** while it is starting and **Stop following** while it is
@@ -735,14 +735,21 @@ under the stages on each pipeline's page. It is yours unless you choose otherwis
   and carries on once you answer, on the page or in the session. Gaffer never answers an approval for you.
 - On **YOLO**, every session of the outcome starts without approvals, and the agents also act on what Gaffer asks them
   without waiting for you.
+- Choosing YOLO means the run goes to merged without you. The one confirmation also sets **When a stage stops** to
+  **Gaffer decides** and **Merge** to **By itself when green**. Change either back if you want to be asked there.
+- A run on YOLO still comes to you when Gaffer has used its three decisions on a stage, when a question needs your own
+  words, and when a stage you set to **Ask me** needs you.
 - YOLO is offered only when your account allows it, the machine accepts it and every agent in the crew has a YOLO
   option, and only after a confirmation. It is never remembered, and no plan and no model can ask for it. The
   controller checks again at every start and records each one.
-- A started outcome is switched under **Approvals** on a pipeline's page, which leaves who decides as it is. In the
-  Factory list, on the outcome's first waiting or working pipeline, **Switch run to YOLO…** and **Make it ask me** change
-  the approvals and who decides together; a run with only one of them on offers both. The session each pipeline has in hand is switched and every later stage starts that way. Where the account
+- A started outcome is put on YOLO under **Approvals** on a pipeline's page, or with **Switch run to YOLO…** in the
+  Factory list, on the outcome's first waiting or working pipeline. Both set all three choices, and a pipeline already at
+  **Ready to merge** then merges. **Ask me** under **Approvals** takes back the approvals and the merges YOLO allowed, and
+  leaves who decides as it is; **Make it ask me** in the list takes back all three. The session each pipeline has in hand is switched and every later stage starts that way. Where the account
   does not allow YOLO, or one of the outcome's agents has no YOLO option, the list says why rather than hiding the
   control.
+- A stage runs as the run does unless you open it and give it **YOLO** or **Ask me** of its own. It then says it is set
+  for that stage only, and **Follow the run** undoes that. A **Merge** stage set to **Ask me** waits for you.
 - An outcome started over MCP never runs on YOLO.
 
 ## Delivery review
@@ -888,9 +895,9 @@ pipeline's page, says which.
 - **By itself when green**, chosen under **Merge** when you approve the plan, lets the agent merge under the same three
   conditions without stopping. That choice starts from **Let new pipelines merge by themselves** in Gaffer settings, which is off by default.
 - Choosing the other one there changes that pipeline, until it is ready to merge.
-- On a YOLO outcome, merging by itself takes a separate confirmation for each pipeline. Until you give it, Merge
-  stays on **Wait for me** and the pipeline stops at Ready to merge, whatever was chosen at approval.
-  With approvals set to YOLO, merging by itself removes the last human gate before code lands.
+- Choosing [YOLO](#yolo) sets **By itself when green** for every pipeline of the outcome, which removes the last human
+  gate before code lands. Choose **Wait for me** to keep that gate. An outcome that was already on YOLO before YOLO
+  covered merging, or was put on it because its controlling agent asked, waits until you choose **By itself when green**.
 - Added pipelines and pipelines started over MCP always stop at Ready to merge.
 - A pipeline in [delivery review](#delivery-review) reaches Ready to merge only after you accept its delivery, and
   accepting it does not approve the merge.
@@ -979,7 +986,7 @@ who does what** changes it for this start, as for any plan; each stage runs on i
 readiness is shown and holds the start as it does for any plan, and its **Choose who does what** opens the crew on the
 tier to change. Starting does not ask Gaffer to plan anything.
 
-**What a start will do.** Each pipeline shows as one line: its title, stages, how many criteria, and whether it merges by itself once checks pass or stops at Ready to merge (the setting it was saved with). Its full card opens from the line, and is open from the start for a pipeline that changed since the version you last used or has a skill that is no longer approved. The review limits are said once above the pipelines. One line beside the start button names the pipelines that merge by themselves; there is none when no pipeline does. On YOLO a pipeline still stops at Ready to merge until you confirm on the Factory page that it may merge by itself. No choice made in a start is remembered for the next one.
+**What a start will do.** Each pipeline shows as one line: its title, stages, how many criteria, and whether it merges by itself once checks pass or stops at Ready to merge (the setting it was saved with). Its full card opens from the line, and is open from the start for a pipeline that changed since the version you last used or has a skill that is no longer approved. The review limits are said once above the pipelines. One line beside the start button names the pipelines that merge by themselves; there is none when no pipeline does. On YOLO the start has a **Merge** choice of its own, for every pipeline: **By itself when green** unless you change it. A template saved from a YOLO run does not keep the merges YOLO allowed. No choice made in a start is remembered for the next one.
 
 **Changes since you last used it.** When the version you are about to use differs from the one you last used, the
 plan step shows what changed first, above the plan: pipelines added, removed or changed, a changed prompt, stages

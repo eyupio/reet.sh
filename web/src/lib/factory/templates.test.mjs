@@ -89,10 +89,9 @@ test('what a template does at the end, and for how long, is said plainly', () =>
 })
 
 test('the line beside Start names the pipelines that merge by themselves, and is empty when none does', () => {
-  assert.equal(t.mergeLine([], false), '')
-  assert.equal(t.mergeLine(['Export API'], false), '“Export API” merges by itself once checks pass.')
-  assert.equal(t.mergeLine(['A', 'B', 'C'], false), '“A”, “B” and “C” merge by themselves once checks pass.')
-  assert.match(t.mergeLine(['A', 'B'], true), /^“A” and “B” merge by themselves once checks pass\. On YOLO they still stop at Ready to merge/)
+  assert.equal(t.mergeLine([]), '')
+  assert.equal(t.mergeLine(['Export API']), '“Export API” merges by itself once checks pass.')
+  assert.equal(t.mergeLine(['A', 'B', 'C']), '“A”, “B” and “C” merge by themselves once checks pass.')
 })
 
 test('a pipeline reads as one line: title, stages, criteria and how it ends', () => {

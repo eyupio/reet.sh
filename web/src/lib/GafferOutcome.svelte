@@ -28,7 +28,7 @@
   import WorkspaceDialog from './terminal/WorkspaceDialog.svelte'
   import { readFloorDefaults, writeFloorDefaults } from './gafferFloor'
   import { BUILT_IN_GOAL_PROMPTS } from './gafferPrompts'
-  import { CREW_TIERS, DEFAULT_STAGES, defaultTier, MAX_OUTCOME_REPLY_BYTES, MAX_OUTCOME_SESSIONS, STAGES, afterChoices, afterTitle, carryAfter, carryCriteria, cleanCriteria, cleanPrompt, objectiveBlocker, orderStages, outcomeSummary, outcomeLaunchPhase, outcomeLaunchTone, outcomeLaunchTrail, type OutcomeLaunchPhase, planBlocker, previousPlan, replyBlocker, stagePlan, withVerify, stageLabel, stageTier, tierLabel, planRatings, withTier, startingProgress, wholeBetween, withReportedEfforts, type Crew, type PlanSession, type PlanStageWorker, type PlanTurn, BALANCE_LOW_PERCENT, BALANCE_MIN_PERCENT, BALANCE_MAX_PERCENT, balancePercent, stageParts, withPart, withoutParts, withNewPart, partsBlocker, stageTakesParts, outcomeFinished, short, MAX_BACKUPS, savedCrewRows, isWorkOrder, workOrderSessions, workOrderCrew, outsideAgentPrompt, controllerPrompt, withTask, workOrderKind, workOrderSummary, privateHost, sheetSummary, tierReasons, steerLabel, steerOrder, continuesOf, headerValue, withContinues, stageInSentence, withStageWorker, withStageSkills, pathwayStageKey, withPathwayOverride, pathwayStageOverridesPayload, matchedStageSkills, checkedStage, startsOn, type CrewOptions, type CrewTier, type WorkOrder } from './gafferOutcome'
+  import { CREW_TIERS, DEFAULT_STAGES, defaultTier, stillYours, MAX_OUTCOME_REPLY_BYTES, MAX_OUTCOME_SESSIONS, STAGES, afterChoices, afterTitle, carryAfter, carryCriteria, cleanCriteria, cleanPrompt, objectiveBlocker, orderStages, outcomeSummary, outcomeLaunchPhase, outcomeLaunchTone, outcomeLaunchTrail, type OutcomeLaunchPhase, planBlocker, previousPlan, replyBlocker, stagePlan, withVerify, stageLabel, stageTier, tierLabel, planRatings, withTier, startingProgress, wholeBetween, withReportedEfforts, type Crew, type PlanSession, type PlanStageWorker, type PlanTurn, BALANCE_LOW_PERCENT, BALANCE_MIN_PERCENT, BALANCE_MAX_PERCENT, balancePercent, stageParts, withPart, withoutParts, withNewPart, partsBlocker, stageTakesParts, outcomeFinished, short, MAX_BACKUPS, savedCrewRows, isWorkOrder, workOrderSessions, workOrderCrew, outsideAgentPrompt, controllerPrompt, withTask, workOrderKind, workOrderSummary, privateHost, sheetSummary, tierReasons, steerLabel, steerOrder, continuesOf, headerValue, withContinues, stageInSentence, withStageWorker, withStageSkills, pathwayStageKey, withPathwayOverride, pathwayStageOverridesPayload, matchedStageSkills, checkedStage, startsOn, type CrewOptions, type CrewTier, type WorkOrder } from './gafferOutcome'
   import { copyLater } from './clipboard'
   import StageParts from './factory/StageParts.svelte'
   import AssignmentBatch from './factory/AssignmentBatch.svelte'
@@ -657,9 +657,19 @@
   const launchesInWorktree = $derived(!!project?.isRepo && !!machine?.capabilities?.worktree)
   const latestChoice = $derived<LatestChoice>(latestOverride === null ? (startsFromLatest(project, { pullLatestByDefault: accountLatest }) ? 'github' : 'machine') : latestOverride ? 'github' : 'machine')
   const yoloWhy = $derived(yoloGates.find(gate => !gate.ok)?.detail ?? '')
+  // YOLO is a run that goes to merged without the person, so it brings the other two choices with it; Ask me puts them back.
+  let beforeYolo: { automation: boolean; autoMerge: boolean } | null = null
+  function chooseYolo(on: boolean) {
+    if (on && !beforeYolo) { beforeYolo = { automation, autoMerge }; automation = autoMerge = true }
+    else if (!on && beforeYolo) { ({ automation, autoMerge } = beforeYolo); beforeYolo = null }
+    yolo = on
+  }
+  const mayMerge = $derived(template ? !!tpl?.content.pipelines.some(item => item.stages.some(stage => stage.kind === 'merge')) : hasMerge)
+  // On YOLO a template's start has its own merge choice; otherwise each pipeline keeps the one it was saved with.
+  const templateMerge = $derived(template && yolo ? autoMerge : undefined)
   // The template's pipelines that merge by themselves, named beside Start rather than in the access paragraph.
-  const merging = $derived(template && tpl ? mergeLine(tpl.content.pipelines.filter(item => item.autoMerge).map(item => item.title), yolo && !yoloWhy) : '')
-  $effect(() => { if (yoloWhy) yolo = false })
+  const merging = $derived(template && tpl ? mergeLine(tpl.content.pipelines.filter(item => item.stages.some(stage => stage.kind === 'merge') ? templateMerge ?? item.autoMerge : item.autoMerge).map(item => item.title)) : '')
+  $effect(() => { if (yoloWhy) chooseYolo(false) })
   $effect(() => { void projectId; latestOverride = null })
 
   onMount(() => {
@@ -1179,7 +1189,7 @@
     const skipped = skippedKeys(gaps)
     // The crew is sent tier by tier exactly as the readiness above reads it, so what is shown is what starts.
     const crewChosen = { light: tierCrew(sentFor('light')), standard: tierCrew(sentFor('standard')), heavy: tierCrew(sentFor('heavy')) }
-    const body: Omit<TemplateLaunchInput, 'requestId'> = { version: one.version, projectId: project.id, tool, model: model.trim(), ...(effort ? { effort } : {}), provider: sourceShown ? chosenSource : '', trust: trust && needsTrust, yolo: yolo && !yoloWhy, autoReport, automation, balanceBelow: balancePercent(balanceBelow), crew: crewChosen, confirmed: true, ...(skipped.length ? { skippedSkills: skipped } : {}), ...(latestOverride === null ? {} : { pullLatest: latestOverride ? 'yes' as const : 'no' as const }) }
+    const body: Omit<TemplateLaunchInput, 'requestId'> = { version: one.version, projectId: project.id, tool, model: model.trim(), ...(effort ? { effort } : {}), provider: sourceShown ? chosenSource : '', trust: trust && needsTrust, yolo: yolo && !yoloWhy, autoReport, automation, balanceBelow: balancePercent(balanceBelow), ...(templateMerge === undefined ? {} : { autoMerge: templateMerge }), crew: crewChosen, confirmed: true, ...(skipped.length ? { skippedSkills: skipped } : {}), ...(latestOverride === null ? {} : { pullLatest: latestOverride ? 'yes' as const : 'no' as const }) }
     try {
       const started = await launchGafferTemplate(one.id, { ...body, requestId: launchIds.idFor(JSON.stringify(body)) }, life.signal)
       launchIds.clear(); openStarted(started)
@@ -1369,7 +1379,7 @@
           {/if}
         {/if}
         {#if template && tpl}
-          <TemplatePlan content={tpl.content} {gaps} diff={tplDiff} lines idPrefix={`${formId}-confirm-`}/>
+          <TemplatePlan content={tpl.content} {gaps} diff={tplDiff} lines idPrefix={`${formId}-confirm-`} autoMerge={templateMerge}/>
         {:else}
           {#each sessions as item, index (item.key)}
             {@const after = afterTitle(sessions, index, adding?.sessions)}
@@ -1524,7 +1534,7 @@
           </select></label>{/if}
           {#if tplError}<p class="warning" role="alert">{tplError}</p>{/if}
           {#if tplDiff}{@const said = changesWords(tplDiff, tpl.lastUsedVersion)}<TemplateChanges diff={tplDiff} title={said.title} note={said.note} oncompare={() => { pickingId = tpl!.id; picking = true }}/>{/if}
-          <TemplatePlan content={tpl.content} {gaps} diff={tplDiff} lines idPrefix={`${formId}-`}/>
+          <TemplatePlan content={tpl.content} {gaps} diff={tplDiff} lines idPrefix={`${formId}-`} autoMerge={templateMerge}/>
           {#if gaps.length}<label class="trust consent"><input type="checkbox" bind:checked={skipOk} disabled={busy} aria-describedby={gaps.map(gap => `${formId}-gap-${gap.key}`).join(' ')}/><span><strong>Start without these skills.</strong> {gaps.length === 1 ? 'The skill' : `The ${gaps.length} skills`} marked in the plan above {gaps.length === 1 ? 'is' : 'are'} left out of {gaps.length === 1 ? 'its stage' : 'their stages'}. Nothing else changes.</span></label>{/if}
           {#if gaps.some(gap => gap.status === 'changed')}<p class="hint">To keep a changed skill, open the template and choose Use the current version of these skills.</p>{/if}
         </div>
@@ -1763,7 +1773,7 @@
     {#if afterTitle(sessions, index, adding?.sessions)}<p class="hint">It starts by itself once that one is done, and waits if that one stops short. It has that one’s work only once that is merged.</p>{/if}
   {/if}
 {/snippet}
-{#if yoloOpen && machine}<YoloDialog gates={yoloGates} tool={tool} structured machine={machine.host} enabling oncancel={() => { yoloOpen = false }} onstart={() => { if (yoloCanStart(yoloGates)) yolo = true; yoloOpen = false }}/>{/if}
+{#if yoloOpen && machine}<YoloDialog gates={yoloGates} tool={tool} structured machine={machine.host} enabling also={`Gaffer also takes the decisions when a stage stops${mayMerge ? ', and each pipeline merges once every check passes, no review thread is open and there are no conflicts. A merge cannot be undone from here' : ''}. You can change ${mayMerge ? 'either' : 'that'} before you start.`} oncancel={() => { yoloOpen = false }} onstart={() => { if (yoloCanStart(yoloGates)) chooseYolo(true); yoloOpen = false }}/>{/if}
 {#if declining}<ConfirmDialog title="Decline this proposal?" body="Nothing has started. This plan will not be approved or started, and stays here so you can tell Gaffer what you want instead or go back to the outcome." confirmLabel="Decline proposal" oncancel={() => declining = false} onconfirm={() => { declined = true; declining = false }}/>{/if}
 
 {#snippet pathEditor(item: PlanSession, index: number, at: number)}
@@ -2146,24 +2156,24 @@
 {#snippet runChoices(where = '')}
       <fieldset class="approvals"><legend>Approvals</legend>
         <div class="choice" role="radiogroup" aria-label="Approvals">
-          <label class:on={!yolo}><input type="radio" name={`${formId}-${where}approvals`} checked={!yolo} disabled={busy} onchange={() => yolo = false}/>Ask me</label>
+          <label class:on={!yolo}><input type="radio" name={`${formId}-${where}approvals`} checked={!yolo} disabled={busy} onchange={() => chooseYolo(false)}/>Ask me</label>
           <label class:on={yolo} class:off={!!yoloWhy}><input type="radio" name={`${formId}-${where}approvals`} checked={yolo} disabled={busy || !!yoloWhy} onclick={event => { if (!yolo) { event.preventDefault(); yoloOpen = true } }}/>YOLO</label>
         </div>
-        <p class="hint" class:warn={yolo}>{yoloWhy || (yolo ? 'Every session of this outcome starts on YOLO: no agent waits for you to approve commands or file changes. Each start is checked and audited.' : 'Agents ask before running commands. A pipeline waits whenever one is asking, and carries on once you answer. YOLO needs a confirmation.')}</p>
+        <p class="hint" class:warn={yolo}>{yoloWhy || (yolo ? 'Every session of this outcome starts on YOLO: no agent waits for you to approve commands or file changes, Gaffer takes the decisions, and each pipeline runs to merged unless you change that below. Each start is checked and audited.' : 'Agents ask before running commands. A pipeline waits whenever one is asking, and carries on once you answer. YOLO needs a confirmation.')}</p>
       </fieldset>
       <fieldset class="approvals"><legend>When a stage stops</legend>
         <div class="choice" role="radiogroup" aria-label="When a stage stops">
           <label class:on={!automation}><input type="radio" name={`${formId}-${where}decisions`} checked={!automation} disabled={busy} onchange={() => automation = false}/>I decide</label>
           <label class:on={automation}><input type="radio" name={`${formId}-${where}decisions`} checked={automation} disabled={busy} onchange={() => automation = true}/>Gaffer decides</label>
         </div>
-        <p class="hint">{automation ? 'When a stage stops, Gaffer chooses what happens next (review again, tell the agent, move on, a new budget or a new session) and the Factory records what it chose and why, at most three times for a stage. It also answers an agent’s multiple-choice question. Where you agree criteria, it also accepts a delivery or sends it back on its verify stage’s evidence. Each decision is one request to Gaffer’s model. Merges, approvals and questions that need your own words still come to you. You can take the decisions back on the outcome’s card.' : 'When a stage stops, the Factory shows you the choices with a recommendation first, and waits for you.'}</p>
+        <p class="hint">{automation ? 'When a stage stops, Gaffer chooses what happens next (review again, tell the agent, move on, a new budget or a new session) and the Factory records what it chose and why, at most three times for a stage. It also answers an agent’s multiple-choice question. Where you agree criteria, it also accepts a delivery or sends it back on its verify stage’s evidence. Each decision is one request to Gaffer’s model. ' + stillYours(yolo, template ? !!templateMerge : autoMerge) + ' You can take the decisions back on the outcome’s card.' : 'When a stage stops, the Factory shows you the choices with a recommendation first, and waits for you.'}</p>
       </fieldset>
-      {#if hasMerge && !template}<fieldset class="approvals"><legend>Merge</legend>
+      {#if mayMerge && (!template || yolo)}<fieldset class="approvals"><legend>Merge</legend>
         <div class="choice" role="radiogroup" aria-label="Merge">
           <label class:on={!autoMerge}><input type="radio" name={`${formId}-${where}merge`} checked={!autoMerge} disabled={busy} onchange={() => autoMerge = false}/>Wait for me</label>
           <label class:on={autoMerge}><input type="radio" name={`${formId}-${where}merge`} checked={autoMerge} disabled={busy} onchange={() => autoMerge = true}/>By itself when green</label>
         </div>
-        <p class="hint">{#if autoMerge}Each pipeline merges once every check passes, no review thread is open and there are no conflicts.{#if yolo && !yoloWhy}{' '}<strong>On YOLO a pipeline still stops at Ready to merge</strong> until you confirm on the Factory page that it may merge by itself.{/if}{:else}Each pipeline stops at <strong>Ready to merge</strong> and waits for you.{/if}</p>
+        <p class="hint">{#if autoMerge}Each pipeline merges once every check passes, no review thread is open and there are no conflicts.{:else}Each pipeline stops at <strong>Ready to merge</strong> and waits for you.{/if}</p>
       </fieldset>{/if}
 {/snippet}
 <!-- How the work is run: access, limits, approvals, decisions, reporting, merge and trust. -->

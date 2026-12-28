@@ -205,12 +205,37 @@ func TestALaunchedTemplateIsItsPlanWithTheCrewOfTheMoment(t *testing.T) {
 	if g := started.Sessions[0].Stages[3].SkillGuidance; len(g) != 1 || g[0].Revision != "rev-1" || g[0].Instructions == "" {
 		t.Fatalf("skill guidance: %+v", g)
 	}
+
 	again, _, err := r.s.LaunchTemplate(r.p.UserID, saved.ID, launch, approved)
 	if err != nil || again.ID != started.ID {
 		t.Fatalf("repeated launch: %+v %v", again, err)
 	}
 	if rows, _ := r.st.GafferOutcomesFor(r.p.UserID); len(rows) != 2 {
 		t.Fatalf("a repeated launch started another outcome: %d", len(rows))
+	} // A start's own merge choice is for every pipeline, and a merge that came with YOLO is not saved into a template.
+	all, onYolo := true, launch
+	onYolo.RequestID, onYolo.Yolo, onYolo.AutoMerge = request(9), true, &all
+	yolo, _, err := r.s.LaunchTemplate(r.p.UserID, saved.ID, onYolo, approved)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range yolo.Sessions {
+		if !MergesByItself(yolo, p) {
+			t.Fatalf("on YOLO this pipeline waits: %+v", p)
+		}
+	}
+	yolo.State = "settled"
+	for i := range yolo.Sessions {
+		yolo.Sessions[i].State = "done"
+	}
+	kept, err := templateFromOutcome(yolo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range kept.Pipelines {
+		if p.AutoMerge {
+			t.Fatalf("a template kept a YOLO run's merge: %+v", p)
+		}
 	}
 	if view, err := r.s.Template(r.p.UserID, saved.ID, 0, approved); err != nil || view.LastUsedVersion != 1 || len(view.SkillGaps) != 0 {
 		t.Fatalf("view: %+v %v", view, err)

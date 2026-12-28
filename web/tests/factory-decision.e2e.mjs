@@ -30,7 +30,7 @@ function fixture(){
   [`/api/v2/gaffer/outcomes/${oid}/sessions/a/advance`]:request=>{box.moved.push(request.postDataJSON());const piece=outcome.sessions[0];piece.stages[0].state='done';piece.stage=1;piece.stages[1].state='running';piece.sessionId='next-session';outcome.revision++;return outcome},
   [`/api/v2/gaffer/outcomes/${oid}/automation`]:request=>{const body=request.postDataJSON();box.automation.push(body);outcome.automation=body.on;outcome.revision++;return outcome},
   [`/api/v2/gaffer/outcomes/${oid}/sessions/a/stages/1/mode`]:request=>{const body=request.postDataJSON();box.modes.push(body);outcome.sessions[0].stages[1].stageMode=body.mode||undefined;outcome.revision++;return {outcome,notSwitched:false}},
-  [`/api/v2/gaffer/outcomes/${oid}/yolo`]:request=>{const body=request.postDataJSON();box.yolo.push(body);outcome.yolo=body.on;outcome.revision++;return {outcome,notSwitched:body.on?['Export API']:[]}},
+  [`/api/v2/gaffer/outcomes/${oid}/yolo`]:request=>{const body=request.postDataJSON();box.yolo.push(body);outcome.yolo=body.on;outcome.sessions[0].autoMerge=outcome.sessions[0].yoloMergeOk=body.on&&!!body.merge;outcome.revision++;return {outcome,notSwitched:body.on?['Export API']:[]}},
   [`/api/v2/gaffer/outcomes/${oid}/sessions/a/retry`]:request=>{box.backup.push(request.postDataJSON());outcome.sessions[0].sessionId='backup-session';outcome.revision++;return outcome},
   [`/api/v2/gaffer/outcomes/${oid}/sessions/a/tell`]:request=>{box.told.push(request.postDataJSON().text);return {message:{id:'m1',state:'queued'}}},
   '/api/v2/terminal/status':{configured:true,available:true,reason:''},
@@ -191,8 +191,8 @@ try{
   await expect.poll(()=>small.box.backup).toEqual([{revision:5,stoppedSession:sid}])
   expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true)
  } finally {await sw.context.close()}
- // The three choices of the launch stay in view on the pipeline's page, and each is changed on its own: YOLO after a
- // confirmation, and back with one press whoever decides. One stage can be given its own mode.
+ // The three choices of the launch stay in view on the pipeline's page. YOLO, after one confirmation, sets all three, so
+ // the run goes to merged; each is then changed on its own. One stage can be given its own mode.
  const y=fixture()
  y.routes['/api/v2/settings/yolo']={allowed:true}
  const yw=await openWorkspace(browser,{width:1280,height:900,routes:y.routes})
@@ -205,42 +205,54 @@ try{
   for(const [group,name] of [['Approvals','Ask me'],['When a stage stops','I decide'],['Merge','Wait for me']])await expect(pick(group,name)).toBeChecked()
   // A confirmation that is cancelled leaves what is saved ticked, and nothing is sent.
   await pick('Approvals','YOLO').click()
-  const dialog=page.getByRole('dialog',{name:'Let this run’s agents act without asking?',exact:true})
-  await expect(dialog).toContainText('Who decides when a stage stops does not change.')
+  const dialog=page.getByRole('dialog',{name:'Put this whole run on YOLO?',exact:true})
+  await expect(dialog).toContainText('Each pipeline then merges once every check passes, no review thread is open and there are no conflicts')
   await dialog.getByRole('button',{name:'Cancel',exact:true}).click()
   await expect(pick('Approvals','Ask me')).toBeChecked();expect(y.box.yolo).toEqual([])
   await pick('Approvals','YOLO').click()
   await dialog.getByRole('button',{name:'Switch to YOLO',exact:true}).click()
-  await expect.poll(()=>y.box.yolo).toEqual([{revision:5,on:true,confirmed:true}])
+  await expect.poll(()=>y.box.yolo).toEqual([{revision:5,on:true,confirmed:true,merge:true}])
+  await expect.poll(()=>y.box.automation).toEqual([{revision:6,on:true}])
   await expect(page.getByRole('status').filter({hasText:'act without asking you'})).toContainText('The session in hand for “Export API” could not be switched')
-  await expect(pick('Approvals','YOLO')).toBeChecked();await expect(pick('When a stage stops','I decide')).toBeChecked()
-  expect(y.box.automation).toEqual([])
-  // Every stage is marked: its agent will act without asking, whoever decides when it stops.
+  await expect(pick('Approvals','YOLO')).toBeChecked();await expect(pick('When a stage stops','Gaffer decides')).toBeChecked();await expect(pick('Merge','By itself when green')).toBeChecked()
+  await expect(run).toContainText('Questions that need your own words still come to you.')
+  // Every stage is marked: its agent will act without asking.
   await expect(detail.locator('ol .mode')).toHaveCount(y.outcome.sessions[0].stages.length)
   await page.screenshot({path:`${shots}/factory-yolo-switch-1280.png`})
   await run.screenshot({path:`${shots}/factory-run-settings-1280.png`})
   // One stage asks while the rest of the run is on YOLO.
   await detail.locator('ol button').nth(1).click()
   const stage=page.locator('.inline-panel')
+  // A stage that follows the run shows the run's mode as chosen, once, and says where it comes from.
+  await expect(stage.getByRole('button',{name:'YOLO',exact:true})).toHaveAttribute('aria-pressed','true')
+  await expect(stage).toContainText('Same as the run (YOLO).');await expect(stage.getByRole('button',{name:/^Follow the run/})).toHaveCount(0)
   await stage.getByRole('button',{name:'Ask me',exact:true}).click()
-  await expect.poll(()=>y.box.modes).toEqual([{revision:6,mode:'ask'}])
+  await expect.poll(()=>y.box.modes).toEqual([{revision:7,mode:'ask'}])
   await expect(detail.locator('ol .mode')).toHaveCount(y.outcome.sessions[0].stages.length-1)
   await expect(run).toContainText('1 stage has its own mode')
+  await expect(stage).toContainText('Set for this stage only.');await expect(stage.getByRole('button',{name:'Follow the run (YOLO)',exact:true})).toBeVisible()
+  await stage.getByText('Set for this stage only.').scrollIntoViewIfNeeded()
+  await page.screenshot({path:`${shots}/factory-stage-mode-own-1280.png`})
+  // Back to what the run already is: it follows the run again, with nothing more to confirm.
   await stage.getByRole('button',{name:'YOLO',exact:true}).click()
-  expect(y.box.modes.length).toBe(1)
+  await expect.poll(()=>y.box.modes.at(-1)).toEqual({revision:8,mode:''})
+  await expect(stage.getByRole('button',{name:'YOLO',exact:true})).toHaveAttribute('aria-pressed','true')
+  // Ask me takes back the approvals and the merge YOLO allowed, in one press; who decides stays as it is.
+  await pick('Approvals','Ask me').click()
+  await expect.poll(()=>y.box.yolo.at(-1)).toEqual({revision:9,on:false})
+  await expect(pick('Approvals','Ask me')).toBeChecked();await expect(pick('Merge','Wait for me')).toBeChecked()
+  await expect(pick('When a stage stops','Gaffer decides')).toBeChecked();expect(y.box.automation.length).toBe(1)
+  await pick('When a stage stops','I decide').click()
+  await expect.poll(()=>y.box.automation.at(-1)).toEqual({revision:10,on:false})
+  await expect(pick('When a stage stops','I decide')).toBeChecked();expect(y.box.yolo.length).toBe(2)
+  // On a run that asks, one stage goes on YOLO once that is confirmed.
+  await stage.getByRole('button',{name:'YOLO',exact:true}).click()
+  expect(y.box.modes.length).toBe(2)
   await stage.getByRole('button',{name:'Put this stage on YOLO',exact:true}).click()
-  await expect.poll(()=>y.box.modes.at(-1)).toEqual({revision:7,mode:'yolo',confirmed:true})
+  await expect.poll(()=>y.box.modes.at(-1)).toEqual({revision:11,mode:'yolo',confirmed:true})
   await expect(stage.getByRole('button',{name:'YOLO',exact:true})).toHaveAttribute('aria-pressed','true')
   await expect(stage.getByRole('button',{name:'YOLO',exact:true})).toBeEnabled()
   await page.screenshot({path:`${shots}/factory-stage-mode-1280.png`})
-  // The agents on YOLO and the person deciding: the way back to Ask me is one press.
-  await pick('Approvals','Ask me').click()
-  await expect.poll(()=>y.box.yolo.at(-1)).toEqual({revision:8,on:false})
-  await expect(pick('Approvals','Ask me')).toBeChecked();expect(y.box.automation).toEqual([])
-  await pick('When a stage stops','Gaffer decides').click()
-  await expect.poll(()=>y.box.automation).toEqual([{revision:9,on:true}])
-  await expect(pick('When a stage stops','Gaffer decides')).toBeChecked();await expect(pick('Approvals','Ask me')).toBeChecked()
-  expect(y.box.yolo.length).toBe(2)
  }finally{await yw.context.close()}
  // On a dark phone the three choices follow what waits for the person, fit the screen and are big enough to press.
  const phone=fixture(),pw=await openWorkspace(browser,{width:390,height:844,theme:'dark',touch:true,routes:phone.routes})
@@ -281,7 +293,7 @@ try{
    await expect(dialog).toContainText('act without asking you')
    expect(list.box.yolo).toEqual([])
    await dialog.getByRole('button',{name:'Switch to YOLO',exact:true}).click()
-   await expect.poll(()=>list.box.yolo).toEqual([{revision:5,on:true,confirmed:true}])
+   await expect.poll(()=>list.box.yolo).toEqual([{revision:5,on:true,confirmed:true,merge:true}])
    await expect.poll(()=>list.box.automation).toEqual([{revision:6,on:true}])
    await expect(item).toContainText('Run mode: YOLO')
    await item.getByRole('button',{name:'Make this whole run ask me',exact:true}).click()

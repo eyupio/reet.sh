@@ -7,7 +7,8 @@
   import { stageLabel, tierLabel } from '../gafferOutcome'
   import { diffStage, gapWords, limitsWords, mergeWords, pipelineLine } from './templates'
 
-  let { content, gaps = [], diff = null, lines = false, idPrefix = '' }: { content: TemplateContent; gaps?: TemplateSkillGap[]; diff?: TemplateDiff | null; lines?: boolean; idPrefix?: string } = $props()
+  let { content, gaps = [], diff = null, lines = false, idPrefix = '', autoMerge }: { content: TemplateContent; gaps?: TemplateSkillGap[]; diff?: TemplateDiff | null; lines?: boolean; idPrefix?: string; /** This start's own merge choice for every pipeline, over what each was saved with. */ autoMerge?: boolean } = $props()
+  const merges = (pipeline: TemplateContent['pipelines'][number]) => pipeline.stages.some(stage => stage.kind === 'merge') ? autoMerge ?? pipeline.autoMerge : pipeline.autoMerge
   const gapFor = (pipeline: number, stage: number, id: string) => gaps.find(gap => gap.pipeline === pipeline && gap.stage === stage && gap.id === id)
   const changeOf = (title: string) => diff?.changed ? diff.pipelines.find(p => p.title === title && p.change !== 'same') : undefined
   const criterionMark = (title: string, c: { id: string; text: string }) => { const p = changeOf(title); return p?.criteria.reworded.some(r => r.id === c.id) ? 'Reworded' : p?.criteria.added.includes(c.text) ? 'Added' : '' }
@@ -31,13 +32,13 @@
       <p class="label">{pipeline.criteria.length === 1 ? 'Criterion' : 'Criteria'}</p>
       <ul class="criteria" aria-label={`Criteria of ${pipeline.title}`}>{#each pipeline.criteria as criterion (criterion.id)}{@const mark = criterionMark(pipeline.title, criterion)}<li><span aria-hidden="true">·</span> {criterion.text}{#if mark}{' '}<span class="badge">{mark}</span>{/if}</li>{/each}</ul>
     {:else}<p class="hint">No criteria, so this pipeline has no delivery review.</p>{/if}
-    <p class="merge" class:auto={pipeline.autoMerge}>{mergeWords(pipeline.autoMerge)}</p>
+    <p class="merge" class:auto={merges(pipeline)}>{mergeWords(merges(pipeline))}</p>
 {/snippet}
 
 <p class="limits">{limitsWords(content)}</p>
 <ol class="plan" aria-label="The plan">
   {#each content.pipelines as pipeline, p (p)}<li>
-    {#if lines}<details class="pipeline" open={!!changeOf(pipeline.title) || gaps.some(gap => gap.pipeline === p)}><summary>{pipelineLine(pipeline)}</summary><div class="body">{@render card(pipeline, p)}</div></details>
+    {#if lines}<details class="pipeline" open={!!changeOf(pipeline.title) || gaps.some(gap => gap.pipeline === p)}><summary>{pipelineLine({ ...pipeline, autoMerge: merges(pipeline) })}</summary><div class="body">{@render card(pipeline, p)}</div></details>
     {:else}<h3>{pipeline.title}</h3>{@render card(pipeline, p)}{/if}
   </li>{/each}
 </ol>

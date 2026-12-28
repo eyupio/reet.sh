@@ -764,10 +764,14 @@ func (s *Service) SetPipelineAutoMerge(uid int64, id, key string, on, yoloOK boo
 				return false
 			}
 			confirmed := on && o.Yolo
-			if row.AutoMerge == on && row.YoloMergeOK == confirmed {
+			if row.AutoMerge == on && row.YoloMergeOK == confirmed && (!on || MergesByItself(*o, *row)) {
 				return false
 			}
 			row.AutoMerge, row.YoloMergeOK, row.UpdatedAt = on, confirmed, time.Now().UnixMilli()
+			if at := mergeStage(*row); on && at >= 0 && row.Stages[at].Mode == "ask" {
+				// The later choice wins over the stage's own Ask me.
+				row.Stages[at].Mode = ""
+			}
 			return true
 		}
 		return false
@@ -785,10 +789,21 @@ func (s *Service) SetPipelineAutoMerge(uid int64, id, key string, on, yoloOK boo
 }
 
 // MergesByItself reports whether a pipeline goes into its merge stage without
-// the person's approval: it is set to, and where its agent runs on YOLO the
-// person confirmed that too.
+// the person's approval: it is set to, where its agent runs on YOLO the person
+// confirmed that too, and its merge stage is not set to ask them.
 func MergesByItself(o store.GafferOutcome, row store.GafferOutcomeSession) bool {
-	return row.AutoMerge && (!o.Yolo || row.YoloMergeOK)
+	return row.AutoMerge && (!o.Yolo || row.YoloMergeOK) && !mergeAsks(row)
+}
+
+// mergeStage is the index of a pipeline's merge stage, or -1 when it has none.
+func mergeStage(row store.GafferOutcomeSession) int {
+	return slices.IndexFunc(row.Stages, func(st store.GafferOutcomeStage) bool { return st.Kind == "merge" })
+}
+
+// mergeAsks is whether the person set the merge stage itself to Ask me.
+func mergeAsks(row store.GafferOutcomeSession) bool {
+	at := mergeStage(row)
+	return at >= 0 && row.Stages[at].Mode == "ask"
 }
 
 // SendPipelineBack is the person sending a pipeline back to an earlier stage,

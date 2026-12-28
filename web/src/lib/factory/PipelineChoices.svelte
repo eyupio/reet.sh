@@ -4,8 +4,8 @@
 
   /** Where a pipeline's session is opened. */
   export const sessionHref = (record: Outcome, id: string) => `/sessions?agent=${encodeURIComponent(record.agentId)}&session=${encodeURIComponent(id)}`
-  /** Whether a pipeline merges by itself: a YOLO pipeline only once that was confirmed for YOLO. */
-  export const mergesByItself = (record: Outcome, piece: GafferOutcomeSession) => !!piece.autoMerge && (!record.yolo || !!piece.yoloMergeOk)
+  /** Whether a pipeline merges by itself: on YOLO only where the yes to YOLO covered it, and never where its merge stage is set to ask. */
+  export const mergesByItself = (record: Outcome, piece: GafferOutcomeSession) => !!piece.autoMerge && (!record.yolo || !!piece.yoloMergeOk) && !piece.stages?.some(stage => stage.kind === 'merge' && stage.stageMode === 'ask')
   /** An objective can run to paragraphs; a title or a notice names it in a line. */
   export const short = shortObjective
   /** What running a stage again does while its session is still open, said before the person confirms it. */

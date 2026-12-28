@@ -387,6 +387,8 @@ func (s *server) gafferOutcomeYolo(w http.ResponseWriter, r *http.Request) {
 		Revision  int64 `json:"revision"`
 		On        *bool `json:"on"`
 		Confirmed bool  `json:"confirmed"`
+		// Merge says the confirmation covered merging by itself too.
+		Merge bool `json:"merge"`
 	}
 	if !decodeStrictJSON(w, r, 1024, &in, "That outcome request is invalid.") {
 		return
@@ -405,7 +407,7 @@ func (s *server) gafferOutcomeYolo(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	o, left, err := s.gafferProviders.SetOutcomeYolo(r.Context(), s.uid(r), r.PathValue("id"), in.Revision, *in.On)
+	o, left, err := s.gafferProviders.SetOutcomeYolo(r.Context(), s.uid(r), r.PathValue("id"), in.Revision, *in.On, in.Merge)
 	if err != nil {
 		gafferOutcomeError(w, err)
 		return
@@ -413,7 +415,7 @@ func (s *server) gafferOutcomeYolo(w http.ResponseWriter, r *http.Request) {
 	if left == nil {
 		left = []string{}
 	}
-	s.eventRequest(r, "gaffer-outcome-yolo", "", map[string]any{"outcome": o.ID, "yolo": o.Yolo, "sessionsNotSwitched": len(left)})
+	s.eventRequest(r, "gaffer-outcome-yolo", "", map[string]any{"outcome": o.ID, "yolo": o.Yolo, "merge": *in.On && in.Merge, "sessionsNotSwitched": len(left)})
 	w.Header().Set("Cache-Control", "no-store")
 	writeJSON(w, 200, map[string]any{"outcome": o, "notSwitched": left})
 }

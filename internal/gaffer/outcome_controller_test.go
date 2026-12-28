@@ -329,7 +329,7 @@ func TestMovingOnEndsAStandingWait(t *testing.T) {
 func TestYoloOnAControlledOutcomeIsRefused(t *testing.T) {
 	s, st, p, _, o, _, _, _ := controlledFixture(t)
 	cur, _ := st.GafferOutcomeFor(p.UserID, o.ID)
-	_, _, err := s.SetOutcomeYolo(context.Background(), p.UserID, o.ID, cur.Revision, true)
+	_, _, err := s.SetOutcomeYolo(context.Background(), p.UserID, o.ID, cur.Revision, true, false)
 	var refused *SteeringRefused
 	if !errors.As(err, &refused) || refused.Message != "Take control first: your agent controls this outcome." {
 		t.Fatalf("err %v", err)

@@ -644,24 +644,25 @@ try{
    }finally{await w.context.close()}
   })
  }
- // F3d: the run's YOLO confirmation and the merge-on-YOLO confirmation open from the detail and post what they did before.
- await step('YOLO and merge confirmations from the run’s settings',async()=>{
+ // F3d: the run's one YOLO confirmation covers the merge, which can then wait and be let go again with a press each.
+ await step('YOLO’s one confirmation and the merge choice from the run’s settings',async()=>{
   const {f,w,page}=await open(1440,{tweak:f=>{
    f.box.yolo=[];f.box.modes=[];f.routes['/api/v2/settings/yolo']={allowed:true}
-   f.routes[`/api/v2/gaffer/outcomes/${oid}/yolo`]=request=>{const input=request.postDataJSON();f.box.yolo.push(input);f.outcome.yolo=input.on;f.outcome.revision++;return {outcome:f.outcome,notSwitched:[]}}
+   f.routes[`/api/v2/gaffer/outcomes/${oid}/yolo`]=request=>{const input=request.postDataJSON();f.box.yolo.push(input);f.outcome.yolo=input.on;f.outcome.sessions[0].autoMerge=f.outcome.sessions[0].yoloMergeOk=input.on&&!!input.merge;f.outcome.revision++;return {outcome:f.outcome,notSwitched:[]}}
+   f.routes[`/api/v2/gaffer/outcomes/${oid}/automation`]=request=>{f.outcome.automation=request.postDataJSON().on;f.outcome.revision++;return f.outcome}
    f.routes[`/api/v2/gaffer/outcomes/${oid}/sessions/a/automerge`]=request=>{const input=request.postDataJSON();f.box.modes.push(input);f.outcome.sessions[0].autoMerge=input.on;f.outcome.sessions[0].yoloMergeOk=!!input.yoloConfirmed;f.outcome.revision++;return f.outcome}
   }})
   try{
    await page.locator('section.detail').getByRole('radio',{name:'YOLO',exact:true}).click()
-   const yolo=page.getByRole('dialog',{name:'Let this run’s agents act without asking?',exact:true})
+   const yolo=page.getByRole('dialog',{name:'Put this whole run on YOLO?',exact:true})
    await expect(yolo).toBeVisible();expect(f.box.yolo).toEqual([])
    await yolo.getByRole('button',{name:'Switch to YOLO',exact:true}).click()
-   await expect.poll(()=>f.box.yolo).toEqual([{revision:5,on:true,confirmed:true}])
-   await page.getByRole('radio',{name:'By itself when green',exact:true}).click()
-   const merge=page.getByRole('dialog',{name:'Let “Export API” merge by itself on YOLO?',exact:true})
-   await expect(merge).toBeVisible();expect(f.box.modes).toEqual([])
-   await merge.getByRole('button',{name:'Let it merge by itself',exact:true}).click()
-   await expect.poll(()=>f.box.modes).toEqual([{on:true,yoloConfirmed:true}])
+   await expect.poll(()=>f.box.yolo).toEqual([{revision:5,on:true,confirmed:true,merge:true}])
+   const itself=page.getByRole('radio',{name:'By itself when green',exact:true}),waits=page.getByRole('radio',{name:'Wait for me',exact:true})
+   await expect(itself).toBeChecked();expect(f.box.modes).toEqual([])
+   await waits.click();await expect(waits).toBeChecked()
+   await itself.click();await expect(itself).toBeChecked()
+   expect(f.box.modes.map(({on,yoloConfirmed})=>[on,!!yoloConfirmed])).toEqual([[false,false],[true,true]])
    expect(w.errors).toEqual([])
   }finally{await w.context.close()}
  })

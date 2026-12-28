@@ -13,6 +13,7 @@
     switching = false,
     /** The bar's YOLO choice was just switched on: this sets it active and leaves Start to the person. */
     enabling = false,
+    also = '',
     oncancel,
     onstart,
   }: {
@@ -24,6 +25,8 @@
     switching?: boolean
     /** Passing the bar's YOLO choice on, not starting now. */
     enabling?: boolean
+    /** What else YOLO turns on here, as one sentence of the terms. */
+    also?: string
     oncancel: () => void
     onstart: () => void
   } = $props()
@@ -66,6 +69,7 @@
       <li>{structured ? 'Every request reet answers is written to the audit log, one line each.' : 'The launch is written to the audit log.'}</li>
       <li>The session wears a YOLO badge wherever it appears, for everyone who can see it.</li>
       {#if switching}<li>You can switch back to Ask me from this session's header.</li>{:else if setting}<li>Starting is separate: press Start when you are ready.</li>{:else}<li>It can't be switched on part-way through. To stop it, end the session.</li>{/if}
+      {#if also}<li>{also}</li>{/if}
       <li>Secrets in that folder are readable to the agent. Use a throwaway worktree if unsure.</li>
     </ul>
     <div class="actions" data-shell-foot>

@@ -314,7 +314,7 @@ func TestGafferOutcomeRoutesNeedTheOwningBrowserAndRemoteSessions(t *testing.T) 
 	if code, _ := gafferClient(t, owner, srv, "POST", base+"/yolo", `{"revision":1,"on":true}`); code != 400 {
 		t.Fatalf("YOLO without confirmation: %d", code)
 	}
-	if code, _ := gafferClient(t, owner, srv, "POST", base+"/yolo", `{"revision":1,"on":true,"confirmed":true}`); code != 403 {
+	if code, _ := gafferClient(t, owner, srv, "POST", base+"/yolo", `{"revision":1,"on":true,"confirmed":true,"merge":true}`); code != 403 {
 		t.Fatalf("YOLO while the account does not allow it: %d", code)
 	}
 	if code, _ := gafferClient(t, owner, srv, "POST", base+"/yolo", `{"revision":1,"on":false}`); code != 404 {

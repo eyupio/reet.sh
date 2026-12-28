@@ -69,7 +69,7 @@
   // One pipeline, all of it: where it stands, what waits on the person, the facts of the stage they pick, the rest in
   // rows that open, and one bar of what can be done. Every action is the page's own; this only draws and asks.
   import { tick, type Snippet } from 'svelte'
-  import { changedAfterAccept, DEFAULT_STAGES, GOAL_ACCESS_NOTE, MAX_STAGE_DECISIONS, agentActivity, agentTokensText, ago, contextLeft, decisionText, outcomeAgentUsage, outcomeFinished, outcomeUsage, pipelineAgentUsage, pipelineFinished, pipelineStatus, pipelineUsage, runMode, runModeLabel, sessionLost, stageChoice, stageOnYolo, stageKey, stageLabel, timeLeft, tokensText } from '../gafferOutcome'
+  import { changedAfterAccept, DEFAULT_STAGES, GOAL_ACCESS_NOTE, MAX_STAGE_DECISIONS, agentActivity, agentTokensText, ago, contextLeft, decisionText, outcomeAgentUsage, outcomeFinished, outcomeUsage, pipelineAgentUsage, pipelineFinished, pipelineStatus, pipelineUsage, runMode, runModeLabel, sessionLost, stageChoice, stageOnYolo, stillYours, stageKey, stageLabel, timeLeft, tokensText } from '../gafferOutcome'
   import { chatToolName, type SessionStart } from '../terminal/api'
   import { sourceLabel } from '../clineSource'
   import { eventLabel } from '../events'
@@ -158,7 +158,7 @@
   const ownModes = $derived((piece.stages ?? []).filter(stage => stage.stageMode).length)
   const hasMerge = $derived(nodes.some(node => node.kind === 'merge'))
   const auto = $derived(helpers.mergesByItself(record, piece))
-  const mergeText = $derived(auto ? 'By itself when green' : piece.mergeApproved ? 'You approved it' : record.yolo && piece.autoMerge ? 'Waits for you (YOLO)' : 'Waits for you')
+  const mergeText = $derived(auto ? 'By itself when green' : piece.mergeApproved ? 'You approved it' : 'Waits for you')
   const mergeOpen = $derived(hasMerge && !piece.mergeApproved && !['done', 'ready_to_merge', 'unfollowed', 'cancelled', 'failed'].includes(piece.state))
   // Why YOLO cannot be chosen, where it cannot.
   const yoloWhy = $derived(controller ? `Take control first: ${controller} decides on this run.` : helpers.yoloWhy(record))
@@ -378,11 +378,11 @@
     {:else}{@render setting('When a stage stops', [
       { label: 'I decide', on: !record.automation, run: () => actions.setDecisions(record, false) },
       { label: 'Gaffer decides', on: !!record.automation, run: () => actions.setDecisions(record, true) },
-    ], record.automation ? `Gaffer chooses what happens next, at most ${MAX_STAGE_DECISIONS} times for a stage, and records why. Where you agreed criteria, it also accepts a delivery or sends it back. Merges, approvals and questions that need your own words still come to you.` : 'You choose what happens next.')}{/if}
+    ], record.automation ? `Gaffer chooses what happens next, at most ${MAX_STAGE_DECISIONS} times for a stage, and records why. Where you agreed criteria, it also accepts a delivery or sends it back. ${stillYours(!!record.yolo, auto)}` : 'You choose what happens next.')}{/if}
     {#if mergeOpen}{@render setting('Merge', [
       { label: 'Wait for me', on: !auto, run: () => actions.mergeMode(record, piece, false) },
       { label: 'By itself when green', on: auto, run: () => actions.mergeMode(record, piece, true) },
-    ], auto ? 'It merges once every check passes, no review thread is open and there are no conflicts.' : record.yolo && piece.autoMerge ? 'It was set to merge by itself. On YOLO it waits until you confirm that.' : 'It stops at Ready to merge until you approve it.')}
+    ], auto ? 'It merges once every check passes, no review thread is open and there are no conflicts.' : 'It stops at Ready to merge until you approve it.')}
     {:else if hasMerge}<div class="setting"><p class="setting-name">Merge</p><p>{mergeText}</p></div>{/if}
     <p class="hint">{record.sessions.length > 1 ? `Approvals and decisions apply to all ${record.sessions.length} pipelines of this run, merge to this one. ` : ''}{ownModes ? `${ownModes} ${ownModes === 1 ? 'stage has its' : 'stages have their'} own mode. ` : ''}Choose a stage to give it its own mode.</p>
   </div>{/if}{/snippet}

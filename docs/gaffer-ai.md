@@ -498,14 +498,13 @@ for approval** and **Merge by itself**, so each new pipeline records the default
 when it is created and existing pipelines are not changed; see
 [Merging](factory.md#merging).
 
-A pipeline whose agent runs on YOLO acts without asking you. Letting it merge
-by itself as well would leave nothing stopping for you between the code and
-the merge, so it takes a separate confirmation: under **Merge**
-below the stages, **By itself when green** asks you to confirm for a YOLO
-pipeline. Until you confirm, the pipeline stops at **Ready to merge** and
-Merge stays on **Wait for me**, whatever was ticked when the
-outcome was approved. With approvals set to YOLO, merging by itself removes the
-last human gate before code lands.
+Choosing YOLO, when you approve a plan or on a started outcome, also has Gaffer
+take the decisions when a stage stops and lets every pipeline merge by itself
+once every check passes, no review thread is open and there are no conflicts.
+Its one confirmation says so. That removes the last human gate before code
+lands: choose **Wait for me** under **Merge** to keep it. Going back to **Ask
+me** makes those merges wait for you again. An outcome that was already on YOLO
+before it covered merging waits until you choose **By itself when green**.
 
 ### Whether your choice of agent, model and effort was applied
 

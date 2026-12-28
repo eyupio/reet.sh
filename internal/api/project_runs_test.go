@@ -166,6 +166,13 @@ func (f *runMachine) settled(t *testing.T, runID string, done func(store.Run) bo
 	}
 }
 
+// audited waits for the run's driver to finish: a member is stored as started, which can settle the run, just before its
+// launch is audited.
+func (f *runMachine) audited(t *testing.T, runID string) {
+	t.Helper()
+	waitUntil(t, "the run's driver to finish", func() bool { return !f.srv.s.runs.Driving(f.uid, runID) })
+}
+
 func notRunning(r store.Run) bool { return r.State != store.RunRunning }
 
 // A session a project run started notes where it started from, like one the
@@ -250,6 +257,7 @@ func TestProjectRunStartsAtOnceAndEachMemberStartsInItsOwnWorktree(t *testing.T)
 	if len(tokens) != 2 {
 		t.Fatal("members shared a worktree token")
 	}
+	f.audited(t, runID)
 	runs := projectEvents(t, f.st, f.uid, "project-run")
 	if len(runs) != 1 || runs[0]["project"] != id || runs[0]["run"] != runID || runs[0]["members"] != float64(2) || len(runs[0]) != 3 {
 		t.Fatal(runs)
@@ -355,6 +363,7 @@ func TestProjectRunResumedAfterALostAnswerAdoptsTheSessionAndStartsNoSecondAgent
 	if m.WorktreePath != "" || m.WorktreeRepo != "" {
 		t.Fatalf("%+v", m)
 	}
+	f.audited(t, runID)
 	if launches := projectEvents(t, f.st, f.uid, "terminal-launch"); len(launches) != 1 {
 		t.Fatal(launches)
 	}
@@ -590,6 +599,7 @@ func TestProjectRunMachineRefusalsHaveTheirOwnSentences(t *testing.T) {
 	if m := run.Members[0]; m.State != store.RunMemberStarted || m.Attempt != 2 {
 		t.Fatalf("%+v", m)
 	}
+	f.audited(t, run.ID)
 	// Neither the run nor the retry audit carries the prompt.
 	for _, action := range []string{"project-run", "project-run-retry", "terminal-launch"} {
 		rows, _ := json.Marshal(worktreeEvents(t, f.st, f.uid, action))

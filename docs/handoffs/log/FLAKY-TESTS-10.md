@@ -13,5 +13,8 @@ Tests only; no product code changed. Their rows are gone from [the list](../flak
   `TestARemovedMachineIsNotReportedOffline`, which was not on the list. `cmd/reet` always did.
 - The `phone-chat` toast over **Clear** needed no change: until #1345 a toast that came in under a resting pointer never
   left. That this was the cause is read from the code; the failure was not reproduced.
+- Three project run tests, found when one failed on this pull request: a run counts as finished when its last member is
+  stored as started, just before that start is audited, and they read the audit in between. They now wait for the run's
+  driver to finish, as the selection run test did. With the audit slowed by 300 ms the old tests fail and these pass.
 
 **Not done:** the other rows have no known cause, and several are past their date with no owner.

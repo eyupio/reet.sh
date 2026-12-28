@@ -10,7 +10,7 @@
   import { chatUsageView } from '../chatUsage'
   import { chatUsages, rememberChatUsage } from '../chatUsageStore'
   import { elapsedWord, insightReason, type InsightFile, type InsightView, type SessionInsight } from '../sessionInsights'
-  import { insightsAuto, pullReadAge, pullReadBusy, pullReadingIds, rememberInsight, sessionInsights, trackPullRead } from './insightStore'
+  import { forgetPull, insightsAuto, pullReadAge, pullReadBusy, pullReadingIds, rememberInsight, sessionInsights, trackPullRead } from './insightStore'
   import { githubCadenceMs, githubReadDue, movedOn } from './pullFacts'
   import { PANEL_TAB_KEY, readPanelTab, type PanelTab } from './panelTab'
   import InsightIcon from './InsightIcon.svelte'
@@ -126,7 +126,11 @@
           requests.get('preview')?.abort(); pending.preview = false
           if (tab === 'files') void read('files', '')
         }
-        if (auto && github && movedOn(before, answer)) void read('github')
+        // Dropped before the new read, which can fail or, with Live updates off, not start.
+        if (movedOn(github, answer) && (github?.pull || movedOn(before, answer))) {
+          github = null; errors.github = ''; forgetPull(session.id)
+          if (auto) void read('github')
+        }
       }
       else if (which === 'github') { github = answer; lastGitHub = Date.now(); rememberInsight(session.id, 'github', answer) }
       else if (which === 'files') listing = answer

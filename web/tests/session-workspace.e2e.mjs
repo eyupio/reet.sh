@@ -243,7 +243,7 @@ try {
  {
   const at=(dir,branch,rest={})=>({...snapshot(),dir,branch,...rest})
   const shell={tool:'',model:'',structured:false,dir:'/home/dev/app',worktreePath:'',worktreeBranch:'',promptExcerpt:'',promptMore:false}
-  const {page,context,panel,box,errors}=await open(1600,'light',true,null,{session:shell,reason:'earlier_pull',status:{dir:'/home/dev/app',branch:'left-over',changed:2}})
+  const {page,context,panel,box,calls,errors}=await open(1600,'light',true,null,{session:shell,reason:'earlier_pull',status:{dir:'/home/dev/app',branch:'left-over',changed:2}})
   const refresh=panel.getByRole('button',{name:'Refresh session workspace'}),tab=name=>panel.getByRole('tab',{name,exact:true})
   await expect(panel.locator('.pull-slot')).toContainText('No pull request yet.')
   await expect(panel.locator('.where')).toContainText('Shared checkout')
@@ -267,6 +267,20 @@ try {
   box.answer=()=>({reason:'timed_out',ahead:0,behind:0,changed:0,conflicts:0})
   await refresh.click();await expect(panel.getByText('The previous result is shown below.',{exact:false})).toBeVisible()
   await expect(panel.getByRole('heading',{name:'Fix two'})).toBeVisible()
+  // Going elsewhere drops the pull request at once: a GitHub read that fails there, or is held back by Live updates, does not keep it.
+  await tab('Overview').click();await expect(panel.locator('.pull-slot')).toContainText('Fix two')
+  box.answer=view=>view==='github'?{reason:'timed_out',ahead:0,behind:0,changed:0,conflicts:0}:at('/home/dev/app-three','fix-three')
+  await refresh.click();await expect(panel.locator('.where')).toContainText('app-three')
+  await expect(panel.locator('.pull-slot')).not.toContainText('Fix two')
+  box.answer=view=>view==='github'?at('/home/dev/app-three','fix-three',{pull:{...pull().pull,number:9,title:'Fix three'}}):at('/home/dev/app-three','fix-three')
+  await refresh.click();await expect(panel.locator('.pull-slot')).toContainText('Fix three')
+  await panel.getByRole('checkbox',{name:'Live updates'}).uncheck()
+  await panel.getByRole('tab',{name:/^Changes/}).click()
+  box.answer=()=>at('/home/dev/app-four','fix-four')
+  const reads=calls.filter(c=>c.view==='github').length
+  await refresh.click();await tab('Overview').click();await expect(panel.locator('.where')).toContainText('app-four')
+  await expect(panel.locator('.pull-slot')).not.toContainText('Fix three')
+  expect(calls.filter(c=>c.view==='github').length).toBe(reads)
   expect(errors).toEqual([]);await context.close()
  }
  const returning=await open()

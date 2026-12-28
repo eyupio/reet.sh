@@ -15,6 +15,10 @@ function reading(id: string, on: boolean) {
 export function rememberInsight(id: string, view: 'status' | 'github', value: SessionInsight) {
   sessionInsights.update(all => Object.fromEntries(Object.entries({ ...all, [id]: { ...all[id], [view]: value } }).slice(-64)))
 }
+/** Drops what GitHub said for a session that has gone to another folder or branch. */
+export function forgetPull(id: string) {
+  sessionInsights.update(all => ({ ...all, [id]: { status: all[id]?.status } }))
+}
 
 // The navigation shows the pull request number for every session, not only the one whose GitHub tab was opened.
 // One background read per session is shared by everything watching it and repeated on a slow clock, so a person

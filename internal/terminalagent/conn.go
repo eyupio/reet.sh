@@ -114,6 +114,7 @@ func newAgentConn(ctx context.Context, opts terminalhost.ManagerOptions, supervi
 		usage:      features.Has(terminalproto.ACPUsageFeature),
 		usageV2:    features.Has(terminalproto.ACPUsageFeature) && features.Has(terminalproto.ACPUsageV2Feature),
 		background: features.Has(terminalproto.ACPBackgroundFeature),
+		requestAge: features.Has(terminalproto.ACPRequestAgeFeature),
 	})
 	// One cap for the machine: each side counts the other's live sessions.
 	opts.OtherLive = c.chats.sup.liveFor

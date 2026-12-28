@@ -164,8 +164,8 @@ type chatLog struct {
 	queue     []terminalproto.ACPEvent
 	// questions are the typed questions still waiting, oldest first, for the Needs you summary.
 	questions []terminalproto.ACPEvent
-	// asked is when each approval and question first came, keyed as pending is. A machine that reconnects sends them
-	// again, which must not move the time they close.
+	// asked is when each approval and question was asked, as its machine says, or else when it first came, keyed as
+	// pending is. A machine that reconnects sends them again, which must not move the time they close.
 	asked       map[string]int64
 	waitingAt   int64
 	updatedAt   int64
@@ -218,8 +218,8 @@ func (l *chatLog) noteAsked(event terminalproto.ACPEvent, at int64) {
 	}
 	switch event.Kind {
 	case "permission", "question":
-		if l.asked[key] == 0 {
-			l.asked[key] = at
+		if l.asked[key] == 0 || event.WaitingMs > 0 {
+			l.asked[key] = at - event.WaitingMs
 		}
 	case "permission_resolved", "permission_cancelled", "question_resolved", "question_cancelled":
 		delete(l.asked, key)

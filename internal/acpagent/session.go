@@ -1276,6 +1276,7 @@ func (s *Session) handlePermission(rpcID json.RawMessage, raw json.RawMessage) {
 		return
 	}
 	s.pending[permissionID] = pending
+	asked := time.Now()
 	pending.timer = time.AfterFunc(s.opts.permissionTimeout(), func() {
 		if s.resolve(permissionID, "cancelled", "timeout") != nil {
 			return // answered as the timer fired: the answer stands
@@ -1297,7 +1298,7 @@ func (s *Session) handlePermission(rpcID json.RawMessage, raw json.RawMessage) {
 	s.emit(Event{Kind: "permission", PermissionID: permissionID, ToolCallID: params.ToolCall.ToolCallID,
 		Title: title, ToolKind: params.ToolCall.Kind, Command: command,
 		Path: path, Diff: diff, Locations: locations, Truncated: truncated,
-		Text: rationale})
+		Text: rationale, Asked: asked})
 	if s.native != nil {
 		reply := s.native.takePermissionReply(pending.toolID)
 		if reply != "" {

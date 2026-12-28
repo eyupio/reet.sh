@@ -100,6 +100,7 @@ func (s *Session) handleElicitation(rpcID json.RawMessage, raw json.RawMessage) 
 	}
 	s.questions[id] = pending
 	s.mu.Unlock()
+	asked := time.Now()
 	pending.timer = time.AfterFunc(s.opts.permissionTimeout(), func() {
 		if s.resolveQuestion(id, QuestionResolution{Action: QuestionCancel}, "timeout") == nil {
 			s.emit(Event{Kind: "notice", Text: "The question timed out, so " + s.opts.Agent.displayName() + " was stopped.", Bad: true})
@@ -107,7 +108,7 @@ func (s *Session) handleElicitation(rpcID json.RawMessage, raw json.RawMessage) 
 		}
 	})
 	s.emit(Event{Kind: "status", State: "waiting", Detail: "Waiting for your answer."})
-	s.emit(Event{Kind: "question", QuestionID: id, ToolCallID: q.ToolCallID, Question: &q})
+	s.emit(Event{Kind: "question", QuestionID: id, ToolCallID: q.ToolCallID, Question: &q, Asked: asked})
 }
 
 func (s *Session) refuseQuestion(rpcID json.RawMessage) {

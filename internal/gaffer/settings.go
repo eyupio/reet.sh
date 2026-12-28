@@ -195,6 +195,11 @@ type Service struct {
 	auditor         atomic.Pointer[AuditFunc]
 	toolHost        atomic.Pointer[ToolHost]
 	outcomeWake     chan struct{}
+	// outcomeReconcileWake wakes the merge reconciler for one pass.
+	outcomeReconcileWake chan struct{}
+	// reconciling serialises passes of merge reconciliation, so a slow pass
+	// and a direct one do not read every pipeline twice.
+	reconciling sync.Mutex
 	// outcomeRuns holds the outcomes being carried on right now, by ID.
 	outcomeRuns sync.Map
 	// endTried holds when ending a session last failed, by session ID.

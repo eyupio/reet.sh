@@ -272,6 +272,9 @@ type Capabilities struct {
 	// InspectRequired is sent only when inspect-required-v1 was negotiated,
 	// with Inspect: a GitHub inspect may then name the checks to report first.
 	InspectRequired bool `json:"inspectRequired,omitempty"`
+	// InspectPull is sent only when inspect-pull-v1 was negotiated, with
+	// Inspect: a GitHub inspect may then name a pull request by its number.
+	InspectPull bool `json:"inspectPull,omitempty"`
 	// InspectFollow is sent only when inspect-follow-v1 was negotiated, with
 	// Inspect: an inspect may then name the terminal session to follow.
 	InspectFollow bool `json:"inspectFollow,omitempty"`
@@ -371,6 +374,9 @@ func (c Capabilities) Validate() error {
 	}
 	if c.InspectRequired {
 		features = append(features, InspectRequiredFeature)
+	}
+	if c.InspectPull {
+		features = append(features, InspectPullFeature)
 	}
 	if c.InspectFollow {
 		features = append(features, InspectFollowFeature)
@@ -526,6 +532,9 @@ func (c Capabilities) ValidateFor(features string) error {
 		return ErrInvalid
 	}
 	if c.InspectRequired && !(c.Inspect && SupportsInspectRequired(features)) {
+		return ErrInvalid
+	}
+	if c.InspectPull && !(c.Inspect && SupportsInspectPull(features)) {
 		return ErrInvalid
 	}
 	if c.InspectFollow && !(c.Inspect && SupportsInspectFollow(features)) {

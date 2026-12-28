@@ -63,17 +63,19 @@ type outcomeStarterFake struct {
 	worked int
 	// required is the named checks the last read asked to have first.
 	required []string
+	// pull is the pull request number the last GitHub read named.
+	pull int
 }
 
 // fixedHead is the commit a pipeline's folder is at unless a test says otherwise.
 var fixedHead = strings.Repeat("a", 40)
 
 // OutcomeWorkState reads a pipeline folder's Git state, as the machine would.
-func (f *outcomeStarterFake) OutcomeWorkState(_ context.Context, _ int64, _, dir string, github bool, required []string) (terminalproto.InspectResult, error) {
+func (f *outcomeStarterFake) OutcomeWorkState(_ context.Context, _ int64, _, dir string, github bool, required []string, pull int) (terminalproto.InspectResult, error) {
 	f.mu.Lock()
 	f.worked++
 	if github {
-		f.required = required
+		f.required, f.pull = required, pull
 	}
 	work := f.work
 	f.mu.Unlock()

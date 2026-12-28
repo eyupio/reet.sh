@@ -29,14 +29,12 @@ func (f *browseAPI) start(t *testing.T, agent string, extra ...map[string]any) (
 
 func (f *browseAPI) ask(t *testing.T, method, path, body string) (int, map[string]any) {
 	t.Helper()
-	return f.askWithin(t, time.Hour, method, path, body)
+	return f.askWithin(t, t.Context(), method, path, body)
 }
 
-// askWithin is ask by a browser that gives up after patience.
-func (f *browseAPI) askWithin(t *testing.T, patience time.Duration, method, path, body string) (int, map[string]any) {
+// askWithin is ask by a browser that gives up when ctx ends.
+func (f *browseAPI) askWithin(t *testing.T, ctx context.Context, method, path, body string) (int, map[string]any) {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(t.Context(), patience)
-	defer cancel()
 	r := httptest.NewRequest(method, path, strings.NewReader(body)).WithContext(ctx)
 	r.Header.Set("Content-Type", "application/json")
 	r.Header.Set("Origin", "https://reet.example")
@@ -129,9 +127,12 @@ func TestAStartRefusedForItsProjectLeavesTheVMKept(t *testing.T) {
 // host again and waits again, and Machines still offers to start it.
 func TestAKeptVMThatHasNotConnectedYetIsStillKept(t *testing.T) {
 	f, vm, _ := keptVM(t, vmAgainCaps())
-	f.answering(func(terminalproto.Body) terminalproto.Body { return terminalproto.VMMakeResult{} })
+	// It gives up as the host is asked: any sooner and it might never have asked.
+	ctx, giveUp := context.WithCancel(t.Context())
+	defer giveUp()
+	f.answering(func(terminalproto.Body) terminalproto.Body { giveUp(); return terminalproto.VMMakeResult{} })
 	body, _ := json.Marshal(launchBody(vm.ID, strings.Repeat("a", 32), nil))
-	code, out := f.askWithin(t, 50*time.Millisecond, "POST", "/api/v2/terminal/sessions", string(body))
+	code, out := f.askWithin(t, ctx, "POST", "/api/v2/terminal/sessions", string(body))
 	if code != 409 || out["error"] != "vm-1 was started again on studio and has not connected yet. Try again in a moment." {
 		t.Fatal(code, out)
 	}

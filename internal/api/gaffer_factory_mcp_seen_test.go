@@ -12,9 +12,9 @@ import (
 // factoryMCPFixture is a controller with remote sessions on and one owner,
 // whose Factory tools are called as a connection with management scope that
 // the owner has allowed to approve merges.
-func factoryMCPFixture(t *testing.T) (*server, store.User, mcpAccess) {
+func factoryMCPFixture(t *testing.T, more ...Option) (*server, store.User, mcpAccess) {
 	t.Helper()
-	s, _, _, user := factoryMCPServer(t)
+	s, _, _, user := factoryMCPServer(t, more...)
 	return s, user, mcpAccess{User: user, Connection: store.MCPConnection{ID: 2, Name: "manager", Scope: "write", ApproveMerges: true}}
 }
 

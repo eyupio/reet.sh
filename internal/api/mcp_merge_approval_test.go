@@ -19,14 +19,14 @@ import (
 
 // factoryMCPServer is a controller with remote sessions on and one owner,
 // signed in from a browser.
-func factoryMCPServer(t *testing.T) (*server, *httptest.Server, *http.Client, store.User) {
+func factoryMCPServer(t *testing.T, more ...Option) (*server, *httptest.Server, *http.Client, store.User) {
 	t.Helper()
 	st, err := storetest.Open(t)
 	if err != nil {
 		t.Fatal(err)
 	}
 	seal, _ := sealed.NewSealer(strings.Repeat("gaffer-test-", 8), "test")
-	h := New(st, meta.Fetcher{}, "bootstrap", WithAuthMode(AuthAccounts), WithPublicURL("http://localhost:8080"), WithRemoteTerminals(true), WithGafferProviders(seal))
+	h := New(st, meta.Fetcher{}, "bootstrap", append([]Option{WithAuthMode(AuthAccounts), WithPublicURL("http://localhost:8080"), WithRemoteTerminals(true), WithGafferProviders(seal)}, more...)...)
 	srv := httptest.NewServer(h)
 	t.Cleanup(func() { srv.Close(); h.Close(); st.Close() })
 	owner := &http.Client{Jar: mustJar(t)}

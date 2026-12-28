@@ -37,6 +37,14 @@ func (f *launchAPI) stopBegins(t *testing.T, id string) {
 	}
 }
 
+// stopTaken stops a start whose VM is gone already: with nothing to remove, it can have stopped by the time it answers.
+func (f *launchAPI) stopTaken(t *testing.T, id string) {
+	t.Helper()
+	if status, view, raw := f.stop(t, id); status != http.StatusOK || view.State != "stopping" && view.State != "stopped" || view.CanStop {
+		t.Fatalf("the stop: %d %s", status, raw)
+	}
+}
+
 // stopEnds reads a start until its stop has ended.
 func (f *launchAPI) stopEnds(t *testing.T, id string) startView {
 	t.Helper()
@@ -440,7 +448,7 @@ func TestAStopWhoseVMIsAlreadyGoneAsksNothing(t *testing.T) {
 	if err := f.st.MarkVMGone(f.uid, vms[0].ID); err != nil {
 		t.Fatal(err)
 	}
-	b.stopBegins(t, id)
+	b.stopTaken(t, id)
 	if got := b.stopEnds(t, id); got.State != "stopped" || got.Sentence != "" || len(f.ended()) != 0 {
 		t.Fatalf("the start: %+v, ended %+v", got, f.ended())
 	}

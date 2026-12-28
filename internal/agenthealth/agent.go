@@ -115,6 +115,7 @@ type AgentConfig struct {
 	acpModelCatalogue  bool
 	acpUsage           bool
 	acpBackground      bool
+	acpRequestAge      bool
 	acpAgentMode       bool
 	acpAgentOptions    bool
 	acpImages          bool
@@ -1341,6 +1342,7 @@ func negotiateFeatures(cfg *AgentConfig, advertised string) {
 	cfg.acpModelCatalogue = features.Has(terminalproto.ACPModelCatalogueFeature)
 	cfg.acpUsage = features.Has(terminalproto.ACPUsageFeature)
 	cfg.acpBackground = features.Has(terminalproto.ACPBackgroundFeature)
+	cfg.acpRequestAge = features.Has(terminalproto.ACPRequestAgeFeature)
 	cfg.acpAgentMode = terminalproto.SupportsACPAgentMode(advertised)
 	cfg.acpAgentOptions = terminalproto.SupportsACPAgentOptions(advertised)
 	cfg.acpAgentReattach = terminalproto.SupportsACPAgentReattach(advertised)
@@ -1520,6 +1522,9 @@ func terminalFeatures(cfg AgentConfig) string {
 	}
 	if cfg.acpBackground {
 		features = append(features, terminalproto.ACPBackgroundFeature)
+	}
+	if cfg.acpRequestAge {
+		features = append(features, terminalproto.ACPRequestAgeFeature)
 	}
 	if cfg.acpStartOptions {
 		features = append(features, terminalproto.ACPStartOptionsFeature)

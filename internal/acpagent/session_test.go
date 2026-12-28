@@ -1003,7 +1003,11 @@ func TestPermissionTimeout(t *testing.T) {
 	defer session.Close()
 	done := make(chan error, 1)
 	go func() { done <- session.Prompt(context.Background(), "write a file") }()
-	for event := got.next(t); event.Kind != "permission"; event = got.next(t) {
+	event := got.next(t)
+	for ; event.Kind != "permission"; event = got.next(t) {
+	}
+	if age := time.Since(event.Asked); age < 0 || age > time.Minute {
+		t.Fatalf("the card says it was asked at %v", event.Asked)
 	}
 	select {
 	case <-done:

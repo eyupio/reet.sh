@@ -504,9 +504,9 @@ func TestChatHostEndKeepsItsReceipt(t *testing.T) {
 }
 
 func TestWireEventTrimsAndValidates(t *testing.T) {
-	event := acpagent.Event{Kind: "permission", PermissionID: "permission-0123456789", Title: "write", Diff: string(make([]byte, 12000))}
+	event := acpagent.Event{Kind: "permission", PermissionID: "permission-0123456789", Title: "write", Diff: string(make([]byte, 12000)), Asked: time.Now()}
 	wire, ok := wireEvent(event)
-	if !ok || !wire.Truncated || wire.Kind != "permission" || wire.Diff != "" {
+	if !ok || wire.Asked != event.Asked || !wire.Truncated || wire.Kind != "permission" || wire.Diff != "" {
 		t.Fatalf("oversize card: %+v %v", wire, ok)
 	}
 	event.Diff = "x"

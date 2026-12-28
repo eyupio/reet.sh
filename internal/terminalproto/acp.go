@@ -80,6 +80,11 @@ func SupportsACPLongPrompt(features string) bool {
 // counts, and the duration). A connector on an older controller keeps sending the plain tool event.
 const ACPToolDetailsFeature = "acp-tool-details-v1"
 
+// ACPRequestAgeFeature lets a machine say how long an approval or question has already waited when it sends it, so that
+// one sent late, after a lost connection, still closes when the machine closes it. An older controller's strict decoder
+// refuses the field.
+const ACPRequestAgeFeature = "acp-request-age-v1"
+
 // ACPApprovalFeature lets a controller switch a live chat between asking the
 // person and answering every permission itself (YOLO). A controller without it
 // never sends acp_mode, and a connector without it refuses the request.
@@ -297,12 +302,20 @@ type ACPEvent struct {
 	// Background is how many tool calls the ended turn left running. It is sent
 	// only with acp-background-v1, and only on an idle status.
 	Background int `json:"background,omitempty"`
+	// WaitingMs is how long an approval or question had waited when it was sent. It is an age, not a time, because the
+	// two machines' clocks may differ. It is sent only with acp-request-age-v1.
+	WaitingMs int64 `json:"waitingMs,omitempty"`
+	// Asked is when the machine began to wait; it never travels.
+	Asked time.Time `json:"-"`
 }
 
 func (ACPEvent) kind() string { return "acp_event" }
 
 func (e ACPEvent) valid() bool {
 	if !validBackground(e.Background) || e.Background > 0 && (e.Kind != "status" || e.State != "idle") {
+		return false
+	}
+	if e.WaitingMs < 0 || e.WaitingMs > 24*60*60*1000 || e.WaitingMs > 0 && e.Kind != "permission" && e.Kind != "question" {
 		return false
 	}
 	if e.Code == ACPCodeUnwatched && (e.Kind != "status" || e.State != "idle") {

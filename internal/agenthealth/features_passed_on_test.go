@@ -56,13 +56,13 @@ func TestEveryFeatureTheDispatcherReadsIsPassedOn(t *testing.T) {
 	}
 }
 
-func TestTheFourChatFeaturesFollowTheControllerAdvertisement(t *testing.T) {
-	four := []string{terminalproto.ACPToolDetailsFeature, terminalproto.ACPModelCatalogueFeature, terminalproto.ACPUsageFeature, terminalproto.ACPBackgroundFeature}
-	for _, advertised := range []string{strings.Join(four, ","), ""} {
+func TestChatFeaturesFollowTheControllerAdvertisement(t *testing.T) {
+	names := []string{terminalproto.ACPToolDetailsFeature, terminalproto.ACPModelCatalogueFeature, terminalproto.ACPUsageFeature, terminalproto.ACPBackgroundFeature, terminalproto.ACPRequestAgeFeature}
+	for _, advertised := range []string{strings.Join(names, ","), ""} {
 		cfg := AgentConfig{}
 		negotiateFeatures(&cfg, advertised)
 		got := terminalproto.ParseFeatures(terminalFeatures(cfg))
-		for _, f := range four {
+		for _, f := range names {
 			if got.Has(f) != (advertised != "") {
 				t.Errorf("advertised %q: %s passed on = %v", advertised, f, got.Has(f))
 			}

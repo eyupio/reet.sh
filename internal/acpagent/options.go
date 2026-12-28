@@ -142,6 +142,8 @@ type Event struct {
 	Truncated  bool
 	Reason     string
 	Detail     string
+	// Asked is when an approval or question began its wait for an answer.
+	Asked time.Time
 	// Code names a known reason a status carries ("login" today), so the browser
 	// can say what to do instead of showing a generic failure.
 	Code string

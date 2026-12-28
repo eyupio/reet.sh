@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"testing"
+	"time"
 
 	"github.com/eyupio/reet.sh/internal/acpagent"
 	"github.com/eyupio/reet.sh/internal/terminalhost"
@@ -74,7 +75,7 @@ func TestBackgroundCountFollowsTheControllersFeatureHeader(t *testing.T) {
 		}
 		features := terminalproto.LaunchFeature + "," + terminalproto.ACPFeature + "," + terminalproto.ACPHistoryFeature
 		if offered {
-			features += "," + terminalproto.ACPBackgroundFeature
+			features += "," + terminalproto.ACPBackgroundFeature + "," + terminalproto.ACPRequestAgeFeature
 		}
 		out := &sent{}
 		handle, cleanup := FactoryWithChats(opts, &ChatSupervisor{s: sup})(ctx, http.DefaultClient, http.Header{terminalproto.FeatureHeader: {features}}, 1, out.send)
@@ -98,6 +99,14 @@ func TestBackgroundCountFollowsTheControllersFeatureHeader(t *testing.T) {
 		}
 		if got.Background != want {
 			t.Fatalf("offered=%v: sent %d, want %d", offered, got.Background, want)
+		}
+		proc.onEvent(acpagent.Event{Kind: "permission", PermissionID: "perm-0123456789", Command: "ls", Asked: time.Now().Add(-time.Minute)})
+		card := out.waitFor(t, func(m terminalproto.Message) bool {
+			ev, ok := m.Body.(*terminalproto.ACPEvent)
+			return ok && ev.Kind == "permission"
+		}).Body.(*terminalproto.ACPEvent)
+		if (card.WaitingMs >= 60_000) != offered {
+			t.Fatalf("offered=%v: an approval asked for a minute ago says %d ms", offered, card.WaitingMs)
 		}
 		cleanup()
 		cancel()

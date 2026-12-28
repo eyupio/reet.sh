@@ -283,7 +283,7 @@ try {
 
       // A saved item that holds one is offered the same way, and stays in the backlog.
       await page.getByRole('button', { name: 'Board', exact: true }).click()
-      const change = page.getByRole('button', { name: 'Edit From another agent', exact: true })
+      const change = page.getByRole('button', { name: 'From another agent', exact: true })
       await change.click()
       const edit = page.getByRole('dialog', { name: 'Edit session', exact: true })
       await expect(edit.getByText('The saved item stays in your backlog as it was.')).toBeVisible()

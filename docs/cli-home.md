@@ -71,8 +71,9 @@ finished, failed or cancelled work; the command's full diagnostics remain intact
 
 ![Doctor inspecting a local test controller](images/cli-doctor-progress.png)
 
-The doctor capture uses a delayed local HTTP fixture, not a production controller.
-Also see the [completed report](images/cli-doctor-result.png),
+The captures use a throwaway local controller and a made-up machine; its answer to
+doctor is slowed down so that the progress shows.
+Also see the [completed report, opened from home](images/cli-doctor-result.png),
 [static monochrome progress](images/cli-doctor-static.png) and
 [short terminal recording](images/cli-session.cast) (asciicast v2).
 

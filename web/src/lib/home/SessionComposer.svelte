@@ -302,7 +302,7 @@
   const promptContext = $derived({ project: project?.name, branch: project?.baseBranch || base || '', folder: project?.dir || dir || '', sessionTitle: title })
   function typedPrompt(event: Event) {
     const input = event.currentTarget as HTMLTextAreaElement
-    prompt = input.value
+    prompt = input.value; message = ''
     promptMenu.typed(input.value, input.selectionStart ?? input.value.length)
   }
   function pickPrompt(result: { prompt: TerminalPrompt; text: string; unresolved: string[] }) {
@@ -374,10 +374,10 @@
         <label class="field"><span>Session title <small>{idea ? 'Required if there’s no note' : 'Optional · suggested from your prompt'}</small></span><input aria-label="Session title" bind:value={title} oninput={() => titleTouched = true} maxlength="80" placeholder="A short name for this piece of work" /></label>
         <label class="field"><span>{idea ? 'Note' : 'Prompt'} <em>{idea ? 'Optional' : 'Required'}</em></span><textarea bind:this={promptInput} aria-label="Prompt" bind:value={prompt} rows="6" required={!idea} placeholder={idea ? 'A rough note is plenty. You can turn it into a full prompt later.' : 'What should the agent do? Include the context, the outcome you want, and anything it should keep in mind.'} oninput={typedPrompt} onkeydown={event => promptMenu.keys(event)} onblur={() => promptMenu.close(false)} onpaste={e => { const files = Array.from(e.clipboardData?.files ?? []); if (files.length) { e.preventDefault(); void attach(files) } }}></textarea></label>
         {#if promptMenu.trigger}<InlinePromptMenu inline bind:this={promptMenu.el} prompts={promptMenu.library?.prompts ?? []} skills={promptMenu.library?.skills ?? {}} query={promptMenu.trigger.query} context={promptContext} loading={promptMenu.loading} error={promptMenu.error} oninsert={pickPrompt} onclose={() => promptMenu.close(false)} />{/if}
-        {#if offerOrder}<WorkOrderOffer kept={!!draft} onreview={() => onworkorder?.(prompt, mode === 'project' ? projectId : '')} />{/if}
+        {#if offerOrder}<div class="order"><WorkOrderOffer kept={!!draft} onreview={() => onworkorder?.(prompt, mode === 'project' ? projectId : '')} /></div>{/if}
         {#if lackingNamed.length && machine}<p class="hint missing-skills" role="status" data-missing-skills><span aria-hidden="true">!</span> {machine.host} does not have these skills for {toolName(tool)} yet: {lackingNamed.join(', ')}. The agent will not find them.</p>{/if}
         <div class="prompt-foot"><div class="prompt-actions"><label class="attach"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 5v14M5 12h14" /></svg>Attach images<input type="file" accept="image/png,image/jpeg,image/gif,image/webp" multiple disabled={reading} onchange={e => { void attach(Array.from(e.currentTarget.files ?? [])); e.currentTarget.value = '' }} /></label><button type="button" class="skill-add" bind:this={promptButton} aria-haspopup="dialog" aria-expanded={promptOpen} onclick={() => { promptMenu.close(false); promptOpen = true }}><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 5v14M5 12h14" /></svg>Use a prompt</button><button type="button" class="skill-add" bind:this={skillButton} aria-haspopup="listbox" aria-expanded={skillOpen} onclick={() => skillOpen = !skillOpen}><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 5v14M5 12h14" /></svg>Use a skill</button></div><span class="count" class:over={bytes > MAX_PROMPT_BYTES}>{bytes.toLocaleString()} / {MAX_PROMPT_BYTES.toLocaleString('en-GB')} bytes</span></div>
-        {#if images.length}<div class="images">{#each images as image, i}<div class="image"><img src={image.data} alt={image.name} /><span>{image.name}</span><button type="button" aria-label={`Remove ${image.name}`} onclick={() => images = images.filter((_, index) => index !== i)}><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 6l12 12M18 6L6 18" /></svg></button></div>{/each}</div>{/if}
+        {#if images.length}<div class="images">{#each images as image, i}<div class="image"><img src={image.data} alt={image.name} /><span>{image.name}</span><button type="button" aria-label={`Remove ${image.name}`} onclick={() => { images = images.filter((_, index) => index !== i); message = '' }}><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 6l12 12M18 6L6 18" /></svg></button></div>{/each}</div>{/if}
         <div class="section-title">Where should it work?</div>
         <div class="mode" role="group" aria-label="Session location"><button type="button" class:on={mode === 'project'} onclick={() => changeMode('project')}>In a project</button><button type="button" class:on={mode === 'folder'} onclick={() => changeMode('folder')}>Machine & folder</button></div>
         {#if mode === 'project'}
@@ -447,6 +447,7 @@
   .field em { font-size: 14px; font-style: normal; font-weight: 400; color: var(--muted); margin-left: 8px; }
   input, textarea, select { width: 100%; box-sizing: border-box; font-size: 14px; font-weight: 400; color: var(--ink); }
   textarea { resize: vertical; min-height: 130px; line-height: 1.65; }
+  .order { margin-bottom: 8px; } /* the foot below is pulled up by as much, over the button */
   .prompt-foot { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-top: -8px; color: var(--muted); font-size: 14px; font-variant-numeric: tabular-nums; }
   .prompt-foot .count { font-variant-numeric: tabular-nums; }
   .prompt-actions { display: flex; align-items: center; gap: 16px; flex-wrap: wrap; min-width: 0; }

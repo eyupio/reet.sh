@@ -250,7 +250,7 @@
     baseOpener = dragOpener
     void activate(draft)
   }
-  function closeComposer() { const opener = composer?.opener; composer = null; void tick().then(() => opener?.focus()) }
+  function closeComposer() { const opener = composer?.opener; composer = null; return tick().then(() => opener?.focus()) }
   function saved(draft: SessionDraft) {
     const start = composer?.start
     generation++; drafts = [...(drafts ?? []).filter(d => d.id !== draft.id), { ...draft, images: undefined }]; pruneImages(drafts)
@@ -465,7 +465,7 @@
 </section>
 {#if baseAsk}<BaseConfirm sentence={baseAsk.say} host={baseAsk.host} oncancel={cancelBase} onstart={confirmBase} />{/if}
 {#if yoloAsk}<YoloDialog gates={yoloGateList} tool={yoloAsk.tool} structured={yoloAsk.chat === true} machine={machineNames.get(yoloAsk.agentId) || 'the machine'} oncancel={cancelYolo} onstart={confirmYolo} />{/if}
-{#if composer}<SessionComposer draft={composer.draft} startNow={composer.start === true} {startCheck} {projects} {machines} {profile} initialProject={composer.carried?.projectId || initialProject} initialPrompt={composer.carried?.prompt ?? ''} onworkorder={onworkorder && ((prompt, projectId) => { composer = null; onworkorder(prompt, projectId) })} onsaved={saved} onclose={closeComposer} onerror={error} {onsignedout}/>{/if}
+{#if composer}<SessionComposer draft={composer.draft} startNow={composer.start === true} {startCheck} {projects} {machines} {profile} initialProject={composer.carried?.projectId || initialProject} initialPrompt={composer.carried?.prompt ?? ''} onworkorder={onworkorder && ((prompt, projectId) => void closeComposer().then(() => onworkorder(prompt, projectId)))} onsaved={saved} onclose={closeComposer} onerror={error} {onsignedout}/>{/if}
 {#if removing}<ConfirmDialog title="Delete this backlog item?" body={`“${removing.title}” and its saved images will be removed.`} confirmLabel="Delete item" cancelLabel="Keep item" danger onconfirm={() => void remove()} oncancel={() => { if (!deleteBusy) removing = null }} />{/if}
 {#if imagePreview}
   {@const previewDraft = imagePreview.draft}

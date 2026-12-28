@@ -6,9 +6,10 @@ and the backlog's composer refused the same text as "Start the prompt with a wor
 - `WorkOrderOffer.svelte` is the one line all three show. It opens New Factory outcome with the text unchanged and the one
   project chosen, as Start an agent does (`onstartoutcome`). Nothing is read until the person asks there.
 - As there, it is offered only where the account has Factory and while no image is attached, as images would not go with it.
-- A saved backlog item is not changed or deleted: the offer says it stays. Saving a new item that is a work order is still
-  refused, as a prompt that starts with a dash is, but now says what to do.
+- A saved backlog item is not changed or deleted, and edits made to it before handing over are not kept: the offer says the
+  saved item stays as it was. A new item whose first character is the order's dash is still refused, and now says what to do.
 
-**Not done:** starting a saved item from its card does not look for a work order. Only one with words before its first line
-can be saved, and it starts as the prompt it was saved as. Any other backlog item cannot be sent to Factory. No launch
-request, permission, approval or microVM code changed.
+**Not done:** a work order in a code fence, or after a blank line or other words, is offered too but can still be saved or
+started as a prompt, as in Start an agent. Starting a saved item from its card does not look for one. Start an agent opened
+from Sessions, Machines or a desk has no way to Factory, so it offers nothing. Any other backlog item cannot be sent to
+Factory. No launch request, permission, approval or microVM code changed.

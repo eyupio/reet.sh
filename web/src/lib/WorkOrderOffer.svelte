@@ -1,10 +1,10 @@
 <script lang="ts">
   // A work order pasted where a prompt goes: offered to Factory's review instead, word for word. Nothing is read until
   // the person asks for that there.
-  let { id, kept = false, onreview }: { id?: string; /** A saved backlog item holds it, and stays. */ kept?: boolean; onreview: () => void } = $props()
+  let { id, kept = false, onreview }: { id?: string; /** From a saved backlog item, which stays without any edits made here. */ kept?: boolean; onreview: () => void } = $props()
 </script>
 
-<p {id} role="status"><span aria-hidden="true">!</span> This is a work order from another agent. Factory reads it as pasted and opens its plan for you to review.{kept ? ' This item stays in your backlog.' : ''} <button type="button" onclick={onreview}>Review the work order</button></p>
+<p {id} role="status"><span aria-hidden="true">!</span> This is a work order from another agent. Factory reads it as pasted and opens its plan for you to review.{kept ? ' The saved item stays in your backlog as it was.' : ''} <button type="button" onclick={onreview}>Review the work order</button></p>
 
 <style>
   p { margin: 0; font-size: 14px; line-height: 1.6; color: var(--muted); }

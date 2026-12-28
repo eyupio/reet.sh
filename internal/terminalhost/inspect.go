@@ -25,6 +25,10 @@ func InspectSession(ctx context.Context, home string, req terminalproto.Inspect)
 	if req.Validate() != nil {
 		return terminalproto.InspectResult{Reason: "denied"}
 	}
+	// A followed session can have no folder; ResolveDir would read that as home.
+	if req.Dir == "" {
+		return terminalproto.InspectResult{Reason: "unavailable"}
+	}
 	ctx, cancel := context.WithTimeout(ctx, 12*time.Second)
 	defer cancel()
 	dir, err := ResolveDir(home, req.Dir)
@@ -32,6 +36,9 @@ func InspectSession(ctx context.Context, home string, req terminalproto.Inspect)
 		return terminalproto.InspectResult{Reason: "unavailable"}
 	}
 	r := terminalproto.InspectResult{CheckedAt: time.Now().UnixMilli()}
+	if req.Session != "" {
+		r.Dir = req.Dir
+	}
 	if req.View == "files" || req.View == "file" {
 		return inspectFiles(dir, req, r)
 	}

@@ -34,6 +34,17 @@ func SupportsInspectRequired(features string) bool {
 	return ParseFeatures(features).Has(InspectRequiredFeature)
 }
 
+// InspectFollowFeature lets a controller name the terminal session an inspect
+// is for, so the machine reads the checkout that session is working in now
+// rather than the folder it began in, and says which in InspectResult.Dir. A
+// machine without it refuses a request that names one.
+const InspectFollowFeature = "inspect-follow-v1"
+
+// SupportsInspectFollow reports whether the peer negotiated inspect-follow-v1.
+func SupportsInspectFollow(features string) bool {
+	return ParseFeatures(features).Has(InspectFollowFeature)
+}
+
 func SupportsInspect(features string) bool {
 	for _, f := range strings.Split(features, ",") {
 		if strings.TrimSpace(f) == InspectFeature {
@@ -51,6 +62,10 @@ type Inspect struct {
 	// Required names the checks a project requires, on the GitHub view only.
 	// Sent only on a connection that negotiated inspect-required-v1.
 	Required []string `json:"required,omitempty"`
+	// Session names the terminal session to follow. Dir is then where it
+	// began, and may be empty. Sent only on a connection that negotiated
+	// inspect-follow-v1.
+	Session string `json:"session,omitempty"`
 }
 
 func (Inspect) kind() string { return "inspect" }
@@ -65,6 +80,9 @@ func ValidInspectPath(p string) bool {
 }
 func (r Inspect) valid() bool {
 	validDirName := r.Dir != "" && validDir(r.Dir)
+	if r.Session != "" {
+		validDirName = ValidID(r.Session) && (r.Dir == "" || validDir(r.Dir))
+	}
 	validPath := ValidInspectPath(r.Path)
 	if !validDirName || !validPath || !validInspectRequired(r.Required) {
 		return false
@@ -241,6 +259,9 @@ type InspectResult struct {
 	// absent from a machine that predates it and from a repository with no
 	// commit, so absent never means "unchanged".
 	Head string `json:"head,omitempty"`
+	// Dir is the folder that was read, set only in answer to a request that
+	// named a session to follow (inspect-follow-v1).
+	Dir string `json:"dir,omitempty"`
 }
 
 func (InspectResult) kind() string { return "inspect_result" }
@@ -254,7 +275,7 @@ func (r InspectResult) valid() bool {
 	validCounts := len(r.Files) <= 100 && r.Changed >= 0 && r.Conflicts >= 0 && r.Ahead >= 0 && r.Behind >= 0
 	validBranch := plainText(r.Branch, 1024)
 	validRemote := r.Remote == "" || (len(r.Remote) <= 140 && inspectRemote.MatchString(r.Remote))
-	valid := validTime && validCounts && validBranch && validRemote && (r.Head == "" || ValidCommit(r.Head))
+	valid := validTime && validCounts && (r.Dir == "" || validDir(r.Dir)) && validBranch && validRemote && (r.Head == "" || ValidCommit(r.Head))
 	if !valid {
 		return false
 	}

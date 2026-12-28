@@ -1,4 +1,4 @@
-import type { InsightPull } from '../sessionInsights'
+import type { InsightPull, SessionInsight } from '../sessionInsights'
 
 // The words the pull request card uses for facts the machine may or may not have read. Pure, so a node test holds the
 // honesty rules: a count the machine did not read is "not read", never zero.
@@ -56,13 +56,20 @@ export function conflictFact(pull: InsightPull): Fact {
   return { text: 'Conflicts not reported yet', tone: 'muted' }
 }
 
+/** Whether an answer is about another folder or branch than the one shown. A reason ("busy", "timed out") must not
+ * replace what is already known, but nothing known about a folder the session has left is worth keeping. */
+export function movedOn(shown: SessionInsight | null | undefined, answer: SessionInsight): boolean {
+  if (!shown) return false
+  return (!!answer.dir && answer.dir !== shown.dir) || (!!answer.branch && answer.branch !== shown.branch)
+}
+
 export type PullRead = { supported: boolean; loading: boolean; reason?: string }
 
-/** The line that stands where a pull request card would be. Only `no_pr` says there is none; any other absence says it was not read. */
+/** The line that stands where a pull request card would be. Only `no_pr` and `earlier_pull` say there is none; any other absence says it was not read. */
 export function placeholderLine({ supported, loading, reason }: PullRead): string {
   if (!supported) return 'Update reet on this machine for GitHub status.'
   if (loading) return 'Checking GitHub…'
-  if (reason === 'no_pr') return 'No pull request yet.'
+  if (reason === 'no_pr' || reason === 'earlier_pull') return 'No pull request yet.'
   if (reason === 'github_unavailable') return 'GitHub status is not available on this machine.'
   // No answer and nothing running (Live updates off, machine was offline): say so rather than claim a read in progress.
   return reason ? 'GitHub status could not be read.' : 'Not read yet.'

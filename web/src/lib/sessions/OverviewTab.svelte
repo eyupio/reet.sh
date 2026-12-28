@@ -146,7 +146,7 @@
     <div class="fails">{#if activity.failed.length}<details class="failed-tools"><summary>{activity.failed.length} tool{activity.failed.length === 1 ? '' : 's'} reported failure</summary><div class="failed-list"><p class="quiet">These are reported tool results; the agent may have recovered later.</p>{#each activity.failed.slice(-5) as tool}<p>{tool.title || toolLabel(tool.toolKind)}</p>{/each}</div></details>{/if}</div>
   </section>
 {/if}
-<section aria-labelledby={`${id}-where`}><h4 id={`${id}-where`}>Where it's working</h4><WhereCard {session} {host} {status} {project} {branch} {base} {remote} {now} /></section>
+<section aria-labelledby={`${id}-where`}><h4 id={`${id}-where`}>Where it's working</h4><WhereCard {session} folder={workspace?.dir} {host} {status} {project} {branch} {base} {remote} {now} /></section>
 <details class="session-details"><summary>Skills & session decisions</summary><h4>Skills on this machine</h4><div class="skills"><span class="skills-line">{skills === undefined ? 'Checking…' : skills === null ? 'Not checked' : skills.text}</span><a aria-label={`Manage skills on ${host}`} href="/skills">Manage</a></div><h4>Decisions in this session</h4><p class="decisions">{decisionsLine(session)}{#if session.yolo} <a href="/activity">Activity</a>{/if}</p></details>
 
 <!-- Scoped styles do not reach a child component, so the rules the panel's other tabs also use (button, section, h3, .bad, .quiet, .text-action, focus) are declared again here with the panel's values; the rest moved from ContextPanel. -->

@@ -533,10 +533,12 @@ func (s *server) hostedPublic(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// An imported skill's page credits the link it was imported from.
-	importedFrom, err := s.st.HostedSkillImportedFrom(r.PathValue("username"), sk.Slug)
-	if err != nil {
-		http.Error(w, "could not render skill", 500)
-		return
+	importedFrom := ""
+	if _, builtin := builtinSkill(r.PathValue("username"), sk.Slug); !builtin {
+		if importedFrom, err = s.st.HostedSkillImportedFrom(r.PathValue("username"), sk.Slug); err != nil {
+			http.Error(w, "could not render skill", 500)
+			return
+		}
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	// Its own stylesheet, fonts and one script, all from this origin; nothing inline runs.

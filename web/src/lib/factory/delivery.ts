@@ -176,17 +176,8 @@ export function attemptIds(): { idFor: (signature: string) => string; clear: () 
   }
 }
 
-/** "criterion 2" or "criteria 1, 3 and 4", as the server writes them. */
-function criteriaNamed(numbers: number[]): string {
-  if (numbers.length === 1) return `criterion ${numbers[0]}`
-  return `criteria ${numbers.slice(0, -1).join(', ')} and ${numbers[numbers.length - 1]}`
-}
-
-/** Why the delivery cannot be accepted yet, or '': a criterion with no evidence for the commit in hand is not accepted,
- *  as the server refuses it too. Evidence of an earlier commit does not count. */
-export function acceptBlocker(review: Pick<DeliveryReview, 'criteria' | 'policyAgainst' | 'canOverride'>): string {
-  const bare = review.criteria.flatMap((item, at) => (item.evidence ?? []).some(ev => !ev.historical) ? [] : [at + 1])
-  if (bare.length) return `Add evidence for ${criteriaNamed(bare)} before accepting: a note on what you checked is enough.`
+/** Why the delivery cannot be accepted yet, or ''. A criterion with no evidence does not block it: acceptConfirm names it. */
+export function acceptBlocker(review: Pick<DeliveryReview, 'policyAgainst' | 'canOverride'>): string {
   return review.canOverride ? '' : policyLine(review)
 }
 

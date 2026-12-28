@@ -1881,8 +1881,9 @@ func (s *Service) advancePipeline(ctx context.Context, o store.GafferOutcome, it
 		return review(func(row *store.GafferOutcomeSession) { row.Stage = next })
 	}
 	// A merge stage that already ran may have merged: its start asks GitHub
-	// first, and waits for the same approval when it has not.
-	if stage.Kind == "merge" && stage.StartedAt == 0 && !item.MergeApproved && !MergesByItself(o, item) {
+	// first, and waits for the same approval when it has not. A pull request
+	// already merged some other way has no approval to ask for either.
+	if stage.Kind == "merge" && stage.StartedAt == 0 && !item.MergeApproved && !MergesByItself(o, item) && (item.PullNumber == 0 || s.mergedPull(ctx, o, item) == nil) {
 		return set("ready_to_merge", mergeWaitNote(item), func(row *store.GafferOutcomeSession) { row.Stage = next })
 	}
 	if _, err := s.chatPrincipal(uid); err != nil {
@@ -2085,8 +2086,9 @@ func (s *Service) runOutcomeSession(ctx context.Context, o store.GafferOutcome, 
 		// A merge stage that already ran a session may have merged before it
 		// ended. A merge GitHub already has is not made again: the stage is
 		// recorded done and the pipeline moves on, with no approval to ask for.
-		// A first merge asks nothing.
-		if stage.Kind == "merge" && stage.StartedAt > 0 && item.SessionID == "" && item.UnsureRequest == "" {
+		// So may a person or another stage's agent have, once there is a pull
+		// request; a first merge with none known asks nothing.
+		if stage.Kind == "merge" && (stage.StartedAt > 0 || item.PullNumber > 0) && item.SessionID == "" && item.UnsureRequest == "" {
 			if pull := s.mergedPull(ctx, o, item); pull != nil {
 				// Merged at a commit nobody accepted: it is not called accepted.
 				// The person reviews what merged; nothing is merged again.

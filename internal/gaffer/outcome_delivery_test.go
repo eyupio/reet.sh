@@ -162,16 +162,18 @@ func TestAPipelineWithCriteriaWaitsForItsDeliveryReviewAndTheMergeStaysSeparate(
 	if listed, err := r.s.Outcome(r.p.UserID, created.ID); err != nil || len(listed.Sessions[0].Criteria) != 2 || len(listed.Sessions[0].Evidence) != 0 || len(mustOutcome(t, r, created.ID).Sessions[0].Evidence) != 1 {
 		t.Fatalf("outcome as the page reads it: %+v %v", listed.Sessions[0], err)
 	}
-	// A criterion with no evidence is not accepted: the person says what they checked first.
-	if _, _, _, recorded, err := r.s.DecideDelivery(context.Background(), r.p.UserID, created.ID, "a", decisionFor(v, "accept", 2)); err == nil || recorded || !strings.Contains(err.Error(), "Add evidence for criterion 2 before accepting") {
+	// An MCP connection cannot accept a criterion with no evidence.
+	byMCP := decisionFor(v, "accept", 2)
+	byMCP.ByMCP = true
+	if _, _, _, recorded, err := r.s.DecideDelivery(context.Background(), r.p.UserID, created.ID, "a", byMCP); err == nil || recorded || !strings.Contains(err.Error(), "Add evidence for criterion 2 before accepting") {
 		t.Fatalf("accepted with criterion 2 bare: %v recorded=%v", err, recorded)
 	}
-	v = r.evidenced(t, created.ID, v, 200)
+	// The person can, and the record says it was Unverified.
 	_, after, decision, recorded, err := r.s.DecideDelivery(context.Background(), r.p.UserID, created.ID, "a", decisionFor(v, "accept", 2))
 	if err != nil || !recorded {
 		t.Fatalf("accept: %v recorded=%v", err, recorded)
 	}
-	if decision.Decision != "accept" || decision.Commit != fixedHead || decision.CriteriaRevision != 1 || decision.By != r.p.UserID || decision.ByName != "Owner" || decision.At == 0 || decision.Statuses[v.Criteria[1].ID] != CriterionPassed || len(decision.Failed) != 0 {
+	if decision.Decision != "accept" || decision.Commit != fixedHead || decision.CriteriaRevision != 1 || decision.By != r.p.UserID || decision.ByName != "Owner" || decision.At == 0 || decision.Statuses[v.Criteria[1].ID] != CriterionUnverified || len(decision.Failed) != 0 {
 		t.Fatalf("recorded decision: %+v", decision)
 	}
 	if after.Open || len(after.Decisions) != 1 || !after.Accepted || !after.AcceptedCurrent || after.AcceptedCommit != fixedHead {

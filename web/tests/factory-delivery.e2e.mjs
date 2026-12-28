@@ -551,8 +551,8 @@ try{
       }finally{await w.context.close()}
     }
 
-    // 8d. Gaffer left the decision to the person after its verify stage: the card says why, and a criterion with no
-    //     evidence at this commit keeps Accept off, saying what to add, until a note is added for it.
+    // 8d. Gaffer left the decision to the person after its verify stage: the card says why. A criterion with no
+    //     evidence at this commit does not keep Accept off: accepting asks first, naming it, and evidence can still be added.
     {
       const note='Delivery review. The verify stage could not check criterion 3. Nothing merges until you accept it.'
       const {f,w,page}=await open(width,theme,{note,bare:['c3']})
@@ -561,8 +561,11 @@ try{
         const card=cardOf(page)
         await expect(card.getByRole('note').filter({hasText:'Gaffer left this decision to you.'})).toContainText('The verify stage could not check criterion 3. Nothing merges until you accept it.')
         const accept=decideOf(page).getByRole('button',{name:'Accept delivery',exact:true})
-        await expect(accept).toBeDisabled()
-        await expect(accept).toHaveAccessibleDescription('Add evidence for criterion 3 before accepting: a note on what you checked is enough.')
+        await expect(accept).toBeEnabled()
+        await accept.click()
+        const ask=decideOf(page).getByRole('group',{name:'Accept with 2 not Passed?',exact:true})
+        await expect(ask.getByRole('button',{name:'Accept anyway',exact:true})).toBeEnabled()
+        await ask.getByRole('button',{name:'Cancel',exact:true}).click()
         await card.getByRole('button',{name:'Add evidence for criterion 3',exact:true}).click()
         const form=card.getByRole('form',{name:'Add evidence for criterion 3',exact:true})
         await form.getByRole('textbox',{name:'Note',exact:true}).fill('Ran the export against a second tenant.')

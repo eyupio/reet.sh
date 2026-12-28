@@ -879,10 +879,9 @@ When Gaffer accepts a delivery you are told, in the notification centre and by e
 for each criterion, and the decision **Accepted … by Gaffer** with its notes. When it leaves a delivery to you, the
 review opens with **Gaffer left this decision to you** and the reason.
 
-**Accept delivery** stays off while a criterion has no evidence for the reviewed commit, and says which: add a note on
-what you checked. Evidence of an earlier commit does not count. The verify stage records a verdict on every criterion,
-so after it has run this comes up only when the work has moved on since. An MCP connection, which cannot add evidence,
-is refused in the same case.
+You can accept a delivery whose criteria have no evidence for the reviewed commit: **Accept delivery** asks first, saying
+how many are not Passed, and the decision records them as Unverified. Evidence of an earlier commit does not count, so
+this also comes up when the work has moved on since the verify stage. An MCP connection is refused in that case.
 
 A decision you take first stands, and Gaffer moves nothing in a stopped outcome. You can still send back a delivery
 Gaffer accepted, until it merges. A read-only account and an API token cannot change a review. An MCP

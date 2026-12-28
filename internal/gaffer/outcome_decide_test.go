@@ -298,8 +298,10 @@ func TestADecisionIsOneListedChoiceWithAReason(t *testing.T) {
 		`{"choice":"move"}`:                                                           "",
 		`{"choice":"move","why":"x","agent":"claude"}`:                                "",
 		// The tool allows 300 characters. A curly apostrophe is one of them, and three bytes.
-		`{"choice":"move","why":"` + strings.Repeat("’", 300) + `"}`: "move",
-		`{"choice":"move","why":"` + strings.Repeat("’", 301) + `"}`: "",
+		`{"choice":"move","why":"` + strings.Repeat("’", 300) + `"}`:                    "move",
+		`{"choice":"move","why":"` + strings.Repeat("’", 301) + `"}`:                    "",
+		`{"choice":"tell","why":"x","instruction":"` + strings.Repeat("’", 2000) + `"}`: "tell",
+		`{"choice":"tell","why":"x","instruction":"` + strings.Repeat("’", 2001) + `"}`: "",
 	} {
 		choice, _, _, err := decision(json.RawMessage(raw), choices)
 		if choice != want || (err == nil) != (want != "") {
@@ -318,8 +320,8 @@ func TestAStageQuestionCarriesGaffersRecommendation(t *testing.T) {
 	if err != nil || summary != "The tests are missing." || advice == nil || advice.Choice != "tell" || advice.Text != "Add tests for the export endpoint." {
 		t.Fatalf("%q %+v %v", summary, advice, err)
 	}
-	if _, advice, err = goalQuestion(call(`{"summary":"x","recommend":"move","why":"` + strings.Repeat("’", 300) + `"}`)); err != nil || advice == nil {
-		t.Fatal("a recommendation with a reason of 300 characters, as the tool allows, was dropped")
+	if _, advice, err = goalQuestion(call(`{"summary":"x","recommend":"tell","why":"` + strings.Repeat("’", 300) + `","instruction":"` + strings.Repeat("’", 2000) + `"}`)); err != nil || advice == nil {
+		t.Fatal("a recommendation with a reason and an instruction as long as the tool allows was dropped")
 	}
 	for _, args := range []string{`{"summary":"x","recommend":"merge","why":"y"}`, `{"summary":"x","recommend":"move"}`, `{"summary":"x"}`} {
 		if summary, advice, err = goalQuestion(call(args)); err != nil || summary != "x" || advice != nil {
@@ -455,6 +457,23 @@ func TestADecisionThatTakesTooLongSaysSo(t *testing.T) {
 		<-req.Context().Done()
 	}
 	if d := decideOnce(t, r); !d.Failed || !strings.Contains(d.Why, "did not finish the decision within 90 seconds") {
+		t.Fatalf("decision: %+v", d)
+	}
+}
+
+// Saving the provider stops what it is doing. That is no failure of the provider.
+func TestADecisionStoppedByAChangeOfSettingsSaysSo(t *testing.T) {
+	r := outcomeFixture(t)
+	rows, err := r.s.List(r.p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.reply = func(w http.ResponseWriter, req *http.Request) {
+		w.(http.Flusher).Flush()
+		r.s.cancelProvider(r.p.UserID, rows[0].ID)
+		<-req.Context().Done()
+	}
+	if d := decideOnce(t, r); !d.Failed || !strings.Contains(d.Why, "settings changed while it was deciding") {
 		t.Fatalf("decision: %+v", d)
 	}
 }

@@ -217,3 +217,22 @@ func TestAWorkOrdersTierReasonIsKeptAsTheWorkOrders(t *testing.T) {
 		t.Fatalf("an older stage: %+v %v", old, err)
 	}
 }
+
+// The tool allows 240 characters for a reason and reet keeps 300 bytes: a long one is cut, and the plan stands.
+func TestALongReasonForATierDoesNotRefuseThePlan(t *testing.T) {
+	why := strings.Repeat("ж", 240)
+	raw := `{"summary":"One piece.","sessions":[{"title":"Export API","prompt":"Add it. Do not merge.","stages":["code","review"],"ratings":[{"stage":"review","tier":"heavy","why":"` + why + `"}],"parts":[{"stage":"code","title":"API","brief":"Endpoint.","tier":"heavy","why":"` + why + `"},{"stage":"code","title":"Docs","brief":"Docs."}]}]}`
+	_, sessions, _, err := outcomeSessions([]byte(raw), 3, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cut := 0
+	for _, stage := range sessions[0].Stages {
+		if strings.HasSuffix(stage.TierWhy, "ж…") && len(stage.TierWhy) <= MaxTierWhyBytes {
+			cut++
+		}
+	}
+	if cut != 2 {
+		t.Fatalf("%+v", sessions[0].Stages)
+	}
+}

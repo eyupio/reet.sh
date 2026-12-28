@@ -279,7 +279,7 @@ func decision(raw json.RawMessage, choices []string) (choice, why, text string, 
 	if in.Choice != "tell" {
 		text = ""
 	}
-	if !allowed || why == "" || utf8.RuneCountInString(why) > 300 || !store.ValidWorkerText(why) || in.Choice == "tell" && (text == "" || len(text) > 2000 || !store.ValidWorkerText(text)) {
+	if !allowed || why == "" || utf8.RuneCountInString(why) > 300 || !store.ValidWorkerText(why) || in.Choice == "tell" && (text == "" || utf8.RuneCountInString(text) > 2000 || !store.ValidWorkerText(text)) {
 		return "", "", "", bad
 	}
 	return in.Choice, why, text, nil
@@ -338,6 +338,9 @@ func (s *Service) askDecision(parent context.Context, p Principal, id string, pi
 	failed := func(err error) error {
 		if parent.Err() == nil && errors.Is(ctx.Err(), context.DeadlineExceeded) {
 			return errors.New("The provider did not finish the decision within 90 seconds. If it happens again, lower the reasoning effort or choose a faster model in Gaffer settings.")
+		}
+		if parent.Err() == nil && errors.Is(ctx.Err(), context.Canceled) {
+			return errors.New("The Gaffer provider’s settings changed while it was deciding.")
 		}
 		return planFailure(parent, err)
 	}

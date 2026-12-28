@@ -542,7 +542,7 @@ func (s *server) saveCloned(job cloneJob, result terminalproto.RepoCloneResult) 
 			p.DefaultModel = ""
 		}
 	}
-	if refusal := s.checkFolderProject(names, &p, like); refusal != nil {
+	if refusal := s.checkFolderProject(job.uid, names, &p, like); refusal != nil {
 		return store.FolderProject{}, refusal
 	}
 	saved, err := s.st.CreateFolderProjectFor(job.uid, p)

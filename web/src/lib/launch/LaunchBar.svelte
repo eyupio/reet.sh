@@ -23,7 +23,7 @@
   import { keyboardLikelyOpen, PHONE_SCREEN, ViewportTracker, browserViewport } from '../terminal/sizing'
   import { chromeFocus } from '../shell/chrome.svelte'
   import { cloneForStart, vmGone } from '../cloneForStart'
-  import { vmChoice, vmFullLine, type RunsSource } from '../vmHost'
+  import { isolationRule, vmChoice, vmFullLine, type RunsSource } from '../vmHost'
   import SlotPicker, { type SlotOption } from './SlotPicker.svelte'
  import InlinePromptMenu from '../prompts/InlinePromptMenu.svelte'
  import PromptPicker from '../prompts/PromptPicker.svelte'
@@ -604,7 +604,7 @@
     if (slot === 'runs') {
       // A machine set to VM only starts no agent on itself: the choice is shown, and why it cannot be made.
       const only = !!choice && vmOnly(choice, shownProjects ?? [], machines ?? [])
-      return [{ value: 'vm', label: 'a reet microVM' }, { value: 'machine', label: 'the machine itself', disabled: only, reason: only ? 'This machine is set to VM only.' : undefined }]
+      return [{ value: 'vm', label: 'a reet microVM' }, { value: 'machine', label: 'the machine itself', disabled: only, reason: only ? isolationRule(picked.find(p => p.isolation === 'vm')) || 'This machine is set to VM only.' : undefined }]
     }
     if (slot === 'from') return vmOf(one)?.sources.map(x => ({ value: x.id, label: x.label, disabled: !!x.off, reason: x.off })) ?? []
     if (slot === 'branch') {
@@ -615,7 +615,7 @@
     }
     if (slot === 'worktree') {
       const held = keepsToWorktree(picked)
-      return [{ value: 'yes', label: 'a fresh worktree' }, { value: 'no', label: 'the checkout', disabled: !!held, reason: held && `${held.name} only lets agents work in a worktree or a microVM.` }]
+      return [{ value: 'yes', label: 'a fresh worktree' }, { value: 'no', label: 'the checkout', disabled: !!held, reason: held && isolationRule(held) }]
     }
     if (slot === 'effort') return effortsFor(choice, picked.length > 1 ? picked.map(p => p.host) : [targetId], machines ?? []).map(value => ({ value, label: value || 'Agent default' }))
     return []

@@ -231,7 +231,7 @@ export function titleFor(tool: string, dir: string): string {
 const RUN_SENTENCES: Record<string, string> = {
   // The machine's owner locked it (reet agent lock); the same sentence readiness() gives.
   machine_locked: 'Locked on the machine. Only someone there can unlock it, with `reet agent unlock`.',
-  isolation_required: 'This project only lets agents work in a worktree or a microVM. Start it again with worktrees on.',
+  isolation_required: 'This project does not let agents work where this one would have. Start it again in a worktree, or in a microVM if the project asks for one.',
   unknown_position: 'Choose repositories that are in this Project, each once.',
   not_failed: 'Only a repository that failed can be tried again.',
   terminals_disabled: "Remote terminals are switched off on this server, so agents can't be started.",

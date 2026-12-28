@@ -97,13 +97,15 @@
   const project = $derived(mode === 'project' ? projects.find(p => p.id === projectId) : undefined)
   // Where the item will run: in a fresh reet microVM unless the person says otherwise, wherever the machine offers one.
   let onMachine = $state(false), from = $state<RunsSource>('github')
-  const runs = $derived(vmChoice(machine, { repo: project?.origin || project?.remote || '', folder: !!project, project: project?.name }))
+  const runs = $derived(vmChoice(machine, { repo: project?.origin || project?.remote || '', folder: !!project, project: project?.name, agentIn: project }))
   const inVM = $derived(!!runs?.offer && (!onMachine || !!runs.only))
-  // A source that is off for this project is never the one saved.
-  const source = $derived(runs?.sources.find(s => s.id === from && !s.off) ? from : runs?.from ?? 'github')
+  // A source that is off for this project is never the one saved. When both are, it is the one that can come on: the folder
+  // copy for a project with no repository on GitHub.
+  const source = $derived(runs?.sources.find(s => s.id === from && !s.off) ? from : runs && !runs.offer && project && !(project.origin || project.remote) ? 'folder' : runs?.from ?? 'github')
   // An item saved for a VM stays one while this machine cannot say it offers one (offline, not yet read); only picking On the machine changes it.
   // A VM item moved to another machine is not kept for it: that machine is asked for a VM of its own, or the item runs on it.
-  const saveVM = $derived(inVM || !!draft?.vm && !onMachine && agentId === draft.agentId)
+  const saveVM = $derived(inVM || project?.isolation === 'vm' || !!draft?.vm && !onMachine && agentId === draft.agentId)
+  const vmCode = $derived(inVM || !draft?.vm ? source : draft.vmFrom)
   const freshRuns = () => { onMachine = false; from = 'github' }
   // An offline capability read must not turn an existing Gaffer plan into a terminal plan.
   const canPlanChat = $derived(!!structuredAgent(machine?.capabilities, tool) || !!draft?.chat && draft.agentId === agentId && draft.tool === tool)
@@ -343,7 +345,7 @@
     event.preventDefault(); if (busy || reading) return
     const why = mode === 'project' && !projectId ? 'Choose a project.' : !agentId ? 'Choose a machine.' : idea ? ideaProblem({ idea, title, prompt }) || (prompt.trim() ? validatePrompt(tool, prompt) : null) || validateModel(model) || (dir ? validateDir(dir) : null) : !prompt.trim() ? 'Describe what the agent should do.' : validatePrompt(tool, prompt) || validateModel(model) || (dir ? validateDir(dir) : null)
     if (why) { message = offerOrder && why === validatePrompt(tool, prompt) ? 'A work order is not a prompt, so it cannot be saved here. Choose Review the work order.' : why; return }
-    if (saveVM && (inVM ? source : draft?.vmFrom) === 'folder' && !(mode === 'project' && projectId)) { message = 'Copying a folder needs a project. Choose one, or choose Latest from GitHub.'; return }
+    if (saveVM && vmCode === 'folder' && !(mode === 'project' && projectId)) { message = 'Copying a folder needs a project. Choose one, or choose Latest from GitHub.'; return }
     const retainedNativeEffort = !startNow && draft?.chat && rules.chat && draft.agentId === agentId && draft.tool === tool && draft.effort === effort
     if (effort && !efforts.includes(effort) && !retainedNativeEffort) { message = 'Choose an effort offered by this machine, or Agent default.'; return }
     if (blocker) { message = blocker; return }
@@ -351,7 +353,7 @@
     // The composer has no control for the source, so a saved Cline chat keeps its own; only a new item, or one whose machine, agent or chat choice changed, takes the account default.
     const provider = draft && draft.agentId === agentId && draft.tool === tool && draft.chat === true && rules.chat ? draft.provider ?? '' : launchSource(tool, rules.chat, machine?.capabilities, profile.defaultClineSource ?? '')
     try {
-      const saved = await saveDraft({ title: title.trim() || defaultTitle(prompt), prompt, idea, projectId: mode === 'project' ? projectId : '', agentId, dir, tool, model: model.trim(), effort, provider, ...cleanDraftOptions({ tool, isRepo: !!project?.isRepo, canChat: canPlanChat, chat, worktree: freshTree, base, trust, yolo }), vm: saveVM, vmFrom: saveVM ? (inVM ? source : draft?.vmFrom) : undefined, images, version: draft?.version ?? 0 }, draft?.id, AbortSignal.timeout(20_000))
+      const saved = await saveDraft({ title: title.trim() || defaultTitle(prompt), prompt, idea, projectId: mode === 'project' ? projectId : '', agentId, dir, tool, model: model.trim(), effort, provider, ...cleanDraftOptions({ tool, isRepo: !!project?.isRepo, canChat: canPlanChat, chat, worktree: freshTree, base, trust, yolo }), vm: saveVM, vmFrom: saveVM ? vmCode : undefined, images, version: draft?.version ?? 0 }, draft?.id, AbortSignal.timeout(20_000))
       onsaved(saved)
     } catch (e) { onerror(e); message = e instanceof TerminalError ? e.message : "Couldn't save this session. Your draft is still here." }
     finally { busy = false }

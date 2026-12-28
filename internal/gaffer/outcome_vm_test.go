@@ -1071,3 +1071,54 @@ func TestAPipelineOfAnAccountMadeAViewerMakesNoVM(t *testing.T) {
 		}
 	}
 }
+
+// A project that keeps agents to microVMs has every outcome work in them, whoever asked and however, and saves none
+// that cannot. An outcome that already works on the machine takes no more pipelines there.
+func TestAProjectThatRequiresAMicroVMNeverPlansWorkOnTheMachine(t *testing.T) {
+	r := outcomeFixture(t)
+	vms := &vmsFake{known: true, free: 2}
+	r.s.SetPipelineVMs(vms)
+	r.s.StartGoalSupervisor()
+	hub, err := r.st.CreateFolderProjectFor(r.p.UserID, store.FolderProject{Host: r.project.Host, Dir: "/work/hub", Name: "hub", IsRepo: true, Origin: "acme/hub"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	in := r.in
+	in.ProjectID = hub.ID
+	onMachine, err := r.s.CreateOutcome(r.p.UserID, in)
+	if err != nil || onMachine.EachInVM {
+		t.Fatal(onMachine.EachInVM, err)
+	}
+	hub.Isolation = store.IsolationVM
+	if _, err := r.st.UpdateFolderProjectFor(r.p.UserID, hub, hub.Version); err != nil {
+		t.Fatal(err)
+	}
+	if planned, err := r.s.DryRunOutcome(r.p.UserID, in); err != nil || !planned.EachInVM {
+		t.Fatal(planned.EachInVM, err)
+	}
+	add := AddPipelinesInput{Confirmed: true, Sessions: []OutcomeSession{{Title: "Export history", Prompt: "Add an export history page. Do not merge."}}}
+	if _, err := r.s.AddPipelines(r.p.UserID, onMachine.ID, add); err == nil || !strings.Contains(err.Error(), "hub only lets agents work in a microVM") {
+		t.Fatal(err)
+	}
+	if o := mustOutcome(t, r, onMachine.ID); len(o.Sessions) != 2 {
+		t.Fatalf("%d pipelines", len(o.Sessions))
+	}
+	vms.mu.Lock()
+	vms.known = false // VMs are off there, or its reet is too old to say
+	vms.mu.Unlock()
+	if _, err := r.s.CreateOutcome(r.p.UserID, in); err == nil || !strings.Contains(err.Error(), "has not said that it can run any") {
+		t.Fatal(err)
+	}
+	vms.mu.Lock()
+	vms.free, vms.known = 1, true
+	vms.mu.Unlock()
+	for _, ifRoom := range []bool{false, true} {
+		in.VMIfRoom = ifRoom
+		if _, err := r.s.CreateOutcome(r.p.UserID, in); err == nil || !strings.Contains(err.Error(), "1 free microVM places") {
+			t.Fatal(ifRoom, err)
+		}
+	}
+	if rows, err := r.st.GafferOutcomesFor(r.p.UserID); err != nil || len(rows) != 1 {
+		t.Fatal(len(rows), err)
+	}
+}

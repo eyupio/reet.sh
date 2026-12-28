@@ -521,7 +521,7 @@ export async function removeWorktree(target: WorktreeTarget, shown: { changed: n
 // The same cookie-only requests as terminals and Projects; an update or delete names the version it read (If-Match), and
 // a project changed since answers 409 `project_changed`. The single read and every write give the version (the ETag).
 export type WorktreeDefault = 'inherit' | 'yes' | 'no'
-export type ProjectIsolation = '' | 'worktree'
+export type ProjectIsolation = '' | 'worktree' | 'vm'
 /** Whether an isolated session starts from GitHub's latest commit for its base: 'inherit' (the account's setting), 'yes'
  *  or 'no'. The controller turns 'yes' into GitHub's own branch (origin/<base>), which the machine fetches as it makes the
  *  worktree. */

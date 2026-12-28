@@ -236,6 +236,8 @@ Claude can start an agent session in a VM the way the web does, over MCP and fro
 - **`reet_start_outcome`** takes `each_in_vm`: omitted, each pipeline gets a VM when the project has a GitHub remote,
   the machine can run VMs and there is room for all of them. `true` refuses when it cannot, and `false` is refused on a
   VM-only machine. Added pipelines follow their outcome. Factory outcomes always take the code from GitHub.
+  A project set to [Only in a microVM](projects.md#only-in-a-microvm) is treated as one on a VM-only machine is, by both
+  tools: `where: "machine"` and `each_in_vm: false` are refused, and so is a start that cannot have a VM.
 - **`reet agent session start`**, run on a machine:
 
   ```sh
@@ -361,8 +363,8 @@ share a disk or an installed tool. The Factory [shows each step](factory.md#whil
 reet makes one at a time, so other pipelines wait for their turn. A plan with more pipelines than the machine has free places is refused at approval,
 and so is one with a merge stage when the machine hands its VMs no `GH_TOKEN`. A pipeline's VM is kept while the
 pipeline is at work, then destroyed by [the rule above](#a-vm-ends-when-its-work-is-done), with anything in its clone that is not on GitHub.
-Outcomes started from a work order or a template on the web run on the machine. Over MCP `each_in_vm` decides, as [said
-above](#from-claude).
+Outcomes started from a work order or a template on the web run on the machine, unless the project is set to
+[Only in a microVM](projects.md#only-in-a-microvm). Over MCP `each_in_vm` decides, as [said above](#from-claude).
 
 ## Fenced VMs
 

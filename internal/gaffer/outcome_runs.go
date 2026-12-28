@@ -737,6 +737,9 @@ func (s *Service) planOutcome(uid int64, in OutcomeInput) (o store.GafferOutcome
 			return o, false, invalid("images", "The brief and its attached images must fit in "+strconv.Itoa(MaxOutcomePromptBytes)+" bytes together. Shorten the brief or attach fewer images.")
 		}
 	}
+	if project.Isolation == store.IsolationVM {
+		in.EachInVM = true // never on the machine itself, whoever asked
+	}
 	if in.EachInVM {
 		if err = s.vmRoom(uid, project, sessions); err != nil {
 			return o, false, err

@@ -12,6 +12,7 @@
   import { browseFolder, createFolderProject, getFolderProject, listBranches, machineModels, readiness, refusalSentence, updateFolderProject, TerminalError,
     type BrowseRepo, type BrowseResult, type FolderProject, type FolderProjectInput, type ProjectIsolation, type PullLatest, type TerminalMachine, type WorktreeDefault } from '../terminal/api'
   import { cleanPath } from '../projects'
+  import { vmChoice } from '../vmHost'
   import { cleanPolicy, policyFields, policyProblem, policyWords, samePolicy, MAX_REQUIRED_CHECKS, type PolicyFields } from '../deliveryPolicy'
   import FolderBrowser from './FolderBrowser.svelte'
   import AddFromGitHub from './AddFromGitHub.svelte'
@@ -92,6 +93,8 @@
   // A project read without its prompt (only the single read carries it) keeps its saved prompt as it is.
   const promptKnown = $derived(!editing || editing.starterPrompt !== undefined || !editing.hasStarterPrompt)
   const machine = $derived(machineFor(host))
+  // Why the machine cannot start a microVM for this project now, when its agents may work nowhere else.
+  const noVM = $derived(isolation === 'vm' ? vmChoice(machine, { repo: editing?.origin || editing?.remote || '', folder: true, project: name.trim() })?.why ?? '' : '')
   const block = $derived(browseBlock(machine))
   // svelte-ignore state_referenced_locally
   let browsing = $state(!initial && !browseBlock(machineFor(host)))
@@ -482,7 +485,7 @@
     void tick().then(() => submitButton?.focus())
   }
   const WORKTREE_WORDS: Record<WorktreeDefault, string> = { inherit: 'Use the account default', yes: 'Yes', no: 'No' }
-  const ISOLATION_WORDS: Record<ProjectIsolation, string> = { '': "Anywhere, the project's folder included", worktree: 'Only in a worktree or a microVM' }
+  const ISOLATION_WORDS: Record<ProjectIsolation, string> = { '': "Anywhere, the project's folder included", worktree: 'Only in a worktree or a microVM', vm: 'Only in a microVM' }
   const LATEST_WORDS: Record<PullLatest, string> = { inherit: 'Use the account default', yes: "GitHub's latest", no: "This machine's copy" }
   function mineLines(m: Mine): { label: string; value: string }[] {
     const out: { label: string; value: string }[] = []
@@ -519,7 +522,7 @@
       if (invalid) { failed = true; message = invalid[1]; void focusField(invalid[0]); return }
       const input = inputFor()
       if (editing && isolation && input.isRepo === false && !known.has(dir)) {
-        failed = true; message = 'reet could not check that this folder is a git repository, so it cannot keep agents to a worktree there. Try again when the machine is online.'
+        failed = true; message = 'reet could not check that this folder is a git repository, so it cannot limit where agents work there. Try again when the machine is online.'
         void focusField('dir'); return
       }
       if (editing && Object.keys(input).length === 0) { failed = false; message = 'Nothing has changed.'; return }
@@ -676,7 +679,8 @@
               </select>
               <svg class="chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M6 9l6 6 6-6" /></svg>
             </div>
-            <p class="hint" id={`${id}-isolation-hint`}>A worktree is a separate copy of the code. It keeps this folder as you left it, but is not a security boundary. Agents already running carry on, and you can still open a terminal here.</p>
+            <p class="hint" id={`${id}-isolation-hint`}>{isolation === 'vm' ? 'No agent starts on the machine itself, in a worktree or not, and one that worked there cannot be continued.' : 'A worktree is a separate copy of the code. It keeps this folder as you left it, but is not a security boundary.'} Agents already running carry on, and you can still open a terminal here.</p>
+            {#if noVM}<p class="hint warn" role="status"><span aria-hidden="true">!</span> No agent can start in this project yet. {noVM}</p>{/if}
           </div>
         {/if}
 
@@ -859,6 +863,7 @@
   .select-wrap .chev { position: absolute; right: 12px; top: 14px; pointer-events: none; }
   .machine-note, .hint, .field-note { margin: 0; font-size: 14px; line-height: 1.45; color: var(--muted); overflow-wrap: anywhere; }
   .hint a { color: var(--accent-text); }
+  .hint.warn { color: var(--warn); }
   .note-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
   .field-note { flex: 1 1 14em; min-width: 0; }
   .field-note.repo { color: var(--repo); }

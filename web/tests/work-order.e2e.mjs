@@ -42,7 +42,7 @@ const second={key:'b',title:'Export UI',prompt:'p',state:'following',note:'The r
 const steerText=`---\nreet: work-order/1\ncontinues: ${oid}\n---\n\n## Send back: Export API / code\n\nThe permission check is missing.\n\n## Tell: Export UI\n\nUse the existing CSV writer in internal/export; do not add a dependency.\n`
 const steering=[{kind:'sendBack',pipelineKey:'a',pipelineTitle:'Export API',stage:'code',stageInHand:'code',stageIndex:0,text:'The permission check is missing.',line:6},{kind:'tell',pipelineKey:'b',pipelineTitle:'Export UI',stage:'',stageInHand:'review',stageIndex:1,text:'Use the existing CSV writer in internal/export; do not add a dependency.',line:10}]
 const steerWithPipeline=steerText+'\n## Pipeline: Export endpoint\n\nAdd the endpoint.\n'
-function fixture({machines=everyAgent,reportsProject=true,withOutcome=false,crew=savedCrew,crewFails=false,accountsFail=false,two=false}={}){
+function fixture({machines=everyAgent,reportsProject=true,withOutcome=false,crew=savedCrew,crewFails=false,accountsFail=false,two=false,isolation=undefined}={}){
   const box={checks:[],approved:[],added:[],others:[],options:[],revision:3,finished:false,calls:[],refuse:{}}
   const outcome=two?{...running,images:['/home/dev/launch-uploads/ledger.png'],sessions:[...running.sessions,second]}:running
   // The outcome once pipelines were added to it. `others` are somebody else's, added just before.
@@ -51,7 +51,7 @@ function fixture({machines=everyAgent,reportsProject=true,withOutcome=false,crew
     '/api/v2/gaffer/providers':{providers:[provider],presets:[],available:true,canUseLocal:true,maxProviders:12},
     '/api/v2/gaffer/crew':crewFails?{status:500,json:{error:'The crew could not be read.'}}:{crew,saved:true,tiers:['light','standard','heavy'],defaults:{}},
     '/api/v2/gaffer/pathways':{pathways:[{id:'pw1',name:'Careful review',description:'',enabled:true,stages:[{kind:'code'},{kind:'review'}],createdAt:now,updatedAt:now},{id:'pw2',name:'Old way',description:'',enabled:false,stages:[{kind:'code'}],createdAt:now,updatedAt:now}]},
-    '/api/v2/folder-projects':{projects:reportsProject?[folder('p-billing','billing'),folder('p-reports','reports-api')]:[folder('p-billing','billing')],savedWaiting:0},
+    '/api/v2/folder-projects':{projects:reportsProject?[folder('p-billing','billing'),{...folder('p-reports','reports-api'),...(isolation?{isolation,origin:'acme/reports-api'}:{})}]:[folder('p-billing','billing')],savedWaiting:0},
     '/api/v2/settings/yolo':{allowed:true,changedBy:'owner@example.test'},
     '/api/v2/machines/a1/models':r=>{const tool=new URL(r.url()).searchParams.get('tool');return {tool,state:'listed',models:[{id:'opus',provider:''},{id:`${tool}-model`,provider:''}],more:false,source:'cli',version:'1',fetchedAt:now,checkedAt:now,reason:'',sentence:''}},
     '/api/v2/machines/a1/accounts':accountsFail?{status:500,json:{error:'The sign-ins could not be read.'}}:{state:'read',sentence:'',planLimits:false,checkedAt:now,accounts:[]},
@@ -1172,6 +1172,36 @@ try{
         await expect(dialog.getByText(/microVM/)).toHaveCount(0)
         await expect(dialog.getByRole('radiogroup',{name:'Runs',exact:true})).toHaveCount(0)
       }finally{await w.context.close()}
+    }
+    // A project that keeps its agents to microVMs: the order's review says that they are used, and approves for them. On a
+    // machine that cannot run one, a new outcome is held with the reason, and a word to work already running is not.
+    {
+      const vm=[{...everyAgent[0],capabilities:{...everyAgent[0].capabilities,vmMake:true,vmEnd:true,vmHost:{maxVMs:2,cpus:2,memoryMiB:4096,diskGiB:20,signIns:['GH_TOKEN']}}}]
+      const {f,w,dialog}=await open(1440,'light',{isolation:'vm',machines:vm})
+      try{
+        await paste(dialog,example)
+        await readFull(dialog)
+        const runs=dialog.getByRole('radiogroup',{name:'Runs',exact:true})
+        await expect(runs.getByRole('radio',{name:'In a reet microVM',exact:true})).toBeChecked()
+        await expect(runs.getByRole('radio',{name:'On the machine',exact:true})).toHaveCount(0)
+        await dialog.getByRole('button',{name:'Review 1 pipeline',exact:true}).click()
+        await dialog.getByRole('button',{name:/^Approve and start/}).click()
+        await expect.poll(()=>f.box.approved.length).toBe(1)
+        expect(f.box.approved[0]).toMatchObject({eachInVm:true})
+      }finally{await w.context.close()}
+      const off=await open(1440,'light',{isolation:'vm'})
+      try{
+        await paste(off.dialog,example)
+        await readFull(off.dialog)
+        await expect(off.dialog.getByText(/reports-api only lets agents work in a microVM\. workshop cannot run a reet microVM from here/).first()).toBeVisible()
+        await expect(off.dialog.getByRole('button',{name:'Review 1 pipeline',exact:true})).toBeDisabled()
+      }finally{await off.w.context.close()}
+      const tell=await open(1440,'light',{isolation:'vm',withOutcome:true,two:true})
+      try{
+        await paste(tell.dialog,steerText)
+        await tell.dialog.getByRole('button',{name:'Read the work order',exact:true}).click()
+        await expect(tell.page.getByRole('button',{name:'Approve 2 actions',exact:true})).toBeEnabled()
+      }finally{await tell.w.context.close()}
     }
     const added=[]
     for(const edit of [false,true]){

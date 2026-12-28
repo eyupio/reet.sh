@@ -307,6 +307,20 @@ try {
    expect(errors).toEqual([])
   } finally { await context.close() }
  }
+ // The folder of a project that keeps its agents to microVMs is not started in on the machine, however it was named.
+ {
+  const {context, dialog, posts, errors} = await open({width:1440, theme:'light', extra:able, known:[{...site, isolation:'vm'}]})
+  try {
+   await pick(dialog, {label:'No project — start in a folder'})
+   await dialog.getByRole('combobox', {name:'Folder', exact:true}).selectOption({label:'Type a path…'})
+   await dialog.getByRole('textbox', {name:'Folder path', exact:true}).fill(site.dir)
+   await say(dialog)
+   await start(dialog).click()
+   await expect(dialog.getByText(/^site only lets agents work in a microVM\./).first()).toBeVisible()
+   expect(posts).toEqual([])
+   expect(errors).toEqual([])
+  } finally { await context.close() }
+ }
  // The answer to Start is lost: the next press asks for the same start, word for word, YOLO, trust and pictures included, and
  // nothing can be changed in between. One start is held, and its page opens.
  {

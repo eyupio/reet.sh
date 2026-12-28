@@ -1,19 +1,22 @@
 <script lang="ts">
   // What one finished pipeline took. It is read when its section is opened, and again when the pipeline changes.
+  import { untrack } from 'svelte'
   import { listOutcomeDeliveries, type DeliveryFigures } from '../api'
   import { reportedCost, sentBackText, tookText, waitedText } from './deliveryFigures'
 
   let { outcome, pipeline, updatedAt }: { outcome: string; pipeline: string; updatedAt: number } = $props()
   let figures = $state<DeliveryFigures>()
   let said = $state('Reading what it took…')
+  // The page hands over new objects every few seconds: only a pipeline that is another one, or has changed, is read again.
+  const asked = $derived(JSON.stringify([outcome, pipeline, updatedAt]))
   $effect(() => {
-    void updatedAt
-    const key = pipeline, stop = new AbortController()
-    figures = undefined; said = 'Reading what it took…'
-    listOutcomeDeliveries(outcome, stop.signal).then(all => {
+    const [id, key] = JSON.parse(asked) as [string, string], stop = new AbortController()
+    const shown = untrack(() => figures)
+    if (shown?.outcome !== id || shown.pipeline !== key) { figures = undefined; said = 'Reading what it took…' }
+    listOutcomeDeliveries(id, stop.signal).then(all => {
       figures = all.find(entry => entry.pipeline === key)
       if (!figures) said = 'The activity log does not hold what this pipeline took.'
-    }, () => { if (!stop.signal.aborted) said = 'What it took could not be read.' })
+    }, () => { if (!stop.signal.aborted) { figures = undefined; said = 'What it took could not be read.' } })
     return () => stop.abort()
   })
 </script>

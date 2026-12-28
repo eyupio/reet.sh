@@ -3,29 +3,28 @@ import type { DeliveryFigures } from '../api'
 import { took } from '../terminal/starts'
 import { costList } from '../usage'
 
-const times = (n: number) => n === 1 ? 'Once' : n === 2 ? 'Twice' : `${n} times`
+const times = (n: number) => n === 1 ? 'once' : n === 2 ? 'twice' : `${n} times`
+// A log without the start may lack whatever else came before it.
+const atLeast = (d: DeliveryFigures, text: string) => d.tookMs === undefined ? `At least ${text}` : text[0].toUpperCase() + text.slice(1)
 
 export const tookText = (d: DeliveryFigures): string => d.tookMs === undefined ? 'Not known: the activity log does not hold its start' : took(d.tookMs)
 
 export function waitedText(d: DeliveryFigures): string {
-  // Without its start, the log may lack earlier waits too.
-  const whole = d.tookMs !== undefined
-  if (!d.waits) return whole ? 'None' : 'Not known'
-  return `${whole ? '' : 'At least '}${took(d.waitedMs)}${d.waits > 1 ? `, over ${d.waits} waits` : ''}`
+  if (!d.waits) return d.tookMs === undefined ? 'Not known' : 'None'
+  return atLeast(d, `${took(d.waitedMs)}${d.waits > 1 ? `, over ${d.waits} waits` : ''}`)
 }
 
 export function sentBackText(d: DeliveryFigures): string {
   const { you, agent, gaffer, gate } = d.sentBack
   const by = ([[you, 'you'], [agent, 'your agent'], [gaffer, 'the verify stage'], [gate, 'the merge check']] as const).filter(([n]) => n > 0)
   const all = you + agent + gaffer + gate
-  // As with waits, a log that begins part-way may lack some.
   if (!all) return d.tookMs === undefined ? 'Not known' : 'Never'
-  return `${times(all)}, ${by.length === 1 ? `by ${by[0][1]}` : new Intl.ListFormat('en-GB').format(by.map(([n, who]) => `${n} by ${who}`))}`
+  return atLeast(d, `${times(all)}, ${by.length === 1 ? `by ${by[0][1]}` : new Intl.ListFormat('en-GB').format(by.map(([n, who]) => `${n} by ${who}`))}`)
 }
 
-/** The cost the agents gave, and how many sessions it leaves out. */
+/** The cost the agents gave, and how many sessions it leaves out: those reported none, or reet no longer holds what they reported. */
 export function reportedCost(d: DeliveryFigures): string {
   const { sessions, costFrom, costs } = d.usage
-  if (!costFrom) return 'Not reported'
-  return `${costList(costs)}${costFrom < sessions ? `, from ${costFrom} of ${sessions} sessions. The rest did not report one` : ''}`
+  if (!costFrom) return 'None held'
+  return atLeast(d, `${costList(costs)}${costFrom < sessions ? `, from ${costFrom} of ${sessions} sessions. No cost is held for the rest` : ''}`)
 }

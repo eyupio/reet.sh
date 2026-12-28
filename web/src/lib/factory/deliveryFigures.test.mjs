@@ -26,6 +26,8 @@ test('the time and the waits are in words, and a log without the start says so',
   assert.equal(words.waitedText(delivery(partial)), 'Not known')
   assert.equal(words.waitedText(delivery({ ...partial, waitedMs: 5 * minute, waits: 1 })), 'At least 5 min')
   assert.equal(words.sentBackText(delivery(partial)), 'Not known')
+  assert.equal(words.sentBackText(delivery({ ...partial, sentBack: { you: 1, agent: 0, gaffer: 0, gate: 0 } })), 'At least once, by you')
+  assert.equal(words.reportedCost(delivery(partial, { costFrom: 3, costs: [{ currency: 'USD', micros: 1_230_000 }] })), 'At least US$1.23')
 })
 
 test('what was sent back says by whom', () => {
@@ -37,7 +39,7 @@ test('what was sent back says by whom', () => {
 })
 
 test('a cost nobody reported is not a cost of nothing', () => {
-  assert.equal(words.reportedCost(delivery()), 'Not reported')
+  assert.equal(words.reportedCost(delivery()), 'None held')
   assert.equal(words.reportedCost(delivery({}, { costFrom: 3, costs: [{ currency: 'USD', micros: 0 }] })), 'US$0.00')
-  assert.equal(words.reportedCost(delivery({}, { costFrom: 2, costs: [{ currency: 'GBP', micros: 500_000 }, { currency: 'USD', micros: 1_230_000 }] })), '£0.50 and US$1.23, from 2 of 3 sessions. The rest did not report one')
+  assert.equal(words.reportedCost(delivery({}, { costFrom: 2, costs: [{ currency: 'GBP', micros: 500_000 }, { currency: 'USD', micros: 1_230_000 }] })), '£0.50 and US$1.23, from 2 of 3 sessions. No cost is held for the rest')
 })

@@ -35,10 +35,10 @@ was stopped or failed is counted on its own line and is in no other figure.
 | Figure | Worked out from | When it is not known |
 | --- | --- | --- |
 | Time to finish | Its first stage starting, to the pipeline being done. Time in the queue before the start is not in it | The log does not hold its start |
-| Waiting for you | The time it stood waiting for an answer, a delivery review or a merge approval. Overlapping waits count once, and a stop that Gaffer decided is not one | The log begins part-way through, so earlier waits may be missing: "at least" |
+| Waiting for you | The time it stood waiting for an answer, a delivery review or a merge approval. Overlapping waits count once. A stop that Gaffer decided, or that reet moved to a backup, is not one. A wait ends when the person stops the outcome; the time until they take it up again counts as time to finish | The log begins part-way through, so earlier waits may be missing: "at least" |
 | Done first time | Finished with nothing sent back | |
 | Sent back | Every time, and by whom: you, your agent, Gaffer's verify stage or the merge gate | As for waiting |
-| Tokens and cost | What its sessions' agents reported, each session once | A session that reported none. For one removed from the history, its dated reports are used, kept for at least 90 days |
+| Tokens and cost | What its sessions' agents reported, each session once | A session that reported none, or that was removed from the history and is older than its dated reports are kept (90 days). "At least" when the log begins part-way through |
 
 - **Every figure says how many deliveries it rests on**, as in "10 of 12 reported a cost". What is missing is left out of
   the sum and named. It is never shown as 0.

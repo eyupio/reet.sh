@@ -77,7 +77,7 @@ const routesFor=box=>({'/api/v2/gaffer/crew':savedCrew,'/api/v2/machines/a1/acco
  [`/api/v2/gaffer/outcomes/${'e'.repeat(32)}/sessions`]:request=>{const input=request.postDataJSON();box.added.push(input);const o=outcomes[0];o.revision++;o.report.proposals=[];for(const item of input.sessions)o.sessions.push({key:'z',title:item.title,prompt:item.prompt,state:'waiting',note:'Waiting its turn.',updatedAt:now,stage:0,stages:item.stages.map(x=>st(x.kind,'claude','','pending'))});o.state='starting';return o},
  [`/api/v2/gaffer/outcomes/${'d'.repeat(32)}/sessions/b/retry`]:request=>{box.retries.push(request.postDataJSON());const piece=outcomes[1].sessions[1];Object.assign(piece,{state:'waiting',note:'Waiting its turn.'});outcomes[1].revision++;return outcomes[1]}})
 
-const watch=(w,box)=>w.page.on('request',r=>{if(new URL(r.url()).pathname.startsWith('/api/')&&new URL(r.url()).pathname!=='/api/v2/skill-buddy/recommendations'&&r.method()!=='GET')box.writes.push(`${r.method()} ${new URL(r.url()).pathname}`)})
+const watch=(w,box)=>w.page.on('request',r=>{if(new URL(r.url()).pathname.endsWith('/deliveries'))box.figures=(box.figures||0)+1;if(new URL(r.url()).pathname==='/api/v2/gaffer/outcomes'&&r.method()==='GET')box.outcomes=(box.outcomes||0)+1;if(new URL(r.url()).pathname.startsWith('/api/')&&new URL(r.url()).pathname!=='/api/v2/skill-buddy/recommendations'&&r.method()!=='GET')box.writes.push(`${r.method()} ${new URL(r.url()).pathname}`)})
 try {
   for(const [width,theme] of [[1440,'light'],[390,'light'],[1440,'dark']]){
     const box={writes:[],merges:[],reviews:[],added:[],retries:[],moved:[],modes:[],told:[],back:[],who:[]}
@@ -291,8 +291,12 @@ try {
       // What it took is read when its usage is opened, and says what its agents did not report.
       const spent=await row(finished,'Usage and budget'),figures=spent.getByLabel('What it took',{exact:true})
       await expect(figures).toContainText('1 h 40 min');await expect(figures).toContainText('35 min, over 3 waits');await expect(figures).toContainText('Twice, 1 by you and 1 by the merge check')
-      await expect(figures).toContainText('US$1.23, from 2 of 3 sessions. The rest did not report one')
+      await expect(figures).toContainText('US$1.23, from 2 of 3 sessions. No cost is held for the rest')
       if(process.env.REET_SHOTS){await spent.scrollIntoViewIfNeeded();await page.screenshot({path:`${process.env.REET_SHOTS}/figures-${width}-${theme}.png`})}
+      // The page reads its outcomes again every few seconds, and the figures stay as they are.
+      const figureReads=box.figures,outcomeReads=box.outcomes
+      await expect.poll(()=>box.outcomes,{timeout:15000}).toBeGreaterThan(outcomeReads+1)
+      expect(box.figures).toBe(figureReads);await expect(figures).toBeVisible()
       await spent.locator('summary').click()
       // A pipeline's own goal is not listed again among the other sessions; a session started by hand is.
       await toList()

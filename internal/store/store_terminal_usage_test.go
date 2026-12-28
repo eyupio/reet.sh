@@ -206,7 +206,7 @@ func TestSessionsUsageSaysHowManyReportedAndKeepsARemovedSession(t *testing.T) {
 	recordUsage(t, s, uid, paid.ID, TerminalUsageReport{Input: 10, Output: 1, Cached: 3, CostMicros: 40_000, CostCurrency: "USD"})
 	recordUsage(t, s, uid, removed.ID, TerminalUsageReport{Input: 20, Output: 2, CostMicros: 100_000, CostCurrency: "USD"})
 	recordUsage(t, s, uid, removed.ID, TerminalUsageReport{Input: 5, CostMicros: 160_000, CostCurrency: "USD"})
-	recordUsage(t, s, uid, unpriced.ID, TerminalUsageReport{Input: 100, Output: 50})
+	recordUsage(t, s, uid, unpriced.ID, TerminalUsageReport{Input: 100, Output: 50, Thought: 400})
 	recordUsage(t, s, uid, other.ID, TerminalUsageReport{Input: 1, CostCurrency: "GBP"})
 	if _, err := s.db.Exec(`UPDATE terminal_sessions SET state='ended' WHERE id=?`, removed.ID); err != nil {
 		t.Fatal(err)
@@ -219,7 +219,7 @@ func TestSessionsUsageSaysHowManyReportedAndKeepsARemovedSession(t *testing.T) {
 	}
 	ids := []string{paid.ID, removed.ID, unpriced.ID, other.ID, silent.ID}
 	got, err := s.SessionsUsageFor(uid, ids)
-	want := SessionsUsage{Sessions: 5, TokensFrom: 4, InputTokens: 136, OutputTokens: 53, CachedTokens: 3, CostFrom: 3, Costs: []SessionCost{{"GBP", 0}, {"USD", 200_000}}}
+	want := SessionsUsage{Sessions: 5, TokensFrom: 4, InputTokens: 136, OutputTokens: 53, CachedTokens: 3, ThoughtTokens: 400, CostFrom: 3, Costs: []SessionCost{{"GBP", 0}, {"USD", 200_000}}}
 	if err != nil || !reflect.DeepEqual(got, want) {
 		t.Fatalf("got  %+v\nwant %+v %v", got, want, err)
 	}
@@ -245,5 +245,52 @@ func TestActionEventsForReadsOnlyWhatItWasAskedFor(t *testing.T) {
 	}
 	if late, err := s.ActionEventsFor(uid, got[1].At+1, []string{"first", "second"}); err != nil || len(late) != 0 {
 		t.Fatalf("before the time asked for: %+v %v", late, err)
+	}
+}
+
+// The total holds only the agent's last count, so a count that began again is found in the dated reports.
+func TestSessionsUsageCountsACostThatBeganAgain(t *testing.T) {
+	s, uid, a, c := terminalFixture(t)
+	one := usageSession(t, s, uid, a, c, "claude", "made-up-small", "Began again")
+	costs := func() []SessionCost {
+		t.Helper()
+		u, err := s.SessionsUsageFor(uid, []string{one.ID})
+		if err != nil || u.CostFrom > 1 {
+			t.Fatalf("%+v %v", u, err)
+		}
+		return u.Costs
+	}
+	recordUsage(t, s, uid, one.ID, TerminalUsageReport{Input: 10, CostMicros: 5_000_000, CostCurrency: "USD"})
+	recordUsage(t, s, uid, one.ID, TerminalUsageReport{Input: 10, CostMicros: 100_000, CostCurrency: "USD"})
+	recordUsage(t, s, uid, one.ID, TerminalUsageReport{Input: 10, CostMicros: 30_000, CostCurrency: "GBP"})
+	if got := costs(); !reflect.DeepEqual(got, []SessionCost{{"GBP", 30_000}, {"USD", 5_100_000}}) {
+		t.Fatalf("%+v", got)
+	}
+	// Removed while its machine still had reports queued: they neither hide the earlier ones nor date a total twice.
+	two := usageSession(t, s, uid, a, c, "claude", "made-up-small", "Late")
+	recordUsage(t, s, uid, two.ID, TerminalUsageReport{Input: 100, CostMicros: 1_000_000, CostCurrency: "USD"})
+	if _, err := s.db.Exec(`UPDATE terminal_sessions SET state='ended' WHERE id=?`, two.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.ArchiveTerminalFor(uid, two.ID); err != nil {
+		t.Fatal(err)
+	}
+	recordUsage(t, s, uid, two.ID, TerminalUsageReport{Input: 7})
+	recordUsage(t, s, uid, two.ID, TerminalUsageReport{CostMicros: 1_200_000, CostCurrency: "USD"})
+	u, err := s.SessionsUsageFor(uid, []string{two.ID})
+	if err != nil || u.InputTokens != 107 || !reflect.DeepEqual(u.Costs, []SessionCost{{"USD", 1_200_000}}) {
+		t.Fatalf("late: %+v %v", u, err)
+	}
+	// Older than the dated reports are kept, and removed: what is left may be a part, so it is not given.
+	three := usageSession(t, s, uid, a, c, "claude", "made-up-small", "Old")
+	recordUsage(t, s, uid, three.ID, TerminalUsageReport{Input: 5, CostMicros: 9, CostCurrency: "USD"})
+	if _, err := s.db.Exec(`UPDATE terminal_sessions SET state='ended',created_at=? WHERE id=?`, now()-usageEventsKeep.Milliseconds()-1, three.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.ArchiveTerminalFor(uid, three.ID); err != nil {
+		t.Fatal(err)
+	}
+	if u, err := s.SessionsUsageFor(uid, []string{three.ID}); err != nil || u.Sessions != 1 || u.CostFrom != 0 || u.TokensFrom != 0 {
+		t.Fatalf("old: %+v %v", u, err)
 	}
 }

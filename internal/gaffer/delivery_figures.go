@@ -45,6 +45,11 @@ type deliveryRun struct {
 	took    int64 // the spans before it
 	partial bool  // something happened before the first start the log holds
 	waiting int64 // since when the wait in hand
+	held    bool  // that wait is an agent's question or approval, which ends only when its goal is released
+	// answer notes that Gaffer has answered a held question. The hold ends at
+	// the next look; one that lasts longer is another request, for the person.
+	answer  bool
+	stopped bool // a stage stopped, so a missing start may be one that never came about
 	done    bool
 	// decided is an agent's decision on a delivery that the log does not
 	// name: a delivery stops for one only before its merge or at its end, so
@@ -56,6 +61,7 @@ func (r *deliveryRun) wait(at int64) {
 	if r.waiting == 0 && r.began != 0 {
 		r.waiting = at
 	}
+	r.answer = false
 }
 
 // noStart notes that the log begins part-way through the pipeline: it is at work with no start before it.
@@ -63,14 +69,17 @@ func (r *deliveryRun) noStart() { r.partial = r.partial || r.began == 0 && !r.do
 
 // answered ends the wait in hand. theirs is false when Gaffer, not the person, ended it.
 func (r *deliveryRun) answered(at int64, theirs bool) {
-	if r.waiting != 0 && theirs {
+	if r.waiting != 0 && theirs && !(r.answer && at-r.waiting <= 2*heldGoalRecheck.Milliseconds()) {
 		r.WaitedMs += at - r.waiting
 		r.Waits++
 	}
-	r.waiting = 0
+	r.waiting, r.held, r.answer = 0, false, false
 }
 
 func (r *deliveryRun) sentBack(at int64, count *int, theirs bool) {
+	if !r.stopped {
+		r.noStart()
+	}
 	r.answered(at, theirs)
 	*count++
 	r.decided = false
@@ -79,8 +88,10 @@ func (r *deliveryRun) sentBack(at int64, count *int, theirs bool) {
 	}
 }
 
-// mcpAnswers are the MCP tools that settle what a pipeline waits for.
-var mcpAnswers = map[string]bool{"reet_answer_pipeline_agent": true, "reet_approve_pipeline_merge": true, "reet_move_pipeline_on": true, "reet_retry_pipeline": true}
+// mcpAnswers are the MCP tools that settle what a pipeline waits for. An answer
+// to its agent is not one: more may be waiting, and the goal's release says when
+// none is.
+var mcpAnswers = map[string]bool{"reet_approve_pipeline_merge": true, "reet_move_pipeline_on": true, "reet_retry_pipeline": true}
 
 // deliveriesIn reads an account's Factory events, oldest first, and returns
 // the figures of each pipeline that is done at the end of them.
@@ -90,12 +101,22 @@ func deliveriesIn(events []store.Event) []DeliveryFigures {
 	talks := map[string]*deliveryRun{} // by conversation, for the answers that name nothing else
 	for _, ev := range events {
 		var d struct {
-			Outcome, Pipeline, Conversation, Session, Stage, Title, By, Action, Tool, Decision string
+			Outcome, Pipeline, Conversation, Session, Stage, Title, By, Action, Tool, Decision, Choice string
 
-			Index  *int
-			Failed bool
+			Index     *int
+			Failed    bool
+			Automatic *bool
 		}
 		if json.Unmarshal([]byte(ev.Detail), &d) != nil {
+			continue
+		}
+		if ev.Action == "gaffer-outcome-following-stopped" || d.Tool == "reet_stop_outcome" {
+			// Stopped by the person: nothing is asked of them any more.
+			for _, run := range order {
+				if run.Outcome == d.Outcome {
+					run.answered(ev.At, true)
+				}
+			}
 			continue
 		}
 		run := talks[d.Conversation]
@@ -130,14 +151,24 @@ func deliveriesIn(events []store.Event) []DeliveryFigures {
 			run.uses(d.Session)
 		case "gaffer-stage-handed-over":
 			run.noStart()
-			run.answered(ev.At, true)
+			run.answered(ev.At, d.By != "auto")
 			run.uses(d.Session)
-		case "gaffer-goal-needs-you", "gaffer-goal-limit", "gaffer-goal-held", "gaffer-pipeline-waiting-delivery", "gaffer-pipeline-waiting-merge":
+		case "gaffer-goal-held":
+			run.noStart()
+			run.held = run.held || run.waiting == 0
+			run.wait(ev.At)
+		case "gaffer-goal-needs-you", "gaffer-goal-limit", "gaffer-pipeline-waiting-delivery", "gaffer-pipeline-waiting-merge":
 			run.noStart()
 			run.wait(ev.At)
 		case "gaffer-pipeline-stopped":
+			run.stopped = true
 			run.wait(ev.At)
-		case "gaffer-goal-released", "gaffer-goal-started", "gaffer-goal-access-reviewed", "gaffer-goal-controller", "gaffer-stage-rebalanced",
+			run.uses(d.Session) // it may have started, and only not been followed
+		case "gaffer-session-ended":
+			run.uses(d.Session)
+		case "gaffer-stage-rebalanced":
+			run.answered(ev.At, d.Automatic != nil && !*d.Automatic)
+		case "gaffer-goal-released", "gaffer-goal-started", "gaffer-goal-access-reviewed", "gaffer-goal-controller",
 			"gaffer-pipeline-moved-on", "gaffer-pipeline-retried", "gaffer-pipeline-merge-approved":
 			run.answered(ev.At, true)
 		case "gaffer-goal-controlled":
@@ -145,8 +176,13 @@ func deliveriesIn(events []store.Event) []DeliveryFigures {
 				run.answered(ev.At, true)
 			}
 		case "gaffer-decision":
-			if !d.Failed {
-				run.answered(ev.At, false)
+			if d.Failed {
+				break
+			}
+			again := run.held && d.Choice == "answer"
+			run.answered(ev.At, false)
+			if again {
+				run.waiting, run.held, run.answer = ev.At, true, true
 			}
 		case "gaffer-delivery-accepted":
 			run.answered(ev.At, d.By != "gaffer")
@@ -206,7 +242,7 @@ func (r *deliveryRun) uses(session string) {
 
 // deliveryEvents are the actions deliveriesIn reads.
 var deliveryEvents = []string{
-	"gaffer-stage-started", "gaffer-stage-handed-over", "gaffer-stage-rebalanced", "gaffer-decision",
+	"gaffer-outcome-following-stopped", "gaffer-session-ended", "gaffer-stage-started", "gaffer-stage-handed-over", "gaffer-stage-rebalanced", "gaffer-decision",
 	"gaffer-goal-needs-you", "gaffer-goal-limit", "gaffer-goal-held", "gaffer-goal-released", "gaffer-goal-started", "gaffer-goal-access-reviewed", "gaffer-goal-controlled", "gaffer-goal-controller",
 	"gaffer-pipeline-waiting-delivery", "gaffer-pipeline-waiting-merge", "gaffer-pipeline-merge-approved", "gaffer-pipeline-moved-on", "gaffer-pipeline-retried", "gaffer-pipeline-sent-back", "gaffer-pipeline-stopped", "gaffer-pipeline-done",
 	"gaffer-delivery-accepted", "gaffer-delivery-sent-back", "mcp-factory-control",

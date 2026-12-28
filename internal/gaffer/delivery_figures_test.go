@@ -76,7 +76,13 @@ func TestEveryAnswerEndsAWait(t *testing.T) {
 		"tried again": func(l *logged) {
 			l.add(30, "ui", "gaffer-pipeline-retried", map[string]any{"outcome": "o1", "pipeline": "p1"})
 		},
-		"a backup": func(l *logged) { l.gaffer(30, "gaffer-stage-rebalanced") },
+		"a backup": func(l *logged) { l.gaffer(30, "gaffer-stage-rebalanced", "automatic", false) },
+		"the outcome is stopped": func(l *logged) {
+			l.add(30, "ui", "gaffer-outcome-following-stopped", map[string]any{"outcome": "o1"})
+		},
+		"the outcome is stopped over MCP": func(l *logged) {
+			l.add(30, "mcp", "mcp-factory-control", map[string]any{"outcome": "o1", "pipeline": "", "tool": "reet_stop_outcome"})
+		},
 		"your agent acts": func(l *logged) {
 			l.add(30, "mcp", "mcp-factory-control", map[string]any{"outcome": "o1", "pipeline": "p1", "tool": "reet_move_pipeline_on"})
 		},
@@ -107,7 +113,12 @@ func TestWhatGafferDecidedIsNotAWaitForThePerson(t *testing.T) {
 	l := &logged{}
 	l.gaffer(10, "gaffer-stage-started", "stage", "code", "index", 0, "session", "s1")
 	l.gaffer(20, "gaffer-goal-needs-you", "conversation", "c1")
+	l.gaffer(21, "gaffer-stage-handed-over", "stage", "code", "by", "auto")
 	l.gaffer(22, "gaffer-decision", "choice", "move", "failed", false)
+	l.gaffer(23, "gaffer-goal-needs-you", "conversation", "c1")
+	l.gaffer(24, "gaffer-stage-rebalanced", "automatic", true)
+	l.gaffer(25, "gaffer-goal-needs-you", "conversation", "c1")
+	l.gaffer(26, "gaffer-stage-rebalanced") // older, by the controller itself
 	l.gaffer(30, "gaffer-goal-needs-you", "conversation", "c1")
 	l.gaffer(31, "gaffer-decision", "failed", true) // left to the person
 	l.gaffer(40, "gaffer-goal-released", "conversation", "c1")
@@ -144,6 +155,10 @@ func TestADeliveryWhoseStartIsNotInTheLogHasNoTime(t *testing.T) {
 		"a hand-over before a start": func(l *logged) {
 			l.gaffer(9, "gaffer-stage-handed-over", "stage", "code")
 			l.gaffer(10, "gaffer-stage-started", "stage", "review", "session", "s2")
+		},
+		"a send-back before a start": func(l *logged) {
+			l.gaffer(9, "gaffer-pipeline-sent-back", "stage", "code")
+			l.gaffer(10, "gaffer-stage-started", "stage", "code", "index", 0, "session", "s2")
 		},
 		"no start": func(l *logged) { l.gaffer(10, "gaffer-pipeline-waiting-merge") },
 	} {
@@ -199,5 +214,45 @@ func TestWhatAnAgentDecidedOnADeliveryIsCounted(t *testing.T) {
 	l.gaffer(40, "gaffer-pipeline-done")
 	if d := onlyDelivery(t, l); d.SentBack.Agent != 1 {
 		t.Errorf("%+v", d.SentBack)
+	}
+}
+
+// One hold can cover several requests, and is logged once: it ends when the goal is released.
+func TestAHeldGoalWaitsUntilItIsReleased(t *testing.T) {
+	for name, c := range map[string]struct {
+		answer   func(*logged)
+		released int64
+		waited   int64
+		waits    int
+	}{
+		"one of two answered over MCP": {func(l *logged) {
+			l.add(21, "mcp", "mcp-factory-control", map[string]any{"outcome": "o1", "pipeline": "p1", "tool": "reet_answer_pipeline_agent"})
+		}, 50, 30, 1},
+		"Gaffer answers, then an approval waits": {func(l *logged) { l.gaffer(25, "gaffer-decision", "choice", "answer", "failed", false) }, 50, 25, 1},
+		"Gaffer answers the only one":            {func(l *logged) { l.gaffer(25, "gaffer-decision", "choice", "answer", "failed", false) }, 25, 0, 0},
+	} {
+		l := &logged{}
+		l.gaffer(10, "gaffer-stage-started", "stage", "code", "index", 0, "session", "s1")
+		l.gaffer(20, "gaffer-goal-held", "conversation", "c1")
+		c.answer(l)
+		l.gaffer(c.released, "gaffer-goal-released", "conversation", "c1")
+		l.gaffer(60, "gaffer-pipeline-done")
+		if d := onlyDelivery(t, l); d.WaitedMs != c.waited*minute || d.Waits != c.waits {
+			t.Errorf("%s: waited %d min in %d waits", name, d.WaitedMs/minute, d.Waits)
+		}
+	}
+}
+
+// A session that started and was never followed was paid for all the same.
+func TestASessionNobodyFollowedIsCounted(t *testing.T) {
+	l := &logged{}
+	l.gaffer(10, "gaffer-stage-started", "stage", "code", "index", 0, "session", "s1")
+	l.gaffer(20, "gaffer-pipeline-stopped", "session", "s2")
+	l.gaffer(25, "gaffer-session-ended", "session", "s3")
+	l.add(30, "ui", "gaffer-pipeline-retried", map[string]any{"outcome": "o1", "pipeline": "p1"})
+	l.gaffer(31, "gaffer-stage-started", "stage", "review", "index", 1, "session", "s4")
+	l.gaffer(40, "gaffer-pipeline-done")
+	if d := onlyDelivery(t, l); len(d.sessions) != 4 {
+		t.Fatalf("sessions %v", d.sessions)
 	}
 }

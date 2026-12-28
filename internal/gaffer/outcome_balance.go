@@ -42,7 +42,7 @@ type AccountRefresher func(ctx context.Context, uid int64, machine string) error
 func (s *Service) SetAccountRefresher(r AccountRefresher) { s.refresher.Store(&r) }
 
 // refreshStale asks for a new reading when the kept one is old or missing
-// (checkedAt 0), and ignores the answer: an error leaves the old reading in
+// (checkedAt 0), or was made before an agent there stopped at its usage limit, and ignores the answer: an error leaves the old reading in
 // use. The call runs detached with the machine call's own time limit, so a
 // slow answer is still kept for the next stage; the balancer waits at most
 // balanceRefreshWait for it. Only the slot check holds a lock. One slot is
@@ -53,32 +53,63 @@ func (s *Service) SetAccountRefresher(r AccountRefresher) { s.refresher.Store(&r
 func (s *Service) refreshStale(uid int64, machine string, checkedAt int64) bool {
 	r := s.refresher.Load()
 	now := time.Now()
-	if r == nil || *r == nil || checkedAt > 0 && now.Sub(time.UnixMilli(checkedAt)) <= balanceRefreshAfter {
+	if r == nil || *r == nil {
 		return false
 	}
 	key := strconv.FormatInt(uid, 10) + "/" + machine
 	s.refreshMu.Lock()
-	if last, ok := s.refreshed[key]; ok && now.Sub(last) < balanceRefreshEvery {
+	stopped := s.limitStops[key]
+	if checkedAt > 0 && checkedAt >= stopped && now.Sub(time.UnixMilli(checkedAt)) <= balanceRefreshAfter {
 		s.refreshMu.Unlock()
 		return false
 	}
-	if s.refreshed == nil {
-		s.refreshed = map[string]time.Time{}
+	last, asked := s.refreshed[key]
+	if asked && last.at.UnixMilli() >= stopped && now.Sub(last.at) < balanceRefreshEvery {
+		select {
+		case <-last.done:
+			s.refreshMu.Unlock()
+			return false
+		default:
+			// Another stage asked and the answer is on its way: this one waits for it too.
+		}
+	} else {
+		last = accountRefresh{at: now, done: make(chan struct{})}
+		if s.refreshed == nil {
+			s.refreshed = map[string]accountRefresh{}
+		}
+		s.refreshed[key] = last
+		go func() {
+			defer close(last.done)
+			_ = (*r)(context.Background(), uid, machine)
+		}()
 	}
-	s.refreshed[key] = now
 	s.refreshMu.Unlock()
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		_ = (*r)(context.Background(), uid, machine)
-	}()
 	wait := time.NewTimer(balanceRefreshWait)
 	defer wait.Stop()
 	select {
-	case <-done:
+	case <-last.done:
 	case <-wait.C:
 	}
 	return true
+}
+
+// accountRefresh is one ask for a machine's plan figures; done closes with its answer.
+type accountRefresh struct {
+	at   time.Time
+	done chan struct{}
+}
+
+// limitStop remembers when an agent on a machine stopped at its usage limit:
+// figures read before that may show a plan with something left. It is not kept
+// through a restart, after which figures of up to balanceRefreshAfter are used.
+func (s *Service) limitStop(uid int64, machine string, at int64) {
+	key := strconv.FormatInt(uid, 10) + "/" + machine
+	s.refreshMu.Lock()
+	defer s.refreshMu.Unlock()
+	if s.limitStops == nil {
+		s.limitStops = map[string]int64{}
+	}
+	s.limitStops[key] = max(s.limitStops[key], at)
 }
 
 // planFigure is what is known of one agent's plan for one model.
@@ -89,6 +120,11 @@ type planFigure struct {
 	// percentage.
 	known bool
 	left  int
+	// resets is when the windows with nothing left have all started again, in
+	// epoch ms; zero when none is used up or the machine did not say.
+	resets int64
+	// guess is whether left comes from windows for other models only.
+	guess bool
 	// stale is whether there are figures, but too old to act on.
 	stale bool
 }
@@ -113,7 +149,7 @@ func planLeft(accounts []terminalproto.AgentAccount, tool, model string, now tim
 		}
 		name := strings.ToLower(model)
 		tightest := 100
-		current := false
+		current, unsaid := false, false
 		// Other models counts only when no other labelled window names the model.
 		named := false
 		for _, limit := range account.Limits {
@@ -137,11 +173,17 @@ func planLeft(accounts []terminalproto.AgentAccount, tool, model string, now tim
 			if !out.known || left < out.left {
 				out.known, out.left = true, left
 			}
+			if left <= 0 {
+				out.resets, unsaid = max(out.resets, limit.ResetsAt), unsaid || limit.ResetsAt == 0
+			}
 		}
 		if !current {
 			out.stale = true
 		} else if !out.known {
-			out.known, out.left = true, tightest
+			out.known, out.left, out.guess = true, tightest, true
+		}
+		if unsaid {
+			out.resets = 0
 		}
 		return out
 	}
@@ -273,20 +315,23 @@ func differentWorker(stage store.GafferOutcomeStage, choice store.GafferStageAge
 // nextUsageBackup returns the next configured choice after the current backup.
 // If the person picked a model outside the list, the list starts at the top.
 func nextUsageBackup(stage store.GafferOutcomeStage) *store.GafferStageAgent {
-	spares := store.Spares(stage.Backup, stage.More)
-	start := 0
-	for i, spare := range spares {
-		if spare.Tool == stage.Tool && spare.Model == stage.Model && spare.Provider == stage.Provider {
-			start = i + 1
-			break
-		}
-	}
-	for _, spare := range spares[start:] {
+	for _, spare := range laterSpares(stage) {
 		if differentWorker(stage, spare) {
 			return &spare
 		}
 	}
 	return nil
+}
+
+// laterSpares are the configured choices after the one the stage is on.
+func laterSpares(stage store.GafferOutcomeStage) []store.GafferStageAgent {
+	spares := store.Spares(stage.Backup, stage.More)
+	for i, spare := range spares {
+		if spare.Tool == stage.Tool && spare.Model == stage.Model && spare.Provider == stage.Provider {
+			return spares[i+1:]
+		}
+	}
+	return spares
 }
 
 // backupState says whether the stage's machine can start the agent a backup names, from the capabilities it last

@@ -144,6 +144,7 @@ func TestGafferVMStepsEndAndBeginAgainWithTheirPipeline(t *testing.T) {
 		{"started again after its session ended", "ready", ready(StartStep{State: "done", Began: 30, Ended: 40}), "starting", "starting", "", made + "agent running now-", "ready"},
 		{"its session is still there", "ready", ready(StartStep{State: "done", Began: 30, Ended: 40}), "starting", "starting", "s1", made + "agent done 30-40", "ready"},
 		{"put back in line with its microVM ready", "ready", ready(StartStep{State: "running", Began: 30, Stage: "starting"}), "starting", "waiting in line", "", made + "agent waiting", "ready"},
+		{"held for its plan with its microVM ready", "ready", ready(StartStep{State: "running", Began: 30, Stage: "starting"}), "starting", "waiting for its plan", "", made + "agent waiting", "ready"},
 		{"put back in line while its microVM is made", "preparing", making("running", 0), "starting", "waiting in line", "", "", "waiting"},
 		{"its outcome was stopped as it went back in line", "ready", ready(StartStep{State: "running", Began: 30}), "stopped", "waiting in line", "", made + "agent stopped 30-now", "ready"},
 		{"it has no steps", "ready", nil, "starting", "starting", "", "", "ready"},
@@ -161,6 +162,9 @@ func TestGafferVMStepsEndAndBeginAgainWithTheirPipeline(t *testing.T) {
 				state, inLine := strings.CutSuffix(c.state, " in line")
 				if o.State, o.Sessions[0].State, o.Sessions[0].SessionID = c.outcome, state, c.session; inLine {
 					o.Sessions[0].Place = "waiting"
+				}
+				if held, ok := strings.CutSuffix(state, " for its plan"); ok {
+					o.Sessions[0].State, o.Sessions[0].Place = held, "plan"
 				}
 				return true
 			})

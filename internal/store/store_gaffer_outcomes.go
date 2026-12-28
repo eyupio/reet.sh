@@ -251,8 +251,15 @@ type GafferOutcomeSession struct {
 	// Place is the pipeline's place among those the person lets work at once on
 	// a machine: "held" from when a stage takes one, "waiting" while it waits
 	// for one. Only an account with such a limit has those. "after" is a
-	// pipeline not in line yet, because it starts After another. Empty otherwise.
+	// pipeline not in line yet, because it starts After another, and "plan" one
+	// out of line while the plan of the agent it would start on is used up.
+	// Empty otherwise.
 	Place string `json:"place,omitempty"`
+	// PlanResets is when that plan starts again, in epoch ms, zero when the
+	// machine did not say. PlanAnyway is the request of the launch that the
+	// person had start without waiting for it.
+	PlanResets int64  `json:"planResets,omitempty"`
+	PlanAnyway string `json:"planAnyway,omitempty"`
 	// After is the key of the pipeline of this outcome that must be done before
 	// this one starts, as the person planned it. Empty starts it at once.
 	After string `json:"after,omitempty"`
@@ -440,7 +447,7 @@ func (row *GafferOutcomeSession) settleSteps(stopped bool, at int64) {
 		i = len(vm.Steps) - 1
 		vm.Steps[i] = StartStep{Name: vm.Steps[i].Name, State: "waiting"}
 	}
-	step, inLine := &vm.Steps[i], row.Place == "waiting"
+	step, inLine := &vm.Steps[i], row.Place == "waiting" || row.Place == "plan"
 	switch over := step.State == "failed" || step.State == "stopped"; {
 	case row.SessionID != "":
 		step.State, step.Stage, step.Ended = "done", "", at
@@ -778,11 +785,11 @@ func (s *Store) CreateGafferOutcomeFor(uid int64, o GafferOutcome) (GafferOutcom
 		return o, err
 	}
 	defer tx.Rollback()
-	// An outcome whose pipelines only wait, for their turn on the machine or for
-	// another pipeline, starts nothing yet: it is one of the queue, which has a limit of its own.
+	// An outcome whose pipelines only wait, for their turn on the machine, for
+	// another pipeline or for a plan to reset, starts nothing yet: it is one of the queue, which has a limit of its own.
 	var starting, open int
-	if err = tx.QueryRow(`SELECT COUNT(*),COALESCE(SUM(NOT EXISTS(SELECT 1 FROM json_each(gaffer_outcomes.data,'$.sessions') WHERE json_extract(value,'$.place') IN('waiting','after'))
- OR EXISTS(SELECT 1 FROM json_each(gaffer_outcomes.data,'$.sessions') WHERE json_extract(value,'$.state') IN('starting','advancing','waiting') AND COALESCE(json_extract(value,'$.place'),'') NOT IN('waiting','after'))),0)
+	if err = tx.QueryRow(`SELECT COUNT(*),COALESCE(SUM(NOT EXISTS(SELECT 1 FROM json_each(gaffer_outcomes.data,'$.sessions') WHERE json_extract(value,'$.place') IN('waiting','after','plan'))
+ OR EXISTS(SELECT 1 FROM json_each(gaffer_outcomes.data,'$.sessions') WHERE json_extract(value,'$.state') IN('starting','advancing','waiting') AND COALESCE(json_extract(value,'$.place'),'') NOT IN('waiting','after','plan'))),0)
  FROM gaffer_outcomes WHERE user_id=? AND json_extract(data,'$.state')='starting'`, uid).Scan(&open, &starting); err != nil {
 		return o, err
 	}

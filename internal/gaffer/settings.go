@@ -207,7 +207,9 @@ type Service struct {
 	// refresher and refreshed: see refreshStale.
 	refresher atomic.Pointer[AccountRefresher]
 	refreshMu sync.Mutex
-	refreshed map[string]time.Time
+	refreshed map[string]accountRefresh
+	// limitStops is when an agent on a machine last stopped at its usage limit, in epoch ms.
+	limitStops map[string]int64
 	// rebalancing is held for a pass of rebalanceStopped.
 	rebalancing   sync.Mutex
 	workerEnabled func() bool

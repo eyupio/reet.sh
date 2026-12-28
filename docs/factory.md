@@ -609,6 +609,19 @@ A pipeline whose machine is not connected waits for it, named on its card, and s
 however long that takes. **Stop it** in its Details if you no longer want it. A machine that is locked, was removed or has
 remote sessions off is not waited for: the pipeline fails and says why.
 
+### When a plan is used up
+
+A stage whose agent's plan has nothing left does not start only to stop. The pipeline is **Waiting for its plan**, says
+when the plan resets if the machine reports that, and starts by itself then. It holds no place meanwhile, so work on
+another agent goes on. **Start it anyway** in its Details starts that stage without waiting.
+
+reet waits only when it is sure: figures less than six hours old show 0% left for the stage's own model, and for each
+backup it has still to try. An agent without plan figures, such as one on an API key, starts as before, and so does an
+OpenCode model that is not on the Go plan. A pipeline in a microVM goes by the sign-ins in that microVM, so it is made
+first. When an agent stops at its usage limit, reet asks the machine for new figures before it starts the next stage
+there; if the machine does not answer, that stage starts as before. A stage that has already stopped is
+not taken up again for this: see [A worker reached its usage limit](#a-worker-reached-its-usage-limit).
+
 ### Start from a GitHub issue
 
 A project can show the open issues of its GitHub repository that carry one label. Edit the project, open **GitHub issues**

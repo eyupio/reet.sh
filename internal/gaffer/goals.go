@@ -573,6 +573,7 @@ func (s *Service) reviewGoal(ctx context.Context, g store.GafferGoal) {
 	}
 	workerStatus, statusErr := s.store.GafferWorkerStatusFor(g.OwnerID, g.SessionID)
 	if statusErr == nil && workerStatus.UsageLimited() {
+		s.limitStop(g.OwnerID, row.AgentID, workerStatus.At)
 		observe("needs_user", workerUsageLimitNote, heldGoalRecheck)
 		s.wakeOutcomes()
 		return

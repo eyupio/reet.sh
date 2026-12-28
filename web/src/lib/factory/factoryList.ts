@@ -34,7 +34,7 @@ export type ListRecord = {
   id: string; objective: string; projectId: string; agentId?: string; archivedAt?: number; controllerId?: number; controllerName?: string; controllerClient?: string
   sessions: {
     key: string; title: string; state: string; sessionState?: string; sessionId?: string; conversationId?: string
-    stage?: number; updatedAt: number; note?: string; unsureRequest?: string; after?: string; place?: string; vm?: { agentId?: string; host?: string; state: string; steps?: readonly { state: string }[] }; archivedAt?: number; controllerWait?: number; controllerNote?: string
+    stage?: number; updatedAt: number; note?: string; unsureRequest?: string; after?: string; place?: string; planResets?: number; vm?: { agentId?: string; host?: string; state: string; steps?: readonly { state: string }[] }; archivedAt?: number; controllerWait?: number; controllerNote?: string
     /** What the outcome list carries of a pipeline's delivery review, enough to say its status without reading the machine. */
     criteria?: readonly unknown[]; deliveries?: readonly { decision: string }[]
     stages?: { kind: string; part?: string; tool: string; model?: string; effort?: string; effortNotOffered?: string; provider?: string; tier?: string; tierWhy?: string; balanced?: string; nextUsageBackup?: string; nextUsageBackupState?: string; appliedModel?: string; agentState?: string; appliedEffort?: string; agentActiveAt?: number; agentHeldSince?: number; choiceCheck?: string; choiceNote?: string; state: string; summary?: string; closedBy?: string }[]
@@ -118,10 +118,11 @@ export function factoryItems(records: ListRecord[], goals: ReadonlyMap<string, L
         : kind === 'unavailable' ? `${host} is not connected, so nothing can start there. Try again is offered once it is back.${piece.note ? ` ${piece.note.replace(/ Try again to (start it( afresh)?|make its VM)\.$/, '')}` : ''}`
         : kind === 'checking' ? `The ${inHand.part ? `“${inHand.part}” part of the ` : ''}${stageKey(inHand)} stage’s agent finished its turn. Gaffer is checking the work before it moves on.`
         : kind === 'controller' ? piece.controllerNote || piece.note || ''
+        : kind === 'queued' && piece.place === 'plan' && (piece.planResets ?? 0) > Date.now() ? `${piece.note ?? ''} That is due ${new Date(piece.planResets!).toLocaleString([], { weekday: 'long', day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit' })}.`
         : piece.note ?? ''
       items.push({
         id: `${record.id}.${piece.key}`, sessionId: piece.sessionId ?? '', outcomeId: record.id, key: piece.key, title: piece.title, objective: record.objective, projectId: record.projectId,
-        index: index + 1, of: record.sessions.length, section: SECTIONS[kind], kind, chip: decision?.kind === 'usage_limit' ? 'Usage limit' : decision?.need.problem ? 'Review failed' : forMachine ? `Waiting for ${host}` : CHIPS[kind],
+        index: index + 1, of: record.sessions.length, section: SECTIONS[kind], kind, chip: decision?.kind === 'usage_limit' ? 'Usage limit' : decision?.need.problem ? 'Review failed' : forMachine ? `Waiting for ${host}` : kind === 'queued' && piece.place === 'plan' ? 'Waiting for its plan' : CHIPS[kind],
         why,
         ...(decision ? { need: controller ? { why: decision.need.why, choices: QUIET_CHOICES } : decision.need } : kind === 'unwatched' ? { need: { ...UNWATCHED, why } } : kind === 'blocked' ? { need: { why, choices: BLOCKED } } : {}),
         ...(controller ? { controller } : {}),

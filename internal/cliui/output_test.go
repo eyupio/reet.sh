@@ -82,6 +82,7 @@ func TestCancellingOutputWorkKeepsTheRendererAlive(t *testing.T) {
 	started := make(chan struct{})
 	runOutputProgram = func(ctx context.Context, _ io.Reader, _ io.Writer, m outputModel) (outputModel, error) {
 		next, _ := m.Update(tea.KeyPressMsg{Code: tea.KeyEscape})
+		next, _ = next.(outputModel).Update(tea.KeyPressMsg{Code: 'y', Text: "y"})
 		m = next.(outputModel)
 		if err := ctx.Err(); err != nil {
 			t.Fatalf("renderer context was cancelled with the work: %v", err)
@@ -102,5 +103,46 @@ func TestCancellingOutputWorkKeepsTheRendererAlive(t *testing.T) {
 	})
 	if err != nil || quit || code != 130 {
 		t.Fatalf("code=%d quit=%v err=%v", code, quit, err)
+	}
+}
+
+func TestARunningCommandIsCancelledOnlyWhenAsked(t *testing.T) {
+	esc, enter := tea.KeyPressMsg{Code: tea.KeyEscape}, tea.KeyPressMsg{Code: tea.KeyEnter}
+	letter := func(r rune) tea.KeyPressMsg { return tea.KeyPressMsg{Code: r, Text: string(r)} }
+	ctrlC := tea.KeyPressMsg{Code: 'c', Mod: tea.ModCtrl}
+	for _, tc := range []struct {
+		name      string
+		keys      []tea.KeyPressMsg
+		cancelled bool
+		quits     bool // once the command has stopped
+	}{
+		{"Enter", []tea.KeyPressMsg{enter}, false, false},
+		{"Escape alone", []tea.KeyPressMsg{esc}, false, false},
+		{"Escape, Enter", []tea.KeyPressMsg{esc, enter}, false, false},
+		{"Escape, y", []tea.KeyPressMsg{esc, letter('y')}, true, false},
+		{"q, n", []tea.KeyPressMsg{letter('q'), letter('n')}, false, false},
+		{"q, y", []tea.KeyPressMsg{letter('q'), letter('y')}, true, true},
+		{"Ctrl+C", []tea.KeyPressMsg{ctrlC}, true, false},
+	} {
+		cancelled := false
+		m := outputModel{width: 60, height: 12, running: true, buf: newOutputBuffer(), cancel: func() { cancelled = true }}
+		for _, k := range tc.keys {
+			var cmd tea.Cmd
+			if m, cmd = updateOutput(m, k); cmd != nil {
+				t.Fatalf("%s: left the view while the command was running", tc.name)
+			}
+		}
+		if cancelled != tc.cancelled {
+			t.Fatalf("%s: cancelled=%v", tc.name, cancelled)
+		}
+		m, cmd := updateOutput(m, outputResult{})
+		if m.asking != "" || (cmd != nil) != tc.quits || m.quit != tc.quits {
+			t.Fatalf("%s: asking=%q quit=%v", tc.name, m.asking, m.quit)
+		}
+	}
+	m := outputModel{width: 60, height: 12, running: true, buf: newOutputBuffer()}
+	m, _ = updateOutput(m, esc)
+	if !strings.Contains(m.View().Content, "Cancel it?") {
+		t.Fatal(m.View().Content)
 	}
 }

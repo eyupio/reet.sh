@@ -72,7 +72,23 @@ Enroll a machine and manage its local agent.
 - `reet agent disk-housekeeping status` — See the local cleanup policy and latest report or removal.
 - `reet agent session start` — Press e to add --project, --folder or --repo and --agent; starts in a reet microVM unless --on-machine.
 - `reet agent session list` — Sessions running on this machine and in its reet microVMs; reet agent session end ID ends one.
-- `reet agent vm status` — Whether this machine can host VMs, its limits and its VMs; on, off, limits, start, stop and destroy change them, start enrols a new VM under this machine, prepare makes the template they start as, signin names the keys and tokens each VM is handed, and setup asks about each of those steps in turn.
+- `reet agent vm` — Set up reet microVMs on this machine, then start, stop and look after them.
+    - `reet agent vm setup` — Asks about each step in turn: turning VMs on, making the template, the sign-ins and the fence.
+    - `reet agent vm status` — What this machine is missing, its limits, its template and its VMs.
+    - `reet agent vm prepare` — Make the template new reet microVMs start as, which takes several minutes; add --agent NAME or --setup FILE to choose what is in it.
+    - `reet agent vm start` — Add the VM's name; a new name makes a VM and enrols it under this machine.
+    - `reet agent vm stop` — Add the VM's name; its disk is kept.
+    - `reet agent vm destroy` — Add the VM's name and --confirm; deletes its disk for good.
+    - `reet agent vm signin claude` — Sign in to Claude here once for every fenced VM.
+    - `reet agent vm signin set` — Add a name such as GH_TOKEN; its value is asked for next and is not shown.
+    - `reet agent vm signin remove` — Add the name of the sign-in VMs should no longer be handed.
+    - `reet agent vm limits` — Add --vms, --cpus, --memory-mib or --disk-gib with a number; with none, shows the limits.
+    - `reet agent vm on` — Let reet start VMs on this machine.
+    - `reet agent vm off` — Start no more VMs here; those running keep running.
+    - `reet agent vm only on` — Start agents in VMs and nowhere else on this machine; change on to off to undo it.
+    - `reet agent vm fence on` — Start VMs with no network of their own and stand-in keys; change on to off to undo it.
+    - `reet agent vm allow list` — The hosts a fenced VM may reach.
+    - `reet agent vm allow add` — Add a host fenced VMs may reach; change add to remove to undo it.
 - `reet agent follow-moves status` — Whether this machine follows a moved controller; on or off changes it.
 - `reet agent terminal status` — This machine's terminal access; setup, enable or disable changes it.
 - `reet agent service status` — The system service that keeps the agent running; install or uninstall changes it.

@@ -69,7 +69,7 @@ func TestHomeNeverSuppliesApprovalAndHelpCannotTakeABackup(t *testing.T) {
 	visit = func(commands []Command) {
 		for _, c := range commands {
 			for _, arg := range c.Args {
-				if arg == "--yes" || arg == "--apply" {
+				if arg == "--yes" || arg == "--apply" || arg == "--confirm" {
 					t.Fatalf("%s supplies consent", c.Name)
 				}
 			}
@@ -322,5 +322,57 @@ func TestNewCatalogueEntriesOnlyRead(t *testing.T) {
 		if strings.Contains(ref.String(), "- "+bare+" ") {
 			t.Fatalf("%s would run bare from home", bare)
 		}
+	}
+}
+
+func TestHomeSearchReachesTheVMCommandsAndEnterAsksForTheirArguments(t *testing.T) {
+	m := newHome("dev")
+	m.colour = false
+	m, _ = homeKey(m, "/")
+	for _, r := range "vm prepare" {
+		m, _ = homeKey(m, string(r))
+	}
+	if items := m.items(); len(items) != 1 || items[0].Name != "agent vm prepare" {
+		t.Fatal(items)
+	}
+	m, cmd := homeKey(m, "enter")
+	if !m.editing || m.choice != nil {
+		t.Fatal("Enter ran a command that changes the machine without showing its arguments")
+	}
+	if view := m.View().Content; !strings.Contains(view, "agent vm prepare") || !strings.Contains(view, "--setup FILE") {
+		t.Fatal(view)
+	}
+	// Escape goes back to the search, not to a search for the arguments.
+	m, _ = homeKey(m, "esc")
+	if m.editing || !m.searching || m.query != "vm prepare" || m.input.Value() != "vm prepare" {
+		t.Fatal(m.query, m.input.Value())
+	}
+	m, _ = homeKey(m, "enter")
+	for _, r := range "--agent claude" {
+		m, _ = homeKey(m, string(r))
+	}
+	m, cmd = homeKey(m, "enter")
+	if cmd == nil || !slices.Equal(m.choice, []string{"agent", "vm", "prepare", "--agent", "claude"}) {
+		t.Fatal(m.choice)
+	}
+}
+
+func TestVirtualMachinesIsAMenuWithItsOwnHelp(t *testing.T) {
+	m := newHome("dev")
+	m.cursor = slices.IndexFunc(m.entries, func(c Command) bool { return c.Name == "agent vm" })
+	m, cmd := homeKey(m, "enter")
+	if cmd != nil || m.title != "Virtual machines" || m.entries[0].Name != "agent vm setup" {
+		t.Fatal("Virtual machines did not open its commands")
+	}
+	for i, c := range m.entries {
+		at := m
+		at.cursor = i
+		if at, _ = homeKey(at, "?"); !slices.Equal(at.choice, []string{"agent", "vm", "--help"}) {
+			t.Fatal(c.Name, at.choice)
+		}
+	}
+	m, cmd = homeKey(m, "enter")
+	if cmd == nil || !slices.Equal(m.choice, []string{"agent", "vm", "setup"}) {
+		t.Fatal(m.choice)
 	}
 }

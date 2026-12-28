@@ -10,6 +10,7 @@ import (
 	"charm.land/bubbles/v2/textinput"
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
+	"github.com/charmbracelet/x/ansi"
 )
 
 type menuState struct {
@@ -55,17 +56,33 @@ func (m homeModel) items() []Command {
 	if m.query == "" {
 		return m.entries
 	}
-	var all, result []Command
-	for _, c := range Commands() {
-		all = append(all, c)
-		all = append(all, c.Children...)
-	}
-	for _, c := range all {
-		if strings.Contains(strings.ToLower(c.Name+" "+c.Title+" "+c.Summary+" "+strings.Join(c.Args, " ")), strings.ToLower(m.query)) {
-			result = append(result, c)
+	var result []Command
+	var visit func([]Command)
+	visit = func(commands []Command) {
+		for _, c := range commands {
+			if strings.Contains(strings.ToLower(c.Name+" "+c.Title+" "+c.Summary+" "+strings.Join(c.Args, " ")), strings.ToLower(m.query)) {
+				result = append(result, c)
+			}
+			visit(c.Children)
 		}
 	}
+	visit(Commands())
 	return result
+}
+
+// edit opens the selected command's arguments, with room to type the next one.
+func (m homeModel) edit(c Command) (homeModel, tea.Cmd) {
+	m.editing = true
+	m.problem = ""
+	m.input.Prompt = c.Args[0] + " "
+	m.input.SetWidth(max(m.width-len(m.input.Prompt)-2, 1))
+	value := QuoteArgs(c.Args[1:])
+	if value != "" {
+		value += " "
+	}
+	m.input.SetValue(value)
+	m.input.CursorEnd()
+	return m, m.input.Focus()
 }
 
 func (m homeModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
@@ -92,8 +109,15 @@ func (m homeModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			switch key {
 			case "esc":
 				m.editing = false
-				m.input.Blur()
 				m.problem = ""
+				if m.searching { // The search it was opened from is still there.
+					m.input.Prompt = "/ "
+					m.input.SetWidth(max(m.width-6, 1))
+					m.input.SetValue(m.query)
+					m.input.CursorEnd()
+					return m, nil
+				}
+				m.input.Blur()
 				return m, nil
 			case "enter":
 				args, err := SplitArgs(m.input.Value())
@@ -166,16 +190,14 @@ func (m homeModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				if c.Args[0] == "backup" {
 					m.choice = []string{"backup", "--help"}
 				}
+				if strings.HasPrefix(c.Name, "agent vm") { // start, stop and signin read --help as a missing name
+					m.choice = []string{"agent", "vm", "--help"}
+				}
 				return m, tea.Quit
 			}
 		case "e":
 			if len(items) > 0 {
-				m.editing = true
-				m.problem = ""
-				m.input.Prompt = items[m.cursor].Args[0] + " "
-				m.input.SetWidth(max(m.width-len(m.input.Prompt)-2, 1))
-				m.input.SetValue(QuoteArgs(items[m.cursor].Args[1:]))
-				return m, m.input.Focus()
+				return m.edit(items[m.cursor])
 			}
 		case "enter":
 			if len(items) > 0 {
@@ -190,6 +212,8 @@ func (m homeModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 					m.searching = false
 					m.query = ""
 					m.input.Blur()
+				} else if c.Edit {
+					return m.edit(c)
 				} else {
 					m.choice = append([]string{}, c.Args...)
 					return m, tea.Quit
@@ -210,6 +234,12 @@ func (m homeModel) View() tea.View {
 			rows = append(rows, "Arguments · "+m.items()[m.cursor].Title, m.input.View())
 			if m.problem != "" {
 				rows = append(rows, styled(m.problem, "fail", m.colour))
+			}
+			if m.height >= 14 {
+				rows = append(rows, "")
+				for _, line := range strings.Split(ansi.Wrap(m.items()[m.cursor].Summary, m.width, ""), "\n") {
+					rows = append(rows, styled(line, "muted", m.colour))
+				}
 			}
 			if m.height >= 10 {
 				rows = append(rows, "", "Quoted words only; no shell expansion.")
@@ -341,9 +371,16 @@ func SplitArgs(s string) ([]string, error) {
 	return args, nil
 }
 
+// plainArg is what a word may hold and be shown without quotes.
+const plainArg = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_./:=,@%+"
+
 func QuoteArgs(args []string) string {
 	var words []string
 	for _, arg := range args {
+		if arg != "" && strings.Trim(arg, plainArg) == "" {
+			words = append(words, arg)
+			continue
+		}
 		words = append(words, "'"+strings.ReplaceAll(arg, "'", "'\\''")+"'")
 	}
 	return strings.Join(words, " ")

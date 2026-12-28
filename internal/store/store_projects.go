@@ -1422,6 +1422,37 @@ func (s *Store) WorktreeSourceDir(uid int64, agent, repo, token string) (string,
 	return dir, true, nil
 }
 
+// WorktreeSessionDirs returns the folders that the session a worktree was made for was started in. It is for a worktree
+// that WorktreeSourceDir cannot place, as when the folder is a link and the worktree has the name of what it leads to.
+func (s *Store) WorktreeSessionDirs(uid int64, agent, token string) ([]string, error) {
+	if !terminalproto.ValidRunToken(token) {
+		return nil, nil
+	}
+	rows, err := s.db.Query(`SELECT o.parameters FROM terminal_sessions t JOIN terminal_operations o ON o.user_id=t.user_id AND o.agent_id=t.agent_id AND o.session_id=t.id AND o.kind='create'
+		WHERE t.user_id=? AND t.agent_id=? AND t.worktree_path LIKE ?`, uid, agent, "%/"+token)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var dirs []string
+	for rows.Next() {
+		var raw string
+		var in terminalproto.Create
+		if err := rows.Scan(&raw); err != nil {
+			return nil, err
+		}
+		if json.Unmarshal([]byte(raw), &in) != nil {
+			continue
+		}
+		dirs = append(dirs, path.Clean(in.Dir))
+		with, _ := terminalproto.ParseWith(in.With)
+		for _, d := range with {
+			dirs = append(dirs, path.Clean(d.Dir))
+		}
+	}
+	return dirs, rows.Err()
+}
+
 // repoFolder is dir, or the nearest folder above it, that a repository's slug
 // names: a session may have been started in a folder within its repository. A
 // folder inside a reet worktree is not where the worktree came from.

@@ -4,6 +4,7 @@ import (
 	"errors"
 
 	"github.com/eyupio/reet.sh/internal/gaffer"
+	"github.com/eyupio/reet.sh/internal/store"
 	"github.com/eyupio/reet.sh/internal/terminalbroker"
 	"github.com/eyupio/reet.sh/internal/terminalproto"
 )
@@ -114,7 +115,7 @@ func (s *server) outcomeAgentMissing(uid int64, in gaffer.OutcomeInput) string {
 		return ""
 	}
 	project, err := s.st.FolderProjectFor(uid, in.ProjectID)
-	if err != nil {
+	if err != nil || project.Isolation == store.IsolationVM { // such a project's pipelines always work in microVMs
 		return ""
 	}
 	caps, err := s.st.RemoteCapabilitiesFor(uid, project.Host)

@@ -194,7 +194,7 @@
  // The repository on GitHub of a saved project, which a VM clones for itself: where reet cloned it from, or what its
  // machine reported of the folder.
  const projectRepo = $derived(pickedProject?.origin || pickedProject?.remote || '')
- const runs = $derived(vms ? vmChoice(machine, { repo: githubVisible ? 'github' : projectRepo, folder: !!pickedProject && !githubVisible, project: pickedProject?.name }) : undefined)
+ const runs = $derived.by(() => vms ? vmChoice(machine, { repo: githubVisible ? 'github' : projectRepo, folder: !!pickedProject && !githubVisible, project: pickedProject?.name, agentIn: pickedProject ?? (folderVisible ? repoProjectAt(allProjects, agentId, dir) ?? undefined : undefined) }) : undefined)
  // Where the VM's code comes from; it goes back to the choice's own pick when the machine or project changes.
  let from = $state<RunsSource>(was?.from ?? 'github')
  // The machine and project are those that the form was filled in with, and neither was ever changed.
@@ -708,7 +708,7 @@
  // A pick for a project that no longer fits (another machine, another main project) is simply not in withChosen, so nothing resets it.
  const MAX_WITH = 4
  let withPicks = $state<Record<string, 'change' | 'reference' | undefined>>(Object.fromEntries(was?.with.map(p => [p.projectId, p.label]) ?? []))
- const withOffered = $derived(usingProject && !savedInVM && !structured && machine?.capabilities?.with ? allProjects.filter(p => p.id !== pickedProject?.id && p.host === machine.agentId && (launchesInWorktree || !p.isolation)) : [])
+ const withOffered = $derived(usingProject && !savedInVM && !structured && machine?.capabilities?.with ? allProjects.filter(p => p.id !== pickedProject?.id && p.host === machine.agentId && p.isolation !== 'vm' && (launchesInWorktree || !p.isolation)) : [])
  const withChosen = $derived(withOffered.filter(p => withPicks[p.id]).slice(0, MAX_WITH))
  // Those of the start before that are picked yet but cannot be, as one that is no project any more.
  const withLeft = $derived(blocked || projectBlocked ? 0 : was?.with.filter(p => withPicks[p.projectId] && p.projectId !== pickedProject?.id && !withChosen.some(c => c.id === p.projectId)).length ?? 0)
@@ -837,6 +837,7 @@
  // A mistake the dialog already shows stops a start where it stands, with the field it is in.
  function mistaken(): boolean {
   if (githubVisible && !ghParsed) { ghLeft = true; failed = true; invalidMessage = true; message = ghRepo.trim() ? 'Write the repository as owner/name, or paste its github.com link.' : 'Choose a repository, or type owner/name.'; field('gh-repo')?.focus(); return true }
+  if (!kept && runs?.only && !runs.offer) { failed = true; invalidMessage = true; message = runs.why; return true }
   if (inVM && !kept && pickOff) { failed = true; invalidMessage = true; message = pickOff; form?.querySelector<HTMLElement>(`[name="${CSS.escape(`${id}-from`)}"]:enabled`)?.focus(); return true }
   const invalid = modelError ? ['model', modelError] : effortError ? ['effort', effortError] : dirError ? ['dir', dirError] : promptError ? ['prompt', promptError] : null
   if (invalid) { failed = true; message = invalid[1]!; invalidMessage = true; field(invalid[0]!)?.focus(); return true }

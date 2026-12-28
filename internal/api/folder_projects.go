@@ -163,7 +163,8 @@ type folderProjectInput struct {
 	DeliveryPolicy *store.DeliveryPolicy `json:"deliveryPolicy"`
 	// IssueLabel is the GitHub label whose open issues wait on the Factory page ("" turns that off).
 	IssueLabel *string `json:"issueLabel"`
-	// Isolation is where an agent may work: anywhere ("") or only in a worktree or a microVM ("worktree").
+	// Isolation is where an agent may work: anywhere (""), only in a worktree or a microVM ("worktree"), or only in a
+	// microVM ("vm").
 	Isolation *string `json:"isolation"`
 }
 
@@ -307,7 +308,7 @@ func machineLabel(names map[string]string, host string) string {
 // enrollment id, matched exactly; p.Dir comes back cleaned. saved is the
 // project being updated (nil on create): its own machine and folder stay
 // acceptable after the machine is forgotten; anything else on it does not.
-func (s *server) checkFolderProject(names map[string]string, p *store.FolderProject, saved *store.FolderProject) *projectRefusal {
+func (s *server) checkFolderProject(uid int64, names map[string]string, p *store.FolderProject, saved *store.FolderProject) *projectRefusal {
 	dir, err := store.CleanProjectDir(p.Dir)
 	if err != nil {
 		return &projectRefusal{422, "invalid_dir", "dir", sentenceFolderDir, ""}
@@ -340,10 +341,15 @@ func (s *server) checkFolderProject(names map[string]string, p *store.FolderProj
 		return &projectRefusal{422, "invalid_delivery_policy", "deliveryPolicy", fmt.Sprintf("List at most %d required checks, one per line, each a name of up to 100 bytes of plain text.", store.MaxRequiredChecks), ""}
 	}
 	if !store.ValidIsolation(p.Isolation) {
-		return &projectRefusal{422, "invalid_isolation", "isolation", "Choose where agents may work: anywhere, or only in a worktree.", ""}
+		return &projectRefusal{422, "invalid_isolation", "isolation", "Choose where agents may work: anywhere, only in a worktree or a microVM, or only in a microVM.", ""}
 	}
 	if p.Isolation != "" && !p.IsRepo {
-		return &projectRefusal{422, "isolation_needs_git", "isolation", "Only a git repository can have worktrees, so agents here cannot be kept to one. Let them work anywhere, or choose a repository's folder.", ""}
+		return &projectRefusal{422, "isolation_needs_git", "isolation", "Only a git repository can keep agents to a worktree or a microVM. Let them work anywhere, or choose a repository's folder.", ""}
+	}
+	if p.Isolation == store.IsolationVM {
+		if _, _, onVM := s.vmHostOf(uid, p.Host); onVM {
+			return &projectRefusal{422, "isolation_in_vm", "isolation", "This project is already on a microVM, so its agents work in one.", ""}
+		}
 	}
 	if label := strings.TrimSpace(p.IssueLabel); label != "" && !terminalproto.ValidIssueLabel(label) {
 		return &projectRefusal{422, "invalid_issue_label", "issueLabel", "Name one GitHub label: up to 50 characters, without a comma.", ""}
@@ -650,7 +656,7 @@ func (s *server) folderProjectCreate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	p := in.apply(store.FolderProject{})
-	if refusal := s.checkFolderProject(names, &p, nil); refusal != nil {
+	if refusal := s.checkFolderProject(uid, names, &p, nil); refusal != nil {
 		refusal.write(w)
 		return
 	}
@@ -711,7 +717,7 @@ func (s *server) folderProjectUpdate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	p := in.apply(current)
-	if refusal := s.checkFolderProject(names, &p, &current); refusal != nil {
+	if refusal := s.checkFolderProject(uid, names, &p, &current); refusal != nil {
 		refusal.write(w)
 		return
 	}

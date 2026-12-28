@@ -117,6 +117,14 @@ try {
    await where().scrollIntoViewIfNeeded()
    await page.screenshot({path:`${process.env.REET_UI_SCREENSHOTS}/isolation.png`})
   }
+  // Kept to microVMs, on a machine that cannot run one: it can be saved, and says that nothing can start until then.
+  await expect(dialog(page).getByText(/No agent can start in this project yet/)).toHaveCount(0)
+  await where().selectOption('vm')
+  await expect(where()).toHaveAccessibleDescription(/No agent starts on the machine itself/)
+  await expect(dialog(page).getByText(/No agent can start in this project yet\. .*microVM/)).toBeVisible()
+  if (process.env.REET_UI_SCREENSHOTS) await page.screenshot({path:`${process.env.REET_UI_SCREENSHOTS}/isolation-vm.png`})
+  await dialog(page).getByRole('button', {name:'Save changes'}).click()
+  await expect.poll(() => patches.at(-1)).toEqual({isolation:'vm'})
   // (The browser reports the refused save itself.)
   expect(errors.filter(e => !e.includes('422'))).toEqual([])
   await context.close()

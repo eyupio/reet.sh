@@ -699,6 +699,18 @@ test('a project on GitHub at a machine that runs reet microVMs starts in one, un
   // A machine set to VM only starts agents nowhere else, whatever was chosen before.
   const insists = [machine('m-studio', 'studio', { ...able, vmHost: { ...able.vmHost, only: true } }), ...machines.slice(1)]
   assert.equal(inMicroVM(choice({ onMachine: true }), list, insists), true)
+  // Nor does a project that keeps its agents to microVMs. With no microVM to be had, Start says why; beside another
+  // project, both would need one.
+  const held = [{ ...list[0], isolation: 'vm' }, ...list.slice(1)]
+  assert.equal(inMicroVM(choice({ onMachine: true }), held, all), true)
+  assert.equal(startable(choice({ onMachine: true }), held, all), startable(choice(), list, all))
+  assert.match(startable(choice(), held, machines), /^reet only lets agents work in a microVM\. studio cannot run a reet microVM from here\./)
+  // Without that setting a mixed start goes ahead as it always has, a VM-only machine among them.
+  const free = [list[0], { ...site, host: 'm-laptop' }]
+  const mixed = [insists[0], machine('m-laptop', 'laptop')]
+  assert.equal(startable(choice({ projectIds: free.map(p => p.id) }), free, mixed), null)
+  const pair = [held[0], { ...notes, host: 'm-studio', remote: '' }]
+  assert.match(startable(choice({ projectIds: pair.map(p => p.id) }), pair, all), /^reet only lets agents work in a microVM\. ./)
 
   // The microVM always works in a fresh clone, so there is no worktree to choose: the branch, and what is cloned.
   const parts = sentence(choice(), list, all, 'feature')

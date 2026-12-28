@@ -114,6 +114,12 @@ export function sessionMachines<M extends { agentId: string; host: string; gone?
   return [...machines, ...(vms ?? []).filter(vm => used.has(vm.agentId)).map(vm => ({ ...vm, host: `${vm.host.slice(vm.host.indexOf('.') + 1)} · reet microVM${vm.gone ? ', destroyed' : ''}` }))]
 }
 
+type AgentPlace = { name: string; isolation?: '' | 'worktree' | 'vm' }
+/** What a project's setting says of where its agents may work, for a choice it takes away; '' when it takes none. */
+export function isolationRule(project: AgentPlace | undefined): string {
+  return !project?.isolation ? '' : `${project.name} only lets agents work in ${project.isolation === 'vm' ? 'a microVM' : 'a worktree or a microVM'}.`
+}
+
 export type RunsSource = 'github' | 'folder'
 export type VMChoice = { offer: boolean; only?: true; why: string; line: string; /** How many VM places are taken, said under the line; `full` when no other fits. */ use?: { text: string; full: boolean }; sources: { id: RunsSource; label: string; off?: string }[]; from: RunsSource }
 
@@ -122,19 +128,21 @@ export type VMChoice = { offer: boolean; only?: true; why: string; line: string;
  * exactly when offered), the line under the choice, and where the code may come from. Nothing without a machine.
  * `what.repo` is the project's GitHub remote, `what.folder` whether its folder may be copied in, `what.pipelines` a
  * Factory start (which clones), `what.project` the name used in the no-remote sentence. `what.shell` a plain terminal,
- * which may start in an empty VM with no code at all, and from which nothing comes back.
+ * which may start in an empty VM with no code at all, and from which nothing comes back. `what.agentIn` is the project an
+ * agent would work in: one that keeps its agents to microVMs leaves the machine itself no choice, wherever it is.
  */
-export function vmChoice(machine: { host: string; capabilities?: Capabilities } | undefined, what: { repo: string; folder: boolean; pipelines?: boolean; shell?: boolean; project?: string }): VMChoice | undefined {
+export function vmChoice(machine: { host: string; capabilities?: Capabilities } | undefined, what: { repo: string; folder: boolean; pipelines?: boolean; shell?: boolean; project?: string; agentIn?: AgentPlace }): VMChoice | undefined {
   if (!machine) return undefined
   const caps = machine.capabilities
   const report = caps?.vmHost
   const host = machine.host
-  const only = report?.only ? { only: true as const } : {}
+  const held = what.agentIn?.isolation === 'vm' ? isolationRule(what.agentIn) : ''
+  const only = report?.only || held ? { only: true as const } : {}
   const sources: VMChoice['sources'] = []
   if (what.repo || what.folder) sources.push({ id: 'github', label: 'Latest from GitHub', ...(what.repo ? {} : { off: `${what.project ?? 'This project'} has no GitHub remote.` }) })
   if (what.folder) sources.push({ id: 'folder', label: 'Copy my folder', ...(caps?.vmHost?.copy ? {} : { off: caps?.projectWork ? `Run reet agent vm prepare on ${host} again to copy folders into VMs.` : `Update reet on ${host} to copy folders into VMs.` }) })
   const from = sources.find(s => !s.off)?.id ?? 'github'
-  const no = (why: string): VMChoice => ({ offer: false, ...only, why, line: why, sources, from })
+  const no = (reason: string): VMChoice => { const why = held ? `${held} ${reason}` : reason; return { offer: false, ...only, why, line: why, sources, from } }
   if (!report) {
     const off = vmHostOff(caps)
     return no(off === 'off' ? `VMs are off on ${host}. Turn them on there with reet agent vm on to start in a reet microVM.`
@@ -152,6 +160,7 @@ export function vmChoice(machine: { host: string; capabilities?: Capabilities } 
   let line = `A fresh reet microVM from this machine's template. Nothing else on ${host} is visible to it.`
   if (!(report.signIns ?? []).includes('GH_TOKEN')) line += ' Its microVMs are handed no GitHub sign-in, so only a public repository can be cloned and nothing can be pushed.'
   if (report.only) line += ` ${host} is set to VM only, so agents start there in a reet microVM and not on the machine itself.`
+  else if (held) line += ` ${held}`
   const taken = vmUse(report)
   const use = taken && { use: { text: vmFullLine(host, report) || `${taken.running} of ${taken.max} reet microVMs running on ${host}.`, full: taken.full } }
   return { offer: true, ...only, why: '', line, ...use, sources, from }

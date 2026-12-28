@@ -46,7 +46,7 @@ Every reply is `Cache-Control: no-store`. `projects` stays a reserved hosted use
 | Folder | an absolute path of at most 4,096 bytes, saved cleaned |
 | Base branch | blank or a valid git branch name of at most 255 bytes |
 | Worktree for each session | `inherit` (the account default), `yes` or `no` |
-| Where agents may work | blank (anywhere) or `worktree`, only on a git repository (422 `invalid_isolation`, `isolation_needs_git`): see [Keep agents out of the project's folder](#keep-agents-out-of-the-projects-folder) |
+| Where agents may work | blank (anywhere), `worktree` or `vm`, only on a git repository (422 `invalid_isolation`, `isolation_needs_git`), and not `vm` for a project that is itself on a microVM (422 `isolation_in_vm`): see [Keep agents out of the project's folder](#keep-agents-out-of-the-projects-folder) |
 | Latest code from GitHub | `inherit` (the account default), `yes` or `no`; carried to the machine as GitHub's own branch, `origin/<base>`, when the base is named |
 | Colour | blank, or `red`, `amber`, `green`, `blue` or `violet` (422 `invalid_colour`) |
 | Starter prompt | the opening-prompt rules: at most 8,000 bytes, valid text, no control characters but line breaks, not starting with `-`; for Claude Code and Codex at least two words |
@@ -60,10 +60,10 @@ starter prompt as at least two words.").
 
 ## Keep agents out of the project's folder
 
-**Where agents may work**, in a saved repository's edit form, is **Anywhere, the project's folder included** or **Only in
-a worktree or a microVM** (`isolation: "worktree"`). With the second, the server refuses an agent that would work in the
-project's own folder or one inside it, on every way of starting: a session, a queued task, Gaffer, MCP, Factory and a
-start in several projects. The refusal is 409 `isolation_required`, names the project and says what to do, and nothing is
+**Where agents may work**, in a saved repository's edit form, is **Anywhere, the project's folder included**, **Only in
+a worktree or a microVM** (`isolation: "worktree"`) or **Only in a microVM** (`isolation: "vm"`). With the second, the
+server refuses an agent that would work in the project's own folder or one inside it, on every way of starting: a session,
+a queued task, Gaffer, MCP, Factory and a start in several projects. The third is [below](#only-in-a-microvm). The refusal is 409 `isolation_required`, names the project and says what to do, and nothing is
 sent to the machine.
 
 - Continuing an earlier session, or reconnecting a chat that stopped, is refused when it worked in the project's folder.
@@ -78,6 +78,23 @@ A worktree is a separate copy of the code, not a security boundary: the agent ru
 the rest of the machine. The rule goes by the folder a start names. A link to the project's folder under another path is not
 recognised, nor is the same path in other capitals on a Mac. An agent given no folder starts in the machine's home: that
 is recognised for a project saved at `/home/<name>`, `/Users/<name>` or `/root`, not for a home kept elsewhere.
+
+### Only in a microVM
+
+With **Only in a microVM** no agent starts on the machine itself, in a worktree or not. A start that can have a
+[reet microVM](reet-microvms.md) gets one, and one that cannot is refused with the reason: it never falls back to the
+machine. The form says so when the machine cannot run microVMs now, and still saves.
+
+- Every outcome in the project puts each pipeline in a microVM of its own, whoever asks and however: New Factory outcome,
+  a template, a work order, a GitHub issue or MCP. That needs the project on GitHub, and room for every pipeline.
+- An outcome that already works on the machine finishes the agent at work. Its next stage is refused and the worktree
+  is kept. Turn the setting off to finish it there, or start a new outcome. It takes no added pipelines.
+- An earlier session that worked on the machine, in a worktree or not, cannot be continued.
+- A start in several projects puts each of them in a microVM of its own when one of them has this setting. If any of them
+  cannot have one, nothing starts and the reason is shown.
+- The setting covers the saved folder and the worktrees reet made from it. A separate copy of the same repository on the
+  machine is not covered, nor is an agent someone starts by hand in a terminal. A worktree reet has no record of
+  making is refused when it has the name of the project's folder.
 
 ## The rail
 

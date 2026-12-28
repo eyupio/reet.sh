@@ -6,7 +6,7 @@ import { launchEfforts, launchSource } from './terminal/launchOptions'
 import { effortChoices, resolveLaunchDefaults, type ModelFavourite } from './models'
 import { MAX_PROMPT_BYTES, cleanModel, codeSentence, promptTitle, refusalText, titleFor, titleOriginFor, toolName, validateModel, validatePrompt } from './agentLaunch'
 import { hostLabel } from './projects'
-import { vmChoice, type RunsSource } from './vmHost'
+import { isolationRule, vmChoice, type RunsSource } from './vmHost'
 
 // The launch bar's logic: what the sentence says, what it starts from, whether Start may be pressed, and the one create
 // request per session. Pure: no DOM, no fetch, no storage. The controller and the machine check everything again.
@@ -245,7 +245,7 @@ export function withHome(choice: LaunchChoice, agentId: string, profile: LaunchD
 }
 
 const repoOf = (p: LaunchProject): string => p.origin || p.remote || ''
-export const vmFor = (p: LaunchProject, machines: LaunchMachine[]) => vmChoice(machines.find(m => m.agentId === p.host), { repo: repoOf(p), folder: true, project: p.name })
+export const vmFor = (p: LaunchProject, machines: LaunchMachine[]) => vmChoice(machines.find(m => m.agentId === p.host), { repo: repoOf(p), folder: true, project: p.name, agentIn: p })
 
 /**
  * The projects that would each start in a reet microVM of their own: the picked ones when every one of them is offered a
@@ -262,9 +262,9 @@ export function inMicroVM(choice: LaunchChoice, projects: LaunchProject[], machi
   return microVMProjects(choice, projects, machines).length > 0 && (!choice.onMachine || vmOnly(choice, projects, machines))
 }
 
-/** Whether a machine this launch is for is set to VM only: that machine itself is then not a choice. */
+/** Whether a machine this launch is for is set to VM only, or a project keeps its agents to microVMs: the machine itself is then not a choice. */
 export function vmOnly(choice: LaunchChoice, projects: LaunchProject[], machines: LaunchMachine[]): boolean {
-  return chosen(choice, projects).some(p => !!machines.find(m => m.agentId === p.host)?.capabilities?.vmHost?.only)
+  return chosen(choice, projects).some(p => !!vmFor(p, machines)?.only)
 }
 
 /** Where a project's microVM gets its code: the person's pick for one project while that source is on, else its own first choice. */
@@ -371,6 +371,12 @@ export function startable(choice: LaunchChoice, projects: LaunchProject[], machi
   if (!agent?.enabled) return agent?.disabledReason ?? "reet doesn't start this agent yet."
   const prompt = validatePrompt(choice.agent, choice.prompt)
   if (prompt) return prompt
+  const held = picked.find(p => p.isolation === 'vm')
+  if (held && !inMicroVM(choice, projects, machines)) {
+    // One project that must have a microVM puts every project of this start in one.
+    const rule = isolationRule(held), why = picked.map(p => vmFor(p, machines)).find(v => v && !v.offer)?.why ?? ''
+    return why.startsWith(rule) ? why : `${rule} ${why}`.trim()
+  }
   if (choice.chat === true) {
     if (picked.length > 1) return 'Gaffer starts in one folder at a time. Choose one project, or switch to the agent TUI.'
     if (chatNeedsTrust(choice.agent) && choice.trust !== true) return 'Confirm you trust this folder before starting Gaffer.'

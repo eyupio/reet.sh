@@ -1513,30 +1513,36 @@ func (s *server) mcpStartInput(uid int64, access mcpAccess, args map[string]any)
 		if cerr != nil || !caps.Capabilities.ACP {
 			return in, "", false, false, errors.New("This project’s machine has not reported that it can run agent chats: it is offline, has never connected, or is too old. Nothing was started.")
 		}
-		if chatAgentMissing(caps.Capabilities, str("agent")) {
+		if project.Isolation != store.IsolationVM && chatAgentMissing(caps.Capabilities, str("agent")) {
 			return in, "", false, false, errors.New("That agent cannot run a Gaffer chat on this project's machine right now: it is not installed there, is out of date, or its chat is switched off for this account. Nothing was started.")
 		}
 		// Each pipeline in a reet microVM: by default where the machine can and the plan fits, and always
 		// when asked. vmChoiceFor words every refusal first; vmRoom then judges the room.
 		machine := firstOf(s.machineHost(uid, project.Host), project.Host)
 		choice := vmChoiceFor(machine, &caps.Capabilities, firstOf(project.Origin, project.Remote), false, true, false, project.Name)
+		rule := machine + " runs agents only in reet microVMs"
+		room := rule + " and has room for "
+		if project.Isolation == store.IsolationVM {
+			choice.Only, rule = true, project.Name+" only lets agents work in a microVM"
+			room = rule + ", and " + machine + " has room for "
+		}
 		asked, given := args["each_in_vm"].(bool)
 		switch {
 		case given && !asked && choice.Only:
-			return in, "", false, false, errors.New(machine + " runs agents only in reet microVMs, so these pipelines cannot run on the machine itself. Leave each_in_vm out or pass true. Nothing was started.")
+			return in, "", false, false, errors.New(rule + ", so these pipelines cannot run on the machine itself. Leave each_in_vm out or pass true. Nothing was started.")
 		case given && !asked:
 			// Explicit false: the pipelines stay on the machine.
 		case !choice.Offer && (given || choice.Only):
 			why := choice.Why
 			if choice.Only && !given {
-				why = machine + " runs agents only in reet microVMs. " + why
+				why = rule + ". " + why
 			}
 			return in, "", false, false, errors.New(why + " Nothing was started.")
 		case !choice.Offer:
 		case choice.Only && !given:
 			// Nothing else may run here, so a plan that does not fit is refused, not run on the machine.
 			if free, known := (pipelineVMs{s}).Free(uid, project.Host); known && free < len(pipelines) {
-				return in, "", false, false, errors.New(machine + " runs agents only in reet microVMs and has room for " + strconv.Itoa(free) + ", and this plan has " + strconv.Itoa(len(pipelines)) + " pipelines. Remove some pipelines, or free a place on Machines. Nothing was started.")
+				return in, "", false, false, errors.New(room + strconv.Itoa(free) + ", and this plan has " + strconv.Itoa(len(pipelines)) + " pipelines. Remove some pipelines, or free a place on Machines. Nothing was started.")
 			}
 			eachInVM = true
 		case given:

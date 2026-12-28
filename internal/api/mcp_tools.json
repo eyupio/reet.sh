@@ -1607,7 +1607,7 @@
           "maximum": 90
         },
         "each_in_vm": {
-          "description": "Run each pipeline in a reet microVM of its own. Omit it for the default: a microVM when the project has a GitHub remote, the machine can run them and there is room for every pipeline, else on the machine. true refuses the start, with nothing started, when the machine cannot; false runs them on the machine, which is refused on a machine that runs agents only in microVMs. The answer says each_in_vm.",
+          "description": "Run each pipeline in a reet microVM of its own. Omit it for the default: a microVM when the project has a GitHub remote, the machine can run them and there is room for every pipeline, else on the machine. true refuses the start, with nothing started, when the machine cannot; false runs them on the machine, which is refused on a machine, or for a project, that runs agents only in microVMs. The answer says each_in_vm.",
           "type": "boolean"
         },
         "confirm": {

@@ -252,3 +252,244 @@ func TestAnUnreadableRuleStartsNothing(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// onlyInVMs has a project keep its agents to microVMs.
+func onlyInVMs(t *testing.T, st *store.Store, uid int64, id string) {
+	t.Helper()
+	p, err := st.FolderProjectFor(uid, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p.Isolation = store.IsolationVM
+	if _, err := st.UpdateFolderProjectFor(uid, p, p.Version); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A project that keeps agents to microVMs refuses one on the machine wherever it would work: in the folder, in a new
+// worktree of it, in one made before, as another session's folder, or as Factory's or a direct start.
+func TestAProjectThatRequiresAMicroVMRefusesAnAgentOnTheMachine(t *testing.T) {
+	f, site, docs := isolatedFixture(t)
+	launch := func(dir string, extra map[string]any) map[string]any {
+		body := map[string]any{"tool": "opencode", "dir": dir, "prompt": launchTestPrompt}
+		for k, v := range extra {
+			body[k] = v
+		}
+		return launchBody(f.agent.ID, terminalbroker.ID(), body)
+	}
+	// A worktree made while one was enough: reet remembers what it was made from.
+	code, out, raw := f.create(t, launch(site.Dir, nil))
+	if code != http.StatusOK || out["worktreePath"] == nil {
+		t.Fatal(code, raw)
+	}
+	made := out["worktreePath"].(string)
+	onlyInVMs(t, f.st, f.uid, site.ID)
+	before := len(f.sent())
+	const unrecorded = "/home/tester/.reet/worktrees/old/site/0123456789abcdef"
+	for name, c := range map[string]struct {
+		body map[string]any
+		says string
+	}{
+		"its folder, given a worktree":  {launch(site.Dir, nil), "in a microVM instead"},
+		"a folder inside it":            {launch(site.Dir+"/web", nil), "in a microVM instead"},
+		"a worktree made of it":         {launch(made, nil), "in a microVM instead"},
+		"a folder within that worktree": {launch(made+"/web", nil), "in a microVM instead"},
+		"a worktree nobody recorded":    {launch(unrecorded, nil), "in a microVM instead"},
+		"beside another folder":         {launch(docs.Dir, map[string]any{"with": []map[string]any{{"projectId": site.ID, "label": "change"}}}), "Leave it out"},
+		"continued in its worktree":     {launch(made, map[string]any{"prompt": "", "resume": true}), "cannot continue"},
+	} {
+		code, out, raw := f.create(t, c.body)
+		if code != http.StatusConflict || out["code"] != "isolation_required" || !strings.HasPrefix(out["error"].(string), "Site only lets agents work in a microVM. ") || !strings.Contains(raw, c.says) {
+			t.Errorf("%s: %d %s", name, code, raw)
+		}
+	}
+	_, _, err := (outcomeStarter{f.srv.s}).StartOutcomeSession(t.Context(), f.uid, gaffer.OutcomeLaunch{
+		AgentID: f.agent.ID, RequestID: terminalbroker.ID(), Title: "Review", Tool: "opencode", Dir: made, Trust: true, Prompt: "Review it."})
+	if err == nil || !strings.Contains(err.Error(), "Site only lets agents work in a microVM") {
+		t.Error("a later stage of an outcome on the machine:", err)
+	}
+	_, _, err = f.srv.s.terminals.CreateSession(t.Context(), f.uid, f.agent.ID, terminalbroker.ID(), terminalproto.Create{Dir: site.Dir, Worktree: "0123456789abcdef", Project: "site", Tool: "opencode", Cols: 80, Rows: 24, Title: "Direct"})
+	if err == nil || !strings.Contains(err.Error(), "Site only lets agents work in a microVM") {
+		t.Error("the start gate:", err)
+	}
+	if len(f.sent()) != before {
+		t.Fatalf("the machine was asked: %+v", f.sent()[before:])
+	}
+	// Another repository's worktree is not Site's, though made on the same machine; and a terminal is not an agent.
+	for name, body := range map[string]map[string]any{
+		"another worktree":            launch("/home/tester/.reet/worktrees/old/docs/0123456789abcdef", nil),
+		"a terminal in Site's folder": launchBody(f.agent.ID, terminalbroker.ID(), map[string]any{"dir": site.Dir}),
+	} {
+		if code, _, raw := f.create(t, body); code != http.StatusOK {
+			t.Errorf("%s: %d %s", name, code, raw)
+		}
+	}
+}
+
+// Where one project's folder is inside another's, the stricter rule is the one kept.
+func TestTheStricterOfTwoNestedProjectsIsKept(t *testing.T) {
+	f, site, _ := isolatedFixture(t)
+	if _, err := f.st.CreateFolderProjectFor(f.uid, store.FolderProject{Host: f.agent.ID, Dir: site.Dir + "/web", Name: "Web", IsRepo: true, Isolation: store.IsolationVM}); err != nil {
+		t.Fatal(err)
+	}
+	held, err := f.srv.s.isolatedProjectAt(f.uid, f.agent.ID, site.Dir+"/web", false)
+	if err != nil || held == nil || held.Name != "Web" {
+		t.Fatal(held, err)
+	}
+}
+
+// A chat that worked in a worktree on the machine is not brought back there once the project asks for a microVM.
+func TestAChatInAWorktreeIsNotBroughtBackWhereAMicroVMIsRequired(t *testing.T) {
+	f := launchAPIFixture(t, reattachCaps())
+	session := lostChat(t, f)
+	row, err := f.st.TerminalSessionFor(f.uid, session)
+	if err != nil {
+		t.Fatal(err)
+	}
+	project, err := f.st.CreateFolderProjectFor(f.uid, store.FolderProject{Host: f.agent.ID, Dir: "/home/tester/site", Name: "Site", IsRepo: true, Isolation: store.IsolationWorktree})
+	if err != nil {
+		t.Fatal(err)
+	}
+	row.Dir, row.WorktreePath = "/home/tester/.reet/worktrees/x/site/0123456789abcdef", "/home/tester/.reet/worktrees/x/site/0123456789abcdef"
+	if err := f.srv.s.reattachIsolationRefusal(f.uid, row); err != nil {
+		t.Fatal("a worktree was enough:", err)
+	}
+	onlyInVMs(t, f.st, f.uid, project.ID)
+	if err := f.srv.s.reattachIsolationRefusal(f.uid, row); err == nil || !strings.Contains(err.Error(), "cannot continue") {
+		t.Fatal(err)
+	}
+}
+
+// Worktrees do not make a start in several projects one that such a project takes.
+func TestAStartInSeveralProjectsIsRefusedWhereAMicroVMIsRequired(t *testing.T) {
+	f := runMachineFixture(t)
+	ids := f.folders(t, "/home/tester/site", "/home/tester/api")
+	onlyInVMs(t, f.st, f.uid, ids[1])
+	body := selectionBody(terminalbroker.ID(), ids)
+	body["worktree"] = true
+	if code, out, raw := f.do(t, f.cookie, "POST", "/api/v2/folder-projects/runs", body); code != http.StatusConflict || out["code"] != "isolation_required" || !strings.Contains(raw, "only lets agents work in a microVM. Leave it out") {
+		t.Fatal(code, raw)
+	}
+}
+
+// The machine names a worktree after the folder a link leads to, so its name says nothing of a project saved at the link.
+// And a project saved at a worktree is kept to its own setting, whatever the project the worktree came from asks.
+func TestAWorktreeOfALinkedProjectAndAProjectAtAWorktreeKeepTheRule(t *testing.T) {
+	f, site, _ := isolatedFixture(t)
+	save := func(dir, name, isolation string) store.FolderProject {
+		t.Helper()
+		p, err := f.st.CreateFolderProjectFor(f.uid, store.FolderProject{Host: f.agent.ID, Dir: dir, Name: name, IsRepo: true, Isolation: isolation})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	made := func(dir string) string {
+		t.Helper()
+		code, out, raw := f.create(t, launchBody(f.agent.ID, terminalbroker.ID(), map[string]any{"tool": "opencode", "dir": dir, "prompt": launchTestPrompt}))
+		if code != http.StatusOK || out["worktreePath"] == nil {
+			t.Fatal(code, raw)
+		}
+		return out["worktreePath"].(string)
+	}
+	linked := save("/home/tester/www", "WWW", "")
+	ofLinked, ofSite := made(linked.Dir), made(site.Dir)
+	onlyInVMs(t, f.st, f.uid, linked.ID)
+	save(ofSite, "Trial", store.IsolationVM)
+	for dir, want := range map[string]string{ofLinked: "WWW", ofSite: "Trial", ofSite + "/web": "Trial"} {
+		held, err := f.srv.s.isolatedProjectAt(f.uid, f.agent.ID, dir, false)
+		if err != nil || held == nil || held.Name != want {
+			t.Errorf("%s: %+v %v", dir, held, err)
+		}
+	}
+}
+
+func TestAProjectOnAMicroVMIsNotToldToUseOne(t *testing.T) {
+	f, _, p := emptyVM(t)
+	if code, out := f.patchProject(t, p.ID, map[string]any{"isRepo": true, "isolation": "vm"}); code != 422 || out["code"] != "isolation_in_vm" {
+		t.Fatal(code, out)
+	}
+}
+
+func TestOnlyARepositoryCanRequireAMicroVM(t *testing.T) {
+	f, _, docs := isolatedFixture(t)
+	path := "/api/v2/folder-projects/" + docs.ID
+	if code, out, raw := f.do(t, f.cookie, "PATCH", path, map[string]any{"isolation": "vm"}); code != http.StatusOK || out["isolation"] != "vm" {
+		t.Fatal(code, raw)
+	}
+	if code, out, raw := f.do(t, f.cookie, "PATCH", path, map[string]any{"isRepo": false}); code != 422 || out["code"] != "isolation_needs_git" {
+		t.Fatal(code, raw)
+	}
+}
+
+// A session asked for over MCP, by the command or by Gaffer starts in a microVM, and is refused on the machine or where
+// the machine cannot make one, with no word of starting on the machine instead.
+func TestAServerStartInAProjectThatRequiresAMicroVM(t *testing.T) {
+	f := serverStarts(t, vmCloneHost{caps: vmReady})
+	like := f.savedLike(t, "acme/site")
+	onlyInVMs(t, f.st, f.uid, like.ID)
+	if vm := f.startAndWait(t, sessionStartInput{RequestID: strings.Repeat("1", 32), Machine: "STUDIO", ProjectID: like.ID, Tool: "opencode", Prompt: "Tidy", By: "mcp"}); vm.State != "started" || vm.Where != "vm" {
+		t.Fatalf("%+v", vm)
+	}
+	sent := len(f.sentRequests())
+	_, err := f.srv.s.startAgentSession(f.uid, sessionStartInput{RequestID: strings.Repeat("2", 32), Machine: f.agent, ProjectID: like.ID, Tool: "opencode", Prompt: "Hi", Where: "machine", By: "mcp"})
+	refusedWith(t, err, like.Name+" only lets agents work in a microVM, so a session cannot start on the machine itself.")
+	if len(f.sentRequests()) != sent {
+		t.Fatal("the machine was asked")
+	}
+	f = serverStarts(t, vmCloneHost{})
+	like = f.savedLike(t, "acme/site")
+	onlyInVMs(t, f.st, f.uid, like.ID)
+	_, err = f.srv.s.startAgentSession(f.uid, sessionStartInput{RequestID: strings.Repeat("3", 32), Machine: f.agent, ProjectID: like.ID, Tool: "opencode", Prompt: "Hi", By: "mcp"})
+	if err == nil || !strings.HasPrefix(err.Error(), like.Name+" only lets agents work in a microVM") || strings.Contains(err.Error(), "where") {
+		t.Fatal(err)
+	}
+}
+
+func TestAnMCPOutcomeInAProjectThatRequiresAMicroVM(t *testing.T) {
+	s, user, write, project := vmFactory(t, 1, false)
+	onlyInVMs(t, s.st, user.ID, project)
+	for want, args := range map[string]map[string]any{
+		"site only lets agents work in a microVM, so these pipelines cannot run on the machine itself. ":            vmStartArgs(project, 1, false),
+		"site only lets agents work in a microVM, and studio has room for 1, and this plan has 2 pipelines. Remove": vmStartArgs(project, 2, nil),
+	} {
+		if _, err := s.executeMCPFactory(t.Context(), write, "reet_start_outcome", args); err == nil || !strings.HasPrefix(err.Error(), want) {
+			t.Fatalf("want %q, got %v", want, err)
+		}
+	}
+	if rows, _ := s.st.GafferOutcomesFor(user.ID); len(rows) != 0 {
+		t.Fatalf("an outcome was saved: %+v", rows)
+	}
+	// The machine's own agents are not judged: none of the pipelines runs there.
+	host := mustProject(t, s, user.ID, project).Host
+	rec, err := s.st.RemoteCapabilitiesFor(user.ID, host)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec.Capabilities.ACPAgents = &[]terminalproto.ACPAgent{{Tool: "opencode", Adapter: "opencode", State: "missing"}}
+	if _, err := s.st.BeginRemoteConnectionFor(user.ID, host, strings.Repeat("2", 32), rec.Capabilities); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := s.executeMCPFactory(t.Context(), write, "reet_start_outcome", vmStartArgs(project, 1, nil)); err != nil || out["each_in_vm"] != true {
+		t.Fatal(out, err)
+	}
+}
+
+// The browser's outcome is not judged by the agents of a machine none of its pipelines will run on.
+func TestAnOutcomeThatRequiresAMicroVMIsNotJudgedByTheMachinesAgents(t *testing.T) {
+	caps := chatCaps()
+	caps.ACPAgents = &[]terminalproto.ACPAgent{{Tool: "opencode", Adapter: "opencode", State: "missing"}}
+	f := launchAPIFixture(t, caps)
+	p, err := f.st.CreateFolderProjectFor(f.uid, store.FolderProject{Host: f.agent.ID, Dir: "/home/tester/site", Name: "Site", IsRepo: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	in := gaffer.OutcomeInput{ProjectID: p.ID, Tool: "opencode"}
+	if missing := f.srv.s.outcomeAgentMissing(f.uid, in); missing != "opencode" {
+		t.Fatalf("on the machine: %q", missing)
+	}
+	onlyInVMs(t, f.st, f.uid, p.ID)
+	if missing := f.srv.s.outcomeAgentMissing(f.uid, in); missing != "" {
+		t.Fatalf("in a microVM: %q", missing)
+	}
+}

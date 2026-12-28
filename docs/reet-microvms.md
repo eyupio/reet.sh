@@ -361,8 +361,8 @@ share a disk or an installed tool. The Factory [shows each step](factory.md#whil
 reet makes one at a time, so other pipelines wait for their turn. A plan with more pipelines than the machine has free places is refused at approval,
 and so is one with a merge stage when the machine hands its VMs no `GH_TOKEN`. A pipeline's VM is kept while the
 pipeline is at work, then destroyed by [the rule above](#a-vm-ends-when-its-work-is-done), with anything in its clone that is not on GitHub.
-Outcomes started from a work order or a template on the web run on the machine. Over MCP `each_in_vm` decides, as [said
-above](#from-claude).
+Outcomes started from a work order or a template on the web run on the machine, unless the project is set to
+[Only in a microVM](projects.md#only-in-a-microvm). Over MCP `each_in_vm` decides, as [said above](#from-claude).
 
 ## Fenced VMs
 

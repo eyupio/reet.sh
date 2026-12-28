@@ -358,6 +358,10 @@ func (s *server) planSessionStart(uid int64, in sessionStartInput) (sessionPlan,
 		caps = &reported.Capabilities
 	}
 	choice := vmChoiceFor(machine.Host, caps, repo, project.ID != "", false, false, project.Name)
+	rule := machine.Host + " runs agents only in reet microVMs"
+	if project.Isolation == store.IsolationVM {
+		choice.Only, rule = true, project.Name+" only lets agents work in a microVM"
+	}
 	plan := sessionPlan{agent: machine.ID, host: machine.Host, where: in.Where,
 		launch: terminalLaunch{AgentID: machine.ID, RequestID: in.RequestID, Tool: strings.ToLower(in.Tool), Model: in.Model, Effort: in.Effort, Prompt: in.Prompt, Structured: true}}
 	// A start that names no place runs in a VM, and one that cannot is refused, never moved onto the machine: that is
@@ -371,7 +375,7 @@ func (s *server) planSessionStart(uid int64, in sessionStartInput) (sessionPlan,
 			plan.onMachine = onMachineHint(machine.Host, in.By)
 		}
 	case choice.Only:
-		return no, strings.TrimSpace(machine.Host + " runs agents only in reet microVMs, so a session cannot start on the machine itself. " + choice.Why)
+		return no, strings.TrimSpace(rule + ", so a session cannot start on the machine itself. " + choice.Why)
 	case in.Where == "":
 		return no, choice.Why + onMachineHint(machine.Host, in.By)
 	}

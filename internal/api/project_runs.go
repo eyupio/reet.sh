@@ -165,6 +165,27 @@ const (
 	sentenceSelectionBusy  = "One of those projects is still starting. Wait for it to finish, then start again."
 )
 
+// selectionIsolation is why these projects may not all be started in on their machines, or "".
+func (s *server) selectionIsolation(uid int64, ids []string, worktree bool) string {
+	for _, id := range ids {
+		// A project that cannot be read is the start's own refusal to give, and each member is asked again as it starts.
+		p, err := s.st.FolderProjectFor(uid, id)
+		if err != nil {
+			continue
+		}
+		held, err := s.isolatedProjectAt(uid, p.Host, p.Dir, worktree)
+		switch {
+		case err != nil:
+			return sentenceIsolationUnread
+		case held != nil && held.Isolation == store.IsolationVM:
+			return held.Name + " only lets agents work in a microVM. Leave it out, or start in it on its own."
+		case held != nil:
+			return held.Name + " only lets agents work in a worktree or a microVM. Turn worktrees on for this start, or leave it out."
+		}
+	}
+	return ""
+}
+
 // selectionRunStart starts agents in several folder projects at once: one run
 // with a member per project, started in the background by the orchestrator
 // (201, every member pending). Body: {"requestId", "projectIds" (2 to 12),
@@ -173,20 +194,6 @@ const (
 // starts nothing new. Each field is checked here with its own sentence, which
 // never repeats the prompt. YOLO is checked before each member starts, so a
 // machine that refuses it fails that member.
-func (s *server) selectionNeedsWorktrees(uid int64, ids []string) bool {
-	for _, id := range ids {
-		// A project that cannot be read is the start's own refusal to give, and each member is asked again as it starts.
-		p, err := s.st.FolderProjectFor(uid, id)
-		if err != nil {
-			continue
-		}
-		if held, err := s.isolatedProjectAt(uid, p.Host, p.Dir); err != nil || held != nil {
-			return true
-		}
-	}
-	return false
-}
-
 func (s *server) selectionRunStart(w http.ResponseWriter, r *http.Request) {
 	if !s.terminalEnabled() {
 		terminalsOff(w)
@@ -222,6 +229,10 @@ func (s *server) selectionRunStart(w http.ResponseWriter, r *http.Request) {
 	for _, id := range in.ProjectIDs {
 		distinct[id] = true
 	}
+	held := ""
+	if !replay {
+		held = s.selectionIsolation(uid, in.ProjectIDs, in.Worktree)
+	}
 	switch {
 	case !terminalproto.ValidID(in.RequestID):
 		refuse(http.StatusUnprocessableEntity, "request_id_required", "requestId", "Starting needs a request id: 16 to 128 letters, digits, hyphens or underscores.")
@@ -241,8 +252,8 @@ func (s *server) selectionRunStart(w http.ResponseWriter, r *http.Request) {
 		refuse(http.StatusUnprocessableEntity, "prompt_unsupported", "prompt", sentenceTwoWords)
 	case in.Yolo && !terminalproto.ToolTakesYolo(in.Tool):
 		refuse(http.StatusConflict, "launch_option_unsupported", "", sentenceNoOption)
-	case !replay && !in.Worktree && s.selectionNeedsWorktrees(uid, in.ProjectIDs):
-		refuse(http.StatusConflict, "isolation_required", "worktree", "One of these projects only lets agents work in a worktree or a microVM. Turn worktrees on for this start, or leave that project out.")
+	case held != "":
+		refuse(http.StatusConflict, "isolation_required", "worktree", held)
 	default:
 		run, created, err := s.st.StartSelectionRunFor(uid, in.RequestID, in.ProjectIDs, store.RunLaunch{Tool: in.Tool, Model: in.Model, Effort: in.Effort, Prompt: in.Prompt, Worktree: in.Worktree, Yolo: in.Yolo})
 		switch {

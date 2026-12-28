@@ -121,7 +121,8 @@ type FolderProject struct {
 	// written before it existed needs nothing filled in.
 	DeliveryPolicy DeliveryPolicy
 	// Isolation is where an agent may work in this project: anywhere ("") or
-	// only in a worktree or a microVM (IsolationWorktree).
+	// only in a worktree or a microVM (IsolationWorktree), or only in a
+	// microVM (IsolationVM).
 	Isolation string
 	// IssueLabel is the GitHub label whose open issues in this project's
 	// repository wait on the Factory page; "" reads none. One project of an
@@ -427,7 +428,7 @@ func normalizeFolderWith(p FolderProject, checkPrompt, checkDefaults bool) (Fold
 		return p, folderInvalid("an issue label is up to 50 characters of plain text without a comma")
 	}
 	if !ValidIsolation(p.Isolation) || p.Isolation != "" && !p.IsRepo {
-		return p, folderInvalid("isolation must be empty, or worktree in a git repository")
+		return p, folderInvalid("isolation must be empty, or worktree or vm in a git repository")
 	}
 	if p.BaseBranch != "" && !terminalproto.ValidRefName(p.BaseBranch) {
 		return p, folderInvalid("base branch must be a valid git branch name of at most 255 bytes")
@@ -816,11 +817,14 @@ func (s *Store) RepoProjectForDir(uid int64, agent, dir string) (FolderProject, 
 // IsolationWorktree keeps a project's agents out of its own folder: each works in a worktree or a microVM.
 const IsolationWorktree = "worktree"
 
-func ValidIsolation(v string) bool { return v == "" || v == IsolationWorktree }
+// IsolationVM keeps a project's agents off the machine itself: each works in a microVM.
+const IsolationVM = "vm"
+
+func ValidIsolation(v string) bool { return v == "" || v == IsolationWorktree || v == IsolationVM }
 
 // IsolatedProjectsFor returns uid's projects on a machine whose agents must be isolated.
 func (s *Store) IsolatedProjectsFor(uid int64, host string) ([]FolderProject, error) {
-	rows, err := s.db.Query(`SELECT `+folderColumns+` FROM folder_projects WHERE user_id=? AND host=? AND isolation!=''`, uid, host)
+	rows, err := s.db.Query(`SELECT `+folderColumns+` FROM folder_projects WHERE user_id=? AND host=? AND isolation!='' ORDER BY isolation='vm' DESC,id`, uid, host)
 	if err != nil {
 		return nil, err
 	}

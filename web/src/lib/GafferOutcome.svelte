@@ -290,11 +290,12 @@
   const ghKnown = $derived(github && machine && ghParsed ? repoProject(projects, { host: machine.agentId, repo: `${ghParsed.owner}/${ghParsed.repo}` }) : undefined)
   // Where the outcome runs: in a reet microVM for each pipeline where the machine offers them, unless the person asks
   // for the machine. The controller makes each one when its pipeline's first stage starts. Only the way that plans
-  // with Gaffer asks: a work order names its project and a template its own launch.
+  // with Gaffer asks: a work order names its project and a template its own launch. A project that keeps its agents to
+  // microVMs leaves none of them the machine.
   let onMachine = $state(false)
   const projectRepo = $derived(project?.origin || project?.remote || '')
-  const runs = $derived(route === 'gaffer' && !pastedOrder && !addTo && !template
-    ? vmChoice(machine ?? undefined, { repo: github ? 'github' : projectRepo, folder: false, pipelines: true, project: project?.name }) : undefined)
+  const runs = $derived(!addTo && !adding && (route === 'gaffer' && !pastedOrder && !template || (project ?? ghKnown)?.isolation === 'vm')
+    ? vmChoice(machine ?? undefined, { repo: github ? 'github' : projectRepo, folder: false, pipelines: true, project: project?.name, agentIn: project ?? ghKnown }) : undefined)
   const inVM = $derived(!!runs?.offer && (!onMachine || !!runs.only))
   const hasMerge = $derived(pathway ? pathway.stages.some(stage => stage.kind === 'merge') : sessions.some(item => item.stages?.includes('merge')))
   // The host's VMs that take a place, as the controller counts them: a kept one is shut down and takes none.
@@ -302,6 +303,7 @@
   const vmFree = $derived(inVM && machine?.capabilities?.vmHost ? Math.max(0, machine.capabilities.vmHost.maxVMs - hostVMs.length) : null)
   const vmFull = $derived(sessions.length > 0 && vmFree !== null && vmFree < sessions.length)
   const vmBlocker = $derived.by(() => {
+    if (runs?.only && !runs.offer) return runs.why
     if (!inVM || !machine) return ''
     if (vmFull) {
       return `${machine.host} has ${vmFree || 'no'} free microVM ${vmFree && vmFree > 1 ? 'places' : 'place'} and this plan needs ${sessions.length}. Free a place${vmFree ? ', or plan fewer pipelines' : ''}.`
@@ -1550,6 +1552,7 @@
         </div>
         <aside class="work-side" aria-label="Launch choices">
           {@render where()}
+          {@render runsChoice()}
           {@render savedCrewBlock()}
           {@render crewDetails()}
           {@render readinessPanel()}
@@ -1590,7 +1593,7 @@
       {:else}{#if order?.named}<p class="hint">Running in {project?.name}; the work order named “{order.named}”.</p>{/if}<p class="hint">In {project?.name}. Each row below is a pipeline: edit its brief{pathway ? '' : ', and tick the stages it runs through'}. The first stage starts with the prompt shown{project?.isRepo ? ', in its own worktree' : ''}; later stages take over in the same folder. Pipelines start together unless you choose otherwise, and cannot see each other’s work, so keep a design and the work that follows it in one pipeline.</p>{/if}
       {#if !adding}<ImageAttachment bind:files={images} max={MAX_ATTACHMENTS} label="Attach an image to the outcome" disabled={busy} busy={imageUploading} error={imageError} />{/if}
       {#if images.length && !adding}<p class="hint" role="status">{images.length === 1 ? 'The attached image travels' : `All ${images.length} attached images travel`} with every pipeline this outcome starts.</p>{/if}
-      {#if order && !adding}{@render where()}{/if}
+      {#if order && !adding}{@render where()}{@render runsChoice()}{/if}
       {#if !pathway && !adding}{@render crewDetails()}{/if}
       {@render readinessPanel()}
       {@render batchControls()}

@@ -38,8 +38,9 @@ Adding to an existing outcome keeps its own decision and approval settings.
    sentence naming it. Approving is refused when the machine has fewer free places than the plan has pipelines, or
    when a stage merges and the machine hands its VMs no `GH_TOKEN`. A pipeline waits, and says so, if the places are
    taken by the time it starts. YOLO keeps the same gates in a microVM, which follows its host's YOLO setting.
-   An outcome started here from a work order or a template runs on the machine itself. One started over MCP can
-   [ask for microVMs](reet-microvms.md#from-claude).
+   An outcome started here from a work order or a template runs on the machine itself, unless the project is set to
+   [Only in a microVM](projects.md#only-in-a-microvm). One started over MCP can [ask for
+   microVMs](reet-microvms.md#from-claude).
 2. Choose **Ask Gaffer for a plan**. Gaffer's default provider is sent what you typed and the project's name, nothing
    else, and proposes the pipelines. **Write the plan myself** skips this.
 3. Review the plan. It opens on a short sheet: the pipelines, whether they can start, and what they may do. If it is

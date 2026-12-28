@@ -150,6 +150,17 @@ test('a machine set to VM only offers no start on itself, and says so', () => {
   assert.equal(vmHostDetail({ ...limits, only: true }), 'Up to 2 VMs at once, each with 2 CPUs, 4 GiB of memory and a disk of up to 20 GiB. VM only: agents start in its VMs and not on the machine itself.')
 })
 
+test('a project that keeps its agents to microVMs leaves the machine itself no choice, and is named as why', () => {
+  const site = { name: 'Site', isolation: 'vm' }
+  const rule = 'Site only lets agents work in a microVM.'
+  const offered = at(able, { ...gh, agentIn: site })
+  assert.deepEqual([offered.offer, offered.only, offered.line], [true, true, `${fresh} ${rule}`])
+  const refused = at(undefined, { ...gh, agentIn: site })
+  assert.deepEqual([refused.offer, refused.only], [false, true])
+  assert.equal(refused.why, `${rule} ${at(undefined).why}`)
+  assert.equal(at(able, { ...gh, agentIn: { ...site, isolation: 'worktree' } }).only, undefined)
+})
+
 test('a VM is offered only when there is a source for its code', () => {
   assert.equal(at(able, none).why, 'Choose a project, or From GitHub, to start in a reet microVM.')
   assert.deepEqual([at(able).offer, at(able).line, at(able).why], [true, fresh, ''])

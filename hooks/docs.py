@@ -88,7 +88,7 @@ def _builtin_root(config):
 def builtin_skills(config):
     """Each built-in skill as (slug, description, content, files), read from the binary's own copies.
 
-    files maps every other file in the skill's directory to its text, as builtinSkill loads them.
+    files maps the path of every other file in the skill's directory to its bytes, as builtinSkill loads them.
     """
     if not config.get("config_file_path"):
         return []
@@ -100,12 +100,16 @@ def builtin_skills(config):
         front = content.removeprefix("---\n").partition("\n---")[0]
         found = re.search(r"^description:(.*)$", front, re.M)
         files = {}
-        for name in sorted(os.listdir(os.path.join(root, slug))):
-            path = os.path.join(root, slug, name)
+        home = os.path.join(root, slug)
+        for folder, folders, names in os.walk(home):
             # go:embed leaves out names starting with . or _, so the controller never serves them.
-            if name != "SKILL.md" and not name.startswith((".", "_")) and os.path.isfile(path):
-                with open(path, encoding="utf-8") as fh:
-                    files[name] = fh.read()
+            folders[:] = [name for name in folders if not name.startswith((".", "_"))]
+            for file in names:
+                path = os.path.join(folder, file)
+                name = os.path.relpath(path, home).replace(os.sep, "/")
+                if name != "SKILL.md" and not file.startswith((".", "_")):
+                    with open(path, "rb") as fh:
+                        files[name] = fh.read()
         skills.append((slug, found.group(1).strip() if found else "", content, files))
     return skills
 
@@ -234,8 +238,11 @@ def write_skills(site_dir, skills):
         _write(home, "SKILL.md", content)
         _write(known, "index.json", json.dumps(index))
         _write(os.path.join(known, slug), "SKILL.md", content)
-        for name, text in files.items():
-            _write(os.path.join(known, slug), name, text)
+        for name, body in files.items():
+            path = os.path.join(known, slug, name)
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            with open(path, "wb") as fh:
+                fh.write(body)
 
 
 def on_files(files, config):

@@ -2,6 +2,7 @@ package api
 
 import (
 	"embed"
+	"io/fs"
 	"net/http"
 	"strings"
 	"sync"
@@ -16,16 +17,40 @@ const builtinOwner = "eyupio"
 //go:embed builtin_skills
 var builtinSkills embed.FS
 
-// builtinSkill returns a skill shipped in the binary, so /eyupio/<slug> resolves without a stored publication.
-func builtinSkill(username, slug string) (store.HostedSkill, bool) {
-	if username != builtinOwner || !store.ValidHostedName(slug) {
-		return store.HostedSkill{}, false
-	}
-	b, err := builtinSkills.ReadFile("builtin_skills/" + slug + "/SKILL.md")
+// Every built-in skill by its slug, read once: a skill can hold more than a megabyte of images. Do not change what it returns.
+var builtins = sync.OnceValue(func() map[string]store.HostedSkill {
+	skills := map[string]store.HostedSkill{}
+	err := fs.WalkDir(builtinSkills, "builtin_skills", func(path string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return err
+		}
+		slug, name, ok := strings.Cut(strings.TrimPrefix(path, "builtin_skills/"), "/")
+		if !ok {
+			return nil
+		}
+		b, err := builtinSkills.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		sk := skills[slug]
+		if name == "SKILL.md" {
+			sk.Slug, sk.Content, sk.Description, sk.Published = slug, string(b), builtinDescription(string(b)), true
+		} else { // a topic, image or script the skill links to, at its path in the skill's folder
+			if sk.Files == nil {
+				sk.Files = map[string][]byte{}
+			}
+			sk.Files[name] = b
+		}
+		skills[slug] = sk
+		return nil
+	})
 	if err != nil {
-		return store.HostedSkill{}, false
+		panic(err) // embedded in the binary
 	}
-	content := string(b)
+	return skills
+})
+
+func builtinDescription(content string) string {
 	desc := ""
 	if front, _, ok := strings.Cut(strings.TrimPrefix(content, "---\n"), "\n---"); ok {
 		for _, line := range strings.Split(front, "\n") {
@@ -34,19 +59,16 @@ func builtinSkill(username, slug string) (store.HostedSkill, bool) {
 			}
 		}
 	}
-	// Every other file in the skill's directory is a topic the skill links to.
-	var files map[string][]byte
-	if entries, err := builtinSkills.ReadDir("builtin_skills/" + slug); err == nil {
-		for _, e := range entries {
-			if topic, err := builtinSkills.ReadFile("builtin_skills/" + slug + "/" + e.Name()); err == nil && !e.IsDir() && e.Name() != "SKILL.md" {
-				if files == nil {
-					files = map[string][]byte{}
-				}
-				files[e.Name()] = topic
-			}
-		}
+	return desc
+}
+
+// builtinSkill returns a skill shipped in the binary, so /eyupio/<slug> resolves without a stored publication.
+func builtinSkill(username, slug string) (store.HostedSkill, bool) {
+	if username != builtinOwner {
+		return store.HostedSkill{}, false
 	}
-	return store.HostedSkill{Slug: slug, Description: desc, Content: content, Files: files, Published: true}, true
+	sk, ok := builtins()[slug]
+	return sk, ok && sk.Published
 }
 
 type builtinSummary struct {

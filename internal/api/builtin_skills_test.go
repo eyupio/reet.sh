@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"path"
 	"regexp"
 	"strings"
 	"testing"
@@ -35,6 +36,50 @@ func TestIntegrationSkillServesTopics(t *testing.T) {
 	}
 	if got := files("reet-babysit"); len(got) != 1 || got[0] != "SKILL.md" {
 		t.Fatalf("reet-babysit lists %v", got)
+	}
+}
+
+// A skill's folders are served at their paths, and an image arrives byte for byte.
+func TestBuiltinSkillServesNestedFiles(t *testing.T) {
+	srv := newAccountsSrv(t, "")
+	base := "/eyupio/reet-unslop/.well-known/agent-skills/"
+	_, index := do(t, srv, "GET", base+"index.json", "")
+	for _, name := range []string{"agents/openai.yaml", "references/passes.md", "references/refs/unslop-hero-after.webp", "scripts/story.mjs"} {
+		want, err := builtinSkills.ReadFile("builtin_skills/reet-unslop/" + name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(index, `"`+name+`"`) {
+			t.Errorf("the index does not list %s: %s", name, index)
+		}
+		if code, body := do(t, srv, "GET", base+"reet-unslop/"+name, ""); code != 200 || body != string(want) {
+			t.Errorf("%s: %d with %d bytes, want %d", name, code, len(body), len(want))
+		}
+	}
+}
+
+var fileLink = regexp.MustCompile(`\]\(([^)#:]+)\)`)
+
+func TestBuiltinSkillLinksResolve(t *testing.T) {
+	for _, sk := range builtinMetadata() {
+		full, _ := builtinSkill(builtinOwner, sk.Name)
+		pages := map[string]string{"SKILL.md": full.Content}
+		for name, body := range full.Files {
+			if strings.HasSuffix(name, ".md") {
+				pages[name] = string(body)
+			}
+		}
+		for page, body := range pages {
+			for _, m := range fileLink.FindAllStringSubmatch(body, -1) {
+				if strings.HasPrefix(m[1], "/") {
+					continue // a page on this server
+				}
+				target := path.Join(path.Dir(page), m[1])
+				if _, ok := full.Files[target]; !ok && target != "SKILL.md" {
+					t.Errorf("%s: %s links %s, which the skill does not have", sk.Name, page, m[1])
+				}
+			}
+		}
 	}
 }
 

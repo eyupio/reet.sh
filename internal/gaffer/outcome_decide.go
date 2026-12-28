@@ -351,7 +351,7 @@ func (s *Service) askDecision(parent context.Context, p Principal, id string, pi
 	defer stream.Close()
 	d.Model = cfg.Model
 	var calls []elicore.ToolCall
-	cut, words := false, false
+	cut, words, refused := false, false, false
 	for {
 		event, ok := stream.Next(ctx)
 		if !ok {
@@ -367,6 +367,7 @@ func (s *Service) askDecision(parent context.Context, p Principal, id string, pi
 			d.UsageReported, d.InputTokens, d.OutputTokens = event.Usage.Reported, event.Usage.InputTokens, event.Usage.OutputTokens
 		}
 		cut, words = cut || event.Cut, words || strings.TrimSpace(event.Delta) != ""
+		refused = refused || event.Refused
 		if event.Done {
 			break
 		}
@@ -383,6 +384,8 @@ func (s *Service) askDecision(parent context.Context, p Principal, id string, pi
 		return nil, errors.New("The provider cut Gaffer’s answer off at its length limit, before the decision was complete. If it happens again, lower the reasoning effort or choose another model in Gaffer settings.")
 	case len(calls) > 1:
 		return nil, errors.New("Gaffer’s model gave " + strconv.Itoa(len(calls)) + " answers at once instead of one, so none was used.")
+	case refused:
+		return nil, errors.New(providerRefused + ", so nothing was decided. Decide this yourself, or choose another model in Gaffer settings.")
 	case len(calls) == 0 && words:
 		return nil, errors.New("Gaffer’s model wrote a reply but did not choose. If it happens again, choose a model that supports tools in Gaffer settings.")
 	case len(calls) == 0:

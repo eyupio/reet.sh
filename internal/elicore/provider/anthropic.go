@@ -215,7 +215,7 @@ func newAnthropicDecoder() Decoder {
 	}
 	blocks := map[int]*block{}
 	usage := elicore.Usage{}
-	cut := false
+	cut, refused := false, false
 	return func(e ServerEvent) ([]elicore.Event, error) {
 		var frame struct {
 			Type         string `json:"type"`
@@ -301,6 +301,7 @@ func newAnthropicDecoder() Decoder {
 			if frame.Delta != nil && frame.Delta.StopReason == "max_tokens" {
 				cut = true
 			}
+			refused = refused || frame.Delta != nil && frame.Delta.StopReason == "refusal"
 			if frame.Usage != nil {
 				usage.OutputTokens, usage.Reported = frame.Usage.Output, true
 			}
@@ -309,7 +310,7 @@ func newAnthropicDecoder() Decoder {
 				return []elicore.Event{{Usage: &u}}, nil
 			}
 		case "message_stop":
-			return []elicore.Event{{Done: true, Cut: cut}}, nil
+			return []elicore.Event{{Done: true, Cut: cut, Refused: refused}}, nil
 		}
 		return nil, nil
 	}

@@ -1032,6 +1032,10 @@ func TestOutcomeReviewReportsAcrossPipelinesAndOnlyProposes(t *testing.T) {
 	if _, err = r.s.ReviewOutcome(context.Background(), r.p, created.ID, before.Revision); err == nil || !strings.Contains(err.Error(), "cut the report off at its length limit") {
 		t.Fatalf("a report cut short: %v", err)
 	}
+	r.reply = func(w http.ResponseWriter, _ *http.Request) { io.WriteString(w, refusedAnswer) }
+	if _, err = r.s.ReviewOutcome(context.Background(), r.p, created.ID, before.Revision); err == nil || !strings.HasPrefix(err.Error(), providerRefused+", so there is no report.") {
+		t.Fatalf("a report the provider refused: %v", err)
+	}
 	r.reply = whole
 	// Pipelines keep moving while a report is asked for, so an older revision is not a reason to refuse one.
 	got, err := r.s.ReviewOutcome(context.Background(), r.p, created.ID, before.Revision-1)
@@ -1785,8 +1789,10 @@ func TestAHandoverMayCarryAWholePlan(t *testing.T) {
 	if err != nil || summary != plan {
 		t.Fatalf("a %d-byte handover was refused: %v", len(plan), err)
 	}
-	if _, _, err = goalQuestion(elicore.ToolCall{ID: "q1", Name: "ask_user", Arguments: args}); err == nil {
-		t.Fatal("a question to the person is still limited to 2,000 bytes")
+	// A question has less room, and one that overshoots still reaches the person.
+	summary, _, err = goalQuestion(elicore.ToolCall{ID: "q1", Name: "ask_user", Arguments: args})
+	if err != nil || len(summary) > 2000 || len(summary) < 1990 || !strings.HasPrefix(plan, strings.TrimSuffix(summary, "…")) || summary == plan {
+		t.Fatalf("an over-long question was not clipped: %d bytes, %v", len(summary), err)
 	}
 	// Too long, and ending mid-character: clipped to fit, not refused.
 	long, _ := json.Marshal(map[string]string{"summary": strings.Repeat("é", maxHandoverBytes)})

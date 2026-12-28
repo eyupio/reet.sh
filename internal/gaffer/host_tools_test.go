@@ -84,6 +84,10 @@ func (p *toolProvider) serve(w http.ResponseWriter, r *http.Request) {
 	}
 	n := len(p.offered)
 	p.mu.Unlock()
+	if strings.HasPrefix(step, "data: ") {
+		fmt.Fprint(w, step)
+		return
+	}
 	if name, args, ok := strings.Cut(step, " "); ok && strings.HasPrefix(name, "reet_") || strings.HasPrefix(step, "reet_") {
 		if !ok {
 			name, args = step, "{}"
@@ -159,6 +163,25 @@ func TestGafferUsesAnAllowedToolAndReportsItsResult(t *testing.T) {
 	provider.mu.Unlock()
 	if !strings.Contains(later, "[reet tools in this turn]") || !strings.Contains(later, "reet_stop_outcome") {
 		t.Fatalf("history did not carry the tools: %s", later)
+	}
+}
+
+// What a tool did is kept when the provider refuses the words after it, so a later turn still knows.
+func TestAChatKeepsItsToolsWhenTheClosingWordsAreRefused(t *testing.T) {
+	s, _, p, v, _, _, _ := hostFixture(t, []HostTool{readTool}, "reet_list_factory", strings.Replace(refusedAnswer, "I can’t help.", "", 1))
+	if turn := ask(t, s, p, v, "a", "What is in the Factory?"); turn.State != "completed" || len(turn.Tools) != 1 || turn.Answer != refusedNotice {
+		t.Fatalf("turn: %+v", turn)
+	}
+	asking := writeTool
+	asking.Mode = "ask"
+	s, _, p, v, _, _, _ = hostFixture(t, []HostTool{asking}, "reet_stop_outcome", strings.Replace(refusedAnswer, "I can’t help.", "", 1))
+	if turn := ask(t, s, p, v, "a", "Stop it."); turn.State != "completed" || turn.Answer != toolWaitsAnswer+"\n\n"+refusedNotice {
+		t.Fatalf("turn: %+v", turn)
+	}
+	// A request for a tool that came with the refusal is not run.
+	s, _, p, v, host, _, _ := hostFixture(t, []HostTool{writeTool}, `data: {"choices":[{"delta":{"content":"I am stopping it.","tool_calls":[{"index":0,"id":"c1","type":"function","function":{"name":"reet_stop_outcome","arguments":""}}]},"finish_reason":"content_filter"}]}`+"\n\ndata: [DONE]\n\n")
+	if turn := ask(t, s, p, v, "a", "Stop it."); turn.State != "completed" || turn.Answer != "I am stopping it.\n\n"+refusedNotice || len(host.made()) != 0 {
+		t.Fatalf("turn: %+v, calls %v", turn, host.made())
 	}
 }
 

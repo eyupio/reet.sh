@@ -44,6 +44,9 @@ type modelServer struct {
 	// ceiling: the OpenAI-protocol server streams reasoning and no words and
 	// finishes with length, the Anthropic one stops with max_tokens.
 	Cut bool
+	// Refused, when set, ends an answer in words the way a provider does when
+	// it declines: content_filter from one protocol, refusal from the other.
+	Refused bool
 	// Script, when set, is what the OpenAI-protocol server answers each chat
 	// request with, in order: a round of tool calls with arguments, or words.
 	// The last round answers every request after it. It takes precedence over
@@ -212,7 +215,11 @@ func newOpenAIServer(t testing.TB) *modelServer {
 			for _, word := range []string{"Hello", " from", " the", " fake"} {
 				sse(w, "", chunk(map[string]any{"content": word}, nil))
 			}
-			sse(w, "", chunk(map[string]any{}, "stop"))
+			end := "stop"
+			if s.Refused {
+				end = "content_filter"
+			}
+			sse(w, "", chunk(map[string]any{}, end))
 		}
 		if !s.NoUsage {
 			sse(w, "", map[string]any{"id": "chatcmpl-1", "object": "chat.completion.chunk", "model": s.Model, "choices": []any{},
@@ -282,6 +289,8 @@ func newAnthropicServer(t testing.TB) *modelServer {
 		stop := "end_turn"
 		if s.Cut {
 			stop = "max_tokens"
+		} else if s.Refused {
+			stop = "refusal"
 		}
 		delta := map[string]any{"type": "message_delta", "delta": map[string]any{"stop_reason": stop}}
 		if !s.NoUsage {

@@ -270,6 +270,41 @@ func TestOpenAICompatibleSaysWhenTheProviderCutTheAnswer(t *testing.T) {
 	}
 }
 
+func TestAProviderThatDeclinesToAnswerSaysSo(t *testing.T) {
+	for _, refused := range []bool{true, false} {
+		open, claude := newOpenAIServer(t), newAnthropicServer(t)
+		open.Refused, claude.Refused = refused, refused
+		for name, p := range map[string]elicore.Provider{
+			"openai":    NewOpenAICompatible(Config{BaseURL: open.URL, Model: "m"}),
+			"anthropic": NewAnthropic(Config{BaseURL: claude.URL, Model: "m", APIKey: "k"}),
+		} {
+			events := drain(t, p, hello())
+			if end := events[len(events)-1]; !end.Done || end.Refused != refused || end.Cut {
+				t.Errorf("%s, refused %v: %+v", name, refused, end)
+			}
+		}
+	}
+}
+
+// OpenAI's own models can refuse in a field of its own and finish with stop. Its words are the answer.
+func TestOpenAIsRefusalFieldIsReadAsARefusal(t *testing.T) {
+	decode := newOpenAIDecoder()
+	var text string
+	var end elicore.Event
+	for _, data := range []string{`{"choices":[{"delta":{"content":null,"refusal":"I can’t "}}]}`, `{"choices":[{"delta":{"refusal":"help."}}]}`, `{"choices":[{"delta":{},"finish_reason":"stop"}]}`, `[DONE]`} {
+		events, err := decode(ServerEvent{Data: data})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, e := range events {
+			text, end = text+e.Delta, e
+		}
+	}
+	if !end.Done || !end.Refused || text != "I can’t help." {
+		t.Errorf("%q, %+v", text, end)
+	}
+}
+
 // A provider told how hard to think is told on every request, the check
 // included, so a model that does not take the setting says so under Test and
 // not in the middle of a conversation. One told nothing is sent nothing: a

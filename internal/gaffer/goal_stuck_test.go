@@ -60,7 +60,7 @@ func TestAnInstructionThatIsNeverDeliveredBringsTheGoalBackToThePerson(t *testin
 	g = dueGoal(t, st, g)
 	s.reviewDueGoals(context.Background())
 	row, _ := st.GafferGoalFor(p.UserID, g.ConversationID)
-	if row.State != "needs_user" || row.WaitingOnWorker || !strings.Contains(row.Note, "without reaching the working model") || calls.Load() != reviews {
+	if row.State != "needs_user" || row.WaitingOnWorker || !strings.Contains(row.Note, "without reaching the working model") || !strings.Contains(row.Note, "resume the goal") || calls.Load() != reviews {
 		t.Fatalf("undelivered: %+v calls=%d", row, calls.Load())
 	}
 	log.wait(t, "gaffer-goal-needs-you")
@@ -169,6 +169,59 @@ func TestAFailedReviewSaysWhyAndCanBeTriedAgain(t *testing.T) {
 	}
 	if again, _ := st.GafferGoalFor(p.UserID, g.ConversationID); again.ReviewFailed || again.State != "active" {
 		t.Fatalf("after resume: %+v", again)
+	}
+}
+
+// A review the provider refused did not choose anything, so it is not said to have chosen no next step.
+func TestAReviewTheProviderRefusedSaysSo(t *testing.T) {
+	s, st, p := settingsFixture(t)
+	s.SetWorker(&goalWorker{fakeWorker: fakeWorker{st: st}, accept: true})
+	fake := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { fmt.Fprint(w, refusedAnswer) }))
+	defer fake.Close()
+	_, g := goalFixture(t, s, st, p, fake.URL, 12)
+	workerProgress(t, st, g, 1)
+	s.reviewDueGoals(context.Background())
+	row := g
+	for deadline := time.Now().Add(5 * time.Second); !row.NoStep && time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
+		row, _ = st.GafferGoalFor(p.UserID, g.ConversationID)
+	}
+	if row.State != "needs_user" || row.ReviewFailed || !row.NoStep || row.Note != goalRefusedNote {
+		t.Fatalf("refused review: %+v", row)
+	}
+	// As when it chose nothing, Gaffer follows again once the agent moves on.
+	workerProgress(t, st, row, 2)
+	if err := st.DeferGafferGoal(row, 0); err != nil {
+		t.Fatal(err)
+	}
+	s.reviewDueGoals(context.Background())
+	if row, _ = st.GafferGoalFor(p.UserID, g.ConversationID); row.State != "active" {
+		t.Fatalf("after new work: %+v", row)
+	}
+}
+
+// Once a review's instruction is sent, a refusal of its closing words does not take it back.
+func TestASentInstructionStandsWhenTheClosingWordsAreRefused(t *testing.T) {
+	s, st, p := settingsFixture(t)
+	worker := &goalWorker{fakeWorker: fakeWorker{st: st}, accept: true}
+	s.SetWorker(worker)
+	var calls atomic.Int32
+	fake := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if calls.Add(1) > 1 {
+			fmt.Fprint(w, strings.Replace(refusedAnswer, "I can’t help.", "", 1))
+			return
+		}
+		workerToolResponse(w, "")
+	}))
+	defer fake.Close()
+	_, g := goalFixture(t, s, st, p, fake.URL, 12)
+	workerProgress(t, st, g, 1)
+	s.reviewDueGoals(context.Background())
+	row := g
+	for deadline := time.Now().Add(5 * time.Second); row.PendingID == "" && row.State == "active" && time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
+		row, _ = st.GafferGoalFor(p.UserID, g.ConversationID)
+	}
+	if calls.Load() != 2 || row.State != "active" || row.ReviewFailed || row.PendingID == "" {
+		t.Fatalf("after %d requests: %+v", calls.Load(), row)
 	}
 }
 

@@ -426,6 +426,8 @@ func TestAFailedDecisionSaysWhatCameBack(t *testing.T) {
 		frames     []string
 	}{
 		{"cut off", "off at its length limit", []string{end("length")}},
+		{"refused", providerRefused + ", so nothing was decided", []string{`{"choices":[{"delta":{"content":"I can’t help."}}]}`, end("content_filter")}},
+		{"refused part-way through the choice", providerRefused, []string{call(0, "decide"), end("content_filter")}},
 		{"text only", "wrote a reply but did not choose", []string{`{"choices":[{"delta":{"content":"I would move on."}}]}`, end("stop")}},
 		{"nothing", "ended without a decision", []string{end("stop")}},
 		{"two calls", "gave 2 answers at once", []string{call(0, "decide"), call(1, "decide"), end("tool_calls")}},

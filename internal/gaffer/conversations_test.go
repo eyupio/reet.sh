@@ -249,6 +249,24 @@ func TestGafferRejectsUnsolicitedToolsAndIncompleteStreams(t *testing.T) {
 	}
 }
 
+// A chat keeps the words that came before the provider refused, and says that it did.
+func TestAChatTheProviderRefusedSaysSo(t *testing.T) {
+	for answer, state := range map[string]string{refusedAnswer: "completed", strings.Replace(refusedAnswer, "I can’t help.", "", 1): "failed"} {
+		s, _, p := settingsFixture(t)
+		fake := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { fmt.Fprint(w, answer) }))
+		v := conversationFixture(t, s, p, fake.URL)
+		id := strings.Repeat("f", 32)
+		if _, err := s.StartTurn(p.UserID, v.Conversation.ID, TurnInput{ID: id, Revision: 1, Text: "Help"}); err != nil {
+			t.Fatal(err)
+		}
+		turn := waitTurn(t, s, p.UserID, v.Conversation.ID, id)
+		if turn.State != state || (state == "failed") != strings.HasPrefix(turn.Error, providerRefused) || (state == "completed") != (turn.Answer == "I can’t help.\n\n"+refusedNotice) {
+			t.Fatalf("%s: %+v", state, turn)
+		}
+		fake.Close()
+	}
+}
+
 func TestGafferReplyLimitPreservesValidTextAndReportsTruncation(t *testing.T) {
 	s, _, p := settingsFixture(t)
 	fake := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

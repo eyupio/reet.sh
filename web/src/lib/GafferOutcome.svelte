@@ -180,19 +180,26 @@
   // Where a plan has got to, as the controller reports it, and how long it has been. A failed plan keeps its step, so the
   // list shows which one failed.
   const PLAN_STEPS: GafferPlanPhase[] = ['sending', 'writing', 'checking']
-  let planPhase = $state<GafferPlanPhase | ''>(''), planSeconds = $state(0), planStop: AbortController | undefined, planDone = () => {}
-  function planBegin(): AbortSignal {
-    planPhase = 'sending'; planSeconds = 0
-    planStop = new AbortController()
+  // A repository from GitHub is cloned before anything is planned, so that is then the first step, and the only one when
+  // no plan is asked for.
+  type PlanStep = 'cloning' | GafferPlanPhase
+  let planSteps = $state<PlanStep[]>(PLAN_STEPS), cloneOf = $state({ repo: '', host: '' })
+  let planPhase = $state<PlanStep | ''>(''), planSeconds = $state(0), planStop: AbortController | undefined, planDone = () => {}
+  function planClock() {
+    planSeconds = 0
     const tick = setInterval(() => { planSeconds++ }, 1000)
     planDone = () => clearInterval(tick)
+  }
+  function planBegin(): AbortSignal {
+    planPhase = 'sending'; planClock()
+    planStop = new AbortController()
     const signal = AbortSignal.any([life.signal, planStop.signal])
     signal.addEventListener('abort', planDone, { once: true })
     return signal
   }
   const stopPlanning = () => { planStop?.abort(); planPhase = '' }
-  const planMark = (at: number) => { const now = PLAN_STEPS.indexOf(planPhase as GafferPlanPhase); return at < now ? '✓' : at > now ? '·' : planning ? '…' : '✕' }
-  const planStepText = (step: GafferPlanPhase) => step === 'sending' ? `${planPhase === 'sending' ? 'Sending' : 'Sent'} to ${provider?.name ?? 'the provider'}` : step === 'writing' ? `${provider?.model || 'The model'} is writing the plan` : 'Checking the plan'
+  const planMark = (at: number) => { const now = planSteps.indexOf(planPhase as PlanStep); return at < now ? '✓' : at > now ? '·' : planning || cloning ? '…' : '✕' }
+  const planStepText = (step: PlanStep) => step === 'cloning' ? planPhase === 'cloning' ? `Cloning ${cloneOf.repo} on ${cloneOf.host}` : `${cloneOf.repo} is ready on ${cloneOf.host}` : step === 'sending' ? `${planPhase === 'sending' || planPhase === 'cloning' ? 'Sending' : 'Sent'} to ${provider?.name ?? 'the provider'}` : step === 'writing' ? `${provider?.model || 'The model'} is writing the plan` : 'Checking the plan'
   const clock = (seconds: number) => `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`
   let batchAgent = $state('')
   let planning = $state(false), planError = $state(''), summary = $state(''), sessions = $state<PlanSession[]>([])
@@ -270,7 +277,7 @@
   // becomes a project (cloned there, or the one already there) before Gaffer plans, so the rest is an ordinary outcome.
   const GITHUB = '\u0000github'
   const github = $derived(projectId === GITHUB)
-  let ghHost = $state(''), ghRepo = $state(''), ghLeft = $state(false), cloning = $state(false), cloneLine = $state('')
+  let ghHost = $state(''), ghRepo = $state(''), ghLeft = $state(false), cloning = $state(false)
   const cloners = $derived(machines.filter(item => item.ready && item.capabilities?.repoClone))
   const ghParsed = $derived(parseGitHubRepo(ghRepo))
   const ghProblem = $derived(github && ghLeft && ghRepo.trim() !== '' && !ghParsed ? 'Write the repository as owner/name, or paste its github.com link.' : '')
@@ -308,19 +315,21 @@
   const cap = $derived(Math.max(1, Math.min(MAX_OUTCOME_SESSIONS, room)))
   const githubBlocker = $derived(!github ? '' : !cloners.length ? 'No machine here can clone from GitHub yet. It needs a current reet, git and the GitHub CLI.' : !machine ? 'Choose the machine to clone it on.' : !ghParsed ? 'Choose a repository, or type owner/name.' : '')
   const blocker = $derived(loading ? '' : !provider ? 'Choose a default Gaffer provider in Gaffer settings first.' : (objective.trim() && githubBlocker) || objectiveBlocker({ objective: tpl?.content.objective ?? objective, project: !!project || github, machineReady: !!machine?.ready, agent: !!tool && tools.includes(tool), room }))
-  /** The project the outcome works in: the one chosen, or the repository From GitHub made into one. False when it could not be. */
-  async function ensureProject(): Promise<boolean> {
+  /** The project the outcome works in: the one chosen, or the repository From GitHub made into one. False when it could not be.
+   *  `next` are the steps shown after the clone's. */
+  async function ensureProject(next: PlanStep[] = []): Promise<boolean> {
+    planSteps = next; planPhase = ''
     if (!github) return !!project
     if (!machine || !ghParsed) return false
     cloning = true; planError = ''
-    cloneLine = `Getting ${ghParsed.owner}/${ghParsed.repo} ready on ${machine.host}…`
-    const ready = await cloneForStart(machine.agentId, machine.host, ghRepo, projects, life.signal, { onwaiting: line => { if (!life.signal.aborted) cloneLine = line.replace('the agent starts', 'Gaffer plans') } })
-    cloning = false; cloneLine = ''
+    if (!ghKnown) { cloneOf = { repo: `${ghParsed.owner}/${ghParsed.repo}`, host: machine.host }; planSteps = ['cloning', ...next]; planPhase = 'cloning'; planClock() }
+    const ready = await cloneForStart(machine.agentId, machine.host, ghRepo, projects, life.signal)
+    cloning = false; planDone()
     if (life.signal.aborted) return false
     if ('signedout' in ready) { planError = 'You were signed out. Sign in again, then try again.'; return false }
     if ('sentence' in ready) { planError = ready.sentence; return false }
     if (!projects.some(item => item.id === ready.project.id)) projects = [...projects, ready.project]
-    projectId = ready.project.id
+    projectId = ready.project.id; planPhase = ''
     return true
   }
   const crewTools = $derived(CREW_TIERS.map(item => crew[item.tier].tool))
@@ -691,7 +700,7 @@
 
   async function ask() {
     if (planning || cloning || blocker || !provider) return
-    if (!(await ensureProject()) || !project) return
+    if (!(await ensureProject(PLAN_STEPS)) || !project) return
     dropOrder()
     planning = true; planError = ''; reply = ''; planThread = []; declined = false
     const signal = planBegin()
@@ -722,7 +731,7 @@
   const orderBlocker = $derived(loading ? '' : !provider ? 'Choose a default Gaffer provider in Gaffer settings first.' : githubBlocker)
   async function readOrder() {
     if (reading || cloning || orderBlocker) return
-    reading = true; orderProblems = []; planError = ''
+    reading = true; orderProblems = []; planError = ''; planPhase = ''
     const text = objective
     // The server's own limit (gaffer.MaxWorkOrderBytes), said here rather than sent.
     if (new TextEncoder().encode(text).length > 65536) {
@@ -922,7 +931,7 @@
     const text = reply.trim()
     const thread: PlanTurn[] = planThread.length ? planThread : summary ? [{ from: 'gaffer', text: summary }] : []
     planThread = [...thread, { from: 'you', text }]
-    planning = true; planError = ''; reply = ''
+    planning = true; planError = ''; reply = ''; planSteps = PLAN_STEPS
     const signal = planBegin()
     try {
       const plan = await planGafferOutcome(provider, { objective: objective.trim(), project: project.name, sessions: wanted, reply: text, previous: previousPlan(summary, sessions) }, signal, phase => { planPhase = phase })
@@ -1406,7 +1415,7 @@
       {#if addTo}<p>Paste the work order your agent wrote for “{addTo.objective}”. reet reads it itself and shows what it would do. Nothing changes until you approve.</p>
       {:else}<div class="route" role="radiogroup" aria-label="How to start">
         {#each ROUTES as way (way.id)}<div class="route-way" class:on={route === way.id}>
-          <label><input type="radio" name={`${formId}-route`} checked={route === way.id} disabled={planning || reading} aria-describedby={`${formId}-route-${way.id}`} onchange={() => setRoute(way.id)}/>{way.name}</label>
+          <label><input type="radio" name={`${formId}-route`} checked={route === way.id} disabled={planning || reading || cloning} aria-describedby={`${formId}-route-${way.id}`} onchange={() => setRoute(way.id)}/>{way.name}</label>
           <p class="hint" id={`${formId}-route-${way.id}`}>{way.line}</p>
         </div>{/each}
       </div>
@@ -1467,7 +1476,6 @@
             {@render runsChoice()}
           </details>
           {@render crewDetails()}
-          {#if cloneLine}<p class="hint" role="status">{cloneLine}</p>{/if}
           {#if !projects.length && !github}<p class="hint">No projects yet. Choose <strong>A repository from GitHub…</strong> above, or <a href="/">add a project on Home</a>, so sessions have a folder to work in.</p>{/if}
           {#if project && !project.isRepo}<p class="hint">This folder is not a git repository, so several sessions would share the same files. One session is safest.</p>{/if}
           </aside>
@@ -1491,11 +1499,9 @@
               {:else if blocker}<p class={provider&&!objective.trim()?'hint':'warning'} role="status">{blocker}{#if !provider}{' '}<a href="/account/gaffer">Open Gaffer settings</a>{/if}</p>{/if}
             {/if}
             <button class="btn quiet" class:cancel={!planning && !reading} type="button" onclick={closeWizard}>Cancel</button>
-            {#if route === 'controller'}
-              {#if cloneLine}<p class="hint" role="status">{cloneLine}</p>{/if}
-            {:else if bring}
+            {#if bring}
               <button class="btn primary" type="submit" disabled={reading || cloning || !pastedOrder || !!orderBlocker}>{cloning ? 'Cloning…' : reading ? 'Reading the work order…' : 'Read the work order'}</button>
-            {:else}
+            {:else if route !== 'controller'}
               <button class="btn quiet" type="button" disabled={planning || cloning || !!blocker} onclick={() => void writeOwn()}>Write the plan myself</button>
               <button class="btn primary" type="submit" disabled={planning || cloning || !!blocker}>{cloning ? 'Cloning…' : planning ? 'Gaffer is planning…' : 'Ask Gaffer for a plan'}</button>
             {/if}
@@ -2011,18 +2017,19 @@
 <!-- Where the work runs and which agent starts it. A template's launch has no session count, and no repository to clone first. -->
 {#snippet planProgress()}
   {#if planPhase}
-    {@const planFailed = !planning}
-    <div class="plan-progress" data-phase={planPhase} class:failed={planFailed} {@attach node => node.scrollIntoView({ block: 'nearest' })}>
-      <div class="plan-aura" aria-hidden="true"><GafferCompanionAvatar size={38} mood={planFailed ? 'worried' : 'thinking'} lively={planning}/></div>
+    {@const planFailed = !planning && !cloning}
+    <div class="plan-progress" class:failed={planFailed} {@attach node => node.scrollIntoView({ block: 'nearest' })}>
+      <div class="plan-aura" aria-hidden="true"><GafferCompanionAvatar size={38} mood={planFailed ? 'worried' : 'thinking'} lively={!planFailed}/></div>
       <div class="plan-body">
-        <div class="plan-rail" aria-hidden="true"><i></i><i></i><i></i></div>
+        <div class="plan-rail" aria-hidden="true">{#each planSteps as item, at (item)}<i class:done={planMark(at) === '✓'} class:now={item === planPhase}></i>{/each}</div>
         <ol role="status" aria-label="Gaffer’s progress on the plan">
-          {#each PLAN_STEPS as item, at (item)}
+          {#each planSteps as item, at (item)}
             {@const mark = planMark(at)}
             <li class:done={mark === '✓'} class:failed={mark === '✕'} aria-current={mark === '…' ? 'step' : undefined}><span class="mark" aria-hidden="true">{mark}</span><span>{planStepText(item)}{#if mark === '✓'}<span class="sr-only">, done</span>{:else if mark === '✕'}<span class="sr-only">, failed</span>{/if}</span></li>
           {/each}
         </ol>
-        {#if planning}<div class="plan-foot"><span>{clock(planSeconds)} · at most 1:30</span><button class="btn quiet" type="button" onclick={stopPlanning}>Stop</button></div>{/if}
+        {#if cloning}<div class="plan-foot"><span>{clock(planSeconds)} · A large repository can take a few minutes</span></div>
+        {:else if planning}<div class="plan-foot"><span>{clock(planSeconds)} · at most 1:30</span><button class="btn quiet" type="button" onclick={stopPlanning}>Stop</button></div>{/if}
       </div>
     </div>
   {/if}
@@ -2364,20 +2371,20 @@
     @keyframes trail-pulse{50%{transform:scale(.9);opacity:.8}}
   }
   @media(max-width:599px){.result-head{gap:10px;padding:12px}.result-head .objective{font-size:1.15rem}}
-  @media(prefers-reduced-motion:reduce){.steps li,.steps .n,.results li,.results a,.results a svg,.launch-meter i,.plan-rail i::after{transition:none}.results a:hover svg{transform:none}}
+  @media(prefers-reduced-motion:reduce){.steps li,.steps .n,.results li,.results a,.results a svg,.launch-meter i,.plan-rail > i::after{transition:none}.results a:hover svg{transform:none}}
   .plan-progress{position:relative;display:grid;grid-template-columns:auto minmax(0,1fr);gap:10px 12px;padding:14px 16px;border:1px solid color-mix(in srgb,var(--accent) 36%,var(--line));border-radius:14px;background:linear-gradient(135deg,color-mix(in srgb,var(--accent) 9%,var(--card)),var(--card) 68%);overflow:hidden}
   .plan-progress::after{content:'';position:absolute;inset:0;pointer-events:none;background:linear-gradient(105deg,transparent 30%,color-mix(in srgb,var(--accent) 14%,transparent) 50%,transparent 70%);transform:translateX(-100%)}
   .plan-progress.failed{border-color:color-mix(in srgb,var(--bad) 45%,var(--line));background:linear-gradient(135deg,color-mix(in srgb,var(--bad) 8%,var(--card)),var(--card) 68%)}
   .plan-progress.failed::after{display:none}
   .plan-aura{position:relative;z-index:1;align-self:start;line-height:0}
   .plan-body{position:relative;z-index:1;display:grid;gap:10px;min-width:0}
-  .plan-rail{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px}
-  .plan-rail i{height:4px;border-radius:999px;background:color-mix(in srgb,var(--ink) 12%,transparent);overflow:hidden;position:relative}
-  .plan-rail i::after{content:'';position:absolute;inset:0;border-radius:inherit;background:var(--accent);transform:scaleX(0);transform-origin:left;transition:transform .45s var(--ease-out)}
-  .plan-progress[data-phase='writing'] .plan-rail i:nth-child(1)::after,.plan-progress[data-phase='checking'] .plan-rail i:nth-child(1)::after,.plan-progress[data-phase='checking'] .plan-rail i:nth-child(2)::after{background:var(--good);transform:scaleX(1)}
-  .plan-progress[data-phase='sending'] .plan-rail i:nth-child(1)::after,.plan-progress[data-phase='writing'] .plan-rail i:nth-child(2)::after,.plan-progress[data-phase='checking'] .plan-rail i:nth-child(3)::after{background:linear-gradient(90deg,var(--accent),color-mix(in srgb,var(--accent) 55%,var(--warn)),var(--accent));background-size:220% 100%;transform:scaleX(1)}
-  .plan-progress.failed .plan-rail i::after{background:color-mix(in srgb,var(--bad) 45%,transparent);transform:scaleX(1)}
-  .plan-progress.failed[data-phase='sending'] .plan-rail i:nth-child(1)::after,.plan-progress.failed[data-phase='writing'] .plan-rail i:nth-child(2)::after,.plan-progress.failed[data-phase='checking'] .plan-rail i:nth-child(3)::after{background:var(--bad)}
+  .plan-rail{display:grid;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);gap:6px}
+  .plan-rail > i{height:4px;border-radius:999px;background:color-mix(in srgb,var(--ink) 12%,transparent);overflow:hidden;position:relative}
+  .plan-rail > i::after{content:'';position:absolute;inset:0;border-radius:inherit;background:var(--accent);transform:scaleX(0);transform-origin:left;transition:transform .45s var(--ease-out)}
+  .plan-rail > i.done::after{background:var(--good);transform:scaleX(1)}
+  .plan-rail > i.now::after{background:linear-gradient(90deg,var(--accent),color-mix(in srgb,var(--accent) 55%,var(--warn)),var(--accent));background-size:220% 100%;transform:scaleX(1)}
+  .plan-progress.failed .plan-rail > i:not(.done)::after{background:color-mix(in srgb,var(--bad) 45%,transparent);transform:scaleX(1)}
+  .plan-progress.failed .plan-rail > i.now::after{background:var(--bad)}
   .plan-progress ol{list-style:none;margin:0;padding:0;display:grid;gap:6px}
   .plan-progress li{position:relative;display:grid;grid-template-columns:24px minmax(0,1fr);gap:8px;align-items:start;color:var(--muted);overflow-wrap:anywhere}
   .plan-progress li:not(:last-child)::before{content:'';position:absolute;left:11px;top:24px;bottom:-6px;width:2px;border-radius:2px;background:var(--line)}
@@ -2390,7 +2397,7 @@
   .plan-foot{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px;color:var(--muted);font-variant-numeric:tabular-nums}
   @media(prefers-reduced-motion:no-preference){
     .plan-progress::after{animation:plan-sweep 2.6s var(--ease-out) infinite}
-    .plan-progress:not(.failed)[data-phase='sending'] .plan-rail i:nth-child(1)::after,.plan-progress:not(.failed)[data-phase='writing'] .plan-rail i:nth-child(2)::after,.plan-progress:not(.failed)[data-phase='checking'] .plan-rail i:nth-child(3)::after{animation:plan-flow 1.4s linear infinite}
+    .plan-progress:not(.failed) .plan-rail > i.now::after{animation:plan-flow 1.4s linear infinite}
     .plan-progress li[aria-current] .mark{animation:plan-wait 1.4s ease-in-out infinite}
     @keyframes plan-sweep{to{transform:translateX(100%)}}
     @keyframes plan-flow{to{background-position:-220% 0}}

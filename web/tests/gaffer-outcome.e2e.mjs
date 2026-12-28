@@ -717,11 +717,12 @@ try {
     const f=fixture()
     const cloner={...machines[0],capabilities:{...machines[0].capabilities,repoClone:true,repoList:true,worktree:true}}
     const cloned={...folder('p-site','site','a1','workshop'),dir:'/home/dev/reet/repos/acme/site',baseBranch:'main',origin:'acme/site',cloned:true}
-    const list=[...projects],starts=[],reads=[]
+    const list=[...projects],starts=[]
+    let clone='cloning'
     f.routes['/api/v2/folder-projects']=()=>({projects:list,savedWaiting:0})
     f.routes['/api/v2/folder-projects/github-repos']=()=>({repos:[{name:'acme/site',private:true,pushedAt:Math.floor(now/1000)-3600},{name:'acme/docs',private:false,pushedAt:0}],more:false})
     f.routes['/api/v2/folder-projects/from-github']=request=>{starts.push(request.postDataJSON());return {status:202,json:{cloneId:'c1'.repeat(16),dir:'~/reet/repos/acme/site'}}}
-    f.routes[`/api/v2/folder-projects/clones/${'c1'.repeat(16)}`]=()=>{reads.push(Date.now());if(reads.length<2)return {state:'cloning'};if(!list.some(p=>p.id==='p-site'))list.push(cloned);return {state:'done',project:cloned}}
+    f.routes[`/api/v2/folder-projects/clones/${'c1'.repeat(16)}`]=()=>{if(clone==='cloning')return {state:'cloning'};if(clone==='failed')return {state:'failed',code:'network',sentence:'workshop could not reach GitHub.'};if(!list.some(p=>p.id==='p-site'))list.push(cloned);return {state:'done',project:cloned}}
     const w=await openWorkspace(browser,{width,height:1000,theme,touch:width<1000,terminalMachines:[cloner,machines[1]],routes:f.routes})
     try {
       const {outcome}=await openOutcome(w)
@@ -741,11 +742,30 @@ try {
       const ask=outcome.getByRole('button',{name:'Ask Gaffer for a plan',exact:true})
       await expect(ask).toBeEnabled()
       await ask.click()
-      await expect(outcome.getByText('Cloning acme/site on workshop… This can take a few minutes; Gaffer plans when it\'s done.',{exact:true})).toBeVisible()
+      // The clone is the first step of the plan's own list, in view beside the button wherever the page is scrolled.
+      const progress=outcome.getByRole('status',{name:'Gaffer’s progress on the plan',exact:true}),steps=progress.getByRole('listitem')
+      const later=['·Sending to Workshop Gaffer','·gaffer-model is writing the plan','·Checking the plan']
+      await expect(steps).toHaveText(['…Cloning acme/site on workshop',...later])
+      await expect(outcome.getByText(/^0:0\d · A large repository can take a few minutes$/)).toBeVisible()
       await expect(outcome.getByRole('button',{name:'Cloning…',exact:true})).toBeDisabled()
+      await expect(outcome.getByRole('radio',{name:'Bring a plan from your agent',exact:true})).toBeDisabled()
+      await expect(progress).toBeInViewport({ratio:1})
+      if(width>1000){await w.page.evaluate(()=>window.scrollTo(0,0));await expect(progress).toBeInViewport({ratio:1})}
+      expect(await outcome.evaluate(el=>el.scrollWidth<=el.clientWidth)).toBe(true)
+      await w.page.screenshot({path:`${shots}/gaffer-outcome-cloning-${width}-${theme}.png`})
+      // A clone that fails keeps its step and says why, and nothing was planned.
+      clone='failed'
+      await expect(steps).toHaveText(['✕Cloning acme/site on workshop, failed',...later],{timeout:10000})
+      await expect(outcome.getByRole('alert')).toHaveText('workshop could not reach GitHub.')
+      expect(f.box.plans).toEqual([])
+      await w.page.screenshot({path:`${shots}/gaffer-outcome-clone-failed-${width}-${theme}.png`})
+      clone='done';f.box.planStep='writing'
+      await ask.click()
+      await expect(steps).toHaveText(['✓acme/site is ready on workshop, done','✓Sent to Workshop Gaffer, done','…gaffer-model is writing the plan','·Checking the plan'],{timeout:10000})
+      f.box.planStep=''
       // Once cloned it is a project like any other: Gaffer plans in it, and the plan names it.
       await expect.poll(()=>f.box.plans.length,{timeout:15000}).toBe(1)
-      expect(starts).toEqual([{host:'a1',repo:'acme/site',name:'',temporary:true}])
+      expect(starts).toEqual(Array(2).fill({host:'a1',repo:'acme/site',name:'',temporary:true}))
       expect(f.box.plans[0].project).toBe('site');await fullPlan(outcome)
       await expect(outcome.getByText('site. Each row below is a pipeline',{exact:false})).toBeVisible()
       await expect(outcome.getByText('in its own worktree',{exact:false})).toBeVisible()

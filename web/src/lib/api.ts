@@ -509,7 +509,7 @@ export async function deleteGafferPipeline(o: Pick<GafferOutcome, 'id' | 'revisi
 // Private Factory templates: a plan saved from a finished outcome, versioned, with the machine and sign-ins left to the launch.
 export type TemplateSkill = { id: string; name: string; source: string; revision: string }
 export type TemplateStage = { kind: string; part?: string; brief?: string; tier: string; tierWhy?: string; /** Left out when the stage holds none. */ skills?: TemplateSkill[] }
-export type TemplatePipeline = { title: string; prompt: string; autoMerge: boolean; stages: TemplateStage[]; criteria: { id: string; text: string }[] }
+export type TemplatePipeline = { title: string; prompt: string; autoMerge: boolean; stages: TemplateStage[]; criteria: { id: string; text: string }[]; /** The title of the pipeline it starts after. */ after?: string }
 export type TemplateContent = { name: string; description: string; objective: string; maxReviews: number; hours: number; pipelines: TemplatePipeline[] }
 export type TemplateSummary = { id: string; version: number; name: string; description: string; pipelines: number; createdAt: number; updatedAt: number; lastUsedVersion?: number; /** When the newest outcome started from it was made; 0 when none is kept. */ lastUsedAt?: number }
 /** A skill the template names that is no longer approved at its revision. `key` is what a launch sends to start without it. */
@@ -519,7 +519,7 @@ export type TemplateDiff = {
   from: number; to: number; changed: boolean; nameChanged: boolean; descriptionChanged: boolean; objectiveChanged: boolean; limitsChanged: boolean
   /** The pipelines both versions have run in another order. */ orderChanged?: boolean
   /** The version last used is no longer kept, so `from` is the oldest kept and older changes are not shown. */ olderNotShown?: boolean
-  pipelines: { title: string; change: 'added' | 'removed' | 'changed' | 'same'; promptChanged: boolean; autoMergeChanged: boolean; stagesChanged: boolean; stagesBefore: string[]; stagesAfter: string[]
+  pipelines: { title: string; change: 'added' | 'removed' | 'changed' | 'same'; promptChanged: boolean; autoMergeChanged: boolean; /** It starts after another pipeline than before: `after`, or at once when that is absent. */ afterChanged?: boolean; after?: string; stagesChanged: boolean; stagesBefore: string[]; stagesAfter: string[]
     criteria: { added: string[]; removed: string[]; reworded: { id: string; from: string; to: string }[] }; skills: { stage: string; id: string; name: string; from: string; to: string }[]
     /** Stages kept in their place whose part, brief or tier changed. */ stageEdits: { stage: string; field: 'part' | 'brief' | 'tier'; from: string; to: string }[] }[]
 }

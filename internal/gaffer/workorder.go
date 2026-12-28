@@ -358,13 +358,14 @@ func ParseWorkOrder(text string) (WorkOrder, []WorkOrderProblem) {
 			bad(p.line, "A work order has at most "+strconv.Itoa(MaxOutcomeSessions)+" pipelines. Remove this one, or send it in another work order.")
 			break
 		}
+		session := workOrderSession(p, titles, order.Pathway != "", order.Continues != "", bad)
 		if !terminalproto.ValidTitle(p.title) {
 			bad(p.line, "Give the pipeline a title of 1 to "+strconv.Itoa(terminalproto.MaxTitleRunes)+" plain characters.")
 		} else if titles[p.title] {
 			bad(p.line, "Give each pipeline its own title; “"+p.title+"” is used twice.")
 		}
 		titles[p.title] = true
-		order.Sessions = append(order.Sessions, workOrderSession(p, order.Pathway != "", bad))
+		order.Sessions = append(order.Sessions, session)
 	}
 	if len(problems) > 0 {
 		return WorkOrder{}, problems
@@ -395,6 +396,22 @@ func ParseWorkOrder(text string) (WorkOrder, []WorkOrderProblem) {
 		return WorkOrder{}, problems
 	}
 	return order, nil
+}
+
+// WorkOrderAfterProblems says which pipelines of an order that continues o start after one that neither o nor the
+// order, above them, has.
+func WorkOrderAfterProblems(o store.GafferOutcome, order WorkOrder) (problems []WorkOrderProblem) {
+	known := map[string]bool{}
+	for _, row := range o.Sessions {
+		known[row.Title] = true
+	}
+	for _, item := range order.Sessions {
+		if item.After != "" && !known[item.After] {
+			problems = append(problems, WorkOrderProblem{Text: "“" + item.Title + "” starts after “" + item.After + "”, which is neither in this outcome nor above it in the work order. Correct its after: line, or remove it."})
+		}
+		known[item.Title] = true
+	}
+	return problems
 }
 
 // WorkOrderCrewLine is the 1-based line of the crew: header of a work order that
@@ -542,12 +559,13 @@ func woSettings(lines []woLine, forms map[string]string, place string, bad func(
 
 const (
 	stagesForm = "stages: <stage>, <stage>"
+	afterForm  = "after: <pipeline title>"
 	tiersForm  = "tiers: <stage>=<tier>, <stage>=<tier>"
 	tierForm   = "tier: light, standard or heavy"
 )
 
 var (
-	pipelineSettings = map[string]string{"stage": stagesForm, "stages": stagesForm, "tier": tiersForm, "tiers": tiersForm}
+	pipelineSettings = map[string]string{"stage": stagesForm, "stages": stagesForm, "tier": tiersForm, "tiers": tiersForm, "after": afterForm}
 	partSettings     = map[string]string{"stage": tierForm, "stages": tierForm, "tier": tierForm, "tiers": tierForm, "agent": agentForm, "model": modelForm, "effort": effortForm}
 	// stageSettings are the lines of a ### Stage: section: who does the stage, and how hard it thinks.
 	stageSettings = map[string]string{"agent": agentForm, "model": modelForm, "effort": effortForm}
@@ -714,10 +732,19 @@ func tierWithWhy(s string) (tier, why, problem string) {
 	return tier, why, ""
 }
 
-// workOrderSession turns one pipeline section into a session.
-func workOrderSession(p *woPipe, onPathway bool, bad func(int, string)) OutcomeSession {
+// workOrderSession turns one pipeline section into a session. earlier holds the titles above it; an order that
+// continues an outcome may also start one after a pipeline that has, which WorkOrderAfterProblems checks.
+func workOrderSession(p *woPipe, earlier map[string]bool, onPathway, continues bool, bad func(int, string)) OutcomeSession {
 	settings, settingAt, rest := woSettings(p.lead, pipelineSettings, "pipeline", bad)
-	session := OutcomeSession{Title: p.title, Prompt: workOrderText(rest)}
+	session := OutcomeSession{Title: p.title, Prompt: workOrderText(rest), After: settings["after"]}
+	if n, ok := settingAt["after"]; ok {
+		switch {
+		case session.After == "":
+			bad(n, "Name the pipeline this one starts after, as "+afterForm+", or remove the line.")
+		case !earlier[session.After] && !continues:
+			bad(n, "“"+session.After+"” is not a pipeline above this one. Write the title of one that is, or remove the line.")
+		}
+	}
 	written := false
 	for _, c := range p.crit {
 		if strings.TrimSpace(c.s) == "" {

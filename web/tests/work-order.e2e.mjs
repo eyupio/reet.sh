@@ -71,6 +71,8 @@ function fixture({machines=everyAgent,reportsProject=true,withOutcome=false,crew
       if(text.includes('pathway: Newer way'))return{...empty,order:{...order,pathway:'Newer way'},projectId:'p-reports',pathwayId:'pw9'}
       if(text.includes('> codex > opencode'))return{...empty,order:crewedOrder,projectId:'p-reports'}
       if(text.includes(', merge'))return{...empty,order:{...order,sessions:[{...order.sessions[0],stages:[...order.sessions[0].stages,{kind:'merge'}]}]},projectId:'p-reports'}
+      if(text.includes('after: Export API')||text.includes('after: Gone')){const {crew:_,...rest}=order;return{...empty,order:{...rest,objective:'',project:undefined,continues:oid,sessions:[{...order.sessions[0],after:text.includes('after: Gone')?'Gone':'Export API'}]}}}
+      if(text.includes('after: Export endpoint'))return{...empty,order:{...order,sessions:[...order.sessions,{...order.sessions[0],title:'Export docs',after:'Export endpoint'}]},projectId:'p-reports'}
       if(text.includes('crew: light=claude'))return{...empty,order:{...order,crew:{light:{tool:'claude'}}},projectId:'p-reports'}
       // The parser clears the objective of a continuation, and refuses crew with it.
       // A project: line is resolved as the server resolves it, for a continuation too.
@@ -1273,6 +1275,48 @@ try{
     }finally{await w.context.close()}
   }
   console.log('ok - the sheet steps aside, saying why')
+  // What an after: line asks for is on the sheet, in the person's hands, at Confirm, and in what is sent.
+  for(const [width,theme] of [[1440,'light'],[390,'dark']]){
+    const {f,w,page,dialog}=await open(width,theme)
+    try{
+      await paste(dialog,example+'\n## Pipeline: Export docs\n\nafter: Export endpoint\n\nWrite the docs.\n')
+      await dialog.getByRole('button',{name:'Read the work order',exact:true}).click()
+      const starts=dialog.getByRole('combobox',{name:'When pipeline 2 starts',exact:true})
+      await expect(starts.locator('option:checked')).toHaveText('After “Export endpoint”')
+      if(width<500)await targets(page)
+      await dialogFits(page)
+      await page.screenshot({path:`${sheetShots}/after-${width}-${theme}.png`})
+      await dialog.getByRole('button',{name:'Review 2 pipelines',exact:true}).click()
+      await expect(dialog.getByText('Starts after “Export endpoint” is done.',{exact:true})).toBeVisible()
+      await dialog.getByRole('button',{name:/^Approve and start/}).click()
+      await expect.poll(()=>f.box.approved.length).toBe(1)
+      expect(f.box.approved[0].sessions.map(one=>one.after??'')).toEqual(['','Export endpoint'])
+      expect(w.errors).toEqual([])
+    }finally{await w.context.close()}
+  }
+  // Adding, it may wait for a pipeline that is running. The plan check knows none of those, so it is not told; the add is.
+  {
+    const {f,w,page,dialog}=await open(1440,'light')
+    try{
+      const checked=[]
+      await page.route('**/api/v2/gaffer/outcomes/check',route=>{checked.push(route.request().postDataJSON());return route.fulfill({json:{pipelines:[]}})})
+      // One that went between the check and the dialog's own read of the outcome is refused, not started at once.
+      await paste(dialog,continuing.replace('stages: ','after: Gone\nstages: '))
+      await dialog.getByRole('button',{name:'Read the work order',exact:true}).click()
+      await expect(dialog.getByText('“Export endpoint” starts after “Gone”, which is no longer in this outcome. Correct its after: line, or remove it.')).toBeVisible()
+      await paste(dialog,continuing.replace('stages: ','after: Export API\nstages: '))
+      await dialog.getByRole('button',{name:'Read the work order',exact:true}).click()
+      const form=page.getByRole('region',{name:'Add to an outcome',exact:true})
+      await expect(form.getByRole('combobox',{name:'When pipeline 1 starts',exact:true}).locator('option:checked')).toHaveText('After “Export API”')
+      await expect.poll(()=>checked.length).toBeGreaterThan(0)
+      expect(checked.flatMap(body=>body.sessions).filter(one=>'after' in one)).toEqual([])
+      await form.getByRole('button',{name:'Approve and add',exact:true}).click()
+      await expect.poll(()=>f.box.added.length).toBe(1)
+      expect(f.box.added[0].sessions[0].after).toBe('Export API')
+      expect(w.errors).toEqual([])
+    }finally{await w.context.close()}
+  }
+  console.log('ok - what a pipeline starts after is on the sheet and sent')
   // A pathway the work order names is on the sheet by name, with its stages.
   {
     const {f,w,dialog}=await open(1440,'light')

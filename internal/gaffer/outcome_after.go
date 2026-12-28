@@ -17,7 +17,8 @@ import (
 func orderAfter(items []OutcomeSession, pieces, earlier []store.GafferOutcomeSession) error {
 	known := slices.Clone(earlier)
 	for i := range pieces {
-		if title := strings.TrimSpace(items[i].After); title != "" {
+		if items[i].After != "" {
+			title := strings.TrimSpace(items[i].After)
 			at := slices.IndexFunc(known, func(row store.GafferOutcomeSession) bool { return row.Title == title })
 			if at < 0 {
 				return invalid("after", "“"+pieces[i].Title+"” can only start after a pipeline that comes before it in this outcome. Choose one of those, or let it start at once.")

@@ -94,6 +94,13 @@ test('the line beside Start names the pipelines that merge by themselves, and is
   assert.equal(t.mergeLine(['A', 'B', 'C']), '“A”, “B” and “C” merge by themselves once checks pass.')
 })
 
+test('a template says what starts after what, and when that changed', () => {
+  assert.equal(t.pipelineLine({ title: 'Button', autoMerge: true, stages: [{ kind: 'code' }], criteria: [1], after: 'API' }), 'Button · starts after “API” · Code · 1 criterion · merges by itself')
+  const said = more => t.diffLines({ from: 1, to: 2, changed: true, pipelines: [{ title: 'Button', change: 'changed', stagesBefore: [], stagesAfter: [], stageEdits: [], criteria: { added: [], removed: [], reworded: [] }, skills: [], afterChanged: true, ...more }] }).pipelines[0].lines
+  assert.deepEqual(said({ after: 'API' }), ['It now starts after “API” is done.'])
+  assert.deepEqual(said({}), ['It now starts at once.'])
+})
+
 test('a pipeline reads as one line: title, stages, criteria and how it ends', () => {
   assert.equal(t.pipelineLine({ title: 'Export API', autoMerge: false, stages: [{ kind: 'code' }, { kind: 'review' }, { kind: 'test' }], criteria: [1, 2] }), 'Export API · Code, Review, Test · 2 criteria · stops at Ready to merge')
   assert.equal(t.pipelineLine({ title: 'Button', autoMerge: true, stages: [{ kind: 'code' }], criteria: [1] }), 'Button · Code · 1 criterion · merges by itself')

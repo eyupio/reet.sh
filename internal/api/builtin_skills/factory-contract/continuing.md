@@ -32,6 +32,8 @@ Rules:
   add pipelines with the standard stages.
 - Each `## Pipeline:` section is added as a new pipeline, under the same rules as a first work order, and the
   person confirms it first. At most 5 pipelines in one order.
+- `after:` may also name a pipeline the outcome already has. One that is neither there nor above it in the order is
+  refused: `“<title>” starts after “<other>”, which is neither in this outcome nor above it in the work order. Correct its after: line, or remove it.`
 - Do not repeat work that is `done`. Say in the brief what the earlier pipelines already did, and what is left.
 - The person can paste it into **New Factory outcome**, or into **Paste a work order** on the outcome itself. There, a
   work order with no `continues:` line is taken as adding to that outcome; still write `continues:`, so it works in

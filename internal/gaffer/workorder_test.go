@@ -453,3 +453,39 @@ func TestWorkOrderStageAgents(t *testing.T) {
 		}
 	}
 }
+
+func TestAWorkOrderSaysWhatAPipelineStartsAfter(t *testing.T) {
+	read := func(header, second string) (WorkOrder, []WorkOrderProblem) {
+		return ParseWorkOrder("---\nreet: work-order/1\n" + header + "---\n\n## Pipeline: API\n\nWrite it.\n\n## Pipeline: Button\n" + second + "\n\nAdd it.\n")
+	}
+	order, problems := read("objective: x\n", "after: API\nstages: code, pr")
+	if len(problems) > 0 || order.Sessions[0].After != "" || order.Sessions[1].After != "API" || order.Sessions[1].Prompt != "Add it." || len(order.Sessions[1].Stages) != 2 {
+		t.Fatalf("read: %+v %+v", order.Sessions, problems)
+	}
+	if order, problems = read("objective: x\npathway: careful\n", "after: API"); len(problems) > 0 || order.Sessions[1].After != "API" {
+		t.Fatalf("on a pathway: %+v %+v", order.Sessions, problems)
+	}
+	for second, want := range map[string]string{
+		"after: Button":          "is not a pipeline above this one",
+		"after: Nowhere":         "is not a pipeline above this one",
+		"after:":                 "Name the pipeline this one starts after",
+		"After: API":             "Write it as after: <pipeline title>",
+		"after: API\nafter: API": "is given twice",
+	} {
+		if _, problems = read("objective: x\n", second); len(problems) != 1 || !strings.Contains(problems[0].Text, want) || problems[0].Line < 11 {
+			t.Errorf("%q: %+v", second, problems)
+		}
+	}
+	// One that continues an outcome may name a pipeline only that outcome has.
+	header := "continues: " + strings.Repeat("a", 32) + "\n"
+	o := store.GafferOutcome{Sessions: []store.GafferOutcomeSession{{Title: "Export"}}}
+	for title, ok := range map[string]bool{"Export": true, "API": true, "Button": false, "Nowhere": false} {
+		order, problems = read(header, "after: "+title)
+		if len(problems) > 0 {
+			t.Fatalf("%s: %+v", title, problems)
+		}
+		if got := WorkOrderAfterProblems(o, order); (len(got) == 0) != ok {
+			t.Errorf("%s: %+v", title, got)
+		}
+	}
+}

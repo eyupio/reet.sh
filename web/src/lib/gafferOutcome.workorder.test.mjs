@@ -59,6 +59,12 @@ test('a work order’s pipelines open as the plan review’s rows', () => {
   assert.equal(o.workOrderSessions({ objective: 'x', sessions: [{ title: 'A', prompt: 'p' }] })[0].criteria, undefined)
 })
 
+test('a work order’s after: names the row above it, or a pipeline of the outcome it adds to', () => {
+  const [one] = order.sessions, two = { ...one, title: 'Button', after: one.title }, three = { ...one, title: 'Docs', after: 'Running' }
+  const rows = o.workOrderSessions({ ...order, sessions: [one, two, three] }, [{ key: 'b', title: 'Running' }])
+  assert.deepEqual(rows.map(row => row.after), [undefined, rows[0].key, 'in:b'])
+  assert.deepEqual(rows.map((_, at) => o.afterTitle(rows, at, [{ key: 'b', title: 'Running' }])), ['', one.title, 'Running'])
+})
 test('a work order’s crew replaces only the tiers it suggests, for this outcome', () => {
   const spare = { tool: 'opencode', model: 'paid/backup' }
   const crew = {

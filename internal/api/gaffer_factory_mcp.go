@@ -71,7 +71,8 @@ func mcpPipelines(raw any, onPathway bool) ([]gaffer.OutcomeSession, error) {
 		item, _ := entry.(map[string]any)
 		title, _ := item["title"].(string)
 		prompt, _ := item["prompt"].(string)
-		piece := gaffer.OutcomeSession{Title: title, Prompt: prompt}
+		after, _ := item["after"].(string)
+		piece := gaffer.OutcomeSession{Title: title, Prompt: prompt, After: after}
 		if onPathway {
 			if item["stages"] != nil || item["tiers"] != nil || item["parts"] != nil {
 				return nil, errors.New("A pipeline takes a pathway or its own stages, not both. Nothing was started.")
@@ -215,6 +216,11 @@ func mcpNeeds(o store.GafferOutcome, piece store.GafferOutcomeSession, goal *sto
 		return "delivery review"
 	case "ready_to_merge":
 		return "merge approval"
+	case "waiting":
+		// The one it starts after stopped short: only the person starts it without that one, or stops it.
+		if piece.Place == "after" && strings.HasPrefix(piece.Note, "Blocked: ") {
+			return truncate(piece.Note, 120)
+		}
 	case "failed":
 		// The page lists it under what waits: only the person tries it again or leaves it.
 		return strings.TrimSuffix("failed: "+truncate(piece.Note, 120), ": ")
@@ -798,10 +804,12 @@ func (s *server) runMCPFactory(ctx context.Context, access mcpAccess, name strin
 	// not there, finished and archived, as the page's check gives.
 	if text, ok := args["work_order"].(string); ok && name == "reet_add_pipelines" {
 		if order, problems := gaffer.ParseWorkOrder(text); len(problems) == 0 && order.Continues != "" {
-			if running, err := s.workOrderRunning(uid, order.Continues); err != nil {
+			if o, running, err := s.workOrderRunning(uid, order.Continues); err != nil {
 				return nil, err
 			} else if !running {
 				return nil, errors.New(workOrderNotRunning)
+			} else if problems = gaffer.WorkOrderAfterProblems(o, order); len(problems) > 0 && order.Continues == id {
+				return nil, errors.New("The work order has problems: " + mcpProblemLines(problems) + " Nothing was started.")
 			}
 		}
 	}
@@ -1705,12 +1713,14 @@ func (s *server) mcpCheckWorkOrder(uid int64, access mcpAccess, args map[string]
 		}
 	}
 	if order.Continues != "" {
-		running, err := s.workOrderRunning(uid, order.Continues)
+		o, running, err := s.workOrderRunning(uid, order.Continues)
 		if err != nil {
 			return nil, err
 		}
 		if !running {
 			problems = append(problems, gaffer.WorkOrderProblem{Text: workOrderNotRunning})
+		} else {
+			problems = append(problems, gaffer.WorkOrderAfterProblems(o, order)...)
 		}
 	}
 	if len(problems) > 0 {
@@ -1733,7 +1743,11 @@ func (s *server) mcpCheckWorkOrder(uid int64, access mcpAccess, args map[string]
 		for _, label := range onPathway {
 			stages = append(stages, map[string]any{"name": label})
 		}
-		plan = append(plan, map[string]any{"title": piece.Title, "stages": stages, "criteria": len(piece.Criteria)})
+		row := map[string]any{"title": piece.Title, "stages": stages, "criteria": len(piece.Criteria)}
+		if piece.After != "" {
+			row["after"] = piece.After
+		}
+		plan = append(plan, row)
 	}
 	switch {
 	case len(order.Crew) > 0 && access.Connection.ChooseCrew:

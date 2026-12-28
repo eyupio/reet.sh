@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 
@@ -422,8 +423,19 @@ func TestMCPSaysWhatAPipelineStartsAfter(t *testing.T) {
 	if out, err = s.executeMCPFactory(ctx, write, "reet_check_work_order", map[string]any{"work_order": order("Nowhere")}); err != nil || out["ok"] != false {
 		t.Fatalf("check of a title nobody has: %v %v", out, err)
 	}
-	if err = add("Nowhere"); err == nil {
-		t.Fatal("a pipeline that waits for nobody was added")
+	if err = add("Nowhere"); err == nil || !strings.Contains(err.Error(), "The work order has problems: “Docs” starts after “Nowhere”") {
+		t.Fatalf("a pipeline that waits for nobody: %v", err)
+	}
+	// A blank name is no way to say "at once".
+	if _, err = s.executeMCPFactory(ctx, write, "reet_add_pipelines", map[string]any{"outcome_id": o.ID, "confirm": true, "pipelines": []any{map[string]any{"title": "Docs", "prompt": "Write them.", "after": " "}}}); err == nil {
+		t.Fatal("a pipeline that waits for a blank name was added")
+	}
+	// One whose other pipeline stopped short waits for the person.
+	blocked := o
+	blocked.Sessions = slices.Clone(o.Sessions)
+	blocked.Sessions[1].State, blocked.Sessions[1].Place, blocked.Sessions[1].Note = "waiting", "after", "Blocked: “API” stopped before it was done."
+	if row := mcpOutcomeRow(blocked, nil); row["needs_you"] != true || row["progress"] != "waiting_for_you" {
+		t.Fatalf("blocked: %v", row)
 	}
 	if err = add("Button"); err != nil {
 		t.Fatal(err)

@@ -24,7 +24,7 @@ const stage=(kind,tier,skills=[],brief)=>({kind,tier,...(skills.length?{skills}:
 const contents={
   1:{name:'CSV export',description:'Billing export: the API, the button and the tests.',objective:'Ship CSV export for billing.',maxReviews:8,hours:24,pipelines:[
     {title:'Export API',prompt:'Build the CSV export endpoint. Raise a pull request. Do not merge.',autoMerge:false,criteria:[{id:'c1',text:'The export downloads as CSV.'}],stages:[stage('code','standard',[skill('rev1aaaa1111')]),stage('review','heavy')]},
-    {title:'Billing button',prompt:'Add the export button to the billing page.',autoMerge:true,criteria:[],stages:[stage('code','standard',[{id:'builtin:lint',name:'Lint',source:'built-in',revision:'rev9zzzz9999'}])]}]},
+    {title:'Billing button',prompt:'Add the export button to the billing page.',autoMerge:true,after:'Export API',criteria:[],stages:[stage('code','standard',[{id:'builtin:lint',name:'Lint',source:'built-in',revision:'rev9zzzz9999'}])]}]},
 }
 contents[2]={...contents[1],pipelines:[{...contents[1].pipelines[0],criteria:[{id:'c1',text:'The export downloads as a CSV file.'}]},contents[1].pipelines[1]]}
 contents[3]={...contents[2],pipelines:[{...contents[2].pipelines[0],criteria:[...contents[2].pipelines[0].criteria,{id:'c2',text:'Totals match the ledger.'}],stages:[stage('code','standard',[skill('rev2bbbb2222')]),stage('review','heavy',[],'Read every line of the export.'),stage('test','standard')]},contents[2].pipelines[1]]}
@@ -230,6 +230,7 @@ try{
         await expect(dialog.getByText('Up to 8 reviews and 24 hours for each session.')).toBeVisible()
         await expect(dialog.getByRole('list',{name:'The plan'}).getByRole('listitem').filter({hasText:'Export API'}).first()).toContainText('Stops at Ready to merge.')
         await expect(dialog.getByRole('list',{name:'The plan'}).getByRole('listitem').filter({hasText:'Billing button'}).first()).toContainText('Merges by itself once checks pass.')
+        await expect(dialog.getByRole('list',{name:'The plan'}).getByText('Starts after “Export API” is done.',{exact:true})).toHaveCount(1)
         await expect(dialog.getByRole('list',{name:'Stages of Export API'})).toContainText('Code')
         await expect(dialog.getByRole('list',{name:'Stages of Export API'})).toContainText('Standard')
         await expect(dialog.getByRole('list',{name:'Stages of Export API'})).toContainText('Go tests · revision rev2bbbb')
@@ -362,7 +363,7 @@ try{
         // Each pipeline is one line; the card is open for the one that changed since the version last used.
         const pipelines=outcome.locator('details.pipeline')
         await expect(pipelines.nth(0).locator(':scope>summary')).toHaveText('Export API · Code, Review, Test · 2 criteria · stops at Ready to merge')
-        await expect(pipelines.nth(1).locator(':scope>summary')).toHaveText('Billing button · Code · 0 criteria · merges by itself')
+        await expect(pipelines.nth(1).locator(':scope>summary')).toHaveText('Billing button · starts after “Export API” · Code · 0 criteria · merges by itself')
         await expect(pipelines.nth(0)).toHaveAttribute('open','')
         await expect(pipelines.nth(1)).not.toHaveAttribute('open','')
         // What changed is marked where it is in the plan, and the panel above still sums it up.

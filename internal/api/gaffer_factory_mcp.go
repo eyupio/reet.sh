@@ -216,6 +216,11 @@ func mcpNeeds(o store.GafferOutcome, piece store.GafferOutcomeSession, goal *sto
 		return "delivery review"
 	case "ready_to_merge":
 		return "merge approval"
+	case "waiting":
+		// The one it starts after stopped short: only the person starts it without that one, or stops it.
+		if piece.Place == "after" && strings.HasPrefix(piece.Note, "Blocked: ") {
+			return truncate(piece.Note, 120)
+		}
 	case "failed":
 		// The page lists it under what waits: only the person tries it again or leaves it.
 		return strings.TrimSuffix("failed: "+truncate(piece.Note, 120), ": ")
@@ -799,10 +804,12 @@ func (s *server) runMCPFactory(ctx context.Context, access mcpAccess, name strin
 	// not there, finished and archived, as the page's check gives.
 	if text, ok := args["work_order"].(string); ok && name == "reet_add_pipelines" {
 		if order, problems := gaffer.ParseWorkOrder(text); len(problems) == 0 && order.Continues != "" {
-			if _, running, err := s.workOrderRunning(uid, order.Continues); err != nil {
+			if o, running, err := s.workOrderRunning(uid, order.Continues); err != nil {
 				return nil, err
 			} else if !running {
 				return nil, errors.New(workOrderNotRunning)
+			} else if problems = gaffer.WorkOrderAfterProblems(o, order); len(problems) > 0 && order.Continues == id {
+				return nil, errors.New("The work order has problems: " + mcpProblemLines(problems) + " Nothing was started.")
 			}
 		}
 	}

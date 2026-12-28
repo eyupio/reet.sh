@@ -983,7 +983,7 @@ version of** one of them, saved on the version you were shown. An outcome starte
 starts on **A new version of** that template, and says which version it started from. If someone, or another tab, saved a newer version
 first, reet says which version that was and which one this now saves; what you typed stays, and choosing another template to follow fills only the fields you have not typed in.
 
-**What is kept.** The objective and review limits, and for each pipeline its title, prompt, merge setting, stages
+**What is kept.** The objective and review limits, and for each pipeline its title, prompt, what it starts after, merge setting, stages
 (with their tiers and the reason for them) and criteria, and the skills each stage was approved with, at their
 revisions. **What is not kept:** the machine, project or folder, agents, models and sign-ins, YOLO and folder trust,
 images, notes, decisions, reports and usage. You choose those when you use it.
@@ -1006,10 +1006,10 @@ who does what** changes it for this start, as for any plan; each stage runs on i
 readiness is shown and holds the start as it does for any plan, and its **Choose who does what** opens the crew on the
 tier to change. Starting does not ask Gaffer to plan anything.
 
-**What a start will do.** Each pipeline shows as one line: its title, stages, how many criteria, and whether it merges by itself once checks pass or stops at Ready to merge (the setting it was saved with). Its full card opens from the line, and is open from the start for a pipeline that changed since the version you last used or has a skill that is no longer approved. The review limits are said once above the pipelines. One line beside the start button names the pipelines that merge by themselves; there is none when no pipeline does. On YOLO the start has a **Merge** choice of its own, for every pipeline: **By itself when green** unless you change it. A template saved from a YOLO run does not keep the merges YOLO allowed. No choice made in a start is remembered for the next one.
+**What a start will do.** Each pipeline shows as one line: its title, what it starts after, stages, how many criteria, and whether it merges by itself once checks pass or stops at Ready to merge (the setting it was saved with). Its full card opens from the line, and is open from the start for a pipeline that changed since the version you last used or has a skill that is no longer approved. The review limits are said once above the pipelines. One line beside the start button names the pipelines that merge by themselves; there is none when no pipeline does. On YOLO the start has a **Merge** choice of its own, for every pipeline: **By itself when green** unless you change it. A template saved from a YOLO run does not keep the merges YOLO allowed. No choice made in a start is remembered for the next one.
 
 **Changes since you last used it.** When the version you are about to use differs from the one you last used, the
-plan step shows what changed first, above the plan: pipelines added, removed or changed, a changed prompt, stages
+plan step shows what changed first, above the plan: pipelines added, removed or changed, a changed prompt, what it starts after, stages
 before and after, a stage's tier, brief or part, criteria added, removed or reworded, skills moved to another revision,
 and pipelines put in another order. A pipeline that changed in a way none of these describes says so, with a way to
 compare the versions. In the plan below, the criteria added or reworded and the skills on another revision are marked

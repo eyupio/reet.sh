@@ -59,7 +59,7 @@
   .brief,.skill,.gap{grid-column:1/-1;color:var(--muted);overflow-wrap:anywhere}
   .gap{color:var(--ink)}.gap .mark{font-weight:700;color:var(--warn)}.gap.gone .mark{color:var(--bad)}
   .badge{padding:0 6px;color:var(--ink)}
-  .label{margin:0;font-weight:600}.merge{margin:0;color:var(--muted)}.merge.auto{color:var(--ink);font-weight:600}.hint{margin:0;color:var(--muted)}
+  .label{margin:0;font-weight:600}.merge{margin:0;color:var(--muted)}.merge.auto{color:var(--ink);font-weight:600}.hint{margin:0;color:var(--muted);overflow-wrap:anywhere}
   .criteria li{overflow-wrap:anywhere}
   @media(max-width:479px){.stages>li{grid-template-columns:minmax(0,1fr) auto}}
 </style>

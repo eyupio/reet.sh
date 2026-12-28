@@ -7,7 +7,8 @@ unchanged (`internal/gaffer/outcome_after.go`): only an earlier pipeline of the 
   it. An order that `continues` an outcome may name a pipeline that outcome has, so there `WorkOrderAfterProblems` decides,
   in the page's check and in `reet_check_work_order`; `reet_add_pipelines` refuses it through `orderAfter`.
 - **MCP:** `after` on each entry of `pipelines` in `reet_start_outcome` and `reet_add_pipelines`, also with a pathway. The
-  check's `plan` gives it back.
+  check's `plan` gives it back. A pipeline blocked because the other stopped short now has `needs` in the reads, as the
+  page already listed it under Waiting for you.
 - **Template:** `GafferTemplatePipeline.After` holds the title. Saving turns the outcome's key into it; a launch turns it
   back. A pipeline the person started without the other is saved without it. The plan and the comparison of versions say it.
 - **Page:** a pasted order's `after:` fills in **Starts**, which the person can change before approving.

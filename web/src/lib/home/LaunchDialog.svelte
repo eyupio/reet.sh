@@ -9,7 +9,7 @@
   // Home's launch bar in a modal. The bar used to sit docked at the foot of the page; opening it here keeps Home's
   // other starts (the rail's Select and an address that names projects) on the same modal footing as the rest of the app.
   let { projects, projectsFailed = false, machines, sessions, profile, ready, initialProject = '', selection = [], onproject, onstarted, onleavefailed, onsignedout,
-    onaddproject, onprojectadded, onrun, onrundone, onclose }: {
+    onaddproject, onprojectadded, onrun, onrundone, onworkorder, onclose }: {
     projects: FolderProject[] | undefined
     projectsFailed?: boolean
     machines: TerminalMachine[] | undefined
@@ -26,6 +26,7 @@
     onprojectadded?: (project: FolderProject) => void
     onrun?: () => void
     onrundone?: () => void
+    onworkorder?: (prompt: string, projectId: string) => void
     onclose: () => void
   } = $props()
 
@@ -59,7 +60,8 @@
     </header>
     <div class="body" data-shell-body>
       <LaunchBar {projects} {projectsFailed} {machines} {sessions} {profile} {ready} {initialProject} {selection} {onproject} {onstarted} {onleavefailed} {onsignedout}
-        {onaddproject} {onprojectadded} {onrun} {onrundone} onworkchange={(next) => (working = next)} />
+        {onaddproject} {onprojectadded} {onrun} {onrundone} onworkchange={(next) => (working = next)}
+        onworkorder={onworkorder && ((prompt, projectId) => { const hand = onworkorder; close(); hand(prompt, projectId) })} />
     </div>
   </div>
 </dialog>

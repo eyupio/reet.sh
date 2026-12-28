@@ -472,6 +472,9 @@
     void planFromWorkbench({ prompt, projectId })
   }
 
+  // A work order pasted as a prompt, where the account has Factory.
+  const reviewOrder = $derived(accounts ? (prompt: string, projectId: string) => onstartoutcome(projectId, prompt) : undefined)
+
   let notice = $state<{ text: string; href?: string; bad?: boolean } | null>(null)
   // The board's scope: a project shows its sessions, a group its projects' sessions.
   const scopedIds = $derived.by(() => {
@@ -823,7 +826,7 @@
       </div>
       {/if}
       <div hidden={homeView !== 'board'}>
-      <SessionBoard bind:this={board} embedded {factory} {userId} sessions={listed} {sessionsFailed} projects={projects ?? []} machines={terminals ?? []} {known} health={health ?? []} {profile} {now} initialProject={launchProject ?? chosen} {removeDefault} {factorySessionEndDefault} onbacklog={count => (backlogCount = count)}
+      <SessionBoard bind:this={board} embedded {factory} {userId} sessions={listed} {sessionsFailed} projects={projects ?? []} machines={terminals ?? []} {known} health={health ?? []} {profile} {now} initialProject={launchProject ?? chosen} {removeDefault} {factorySessionEndDefault} onbacklog={count => (backlogCount = count)} onworkorder={reviewOrder}
         scopeIds={scopedIds} scopeKind={scope?.kind} scopeName={scopeName} onclearscope={() => (scope = null)}
         onchanged={() => load(true)} onstart={(opener) => startNewSession(opener)} onsignedout={() => { life.abort(); onsignedout(new UnauthorizedError()) }} />
       </div>
@@ -888,7 +891,7 @@
           ready={projects !== undefined && (sessions !== undefined || sessionsFailed) && profileRead}
           onproject={(id) => (launchProject = id)} onstarted={started} onrun={() => void load(true)} onrundone={() => { if (selecting) setSelecting(false) }} onleavefailed={leaveFailed} onaddproject={openAdd}
           onprojectadded={(p) => { if (projects && !projects.some(x => x.id === p.id)) settle([...projects, p]); return readNewVM(p.host) }}
-          onsignedout={() => { life.abort(); onsignedout(new UnauthorizedError()) }} onclose={() => (launchOpen = false)} />
+          onsignedout={() => { life.abort(); onsignedout(new UnauthorizedError()) }} onworkorder={reviewOrder} onclose={() => (launchOpen = false)} />
       {/if}
     {:else}
       <FleetStrip {cards} sessions={false} addHref={canAdd ? machinesAt(accounts ? 'add-machine' : 'connect-machine') : null} loaded={health !== undefined} />

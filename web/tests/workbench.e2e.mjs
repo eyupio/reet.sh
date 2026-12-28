@@ -228,6 +228,72 @@ try {
     } finally { await w.context.close() }
   }
 
+  // The launch bar and the backlog's composer offer a pasted work order to Factory's review too, and write nothing.
+  for (const [width, theme] of [[1440, 'light'], [390, 'dark']]) {
+    const order = '---\nreet: work-order/1\ntitle: Retry test\n---\nFix the failing retry test.'
+    const saved = { id: 'd1', title: 'From another agent', prompt: `Here it is:\n${order}`, agentId: 'm1', projectId: 'p1', dir: '/work/reet', tool: 'claude', model: '', effort: '', imageCount: 0, images: [], starting: false, version: 1, createdAt: now, updatedAt: now }
+    const w = await open({ width, theme, routes: { '/api/v2/folder-projects': { projects: [project, { ...project, id: 'p2', name: 'Other', dir: '/work/other' }], savedWaiting: 0 }, '/api/v2/session-backlog': { drafts: [saved] }, '/api/v2/session-backlog/d1': saved } })
+    try {
+      const { page } = w
+      const outcome = page.getByRole('region', { name: 'New Factory outcome', exact: true })
+      const review = async (form, text) => {
+        const button = form.getByRole('button', { name: 'Review the work order', exact: true })
+        await button.scrollIntoViewIfNeeded()
+        if (width < 1000) expect((await button.boundingBox()).height).toBeGreaterThanOrEqual(44)
+        // Nothing beside it covers its lower edge.
+        expect(await button.evaluate(el => { const r = el.getBoundingClientRect(); return el.contains(document.elementFromPoint(r.x + r.width / 2, r.bottom - 2)) })).toBe(true)
+        expect(await noSideways(page)).toBe(true)
+        await button.click()
+        await expect(form).toHaveCount(0)
+        await expect(outcome.getByRole('textbox', { name: 'Outcome', exact: true })).toHaveValue(text)
+        await expect(outcome.getByRole('combobox', { name: 'Project', exact: true })).toHaveValue('p1')
+        await page.keyboard.press('Escape')
+        await expect(outcome).toHaveCount(0)
+      }
+
+      await page.goto(`${base}/?projects=p1#launch`)
+      const bar = page.getByRole('dialog', { name: 'Start a session', exact: true })
+      const job = bar.getByRole('textbox', { name: 'Describe the job', exact: true })
+      await job.fill('Fix the failing retry test.')
+      await expect(bar.getByText('This is a work order from another agent.')).toHaveCount(0)
+      await job.fill(order)
+      await expect(bar.getByText('Start the prompt with a word, not a dash.')).toHaveCount(0)
+      await expect(job).toHaveAccessibleDescription(/This is a work order from another agent/)
+      await expect(bar.getByRole('button', { name: 'Start the session', exact: true })).toBeDisabled()
+      await page.screenshot({ path: `${shots}/order-launch-${width}-${theme}.png` })
+      await review(bar, order)
+
+      await page.goto(base)
+      await page.getByRole('button', { name: 'Board', exact: true }).click()
+      const add = page.getByRole('button', { name: 'Add session to backlog', exact: true })
+      await add.click()
+      const plan = page.getByRole('dialog', { name: 'A little planning. Proper progress.', exact: true })
+      await plan.getByRole('combobox', { name: 'Project', exact: true }).selectOption('p1')
+      await plan.getByRole('textbox', { name: 'Prompt', exact: true }).fill(order)
+      await expect(plan.getByText('The saved item stays in your backlog as it was.')).toHaveCount(0)
+      await plan.getByRole('button', { name: 'Add to backlog', exact: true }).click()
+      await expect(plan.getByRole('alert')).toHaveText('A work order is not a prompt, so it cannot be saved here. Choose Review the work order.')
+      const prompt = plan.getByRole('textbox', { name: 'Prompt', exact: true })
+      await prompt.fill('Fix the failing retry test.')
+      await expect(plan.getByRole('alert')).toHaveCount(0)
+      await prompt.fill(order)
+      await page.screenshot({ path: `${shots}/order-composer-${width}-${theme}.png` })
+      await review(plan, order)
+      await expect(add).toBeFocused()
+
+      // A saved item that holds one is offered the same way, and stays in the backlog.
+      await page.getByRole('button', { name: 'Board', exact: true }).click()
+      const change = page.getByRole('button', { name: 'From another agent', exact: true })
+      await change.click()
+      const edit = page.getByRole('dialog', { name: 'Edit session', exact: true })
+      await expect(edit.getByText('The saved item stays in your backlog as it was.')).toBeVisible()
+      await review(edit, saved.prompt)
+      await expect(change).toBeFocused()
+      expect(w.writes).toEqual([])
+      expect(w.errors).toEqual([])
+    } finally { await w.context.close() }
+  }
+
   // Direct work remains available without a Factory provider or project.
   {
     const w = await open({ routes: {

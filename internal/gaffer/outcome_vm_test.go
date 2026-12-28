@@ -1104,7 +1104,13 @@ func TestAProjectThatRequiresAMicroVMNeverPlansWorkOnTheMachine(t *testing.T) {
 		t.Fatalf("%d pipelines", len(o.Sessions))
 	}
 	vms.mu.Lock()
-	vms.free = 1
+	vms.known = false // VMs are off there, or its reet is too old to say
+	vms.mu.Unlock()
+	if _, err := r.s.CreateOutcome(r.p.UserID, in); err == nil || !strings.Contains(err.Error(), "has not said that it can run any") {
+		t.Fatal(err)
+	}
+	vms.mu.Lock()
+	vms.free, vms.known = 1, true
 	vms.mu.Unlock()
 	for _, ifRoom := range []bool{false, true} {
 		in.VMIfRoom = ifRoom

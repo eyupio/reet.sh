@@ -384,19 +384,33 @@ func TestAWorktreeOfALinkedProjectAndAProjectAtAWorktreeKeepTheRule(t *testing.T
 		}
 		return p
 	}
-	made := func(dir string) string {
+	made := func(dir string, with ...map[string]any) string {
 		t.Helper()
-		code, out, raw := f.create(t, launchBody(f.agent.ID, terminalbroker.ID(), map[string]any{"tool": "opencode", "dir": dir, "prompt": launchTestPrompt}))
+		body := map[string]any{"tool": "opencode", "dir": dir, "prompt": launchTestPrompt}
+		if len(with) > 0 {
+			body["with"] = with
+		}
+		code, out, raw := f.create(t, launchBody(f.agent.ID, terminalbroker.ID(), body))
 		if code != http.StatusOK || out["worktreePath"] == nil {
 			t.Fatal(code, raw)
 		}
 		return out["worktreePath"].(string)
 	}
 	linked := save("/home/tester/www", "WWW", "")
-	ofLinked, ofSite := made(linked.Dir), made(site.Dir)
+	// Here the link is in a folder with the repository's own name, which is not where the worktree came from.
+	nested := save("/home/tester/deploy/site/current", "Current", "")
+	// And a session that only read a project's folder says nothing about whose worktree it had.
+	free, read := save("/home/tester/free", "Free", ""), save("/home/tester/read", "Read", "")
+	ofLinked, ofSite, ofNested := made(linked.Dir), made(site.Dir), made(nested.Dir)
+	ofFree := made(free.Dir, map[string]any{"projectId": read.ID, "label": "reference"})
 	onlyInVMs(t, f.st, f.uid, linked.ID)
+	onlyInVMs(t, f.st, f.uid, nested.ID)
+	onlyInVMs(t, f.st, f.uid, read.ID)
 	save(ofSite, "Trial", store.IsolationVM)
-	for dir, want := range map[string]string{ofLinked: "WWW", ofSite: "Trial", ofSite + "/web": "Trial"} {
+	if held, err := f.srv.s.isolatedProjectAt(f.uid, f.agent.ID, ofFree, false); err != nil || held != nil {
+		t.Errorf("another project's worktree is held: %+v %v", held, err)
+	}
+	for dir, want := range map[string]string{ofLinked: "WWW", ofNested: "Current", ofSite: "Trial", ofSite + "/web": "Trial"} {
 		held, err := f.srv.s.isolatedProjectAt(f.uid, f.agent.ID, dir, false)
 		if err != nil || held == nil || held.Name != want {
 			t.Errorf("%s: %+v %v", dir, held, err)

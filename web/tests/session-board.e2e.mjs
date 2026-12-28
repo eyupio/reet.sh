@@ -601,6 +601,22 @@ try {
     expect(errors).toEqual([])
     await context.close()
   }
+  // A project kept to microVMs: an item queued for the machine is not started there, and says what to do. One with no
+  // repository on GitHub is saved to copy its folder, which is the source that can come on.
+  {
+    const more = { '/api/v2/folder-projects': { projects: [{ ...projects[0], isolation: 'vm' }, ...projects.slice(1)], savedWaiting: 0 } }
+    const { page, context, box, errors } = await workspace(1440, 'light', false, '/', more, { drafts: [draft('draft-held', 'Queued for the machine', 'Fix it.')] })
+    const card = page.locator('.session-card').filter({ hasText: 'Queued for the machine' })
+    await expect(card.getByText('Reet only lets agents work in a microVM. Open this item and save it to start it in one.', { exact: true })).toBeVisible()
+    await expect(card.getByRole('button', { name: 'Start', exact: true })).toBeDisabled()
+    await page.getByRole('button', { name: 'Edit Queued for the machine', exact: true }).click()
+    await page.getByRole('dialog').getByRole('button', { name: 'Save changes' }).click()
+    await expect.poll(() => box.updates.length).toBe(1)
+    expect(box.updates[0]).toMatchObject({ vm: true, vmFrom: 'folder' })
+    expect(box.starts).toEqual([])
+    expect(errors).toEqual([])
+    await context.close()
+  }
   // Editing a VM item while its machine offers no VM keeps it a VM item; picking On the machine is what changes it.
   {
     const item = draft('draft-vm2', 'Keep me in a VM', 'Typo to fix.', { vm: true, vmFrom: 'folder' })

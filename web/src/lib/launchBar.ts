@@ -373,6 +373,8 @@ export function startable(choice: LaunchChoice, projects: LaunchProject[], machi
   if (prompt) return prompt
   const held = picked.find(p => p.isolation === 'vm')
   if (held && !inMicroVM(choice, projects, machines)) {
+    const unready = picked.map(p => startReadiness(machines.find(m => m.agentId === p.host) as TerminalMachine | undefined)).find(Boolean)
+    if (unready) return unready
     // One project that must have a microVM puts every project of this start in one.
     const rule = isolationRule(held), why = picked.map(p => vmFor(p, machines)).find(v => v && !v.offer)?.why ?? ''
     return why.startsWith(rule) ? why : `${rule} ${why}`.trim()

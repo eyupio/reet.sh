@@ -705,6 +705,8 @@ test('a project on GitHub at a machine that runs reet microVMs starts in one, un
   assert.equal(inMicroVM(choice({ onMachine: true }), held, all), true)
   assert.equal(startable(choice({ onMachine: true }), held, all), startable(choice(), list, all))
   assert.match(startable(choice(), held, machines), /^reet only lets agents work in a microVM\. studio cannot run a reet microVM from here\./)
+  // What keeps its machine from starting anything is said first.
+  assert.equal(startable(choice({ projectIds: [held[0].id] }), held, []), 'Choose an enrolled machine.')
   // Without that setting a mixed start goes ahead as it always has, a VM-only machine among them.
   const free = [list[0], { ...site, host: 'm-laptop' }]
   const mixed = [insists[0], machine('m-laptop', 'laptop')]

@@ -115,17 +115,19 @@ func (s *server) isolatedProjectAt(uid int64, agent, dir string, worktree bool) 
 		if err != nil {
 			return nil, err
 		}
+		started, own, err := s.st.WorktreeSessionDirs(uid, agent, at[1], at[2])
+		if err != nil {
+			return nil, err
+		}
 		worktree = true
 		if known {
 			folders = append(folders, source)
-		} else {
-			// Nothing says which folder it was made from: any that its session had, or of its name, may be the one.
-			repo = at[1]
-			started, err := s.st.WorktreeSessionDirs(uid, agent, at[2])
-			if err != nil {
-				return nil, err
-			}
+		}
+		if own || !known {
 			folders = append(folders, started...)
+		}
+		if !own && !known {
+			repo = at[1] // nothing says which folder it was made from: any of its name may be the one
 		}
 	}
 	for _, p := range projects {

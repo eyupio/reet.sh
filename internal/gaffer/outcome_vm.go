@@ -194,7 +194,11 @@ func (s *Service) vmRoom(uid int64, project store.FolderProject, sessions []stor
 	case project.Origin == "" && project.Remote == "":
 		return invalid("eachInVm", "A reet microVM needs a project with a repository on GitHub.")
 	}
-	if free, known := vms.Free(uid, project.Host); known && free < len(sessions) {
+	free, known := vms.Free(uid, project.Host)
+	switch {
+	case !known && project.Isolation == store.IsolationVM:
+		return invalid("eachInVm", project.Name+" only lets agents work in a microVM, and its machine has not said that it can run any. Turn VMs on there with reet agent vm on.")
+	case known && free < len(sessions):
 		return invalid("eachInVm", "The machine has "+strconv.Itoa(free)+" free microVM places and this plan has "+strconv.Itoa(len(sessions))+" pipelines. Remove some pipelines, or free a place on Machines.")
 	}
 	for _, piece := range sessions {

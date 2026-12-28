@@ -1422,35 +1422,41 @@ func (s *Store) WorktreeSourceDir(uid int64, agent, repo, token string) (string,
 	return dir, true, nil
 }
 
-// WorktreeSessionDirs returns the folders that the session a worktree was made for was started in. It is for a worktree
-// that WorktreeSourceDir cannot place, as when the folder is a link and the worktree has the name of what it leads to.
-func (s *Store) WorktreeSessionDirs(uid int64, agent, token string) ([]string, error) {
+// WorktreeSessionDirs returns the folders, as the session named them, that the worktree of repo for this run token may
+// have been made from. WorktreeSourceDir gives the repository by name, which is not enough to tell whose worktree it is
+// when a folder is a link: the worktree has the name of what the link leads to. own says that dirs is the session's own
+// folder, which its worktree was made from; otherwise dirs are its extra folders that were given one.
+func (s *Store) WorktreeSessionDirs(uid int64, agent, repo, token string) (dirs []string, own bool, err error) {
 	if !terminalproto.ValidRunToken(token) {
-		return nil, nil
+		return nil, false, nil
 	}
-	rows, err := s.db.Query(`SELECT o.parameters FROM terminal_sessions t JOIN terminal_operations o ON o.user_id=t.user_id AND o.agent_id=t.agent_id AND o.session_id=t.id AND o.kind='create'
-		WHERE t.user_id=? AND t.agent_id=? AND t.worktree_path LIKE ?`, uid, agent, "%/"+token)
+	rows, err := s.db.Query(`SELECT o.parameters,t.worktree_repo FROM terminal_sessions t JOIN terminal_operations o ON o.user_id=t.user_id AND o.agent_id=t.agent_id AND o.session_id=t.id AND o.kind='create'
+		WHERE t.user_id=? AND t.agent_id=? AND t.worktree_path LIKE ? ORDER BY t.created_at,t.id`, uid, agent, "%/"+token)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	defer rows.Close()
-	var dirs []string
 	for rows.Next() {
-		var raw string
+		var raw, made string
 		var in terminalproto.Create
-		if err := rows.Scan(&raw); err != nil {
-			return nil, err
+		if err := rows.Scan(&raw, &made); err != nil {
+			return nil, false, err
 		}
 		if json.Unmarshal([]byte(raw), &in) != nil {
 			continue
 		}
-		dirs = append(dirs, path.Clean(in.Dir))
+		// A session that went on in the worktree says nothing of where that came from.
+		if dir := path.Clean(in.Dir); made == repo && !strings.Contains(dir+"/", "/.reet/worktrees/") {
+			return []string{dir}, true, nil
+		}
 		with, _ := terminalproto.ParseWith(in.With)
 		for _, d := range with {
-			dirs = append(dirs, path.Clean(d.Dir))
+			if d.Worktree {
+				dirs = append(dirs, path.Clean(d.Dir))
+			}
 		}
 	}
-	return dirs, rows.Err()
+	return dirs, false, rows.Err()
 }
 
 // repoFolder is dir, or the nearest folder above it, that a repository's slug

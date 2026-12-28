@@ -236,6 +236,8 @@ Claude can start an agent session in a VM the way the web does, over MCP and fro
 - **`reet_start_outcome`** takes `each_in_vm`: omitted, each pipeline gets a VM when the project has a GitHub remote,
   the machine can run VMs and there is room for all of them. `true` refuses when it cannot, and `false` is refused on a
   VM-only machine. Added pipelines follow their outcome. Factory outcomes always take the code from GitHub.
+  A project set to [Only in a microVM](projects.md#only-in-a-microvm) is treated as one on a VM-only machine is, by both
+  tools: `where: "machine"` and `each_in_vm: false` are refused, and so is a start that cannot have a VM.
 - **`reet agent session start`**, run on a machine:
 
   ```sh

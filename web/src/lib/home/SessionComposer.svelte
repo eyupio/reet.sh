@@ -99,8 +99,9 @@
   let onMachine = $state(false), from = $state<RunsSource>('github')
   const runs = $derived(vmChoice(machine, { repo: project?.origin || project?.remote || '', folder: !!project, project: project?.name, agentIn: project }))
   const inVM = $derived(!!runs?.offer && (!onMachine || !!runs.only))
-  // A source that is off for this project is never the one saved.
-  const source = $derived(runs?.sources.find(s => s.id === from && !s.off) ? from : runs?.from ?? 'github')
+  // A source that is off for this project is never the one saved. When both are, it is the one that can come on: the folder
+  // copy for a project with no repository on GitHub.
+  const source = $derived(runs?.sources.find(s => s.id === from && !s.off) ? from : runs && !runs.offer && project && !(project.origin || project.remote) ? 'folder' : runs?.from ?? 'github')
   // An item saved for a VM stays one while this machine cannot say it offers one (offline, not yet read); only picking On the machine changes it.
   // A VM item moved to another machine is not kept for it: that machine is asked for a VM of its own, or the item runs on it.
   const saveVM = $derived(inVM || project?.isolation === 'vm' || !!draft?.vm && !onMachine && agentId === draft.agentId)

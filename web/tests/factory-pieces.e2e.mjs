@@ -916,6 +916,28 @@ try{
   }finally{await w.context.close()}
  }
  console.log('ok - a pipeline waiting for its turn starts next, or is stopped before it begins')
+ // A pipeline whose agent's plan is used up: it says until when, and starts without waiting when the person says so.
+ for(const [width,theme] of [[1440,'light'],[390,'dark']]){
+  const sent=[]
+  const {w,page}=await open(width,{theme,hash:`?pipeline=${oid}.d`,tweak:f=>{
+   f.outcome.sessions.push({key:'d',title:'Export help',prompt:'p',state:'waiting',place:'plan',planResets:now+3*3600_000,note:'Claude Code’s plan is used up on this machine. This starts by itself when it resets.',updatedAt:now,stage:0,stages:[{kind:'code',tool:'claude',model:'',state:'pending',requestId:'r'}]})
+   f.routes[`/api/v2/gaffer/outcomes/${oid}/sessions/d/queue`]=request=>{sent.push(request.postDataJSON().choice);const piece=f.outcome.sessions[3];piece.place='';piece.note='Waiting its turn.';f.outcome.revision++;return f.outcome}
+  }})
+  try{
+   const bar=page.getByRole('group',{name:'What do you want to do?',exact:true}),start=bar.getByRole('button',{name:'Start it anyway',exact:true}),stop=bar.getByRole('button',{name:'Stop it',exact:true})
+   await expect(start).toBeVisible();await expect(stop).toBeVisible()
+   await expect(bar.getByRole('button',{name:'Start next',exact:true})).toHaveCount(0)
+   await expect(page.locator('.detail').getByText(/plan is used up on this machine\. This starts by itself when it resets\. That is due /).first()).toBeVisible()
+   if(width<1000)for(const button of [start,stop])expect((await button.boundingBox()).height).toBeGreaterThanOrEqual(44)
+   expect(await sideways(page)).toBeLessThanOrEqual(width)
+   await page.screenshot({path:`${shots}/plan-used-up-${width}-${theme}.png`})
+   await start.click()
+   await expect(page.getByText('“Export help” no longer waits for its plan to reset.',{exact:true})).toBeVisible()
+   expect(sent).toEqual(['start']);await expect(start).toHaveCount(0)
+   expect(w.state.unexpected).toEqual([]);expect(w.errors).toEqual([])
+  }finally{await w.context.close()}
+ }
+ console.log('ok - a pipeline waiting for its plan says until when, and starts without it when asked')
  // The queue is paused and resumed for the whole Factory, and says so while it is.
  for(const [width,theme] of [[1440,'light'],[390,'dark']]){
   const sent=[];let paused=false

@@ -516,7 +516,7 @@ func TestBalancingLeavesASlowRefreshRunning(t *testing.T) {
 		now := time.Now()
 		return r.st.SaveMachineAccountsFor(uid, machine, []terminalproto.AgentAccount{planAccount("opencode", now, window("week", 20, ""))}, now.UnixMilli())
 	})
-	if r.s.refreshStale(o.OwnerID, o.AgentID, 0) != true {
+	if r.s.refreshStale(o.OwnerID, o.AgentID, 0, 0) != true {
 		t.Fatal("no refresh asked")
 	}
 	close(release)

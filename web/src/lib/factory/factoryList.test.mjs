@@ -278,6 +278,15 @@ test('a pipeline in line for a machine that is away names it, and asks nothing o
   assert.equal(f.factoryItems([record], new Map())[0].chip, 'Waiting its turn')
 })
 
+test('a pipeline whose plan is used up says when it resets, and asks nothing of the person', () => {
+  const at = new Date(2026, 11, 28, 15, 40).getTime(), note = 'Claude Code’s plan is used up on this machine. This starts by itself when it resets.'
+  const of = extra => f.factoryItems([{ id: 'o1', objective: 'x', projectId: 'p', sessions: [piece('a', 'waiting', { place: 'plan', note, ...extra })] }], new Map())[0]
+  const known = of({ planResets: at })
+  assert.deepEqual([known.kind, known.section, known.chip], ['queued', 'working', 'Waiting for its plan'])
+  assert.ok(known.why.startsWith(`${note} That is due `) && known.why.includes('40'), known.why)
+  assert.equal(of({}).why, note)
+})
+
 test('a pipeline is starting while its first session is asked for or its microVM is made, and queued while it only waits', () => {
   const of = (state, vm, extra = {}) => f.factoryItems([{ id: 'o1', objective: 'x', projectId: 'p', sessions: [piece('a', state, { sessionId: '', vm: vm && { host: 'm1', ...vm }, ...extra })] }], new Map())[0]
   const at = (...states) => states.map(state => ({ state })), made = at('done', 'done', 'done', 'running')

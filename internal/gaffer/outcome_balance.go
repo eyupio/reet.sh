@@ -42,7 +42,7 @@ type AccountRefresher func(ctx context.Context, uid int64, machine string) error
 func (s *Service) SetAccountRefresher(r AccountRefresher) { s.refresher.Store(&r) }
 
 // refreshStale asks for a new reading when the kept one is old or missing
-// (checkedAt 0), and ignores the answer: an error leaves the old reading in
+// (checkedAt 0), or was made before since, and ignores the answer: an error leaves the old reading in
 // use. The call runs detached with the machine call's own time limit, so a
 // slow answer is still kept for the next stage; the balancer waits at most
 // balanceRefreshWait for it. Only the slot check holds a lock. One slot is
@@ -50,15 +50,15 @@ func (s *Service) SetAccountRefresher(r AccountRefresher) { s.refresher.Store(&r
 // even for an offline machine: the refresher answers that at once. Age is
 // the reading's CheckedAt, when the machine last answered, not a single
 // account's LimitsAt, which planLeft still judges separately.
-func (s *Service) refreshStale(uid int64, machine string, checkedAt int64) bool {
+func (s *Service) refreshStale(uid int64, machine string, checkedAt, since int64) bool {
 	r := s.refresher.Load()
 	now := time.Now()
-	if r == nil || *r == nil || checkedAt > 0 && now.Sub(time.UnixMilli(checkedAt)) <= balanceRefreshAfter {
+	if r == nil || *r == nil || checkedAt > 0 && checkedAt >= since && now.Sub(time.UnixMilli(checkedAt)) <= balanceRefreshAfter {
 		return false
 	}
 	key := strconv.FormatInt(uid, 10) + "/" + machine
 	s.refreshMu.Lock()
-	if last, ok := s.refreshed[key]; ok && now.Sub(last) < balanceRefreshEvery {
+	if last, ok := s.refreshed[key]; ok && last.UnixMilli() >= since && now.Sub(last) < balanceRefreshEvery {
 		s.refreshMu.Unlock()
 		return false
 	}
@@ -89,6 +89,11 @@ type planFigure struct {
 	// percentage.
 	known bool
 	left  int
+	// resets is when the windows with nothing left have all started again, in
+	// epoch ms; zero when none is used up or the machine did not say.
+	resets int64
+	// guess is whether left comes from windows for other models only.
+	guess bool
 	// stale is whether there are figures, but too old to act on.
 	stale bool
 }
@@ -113,7 +118,7 @@ func planLeft(accounts []terminalproto.AgentAccount, tool, model string, now tim
 		}
 		name := strings.ToLower(model)
 		tightest := 100
-		current := false
+		current, unsaid := false, false
 		// Other models counts only when no other labelled window names the model.
 		named := false
 		for _, limit := range account.Limits {
@@ -137,11 +142,17 @@ func planLeft(accounts []terminalproto.AgentAccount, tool, model string, now tim
 			if !out.known || left < out.left {
 				out.known, out.left = true, left
 			}
+			if left <= 0 {
+				out.resets, unsaid = max(out.resets, limit.ResetsAt), unsaid || limit.ResetsAt == 0
+			}
 		}
 		if !current {
 			out.stale = true
 		} else if !out.known {
-			out.known, out.left = true, tightest
+			out.known, out.left, out.guess = true, tightest, true
+		}
+		if unsaid {
+			out.resets = 0
 		}
 		return out
 	}
@@ -232,7 +243,7 @@ func (s *Service) balanceStage(o store.GafferOutcome, stage store.GafferOutcomeS
 	out.First, out.Balanced = nil, ""
 	kept, ok, err := s.store.MachineAccountsFor(o.OwnerID, o.AgentID)
 	if err == nil {
-		if s.refreshStale(o.OwnerID, o.AgentID, kept.CheckedAt) {
+		if s.refreshStale(o.OwnerID, o.AgentID, kept.CheckedAt, 0) {
 			if again, ok2, err2 := s.store.MachineAccountsFor(o.OwnerID, o.AgentID); err2 == nil {
 				kept, ok = again, ok2
 			}

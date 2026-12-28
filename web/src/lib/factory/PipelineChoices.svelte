@@ -160,7 +160,7 @@
     if (busy) return
     busy = true; onnotice('')
     const [send, done, failed] = ({
-      'start-anyway': ['start', 'no longer waits for another pipeline.', 'The pipeline was not started.'],
+      'start-anyway': ['start', piece.place === 'plan' ? 'no longer waits for its plan to reset.' : 'no longer waits for another pipeline.', 'The pipeline was not started.'],
       'start-next': ['next', 'starts next, after work that has already begun.', 'The pipeline was not moved.'],
       'stop-waiting': ['stop', 'was stopped before it started.', 'The pipeline was not stopped.'],
     } as const)[choice]

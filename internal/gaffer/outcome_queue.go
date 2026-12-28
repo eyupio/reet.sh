@@ -20,11 +20,17 @@ const placeRecheck = 5
 // that it waits for one. proceed is runOutcomeSession's answer when it has none.
 func (s *Service) takePlace(ctx context.Context, o store.GafferOutcome, item store.GafferOutcomeSession) (placed, proceed bool) {
 	uid := o.OwnerID
+	// Read before the lock: asking the machine again can take a few seconds.
+	agent, resets := s.planUsedUp(o, item)
 	// One pipeline is placed at a time, so two outcomes never take the last place together.
 	s.placeMu.Lock()
 	defer s.placeMu.Unlock()
 	if held, proceed := s.queueHeld(ctx, o, item); held {
 		return false, proceed
+	}
+	if agent != "" {
+		note := agent + "’s plan is used up on this machine. This starts by itself when it resets."
+		return false, s.waitInLine(ctx, o, item, "plan", note, resets)
 	}
 	crew, err := s.store.GafferCrewFor(uid)
 	if err != nil {
@@ -33,8 +39,8 @@ func (s *Service) takePlace(ctx context.Context, o store.GafferOutcome, item sto
 	limit, waited := crew.PipelinesAtOnce, false
 	if limit < 1 {
 		// One that waited, for a machine that was away say, is no longer in line.
-		if item.Place == "waiting" {
-			_, err := s.outcomeStep(uid, o.ID, setOutcomeSession(item.Key, item.State, item.Note, &waited, func(row *store.GafferOutcomeSession) { row.Place, row.Next = "", 0 }))
+		if item.Place == "waiting" || item.Place == "plan" {
+			_, err := s.outcomeStep(uid, o.ID, setOutcomeSession(item.Key, item.State, item.Note, &waited, func(row *store.GafferOutcomeSession) { row.Place, row.Next, row.PlanResets = "", 0, 0 }))
 			return err == nil && waited, err == nil
 		}
 		return true, true
@@ -64,14 +70,14 @@ func (s *Service) takePlace(ctx context.Context, o store.GafferOutcome, item sto
 		if item.Place == "held" {
 			return true, true
 		}
-		_, err := s.outcomeStep(uid, o.ID, setOutcomeSession(item.Key, item.State, item.Note, &wrote, func(row *store.GafferOutcomeSession) { row.Place, row.Next = "held", 0 }))
+		_, err := s.outcomeStep(uid, o.ID, setOutcomeSession(item.Key, item.State, item.Note, &wrote, func(row *store.GafferOutcomeSession) { row.Place, row.Next, row.PlanResets = "held", 0, 0 }))
 		return err == nil && wrote, err == nil
 	}
 	note := "Waiting for its turn: your Factory crew lets " + strconv.Itoa(limit) + " pipelines work at once on this machine. This starts by itself when one finishes or waits for you."
 	if limit == 1 {
 		note = "Waiting for its turn: your Factory crew lets one pipeline work at a time on this machine. This starts by itself when that one finishes or waits for you."
 	}
-	return false, s.waitInLine(ctx, o, item, note)
+	return false, s.waitInLine(ctx, o, item, "waiting", note, 0)
 }
 
 // holdsPlace reports whether a pipeline takes up one of its machine's places:
@@ -124,7 +130,7 @@ func queuedBefore(other store.GafferOutcome, i int, o store.GafferOutcome, item 
 func begun(row store.GafferOutcomeSession) bool { return row.Stage > 0 || row.WorkDir != "" }
 
 // QueuePipeline is the person deciding about a pipeline that waits. "start" has
-// one that waits for another pipeline wait no longer, "next" puts one that
+// one that waits for another pipeline, or for a plan to reset, wait no longer, "next" puts one that
 // waits for its turn at the front of the line, and "stop" stops either before
 // it begins.
 func (s *Service) QueuePipeline(uid int64, id, key string, revision int64, choice string) (store.GafferOutcome, error) {
@@ -147,9 +153,11 @@ func (s *Service) QueuePipeline(uid int64, id, key string, revision int64, choic
 			switch {
 			case choice == "start" && row.Place == "after":
 				row.After, row.Place, row.Note = "", "", turnNote(needsVM(*o, *row))
+			case choice == "start" && row.Place == "plan":
+				row.PlanAnyway, row.Place, row.PlanResets, row.Note = row.Stage+1, "", 0, turnNote(needsVM(*o, *row))
 			case choice == "next" && row.Place == "waiting":
 				row.Next = now
-			case choice == "stop" && (row.Place == "after" || row.Place == "waiting" && !begun(*row)):
+			case choice == "stop" && (row.Place == "after" || (row.Place == "waiting" || row.Place == "plan") && !begun(*row)):
 				row.State, row.Next, row.Note = "cancelled", 0, "Not started: you stopped it while it waited."
 			default:
 				return false
@@ -223,16 +231,16 @@ func (s *Service) queueHeld(ctx context.Context, o store.GafferOutcome, item sto
 		}
 		note = "Waiting for " + host + ", which is not connected. This starts by itself when it is back."
 	}
-	return true, s.waitInLine(ctx, o, item, note)
+	return true, s.waitInLine(ctx, o, item, "waiting", note, 0)
 }
 
-// waitInLine records why a pipeline waits for its turn, and leaves it alone for a while.
-func (s *Service) waitInLine(ctx context.Context, o store.GafferOutcome, item store.GafferOutcomeSession, note string) bool {
+// waitInLine records why a pipeline waits, in line or out of it, and leaves it alone for a while.
+func (s *Service) waitInLine(ctx context.Context, o store.GafferOutcome, item store.GafferOutcomeSession, place, note string, resets int64) bool {
 	if item.Next > 0 {
 		note = "You had this start next. " + note
 	}
-	if wrote := false; item.Place != "waiting" || item.Note != note {
-		if _, err := s.outcomeStep(o.OwnerID, o.ID, setOutcomeSession(item.Key, "waiting", note, &wrote, func(row *store.GafferOutcomeSession) { row.Place = "waiting" })); err != nil {
+	if wrote := false; item.Place != place || item.Note != note || item.PlanResets != resets {
+		if _, err := s.outcomeStep(o.OwnerID, o.ID, setOutcomeSession(item.Key, "waiting", note, &wrote, func(row *store.GafferOutcomeSession) { row.Place, row.PlanResets = place, resets })); err != nil {
 			return false
 		}
 	}

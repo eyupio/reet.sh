@@ -158,6 +158,14 @@ func (b *Broker) reattachChat(ctx context.Context, uid int64, session string, tr
 	if b.unplaced(uid, s) {
 		return ErrFolderUnknown
 	}
+	b.mu.Lock()
+	gate := b.reattachGate
+	b.mu.Unlock()
+	if gate != nil {
+		if err := gate(uid, s); err != nil {
+			return err
+		}
+	}
 	in := terminalproto.ChatReattach{Tool: s.Tool, Dir: s.Dir, Yolo: s.Yolo, ACPSessionID: s.ACPSessionID, Trust: trust}
 	if caps.Capabilities.ACPLiveControls {
 		in.Effort = s.Effort

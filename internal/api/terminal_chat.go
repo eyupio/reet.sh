@@ -435,7 +435,10 @@ func (s *server) terminalReattachError(w http.ResponseWriter, err error) {
 		return
 	}
 	var trust *terminalbroker.ACPTrustError
+	var isolation *terminalbroker.IsolationRequiredError
 	switch {
+	case errors.As(err, &isolation):
+		writeErrCode(w, http.StatusConflict, isolationCode(isolation), "", isolation.Sentence, "")
 	case errors.As(err, &trust):
 		// Ruling R10: the browser shows the plugin files and offers an
 		// explicit trusted reconnect or Continue with history, not a retry.

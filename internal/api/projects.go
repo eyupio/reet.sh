@@ -277,6 +277,7 @@ var runMemberSentences = func() map[string]string {
 		"session_limit":        "That machine is at its limit of live terminals and chats. End one and try again.",
 		"machine_unavailable":  "That machine is reconnecting. Try again in a moment.",
 		"machine_locked":       terminalproto.LockedSentence,
+		"isolation_required":   sentenceIsolationRun,
 		"unknown_machine":      "That machine isn't enrolled on this account.",
 		// The codes only a run's orchestrator stores (internal/projectrun).
 		"unknown_outcome":    "We didn't hear back, so the agent may have started. Check your sessions before retrying.",

@@ -40,7 +40,7 @@ export type LaunchChoice = {
 /** The person's launch defaults from the profile (`defaultBaseBranch`, `worktreesByDefault`, which is true when absent,
  *  and `pullLatestByDefault`, which is false when absent). */
 export type LaunchDefaults = Partial<Pick<Profile, 'defaultBaseBranch' | 'worktreesByDefault' | 'pullLatestByDefault' | 'defaultTool' | 'defaultModel' | 'defaultEffort' | 'defaultClineSource'>>
-export type LaunchProject = Pick<FolderProject, 'id' | 'name' | 'host' | 'machine' | 'dir' | 'isRepo' | 'baseBranch' | 'worktreeDefault' | 'pullLatest' | 'defaultTool' | 'defaultModel' | 'defaultEffort' | 'defaultYolo' | 'origin' | 'remote' | 'copiedFrom'>
+export type LaunchProject = Pick<FolderProject, 'id' | 'name' | 'host' | 'machine' | 'dir' | 'isRepo' | 'baseBranch' | 'worktreeDefault' | 'pullLatest' | 'defaultTool' | 'defaultModel' | 'defaultEffort' | 'defaultYolo' | 'origin' | 'remote' | 'copiedFrom' | 'isolation'>
 export type LaunchMachine = Pick<TerminalMachine, 'agentId' | 'host' | 'ready' | 'kept' | 'capabilities'>
 /** One piece of the sentence: a named slot is a button; slot '' is a plain word between them. */
 export type SentencePart = { slot: '' | 'agent' | 'chat' | 'model' | 'project' | 'machine' | 'runs' | 'from' | 'branch' | 'worktree' | 'checkout' | 'effort'; text: string }
@@ -92,7 +92,13 @@ export function startsFromLatest(project: Pick<FolderProject, 'pullLatest'> | nu
   return profile.pullLatestByDefault === true
 }
 
+/** The first of these projects that lets agents work only in a worktree or a microVM: the checkout is no choice for them. */
+export function keepsToWorktree<P extends Pick<FolderProject, 'isolation'>>(projects: (P | null | undefined)[]): P | undefined {
+  return projects.find(p => p?.isolation) ?? undefined
+}
+
 function worktreeFor(project: LaunchProject | undefined, profile: LaunchDefaults): boolean {
+  if (keepsToWorktree([project])) return true
   if (project?.worktreeDefault === 'yes') return true
   if (project?.worktreeDefault === 'no') return false
   return profile.worktreesByDefault !== false
@@ -164,7 +170,7 @@ export function lastChoice(sessions: Pick<TerminalSession, 'agentId' | 'createdA
   const effort = newest.effort && effortChoices(newest.tool, true).includes(newest.effort) ? newest.effort as Effort : ''
   const out: LaunchChoice = {
     agent: newest.tool, model: newest.model ?? '', projectIds: project ? [project.id] : [],
-    branch: project?.baseBranch || profile.defaultBaseBranch || '', worktree: project?.isRepo ? !!newest.worktreePath : worktreeFor(project, profile),
+    branch: project?.baseBranch || profile.defaultBaseBranch || '', worktree: project?.isRepo && !keepsToWorktree([project]) ? !!newest.worktreePath : worktreeFor(project, profile),
     effort, prompt: '', approvals: 'ask',
   }
   if (!newest.projectId) out.homeMachine = newest.agentId
@@ -214,7 +220,8 @@ export function withSelection(choice: LaunchChoice, ids: string[], projects: Lau
   const known = ids.filter(id => projects.some(p => p.id === id))
   if (known.length > 1) {
     const { homeMachine: _, ...rest } = choice
-    return { ...rest, projectIds: known, approvals: approvalsFor(projects.filter(p => known.includes(p.id))) }
+    const chosen = projects.filter(p => known.includes(p.id))
+    return { ...rest, projectIds: known, worktree: choice.worktree || !!keepsToWorktree(chosen), approvals: approvalsFor(chosen) }
   }
   const one = projects.find(p => p.id === (known[0] ?? choice.projectIds[0]))
   if (!one) return choice

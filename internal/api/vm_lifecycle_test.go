@@ -76,7 +76,7 @@ func TestASessionIsNotStartedInWhatIsBeingRemoved(t *testing.T) {
 	defer releaseTemporary(f.uid, like.ID)
 	for dir, refused := range map[string]bool{like.Dir: true, like.Dir + "/web": true, like.Dir + "-2": false, "": false} {
 		reserved := false
-		err := f.srv.s.startUnlessRemoving(f.uid, f.agent, terminalproto.Create{Dir: dir}, func() { reserved = true })
+		err := f.srv.s.startUnlessRemoving(f.uid, f.agent, "", terminalproto.Create{Dir: dir}, func() { reserved = true })
 		if errors.Is(err, errProjectRemoving) != refused || reserved == refused {
 			t.Errorf("%q: %v, reserved %v", dir, err, reserved)
 		}
@@ -270,7 +270,7 @@ func TestRemovingAClonedVMProjectSaysItsVMStays(t *testing.T) {
 // startOn reserves a session on agent in dir under the gate, as a start does.
 func (f *browseAPI) startOn(t *testing.T, agent, dir string) error {
 	t.Helper()
-	return f.srv.s.startUnlessRemoving(f.uid, agent, terminalproto.Create{Dir: dir}, func() {
+	return f.srv.s.startUnlessRemoving(f.uid, agent, "", terminalproto.Create{Dir: dir}, func() {
 		f.openSession(t, agent, dir, terminalproto.Running, "")
 	})
 }

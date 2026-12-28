@@ -13,7 +13,7 @@
   import { isWorkOrder } from '../gafferOutcome'
   import WorkOrderOffer from '../WorkOrderOffer.svelte'
   import { baseKey, baseQuestion, type BaseLaunch } from '../baseGate'
-  import { afterLaunch, withoutStarted, vmFor, baseFor, inMicroVM, vmFrom, vmOnly, chatEffort, defaultTitle, effortsFor, initialChoice, runRefusalText, sentence, startable, startedLine, summary, toCreate, toSelectionRun, withAgent, withHome, withProject, withSelection, sendKey, yoloCanStart, yoloGates,
+  import { afterLaunch, withoutStarted, vmFor, baseFor, inMicroVM, vmFrom, vmOnly, chatEffort, defaultTitle, effortsFor, initialChoice, keepsToWorktree, runRefusalText, sentence, startable, startedLine, summary, toCreate, toSelectionRun, withAgent, withHome, withProject, withSelection, sendKey, yoloCanStart, yoloGates,
     type LaunchChoice, type LaunchCreate, type LaunchDefaults, type SelectionRunRequest, type SentencePart } from '../launchBar'
   import { createTerminal, getFolderProject, getSelectionRun, launchProgress, KEPT_START_MS, launchUpload, listBranches, machineModels, readiness, startReadiness, refreshMachineModels, refusalSentence, retrySelectionMember, sessionHref, startSelectionRun, TerminalError,
     type BranchesResult, type FolderProject, type TerminalMachine, type TerminalPrompt, type TerminalSession } from '../terminal/api'
@@ -613,7 +613,10 @@
       const listed = choice.branch && !names.includes(choice.branch) ? [choice.branch, ...names] : names
       return [{ value: '', label: vm ? 'the default branch' : current ? `the current branch (${current})` : 'the current branch' }, ...listed.map(b => ({ value: b, label: b }))]
     }
-    if (slot === 'worktree') return [{ value: 'yes', label: 'a fresh worktree' }, { value: 'no', label: 'the checkout' }]
+    if (slot === 'worktree') {
+      const held = keepsToWorktree(picked)
+      return [{ value: 'yes', label: 'a fresh worktree' }, { value: 'no', label: 'the checkout', disabled: !!held, reason: held && `${held.name} only lets agents work in a worktree or a microVM.` }]
+    }
     if (slot === 'effort') return effortsFor(choice, picked.length > 1 ? picked.map(p => p.host) : [targetId], machines ?? []).map(value => ({ value, label: value || 'Agent default' }))
     return []
   }

@@ -47,7 +47,7 @@ const { reattachRetryable, offersContinueAfterReattach, quietReattachRefusal } =
 
 test('only a refusal a retry can fix offers Try again', () => {
   for (const code of [undefined, 'chat_reattach_failed', 'chat_reattach_starting', 'chat_reattach_conflict']) assert.equal(reattachRetryable(code), true, String(code))
-  for (const code of ['chat_reattach_yolo_not_allowed', 'chat_reattach_yolo_refused', 'chat_reattach_capacity', 'chat_reattach_trust', 'chat_reattach_ended', 'chat_reattach_unsupported', 'chat_reattach_no_conversation']) assert.equal(reattachRetryable(code), false, code)
+  for (const code of ['chat_reattach_yolo_not_allowed', 'chat_reattach_yolo_refused', 'chat_reattach_capacity', 'chat_reattach_trust', 'chat_reattach_ended', 'chat_reattach_unsupported', 'chat_reattach_no_conversation', 'isolation_required']) assert.equal(reattachRetryable(code), false, code)
 })
 
 test('a folder with plugins offers Continue with history again, nothing else does', () => {

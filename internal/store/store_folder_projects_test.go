@@ -710,11 +710,33 @@ func TestFolderProjectDeliveryPolicy(t *testing.T) {
 		t.Fatal(err)
 	}
 	stale.Name = "Renamed"
-	saved, before, err := s.PatchFolderProjectFor(uid, stale, 0, false)
+	saved, before, err := s.PatchFolderProjectFor(uid, stale, 0, false, false)
 	if err != nil || saved.Name != "Renamed" || saved.DeliveryPolicy != now.DeliveryPolicy || before.DeliveryPolicy != now.DeliveryPolicy {
 		t.Fatalf("an edit without the policy: saved %+v, before %+v, %v", saved.DeliveryPolicy, before.DeliveryPolicy, err)
 	}
 	if read, _ := s.FolderProjectFor(uid, made.ID); read.DeliveryPolicy != now.DeliveryPolicy {
 		t.Fatalf("stored: %+v", read.DeliveryPolicy)
+	}
+}
+
+// An edit that says nothing of the isolation keeps the one saved since the caller read the project, and an edit cannot
+// leave it on a folder that is no repository.
+func TestAnEditKeepsAnIsolationSavedMeanwhile(t *testing.T) {
+	s := newStore(t)
+	uid := projectUser(t, s, "a")
+	stale := mustFP(t, s, uid, FolderProject{Host: "h", Dir: "/a", IsRepo: true})
+	set := stale
+	set.Isolation = IsolationWorktree
+	if _, err := s.UpdateFolderProjectFor(uid, set, 0); err != nil {
+		t.Fatal(err)
+	}
+	stale.Name = "Renamed"
+	saved, _, err := s.PatchFolderProjectFor(uid, stale, 0, false, false)
+	if err != nil || saved.Isolation != IsolationWorktree || saved.Name != "Renamed" {
+		t.Fatal(saved, err)
+	}
+	stale.IsRepo = false
+	if _, _, err := s.PatchFolderProjectFor(uid, stale, 0, false, false); !errors.Is(err, ErrFolderProjectInvalid) {
+		t.Fatal(err)
 	}
 }

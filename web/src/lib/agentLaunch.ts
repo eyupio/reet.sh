@@ -231,6 +231,7 @@ export function titleFor(tool: string, dir: string): string {
 const RUN_SENTENCES: Record<string, string> = {
   // The machine's owner locked it (reet agent lock); the same sentence readiness() gives.
   machine_locked: 'Locked on the machine. Only someone there can unlock it, with `reet agent unlock`.',
+  isolation_required: 'This project only lets agents work in a worktree or a microVM. Start it again with worktrees on.',
   unknown_position: 'Choose repositories that are in this Project, each once.',
   not_failed: 'Only a repository that failed can be tried again.',
   terminals_disabled: "Remote terminals are switched off on this server, so agents can't be started.",
@@ -295,6 +296,8 @@ export function refusalText(status: number, code?: string, message?: string): st
   if (status === 401) return "You've been signed out. Sign in again to continue."
   if (c === 'git_failed') return msg.startsWith("git couldn't") ? (message ?? '') : "Git couldn't make a worktree there."
   if (status === 404 && c === 'not_found') return msg.includes('worktree') ? "That worktree isn't on that machine. It may have been removed already." : "That Project isn't on this account."
+  // The server names the project and what to do; a run's member has only the code, and gets the sentence below.
+  if (c === 'isolation_required' && message) return message
   const known = codeSentence(c)
   if (known) return known
   if (status === 409 && c === 'launch_unsupported') return 'Update reet on that machine to start agents.'

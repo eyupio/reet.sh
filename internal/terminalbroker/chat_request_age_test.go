@@ -24,11 +24,6 @@ func TestALateRequestClosesWhenItsMachineClosesIt(t *testing.T) {
 			}
 		}
 	}
-	// Seen first with no age, as before an update: the age that comes with the next send puts the time right.
-	bare, bareQ := e, q
-	bare.WaitingMs, bareQ.WaitingMs = 0, 0
-	receive(t, p, s.ID, bare)
-	receive(t, p, s.ID, bareQ)
 	receive(t, p, s.ID, e)
 	receive(t, p, s.ID, q)
 	check("first")
@@ -41,4 +36,18 @@ func TestALateRequestClosesWhenItsMachineClosesIt(t *testing.T) {
 	receive(t, p, s.ID, e)
 	receive(t, p, s.ID, q)
 	check("restart")
+}
+
+// A request first sent with no age, as before an update, is put right by the age that comes when it is sent again.
+func TestALaterAgeCorrectsWhenARequestCloses(t *testing.T) {
+	b, p, uid, agent := chatFixture(t)
+	s := chatSession(t, b, uid, agent)
+	e := terminalproto.ACPEvent{Kind: "permission", PermissionID: "permission-0123456789", Title: "x", ToolKind: "execute", Command: "ls"}
+	receive(t, p, s.ID, e)
+	before := attentionOf(t, b, uid, s.ID).PendingPermission.ClosesAt
+	e.WaitingMs = 120_000
+	receive(t, p, s.ID, e)
+	if moved := before - attentionOf(t, b, uid, s.ID).PendingPermission.ClosesAt; moved < 115_000 || moved > 120_000 {
+		t.Fatalf("the closing time moved %d ms earlier", moved)
+	}
 }

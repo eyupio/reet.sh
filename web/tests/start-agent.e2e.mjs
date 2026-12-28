@@ -1,4 +1,5 @@
 import { chromium, expect } from '@playwright/test'
+import { setTimeout as wait } from 'node:timers/promises'
 import { modelList, modelFavourites } from './helpers/workspace.mjs'
 import { serveStarts } from './helpers/starts.mjs'
 // Start an agent: the dialog from the Terminals workspace and from a machine card, against synthetic API responses. Every
@@ -863,22 +864,19 @@ try{
  // past its edges, and each primary action scrolled into view with a hit test at its centre landing on it. A machine with a long
  // unbroken name and a long project folder is added, so wrapping and truncation are tested with values that cannot break at a space.
  const COMBOS=[];for(const scheme of ['light','dark'])for(const [width,height] of [[1360,900],[768,900],[390,800],[320,640]])COMBOS.push({scheme,width,height,label:`${scheme} ${width}px`})
- // Chrome has twice stopped drawing frames here while the page went on running (docs/handoffs/flaky-tests.md), and a wait for a
- // frame has no limit of its own. This one fails after 10 s and says what the browser was doing and whether a resize wakes it.
+ // Chrome sometimes stops drawing frames here while the page goes on running (docs/handoffs/flaky-tests.md). A wait for a frame,
+ // and a resize, then never end and have no limit of their own. These fail after 10 s and say what the browser was doing.
  const drew=ms=>page.evaluate(ms=>new Promise(r=>{const t=setTimeout(()=>r(false),ms);requestAnimationFrame(()=>requestAnimationFrame(()=>{clearTimeout(t);r(true)}))}),ms)
- const frames=async()=>{
-  if(await drew(10000))return
+ const resized=(size,ms)=>Promise.race([page.setViewportSize(size).then(()=>true),wait(ms,false,{ref:false})])
+ const hung=async what=>{
   const was=await page.evaluate(()=>`${innerWidth}x${innerHeight}, ${document.visibilityState}, ${document.hasFocus()?'focused':'not focused'}, ${matchMedia('(prefers-color-scheme:dark)').matches?'dark':'light'}, scrolled ${Math.round(scrollY)}, at ${location.pathname}`)
-  let woke='by itself'
-  if(!await drew(5000)){
-   const {width,height}=page.viewportSize()
-   const resized=await Promise.race([page.setViewportSize({width:width+1,height}).then(()=>true),new Promise(r=>setTimeout(r,5000,false))])
-   woke=!resized?'no, and a resize did not return':await drew(5000)?'after a resize':'no, not even after a resize'
-  }
-  throw new Error(`Chrome ${browser.version()} drew no frame for 10 s while the page still ran (${was}). Drawing again: ${woke}.`)
+  const {width,height}=page.viewportSize()
+  const woke=await drew(5000)?'by itself':!await resized({width:width+1,height},5000)?'no, and a resize did not return':await drew(5000)?'after a resize':'no, not even after a resize'
+  throw new Error(`Chrome ${browser.version()} ${what} for 10 s while the page still ran (${was}). Drawing again: ${woke}.`)
  }
+ const frames=async()=>{if(!await drew(10000))await hung('drew no frame')}
  // Two frames after the change, so the page's own media-query listeners (the workspace shuts its list below 960px) have run.
- const setCombo=async c=>{await page.emulateMedia({colorScheme:c.scheme});await page.setViewportSize({width:c.width,height:c.height});await frames()}
+ const setCombo=async c=>{await page.emulateMedia({colorScheme:c.scheme});if(!await resized({width:c.width,height:c.height},10000))await hung('did not resize');await frames()}
  // Scrolling lands on whole pixels while layout is fractional, so an element scrolled to an edge can sit a fraction of a pixel
  // outside it; one pixel of slack keeps that from failing a button that is fully visible and the topmost thing at its centre.
  const reachable=async locator=>{

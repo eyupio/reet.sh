@@ -151,7 +151,8 @@ Home's launch bar (`web/src/lib/launch/LaunchBar.svelte`; its rules are in
 `web/src/lib/launchBar.ts`) opens in a modal (`web/src/lib/home/LaunchDialog.svelte`) for a start in
 several projects and for an address that hands Home projects (`#launch`, `/?project=<id>`,
 `/?projects=<id>,<id>`). It is a **Describe the job** box, **Start**, and the launch sentence, whose
-bold words are the choices. It no longer sits docked at the foot of the page.
+bold words are the choices. It no longer sits docked at the foot of the page. A work order pasted as the job is offered to
+Factory as **Review the work order**; it goes there word for word and nothing starts.
 
 For OpenCode, Cline or AGY on a machine that offers its Gaffer integration, the sentence says **in Chat** by default and Start
 opens Gaffer instead of the agent terminal UI. OpenCode and AGY ask you to confirm **I trust this folder** first:

@@ -29,6 +29,7 @@
  import { MAX_PROMPT_BYTES, cleanModel, holdEffort, folderChoices, keptLine, modelSuggestions, preselect, refusalField, refusalText, rekey, startPlan, type PlanStep, promptTitle, titleOriginFor, titleFor, toolChoices, toolName, validateDir, validateModel, validatePrompt } from './agentLaunch'
  import { projectSlug } from './launchBar'
  import { isWorkOrder } from './gafferOutcome'
+ import WorkOrderOffer from './WorkOrderOffer.svelte'
  import { chatNeedsTrust, chatToolName, chatTrustText, structuredAgent } from './terminal/api'
  import { approvalsLine } from './launch/yoloWording'
  import StartPlan from './StartPlan.svelte'
@@ -1304,7 +1305,7 @@
     {#if promptError && !offerOrder}<p class="reason" id={`${id}-prompt-error`}>{promptError}</p>{/if}
     {#if lackingNamed.length && machine && chosenTool}<p class="hint missing-skills" role="status" data-missing-skills><span aria-hidden="true">!</span> {machine.host} does not have these skills for {toolName(chosenTool)} yet: {lackingNamed.join(', ')}. The agent will not find them.</p>{/if}
     {#if onhandoff && !attachments.length && !locked}
-     {#if offerOrder}<p class="hint handoff" role="status" id={promptError ? `${id}-prompt-error` : undefined}><span aria-hidden="true">!</span> This is a work order from another agent. Factory reads it as pasted and opens its plan for you to review. <button type="button" class="linklike" onclick={() => handoff('factory')}>Review the work order</button></p>
+     {#if offerOrder}<WorkOrderOffer id={promptError ? `${id}-prompt-error` : undefined} onreview={() => handoff('factory')} />
      {:else}<p class="hint handoff">Not ready to start? <button type="button" class="linklike" onclick={() => handoff('later')}>Save for later</button>{#if delivery}{' '}or <button type="button" class="linklike" onclick={() => handoff('factory')}>deliver it as a reviewed change</button>{/if}. Your prompt and project go with it.</p>{/if}
     {/if}
    </div>

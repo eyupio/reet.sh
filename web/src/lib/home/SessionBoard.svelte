@@ -31,7 +31,7 @@
 
   let { embedded = false, factory = new Map(), userId, sessions, sessionsFailed = false, projects, machines, known = machines, health, profile, now, initialProject = '', removeDefault = false, factorySessionEndDefault = FACTORY_SESSION_END_DEFAULT,
     scopeIds = undefined, scopeKind = undefined, scopeName = '', onclearscope,
-    onchanged, onsignedout, onstart, onbacklog }: {
+    onchanged, onsignedout, onstart, onbacklog, onworkorder }: {
     embedded?: boolean
     /** Sessions that are part of a Factory pipeline, by session id. */
     factory?: Map<string, FactoryMember>
@@ -44,6 +44,8 @@
     onchanged: () => void | Promise<void>; onsignedout: () => void; /** Opens the standard Start an agent dialog for a session that starts now. */ onstart: (opener: HTMLElement) => void
     /** Undefined until the backlog is read; Home can then distinguish an empty account from saved work. */
     onbacklog?: (count: number | undefined) => void
+    /** Takes a work order from the composer to Factory's review; without it none is offered. */
+    onworkorder?: (prompt: string, projectId: string) => void
   } = $props()
   const id = $props.id()
   const life = new AbortController()
@@ -463,7 +465,7 @@
 </section>
 {#if baseAsk}<BaseConfirm sentence={baseAsk.say} host={baseAsk.host} oncancel={cancelBase} onstart={confirmBase} />{/if}
 {#if yoloAsk}<YoloDialog gates={yoloGateList} tool={yoloAsk.tool} structured={yoloAsk.chat === true} machine={machineNames.get(yoloAsk.agentId) || 'the machine'} oncancel={cancelYolo} onstart={confirmYolo} />{/if}
-{#if composer}<SessionComposer draft={composer.draft} startNow={composer.start === true} {startCheck} {projects} {machines} {profile} initialProject={composer.carried?.projectId || initialProject} initialPrompt={composer.carried?.prompt ?? ''} onsaved={saved} onclose={closeComposer} onerror={error} {onsignedout}/>{/if}
+{#if composer}<SessionComposer draft={composer.draft} startNow={composer.start === true} {startCheck} {projects} {machines} {profile} initialProject={composer.carried?.projectId || initialProject} initialPrompt={composer.carried?.prompt ?? ''} onworkorder={onworkorder && ((prompt, projectId) => { composer = null; onworkorder(prompt, projectId) })} onsaved={saved} onclose={closeComposer} onerror={error} {onsignedout}/>{/if}
 {#if removing}<ConfirmDialog title="Delete this backlog item?" body={`“${removing.title}” and its saved images will be removed.`} confirmLabel="Delete item" cancelLabel="Keep item" danger onconfirm={() => void remove()} oncancel={() => { if (!deleteBusy) removing = null }} />{/if}
 {#if imagePreview}
   {@const previewDraft = imagePreview.draft}

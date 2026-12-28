@@ -22,13 +22,15 @@
   import FolderBrowser from './FolderBrowser.svelte'
   import SkillPromptPicker from './SkillPromptPicker.svelte'
   import { missingSkills } from '../terminal/skills'
+  import { isWorkOrder } from '../gafferOutcome'
+  import WorkOrderOffer from '../WorkOrderOffer.svelte'
   import PromptPicker from '../prompts/PromptPicker.svelte'
   import InlinePromptMenu from '../prompts/InlinePromptMenu.svelte'
   import { PromptMenu } from '../prompts/promptMenu.svelte'
   import type { TerminalPrompt } from '../terminal/api'
   import { suggestedAgent, suggestedOptions } from '../terminal/prompts'
 
-  let { draft = null, startNow = false, startCheck, projects, machines, profile, initialProject = '', initialPrompt = '', onsaved, onclose, onerror, onsignedout }: {
+  let { draft = null, startNow = false, startCheck, projects, machines, profile, initialProject = '', initialPrompt = '', onsaved, onclose, onerror, onsignedout, onworkorder }: {
     draft?: SessionDraft | null; projects: FolderProject[]; machines: TerminalMachine[]; profile: LaunchDefaults
     /** Refine an idea to start it: it leaves Idea behind, and saving hands it straight on to be started. */
     startNow?: boolean; startCheck?: (place: StartPlace) => string | null
@@ -37,6 +39,8 @@
     initialPrompt?: string; onsaved: (draft: SessionDraft) => void; onclose: () => void; onerror: (e: unknown) => void
     /** The sign-in has gone, as a read of the favourite models found out. */
     onsignedout?: (e: unknown) => void
+    /** A pasted work order goes to Factory's review; without this it is not offered. */
+    onworkorder?: (prompt: string, projectId: string) => void
   } = $props()
   const id = $props.id()
   let dialog: HTMLDialogElement, promptInput = $state<HTMLTextAreaElement>()
@@ -64,6 +68,8 @@
     }, 250)
     return () => { clearTimeout(timer); stop.abort() }
   })
+  // Images would not go with it, so none may be attached.
+  const offerOrder = $derived(!!onworkorder && !images.length && isWorkOrder(prompt))
   const lackingNamed = $derived(missingSkills(prompt, lacking))
   const lackingWhere = $derived(machine && tool ? `${machine.host} for ${toolName(tool)}` : '')
   const bytes = $derived(new TextEncoder().encode(prompt).length)
@@ -334,7 +340,7 @@
   async function save(event: SubmitEvent) {
     event.preventDefault(); if (busy || reading) return
     const why = mode === 'project' && !projectId ? 'Choose a project.' : !agentId ? 'Choose a machine.' : idea ? ideaProblem({ idea, title, prompt }) || (prompt.trim() ? validatePrompt(tool, prompt) : null) || validateModel(model) || (dir ? validateDir(dir) : null) : !prompt.trim() ? 'Describe what the agent should do.' : validatePrompt(tool, prompt) || validateModel(model) || (dir ? validateDir(dir) : null)
-    if (why) { message = why; return }
+    if (why) { message = offerOrder && why === validatePrompt(tool, prompt) ? 'A work order is not a prompt, so it cannot be saved here. Choose Review the work order.' : why; return }
     if (saveVM && (inVM ? source : draft?.vmFrom) === 'folder' && !(mode === 'project' && projectId)) { message = 'Copying a folder needs a project. Choose one, or choose Latest from GitHub.'; return }
     const retainedNativeEffort = !startNow && draft?.chat && rules.chat && draft.agentId === agentId && draft.tool === tool && draft.effort === effort
     if (effort && !efforts.includes(effort) && !retainedNativeEffort) { message = 'Choose an effort offered by this machine, or Agent default.'; return }
@@ -368,6 +374,7 @@
         <label class="field"><span>Session title <small>{idea ? 'Required if there’s no note' : 'Optional · suggested from your prompt'}</small></span><input aria-label="Session title" bind:value={title} oninput={() => titleTouched = true} maxlength="80" placeholder="A short name for this piece of work" /></label>
         <label class="field"><span>{idea ? 'Note' : 'Prompt'} <em>{idea ? 'Optional' : 'Required'}</em></span><textarea bind:this={promptInput} aria-label="Prompt" bind:value={prompt} rows="6" required={!idea} placeholder={idea ? 'A rough note is plenty. You can turn it into a full prompt later.' : 'What should the agent do? Include the context, the outcome you want, and anything it should keep in mind.'} oninput={typedPrompt} onkeydown={event => promptMenu.keys(event)} onblur={() => promptMenu.close(false)} onpaste={e => { const files = Array.from(e.clipboardData?.files ?? []); if (files.length) { e.preventDefault(); void attach(files) } }}></textarea></label>
         {#if promptMenu.trigger}<InlinePromptMenu inline bind:this={promptMenu.el} prompts={promptMenu.library?.prompts ?? []} skills={promptMenu.library?.skills ?? {}} query={promptMenu.trigger.query} context={promptContext} loading={promptMenu.loading} error={promptMenu.error} oninsert={pickPrompt} onclose={() => promptMenu.close(false)} />{/if}
+        {#if offerOrder}<WorkOrderOffer kept={!!draft} onreview={() => onworkorder?.(prompt, mode === 'project' ? projectId : '')} />{/if}
         {#if lackingNamed.length && machine}<p class="hint missing-skills" role="status" data-missing-skills><span aria-hidden="true">!</span> {machine.host} does not have these skills for {toolName(tool)} yet: {lackingNamed.join(', ')}. The agent will not find them.</p>{/if}
         <div class="prompt-foot"><div class="prompt-actions"><label class="attach"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 5v14M5 12h14" /></svg>Attach images<input type="file" accept="image/png,image/jpeg,image/gif,image/webp" multiple disabled={reading} onchange={e => { void attach(Array.from(e.currentTarget.files ?? [])); e.currentTarget.value = '' }} /></label><button type="button" class="skill-add" bind:this={promptButton} aria-haspopup="dialog" aria-expanded={promptOpen} onclick={() => { promptMenu.close(false); promptOpen = true }}><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 5v14M5 12h14" /></svg>Use a prompt</button><button type="button" class="skill-add" bind:this={skillButton} aria-haspopup="listbox" aria-expanded={skillOpen} onclick={() => skillOpen = !skillOpen}><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 5v14M5 12h14" /></svg>Use a skill</button></div><span class="count" class:over={bytes > MAX_PROMPT_BYTES}>{bytes.toLocaleString()} / {MAX_PROMPT_BYTES.toLocaleString('en-GB')} bytes</span></div>
         {#if images.length}<div class="images">{#each images as image, i}<div class="image"><img src={image.data} alt={image.name} /><span>{image.name}</span><button type="button" aria-label={`Remove ${image.name}`} onclick={() => images = images.filter((_, index) => index !== i)}><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 6l12 12M18 6L6 18" /></svg></button></div>{/each}</div>{/if}

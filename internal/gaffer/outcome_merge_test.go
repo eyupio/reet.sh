@@ -305,3 +305,40 @@ func TestAMergeOfAnUnacceptedDeliveryStopsAtDeliveryReview(t *testing.T) {
 		t.Fatalf("merge session after external merge: %+v %v", row, err)
 	}
 }
+
+// A merge already recorded behind the stage in hand does not cut a later stage
+// short: the pull request is still merged, but the post-merge stage keeps its
+// session and finishes on its own terms.
+func TestAMergeBehindTheStageInHandDoesNotEndAPostMergeStage(t *testing.T) {
+	r := outcomeFixture(t)
+	r.s.StartGoalSupervisor()
+	in := r.in
+	in.Sessions = []OutcomeSession{{Title: "Export API", Prompt: "Do it."}}
+	created, err := r.s.CreateOutcome(r.p.UserID, in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	piece := r.piece(t, created.ID, func(p store.GafferOutcomeSession) bool { return p.State == "following" && p.ConversationID != "" })
+	session := piece.SessionID
+	r.settle(t, created.ID)
+	r.change(t, created.ID, func(o *store.GafferOutcome) {
+		row := &o.Sessions[0]
+		row.Stages = []store.GafferOutcomeStage{
+			{Kind: "merge", State: "done", ClosedBy: "github"},
+			{Kind: "test", State: "running", SessionID: session},
+		}
+		row.Stage = 1
+	})
+
+	merged := mergedPullResult(fixedHead, "MERGED", time.Now().UnixMilli())
+	r.setWork(func(_ string, github bool) (terminalproto.InspectResult, error) {
+		return baseWork(github, merged), nil
+	})
+	r.s.advanceOutcomes(t.Context())
+	if got := mustOutcome(t, r, created.ID).Sessions[0]; got.State != "following" || got.Stage != 1 || got.Stages[1].State != "running" {
+		t.Fatalf("post-merge stage was cut short: %+v", got)
+	}
+	if row, err := r.st.TerminalSessionFor(r.p.UserID, session); err != nil || row.State != terminalproto.Running {
+		t.Fatalf("post-merge session: %+v %v", row, err)
+	}
+}

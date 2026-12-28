@@ -392,7 +392,9 @@ func inspectGitHub(ctx context.Context, dir string, git func(...string) ([]byte,
 	if repo != "" {
 		r.Remote = strings.TrimPrefix(repo, "github.com/")
 	}
-	valid := repo != "" && r.Branch != "" && !strings.HasPrefix(r.Branch, "-")
+	// A known pull request number needs no branch: a detached checkout after
+	// the branch was deleted can still be read by number.
+	valid := repo != "" && (pull > 0 || r.Branch != "" && !strings.HasPrefix(r.Branch, "-"))
 	if !valid {
 		r.Reason = "github_unavailable"
 		return r

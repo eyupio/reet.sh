@@ -101,12 +101,26 @@ func (s *Service) completeMerged(ctx context.Context, o store.GafferOutcome, ite
 				return false
 			}
 			// The merge proves every stage up to the merge stage is finished;
-			// any stage planned after the merge still runs.
-			last := row.Stage
-			for i := row.Stage; i < len(row.Stages); i++ {
-				if row.Stages[i].Kind == "merge" {
-					last = i
+			// any stage planned after the merge still runs. Once the pipeline
+			// has moved past its merge stage, a later merge is old news and
+			// must not cut a post-merge stage short.
+			mergeAt, passedMerge := -1, false
+			for i := 0; i < len(row.Stages); i++ {
+				if row.Stages[i].Kind != "merge" {
+					continue
 				}
+				if i < row.Stage {
+					passedMerge = true
+					continue
+				}
+				mergeAt = i
+			}
+			if passedMerge && mergeAt < 0 {
+				return false
+			}
+			last := row.Stage
+			if mergeAt >= row.Stage {
+				last = mergeAt
 			}
 			for i := row.Stage; i <= last; i++ {
 				stage := &row.Stages[i]

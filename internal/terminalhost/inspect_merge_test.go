@@ -53,6 +53,13 @@ func TestInspectFindsAMergedPullRequestAfterItsBranchIsGone(t *testing.T) {
 	if strings.Contains(calls, "pr list") || !strings.Contains(calls, "pr view 9") {
 		t.Fatalf("known number calls: %q", calls)
 	}
+
+	// A detached checkout after the branch is gone is still read by number.
+	r = inspectGitHub(context.Background(), repo, git, terminalproto.InspectResult{}, nil, 9)
+	assertInspect(t, r)
+	if r.Pull == nil || r.Pull.Number != 9 || r.Reason != "" {
+		t.Fatalf("known number on detached head: %+v", r)
+	}
 }
 
 // A closed pull request is never reported as merged, and a temporary GitHub
@@ -65,7 +72,7 @@ func TestInspectClosedUnmergedAndFailedPullReads(t *testing.T) {
 	closed := `{"number":7,"title":"Build","url":"https://github.com/o/r/pull/7","state":"CLOSED","mergedAt":null,"headRefOid":"` + strings.Repeat("a", 40) + `","statusCheckRollup":[]}`
 	os.WriteFile(filepath.Join(bin, "closed.json"), []byte(closed), 0600)
 	script := "#!/bin/sh\n" +
-		"if [ -f " + fail + " ]; then echo 'network unavailable' >&2; exit 1; fi\n" +
+		"if [ -f " + fail + " ]; then cat " + fail + " >&2; exit 1; fi\n" +
 		"case \"$1 $2\" in\n" +
 		"  'pr view') cat " + filepath.Join(bin, "closed.json") + " ;;\n" +
 		"  'pr list') echo '[]' ;;\n" +
@@ -80,10 +87,12 @@ func TestInspectClosedUnmergedAndFailedPullReads(t *testing.T) {
 		t.Fatalf("closed unmerged pull: %+v", r.Pull)
 	}
 
-	os.WriteFile(fail, []byte("yes"), 0600)
-	r = inspectGitHub(context.Background(), repo, git, terminalproto.InspectResult{Branch: "feature"}, nil, 7)
-	assertInspect(t, r)
-	if r.Pull != nil || r.Reason != "github_unavailable" {
-		t.Fatalf("failed read reported as a merge: %+v", r)
+	for _, message := range []string{"network unavailable", "API rate limit exceeded"} {
+		os.WriteFile(fail, []byte(message), 0600)
+		r = inspectGitHub(context.Background(), repo, git, terminalproto.InspectResult{Branch: "feature"}, nil, 7)
+		assertInspect(t, r)
+		if r.Pull != nil || r.Reason != "github_unavailable" {
+			t.Fatalf("failed read (%q) reported as a merge: %+v", message, r)
+		}
 	}
 }

@@ -14,6 +14,7 @@ import GafferModelSelect from '../GafferModelSelect.svelte'
 import ClineSourceSelect from '../ClineSourceSelect.svelte'
 import type { MachineModels, ModelFavourite } from '../models'
 import { addableStages, stageChangeBlocker, stageRemoveBlocker } from './stageEdit'
+import { mergesByItself } from './PipelineChoices.svelte'
 
 let { record, pipelineKey, at, onchanged, onclose, onrestart, inline = false }: {
   record: GafferOutcome
@@ -175,9 +176,12 @@ let yoloAsked = $state(false)
 $effect(() => { void selected; yoloAsked = false })
 const modeLocked = $derived(!!outcome.archivedAt || stage?.state === 'done')
 // What the stage runs on, whether set here or taken from the run. Choosing what the run already is follows the run.
-const modeNow = $derived(stage?.stageMode || runMode(outcome))
+// A merge that happens by itself on an Ask me run does not ask, so there Ask me stays a choice to make.
+const mergesAnyway = $derived(stage?.kind === 'merge' && runMode(outcome) === 'ask' && !!piece && mergesByItself(outcome, piece))
+const modeNow = $derived(stage?.stageMode || (mergesAnyway ? '' : runMode(outcome)))
 async function setMode(want: '' | 'yolo' | 'ask') {
-  const mode = want === runMode(outcome) ? '' : want
+  // On a merge stage Ask me also holds the merge, which following the run does not.
+  const mode = want === runMode(outcome) && !(want === 'ask' && stage?.kind === 'merge') ? '' : want
   if (!stage || busy || want === modeNow || (stage.stageMode ?? '') === mode) return
   if (mode === 'yolo' && !yoloAsked) { yoloAsked = true; return }
   busy = true; notice = ''; yoloAsked = false
@@ -225,7 +229,7 @@ function close() { onclose() }
               <button type="button" class="btn quiet" aria-pressed={modeNow === 'yolo'} disabled={busy} onclick={() => void setMode('yolo')}>YOLO</button>
               <button type="button" class="btn quiet" aria-pressed={modeNow === 'ask'} disabled={busy} onclick={() => void setMode('ask')}>Ask me</button>
             </div>
-            <p class="note">{#if stage.stageMode}Set for this stage only. <button type="button" class="btn quiet" disabled={busy} onclick={() => void setMode('')}>Follow the run ({runModeLabel(outcome)})</button>{:else}Same as the run ({runModeLabel(outcome)}).{/if}</p>
+            <p class="note">{#if stage.stageMode}Set for this stage only. <button type="button" class="btn quiet" disabled={busy} onclick={() => void setMode('')}>Follow the run ({runModeLabel(outcome)})</button>{:else}Same as the run ({runModeLabel(outcome)}).{#if mergesAnyway} It merges by itself when green. Choose Ask me to have it wait for you.{/if}{/if}</p>
             {#if yoloAsked}<div class="confirm" role="group" aria-label="Put this stage on YOLO?">
               <p class="note">On YOLO this stage’s agent runs commands and changes files without asking you, and Gaffer decides what happens when the stage stops. It does not change who decides the merge.</p>
               <div class="actions">

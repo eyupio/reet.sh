@@ -769,7 +769,7 @@ try{
       await outcome.getByRole('button',{name:'Review 2 pipelines',exact:true}).click()
       await outcome.getByRole('button',{name:'Start template',exact:true}).click()
       await expect.poll(()=>f.box.launches.length).toBe(1)
-      expect(f.box.launches[0]).toMatchObject({yolo:true,automation:true,autoMerge:true})
+      expect(f.box.launches[0]).toMatchObject({yolo:true,automation:true,autoMerge:true,yoloMerge:true})
     }finally{await w.context.close()}
   }
   console.log('Factory templates: save from a finished outcome, the list and a template’s page, rename and delete, use with the changes since the last use, an older version, skill gaps, the launch request and its crew, and the run’s template line pass.')

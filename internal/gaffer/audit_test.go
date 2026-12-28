@@ -225,7 +225,12 @@ func TestAYoloPipelineStopsAtTheMergeUnlessThePersonConfirmedIt(t *testing.T) {
 		t.Fatalf("outcome: %+v %v", created, err)
 	}
 	both := pipelineInput(r, true)
-	both.Yolo, both.Objective = true, "Run to merged."
+	both.Yolo, both.Objective = true, "Launched from an older page."
+	// A page from before YOLO covered merging sends both and no more: it told the person the merge would wait.
+	if o, err := r.s.CreateOutcome(r.p.UserID, both); err != nil || MergesByItself(o, o.Sessions[0]) {
+		t.Fatalf("a launch that never said YOLO covers merging merges by itself: %+v %v", o, err)
+	}
+	both.YoloMerge, both.Objective = true, "Run to merged."
 	if o, err := r.s.CreateOutcome(r.p.UserID, both); err != nil || !MergesByItself(o, o.Sessions[0]) {
 		t.Fatalf("approved on YOLO to merge by itself, it waits: %+v %v", o, err)
 	}

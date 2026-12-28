@@ -212,9 +212,25 @@ func TestALaunchedTemplateIsItsPlanWithTheCrewOfTheMoment(t *testing.T) {
 	}
 	if rows, _ := r.st.GafferOutcomesFor(r.p.UserID); len(rows) != 2 {
 		t.Fatalf("a repeated launch started another outcome: %d", len(rows))
-	} // A start's own merge choice is for every pipeline, and a merge that came with YOLO is not saved into a template.
+	}
+	// A start's own merge choice is for every pipeline, and a merge that came with YOLO is not saved into a template.
 	all, onYolo := true, launch
 	onYolo.RequestID, onYolo.Yolo, onYolo.AutoMerge = request(9), true, &all
+	// Without word that YOLO covers merging, as from an older page, every merge waits.
+	older, _, err := r.s.LaunchTemplate(r.p.UserID, saved.ID, onYolo, approved)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range older.Sessions {
+		if MergesByItself(older, p) {
+			t.Fatalf("a launch that never said YOLO covers merging merges by itself: %+v", p)
+		}
+	}
+	// An account starts three at a time.
+	if _, err = r.s.StopOutcome(r.p.UserID, older.ID, mustOutcome(t, r, older.ID).Revision); err != nil {
+		t.Fatal(err)
+	}
+	onYolo.RequestID, onYolo.YoloMerge = strings.Repeat("a", 32), true
 	yolo, _, err := r.s.LaunchTemplate(r.p.UserID, saved.ID, onYolo, approved)
 	if err != nil {
 		t.Fatal(err)

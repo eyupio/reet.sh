@@ -56,6 +56,8 @@ type TemplateLaunchInput struct {
 	// AutoMerge is the merge choice for every pipeline of this start. Absent
 	// keeps what each was saved with.
 	AutoMerge *bool `json:"autoMerge"`
+	// YoloMerge is as in OutcomeInput.
+	YoloMerge bool `json:"yoloMerge"`
 	// SkippedSkills are the gaps the person was shown and agreed to start
 	// without, each as TemplateSkillGap.Key.
 	SkippedSkills []string `json:"skippedSkills"`
@@ -579,7 +581,7 @@ func (s *Service) LaunchTemplate(uid int64, id string, in TemplateLaunchInput, l
 			}
 		}
 	}
-	o, err = s.CreateOutcome(uid, OutcomeInput{Objective: t.Content.Objective, ProjectID: in.ProjectID, Tool: in.Tool, Model: in.Model, Effort: in.Effort, Provider: in.Provider, Trust: in.Trust, Yolo: in.Yolo, PullLatest: in.PullLatest,
+	o, err = s.CreateOutcome(uid, OutcomeInput{Objective: t.Content.Objective, ProjectID: in.ProjectID, Tool: in.Tool, Model: in.Model, Effort: in.Effort, Provider: in.Provider, Trust: in.Trust, Yolo: in.Yolo, YoloMerge: in.YoloMerge, PullLatest: in.PullLatest,
 		Sessions: sessions, MaxReviews: t.Content.MaxReviews, Hours: t.Content.Hours, Confirmed: in.Confirmed, AutoReport: in.AutoReport, Automation: in.Automation, BalanceBelow: in.BalanceBelow,
 		RequestID: in.RequestID, Template: &store.GafferTemplateRef{ID: t.ID, Version: t.Version, Name: t.Content.Name}, Crew: in.Crew})
 	return o, err == nil, err

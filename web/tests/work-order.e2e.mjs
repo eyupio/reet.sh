@@ -1245,7 +1245,7 @@ try{
       await merge.getByRole('radio',{name:'By itself when green',exact:true}).check()
       await dialog.getByRole('button',{name:/^Approve and start/}).click()
       await expect.poll(()=>f.box.approved.length).toBe(1)
-      expect(f.box.approved[0]).toMatchObject({yolo:true,automation:true,trust:false,autoMerge:true,maxReviews:7})
+      expect(f.box.approved[0]).toMatchObject({yolo:true,automation:true,trust:false,autoMerge:true,yoloMerge:true,maxReviews:7})
       expect(w.errors).toEqual([])
     }finally{await w.context.close()}
   }

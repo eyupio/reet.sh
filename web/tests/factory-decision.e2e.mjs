@@ -29,7 +29,7 @@ function fixture(){
   [`/api/v2/gaffer/conversations/${cid}/goal/control`]:request=>{const input=request.postDataJSON();box.controls.push(input);goal.state='active';goal.revision++;delete goal.advice;return goalView()},
   [`/api/v2/gaffer/outcomes/${oid}/sessions/a/advance`]:request=>{box.moved.push(request.postDataJSON());const piece=outcome.sessions[0];piece.stages[0].state='done';piece.stage=1;piece.stages[1].state='running';piece.sessionId='next-session';outcome.revision++;return outcome},
   [`/api/v2/gaffer/outcomes/${oid}/automation`]:request=>{const body=request.postDataJSON();box.automation.push(body);outcome.automation=body.on;outcome.revision++;return outcome},
-  [`/api/v2/gaffer/outcomes/${oid}/sessions/a/stages/1/mode`]:request=>{const body=request.postDataJSON();box.modes.push(body);outcome.sessions[0].stages[1].stageMode=body.mode||undefined;outcome.revision++;return {outcome,notSwitched:false}},
+  ...Object.fromEntries([1,2].map(at=>[`/api/v2/gaffer/outcomes/${oid}/sessions/a/stages/${at}/mode`,request=>{const body=request.postDataJSON();box.modes.push(body);outcome.sessions[0].stages[at].stageMode=body.mode||undefined;outcome.revision++;return {outcome,notSwitched:false}}])),
   [`/api/v2/gaffer/outcomes/${oid}/yolo`]:request=>{const body=request.postDataJSON();box.yolo.push(body);outcome.yolo=body.on;outcome.sessions[0].autoMerge=outcome.sessions[0].yoloMergeOk=body.on&&!!body.merge;outcome.revision++;return {outcome,notSwitched:body.on?['Export API']:[]}},
   [`/api/v2/gaffer/outcomes/${oid}/sessions/a/retry`]:request=>{box.backup.push(request.postDataJSON());outcome.sessions[0].sessionId='backup-session';outcome.revision++;return outcome},
   [`/api/v2/gaffer/outcomes/${oid}/sessions/a/tell`]:request=>{box.told.push(request.postDataJSON().text);return {message:{id:'m1',state:'queued'}}},
@@ -253,6 +253,18 @@ try{
   await expect(stage.getByRole('button',{name:'YOLO',exact:true})).toHaveAttribute('aria-pressed','true')
   await expect(stage.getByRole('button',{name:'YOLO',exact:true})).toBeEnabled()
   await page.screenshot({path:`${shots}/factory-stage-mode-1280.png`})
+  // A merge that happens by itself does not ask, though the run does, so Ask me on it is a choice that is kept as such.
+  await stage.getByRole('button',{name:'Close',exact:true}).click()
+  y.outcome.sessions[0].autoMerge=true;await page.reload()
+  await detail.locator('ol button').nth(2).click()
+  const ask=stage.getByRole('button',{name:'Ask me',exact:true})
+  await expect(ask).toHaveAttribute('aria-pressed','false');await expect(stage).toContainText('It merges by itself when green.')
+  await stage.getByRole('button',{name:'YOLO',exact:true}).click()
+  await stage.getByRole('button',{name:'Put this stage on YOLO',exact:true}).click()
+  await expect.poll(()=>y.box.modes.at(-1)).toEqual({revision:12,mode:'yolo',confirmed:true})
+  await ask.click()
+  await expect.poll(()=>y.box.modes.at(-1)).toEqual({revision:13,mode:'ask'})
+  await expect(ask).toHaveAttribute('aria-pressed','true');await expect(run).toContainText('merge')
  }finally{await yw.context.close()}
  // On a dark phone the three choices follow what waits for the person, fit the screen and are big enough to press.
  const phone=fixture(),pw=await openWorkspace(browser,{width:390,height:844,theme:'dark',touch:true,routes:phone.routes})

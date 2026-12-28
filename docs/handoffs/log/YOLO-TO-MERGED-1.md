@@ -13,8 +13,11 @@ What changed.
   `YoloMergeOK` on every pipeline with a merge stage and starts the merge of one at Ready to merge. Without `merge` it
   does as before, so a page loaded before this change, or a yes to a controlling agent's request, allows no merge.
 - Taking YOLO off clears both on pipelines it covered, so they wait again.
-- An approval that carries both YOLO and a merge by itself is the yes for both (`CreateOutcome`).
+- An approval or template start is the yes to both only when it also sends `yoloMerge` (`CreateOutcome`). A page loaded
+  before this change sends YOLO and `autoMerge` alone, having said the merge would wait, so it does.
 - `MergesByItself` is also false when the merge stage is set to **Ask me**; choosing By itself when green clears that.
+  The stage panel keeps Ask me on a merge stage as its own setting even on an Ask me run, because following the run does
+  not hold an automatic merge.
 - A template's start takes `autoMerge` for all its pipelines; the form sends it only on YOLO. A template saved from a
   YOLO run does not keep the merges YOLO allowed, or a later start on Ask me would merge by itself.
 - The stage panel shows **YOLO** and **Ask me** only, pressed for what the stage runs on, and says whether that is the

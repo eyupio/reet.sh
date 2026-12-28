@@ -495,7 +495,7 @@ try {
       await outcome.screenshot({path:`${shots}/gaffer-outcome-yolo-1280-light.png`})
       await outcome.getByRole('button',{name:'Review 2 pipelines',exact:true}).click()
       await outcome.getByRole('button',{name:/^Approve and start/}).click()
-      expect(f.box.approved[0]).toMatchObject({tool:'opencode',trust:true,yolo:true,autoReport:true,model:'',autoMerge:true})
+      expect(f.box.approved[0]).toMatchObject({tool:'opencode',trust:true,yolo:true,autoReport:true,model:'',autoMerge:true,yoloMerge:true})
       expect(f.box.approved[0].sessions[0].stages.every(stage=>stage.tool==='opencode'&&!stage.effort)).toBe(true)
       // The first pipeline is open beside the list; its outcome's menu stops the starting.
       const page=w.page,detail=page.locator('.pane')

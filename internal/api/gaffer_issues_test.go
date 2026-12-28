@@ -170,6 +170,8 @@ func TestTheIssueLabelIsAProjectSetting(t *testing.T) {
 func TestAStartedIssueThatChangedIsSaid(t *testing.T) {
 	f := browseAPIFixture(t, issueCaps())
 	p := issueProject(t, f)
+	// The outcome is only put in the store. The server would try to start it, fail, and then rightly read its issue no more.
+	f.srv.s.gafferProviders.Close()
 	whole := terminalproto.RepoIssue{Number: 9, Title: "Export", Author: "ada", UpdatedAt: 5, Open: true, Labelled: true, Text: "Please add it."}
 	listed, down := true, false
 	f.answering(func(body terminalproto.Body) terminalproto.Body {

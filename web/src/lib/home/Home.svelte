@@ -14,7 +14,7 @@
   import { titleFor } from '../agentLaunch'
   import { terminalAsk, terminalFailure } from '../terminal/starts'
   import { hasPending } from '../attention'
-  import { sessionMachines, vmChoice, type RunsSource } from '../vmHost'
+  import { sessionMachines, vmChoice, yoloRule, type RunsSource } from '../vmHost'
   import TerminalRuns from '../TerminalRuns.svelte'
   import { announceWaiting, fleetCards, handedProjects, reporting, inFlight, projectRunning, projectWorktrees, sessionOwners, type FleetCard, type GroupBy, type HomeSession } from '../home'
   import { clampRailWidth, RAIL_DEFAULT, readWidth } from '../shell/workspaceLayout'
@@ -32,7 +32,7 @@
   import Glance from './Glance.svelte'
   import ProjectPicker from '../factory/ProjectPicker.svelte'
   import PipelineChoices, { usable } from '../factory/PipelineChoices.svelte'
-  import { inSection, stageCaption, type FactoryItem } from '../factory/factoryList'
+  import { askMeInstead, askMeNote, inSection, stageCaption, type FactoryItem } from '../factory/factoryList'
   import { readSections, writeSections } from '../factory/sectionMemory'
   import { waitingSummary, workingSummary, type WaitingEntry } from './homeWaiting'
   import { whatWaits } from './whatWaits'
@@ -699,7 +699,7 @@
 {:else}
 {#snippet waitingEntry(entry: WaitingEntry)}
   {#if entry.source === 'factory'}{@const pair = pairs.get(entry.id)}{#if pair}
-    <WaitingItem item={entry.item} layout={narrow ? 'card' : 'row'} pipeline={narrow ? (phone ? 'circles' : 'labelled') : 'dots'} {busy}
+    <WaitingItem item={entry.item} layout={narrow ? 'card' : 'row'} pipeline={narrow ? (phone ? 'circles' : 'labelled') : 'dots'} {busy} askMe={askMeInstead(pair.record, pair.piece, projects?.find(p => p.id === pair.record.projectId))} askMeNote={askMeNote(pair.piece)}
       permission={entry.approval} sessionId={pair.piece.sessionId ?? ''} sessionHref={pair.piece.sessionId ? sessionHref({ agentId: pair.record.agentId, id: pair.piece.sessionId }) : ''} usable={choice => usable(choice, pair.piece)}
       onchoose={choice => choice.id === 'review' ? location.assign(deliveryHref(pair.record.id, pair.piece.key)) : choices?.choose(choice, pair.record, pair.piece)} detailsHref={pipelineHref(entry.item)} ondetails={() => location.assign(pipelineHref(entry.item))} onanswered={answered}/>
   {/if}
@@ -735,7 +735,7 @@
               </a>
               {#if pair && workingGlance?.id === item.id}
                 <Glance anchor={workingGlance.anchor} onkeep={keepGlance} onclose={() => (workingGlance = null)}>
-                  <StageGlance item={item} record={pair.record} piece={pair.piece} machines={terminals} now={now} onchanged={outcomeChanged}/>
+                  <StageGlance item={item} record={pair.record} piece={pair.piece} machines={terminals} now={now} noYolo={yoloRule(projects?.find(p => p.id === pair.record.projectId))} onchanged={outcomeChanged}/>
                 </Glance>
               {/if}
             </li>
@@ -820,7 +820,7 @@
       {#if homeView === 'continue'}<div class="work-list">
         {#if scope}<p class="continue-scope">{scopeName} <button type="button" class="btn" onclick={() => (scope = null)}>Show all projects</button></p>{/if}
         {#if showWorkbench}<StartWorkbench factory={accounts} onDesks={deskShells} machines={health === undefined ? undefined : { total: cards.length, connected: connected.length }} {canAdd} quiet={guideShowing} onguide={guideBack ? () => void firstRun?.restore() : undefined}
-          machinesHref="/machines" addHref={machinesAt(accounts ? 'add-machine' : 'connect-machine')} onchoose={startFromWorkbench} onplan={() => void planFromWorkbench()} />{:else}<InFlight heading="Continue working" onDesks={deskShells} {factory} groups={continueGroups} {owners} machines={health ?? []} names={named} offline={continueOffline} {now} loaded={sessions !== undefined} failed={sessionsFailed}
+          machinesHref="/machines" addHref={machinesAt(accounts ? 'add-machine' : 'connect-machine')} onchoose={startFromWorkbench} onplan={() => void planFromWorkbench()} />{:else}<InFlight heading="Continue working" onDesks={deskShells} {factory} groups={continueGroups} {owners} projects={projects ?? []} machines={health ?? []} names={named} offline={continueOffline} {now} loaded={sessions !== undefined} failed={sessionsFailed}
           groupBy={continueGroup} onchoose={value => (continueGroup = value)} {projectColours} terminals={known} {removeDefault} {factorySessionEndDefault}
           onchanged={() => load(true)} onnotice={value => (notice = value)} onsignedout={() => { life.abort(); onsignedout(new UnauthorizedError()) }} />{/if}
       </div>

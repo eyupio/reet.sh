@@ -527,7 +527,7 @@ The route answers 204, or an error with one of these codes:
 | `chat_reattach_conflict` | 409 | "This conversation is open in another session." | yes |
 | `chat_reattach_yolo_not_allowed` | 409 | "An owner or admin can allow YOLO for this account in Settings." | no |
 | `chat_reattach_yolo_refused` | 409 | "YOLO is turned off on this machine, so this YOLO chat cannot be reconnected." | no |
-| `project_no_yolo` | 409 | "Site does not allow YOLO, and this chat was on it. Continue it on Ask me as a new session." (with the project's name) | yes, and it is refused again while the project has `noYolo` |
+| `project_no_yolo` | 409 | "Site does not allow YOLO, and this chat was on it. Continue it on Ask me as a new session." (with the project's name) | no; **Continue on Ask me** is offered |
 | `project_no_yolo_unread` | 409 | "reet could not read whether this project allows YOLO, so nothing was changed. Try again." | yes |
 | `chat_reattach_capacity` | 409 | "This machine has reached its session limit." | no |
 | `chat_reattach_trust` | 409 | "This folder has agent plugins, which run as code on this machine, so reet did not reconnect automatically. Reconnect only if you trust it." with a `detail` naming the plugin files | no; **Trust this folder and reconnect** and Continue with history are offered |
@@ -577,7 +577,8 @@ continuation replaces its older restart record so the next connector start resto
   shows only the plugin files from the machine's detail. A trusted attempt refused for another reason shows that reason as usual. The header menu offers **Continue in
   Gaffer with history…** again for that chat.
 - A YOLO chat is refused, not downgraded, if the account or its project no longer allows YOLO, or the machine's local
-  YOLO consent is off.
+  YOLO consent is off. When it is the project, the card offers **Continue on Ask me**: Continue with history under
+  another name, so a new row, which never carries YOLO.
 - While the machine is offline the pane shows the idle ended note, not a waiting state, and a failure uses up the one
   automatic attempt (**Try again** or **Reconnect** still works).
 - Claude and Codex chats are not covered.
@@ -626,7 +627,8 @@ the account's Allow YOLO setting, the project's `noYolo` (409 `project_no_yolo`,
 cannot be read), the machine's `yolo` capability and the agent's reviewed YOLO option. The controller
 then sends `acp_mode`; the connector sets its own auto-answer for this chat and answers any card already waiting (a Codex chat is answered only in the modes that ask the person, and a card in "Let Codex decide" is left to you). The
 store's `yolo` flag, the YOLO badge and the audit (`yolo-mode`, then one `yolo-allow` row per turn that counts the answers given in it) follow. Switching back
-to Ask me stops the auto-answer immediately, and never reads the project's setting. A connector older than `acp-approval-v1` reports no `acpApproval` capability,
+to Ask me stops the auto-answer immediately, and never reads the project's setting. Where the project has `noYolo`, the
+confirmation gives that as the reason and cannot be accepted. A connector older than `acp-approval-v1` reports no `acpApproval` capability,
 so the switch is not offered; terminal sessions keep the mode they launched with. A refusal is sentence-shaped and leaves
 the mode as it was.
 

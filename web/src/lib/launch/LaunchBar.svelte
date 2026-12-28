@@ -23,7 +23,7 @@
   import { keyboardLikelyOpen, PHONE_SCREEN, ViewportTracker, browserViewport } from '../terminal/sizing'
   import { chromeFocus } from '../shell/chrome.svelte'
   import { cloneForStart, vmGone } from '../cloneForStart'
-  import { isolationRule, vmChoice, vmFullLine, type RunsSource } from '../vmHost'
+  import { isolationRule, vmChoice, vmFullLine, yoloRule, type RunsSource } from '../vmHost'
   import SlotPicker, { type SlotOption } from './SlotPicker.svelte'
  import InlinePromptMenu from '../prompts/InlinePromptMenu.svelte'
  import PromptPicker from '../prompts/PromptPicker.svelte'
@@ -533,6 +533,8 @@
   const yoloWhy = $derived.by(() => {
     if (!yoloSetting) return yoloFailed ? 'Couldn’t read the account setting. Choose YOLO to try again.' : 'Reading the account setting…'
     if (!yoloSetting.allowed) return 'An owner or admin can allow YOLO for this account in Settings.'
+    const rule = yoloRule(picked.find(p => p.noYolo))
+    if (rule) return rule
     const agent = choice?.agent ?? ''
     if (!agent || !CATALOGUE.find(a => a.id === agent)?.yolo) return 'This agent has no option reet can use for that.'
     return ''
@@ -564,7 +566,7 @@
   // Images would not go with it, so none may be attached. The offer stands in for what is wrong with it as a prompt.
   const offerOrder = $derived(!!onworkorder && !!choice && !locked && !attachments.length && isWorkOrder(choice.prompt))
   const promptReason = $derived(offerOrder && choice && reason === validatePrompt(choice.agent, choice.prompt) ? '' : reason ?? '')
-  const shownStatus = $derived([imagesReason, message || (!choice && projectsFailed ? UNREAD : '') || (!locked ? (unread ? VM_UNREAD : lacking || promptReason) : ''), !locked && !reason && vmsFull, hint, !locked && !unread && made?.note].filter(Boolean).join(' '))
+  const shownStatus = $derived([imagesReason, message || (!choice && projectsFailed ? UNREAD : '') || (!locked ? (unread ? VM_UNREAD : lacking || promptReason || (choice?.approvals === 'yolo' && yoloSetting ? yoloWhy : '')) : ''), !locked && !reason && vmsFull, hint, !locked && !unread && made?.note].filter(Boolean).join(' '))
   // The session's title, shown before sending (the prompt's first line).
   const titled = $derived(choice?.prompt ? defaultTitle(choice.prompt) : '')
   const promptContext = $derived({ project: one?.name, branch: choice?.branch || one?.baseBranch || '', folder: one?.dir || '', sessionTitle: titled })

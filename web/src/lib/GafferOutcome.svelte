@@ -51,7 +51,8 @@
   import RepoField from './home/RepoField.svelte'
   import { cloneForStart } from './cloneForStart'
   import { cloneFolder, repoProject, parseGitHubRepo } from './githubRepo'
-  import { vmChoice } from './vmHost'
+  import { vmChoice, yoloRule } from './vmHost'
+  import { addOnYoloWhy } from './factory/factoryList'
   import RunsChoice from './RunsChoice.svelte'
 
   let { page = false, room, userId = 0, projectId: wantedProject = '', initialObjective = '', issue, template: initialTemplate, addTo, timeZone = '', dateFormat = 'locale', onclose, onstarted, onopen }: { page?: boolean; room: number; userId?: number; timeZone?: string; dateFormat?: string;
@@ -611,7 +612,7 @@
     return [{ stage, crew: tierLabel(tier), readiness: tierReady[tier] }]
   }))))
   const unknownCrew = $derived(crewRead === 'failed' && (pathwayRunsByPipeline.length ? pathwayRunsByPipeline.some(runs => runs.some(run => run.origin === 'unknown-crew')) : pathwayRuns.some(run => run.origin === 'unknown-crew')) ? 'Your saved Factory crew could not be read, so reet cannot tell which agent this pathway’s stages run on. Nothing can start until the crew can be read.' : '')
-  const approveBlocker = $derived(batchAgent ? 'Apply or cancel the proposed assignments before review.' : crewRead === 'reading' ? 'Reading your saved Factory crew…' : ((template || (order && !adding)) && blocker) || (steering.length && !sessions.length ? (ticked.length ? '' : 'Tick at least one action to apply it, or go back.') : pathway ? planBlocker(sessions.map(item => ({ ...item, stages: undefined })), room) : planBlocker(sessions, room) || partsBlocker(sessions)) || unknownCrew || launch.blocker || vmBlocker || (template && gaps.length && !skipOk ? 'Tick “Start without these skills” to go on, or choose another version.' : '') || (!adding && runTools.includes('antigravity') && !trust ? `Google Antigravity starts only in a folder you trust. Tick the folder trust box below, or ${pathway ? 'change the stage in the pathway' : 'choose another agent'}.` : ''))
+  const approveBlocker = $derived(batchAgent ? 'Apply or cancel the proposed assignments before review.' : crewRead === 'reading' ? 'Reading your saved Factory crew…' : (adding && sessions.length > 0 && addOnYoloWhy(adding, yoloRule(projects.find(item => item.id === adding?.projectId)))) || ((template || (order && !adding)) && blocker) || (steering.length && !sessions.length ? (ticked.length ? '' : 'Tick at least one action to apply it, or go back.') : pathway ? planBlocker(sessions.map(item => ({ ...item, stages: undefined })), room) : planBlocker(sessions, room) || partsBlocker(sessions)) || unknownCrew || launch.blocker || vmBlocker || (template && gaps.length && !skipOk ? 'Tick “Start without these skills” to go on, or choose another version.' : '') || (!adding && runTools.includes('antigravity') && !trust ? `Google Antigravity starts only in a folder you trust. Tick the folder trust box below, or ${pathway ? 'change the stage in the pathway' : 'choose another agent'}.` : ''))
   // A machine that is only locked is waiting, not failing: the hold is said quietly.
   const waitOnly = $derived(!!approveBlocker && approveBlocker === launch.blocker && launch.waiting === launch.blocked)
   // Why the short sheet gives way to the full review: something there needs the person's choice, or what the sheet would
@@ -649,9 +650,11 @@
   const yoloGates = $derived.by((): YoloGate[] => {
     const account = yoloSetting?.allowed === true
     const host = machine?.host || 'This machine'
+    const rule = yoloRule(project ?? ghKnown)
     const without = [...new Set(runTools.filter(id => id && !CATALOGUE.find(agent => agent.id === id)?.yolo))].map(chatToolName)
     return [
       { label: 'Your account allows YOLO', ok: account, detail: account ? (yoloSetting?.changedBy ? `set by ${yoloSetting.changedBy}` : 'set by an owner') : yoloSetting ? 'An owner or admin can allow YOLO for this account in Settings.' : 'Reading the account setting…' },
+      ...(rule ? [{ label: `${(project ?? ghKnown)!.name} allows YOLO`, ok: false, detail: rule }] : []),
       { label: `${host} accepts YOLO sessions`, ok: !!machine?.capabilities?.yolo, detail: machine?.capabilities?.yolo ? (inVM ? 'reported by the machine; its microVMs follow its YOLO setting' : 'reported by the machine') : `${host} doesn’t accept YOLO sessions.` },
       { label: pathway ? 'Every agent this pathway uses has a YOLO option' : 'Every agent this start can use has a YOLO option', ok: !without.length, detail: without.length ? `${without.join(' and ')} has no option reet can use for that.` : runTools.filter(Boolean).length ? [...new Set(runTools.filter(Boolean))].map(chatToolName).join(', ') : 'No agent chosen' },
     ]

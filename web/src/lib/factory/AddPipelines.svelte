@@ -18,8 +18,8 @@
 
   type Proposal = { title: string; prompt: string; why?: string; stages?: string[] }
   export type AddedPipeline = { title: string; prompt: string; criteria?: string[]; stages?: ReturnType<typeof stagePlan> }
-  let { record, proposals, busy = false, error = '', oncancel, onconfirm }: {
-    record: GafferOutcome; proposals: Proposal[]; busy?: boolean; /** Why the last approval was refused. */ error?: string; oncancel: () => void; /** `pathway` is the pathway every added pipeline follows, or '' for the stages shown. */ onconfirm: (pipelines: AddedPipeline[], pathway: string) => void
+  let { record, proposals, yoloWhy = '', busy = false, error = '', oncancel, onconfirm }: {
+    record: GafferOutcome; proposals: Proposal[]; /** Why nothing can be added while the outcome is on YOLO; empty when it can. */ yoloWhy?: string; busy?: boolean; /** Why the last approval was refused. */ error?: string; oncancel: () => void; /** `pathway` is the pathway every added pipeline follows, or '' for the stages shown. */ onconfirm: (pipelines: AddedPipeline[], pathway: string) => void
   } = $props()
   const life = new AbortController()
   // The pathway the added pipelines follow, or '' for the stages and crew chosen here. It starts on the one the outcome's
@@ -81,7 +81,7 @@
   const whoWords = (title: string, tier: keyof Crew) => { const one = crewOf(title)[tier]; return `${chatToolName(one.tool)}${one.model.trim() ? ` · ${one.model.trim()}` : ''}${one.effort ? ` · ${one.effort} effort` : ''}` }
   // The acceptance criteria the person agrees for each added pipeline, as for a new outcome's.
   let criteria = $state<Record<number, string[]>>({})
-  const blocked = $derived(pathway ? proposals.map((item, at) => criteriaBlocker(criteria[at], `“${item.title}”`)).find(Boolean) || '' : partsBlocker(proposals.map(item => ({ title: item.title, stages: kinds(item), parts: splits[item.title] }))) || proposals.map((item, at) => criteriaBlocker(criteria[at], `“${item.title}”`)).find(Boolean) || '')
+  const blocked = $derived(yoloWhy || (pathway ? proposals.map((item, at) => criteriaBlocker(criteria[at], `“${item.title}”`)).find(Boolean) || '' : partsBlocker(proposals.map(item => ({ title: item.title, stages: kinds(item), parts: splits[item.title] }))) || proposals.map((item, at) => criteriaBlocker(criteria[at], `“${item.title}”`)).find(Boolean) || ''))
   // With a pathway, each stage runs as the controller resolves it (outcomePieces): on its own agent, else on its tier's
   // saved crew member and that member's backups whether or not this machine has them, else (a tier not saved) on the
   // outcome's own agent. Nothing chosen in this dialog is sent.

@@ -761,7 +761,7 @@ under the stages on each pipeline's page. It is yours unless you choose otherwis
   **Gaffer decides** and **Merge** to **By itself when green**. Change either back if you want to be asked there.
 - A run on YOLO still comes to you when Gaffer has used its three decisions on a stage, when a question needs your own
   words, and when a stage you set to **Ask me** needs you.
-- YOLO is offered only when your account allows it, the machine accepts it and every agent in the crew has a YOLO
+- YOLO is offered only when your account and the project allow it, the machine accepts it and every agent in the crew has a YOLO
   option, and only after a confirmation. It is never remembered, and no plan and no model can ask for it. The
   controller checks again at every start and records each one.
 - A started outcome is put on YOLO under **Approvals** on a pipeline's page, or with **Switch run to YOLO…** in the
@@ -773,6 +773,17 @@ under the stages on each pipeline's page. It is yours unless you choose otherwis
 - A stage runs as the run does unless you open it and give it **YOLO** or **Ask me** of its own. It then says it is set
   for that stage only, and **Follow the run** undoes that. A **Merge** stage set to **Ask me** waits for you.
 - An outcome started over MCP never runs on YOLO.
+
+**In a project set to [No YOLO in this project](projects.md#no-yolo-in-this-project)** no outcome starts on YOLO, and no
+run or stage is put on it. A run that was on YOLO already keeps the work it has done:
+
+- The agent at work finishes. The next stage is not started, and the pipeline stops with the reason.
+- **Continue on Ask me** on that pipeline sets the stage to **Ask me** and tries it again. A **Merge** stage then waits
+  for you. For a pipeline without stages the button puts the whole run on **Ask me**.
+- Later stages that follow the run stop the same way. Choose **Ask me** under **Approvals** to change them all at once.
+- Restarting a stage, sending it back or giving it another agent is refused while it would start again on YOLO.
+- Pipelines can be added once the run is on **Ask me**.
+- An agent in control that already asked for YOLO can only be declined.
 
 ## Delivery review
 

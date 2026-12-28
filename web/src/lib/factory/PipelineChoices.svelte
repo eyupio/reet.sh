@@ -27,8 +27,8 @@
   // what changed is said through `onchanged`, and what happened through `onnotice`. A choice that was carried out also
   // tells the app's attention read (the bell, the title), while `busy` is still set, so a page that listens and shares
   // `busy` can leave that signal to its own `onchanged`.
-  import { approveGafferMerge, checkGafferPipelineLaunch, queueGafferPipeline, controlGafferGoal, getGafferGoal, getGafferSettings, moveGafferPipelineOn, recoverGafferPipeline, restartGafferPipeline, retryGafferPipeline, setGafferOutcomeAutomation, setupGafferGoal, stopFollowingGafferOutcome, tellGafferPipelineAgent, type GafferGoalOverview, type GafferGoalView } from '../api'
-  import { controllerPrompt, heldStops, sessionLost, stageInSentence, stageKey, withTask } from '../gafferOutcome'
+  import { approveGafferMerge, checkGafferPipelineLaunch, queueGafferPipeline, controlGafferGoal, getGafferGoal, getGafferSettings, moveGafferPipelineOn, recoverGafferPipeline, restartGafferPipeline, retryGafferPipeline, setGafferOutcomeAutomation, setGafferOutcomeYolo, setGafferStageMode, setupGafferGoal, stopFollowingGafferOutcome, tellGafferPipelineAgent, type GafferGoalOverview, type GafferGoalView } from '../api'
+  import { controllerPrompt, heldStops, sessionLost, stageInSentence, stageKey, stageOnYolo, withTask } from '../gafferOutcome'
   import { copyText } from '../clipboard'
   import { toolName } from '../agentLaunch'
   import { signalAttentionChanged } from '../attentionSignal'
@@ -92,6 +92,7 @@
     else if (choice.id === 'replace-worker') replacing = { record, piece }
     else if (choice.id === 'restart' && piece.state === 'following' && piece.sessionId && !sessionLost(piece)) restarting = { record, piece }
     else if (choice.id === 'restart' || choice.id === 'backup') void retry(record, piece, choice.id === 'backup')
+    else if (choice.id === 'ask-me') void askMe(record, piece)
     else if (choice.id === 'check-launch') void checkLaunch(record, piece)
     else if (choice.id === 'start-anyway' || choice.id === 'start-next' || choice.id === 'stop-waiting') void queue(record, piece, choice.id)
     else if (choice.id === 'follow-again') void retry(record, piece, false, false, true)
@@ -203,6 +204,41 @@
       onnotice(backup ? 'Gaffer is continuing this stage on its backup.' : end ? `Running “${piece.title}” again in a new session. The old one is ending.` : follow ? `Following “${piece.title}” again.` : `Trying “${piece.title}” again.`)
     }
     catch (e) { fail(e, 'That pipeline was not tried again.') }
+    busy = false
+    await onchanged()
+  }
+  // A stage its project refused on YOLO goes on asking the person: it is put on Ask me, then tried again. What the first
+  // step answered is kept, so a second press after the second one failed only tries again.
+  let asking: Outcome | null = null
+  async function askMe(record: Outcome, piece: GafferOutcomeSession) {
+    if (busy) return
+    busy = true; onnotice('')
+    let now = latest(record), done = '', left = ''
+    if (asking?.id === now.id && asking.revision > now.revision) now = asking
+    try {
+      const row = now.sessions.find(item => item.key === piece.key) ?? piece, at = row.stage ?? 0, stage = row.stages?.[at]
+      if (stageOnYolo(now, stage)) {
+        if (stage) {
+          // Its own Ask me, also where the run asks: a merge stage that follows the run can still merge by itself.
+          const answer = await setGafferStageMode(now, piece.key, at, 'ask')
+          now = answer.outcome
+        } else {
+          const answer = await setGafferOutcomeYolo(now, false)
+          now = answer.outcome
+          if (answer.notSwitched.length) left = ` The session in hand for ${answer.notSwitched.map(title => `“${title}”`).join(', ')} could not be switched and keeps its own setting.`
+        }
+        asking = now
+      }
+      done = stage ? `“${piece.title}” now asks you at this stage.${stage.kind === 'merge' ? ' The merge waits for you.' : ''}` : `This whole run now asks you.${left}`
+      await retryGafferPipeline(now, piece.key)
+      signalAttentionChanged()
+      onnotice(`${done} Trying it again.`)
+    } catch (e) {
+      const why = e instanceof Error ? e.message : ''
+      onnotice(!done ? `Nothing was started. ${why || 'It could not be put on Ask me.'}`
+        : mayHaveArrived(e) ? `${done} reet did not hear whether it was tried again. If it still says it stopped, press Try again.`
+        : `${done} It was not tried again. ${why}`, true)
+    }
     busy = false
     await onchanged()
   }

@@ -1482,6 +1482,52 @@ try{
  await landed()
  expect(posts.length).toBe(withPosts+1)
  expect(JSON.parse(posts.at(-1))).toMatchObject({projectId:PROJECT_ID,with:[{projectId:'fp2',label:'reference'}]})
+ // Another project that does not allow YOLO takes back a yes that was given, as this session could write there too. Left
+ // out, YOLO can be chosen again, and asks again.
+ tmachines[0].capabilities.yolo=true
+ saveProjects(projectFixture(),{...projectFixture(),id:'fp2',name:'Docs',dir:'/home/dev/work/docs',noYolo:true})
+ d=await openAt(A);p=parts(d)
+ const onYolo=()=>d.getByRole('radio',{name:'YOLO',exact:true}),onAsk=()=>d.getByRole('radio',{name:'Ask me',exact:true})
+ const whyNot=name=>d.getByText(`${name} does not allow YOLO.`,{exact:true})
+ await p.project.selectOption(PROJECT_ID)
+ await onYolo().click()
+ await page.getByRole('alertdialog').getByRole('button',{name:'Start with YOLO'}).click()
+ await expect(onYolo()).toBeChecked()
+ await expect(whyNot('Docs')).toHaveCount(0)
+ await d.getByText('Also in this session (optional)').click()
+ await d.getByRole('checkbox',{name:'Docs'}).check()
+ await expect(whyNot('Docs')).toBeVisible()
+ await expect(onYolo()).toBeDisabled()
+ await expect(onAsk()).toBeChecked()
+ await expect(d.getByRole('radiogroup',{name:'Approvals'})).toHaveAccessibleDescription(/Docs does not allow YOLO\./)
+ await d.getByRole('checkbox',{name:'Docs'}).uncheck()
+ await expect(whyNot('Docs')).toHaveCount(0)
+ await expect(onYolo()).toBeEnabled()
+ await expect(onAsk()).toBeChecked()
+ // The project itself, chosen or named by its folder: Ask me stays, and starts there.
+ saveProjects({...projectFixture(),noYolo:true})
+ for(const how of ['folder','project']){
+  d=await (async()=>{await page.keyboard.press('Escape');await expect(dialog()).toHaveCount(0);return openAt(A)})();p=parts(d)
+  await p.pick('Cline')
+  if(how==='folder')await p.folder.selectOption(SITE)
+  else await p.project.selectOption(PROJECT_ID)
+  await expect(whyNot('Site')).toBeVisible()
+  await expect(onYolo()).toBeDisabled()
+  await expect(onAsk()).toBeEnabled()
+ }
+ if(process.env.REET_SHOTS)for(const [width,scheme] of [[1360,'light'],[1360,'dark'],[390,'light'],[390,'dark']]){
+  await page.setViewportSize({width,height:900});await page.evaluate(t=>{document.documentElement.dataset.theme=t},scheme)
+  await whyNot('Site').scrollIntoViewIfNeeded()
+  await page.screenshot({path:`${process.env.REET_SHOTS}/no-yolo-start-${width}-${scheme}.png`})
+ }
+ await page.setViewportSize({width:1360,height:900});await page.evaluate(t=>{document.documentElement.dataset.theme=t},theme)
+ await p.prompt.fill('ask me first')
+ const askPosts=posts.length
+ await p.start.click()
+ await landed()
+ expect(posts.length).toBe(askPosts+1)
+ expect(body(-1)).toMatchObject({projectId:PROJECT_ID,prompt:'ask me first'})
+ expect(body(-1)).not.toHaveProperty('yolo')
  saveProjects()
 
  // A repository From GitHub, chosen from the machine's list: the start says which, and the machine clones it as the start goes on.
@@ -1522,6 +1568,39 @@ try{
  expect(posts.length).toBe(reusePosts+1)
  expect(body(-1)).toEqual({agentId:A,requestId:body(-1).requestId,title:'Tidy the readme again',cols:100,rows:30,tool:'codex',dir:GH_PROJECT.dir,prompt:'tidy the readme again',projectId:'fp-gh',base:'main',worktree:expect.stringMatching(/^[0-9a-f]{32}$/),project:'site',titleOrigin:'prompt',where:'machine'})
  GH_PROJECT.defaultTool=''
+ // It turns out at the press to be a project that does not allow YOLO, which the page had not read: nothing starts on Ask me
+ // that was pressed for on YOLO, until it is pressed for so.
+ saveProjects()
+ d=await openAt(A);p=parts(d)
+ await p.project.selectOption({label:'A repository from GitHub…'})
+ await d.getByRole('combobox',{name:'Repository',exact:true}).fill('acme/site')
+ await p.pick('Cline')
+ await p.prompt.fill('tidy the readme on yolo')
+ await onYolo().click()
+ await page.getByRole('alertdialog').getByRole('button',{name:'Start with YOLO'}).click()
+ await expect(onYolo()).toBeChecked()
+ GH_PROJECT.noYolo=true
+ saveProjects(GH_PROJECT)
+ const latePosts=posts.length
+ await p.start.click()
+ await expect(d.getByText('site does not allow YOLO. The session now starts on Ask me: press Start again if that is right.',{exact:true})).toBeVisible()
+ await expect(onYolo()).toBeDisabled()
+ expect(posts.length).toBe(latePosts)
+ await p.start.click()
+ await landed()
+ expect(posts.length).toBe(latePosts+1)
+ expect(body(-1)).not.toHaveProperty('yolo')
+ // Known already, its repository says so before a press.
+ d=await openAt(A);p=parts(d)
+ await p.pick('Cline')
+ await p.project.selectOption({label:'A repository from GitHub…'})
+ await d.getByRole('combobox',{name:'Repository',exact:true}).fill('acme/site')
+ await expect(whyNot('site')).toBeVisible()
+ await expect(onYolo()).toBeDisabled()
+ await p.close.click()
+ await expect(d).toHaveCount(0)
+ delete GH_PROJECT.noYolo
+ tmachines[0].capabilities.yolo=false
  saveProjects()
  delete tmachines[0].capabilities.repoClone;delete tmachines[0].capabilities.repoList
  // ── Skills the chosen machine and agent do not have: a warning under the prompt, and a disabled row in Use a skill. ──

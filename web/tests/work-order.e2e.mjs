@@ -42,16 +42,16 @@ const second={key:'b',title:'Export UI',prompt:'p',state:'following',note:'The r
 const steerText=`---\nreet: work-order/1\ncontinues: ${oid}\n---\n\n## Send back: Export API / code\n\nThe permission check is missing.\n\n## Tell: Export UI\n\nUse the existing CSV writer in internal/export; do not add a dependency.\n`
 const steering=[{kind:'sendBack',pipelineKey:'a',pipelineTitle:'Export API',stage:'code',stageInHand:'code',stageIndex:0,text:'The permission check is missing.',line:6},{kind:'tell',pipelineKey:'b',pipelineTitle:'Export UI',stage:'',stageInHand:'review',stageIndex:1,text:'Use the existing CSV writer in internal/export; do not add a dependency.',line:10}]
 const steerWithPipeline=steerText+'\n## Pipeline: Export endpoint\n\nAdd the endpoint.\n'
-function fixture({machines=everyAgent,reportsProject=true,withOutcome=false,crew=savedCrew,crewFails=false,accountsFail=false,two=false,isolation=undefined}={}){
+function fixture({machines=everyAgent,reportsProject=true,withOutcome=false,crew=savedCrew,crewFails=false,accountsFail=false,two=false,isolation=undefined,noYolo=false}={}){
   const box={checks:[],approved:[],added:[],others:[],options:[],revision:3,finished:false,calls:[],refuse:{}}
-  const outcome=two?{...running,images:['/home/dev/launch-uploads/ledger.png'],sessions:[...running.sessions,second]}:running
+  const outcome=two?{...running,images:['/home/dev/launch-uploads/ledger.png'],sessions:[...running.sessions,second]}:noYolo?{...running,yolo:true}:running
   // The outcome once pipelines were added to it. `others` are somebody else's, added just before.
   const added=()=>({...outcome,revision:4,sessions:[...outcome.sessions,...box.others,...box.added.at(-1).sessions.map((s,n)=>({key:'bcd'[n+(two?1:0)],title:s.title,prompt:s.prompt,state:'waiting',note:'Waiting its turn.',updatedAt:now,stage:0,stages:[]}))]})
   const routes={
     '/api/v2/gaffer/providers':{providers:[provider],presets:[],available:true,canUseLocal:true,maxProviders:12},
     '/api/v2/gaffer/crew':crewFails?{status:500,json:{error:'The crew could not be read.'}}:{crew,saved:true,tiers:['light','standard','heavy'],defaults:{}},
     '/api/v2/gaffer/pathways':{pathways:[{id:'pw1',name:'Careful review',description:'',enabled:true,stages:[{kind:'code'},{kind:'review'}],createdAt:now,updatedAt:now},{id:'pw2',name:'Old way',description:'',enabled:false,stages:[{kind:'code'}],createdAt:now,updatedAt:now}]},
-    '/api/v2/folder-projects':{projects:reportsProject?[folder('p-billing','billing'),{...folder('p-reports','reports-api'),...(isolation?{isolation,origin:'acme/reports-api'}:{})}]:[folder('p-billing','billing')],savedWaiting:0},
+    '/api/v2/folder-projects':{projects:reportsProject?[folder('p-billing','billing'),{...folder('p-reports','reports-api'),...(isolation?{isolation,origin:'acme/reports-api'}:{}),...(noYolo?{noYolo}:{})}]:[folder('p-billing','billing')],savedWaiting:0},
     '/api/v2/settings/yolo':{allowed:true,changedBy:'owner@example.test'},
     '/api/v2/machines/a1/models':r=>{const tool=new URL(r.url()).searchParams.get('tool');return {tool,state:'listed',models:[{id:'opus',provider:''},{id:`${tool}-model`,provider:''}],more:false,source:'cli',version:'1',fetchedAt:now,checkedAt:now,reason:'',sentence:''}},
     '/api/v2/machines/a1/accounts':accountsFail?{status:500,json:{error:'The sign-ins could not be read.'}}:{state:'read',sentence:'',planLimits:false,checkedAt:now,accounts:[]},
@@ -89,7 +89,7 @@ function fixture({machines=everyAgent,reportsProject=true,withOutcome=false,crew
     },
     // `revision` moves as a running outcome's does; `finished` is the outcome finishing while the person reads.
     [`/api/v2/gaffer/outcomes/${'f'.repeat(32)}`]:{...running,id:'f'.repeat(32),objective:'Tidy the billing page'},
-    [`/api/v2/gaffer/outcomes/${oid}`]:()=>two?{...outcome,revision:box.revision+box.calls.length}:{...running,revision:box.revision,sessions:running.sessions.map(piece=>box.finished?{...piece,state:'done'}:piece)},
+    [`/api/v2/gaffer/outcomes/${oid}`]:()=>two?{...outcome,revision:box.revision+box.calls.length}:{...outcome,revision:box.revision,sessions:running.sessions.map(piece=>box.finished?{...piece,state:'done'}:piece)},
     // Tell and Send back as the Factory page's own buttons send them; `refuse` answers one as the server does once its pipeline moved.
     ...Object.fromEntries(['a','b'].flatMap(key=>['tell','back'].map(kind=>[`/api/v2/gaffer/outcomes/${oid}/sessions/${key}/${kind}`,r=>{const body=r.postDataJSON();box.calls.push({kind,key,body});const no=box.refuse[`${key}/${kind}`];return no?{status:409,json:{error:no}}:kind==='tell'?{message:{id:'m1',state:'queued'}}:{...outcome,revision:box.revision+box.calls.length}}]))),
     [`/api/v2/gaffer/outcomes/${oid}/sessions`]:r=>{box.calls.push({kind:'add',body:r.postDataJSON()});box.added.push(r.postDataJSON());return added()},
@@ -574,6 +574,19 @@ try{
     }finally{await w.context.close()}
   }
   console.log('ok - an outcome that finished meanwhile is not added to')
+  // Nothing is added to a run on YOLO in a project that does not allow it, and the dialog says why.
+  {
+    const {f,w,page,dialog:first}=await open(1440,'light',{withOutcome:true,noYolo:true})
+    try{
+      await paste(first,continuing)
+      await first.getByRole('button',{name:'Read the work order',exact:true}).click()
+      const dialog=page.getByRole('region',{name:'Add to an outcome',exact:true})
+      await expect(dialog.getByText('reports-api does not allow YOLO, and this run is on it. Put the run on Ask me, then add them.',{exact:true})).toBeVisible()
+      await expect(dialog.getByRole('button',{name:'Approve and add',exact:true})).toBeDisabled()
+      expect(f.box.added).toEqual([]);expect(w.errors).toEqual([])
+    }finally{await w.context.close()}
+  }
+  console.log('ok - nothing is added to a run on YOLO in a project that does not allow it')
   // Back from adding puts the person's own project, agent and effort back, and the dialog is a new outcome again.
   {
     const {w,page,dialog}=await open(1440,'light',{withOutcome:true})

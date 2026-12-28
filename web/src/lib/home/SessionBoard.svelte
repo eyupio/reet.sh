@@ -27,7 +27,7 @@
   import DraftImagePreview from './DraftImagePreview.svelte'
   import ImageLightbox from '../terminal/ImageLightbox.svelte'
   import SessionActions from '../sessions/SessionActions.svelte'
-  import { isolationRule } from '../vmHost'
+  import { isolationRule, yoloRule } from '../vmHost'
   import { FACTORY_SESSION_END_DEFAULT, factoryBadge, sessionAgent, type FactoryMember, type FactorySessionEndMode } from '../gafferOutcome'
 
   let { embedded = false, factory = new Map(), userId, sessions, sessionsFailed = false, projects, machines, known = machines, health, profile, now, initialProject = '', removeDefault = false, factorySessionEndDefault = FACTORY_SESSION_END_DEFAULT,
@@ -273,11 +273,16 @@
   }
   const startCheck = (place: StartPlace) => startProblem(place, startTarget(place))
   // An idea is never blocked on the card: Start opens it to be refined, and the same rules check the refined item there.
-  const startReason = (draft: SessionDraft) => draft.idea ? null : startCheck(draft) ?? heldFromMachine(draft)
+  const startReason = (draft: SessionDraft) => draft.idea ? null : startCheck(draft) ?? heldFromMachine(draft) ?? heldFromYolo(draft)
   // Queued for the machine before its project kept agents to microVMs. A start already asked for is left to its answer.
   function heldFromMachine(draft: SessionDraft): string | null {
     const project = draft.vm || draft.preparedPrompt ? undefined : projects.find(p => p.id === draft.projectId)
     return project?.isolation === 'vm' ? `${isolationRule(project)} Open this item and save it to start it in one.` : null
+  }
+  // Saved on YOLO before its project stopped allowing it, or by an older page.
+  function heldFromYolo(draft: SessionDraft): string | null {
+    const rule = draft.yolo && !draft.preparedPrompt ? yoloRule(projects.find(p => p.id === draft.projectId)) : ''
+    return rule ? `${rule} Open this item and save it on Ask me.` : null
   }
   const yoloChoice = (d: SessionDraft) => ({ agent: d.tool, model: '', projectIds: d.projectId ? [d.projectId] : [], homeMachine: d.agentId, branch: '', worktree: d.worktree === true && !d.chat, effort: '' as const, prompt: '', approvals: 'yolo' as const })
   const yoloGateList = $derived(yoloAsk ? yoloGates(yoloChoice(yoloAsk), yoloSetting, projects, machines) : [])

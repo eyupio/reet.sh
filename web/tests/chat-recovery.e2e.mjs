@@ -337,6 +337,35 @@ try {
     expect(reattachCalls).toHaveLength(1)
   }
 
+  // 5d2. A YOLO chat in a project that does not allow YOLO: no Try again, and Continue on Ask me starts a new row without YOLO.
+  const onAsk = note.getByRole('button', { name: 'Continue on Ask me', exact: true })
+  for (const [width, theme] of [[1360, 'light'], [1360, 'dark'], [390, 'light'], [390, 'dark']]) {
+    reset(); row.yolo = true
+    const error = 'Site does not allow YOLO, and this chat was on it. Continue it on Ask me as a new session.'
+    reattachMode = { status: 409, json: { error, code: 'project_no_yolo', field: 'yolo' } }
+    await page.setViewportSize({ width, height: 900 })
+    await page.goto(`${base}/sessions?agent=${A}&session=${S}`)
+    await expect(page.getByRole('alert')).toContainText(error)
+    await page.evaluate(theme => document.documentElement.dataset.theme = theme, theme)
+    await expect(note.getByRole('button')).toHaveText(['Continue on Ask me', 'Start a new chat'])
+    await expect(onAsk).toBeEnabled()
+    expect(await overflow()).toBeLessThanOrEqual(0)
+    await expect(page.locator('html')).toHaveAttribute('data-theme', theme)
+    if (process.env.REET_UI_SCREENSHOTS) await page.screenshot({ path: join(process.env.REET_UI_SCREENSHOTS, `chat-no-yolo-${width}-${theme}.png`) })
+    await onAsk.click()
+    await page.waitForURL(new RegExp(`session=${NEXT}`))
+    expect(reattachCalls).toHaveLength(1)
+    expect(requests).toHaveLength(1)
+    expect(requests[0]).toMatchObject({ structured: true, resumeAcp: original.acpSessionId, dir: original.dir })
+    expect(requests[0].yolo).toBeUndefined()
+  }
+  await page.setViewportSize({ width: 1360, height: 900 })
+  // A setting that could not be read may be read the next time.
+  reset(); reattachMode = { status: 409, json: { error: 'reet could not read whether this project allows YOLO, so nothing was changed. Try again.', code: 'project_no_yolo_unread', field: 'yolo' } }
+  await page.goto(`${base}/sessions?agent=${A}&session=${S}`)
+  await expect(note.getByRole('button', { name: 'Try again', exact: true })).toBeVisible()
+  await expect(onAsk).toHaveCount(0)
+
   // 5e. A chat still starting on the machine is retryable.
   reset(); reattachMode = { status: 409, json: { error: 'Still reconnecting. Try again in a moment.', code: 'chat_reattach_starting' } }
   await page.goto(`${base}/sessions?agent=${A}&session=${S}`)

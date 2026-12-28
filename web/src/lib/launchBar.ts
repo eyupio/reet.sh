@@ -6,7 +6,7 @@ import { launchEfforts, launchSource } from './terminal/launchOptions'
 import { effortChoices, resolveLaunchDefaults, type ModelFavourite } from './models'
 import { MAX_PROMPT_BYTES, cleanModel, codeSentence, promptTitle, refusalText, titleFor, titleOriginFor, toolName, validateModel, validatePrompt } from './agentLaunch'
 import { hostLabel } from './projects'
-import { isolationRule, vmChoice, type RunsSource } from './vmHost'
+import { isolationRule, vmChoice, yoloRule, type RunsSource } from './vmHost'
 
 // The launch bar's logic: what the sentence says, what it starts from, whether Start may be pressed, and the one create
 // request per session. Pure: no DOM, no fetch, no storage. The controller and the machine check everything again.
@@ -40,7 +40,7 @@ export type LaunchChoice = {
 /** The person's launch defaults from the profile (`defaultBaseBranch`, `worktreesByDefault`, which is true when absent,
  *  and `pullLatestByDefault`, which is false when absent). */
 export type LaunchDefaults = Partial<Pick<Profile, 'defaultBaseBranch' | 'worktreesByDefault' | 'pullLatestByDefault' | 'defaultTool' | 'defaultModel' | 'defaultEffort' | 'defaultClineSource'>>
-export type LaunchProject = Pick<FolderProject, 'id' | 'name' | 'host' | 'machine' | 'dir' | 'isRepo' | 'baseBranch' | 'worktreeDefault' | 'pullLatest' | 'defaultTool' | 'defaultModel' | 'defaultEffort' | 'defaultYolo' | 'origin' | 'remote' | 'copiedFrom' | 'isolation'>
+export type LaunchProject = Pick<FolderProject, 'id' | 'name' | 'host' | 'machine' | 'dir' | 'isRepo' | 'baseBranch' | 'worktreeDefault' | 'pullLatest' | 'defaultTool' | 'defaultModel' | 'defaultEffort' | 'defaultYolo' | 'origin' | 'remote' | 'copiedFrom' | 'isolation' | 'noYolo'>
 export type LaunchMachine = Pick<TerminalMachine, 'agentId' | 'host' | 'ready' | 'kept' | 'capabilities'>
 /** One piece of the sentence: a named slot is a button; slot '' is a plain word between them. */
 export type SentencePart = { slot: '' | 'agent' | 'chat' | 'model' | 'project' | 'machine' | 'runs' | 'from' | 'branch' | 'worktree' | 'checkout' | 'effort'; text: string }
@@ -78,9 +78,9 @@ export function chatEffort(choice: LaunchChoice, host: string | undefined, machi
 const chosen = (choice: LaunchChoice, projects: LaunchProject[]): LaunchProject[] =>
   choice.projectIds.map(id => projects.find(p => p.id === id)).filter((p): p is LaunchProject => !!p)
 
-/** The approvals a launch on these projects opens with: YOLO only when every one of them asks for it. */
+/** The approvals a launch on these projects opens with: YOLO only when every one of them asks for it and none refuses it. */
 function approvalsFor(projects: LaunchProject[]): LaunchChoice['approvals'] {
-  return projects.length > 0 && projects.every(p => p.defaultYolo) ? 'yolo' : 'ask'
+  return projects.length > 0 && projects.every(p => p.defaultYolo && !p.noYolo) ? 'yolo' : 'ask'
 }
 
 /** Whether a fresh worktree in this project starts from GitHub's latest commit for its base: the project's own answer,
@@ -470,6 +470,8 @@ export function yoloGates(choice: LaunchChoice, setting: YoloSetting | null | un
     detail: account ? (setting?.changedBy ? `set by ${setting.changedBy}` : 'set by an owner') : setting ? 'An owner or admin can allow YOLO for this account in Settings.' : 'Reading the account setting…',
   })
   const picked = chosen(choice, projects)
+  const refuses = picked.find(p => p.noYolo)
+  if (refuses) gates.push({ label: `${refuses.name} allows YOLO`, ok: false, detail: yoloRule(refuses) })
   const hosts = picked.length > 0 ? [...new Set(picked.map(p => p.host))] : [choice.homeMachine ?? '']
   for (const host of hosts) {
     const machine = machines.find(m => m.agentId === host)

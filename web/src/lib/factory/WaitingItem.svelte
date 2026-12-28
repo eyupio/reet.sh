@@ -19,7 +19,7 @@
   // With `sessionHref`, a card that waits on the person also links to the stage's session, so what the agent did can be read before choosing.
   // With `sessionLabel` too, every other card links there under that label: the session is where the work is.
   // `putaway` is the one way to clear a finished outcome from the list itself; `note` says why a card cannot be cleared yet.
-  let { item, start, layout, pipeline, selected = false, busy = false, permission, sessionId = '', sessionHref = '', sessionLabel = '', putaway, note = '', yolo, standing = false, usable, onchoose, ondetails, detailsHref = '', onanswered, onselectstage, ...rest }: {
+  let { item, start, layout, pipeline, selected = false, busy = false, permission, sessionId = '', sessionHref = '', sessionLabel = '', putaway, note = '', yolo, askMe = false, askMeNote = '', standing = false, usable, onchoose, ondetails, detailsHref = '', onanswered, onselectstage, ...rest }: {
     item: FactoryItem
     /** How far its start is, for one that has steps to show. */
     start?: SessionStart
@@ -35,6 +35,10 @@
     note?: string
     /** The outcome's run mode switch, drawn only on the one item the Factory page gives it. */
     yolo?: { on: boolean; partly: boolean; canTurnOn: boolean; why: string; run: (on: boolean) => void }
+    /** Its project does not allow the YOLO it would start on again: it is offered on Ask me instead of Try again. */
+    askMe?: boolean
+    /** What that does besides the stage itself (`askMeNote`), said on the item and linked to the button. */
+    askMeNote?: string
     /** Passed to the approval: the Factory page also shows an edit's change and offers to allow it for the session. */
     standing?: boolean
     usable: (choice: NeedChoice) => boolean
@@ -47,15 +51,18 @@
     [key: string]: unknown
   } = $props()
 
+  const uid = $props.id()
   // An archived outcome's pipeline offers nothing but its Details, whatever it was doing when it was put away.
   const filled = $derived.by((): NeedChoice | undefined => {
     if (item.archived) return undefined
+    if (item.kind === 'failed' && askMe) return { id: 'ask-me', label: 'Continue on Ask me' }
     if (item.kind === 'failed') return { id: 'restart', label: 'Try again' }
     if (item.kind === 'uncertain') return { id: 'check-launch', label: 'Check the machine' }
     // The filled button is the choice marked primary, without its trailing "…": the dialog that choice opens still asks first.
     const primary = item.need?.choices.find(choice => choice.primary && usable(choice))
     return primary && { ...primary, label: primary.label.replace(/…$/, '') }
   })
+  const hint = $derived(filled?.id === 'ask-me' ? askMeNote : '')
   // What its agent waits to be allowed. One nothing follows still asks, beside the way to follow it again.
   const asks = $derived((item.kind === 'approval' || item.kind === 'unwatched') && !!permission && !item.archived)
   // With Gaffer's advice the card says it in the detail's words, and marks the filled button as the detail's bar does.
@@ -106,6 +113,7 @@
   {:else if item.why && !step}<p class="why">{item.why}</p>{/if}
   {#if evidence}<p class="activity">{evidence}</p>{/if}
   {#if activity}<p class="activity">{activity}</p>{/if}
+  {#if hint}<p class="activity" id={`${uid}-ask-me`}>{hint}</p>{/if}
 {/snippet}
 {#snippet yoloLine()}
   {#if yolo}<p class="yolo"><span>Run mode: <strong class:on={yolo.on || yolo.partly}>{yolo.on ? 'YOLO' : yolo.partly ? 'Partly YOLO' : 'Ask me'}</strong></span>
@@ -122,7 +130,7 @@
   {#if item.kind === 'approval' && asks}
     {#if withApproval}{@render approval()}{/if}
   {:else if filled}
-    {#snippet fill()}<button type="button" class="btn primary" disabled={busy} aria-busy={busy ? 'true' : undefined} onclick={() => onchoose(filled)}>{filled.label}{#if advised}<span class="sr-only">{' '}Recommended</span>{/if}</button>{/snippet}
+    {#snippet fill()}<button type="button" class="btn primary" disabled={busy} aria-busy={busy ? 'true' : undefined} aria-describedby={hint ? `${uid}-ask-me` : undefined} onclick={() => onchoose(filled)}>{filled.label}{#if advised}<span class="sr-only">{' '}Recommended</span>{/if}</button>{/snippet}
     <!-- Marked as the detail's bar marks it: a caption above the button. -->
     {#if advised}<span class="lead"><span class="rec" aria-hidden="true">Recommended</span>{@render fill()}</span>{:else}{@render fill()}{/if}
   {/if}

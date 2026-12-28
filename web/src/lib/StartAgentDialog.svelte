@@ -42,7 +42,7 @@
  import LatestCodeChoice, { type LatestChoice } from './launch/LatestCodeChoice.svelte'
  import { startsFromLatest } from './launchBar'
  import RepoField from './home/RepoField.svelte'
- import { vmChoice, type RunsSource } from './vmHost'
+ import { vmChoice, yoloRule, type RunsSource } from './vmHost'
  import RunsChoice from './RunsChoice.svelte'
  import { cloneFolder, parseGitHubRepo, repoProject } from './githubRepo'
  import { yoloCanStart, type YoloGate } from './launchBar'
@@ -429,6 +429,7 @@
  const yoloWhy = $derived.by(() => {
   if (!yoloSetting) return yoloFailed ? 'Couldn’t read the account setting. Choose YOLO to try again.' : 'Reading the account setting…'
   if (!yoloSetting.allowed) return 'An owner or admin can allow YOLO for this account in Settings.'
+  if (refusesYolo) return yoloRule(refusesYolo)
   if (!machine) return ''
   if (!chosenTool || !CATALOGUE.find(a => a.id === chosenTool)?.yolo) return 'This agent has no option reet can use for that.'
   if (!machine.capabilities?.yolo) return `${machine.host} doesn’t accept YOLO sessions.`
@@ -441,6 +442,7 @@
   const machineOk = !!machine?.capabilities?.yolo
   return [
    { label: 'Your account allows YOLO', ok: account, detail: account ? (yoloSetting?.changedBy ? `set by ${yoloSetting.changedBy}` : 'set by an owner') : yoloSetting ? 'An owner or admin can allow YOLO for this account in Settings.' : yoloFailed ? 'Couldn’t read the account setting.' : 'Reading the account setting…' },
+   ...(refusesYolo ? [{ label: `${refusesYolo.name} allows YOLO`, ok: false, detail: yoloRule(refusesYolo) }] : []),
    { label: `${name} accepts YOLO sessions`, ok: machineOk, detail: machineOk ? 'checked a moment ago' : `${name} doesn’t accept YOLO sessions.` },
    { label: 'This agent has an option reet can use', ok: agentOk, detail: agentOk ? 'the option is recorded with the launch' : 'This agent has no option reet can use for that.' },
    { label: 'Works in the folder you chose', ok: true, warning: true, detail: 'Secrets in that folder are readable to the agent. Use a throwaway worktree if unsure.' },
@@ -710,6 +712,9 @@
  let withPicks = $state<Record<string, 'change' | 'reference' | undefined>>(Object.fromEntries(was?.with.map(p => [p.projectId, p.label]) ?? []))
  const withOffered = $derived(usingProject && !savedInVM && !structured && machine?.capabilities?.with ? allProjects.filter(p => p.id !== pickedProject?.id && p.host === machine.agentId && p.isolation !== 'vm' && (launchesInWorktree || !p.isolation)) : [])
  const withChosen = $derived(withOffered.filter(p => withPicks[p.id]).slice(0, MAX_WITH))
+ // The project that keeps this start off YOLO: the one it is in, by its folder or repository too, or another it may work in.
+ const refusesYolo = $derived([pickedProject, folderVisible ? repoProjectAt(allProjects, agentId, dir) : undefined,
+  githubVisible && ghParsed ? repoProject(allProjects, { host: agentId, repo: `${ghParsed.owner}/${ghParsed.repo}` }) : undefined, ...withChosen].find(p => p?.noYolo) ?? undefined)
  // Those of the start before that are picked yet but cannot be, as one that is no project any more.
  const withLeft = $derived(blocked || projectBlocked ? 0 : was?.with.filter(p => withPicks[p.projectId] && p.projectId !== pickedProject?.id && !withChosen.some(c => c.id === p.projectId)).length ?? 0)
  function toggleWith(id: string, on: boolean) { withPicks = { ...withPicks, [id]: on ? 'change' : undefined } }
@@ -810,7 +815,7 @@
   accountDefaults = { ...(accountDefaults ?? {}), defaultClineSource: saved }
  }
  // What a press is for. The page reads its machines again while the press waits for an answer, and that can move each of these.
- const shown = () => ({ machine: agentId, vm: inVM, tool: chosenTool, chat: structured })
+ const shown = () => ({ machine: agentId, vm: inVM, tool: chosenTool, chat: structured, yolo: yoloChosen })
  type Pressed = ReturnType<typeof shown>
  // The machine may no longer offer a microVM or a chat that the form was filled in with, or only a microVM. The first press then
  // says what it is now, as for anything that moved, and the next one is for that.
@@ -825,6 +830,8 @@
   if (inVM !== pressed.vm) return { is: `The session now runs ${inVM ? 'in a new reet microVM ' : ''}on ${machine?.host}`, at: form?.querySelector<HTMLElement>(`[name="${CSS.escape(`${id}-runs`)}"]:checked`) }
   if (chosenTool !== pressed.tool) return { is: `The agent is now ${toolName(chosenTool)}`, at: field('tool') }
   if (structured !== pressed.chat) return { is: `The session is now ${structured ? 'a chat' : `the ${toolName(chosenTool)} TUI`}`, at: field('session') ?? field('tool') }
+  // The repository turned out to be a project that does not allow it.
+  if (pressed.yolo && !yoloChosen && refusesYolo) return { is: `${yoloRule(refusesYolo)} The session now starts on Ask me`, at: startButton }
  }
  /** Whether what was `pressed` for cannot start, or not without another press. The form says why, with the keyboard there. It is
   *  asked at the press and again after everything the press waited for. */

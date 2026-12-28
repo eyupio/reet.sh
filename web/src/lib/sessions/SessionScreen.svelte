@@ -13,7 +13,7 @@
   import { fleetCards, stateWord, unreportedStatus, type FleetCard } from '../home'
   import { HELD_SENTENCE, STOPPED_LINE, heldWork, sessionStatus, stoppedWaiting } from '../sessionStatus'
   import type { RunMember } from '../projects'
-  import { vmEndWarning } from '../vmHost'
+  import { vmEndWarning, yoloRule } from '../vmHost'
   import { chatWay, headerMeta, offlineSentence, switchModeState, switchWhy, terminalWay, worktreeTargetOf } from '../sessions'
   import { toolName } from '../agentLaunch'
   import { usageUpdateNote } from '../chatUsage'
@@ -199,7 +199,8 @@
   const skills = $derived(sync === undefined ? undefined : sync === null ? null : card?.skills ?? null)
   // A destroyed VM's session is over: what it says is final, not last known.
   const away = $derived(!starting && status === 'offline' && !listed?.gone)
-  const project = $derived(projects?.find(p => p.id === session.projectId)?.name ?? '')
+  const folderProject = $derived(projects?.find(p => p.id === session.projectId))
+  const project = $derived(folderProject?.name ?? '')
   // The pane's connection, read from its data-connection-state: while it is down the pill says so instead of the session's
   // state ("Running" would claim a live terminal the person cannot reach).
   let stage = $state<HTMLElement>(), connection = $state('')
@@ -225,7 +226,7 @@
   const live = $derived(!terminalClosed(session.state))
 
   // Approvals: a structured chat can switch between asking for every card and YOLO, which answers each one itself (for Codex, only in the modes that ask the person, not in "Let Codex decide").
-  // The account setting, the machine's acceptance and the agent's reviewed option are the same gates as a launch.
+  // The account setting, the project's, the machine's acceptance and the agent's reviewed option are the same gates as a launch.
   let approvalMode = $state<ApprovalMode>('ask'), modeFor = ''
   let yoloSetting = $state<YoloSetting | null | undefined>(undefined)
   let yoloOpen = $state(false), modeBusy = $state(false)
@@ -235,6 +236,7 @@
   const switchGates = $derived<YoloGate[]>([
     { label: 'Your account allows YOLO', ok: yoloSetting?.allowed === true,
       detail: yoloSetting?.allowed === true ? (yoloSetting.changedBy ? `set by ${yoloSetting.changedBy}` : 'set by an owner') : yoloSetting === null ? 'Couldn’t read the account setting. Reload the page and try again.' : yoloSetting ? 'An owner or admin can allow YOLO for this account in Settings.' : 'Reading the account setting…' },
+    ...(folderProject?.noYolo ? [{ label: `${folderProject.name} allows YOLO`, ok: false, detail: yoloRule(folderProject) }] : []),
     { label: `${host} accepts YOLO sessions`, ok: !!machineCaps?.yolo,
       detail: machineCaps?.yolo ? 'checked a moment ago' : `${host} doesn't accept YOLO sessions.` },
     { label: 'This agent has an option reet can use', ok: agentTakesYolo,

@@ -2,6 +2,7 @@ package terminalproto
 
 import (
 	"bytes"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -86,5 +87,20 @@ func TestBranchPruneRoundTripAndLimits(t *testing.T) {
 	}
 	if !(BranchPrunePlanResult{Base: "main", Branches: []BranchPruneBranch{{Name: "x", OID: oid, Skip: BranchPruneCheckedOut}}}).valid() {
 		t.Error("valid plan result refused")
+	}
+}
+
+// A prune whose answer is too long to send would delete branches and look as if it had failed.
+func TestBranchPruneIsRefusedWhenItsAnswerCouldNotBeSent(t *testing.T) {
+	req := BranchPrune{Dir: "/home/u/api", Base: "main"}
+	for i := range MaxBranchPruneList {
+		req.Branches = append(req.Branches, BranchPruneTarget{Name: strings.Repeat("n", 200) + strconv.Itoa(i), OID: strings.Repeat("a", 40)})
+	}
+	if req.valid() {
+		t.Fatal("accepted")
+	}
+	req.Branches = req.Branches[:20]
+	if !req.valid() {
+		t.Fatal("refused one that fits")
 	}
 }

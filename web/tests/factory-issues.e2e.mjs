@@ -87,12 +87,13 @@ try{
   const oid='o'.repeat(32),outcome={id:oid,revision:1,objective:'Ship CSV export.',state:'settled',note:'',agentId:'a1',projectId:'p1',projectName:'billing',dir:'/work/billing',tool:'opencode',providerId:'',maxReviews:12,hours:24,createdAt:now-7200000,updatedAt:now,
    issue:{repo:'acme/site',number:7,title:'Export as CSV'},
    sessions:[{key:'a',title:'CSV writer',prompt:'Do it.',state:'following',note:'',conversationId:'',sessionId:'',stage:0,stages:[{kind:'code'},{kind:'pr'}]}]}
-  const {w,page,view,list}=await open(width,{theme,issues:[listed(9,'Another')],outcomes:[outcome]})
+  const {w,page,view,list}=await open(width,{theme,issues:[],outcomes:[outcome]})
   try{
    view.changed=[{outcomeId:oid,number:7,what:['edited','closed']}]
    await page.reload()
    const said='was edited and was closed on GitHub after you started it. The work goes on as it was started.'
    await expect(list.getByRole('status')).toHaveText(`! Issue #7 ${said}`)
+   await expect(list).toContainText('No issue with the label reet is waiting to start.') // #7 may still be open with it
    if(width<500)for(const target of [...await list.getByRole('button').all(),...await list.getByRole('link').all()])expect((await target.boundingBox()).height).toBeGreaterThanOrEqual(44)
    await list.scrollIntoViewIfNeeded()
    await page.screenshot({path:`${shots}/changed-${width}-${theme}.png`})

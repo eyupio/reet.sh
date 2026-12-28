@@ -29,7 +29,7 @@
     <div class="actions"><button class="btn" type="button" aria-label={`Open the pipeline of issue #${change.number}`} onclick={() => onopen(change.outcomeId)}>Open its pipeline</button><a class="btn quiet" href={issueUrl(view.repo, change.number)} target="_blank" rel="noopener">Read the issue<span class="sr-only"> #{change.number} (opens GitHub in a new tab)</span></a></div>
   </li>{/each}</ul>{/if}
   {#if waiting.length}<ul>{#each waiting as issue (issue.number)}{@render row(issue)}{/each}</ul>
-  {:else if view.readAt}<p class="hint">{hidden.length ? 'Every issue here is hidden.' : `No open issue has the label ${view.label}.`}</p>{/if}
+  {:else if view.readAt}<p class="hint">{hidden.length ? 'Every issue here is hidden.' : `No issue with the label ${view.label} is waiting to start.`}</p>{/if}
   {#if hidden.length}
     <button class="btn quiet more" type="button" aria-expanded={showHidden} onclick={() => (showHidden = !showHidden)}>{showHidden ? 'Close hidden issues' : `Show hidden (${hidden.length})`}</button>
     {#if showHidden}<ul>{#each hidden as issue (issue.number)}{@render row(issue)}{/each}</ul>{/if}

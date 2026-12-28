@@ -23,8 +23,12 @@ List, take and restore sealed copies.
 - `reet backup list` — Read local instance copies.
 - `reet backup run` — Write a sealed instance copy.
 - `reet backup restore` — Press e to add the backup ID and options.
-- `reet backup import` — Token mode only; press e to add the server, token file and copy.
-- `reet backup open` — Press e to add a file and options.
+- `reet backup import` — Token mode only; add --server, --token-file and the copy.
+- `reet backup open` — Decrypt a copy; asks for the file, or press e to add it.
+- `reet backup keygen` — Print a new key; keep it somewhere safe, away from the copies.
+- `reet backup escrow` — Asks where to write it and for a passphrase.
+- `reet backup unescrow` — Asks for the file and its passphrase, and prints the key.
+- `reet backup fence` — Stop this controller acting while it moves elsewhere; add --moved-to URL, or --lift to undo it.
 
 ## reet branches
 
@@ -42,19 +46,37 @@ Report installed skills to your account.
 Discover, save and restore agent setups.
 
 - `reet setup scan` — Inspect known local setup locations.
-- `reet setup profile` — Open the existing create/push wizard.
+- `reet setup profile` — Named sets of snapshots, kept here and in reet.
+    - `reet setup profile` — Asks what to save, and whether to push it.
+    - `reet setup profile list` — Profiles on this machine.
+    - `reet setup profile show` — Add the profile's name.
+    - `reet setup profile save` — Add a name and a snapshot.
+    - `reet setup profile push` — Add the profile's name; sends it to reet.
+    - `reet setup profile pull` — Add the profile's name; fetches it from reet.
+    - `reet setup profile rename` — Add the old name and the new one.
+    - `reet setup profile remove` — Add the profile's name and --yes.
 - `reet setup list` — Read local snapshot headers.
-- `reet setup backup --preview` — Preview files selected for a snapshot.
+- `reet setup backup --preview` — Which files a snapshot would hold.
+- `reet setup backup` — Write a snapshot sealed with a passphrase, which it asks for.
 - `reet setup restore` — Press e to select a snapshot or profile.
 - `reet setup rollback` — Press e to select a journal or profile.
-- `reet setup inspect` — Press e to select a snapshot or profile; reads its header.
-- `reet setup verify` — Press e to select a snapshot or profile; compares it with this machine.
+- `reet setup inspect` — Add a snapshot, or --profile and its name; reads its header.
+- `reet setup verify` — Add a snapshot, or --profile and its name; compares it with this machine.
 - `reet setup journals` — List local apply and rollback records.
 - `reet setup health` — Local evidence and sign-in guidance for each agent.
-- `reet setup fetch` — Press e to add --s3 and a snapshot to download.
-- `reet setup remote list` — Read the configured S3 snapshot prefix; test, delete and prune manage it.
-- `reet setup prune` — Press e to add --keep N; previews old local snapshots to remove.
+- `reet setup fetch --s3` — Add a snapshot to download from S3.
+- `reet setup remote` — Snapshots in the configured S3 destination.
+    - `reet setup remote list` — Snapshots under the configured S3 prefix.
+    - `reet setup remote test` — Writes, reads and deletes a small test object.
+    - `reet setup remote put` — Add a local snapshot.
+    - `reet setup remote delete` — Add the snapshot and --yes.
+    - `reet setup remote prune` — Add --keep N; previews what would go, and --apply removes it.
+- `reet setup prune` — Add --keep N; previews the local snapshots that would go, and --apply removes them.
 - `reet setup support` — Per-agent component and restore support.
+
+## reet recover-skill
+
+Add --file with a downloaded recovery file and --to with a new folder; previews first.
 
 ## reet agent
 
@@ -64,14 +86,28 @@ Enroll a machine and manage its local agent.
 - `reet agent status` — This machine's enrollment and daemon.
 - `reet agent run` — Report this machine's skills, and follow your library if it is set to; backgrounds by default.
 - `reet agent start` — Start the background agent.
-- `reet agent stop` — Stop the background agent.
+- `reet agent stop` — Stop the background agent; this machine stops reporting until it starts again.
 - `reet agent restart` — Restart the background agent.
-- `reet agent allow-apply status` — Whether reet may install and remove skills here; on or off changes it.
-- `reet agent restore --list` — List skill backups kept on this machine; add a name to restore one.
-- `reet agent lock status` — Whether this machine is locked; agent lock and agent unlock change it.
-- `reet agent disk-housekeeping status` — See the local cleanup policy and latest report or removal.
-- `reet agent session start` — Press e to add --project, --folder or --repo and --agent; starts in a reet microVM unless --on-machine.
-- `reet agent session list` — Sessions running on this machine and in its reet microVMs; reet agent session end ID ends one.
+- `reet agent allow-apply` — Whether reet may install and remove skills on this machine.
+    - `reet agent allow-apply status` — Whether reet may change this machine's skills.
+    - `reet agent allow-apply on` — Let reet install and remove skills here.
+    - `reet agent allow-apply off` — Stop reet changing this machine's skills; it still reports them.
+- `reet agent restore` — Skill backups kept on this machine.
+    - `reet agent restore --list` — Skill backups kept on this machine.
+    - `reet agent restore` — Add the skill's name, and --date YYYY-MM-DD for one that is not the newest.
+- `reet agent lock` — Whether this machine refuses what its controller starts.
+    - `reet agent lock status` — Whether this machine is locked.
+    - `reet agent lock` — Refuse every launch, install and update the controller starts; add --end-sessions to end what is running too.
+    - `reet agent unlock` — Let the controller start things here again.
+- `reet agent disk-housekeeping` — Clean up expired reet downloads on this machine.
+    - `reet agent disk-housekeeping status` — The cleanup policy and its latest report or removal.
+    - `reet agent disk-housekeeping report` — Report what could be removed, and remove nothing; add --keep-days N.
+    - `reet agent disk-housekeeping apply` — Read the report first, then add --confirm to let this machine remove them.
+    - `reet agent disk-housekeeping off` — Start no more checks or removals.
+- `reet agent session` — Start, list and end agent sessions on this machine and in its reet microVMs.
+    - `reet agent session start` — Add --project, --folder or --repo, and --agent; starts in a reet microVM unless --on-machine.
+    - `reet agent session list` — Sessions running on this machine and in its reet microVMs.
+    - `reet agent session end` — Add the session's ID from the list.
 - `reet agent vm` — Set up reet microVMs on this machine, then start, stop and look after them.
     - `reet agent vm setup` — Asks about each step in turn: turning VMs on, making the template, the sign-ins and the fence.
     - `reet agent vm status` — What this machine is missing, its limits, its template and its VMs.
@@ -89,11 +125,28 @@ Enroll a machine and manage its local agent.
     - `reet agent vm fence on` — Start VMs with no network of their own and stand-in keys; change on to off to undo it.
     - `reet agent vm allow list` — The hosts a fenced VM may reach.
     - `reet agent vm allow add` — Add a host fenced VMs may reach; change add to remove to undo it.
-- `reet agent follow-moves status` — Whether this machine follows a moved controller; on or off changes it.
-- `reet agent terminal status` — This machine's terminal access; setup, enable or disable changes it.
-- `reet agent service status` — The system service that keeps the agent running; install or uninstall changes it.
-- `reet agent set-server` — Press e to add the new controller URL.
-- `reet agent skill import` — Press e to add --agent and --name; sends one skill to reet for review.
+- `reet agent follow-moves` — Whether this machine follows a controller that moves.
+    - `reet agent follow-moves status` — Whether this machine follows a moved controller.
+    - `reet agent follow-moves on` — Follow the controller to a new address it proves is its own.
+    - `reet agent follow-moves off` — Keep this machine at the address it has.
+- `reet agent terminal` — Let reet open sessions on this machine, and choose what they may do.
+    - `reet agent terminal status` — This machine's terminal access and what it allows.
+    - `reet agent terminal setup` — Asks about each step in turn.
+    - `reet agent terminal enable` — Let reet open sessions on this machine.
+    - `reet agent terminal disable` — Open no more sessions here; those running continue.
+    - `reet agent terminal sessions` — Local terminal sessions on this machine.
+    - `reet agent terminal end` — Add --session and its name from the list.
+    - `reet agent terminal browse status` — Whether reet may list this machine's folders; change status to on or off.
+    - `reet agent terminal clipboard status` — Whether an agent's copies reach the browser; change status to on or off.
+    - `reet agent terminal uploads status` — Whether images can be sent to a session here; change status to on or off.
+    - `reet agent terminal models status` — Whether reet may read the models an agent here offers; change status to on or off.
+    - `reet agent terminal yolo status` — Whether an agent may skip its own approval prompts here; change status to on or off.
+- `reet agent service` — The system service that keeps the agent running.
+    - `reet agent service status` — Whether the services are installed and active.
+    - `reet agent service install` — Install or refresh the agent and terminal services.
+    - `reet agent service uninstall` — Remove both services, which ends the terminal sessions running here.
+- `reet agent set-server` — Add the controller's new URL.
+- `reet agent skill import` — Add --agent and --name; previews one skill, and --upload sends it to reet for review.
 
 ## reet terminal
 
@@ -101,7 +154,7 @@ Manage controller terminal access.
 
 - `reet terminal status` — Inspect controller terminal availability.
 - `reet terminal start` — Use the existing connection setup flow.
-- `reet terminal stop` — Preserve running host shells.
+- `reet terminal stop` — Close web terminal access; running host shells continue.
 - `reet terminal restart` — Restart controller terminal access.
 
 ## reet configure

@@ -129,6 +129,7 @@ type outputModel struct {
 	asking              string // the key that asked to cancel, until it is answered
 	code                int
 	buf                 *outputBuffer
+	lines               []string // buf as it was last read, wrapped to the width
 	done                <-chan outputResult
 	cancel              context.CancelFunc
 }
@@ -151,15 +152,31 @@ func (m outputModel) observe() tea.Cmd {
 	}
 }
 
+// read takes in new output. Someone who has scrolled back keeps the lines they are reading.
+func (m outputModel) read() outputModel {
+	before := len(m.lines)
+	m.lines = outputLines(m.buf.String(), m.textWidth())
+	if m.offset > 0 {
+		m.offset += len(m.lines) - before
+	}
+	m.offset = min(max(m.offset, 0), m.maxOffset())
+	return m
+}
+
+func (m outputModel) maxOffset() int { return max(len(m.lines)-m.bodyHeight(), 0) }
+
 func (m outputModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
 	case tea.WindowSizeMsg:
 		m.width, m.height = max(msg.Width, 1), max(msg.Height, 1)
+		return m.read(), nil
 	case outputUpdate:
+		m = m.read()
 		return m, m.observe()
 	case outputDone:
-		return m, nil
+		return m.read(), nil
 	case outputResult:
+		m = m.read()
 		m.running = false
 		m.cancelling = false
 		m.code = msg.code
@@ -222,12 +239,13 @@ func (m outputModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.offset -= m.bodyHeight()
 		case "home", "g":
 			m.follow = false
-			m.offset = len(outputLines(m.buf.String(), m.textWidth()))
+			m.offset = m.maxOffset()
 		case "end", "G":
 			m.follow = true
 			m.offset = 0
 		}
 	}
+	m.offset = min(m.offset, m.maxOffset())
 	if m.offset <= 0 {
 		m.offset = 0
 		m.follow = true
@@ -256,11 +274,9 @@ func (m outputModel) View() tea.View {
 	header := "  " + fit(m.label, max(m.width-2-statusWidth-2, 1))
 	header += strings.Repeat(" ", max(m.width-ansi.StringWidth(header)-statusWidth-1, 0)) + styled(status, role, Colour())
 
-	lines := outputLines(m.buf.String(), m.textWidth())
+	lines := m.lines
 	body := m.bodyHeight()
-	maxOffset := max(len(lines)-body, 0)
-	offset := min(max(m.offset, 0), maxOffset)
-	end := len(lines) - offset
+	end := len(lines) - min(max(m.offset, 0), m.maxOffset())
 	start := max(end-body, 0)
 	rows := make([]string, 0, body+1)
 	for _, line := range lines[start:end] {

@@ -181,6 +181,8 @@ func TestOwnsTerminalClassification(t *testing.T) {
 		{[]string{"sync"}, false},
 		{[]string{"setup", "scan"}, false},
 		{[]string{"setup", "profile"}, true},
+		{[]string{"setup", "profile", "list"}, false},
+		{[]string{"setup", "profile", "push", "x"}, true},
 		{[]string{"backup", "list"}, false},
 		{[]string{"backup", "restore"}, true},
 		{[]string{"branches", "status"}, false},

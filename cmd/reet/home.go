@@ -15,6 +15,7 @@ import (
 	"syscall"
 
 	"github.com/eyupio/reet.sh/internal/cliui"
+	"github.com/eyupio/reet.sh/internal/scan"
 )
 
 const homeReturnEnv = "REET_RETURN_HOME"
@@ -71,6 +72,12 @@ type homeActions struct {
 	pause  func(int) (bool, error)
 }
 
+// machineStatus is what home says about this machine.
+func machineStatus() cliui.Status {
+	good, text, next := scan.HomeStatus(scan.AgentConfigPath())
+	return cliui.Status{Good: good, Text: text, Next: next}
+}
+
 func homeLoop(a homeActions, initial []string, resumed *homeResult) (int, error) {
 	if resumed != nil {
 		quit, err := a.pause(resumed.Code)
@@ -108,8 +115,9 @@ func runHome(initial []string, resumed *homeResult) (int, error) {
 		return 1, err
 	}
 	ctx := context.Background()
+	home := cliui.NewHome(version, machineStatus)
 	return homeLoop(homeActions{
-		choose: func() ([]string, error) { return cliui.Choose(ctx, os.Stdin, os.Stdout, version) },
+		choose: func() ([]string, error) { return home.Choose(ctx, os.Stdin, os.Stdout) },
 		// A resumed upgrade re-executed inside the frame its first half opened.
 		pause: func(code int) (bool, error) {
 			defer cliui.LeaveFrame(os.Stdout)
@@ -176,7 +184,8 @@ func ownsTerminal(args []string) bool {
 	case "terminal":
 		return action == "start" || action == "restart"
 	case "setup":
-		return action == "profile" || action == "restore" || action == "rollback" ||
+		// Reading a profile asks nothing.
+		return action == "profile" && !(len(args) > 2 && (args[2] == "list" || args[2] == "show")) || action == "restore" || action == "rollback" ||
 			(action == "verify" || action == "backup" && !slices.Contains(args, "--preview")) && !passphraseInFile(args)
 	case "backup":
 		return action == "restore" || action == "open" || action == "escrow" ||

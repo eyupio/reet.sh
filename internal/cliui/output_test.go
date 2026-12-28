@@ -2,6 +2,7 @@ package cliui
 
 import (
 	"context"
+	"fmt"
 	"io"
 	"strings"
 	"testing"
@@ -144,5 +145,39 @@ func TestARunningCommandIsCancelledOnlyWhenAsked(t *testing.T) {
 	m, _ = updateOutput(m, esc)
 	if !strings.Contains(m.View().Content, "Cancel it?") {
 		t.Fatal(m.View().Content)
+	}
+}
+
+func TestScrollingStopsAtTheEndsAndHoldsStillAsOutputArrives(t *testing.T) {
+	buf := newOutputBuffer()
+	for i := range 100 {
+		fmt.Fprintf(buf, "line %d\n", i)
+	}
+	m := outputModel{running: true, buf: buf}
+	m, _ = updateOutput(m, tea.WindowSizeMsg{Width: 80, Height: 24})
+	top := func() string { return strings.TrimSpace(strings.Split(m.View().Content, "\n")[1]) }
+	for range 300 {
+		m, _ = updateOutput(m, tea.KeyPressMsg{Code: tea.KeyUp})
+	}
+	if top() != "line 0" {
+		t.Fatal(top())
+	}
+	m, _ = updateOutput(m, tea.KeyPressMsg{Code: tea.KeyDown})
+	if top() != "line 1" {
+		t.Fatalf("one Down after the top shows %q", top())
+	}
+	m, _ = updateOutput(m, tea.KeyPressMsg{Code: tea.KeyHome})
+	m, _ = updateOutput(m, tea.KeyPressMsg{Code: tea.KeyDown})
+	if top() != "line 1" {
+		t.Fatalf("one Down after Home shows %q", top())
+	}
+	fmt.Fprint(buf, strings.Repeat("new\n", 10))
+	if m, _ = updateOutput(m, outputUpdate{}); top() != "line 1" {
+		t.Fatalf("new output moved the page to %q", top())
+	}
+	m, _ = updateOutput(m, tea.KeyPressMsg{Code: tea.KeyEnd})
+	fmt.Fprint(buf, "last\n")
+	if m, _ = updateOutput(m, outputUpdate{}); !strings.Contains(m.View().Content, "last") {
+		t.Fatal("End does not follow new output")
 	}
 }

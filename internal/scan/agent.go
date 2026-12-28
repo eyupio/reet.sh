@@ -114,11 +114,24 @@ func AgentConfigPath() string {
 	return filepath.Join(dir, "reet", "agent.json")
 }
 
+// notConnected is a machine with no enrolment file, said as what to do about it.
+type notConnected struct {
+	path string
+	err  error
+}
+
+func (e notConnected) Error() string {
+	return "This machine is not connected to a controller yet. Connect it with reet agent enroll, or Connect machine in reet's home (no enrolment at " + e.path + ")"
+}
+func (e notConnected) Unwrap() error { return e.err }
+
 // readAgentConfig reads the enrolment file and checks it is private, without
 // asking whether it belongs to this machine and user.
 func readAgentConfig(path string) (agentConfig, error) {
 	var c agentConfig
-	if err := terminalhost.CheckEnrollmentConfig(path); err != nil {
+	if err := terminalhost.CheckEnrollmentConfig(path); errors.Is(err, os.ErrNotExist) {
+		return c, notConnected{path, err}
+	} else if err != nil {
 		return c, err
 	}
 	b, err := os.ReadFile(path)
@@ -261,6 +274,13 @@ func runAgentInput(args []string, in io.Reader, out io.Writer, version string) e
 	if action == "help" || action == "-h" || action == "--help" {
 		fmt.Fprintln(out, agentUsage)
 		return nil
+	}
+	if len(args) > 1 && (args[1] == "help" || args[1] == "-h" || args[1] == "--help") {
+		usage := map[string]string{"session": agentSessionUsage, "terminal": agentTerminalUsage, "service": agentServiceUsage}[action]
+		if usage != "" {
+			fmt.Fprintln(out, usage)
+			return nil
+		}
 	}
 	if action == "run" {
 		// A fenced guest's agent has no way out but its bridge, and net/http has read the proxy already: this restarts

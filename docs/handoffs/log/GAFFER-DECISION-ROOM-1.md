@@ -23,3 +23,7 @@ An unstable test was put right on the way: `TestWaitingForItsTurnIsWrittenOnlyWh
 request's checks. It read the goroutines to see that a pipeline waits for its turn, and also took the short lock at the
 start of `prepareVM` for that wait. It now asks for a goroutine that is parked. With that first lock made slow, the old
 test failed 10 times of 10 and the new one never. The product code was right.
+
+A second one failed in the same run: `TestTheVMReportIgnoresAKeptAnswerADayOld` in `internal/scan` starts two background
+checks and waited for one, so the other could write into the folder being removed. `blockedCheck` now waits for each.
+With a slow write the old test failed 18 times of 700 and the new one never. Again only the test changed.

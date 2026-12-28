@@ -708,7 +708,7 @@
  // A pick for a project that no longer fits (another machine, another main project) is simply not in withChosen, so nothing resets it.
  const MAX_WITH = 4
  let withPicks = $state<Record<string, 'change' | 'reference' | undefined>>(Object.fromEntries(was?.with.map(p => [p.projectId, p.label]) ?? []))
- const withOffered = $derived(usingProject && !savedInVM && !structured && machine?.capabilities?.with ? allProjects.filter(p => p.id !== pickedProject?.id && p.host === machine.agentId) : [])
+ const withOffered = $derived(usingProject && !savedInVM && !structured && machine?.capabilities?.with ? allProjects.filter(p => p.id !== pickedProject?.id && p.host === machine.agentId && (launchesInWorktree || !p.isolation)) : [])
  const withChosen = $derived(withOffered.filter(p => withPicks[p.id]).slice(0, MAX_WITH))
  // Those of the start before that are picked yet but cannot be, as one that is no project any more.
  const withLeft = $derived(blocked || projectBlocked ? 0 : was?.with.filter(p => withPicks[p.projectId] && p.projectId !== pickedProject?.id && !withChosen.some(c => c.id === p.projectId)).length ?? 0)

@@ -68,7 +68,9 @@ type Broker struct {
 	// release what the end asked to remove (a worktree that is no longer in use).
 	sessionClosed func(uid int64, agent, session string)
 	// startGate runs the reservation of a new session, or refuses it: see OnSessionStart.
-	startGate func(uid int64, agent string, in terminalproto.Create, reserve func()) error
+	// reattachGate refuses to start a stopped chat's agent again: see OnChatReattach.
+	reattachGate func(uid int64, s store.TerminalSession) error
+	startGate    func(uid int64, agent, request string, in terminalproto.Create, reserve func()) error
 	// chatChanged hears that a chat's state changed, and what it is now: a turn began or ended, or an approval or question
 	// was asked or answered.
 	chatChanged func(uid int64, session, state string)
@@ -1360,7 +1362,7 @@ func (b *Broker) CreateSessionReserved(ctx context.Context, uid int64, agent, re
 	b.mu.Unlock()
 	if gate == nil {
 		reserve()
-	} else if refused := gate(uid, agent, in, reserve); refused != nil {
+	} else if refused := gate(uid, agent, request, in, reserve); refused != nil {
 		return store.TerminalSession{}, false, refused
 	}
 	if err != nil {
@@ -1596,11 +1598,28 @@ func (b *Broker) dropForgetDesk(k endKey) {
 	b.mu.Unlock()
 }
 
+// IsolationRequiredError refuses an agent that would work in a project's own folder, where the project keeps agents to
+// a worktree or a microVM. Nothing was recorded or sent.
+// Unread says the rule could not be read, so an earlier start of the same request may exist.
+type IsolationRequiredError struct {
+	Sentence string
+	Unread   bool
+}
+
+func (e *IsolationRequiredError) Error() string { return e.Sentence }
+
 // OnSessionStart sets fn to run each reservation of a new session, which it may refuse with an error, so that a start
 // and the removal of what it would start in cannot pass each other. Nothing is recorded or sent when it refuses.
-func (b *Broker) OnSessionStart(fn func(uid int64, agent string, in terminalproto.Create, reserve func()) error) {
+func (b *Broker) OnSessionStart(fn func(uid int64, agent, request string, in terminalproto.Create, reserve func()) error) {
 	b.mu.Lock()
 	b.startGate = fn
+	b.mu.Unlock()
+}
+
+// OnChatReattach sets fn to be asked before a machine starts a stopped chat's agent again. Its error is the refusal.
+func (b *Broker) OnChatReattach(fn func(uid int64, s store.TerminalSession) error) {
+	b.mu.Lock()
+	b.reattachGate = fn
 	b.mu.Unlock()
 }
 

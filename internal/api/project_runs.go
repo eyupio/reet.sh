@@ -173,6 +173,20 @@ const (
 // starts nothing new. Each field is checked here with its own sentence, which
 // never repeats the prompt. YOLO is checked before each member starts, so a
 // machine that refuses it fails that member.
+func (s *server) selectionNeedsWorktrees(uid int64, ids []string) bool {
+	for _, id := range ids {
+		// A project that cannot be read is the start's own refusal to give, and each member is asked again as it starts.
+		p, err := s.st.FolderProjectFor(uid, id)
+		if err != nil {
+			continue
+		}
+		if held, err := s.isolatedProjectAt(uid, p.Host, p.Dir); err != nil || held != nil {
+			return true
+		}
+	}
+	return false
+}
+
 func (s *server) selectionRunStart(w http.ResponseWriter, r *http.Request) {
 	if !s.terminalEnabled() {
 		terminalsOff(w)
@@ -227,6 +241,8 @@ func (s *server) selectionRunStart(w http.ResponseWriter, r *http.Request) {
 		refuse(http.StatusUnprocessableEntity, "prompt_unsupported", "prompt", sentenceTwoWords)
 	case in.Yolo && !terminalproto.ToolTakesYolo(in.Tool):
 		refuse(http.StatusConflict, "launch_option_unsupported", "", sentenceNoOption)
+	case !replay && !in.Worktree && s.selectionNeedsWorktrees(uid, in.ProjectIDs):
+		refuse(http.StatusConflict, "isolation_required", "worktree", "One of these projects only lets agents work in a worktree or a microVM. Turn worktrees on for this start, or leave that project out.")
 	default:
 		run, created, err := s.st.StartSelectionRunFor(uid, in.RequestID, in.ProjectIDs, store.RunLaunch{Tool: in.Tool, Model: in.Model, Effort: in.Effort, Prompt: in.Prompt, Worktree: in.Worktree, Yolo: in.Yolo})
 		switch {

@@ -48,7 +48,7 @@ try {
   await d.getByRole('combobox', {name:'Default thinking'}).selectOption('high')
   // Someone else saved a non-effort agent and a model of their own.
   version = 4
-  current = saved({version:4, defaultTool:'opencode', defaultModel:'gpt-5-codex', defaultEffort:'', worktreeDefault:'no', starterPrompt:'Read the README first'})
+  current = saved({version:4, defaultTool:'opencode', defaultModel:'gpt-5-codex', defaultEffort:'', worktreeDefault:'no', isolation:'worktree', starterPrompt:'Read the README first'})
   await d.getByRole('button', {name:'Save changes'}).click()
   await expect(d.getByRole('status')).toHaveText('Someone changed this project. Reload it, then try again.')
   // The stale version is never sent again: Save waits for the latest version.
@@ -61,6 +61,7 @@ try {
   await expect(d.getByRole('button', {name:/^Default model:/})).toContainText('gpt-5-codex')
   await expect(d.getByRole('combobox', {name:'Default thinking'})).toHaveCount(0)
   await expect(d.getByRole('combobox', {name:'Worktree for each session'})).toHaveValue('no')
+  await expect(d.getByRole('combobox', {name:'Where agents may work'})).toHaveValue('worktree')
   const mine = d.getByRole('region', {name:'Your changes'})
   await expect(mine).toContainText('Name: reet two')
   await expect(mine).toContainText('Default agent: Cline')
@@ -78,6 +79,46 @@ try {
   expect(patches.map(p => p.match)).toEqual(['"3"', '"4"'])
   expect(patches[1].body).toEqual({name:'reet two', defaultTool:'cline', defaultModel:'openai/gpt-5', defaultEffort:'high'})
   expect(errors).toEqual([])
+  await context.close()
+ }
+
+ // Where agents may work is its own choice on a saved repository: sent alone, explained where it is refused, and
+ // read back when the form is opened again.
+ if (run('where agents may work')) {
+  let current = saved({starterPrompt:''})
+  const patches = []
+  let answer = 'refuse'
+  const routes = {'/api/v2/folder-projects/fp1': request => {
+   if (request.method() === 'GET') return current
+   const body = request.postDataJSON()
+   patches.push(body)
+   if (answer === 'refuse') return {status:422, json:{error:'Only a git repository can have worktrees, so agents here cannot be kept to one.', code:'isolation_needs_git', field:'isolation'}}
+   current = saved({...current, ...body, version:current.version + 1, starterPrompt:''})
+   return current
+  }}
+  const {context,page,errors} = await open({query:'?edit=fp1', routes})
+  await page.getByRole('button', {name:'Edit', exact:true}).click()
+  const where = () => dialog(page).getByRole('combobox', {name:'Where agents may work'})
+  await expect(where()).toHaveValue('')
+  await expect(where()).toHaveAccessibleDescription(/not a security boundary/)
+  await where().selectOption('worktree')
+  const box = await where().boundingBox()
+  expect(box.x + box.width).toBeLessThanOrEqual(page.viewportSize().width)
+  await dialog(page).getByRole('button', {name:'Save changes'}).click()
+  await expect(dialog(page).getByRole('status')).toContainText('Only a git repository can have worktrees')
+  await expect(where()).toBeFocused()
+  answer = 'save'
+  await dialog(page).getByRole('button', {name:'Save changes'}).click()
+  await expect(page.getByRole('status').filter({hasText:'Sorted.'})).toHaveText('Sorted. reet saved.')
+  expect(patches).toEqual([{isolation:'worktree'}, {isolation:'worktree'}])
+  await page.getByRole('button', {name:'Edit', exact:true}).click()
+  await expect(where()).toHaveValue('worktree')
+  if (process.env.REET_UI_SCREENSHOTS) {
+   await where().scrollIntoViewIfNeeded()
+   await page.screenshot({path:`${process.env.REET_UI_SCREENSHOTS}/isolation.png`})
+  }
+  // (The browser reports the refused save itself.)
+  expect(errors.filter(e => !e.includes('422'))).toEqual([])
   await context.close()
  }
 

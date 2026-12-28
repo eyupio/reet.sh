@@ -107,6 +107,8 @@
   const freshRuns = () => { onMachine = false; from = 'github' }
   // An offline capability read must not turn an existing Gaffer plan into a terminal plan.
   const canPlanChat = $derived(!!structuredAgent(machine?.capabilities, tool) || !!draft?.chat && draft.agentId === agentId && draft.tool === tool)
+  // The project keeps agents to a worktree or a microVM, so this is no choice here.
+  const isolated = $derived(!!project?.isolation && !saveVM), freshTree = $derived(worktree || isolated)
   const rules = $derived(draftOptionRules({ tool, isRepo: !!project?.isRepo, canChat: canPlanChat, chat }))
   // Starting is only offered while the refined item could actually start; saving first would strand it half-done.
   const blocker = $derived(startNow && startCheck ? startCheck({ agentId, tool, projectId: mode === 'project' ? projectId : '', dir, imageCount: images.length, effort, chat: rules.chat }) : null)
@@ -349,7 +351,7 @@
     // The composer has no control for the source, so a saved Cline chat keeps its own; only a new item, or one whose machine, agent or chat choice changed, takes the account default.
     const provider = draft && draft.agentId === agentId && draft.tool === tool && draft.chat === true && rules.chat ? draft.provider ?? '' : launchSource(tool, rules.chat, machine?.capabilities, profile.defaultClineSource ?? '')
     try {
-      const saved = await saveDraft({ title: title.trim() || defaultTitle(prompt), prompt, idea, projectId: mode === 'project' ? projectId : '', agentId, dir, tool, model: model.trim(), effort, provider, ...cleanDraftOptions({ tool, isRepo: !!project?.isRepo, canChat: canPlanChat, chat, worktree, base, trust, yolo }), vm: saveVM, vmFrom: saveVM ? (inVM ? source : draft?.vmFrom) : undefined, images, version: draft?.version ?? 0 }, draft?.id, AbortSignal.timeout(20_000))
+      const saved = await saveDraft({ title: title.trim() || defaultTitle(prompt), prompt, idea, projectId: mode === 'project' ? projectId : '', agentId, dir, tool, model: model.trim(), effort, provider, ...cleanDraftOptions({ tool, isRepo: !!project?.isRepo, canChat: canPlanChat, chat, worktree: freshTree, base, trust, yolo }), vm: saveVM, vmFrom: saveVM ? (inVM ? source : draft?.vmFrom) : undefined, images, version: draft?.version ?? 0 }, draft?.id, AbortSignal.timeout(20_000))
       onsaved(saved)
     } catch (e) { onerror(e); message = e instanceof TerminalError ? e.message : "Couldn't save this session. Your draft is still here." }
     finally { busy = false }
@@ -399,8 +401,8 @@
           <RunsChoice {id} choice={runs} host={machine?.host ?? ''} {onMachine} from={source} onchange={next => { onMachine = next.onMachine; from = next.from }} />
           <div class="field"><span>Approvals</span><div class="mode" role="group" aria-label="Approvals"><button type="button" class:on={!yolo} aria-pressed={!yolo} onclick={() => yolo = false}>Ask me</button><button type="button" class:on={yolo} aria-pressed={yolo} onclick={() => yolo = true}>YOLO</button></div></div>
           {#if rules.showChat}<div class="field"><span>Opens in</span><div class="mode" role="group" aria-label="Opens in"><button use:gafferTooltip type="button" class:on={chat} aria-pressed={chat} onclick={() => chat = true}>Chat</button><button type="button" class:on={!chat} aria-pressed={!chat} onclick={() => chat = false}>{toolName(tool)} TUI</button></div></div>{/if}
-          {#if rules.showWorktree}<label class="check"><input type="checkbox" bind:checked={worktree} /> Start in a fresh worktree</label>
-            {#if worktree}<label class="field"><span>Base branch <small>Optional · leave empty for the default</small></span><input aria-label="Base branch" bind:value={base} placeholder="main" maxlength="200" /></label>{/if}{/if}
+          {#if rules.showWorktree}<label class="check"><input type="checkbox" bind:checked={() => freshTree, v => { worktree = v }} disabled={isolated} /> Start in a fresh worktree{#if isolated} <small>This project requires it</small>{/if}</label>
+            {#if freshTree}<label class="field"><span>Base branch <small>Optional · leave empty for the default</small></span><input aria-label="Base branch" bind:value={base} placeholder="main" maxlength="200" /></label>{/if}{/if}
           {#if rules.showTrust}<label class="check"><input type="checkbox" bind:checked={trust} /> {chatTrustText(tool)}</label>{/if}
         </div>
         {#if rules.chat && !structuredAgent(machine?.capabilities, tool)}<p class="hint">Gaffer is saved for this plan. Reconnect or update this machine before starting it.</p>{/if}

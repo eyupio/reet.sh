@@ -46,6 +46,7 @@ Every reply is `Cache-Control: no-store`. `projects` stays a reserved hosted use
 | Folder | an absolute path of at most 4,096 bytes, saved cleaned |
 | Base branch | blank or a valid git branch name of at most 255 bytes |
 | Worktree for each session | `inherit` (the account default), `yes` or `no` |
+| Where agents may work | blank (anywhere) or `worktree`, only on a git repository (422 `invalid_isolation`, `isolation_needs_git`): see [Keep agents out of the project's folder](#keep-agents-out-of-the-projects-folder) |
 | Latest code from GitHub | `inherit` (the account default), `yes` or `no`; carried to the machine as GitHub's own branch, `origin/<base>`, when the base is named |
 | Colour | blank, or `red`, `amber`, `green`, `blue` or `violet` (422 `invalid_colour`) |
 | Starter prompt | the opening-prompt rules: at most 8,000 bytes, valid text, no control characters but line breaks, not starting with `-`; for Claude Code and Codex at least two words |
@@ -56,6 +57,27 @@ A saved starter prompt that today's rules refuse (one carried over from a saved 
 block other edits: its shape is checked again only when it changes. The two-words rule depends on
 the agent too, so it is checked again when the prompt **or** the default agent changes ("Write the
 starter prompt as at least two words.").
+
+## Keep agents out of the project's folder
+
+**Where agents may work**, in a saved repository's edit form, is **Anywhere, the project's folder included** or **Only in
+a worktree or a microVM** (`isolation: "worktree"`). With the second, the server refuses an agent that would work in the
+project's own folder or one inside it, on every way of starting: a session, a queued task, Gaffer, MCP, Factory and a
+start in several projects. The refusal is 409 `isolation_required`, names the project and says what to do, and nothing is
+sent to the machine.
+
+- Continuing an earlier session, or reconnecting a chat that stopped, is refused when it worked in the project's folder.
+  One that worked in a worktree or a microVM continues.
+- An agent already running carries on, also when you switch it between its chat and its own terminal or its machine
+  restarts and brings it back. A terminal you open yourself is not an agent, and a start already made is still
+  answered when its reply was lost.
+- A project added to a session beside another needs a worktree there too.
+- When reet cannot read the setting, it starts nothing (409 `isolation_unread`).
+
+A worktree is a separate copy of the code, not a security boundary: the agent runs as the same user and can reach
+the rest of the machine. The rule goes by the folder a start names. A link to the project's folder under another path is not
+recognised, nor is the same path in other capitals on a Mac. An agent given no folder starts in the machine's home: that
+is recognised for a project saved at `/home/<name>`, `/Users/<name>` or `/root`, not for a home kept elsewhere.
 
 ## The rail
 

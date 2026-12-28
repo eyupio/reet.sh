@@ -436,12 +436,15 @@ func (s *server) terminalCreateError(w http.ResponseWriter, err error, uid int64
 		writeJSON(w, http.StatusUnprocessableEntity, map[string]string{"error": acpUnavailable.Detail, "code": "acp_unavailable", "detail": acpUnavailable.Detail})
 		return
 	}
+	var isolation *terminalbroker.IsolationRequiredError
 	switch {
 	case errors.Is(err, store.ErrFolderProjectNotFound):
 		// The same reply for an unknown id and another account's id.
 		writeErrCode(w, http.StatusNotFound, "project_not_found", "projectId", "That project isn't on this account.", "")
 	case errors.Is(err, store.ErrProjectMachineMismatch):
 		writeErrCode(w, http.StatusUnprocessableEntity, "project_machine_mismatch", "projectId", "That project is on another machine. Start the session on its machine.", "")
+	case errors.As(err, &isolation):
+		writeErrCode(w, http.StatusConflict, isolationCode(isolation), "worktree", isolation.Sentence, "")
 	case errors.Is(err, errProjectRemoving):
 		writeErrCode(w, http.StatusConflict, "project_removing", "projectId", sentenceTemporaryRemoving, "")
 	case errors.Is(err, store.ErrProjectFolderMismatch):

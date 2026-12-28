@@ -120,6 +120,9 @@ type FolderProject struct {
 	// person chose for every project (docs/handoffs/stage-4.md), so a row
 	// written before it existed needs nothing filled in.
 	DeliveryPolicy DeliveryPolicy
+	// Isolation is where an agent may work in this project: anywhere ("") or
+	// only in a worktree or a microVM (IsolationWorktree).
+	Isolation string
 	// IssueLabel is the GitHub label whose open issues in this project's
 	// repository wait on the Factory page; "" reads none. One project of an
 	// account can have one (ErrIssueIntakeTaken).
@@ -342,6 +345,8 @@ func (s *Store) migrateFolderProjects() error {
 			{"delivery_policy", `delivery_policy TEXT NOT NULL DEFAULT ''`},
 			// Tables made before a project could show GitHub issues: none does.
 			{"issue_label", `issue_label TEXT NOT NULL DEFAULT ''`},
+			// Tables made before a project could require isolation: none does.
+			{"isolation", `isolation TEXT NOT NULL DEFAULT ''`},
 		} {
 			var has int
 			if err := tx.QueryRow(`SELECT COUNT(*) FROM pragma_table_info('folder_projects') WHERE name=?`, col.name).Scan(&has); err != nil {
@@ -420,6 +425,9 @@ func normalizeFolderWith(p FolderProject, checkPrompt, checkDefaults bool) (Fold
 	}
 	if p.IssueLabel = strings.TrimSpace(p.IssueLabel); p.IssueLabel != "" && !terminalproto.ValidIssueLabel(p.IssueLabel) {
 		return p, folderInvalid("an issue label is up to 50 characters of plain text without a comma")
+	}
+	if !ValidIsolation(p.Isolation) || p.Isolation != "" && !p.IsRepo {
+		return p, folderInvalid("isolation must be empty, or worktree in a git repository")
 	}
 	if p.BaseBranch != "" && !terminalproto.ValidRefName(p.BaseBranch) {
 		return p, folderInvalid("base branch must be a valid git branch name of at most 255 bytes")
@@ -563,14 +571,14 @@ func folderConflict(err error) error {
 	return ErrFolderProjectExists
 }
 
-const folderColumns = `id,host,dir,name,is_repo,base_branch,worktree_default,pull_latest,default_tool,default_model,default_effort,default_yolo,starter_prompt,colour,origin,cloned,copied_from,temporary,kept_because,remote,remote_checked_at,position,COALESCE(legacy_project_id,''),note,delivery_policy,issue_label,created_at,updated_at,version`
+const folderColumns = `id,host,dir,name,is_repo,base_branch,worktree_default,pull_latest,default_tool,default_model,default_effort,default_yolo,starter_prompt,colour,origin,cloned,copied_from,temporary,kept_because,remote,remote_checked_at,position,COALESCE(legacy_project_id,''),note,delivery_policy,issue_label,isolation,created_at,updated_at,version`
 
 // folderDest is where a row of folderColumns is read into, in their order.
 // Every read of folder_projects goes through it, so a new column is added in
 // one place.
 func folderDest(p *FolderProject) []any {
 	return []any{&p.ID, &p.Host, &p.Dir, &p.Name, &p.IsRepo, &p.BaseBranch, &p.WorktreeDefault, &p.PullLatest, &p.DefaultTool, &p.DefaultModel, &p.DefaultEffort, &p.DefaultYolo,
-		&p.StarterPrompt, &p.Colour, &p.Origin, &p.Cloned, &p.CopiedFrom, &p.Temporary, &p.KeptBecause, &p.Remote, &p.RemoteCheckedAt, &p.Position, &p.LegacyProjectID, &p.Note, &p.DeliveryPolicy, &p.IssueLabel, &p.CreatedAt, &p.UpdatedAt, &p.Version}
+		&p.StarterPrompt, &p.Colour, &p.Origin, &p.Cloned, &p.CopiedFrom, &p.Temporary, &p.KeptBecause, &p.Remote, &p.RemoteCheckedAt, &p.Position, &p.LegacyProjectID, &p.Note, &p.DeliveryPolicy, &p.IssueLabel, &p.Isolation, &p.CreatedAt, &p.UpdatedAt, &p.Version}
 }
 
 type rowScanner interface{ Scan(dest ...any) error }
@@ -658,9 +666,9 @@ func insertFolderProject(tx *sql.Tx, uid int64, p FolderProject, note string) (F
 	// clean-up's to say.
 	emptyVM := p.Dir == terminalproto.VMGuestHome && p.Origin == "" && !p.IsRepo
 	p.Temporary, p.KeptBecause = p.Temporary && (p.Cloned || p.CopiedFrom != "" || emptyVM), ""
-	_, err = tx.Exec(`INSERT INTO folder_projects(id,user_id,host,dir,name,name_key,is_repo,base_branch,worktree_default,pull_latest,default_tool,default_model,default_effort,default_yolo,starter_prompt,colour,origin,cloned,copied_from,temporary,position,legacy_project_id,note,delivery_policy,issue_label,created_at,updated_at,version)
-		VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,1)`,
-		p.ID, uid, p.Host, p.Dir, p.Name, nameKey(p.Name), p.IsRepo, p.BaseBranch, p.WorktreeDefault, p.PullLatest, p.DefaultTool, p.DefaultModel, p.DefaultEffort, p.DefaultYolo, p.StarterPrompt, p.Colour, p.Origin, p.Cloned, p.CopiedFrom, p.Temporary, p.Position, legacy, note, p.DeliveryPolicy.column(), p.IssueLabel, t, t)
+	_, err = tx.Exec(`INSERT INTO folder_projects(id,user_id,host,dir,name,name_key,is_repo,base_branch,worktree_default,pull_latest,default_tool,default_model,default_effort,default_yolo,starter_prompt,colour,origin,cloned,copied_from,temporary,position,legacy_project_id,note,delivery_policy,issue_label,isolation,created_at,updated_at,version)
+		VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,1)`,
+		p.ID, uid, p.Host, p.Dir, p.Name, nameKey(p.Name), p.IsRepo, p.BaseBranch, p.WorktreeDefault, p.PullLatest, p.DefaultTool, p.DefaultModel, p.DefaultEffort, p.DefaultYolo, p.StarterPrompt, p.Colour, p.Origin, p.Cloned, p.CopiedFrom, p.Temporary, p.Position, legacy, note, p.DeliveryPolicy.column(), p.IssueLabel, p.Isolation, t, t)
 	if err != nil {
 		return FolderProject{}, folderConflict(err)
 	}
@@ -678,16 +686,16 @@ func insertFolderProject(tx *sql.Tx, uid int64, p FolderProject, note string) (F
 // today's rules refuse does not block editing the other fields. The note can
 // only be cleared: an empty Note clears it, any other value keeps it.
 func (s *Store) UpdateFolderProjectFor(uid int64, p FolderProject, expect int64) (FolderProject, error) {
-	saved, _, err := s.PatchFolderProjectFor(uid, p, expect, true)
+	saved, _, err := s.PatchFolderProjectFor(uid, p, expect, true, true)
 	return saved, err
 }
 
 // PatchFolderProjectFor is UpdateFolderProjectFor for an edit that may leave
-// the delivery policy out (setsPolicy false): the stored policy is then kept
-// as it is in the same transaction, not as the caller last read it, so an
+// the delivery policy or the isolation out (setsPolicy, setsIsolation false):
+// the stored one is then kept as it is in the same transaction, not as the caller last read it, so an
 // unrelated edit never puts back a policy someone changed meanwhile. It also
 // returns the project as it was just before the edit.
-func (s *Store) PatchFolderProjectFor(uid int64, p FolderProject, expect int64, setsPolicy bool) (FolderProject, FolderProject, error) {
+func (s *Store) PatchFolderProjectFor(uid int64, p FolderProject, expect int64, setsPolicy, setsIsolation bool) (FolderProject, FolderProject, error) {
 	id := p.ID
 	var before FolderProject
 	err := s.withTx(func(tx *sql.Tx) error {
@@ -705,6 +713,9 @@ func (s *Store) PatchFolderProjectFor(uid int64, p FolderProject, expect int64, 
 		before = cur
 		if !setsPolicy {
 			p.DeliveryPolicy = cur.DeliveryPolicy
+		}
+		if !setsIsolation {
+			p.Isolation = cur.Isolation
 		}
 		// Where a project came from is a fact of its create, not an edit: an
 		// edit keeps it, unless it moves the project to another machine or
@@ -733,8 +744,8 @@ func (s *Store) PatchFolderProjectFor(uid int64, p FolderProject, expect int64, 
 			t = cur.CreatedAt
 		}
 		p.ID, p.Position, p.LegacyProjectID, p.CreatedAt, p.UpdatedAt, p.Version = id, cur.Position, cur.LegacyProjectID, cur.CreatedAt, t, cur.Version+1
-		res, err := tx.Exec(`UPDATE folder_projects SET host=?,dir=?,name=?,name_key=?,is_repo=?,base_branch=?,worktree_default=?,pull_latest=?,default_tool=?,default_model=?,default_effort=?,default_yolo=?,starter_prompt=?,colour=?,origin=?,cloned=?,copied_from=?,temporary=?,kept_because=?,remote=?,remote_checked_at=?,remote_tried_at=CASE WHEN ?=0 THEN 0 ELSE remote_tried_at END,note=CASE WHEN ?='' THEN '' ELSE note END,delivery_policy=?,issue_label=?,updated_at=?,version=? WHERE id=? AND user_id=? AND version=?`,
-			p.Host, p.Dir, p.Name, nameKey(p.Name), p.IsRepo, p.BaseBranch, p.WorktreeDefault, p.PullLatest, p.DefaultTool, p.DefaultModel, p.DefaultEffort, p.DefaultYolo, p.StarterPrompt, p.Colour, p.Origin, p.Cloned, p.CopiedFrom, p.Temporary, p.KeptBecause, p.Remote, p.RemoteCheckedAt, p.RemoteCheckedAt, p.Note, p.DeliveryPolicy.column(), p.IssueLabel, t, p.Version, id, uid, cur.Version)
+		res, err := tx.Exec(`UPDATE folder_projects SET host=?,dir=?,name=?,name_key=?,is_repo=?,base_branch=?,worktree_default=?,pull_latest=?,default_tool=?,default_model=?,default_effort=?,default_yolo=?,starter_prompt=?,colour=?,origin=?,cloned=?,copied_from=?,temporary=?,kept_because=?,remote=?,remote_checked_at=?,remote_tried_at=CASE WHEN ?=0 THEN 0 ELSE remote_tried_at END,note=CASE WHEN ?='' THEN '' ELSE note END,delivery_policy=?,issue_label=?,isolation=?,updated_at=?,version=? WHERE id=? AND user_id=? AND version=?`,
+			p.Host, p.Dir, p.Name, nameKey(p.Name), p.IsRepo, p.BaseBranch, p.WorktreeDefault, p.PullLatest, p.DefaultTool, p.DefaultModel, p.DefaultEffort, p.DefaultYolo, p.StarterPrompt, p.Colour, p.Origin, p.Cloned, p.CopiedFrom, p.Temporary, p.KeptBecause, p.Remote, p.RemoteCheckedAt, p.RemoteCheckedAt, p.Note, p.DeliveryPolicy.column(), p.IssueLabel, p.Isolation, t, p.Version, id, uid, cur.Version)
 		if err != nil {
 			return folderConflict(err)
 		}
@@ -800,6 +811,29 @@ func (s *Store) RepoProjectForDir(uid int64, agent, dir string) (FolderProject, 
 		return FolderProject{}, false, nil
 	}
 	return p, err == nil, err
+}
+
+// IsolationWorktree keeps a project's agents out of its own folder: each works in a worktree or a microVM.
+const IsolationWorktree = "worktree"
+
+func ValidIsolation(v string) bool { return v == "" || v == IsolationWorktree }
+
+// IsolatedProjectsFor returns uid's projects on a machine whose agents must be isolated.
+func (s *Store) IsolatedProjectsFor(uid int64, host string) ([]FolderProject, error) {
+	rows, err := s.db.Query(`SELECT `+folderColumns+` FROM folder_projects WHERE user_id=? AND host=? AND isolation!=''`, uid, host)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []FolderProject
+	for rows.Next() {
+		p, err := scanFolderProject(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, p)
+	}
+	return out, rows.Err()
 }
 
 // ListFolderProjectsFor returns uid's projects in rail order (never nil).

@@ -1,7 +1,10 @@
 package api
 
 import (
+	"errors"
+
 	"github.com/eyupio/reet.sh/internal/gaffer"
+	"github.com/eyupio/reet.sh/internal/terminalbroker"
 	"github.com/eyupio/reet.sh/internal/terminalproto"
 )
 
@@ -85,6 +88,10 @@ func (s *server) resolveSessionStart(in startAsk) startPlan {
 		}
 	}
 	s.isolateWorktree(in.uid, in.agentID, in.requestID, c)
+	var held *terminalbroker.IsolationRequiredError
+	if errors.As(s.isolationRefusal(in.uid, in.agentID, in.requestID, *c), &held) {
+		plan.Blocking = &startBlock{Code: isolationCode(held), Field: "worktree", Message: held.Sentence}
+	}
 	return plan
 }
 

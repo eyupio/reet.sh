@@ -27,7 +27,7 @@ const source = compile('./launchBar.ts')
   .replace("from './projects'", `from '${projectsModule}'`)
   .replace("from './vmHost'", `from '${asURL(compile('./vmHost.ts'))}'`)
 const { microVMProjects, inMicroVM, vmFrom, vmFor, withoutStarted } = await import(asURL(source))
-const { initialChoice, afterLaunch, baseBranchFor, baseFor, sentence, startable, toCreate, defaultTitle, sendKey, projectSlug, startsFromLatest, lastChoice, withProject, withAgent, withHome, summary, toSelectionRun, startedLine, withSelection, runRefusalText, yoloGates, yoloCanStart, chatEffort, effortsFor } = await import(asURL(source))
+const { keepsToWorktree, initialChoice, afterLaunch, baseBranchFor, baseFor, sentence, startable, toCreate, defaultTitle, sendKey, projectSlug, startsFromLatest, lastChoice, withProject, withAgent, withHome, summary, toSelectionRun, startedLine, withSelection, runRefusalText, yoloGates, yoloCanStart, chatEffort, effortsFor } = await import(asURL(source))
 const { refusalText } = await import(agentLaunch)
 const { launchSource, terminalSource, launchEfforts } = await import(launchOptions)
 const { CATALOGUE } = await import(catalogue)
@@ -786,4 +786,20 @@ test('a session can start in a kept microVM, which it starts again', () => {
   // Offline without being kept is still only waited for.
   assert.match(startable(choice(), projects, [{ ...kept, kept: false }], profile), /reconnecting/)
   assert.match(startable(choice(), projects, [{ ...kept, capabilities: caps({ terminalEnabled: false }) }], profile), /Enable terminal access/)
+})
+
+test('a project that keeps agents to a worktree is never started in its checkout', () => {
+  const held = { ...reet, isolation: 'worktree', worktreeDefault: 'no' }
+  const off = { ...profile, worktreesByDefault: false }
+  assert.equal(initialChoice([held], off).worktree, true)
+  assert.equal(withProject(initialChoice([site], off), held, off).worktree, true)
+  const ran = [{ agentId: held.host, createdAt: 1, tool: 'claude', model: '', effort: '', projectId: held.id }]
+  assert.equal(lastChoice(ran, [held], off).worktree, true)
+  assert.equal(lastChoice(ran, [{ ...held, isolation: '' }], off).worktree, false)
+  // One of several is enough: the run has one answer for them all.
+  const checkout = { ...initialChoice([site], off), worktree: false }
+  assert.equal(withSelection(checkout, [site.id, held.id], [site, held], off).worktree, true)
+  assert.equal(withSelection(checkout, [site.id, held.id], [site, reet], off).worktree, false)
+  assert.equal(keepsToWorktree([site, held]).name, held.name)
+  assert.equal(keepsToWorktree([site, null]), undefined)
 })

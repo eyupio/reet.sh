@@ -541,7 +541,7 @@ func TestNobodyTakesUpAVMAStopRemoves(t *testing.T) {
 		}
 		for range 50 { // the first few may come while studio is still being asked
 			began := false
-			if err := f.srv.s.startUnlessRemoving(f.uid, vm.ID, terminalproto.Create{}, func() { began = true }); err != errProjectRemoving || began {
+			if err := f.srv.s.startUnlessRemoving(f.uid, vm.ID, "", terminalproto.Create{}, func() { began = true }); err != errProjectRemoving || began {
 				t.Fatalf("a session began in it: %v %v", began, err)
 			}
 			time.Sleep(2 * time.Millisecond)

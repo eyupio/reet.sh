@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"log"
-	"regexp"
 	"strconv"
 	"time"
 
@@ -15,10 +14,6 @@ import (
 // maxAutoPrunePasses bounds one clean-up: an answer carries only so many
 // branches, so a long list takes more than one plan.
 const maxAutoPrunePasses = 10
-
-// longLived are branches people keep whether or not everything on them is in
-// main. A person can still prune one; nothing does so by itself.
-var longLived = regexp.MustCompile(`^(main|master|trunk|dev|devel|develop|development|next|stable|stage|staging|test|testing|qa|uat|preprod|preview|prod|production|live|gh-pages|pages|release|releases)$|^(release|releases|support)/`)
 
 // autoPruneAfterWorktree runs the account's maintenance after a worktree is
 // removed (on unless an admin turned it off): fast-forward the repository the
@@ -87,7 +82,7 @@ func (s *server) syncAndPrune(uid int64, agent, dir string) {
 		}
 		var targets []terminalproto.BranchPruneTarget
 		for _, b := range plan.Branches {
-			if b.Skip == "" && !skipped[b.Name] && !longLived.MatchString(b.Name) {
+			if b.Skip == "" && !skipped[b.Name] && !terminalproto.LongLivedBranch(b.Name) {
 				targets = append(targets, terminalproto.BranchPruneTarget{Name: b.Name, OID: b.OID})
 			}
 		}

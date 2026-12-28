@@ -1,6 +1,7 @@
 package terminalhost
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -57,13 +58,7 @@ func PlanBranchPrune(ctx context.Context, home string, req terminalproto.BranchP
 	}
 	all := result.Branches
 	slices.SortStableFunc(all, func(a, b terminalproto.BranchPruneBranch) int {
-		if (a.Skip == "") != (b.Skip == "") {
-			if a.Skip == "" {
-				return -1
-			}
-			return 1
-		}
-		return strings.Compare(a.Name, b.Name)
+		return cmp.Or(cmp.Compare(prunePlace(a), prunePlace(b)), strings.Compare(a.Name, b.Name))
 	})
 	result.Branches = nil
 	// The encoded answer must fit the protocol's reply limit, or the machine
@@ -79,6 +74,18 @@ func PlanBranchPrune(ctx context.Context, home string, req terminalproto.BranchP
 		result.Branches = append(result.Branches, entry)
 	}
 	return result
+}
+
+// prunePlace is where a branch goes in a plan: those that can go, then those
+// that can but only a person prunes, then those that are kept.
+func prunePlace(b terminalproto.BranchPruneBranch) int {
+	switch {
+	case b.Skip != "":
+		return 2
+	case terminalproto.LongLivedBranch(b.Name):
+		return 1
+	}
+	return 0
 }
 
 type localBranch struct{ name, oid, upstream string }

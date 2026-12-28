@@ -10,7 +10,7 @@ What changed.
 - `internal/store`: `WorktreeSourceDir` finds the repository from the create of the session the worktree was made for, its
   extra folders included, then from a project run.
 - `internal/api/branch_auto_prune.go`: one clean-up at a time for each repository, with one more after it for worktrees
-  removed meanwhile; further passes for a long list; long-lived names (`longLived`) left alone; what stops it is logged. A
+  removed meanwhile; further passes for a long list; long-lived names (`terminalproto.LongLivedBranch`) left alone, and last among those that can go; what stops it is logged. A
   removal confirmed late, and an extra folder's, now start it too.
 - `internal/terminalhost/branch_prune.go`: `branchProof` finds a branch's whole change as one commit of the base, or each of
   its commits as one, comparing exact lines. The base is the folder's own and origin's as last fetched. Branches that can go

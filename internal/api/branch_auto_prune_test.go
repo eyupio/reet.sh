@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/eyupio/reet.sh/internal/terminalbroker"
 	"github.com/eyupio/reet.sh/internal/terminalproto"
 )
 
@@ -108,6 +109,32 @@ func TestRemovingASessionPrunesTheMergedBranchesOfItsRepositories(t *testing.T) 
 	}
 	if len(audited) != 2 || audited["/home/tester/site"] != 3 || audited["/home/tester/lib"] != 1 {
 		t.Fatal("audited", audited)
+	}
+}
+
+// A folder that only shares its name with the repository is not where the worktree came from.
+func TestTheRepositoryOfAWorktreeIsNotAnotherFolderOfTheSameName(t *testing.T) {
+	f := launchAPIFixture(t, worktreeCaps("claude"))
+	rec, err := f.st.RemoteCapabilitiesFor(f.uid, f.agent.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	session, _, err := f.st.ReserveTerminalCreateFor(f.uid, f.agent.ID, terminalbroker.ID(), rec.Generation, terminalproto.Create{Title: "Agent", Cols: 80, Rows: 24, Tool: "claude",
+		Dir: "/home/tester/lib/site/web", Worktree: worktreeTestRun, Project: worktreeTestProject,
+		With: terminalproto.EncodeWith([]terminalproto.WithDir{{Dir: "/home/tester/reference/lib/docs", Label: "reference"}, {Dir: "/home/tester/old/lib", Label: "reference"}, {Dir: "/home/tester/work/lib", Label: "change", Worktree: true}})})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.st.RecordTerminalWorktreeFor(f.uid, f.agent.ID, session.ID, worktreeTestPath, "site"); err != nil {
+		t.Fatal(err)
+	}
+	for repo, want := range map[string]string{"site": "/home/tester/lib/site", "lib": "/home/tester/work/lib", "docs": "", "tester": ""} {
+		if dir, ok, err := f.st.WorktreeSourceDir(f.uid, f.agent.ID, repo, worktreeTestRun); err != nil || dir != want || ok != (want != "") {
+			t.Errorf("%s came from %q %v %v, want %q", repo, dir, ok, err, want)
+		}
+	}
+	if dir, ok, _ := f.st.WorktreeSourceDir(f.uid+1, f.agent.ID, "site", worktreeTestRun); ok {
+		t.Errorf("another account was told %q", dir)
 	}
 }
 

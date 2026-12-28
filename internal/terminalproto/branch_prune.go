@@ -2,6 +2,7 @@ package terminalproto
 
 import (
 	"encoding/json"
+	"regexp"
 	"strings"
 )
 
@@ -24,6 +25,15 @@ func SupportsBranchPrune(features string) bool {
 	}
 	return false
 }
+
+// longLived are branches people keep whether or not everything on them is in
+// main.
+var longLived = regexp.MustCompile(`^(main|master|trunk|dev|devel|develop|development|next|stable|stage|staging|test|testing|qa|uat|preprod|preview|prod|production|live|gh-pages|pages|release|releases)$|^(release|releases|support)/`)
+
+// LongLivedBranch reports whether a branch is one of those by its name. A
+// person can still prune one that is merged; nothing does so by itself, and a
+// plan puts them after the others that can go, so they never crowd them out.
+func LongLivedBranch(name string) bool { return longLived.MatchString(name) }
 
 // BranchPruneSkip says why a branch is not safe to delete. Empty means it is.
 type BranchPruneSkip string

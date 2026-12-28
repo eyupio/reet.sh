@@ -1379,29 +1379,32 @@ func (s *Store) WorktreeSourceDir(uid int64, agent, repo, token string) (string,
 	if !terminalproto.ValidRunToken(token) || !terminalproto.ValidSlug(repo) || agent == "" {
 		return "", false, nil
 	}
-	rows, err := s.db.Query(`SELECT o.parameters FROM terminal_sessions t JOIN terminal_operations o ON o.user_id=t.user_id AND o.agent_id=t.agent_id AND o.session_id=t.id AND o.kind='create'
+	rows, err := s.db.Query(`SELECT o.parameters,t.worktree_repo FROM terminal_sessions t JOIN terminal_operations o ON o.user_id=t.user_id AND o.agent_id=t.agent_id AND o.session_id=t.id AND o.kind='create'
 		WHERE t.user_id=? AND t.agent_id=? AND t.worktree_path LIKE ? ORDER BY t.created_at,t.id`, uid, agent, "%/"+token)
 	if err != nil {
 		return "", false, err
 	}
 	defer rows.Close()
 	for rows.Next() {
-		var raw string
+		var raw, own string
 		var in terminalproto.Create
-		if err := rows.Scan(&raw); err != nil {
+		if err := rows.Scan(&raw, &own); err != nil {
 			return "", false, err
 		}
 		if json.Unmarshal([]byte(raw), &in) != nil {
 			continue
 		}
-		dirs := []string{in.Dir}
+		// Only a folder a worktree was made from: another of the session's folders, or one above it, may share the name.
+		if own == repo {
+			if found := repoFolder(in.Dir, repo); found != "" {
+				return found, true, nil
+			}
+			continue
+		}
 		with, _ := terminalproto.ParseWith(in.With)
 		for _, d := range with {
-			dirs = append(dirs, d.Dir)
-		}
-		for _, dir := range dirs {
-			if found := repoFolder(dir, repo); found != "" {
-				return found, true, nil
+			if dir := path.Clean(d.Dir); d.Worktree && terminalproto.Slug(path.Base(dir), "repo") == repo {
+				return dir, true, nil
 			}
 		}
 	}

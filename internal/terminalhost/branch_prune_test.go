@@ -427,9 +427,11 @@ func TestPlanBranchPrunePutsWhatCanGoFirst(t *testing.T) {
 	testGit(t, repo, "branch", "zz-merged")
 	testGit(t, repo, "checkout", "-q", "-b", "wip")
 	commitFile(t, repo, "wip", "x\n")
-	refs := ""
+	refs, wip, merged := "", testGit(t, repo, "rev-parse", "wip"), testGit(t, repo, "rev-parse", "main")
 	for i := range 230 {
-		refs += "update refs/heads/keep/" + strings.Repeat("k", 40) + strconv.Itoa(i) + " " + testGit(t, repo, "rev-parse", "wip") + "\n"
+		refs += "update refs/heads/keep/" + strings.Repeat("k", 40) + strconv.Itoa(i) + " " + wip + "\n"
+		// Merged, but nothing prunes these by itself.
+		refs += "update refs/heads/release/" + strings.Repeat("r", 40) + strconv.Itoa(i) + " " + merged + "\n"
 	}
 	cmd := exec.Command("git", "-C", repo, "update-ref", "--stdin")
 	cmd.Stdin = strings.NewReader(refs)

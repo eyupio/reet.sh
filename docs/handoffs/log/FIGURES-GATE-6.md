@@ -13,3 +13,7 @@ launch that fails and is tried again, a delivery sent back, another accepted, an
   open. Each was tried on an altered copy.
 
 The [supervised backlog](../backlog-trial.md) is written up for the person to run. Nothing in it has been started.
+
+`TestAStartedIssueThatChangedIsSaid` failed on main on 28 December, about one run in twenty under load. It put an outcome
+in the store and the server's own worker tried to start it; the start failed, and a finished outcome's issue is rightly no
+longer read. The test now stops that worker first. The product was right.

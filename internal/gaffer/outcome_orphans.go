@@ -252,6 +252,7 @@ func (s *Service) endOutcomeForSession(uid int64, id, mode string) error {
 			} else if err != nil {
 				return err
 			}
+			s.audit(uid, "gaffer-outcome-following-stopped", map[string]any{"outcome": id})
 		}
 		switch mode {
 		case SessionEndArchive:

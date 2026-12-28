@@ -7,6 +7,7 @@ import (
 	"time"
 	_ "time/tzdata"
 
+	"github.com/eyupio/reet.sh/internal/gaffer"
 	"github.com/eyupio/reet.sh/internal/store"
 	"github.com/eyupio/reet.sh/internal/terminalproto"
 )
@@ -28,6 +29,7 @@ const (
 
 func (s *server) registerUsageRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/v2/usage", s.terminalAccess(s.sameOriginRead(s.usage), true))
+	mux.HandleFunc("GET /api/v2/usage/factory", s.terminalAccess(s.sameOriginRead(s.usageFactory), true))
 }
 
 type usageAgent struct {
@@ -218,4 +220,22 @@ func readUsageRange(w http.ResponseWriter, r *http.Request, allowUnbounded bool,
 		}
 	}
 	return from, to, zone, true
+}
+
+// usageFactory is the pipelines that finished in a range and what each took.
+func (s *server) usageFactory(w http.ResponseWriter, r *http.Request) {
+	from, to, _, ok := readUsageRange(w, r, false)
+	if !ok {
+		return
+	}
+	found, err := s.gafferProviders.DeliveriesIn(s.uid(r), from, to)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, "the Factory figures could not be read")
+		return
+	}
+	writeJSON(w, http.StatusOK, struct {
+		From int64 `json:"from"`
+		To   int64 `json:"to"`
+		gaffer.PeriodDeliveries
+	}{from, to, found})
 }

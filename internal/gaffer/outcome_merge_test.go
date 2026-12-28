@@ -3,6 +3,7 @@ package gaffer
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -296,6 +297,7 @@ func TestAMergeOfAnUnacceptedDeliveryStopsAtDeliveryReview(t *testing.T) {
 		got.Head = later
 		return got, nil
 	})
+	log := recordAudit(r.s)
 	r.s.advanceOutcomes(t.Context())
 	piece := r.piece(t, created.ID, func(p store.GafferOutcomeSession) bool { return p.State == "delivery_review" })
 	if piece.DeliveryAccepted || piece.MergeApproved || piece.Note != deliveryMergedUnreviewedNote || piece.Stages[piece.Stage].ClosedBy != "github" {
@@ -303,6 +305,16 @@ func TestAMergeOfAnUnacceptedDeliveryStopsAtDeliveryReview(t *testing.T) {
 	}
 	if row, err := r.st.TerminalSessionFor(r.p.UserID, merge.SessionID); err != nil || row.State != terminalproto.Ended {
 		t.Fatalf("merge session after external merge: %+v %v", row, err)
+	}
+	// The review is logged before the session is ended: a stop made while that takes its time comes after it.
+	order := []string{}
+	for _, row := range log.all() {
+		if row.action == "gaffer-pipeline-waiting-delivery" || row.action == "gaffer-session-ended" {
+			order = append(order, row.action)
+		}
+	}
+	if !slices.Equal(order, []string{"gaffer-pipeline-waiting-delivery", "gaffer-session-ended"}) {
+		t.Fatalf("logged in this order: %v", order)
 	}
 }
 

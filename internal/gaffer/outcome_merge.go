@@ -156,8 +156,9 @@ func (s *Service) completeMerged(ctx context.Context, o store.GafferOutcome, ite
 	if err != nil || !wrote {
 		return
 	}
+	// Logged before the session is ended, which can take a while: the log keeps the order in which things happened.
+	s.auditPipeline(after, key)
 	s.stopPipelineGoal(uid, conversation, why)
 	s.endFinishedSession(ctx, after, key, session, why)
-	s.auditPipeline(after, key)
 	s.wakeOutcomes()
 }

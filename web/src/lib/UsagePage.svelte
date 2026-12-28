@@ -16,6 +16,7 @@
   import RunningLow from './usage/RunningLow.svelte'
   import TryAgain from './usage/TryAgain.svelte'
   import UsageBreakdown from './usage/UsageBreakdown.svelte'
+  import UsageFactory from './usage/UsageFactory.svelte'
   import UsageSessions from './usage/UsageSessions.svelte'
   import UsageTrend from './usage/UsageTrend.svelte'
 
@@ -39,6 +40,7 @@
   // The period before, and which one it is and when it was read.
   let then = $state<UsageAnswer | null>(null), thenKey = '', thenAt = 0
   let machines = $state<MachinePlanRead[] | null>(null), machinesFailed = $state(false), checking = $state(false), plansLoading = false, plansSequence = 0
+  let factoryRead = $state(false)
   let now = $state(Date.now()), readAt = 0
   let page = $state<HTMLElement>()
 
@@ -254,6 +256,8 @@
     </div>
   {/if}
 
+  <UsageFactory from={range.from} to={range.to} {zone} {timeZone} {dateFormat} bind:settled={factoryRead} {onsignedout} />
+
   <PlanLimits rows={planRows} {machines} failed={machinesFailed} {checking} {now} oncheck={refresh => void loadPlans(refresh, true)} />
 
   {#if answer && !nothing}
@@ -264,7 +268,7 @@
     </div>
   {/if}
 
-  <ControllerSources {period} {range} {dateFormat} {cline} wanted={aim === VIEW_SECTIONS.sources} placed={Boolean((answer || failed) && (machines || machinesFailed))} {onsignedout} />
+  <ControllerSources {period} {range} {dateFormat} {cline} wanted={aim === VIEW_SECTIONS.sources} placed={Boolean((answer || failed) && factoryRead && (machines || machinesFailed))} {onsignedout} />
 </div>
 
 <style>

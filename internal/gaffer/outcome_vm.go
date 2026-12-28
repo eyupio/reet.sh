@@ -87,7 +87,11 @@ func (s *Service) prepareVM(ctx context.Context, o store.GafferOutcome, item sto
 	vms := s.vms
 	s.mu.Unlock()
 	if vms == nil {
-		set("failed", "Not started: this controller cannot make a microVM for the pipeline.", nil)
+		if set("failed", "Not started: this controller cannot make a microVM for the pipeline.", nil) {
+			if after, err := s.store.GafferOutcomeFor(uid, o.ID); err == nil {
+				s.auditPipeline(after, item.Key)
+			}
+		}
 		return o, item, false, true
 	}
 	resume, placed := "", false
@@ -151,7 +155,9 @@ func (s *Service) prepareVM(ctx context.Context, o store.GafferOutcome, item sto
 			return o, item, false, false
 		}
 		vm.State, vm.Note = "failed", err.Error()
-		_, _ = made("failed", "Not started: the pipeline's microVM could not be made. "+err.Error(), vm)
+		if after, err := made("failed", "Not started: the pipeline's microVM could not be made. "+err.Error(), vm); err == nil && wrote {
+			s.auditPipeline(after, item.Key)
+		}
 		return o, item, false, true
 	}
 	vm.State = "ready"

@@ -162,8 +162,11 @@ func deliveriesIn(events []store.Event) []DeliveryFigures {
 			run.wait(ev.At)
 		case "gaffer-pipeline-stopped":
 			run.stopped = true
+			if d.Session != "" {
+				run.noStart() // it started, and only was not followed: since when is not logged
+			}
 			run.wait(ev.At)
-			run.uses(d.Session) // it may have started, and only not been followed
+			run.uses(d.Session)
 		case "gaffer-session-ended":
 			run.uses(d.Session)
 		case "gaffer-stage-rebalanced":

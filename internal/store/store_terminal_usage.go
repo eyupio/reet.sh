@@ -133,8 +133,10 @@ func (s *Store) recordTerminalSessionUsageAt(uid int64, session string, r Termin
 				return err
 			}
 			if currency == "" {
-				// No total to compare with. A session removed from the history had one, which its dated reports still add up to.
-				if err := tx.QueryRow(`SELECT COALESCE(SUM(cost_micros),0) FROM terminal_usage_events WHERE user_id=? AND session_id=? AND cost_currency=? AND tool=?`, uid, session, r.CostCurrency, owned.Tool).Scan(&was); err != nil {
+				// No total to compare with. A session removed from the history had one: its dated reports add up to it, from
+				// the last change of agent or currency on.
+				// shortcut: a count that fell before the removal adds up to more than it was, keep the last count on the event if that shows.
+				if err := tx.QueryRow(`SELECT COALESCE(SUM(cost_micros),0) FROM terminal_usage_events WHERE user_id=?4 AND session_id=?1 AND cost_currency=?2 AND tool=?3 AND rowid>COALESCE((SELECT MAX(rowid) FROM terminal_usage_events WHERE user_id=?4 AND session_id=?1 AND cost_currency<>'' AND (cost_currency<>?2 OR tool<>?3)),0)`, session, r.CostCurrency, owned.Tool, uid).Scan(&was); err != nil {
 					return err
 				}
 				if was > 0 {
@@ -194,15 +196,15 @@ func (s *Store) ClearTerminalSessionContext(uid int64, session string) error {
 // and Cost say how many of the Sessions reported each: the rest are missing
 // from the sums, not zero in them.
 type SessionsUsage struct {
-	Sessions     int           `json:"sessions"`
-	TokensFrom   int           `json:"tokensFrom"`
-	InputTokens  int64         `json:"inputTokens"`
-	OutputTokens int64         `json:"outputTokens"`
-	CachedTokens int64         `json:"cachedTokens"`
+	Sessions     int   `json:"sessions"`
+	TokensFrom   int   `json:"tokensFrom"`
+	InputTokens  int64 `json:"inputTokens"`
+	OutputTokens int64 `json:"outputTokens"`
+	CachedTokens int64 `json:"cachedTokens"`
 	// ThoughtTokens are the reasoning tokens, which an agent may or may not have counted in its output.
 	ThoughtTokens int64         `json:"thoughtTokens"`
-	CostFrom     int           `json:"costFrom"`
-	Costs        []SessionCost `json:"costs"`
+	CostFrom      int           `json:"costFrom"`
+	Costs         []SessionCost `json:"costs"`
 }
 
 // SessionCost is an amount in millionths of one currency.

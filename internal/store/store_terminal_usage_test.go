@@ -281,6 +281,20 @@ func TestSessionsUsageCountsACostThatBeganAgain(t *testing.T) {
 	if err != nil || u.InputTokens != 107 || !reflect.DeepEqual(u.Costs, []SessionCost{{"USD", 1_200_000}}) {
 		t.Fatalf("late: %+v %v", u, err)
 	}
+	// The last count was in another currency, so the late one began again.
+	four := usageSession(t, s, uid, a, c, "claude", "made-up-small", "Two currencies")
+	recordUsage(t, s, uid, four.ID, TerminalUsageReport{CostMicros: 1_000_000, CostCurrency: "USD"})
+	recordUsage(t, s, uid, four.ID, TerminalUsageReport{CostMicros: 2_000_000, CostCurrency: "GBP"})
+	if _, err := s.db.Exec(`UPDATE terminal_sessions SET state='ended' WHERE id=?`, four.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.ArchiveTerminalFor(uid, four.ID); err != nil {
+		t.Fatal(err)
+	}
+	recordUsage(t, s, uid, four.ID, TerminalUsageReport{CostMicros: 3_000_000, CostCurrency: "USD"})
+	if u, err := s.SessionsUsageFor(uid, []string{four.ID}); err != nil || !reflect.DeepEqual(u.Costs, []SessionCost{{"GBP", 2_000_000}, {"USD", 4_000_000}}) {
+		t.Fatalf("two currencies: %+v %v", u, err)
+	}
 	// Older than the dated reports are kept, and removed: what is left may be a part, so it is not given.
 	three := usageSession(t, s, uid, a, c, "claude", "made-up-small", "Old")
 	recordUsage(t, s, uid, three.ID, TerminalUsageReport{Input: 5, CostMicros: 9, CostCurrency: "USD"})

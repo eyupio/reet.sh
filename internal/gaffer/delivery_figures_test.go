@@ -160,6 +160,10 @@ func TestADeliveryWhoseStartIsNotInTheLogHasNoTime(t *testing.T) {
 			l.gaffer(9, "gaffer-pipeline-sent-back", "stage", "code")
 			l.gaffer(10, "gaffer-stage-started", "stage", "code", "index", 0, "session", "s2")
 		},
+		"a session nobody followed first": func(l *logged) {
+			l.gaffer(9, "gaffer-pipeline-stopped", "session", "s1")
+			l.gaffer(10, "gaffer-stage-started", "stage", "code", "index", 0, "session", "s2")
+		},
 		"no start": func(l *logged) { l.gaffer(10, "gaffer-pipeline-waiting-merge") },
 	} {
 		l := &logged{}

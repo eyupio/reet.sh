@@ -19,8 +19,10 @@ tagline and burnt-orange selection. There is no separate dashboard.
 - `?` reads the selected command's help.
 - Escape returns from a submenu, then exits home; `q` or Ctrl+C quits.
 
-Backups, Setups and Terminal open menus of their existing CLI tasks. Other
-selections invoke the command directly. Home never adds `--yes`, `--apply` or
+Backups, Setups, Virtual machines and Terminal open menus of their existing CLI
+tasks. Enter on a virtual machine command that needs a name or changes the
+machine, such as **Prepare the template**, opens its arguments first; Enter again
+runs it. Other selections invoke the command directly. Home never adds `--yes`, `--apply` or
 authentication flags. Upgrade and installation retain their plans and exact
 `yes` confirmation; empty input does not approve a deployment change.
 
@@ -32,13 +34,17 @@ home does not rerun a failed operation. At narrow widths, descriptions move belo
 the list and navigation scrolls to keep the selected command visible.
 
 Commands that may prompt, start a server or replace the running binary keep the
-real terminal instead: `configure`, `install`, `upgrade`, `serve`, and the
+real terminal instead: `configure`, `install`, `upgrade`, `serve`, `healthcheck`, and the
 interactive Terminal, Setups, Backups, Branches and Agent tasks. They run on
 reet's own full screen under a `reet.sh  reet COMMAND` heading, with the result
 and **Enter / Esc home** beneath, so choosing one does not drop you into the
 shell's scrollback. Passwords, confirmations and child processes work as before.
 That screen has no scrollback of its own: run the command directly when you need
-to keep long output. Escape or Ctrl+C cancels reporting work before it finishes.
+to keep long output. Help always opens in the output view, where it scrolls.
+
+While a command runs in the output view, Escape asks whether to cancel it, and `q`
+whether to cancel it and quit: `y` does, any other key keeps it running. Enter
+does nothing, and Ctrl+C cancels straight away.
 
 On a terminal at least 72 columns wide and 16 rows tall, home becomes two panes:
 the grouped list on the left with the selected row as a solid block, and on the

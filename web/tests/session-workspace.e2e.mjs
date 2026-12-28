@@ -238,6 +238,37 @@ try {
   expect(await whereTop(),'sections moved when the workspace status arrived').toBe(loading)
   expect(first.errors).toEqual([]);await first.context.close()
  }
+ // A shell in a shared checkout, with an agent the person started in it. What the checkout was left on is not the
+ // session's, and when the agent goes to a worktree the panel goes with it and lets go of what it read before.
+ {
+  const at=(dir,branch,rest={})=>({...snapshot(),dir,branch,...rest})
+  const shell={tool:'',model:'',structured:false,dir:'/home/dev/app',worktreePath:'',worktreeBranch:'',promptExcerpt:'',promptMore:false}
+  const {page,context,panel,box,errors}=await open(1600,'light',true,null,{session:shell,reason:'earlier_pull',status:{dir:'/home/dev/app',branch:'left-over',changed:2}})
+  const refresh=panel.getByRole('button',{name:'Refresh session workspace'}),tab=name=>panel.getByRole('tab',{name,exact:true})
+  await expect(panel.locator('.pull-slot')).toContainText('No pull request yet.')
+  await expect(panel.locator('.where')).toContainText('Shared checkout')
+  await tab('GitHub').click()
+  await expect(panel.getByText('This branch’s last pull request was finished before this session started.',{exact:false})).toBeVisible()
+  // The agent opens a pull request here, then goes to a worktree whose branch has none.
+  box.answer=view=>view==='github'?at('/home/dev/app','fix-one',{pull:{...pull().pull,number:7,title:'Fix one'}}):at('/home/dev/app','fix-one')
+  await refresh.click();await expect(panel.getByRole('heading',{name:'Fix one'})).toBeVisible()
+  await tab('Files').click()
+  box.answer=(view,path)=>view==='github'?at('/home/dev/app-fix','fix-two',{reason:'no_pr'}):view==='files'?{...at('/home/dev/app-fix','fix-two'),files:[{path:path?'src/new.ts':'src',directory:!path,added:0,removed:0}]}:at('/home/dev/app-fix','fix-two',{changed:1})
+  await tab('Overview').click();await refresh.click()
+  await expect(panel.locator('.where')).toContainText('Following the session')
+  await expect(panel.locator('.where')).toContainText('app-fix')
+  await expect(panel.locator('.pull-slot')).toContainText('No pull request yet.')
+  await tab('GitHub').click();await expect(panel.getByText('No pull request was found for this branch.')).toBeVisible()
+  await expect(panel.getByRole('heading',{name:'Fix one'})).toHaveCount(0)
+  // A machine that is busy says nothing about the folder, so what is shown stands.
+  box.answer=view=>view==='github'?at('/home/dev/app-fix','fix-two',{pull:{...pull().pull,number:8,title:'Fix two'}}):at('/home/dev/app-fix','fix-two')
+  await refresh.click();await expect(panel.getByRole('heading',{name:'Fix two'})).toBeVisible()
+  if(process.env.REET_SHOT)await page.screenshot({path:process.env.REET_SHOT})
+  box.answer=()=>({reason:'timed_out',ahead:0,behind:0,changed:0,conflicts:0})
+  await refresh.click();await expect(panel.getByText('The previous result is shown below.',{exact:false})).toBeVisible()
+  await expect(panel.getByRole('heading',{name:'Fix two'})).toBeVisible()
+  expect(errors).toEqual([]);await context.close()
+ }
  const returning=await open()
  await expect(returning.panel.getByText('3 changed files',{exact:true})).toBeVisible()
  await returning.page.clock.install()

@@ -44,8 +44,8 @@ export function deriveStages(input: StageInput): Stages {
   const threads = pull ? threadsOf(pull) : undefined
   const openThreads = threads?.open ?? 0
   const conflicting = pull?.mergeable === 'CONFLICTING'
-  // Only 'no_pr' asserts there is none; a missing or other reason means the machine did not read it.
-  const noPull = !pull && pullReason === 'no_pr'
+  // Only these two assert there is none; a missing or other reason means the machine did not read it.
+  const noPull = !pull && (pullReason === 'no_pr' || pullReason === 'earlier_pull')
   const unavailable = !pull && !noPull
   const notRead = `Not read: ${reasons[pullReason || ''] || 'This view could not be read'}`
   const url = pull ? safeInsightURL(pull.url) : undefined

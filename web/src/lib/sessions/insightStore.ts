@@ -1,6 +1,7 @@
 import { get, writable } from 'svelte/store'
 import type { SessionInsight } from '../sessionInsights'
 import { inspectSession } from '../terminal/api'
+import { movedOn } from './pullFacts'
 // Last observations for inspected sessions in this visit; never persist paths or PR content.
 type SessionInsightEntry = { status?: SessionInsight; github?: SessionInsight }
 export const sessionInsights = writable<Record<string, SessionInsightEntry>>({})
@@ -55,8 +56,11 @@ export function ensurePullInsight(sessionId: string, active: boolean): Promise<v
   if (pending) return pending
   pullReadAt.set(sessionId, Date.now())
   const read = pullTurn(() => inspectSession(sessionId, 'github', '', AbortSignal.timeout(30_000)))
-    // A reason ("no pull request", "GitHub not available") is an answer the Overview shows, but it must never replace a pull request already known: a busy machine says so in the same words.
-    .then(answer => { if (!answer.reason || !get(sessionInsights)[sessionId]?.github?.pull) rememberInsight(sessionId, 'github', answer) })
+    // A reason ("no pull request", "GitHub not available") is an answer the Overview shows, but it must never replace a pull request already known: a busy machine says so in the same words. The exception is an answer about another folder or branch.
+    .then(answer => {
+      const known = get(sessionInsights)[sessionId]?.github
+      if (!answer.reason || !known?.pull || movedOn(known, answer)) rememberInsight(sessionId, 'github', answer)
+    })
     .catch(() => { /* A failed read is tried again on the next pass. */ })
     .finally(() => { pullReads.delete(sessionId); reading(sessionId, false) })
   pullReads.set(sessionId, read); reading(sessionId, true)

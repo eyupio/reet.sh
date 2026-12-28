@@ -79,3 +79,56 @@ func TestInspectAsksAgainWhileTheMachineIsBusy(t *testing.T) {
 		t.Fatalf("asked %d times, sent %d, want 3", asks.Load(), len(f.sentRequests()))
 	}
 }
+
+// A terminal in a shared checkout is followed where the machine can, and a
+// pull request finished before the session began is not shown as its own. A
+// session in a worktree of its own keeps both its folder and its pull request.
+func TestInspectFollowsASharedCheckoutAndLeavesOutAnEarlierPull(t *testing.T) {
+	const own = "/home/dev/.reet/worktrees/p/app/run1"
+	for _, tc := range []struct {
+		name, dir       string
+		follows         bool
+		merged, closed  int64 // against the session's start
+		sent, wantNamed bool
+		reason          string
+	}{
+		{"merged before", "/home/dev/app", true, -1000, 0, true, true, InspectEarlierPull},
+		{"closed before", "/home/dev/app", true, 0, -1000, true, true, InspectEarlierPull},
+		{"merged during", "/home/dev/app", true, 1000, 0, true, true, ""},
+		{"still open", "/home/dev/app", true, 0, 0, true, true, ""},
+		{"older machine", "/home/dev/app", false, -1000, 0, true, false, InspectEarlierPull},
+		{"no folder", "", true, 0, 0, true, true, ""},
+		{"no folder, older machine", "", false, 0, 0, false, false, "unavailable"},
+		{"own worktree", own, true, -1000, 0, true, false, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			caps := modelsCapabilities()
+			caps.Inspect, caps.InspectFollow = true, tc.follows
+			f := modelsFixture(t, caps)
+			s, _, err := f.st.ReserveTerminalCreateFor(f.uid, f.agent, ID(), f.peer.Generation, terminalproto.Create{Title: "test", Cols: 80, Rows: 24, Dir: tc.dir})
+			if err != nil {
+				t.Fatal(err)
+			}
+			at := func(delta int64) int64 {
+				if delta == 0 {
+					return 0
+				}
+				return s.CreatedAt + delta
+			}
+			f.answering(func(body terminalproto.Body) terminalproto.Body {
+				req := body.(terminalproto.Inspect)
+				if req.Dir != tc.dir || (req.Session == s.ID) != tc.wantNamed || (req.Session == "") == tc.wantNamed {
+					t.Errorf("asked %+v", req)
+				}
+				return terminalproto.InspectResult{Repo: true, Branch: "b", Pull: &terminalproto.InspectPull{Number: 7, MergedAt: at(tc.merged), ClosedAt: at(tc.closed)}}
+			})
+			r, err := f.b.InspectSession(t.Context(), f.uid, s.ID, "github", "")
+			if err != nil || r.Reason != tc.reason || (r.Pull == nil) != (tc.reason != "") {
+				t.Fatalf("%+v %v", r, err)
+			}
+			if (len(f.sentRequests()) == 1) != tc.sent {
+				t.Fatalf("sent %d", len(f.sentRequests()))
+			}
+		})
+	}
+}

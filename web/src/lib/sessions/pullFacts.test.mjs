@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs'
 import ts from 'typescript'
 
 const source = ts.transpileModule(readFileSync(new URL('./pullFacts.ts', import.meta.url), 'utf8'), { compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 } }).outputText
-const { reviewsLine, reviewWord, threadsFact, conflictFact, placeholderLine, githubReadDue, githubCadenceMs, githubStale } = await import(`data:text/javascript;base64,${Buffer.from(source).toString('base64')}`)
+const { reviewsLine, reviewWord, threadsFact, conflictFact, placeholderLine, githubReadDue, githubCadenceMs, githubStale, movedOn } = await import(`data:text/javascript;base64,${Buffer.from(source).toString('base64')}`)
 
 const pull = (over = {}) => ({ number: 7, title: 't', url: 'https://github.com/o/r/pull/7', state: 'OPEN', draft: false, review: '', mergeable: 'MERGEABLE', added: 1, removed: 1, checks: [], ...over })
 
@@ -63,9 +63,10 @@ test('conflicts name the base branch and never invent an answer', () => {
   assert.equal(conflictFact(pull({ mergeable: 'UNKNOWN' })).text, 'Conflicts not reported yet')
 })
 
-test('only no_pr says there is no pull request; every other absence says it was not read', () => {
+test('only no_pr and earlier_pull say there is no pull request; every other absence says it was not read', () => {
   const read = over => placeholderLine({ supported: true, loading: false, ...over })
   assert.equal(read({ reason: 'no_pr' }), 'No pull request yet.')
+  assert.equal(read({ reason: 'earlier_pull' }), 'No pull request yet.')
   assert.equal(read({ reason: 'github_unavailable' }), 'GitHub status is not available on this machine.')
   assert.equal(read({ reason: 'busy' }), 'GitHub status could not be read.')
   assert.equal(read({}), 'Not read yet.')
@@ -131,4 +132,16 @@ test('a GitHub read with no time is not claimed to be last known, since its age 
   assert.equal(githubStale({ canRead: true, checkedAt: undefined, now }), false)
   assert.equal(githubStale({ canRead: false, checkedAt: undefined, now }), false)
   assert.equal(githubStale({ canRead: false, checkedAt: 0, now }), false)
+})
+
+test('an answer replaces what is shown only when it names another folder or branch', () => {
+  const shown = { dir: '/home/dev/app', branch: 'old' }
+  assert.equal(movedOn(shown, { reason: 'busy' }), false)
+  assert.equal(movedOn(shown, { reason: 'no_pr', dir: '/home/dev/app', branch: 'old' }), false)
+  assert.equal(movedOn(shown, { reason: 'no_pr', dir: '/home/dev/app-fix', branch: 'old' }), true)
+  assert.equal(movedOn(shown, { reason: 'no_pr', dir: '/home/dev/app', branch: 'new' }), true)
+  // A machine that does not follow sessions names no folder; its branch still tells.
+  assert.equal(movedOn({ branch: 'old' }, { reason: 'no_pr', branch: 'old' }), false)
+  assert.equal(movedOn({ branch: 'old' }, { reason: 'no_pr', branch: 'new' }), true)
+  assert.equal(movedOn(null, { dir: '/home/dev/app' }), false)
 })

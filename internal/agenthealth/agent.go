@@ -132,6 +132,7 @@ type AgentConfig struct {
 	acpQuestion        bool
 	inspect            bool
 	inspectRequired    bool
+	inspectFollow      bool
 	terminalCommand    bool
 	shellDir           bool
 	with               bool
@@ -1362,6 +1363,7 @@ func negotiateFeatures(cfg *AgentConfig, advertised string) {
 	cfg.acpQuestion = terminalproto.SupportsACPQuestion(advertised)
 	cfg.inspect = terminalproto.SupportsInspect(advertised)
 	cfg.inspectRequired = cfg.inspect && terminalproto.SupportsInspectRequired(advertised)
+	cfg.inspectFollow = cfg.inspect && terminalproto.SupportsInspectFollow(advertised)
 	cfg.terminalCommand = terminalproto.SupportsTerminalCommand(advertised)
 	cfg.shellDir = terminalproto.SupportsShellDir(advertised)
 	cfg.with = terminalproto.SupportsWith(advertised)
@@ -1594,6 +1596,9 @@ func terminalFeatures(cfg AgentConfig) string {
 	}
 	if cfg.inspectRequired {
 		features = append(features, terminalproto.InspectRequiredFeature)
+	}
+	if cfg.inspectFollow {
+		features = append(features, terminalproto.InspectFollowFeature)
 	}
 	if cfg.terminalCommand {
 		features = append(features, terminalproto.TerminalCommandFeature)
@@ -1893,6 +1898,7 @@ func capabilitiesFor(cfg AgentConfig, enabled bool, readiness terminalproto.Read
 		ACPQuestions:    acp && cfg.acpQuestion,
 		Inspect:         cfg.inspect && control && enabled,
 		InspectRequired: cfg.inspectRequired && control && enabled,
+		InspectFollow:   cfg.inspectFollow && control && enabled,
 		TerminalCommand: cfg.terminalCommand && control && enabled,
 		ShellDir:        cfg.shellDir && control && enabled,
 		With:            cfg.with && control && enabled && launch,

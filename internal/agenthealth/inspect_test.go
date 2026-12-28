@@ -43,3 +43,19 @@ func TestRequiredChecksAreClaimedOnlyWithInspection(t *testing.T) {
 		}
 	}
 }
+
+// As with required checks: following a session is claimed only where it was offered with inspection.
+func TestFollowingASessionIsClaimedOnlyWithInspection(t *testing.T) {
+	both := terminalproto.InspectFeature + "," + terminalproto.InspectFollowFeature
+	for advertised, want := range map[string]bool{"": false, terminalproto.InspectFeature: false, terminalproto.InspectFollowFeature: false, both: true} {
+		cfg := AgentConfig{TerminalSession: testTerminalFactory}
+		negotiateFeatures(&cfg, advertised)
+		caps := capabilitiesFor(cfg, true, terminalproto.Ready)
+		if caps.InspectFollow != want || terminalproto.SupportsInspectFollow(terminalFeatures(cfg)) != want {
+			t.Fatalf("%q: claimed %v, served %q", advertised, caps.InspectFollow, terminalFeatures(cfg))
+		}
+		if err := caps.ValidateFor(terminalFeatures(cfg)); err != nil {
+			t.Fatal(advertised, err)
+		}
+	}
+}

@@ -11,7 +11,7 @@
   import { chatUsages, rememberChatUsage } from '../chatUsageStore'
   import { elapsedWord, insightReason, type InsightFile, type InsightView, type SessionInsight } from '../sessionInsights'
   import { insightsAuto, pullReadAge, pullReadBusy, pullReadingIds, rememberInsight, sessionInsights, trackPullRead } from './insightStore'
-  import { githubCadenceMs, githubReadDue } from './pullFacts'
+  import { githubCadenceMs, githubReadDue, movedOn } from './pullFacts'
   import { PANEL_TAB_KEY, readPanelTab, type PanelTab } from './panelTab'
   import InsightIcon from './InsightIcon.svelte'
   import { pullVerdict } from './pullVerdict'
@@ -116,8 +116,18 @@
       if (which === 'github') trackPullRead(session.id, call)
       const answer = await call
       if (!alive || life.signal.aborted) return
-      if (answer.reason && (which === 'status' ? workspace && !workspace.reason : which === 'github' ? github?.pull : false)) { errors[key] = insightReason(answer.reason); return }
-      if (which === 'status') { workspace = answer; lastLocal = Date.now(); rememberInsight(session.id, 'status', answer) }
+      if (answer.reason && (which === 'status' ? workspace && !workspace.reason : which === 'github' ? github?.pull : false) && !movedOn(which === 'status' ? workspace : github, answer)) { errors[key] = insightReason(answer.reason); return }
+      if (which === 'status') {
+        const before = workspace
+        workspace = answer; lastLocal = Date.now(); rememberInsight(session.id, 'status', answer)
+        // The session went to another checkout: what was read of the old one is not this session's now.
+        if (before && answer.dir && answer.dir !== before.dir) {
+          folder = ''; listing = null; selected = ''; preview = null
+          requests.get('preview')?.abort(); pending.preview = false
+          if (tab === 'files') void read('files', '')
+        }
+        if (auto && github && movedOn(before, answer)) void read('github')
+      }
       else if (which === 'github') { github = answer; lastGitHub = Date.now(); rememberInsight(session.id, 'github', answer) }
       else if (which === 'files') listing = answer
       else preview = answer

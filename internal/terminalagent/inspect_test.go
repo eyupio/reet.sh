@@ -121,3 +121,26 @@ func TestInspectNamingRequiredChecksNeedsItsFeature(t *testing.T) {
 		})
 	}
 }
+
+// A request naming a session needs its feature. One whose session is not
+// running here is read in the folder it began in.
+func TestInspectFollowingASessionNeedsItsFeature(t *testing.T) {
+	session := "0123456789abcdef0123456789abcdef"
+	for _, features := range []string{terminalproto.InspectFeature, terminalproto.InspectFeature + "," + terminalproto.InspectFollowFeature} {
+		handle, got, home := browseConnector(t, features, nil)
+		site := filepath.Join(home, "site")
+		err := handle(t.Context(), message("inspect-follow-0001", &terminalproto.Inspect{Dir: site, View: "files", Session: session}))
+		if features == terminalproto.InspectFeature {
+			if !errors.Is(err, terminalproto.ErrInvalid) {
+				t.Fatalf("not refused: %v", err)
+			}
+			continue
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		if r := next(t, got, "inspect-follow-0001").Body.(terminalproto.InspectResult); r.Reason != "" || r.Dir != site {
+			t.Fatalf("%+v", r)
+		}
+	}
+}

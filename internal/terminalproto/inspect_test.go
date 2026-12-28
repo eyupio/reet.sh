@@ -214,3 +214,30 @@ func TestInspectRequiredChecksBoundaries(t *testing.T) {
 		t.Fatal("feature not parsed")
 	}
 }
+
+// Only a request that names a session may leave its folder out, and the
+// capability stands only with inspection and its negotiated feature.
+func TestInspectFollowBoundaries(t *testing.T) {
+	id := strings.Repeat("a", 32)
+	for _, r := range []Inspect{{Session: id, View: "status"}, {Dir: "/r", Session: id, View: "github", Required: []string{"test"}}} {
+		if err := r.Validate(); err != nil {
+			t.Errorf("refused %+v: %v", r, err)
+		}
+	}
+	for _, r := range []Inspect{{View: "status"}, {Dir: "r", Session: id, View: "status"}, {Dir: "/r", Session: "a b", View: "status"}} {
+		if r.Validate() == nil {
+			t.Errorf("accepted %+v", r)
+		}
+	}
+	if (InspectResult{Dir: "r"}).valid() || !(InspectResult{Dir: "/r"}).valid() {
+		t.Error("the folder read is not checked")
+	}
+	c := Capabilities{ProtocolVersion: Version, OS: "linux", OSUser: "a", HealthEnabled: true, TerminalEnabled: true, Readiness: Ready,
+		TerminalControl: true, Inspect: true, InspectFollow: true}
+	if c.ValidateFor(InspectFeature) == nil || c.ValidateFor(InspectFeature+","+InspectFollowFeature) != nil || c.Validate() != nil {
+		t.Fatal("inspect-follow-v1 capability not tied to its feature")
+	}
+	if c.Inspect = false; c.Validate() == nil {
+		t.Fatal("following accepted without inspection")
+	}
+}

@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"slices"
 	"strings"
 	"unicode"
 
@@ -29,6 +30,15 @@ type homeModel struct {
 	query, problem     string
 	input              textinput.Model
 	choice             []string
+	typed              map[string]string // arguments last run from the editor, by command
+	check              func() Status     // nil where there is nothing to check
+	status             *Status
+}
+
+// Status is what home says about this machine. Next names what to do about it, and is empty when there is nothing.
+type Status struct {
+	Good       bool
+	Text, Next string
 }
 
 func newHome(version string) homeModel {
@@ -37,36 +47,65 @@ func newHome(version string) homeModel {
 	// Static even when motion is enabled: home has nothing to animate.
 	input.SetStyles(textinput.Styles{})
 	return homeModel{menuState: menuState{entries: HomeCommands(), title: "Home"},
-		width: 80, height: 30, colour: Colour(), version: version, input: input}
+		width: 80, height: 30, colour: Colour(), version: version, input: input, typed: map[string]string{}}
+}
+
+// Home keeps its place, its search and its typed arguments from one command to the next.
+type Home struct{ model homeModel }
+
+// NewHome is home for this version. check reads this machine's state, and is run beside the menu each time it opens.
+func NewHome(version string, check func() Status) *Home {
+	m := newHome(version)
+	m.check = check
+	return &Home{m}
 }
 
 // Choose returns only after Bubble Tea has restored the terminal. The caller
 // can now run the real CLI with its prompts, passwords and subprocesses intact.
-func Choose(ctx context.Context, in io.Reader, out io.Writer, version string) ([]string, error) {
-	result, err := tea.NewProgram(newHome(version), tea.WithContext(ctx), tea.WithInput(in), tea.WithOutput(out)).Run()
+func (h *Home) Choose(ctx context.Context, in io.Reader, out io.Writer) ([]string, error) {
+	result, err := tea.NewProgram(h.model, tea.WithContext(ctx), tea.WithInput(in), tea.WithOutput(out)).Run()
 	if err != nil {
 		return nil, err
 	}
-	return result.(homeModel).choice, nil
+	m := result.(homeModel)
+	h.model = m.reopened()
+	return m.choice, nil
 }
 
-func (m homeModel) Init() tea.Cmd { return nil }
+// reopened is home as it is shown after the command it chose.
+func (m homeModel) reopened() homeModel {
+	m.choice = nil
+	if m.editing {
+		m = m.closeEditor()
+	}
+	return m
+}
+
+func (m homeModel) Init() tea.Cmd {
+	if m.check == nil {
+		return nil
+	}
+	return func() tea.Msg { return m.check() }
+}
 
 func (m homeModel) items() []Command {
 	if m.query == "" {
 		return m.entries
 	}
 	var result []Command
-	var visit func([]Command)
-	visit = func(commands []Command) {
+	var visit func([]Command, string)
+	visit = func(commands []Command, group string) {
 		for _, c := range commands {
+			if c.Group == "" {
+				c.Group = group
+			}
 			if strings.Contains(strings.ToLower(c.Name+" "+c.Title+" "+c.Summary+" "+strings.Join(c.Args, " ")), strings.ToLower(m.query)) {
 				result = append(result, c)
 			}
-			visit(c.Children)
+			visit(c.Children, c.Group)
 		}
 	}
-	visit(Commands())
+	visit(Commands(), "")
 	return result
 }
 
@@ -76,17 +115,44 @@ func (m homeModel) edit(c Command) (homeModel, tea.Cmd) {
 	m.problem = ""
 	m.input.Prompt = c.Args[0] + " "
 	m.input.SetWidth(max(m.width-len(m.input.Prompt)-2, 1))
-	value := QuoteArgs(c.Args[1:])
-	if value != "" {
-		value += " "
+	value, again := m.typed[c.Name]
+	if !again {
+		if value = QuoteArgs(c.Args[1:]); value != "" {
+			value += " "
+		}
 	}
 	m.input.SetValue(value)
 	m.input.CursorEnd()
 	return m, m.input.Focus()
 }
 
+// closeEditor goes back to the menu, or to the search the editor was opened from.
+func (m homeModel) closeEditor() homeModel {
+	m.editing = false
+	m.problem = ""
+	if !m.searching {
+		m.input.Blur()
+		return m
+	}
+	m.input.Prompt = "/ "
+	m.input.SetWidth(max(m.width-6, 1))
+	m.input.SetValue(m.query)
+	m.input.CursorEnd()
+	return m
+}
+
+// consents is whether arguments agree to something. They are not kept: agreeing is typed each time.
+func consents(args []string) bool {
+	return slices.ContainsFunc(args, func(arg string) bool {
+		name, _, _ := strings.Cut(strings.TrimLeft(arg, "-"), "=")
+		return strings.HasPrefix(arg, "-") && (name == "yes" || name == "apply" || name == "confirm")
+	})
+}
+
 func (m homeModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
+	case Status:
+		m.status = &msg
 	case tea.WindowSizeMsg:
 		m.width, m.height = max(msg.Width, 1), max(msg.Height, 1)
 		m.input.SetWidth(max(m.width-6, 1))
@@ -108,17 +174,7 @@ func (m homeModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if m.editing {
 			switch key {
 			case "esc":
-				m.editing = false
-				m.problem = ""
-				if m.searching { // The search it was opened from is still there.
-					m.input.Prompt = "/ "
-					m.input.SetWidth(max(m.width-6, 1))
-					m.input.SetValue(m.query)
-					m.input.CursorEnd()
-					return m, nil
-				}
-				m.input.Blur()
-				return m, nil
+				return m.closeEditor(), nil
 			case "enter":
 				args, err := SplitArgs(m.input.Value())
 				if err != nil {
@@ -127,6 +183,11 @@ func (m homeModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				}
 				items := m.items()
 				if len(items) > 0 {
+					if c := items[m.cursor]; consents(args) {
+						delete(m.typed, c.Name)
+					} else {
+						m.typed[c.Name] = m.input.Value()
+					}
 					m.choice = append([]string{items[m.cursor].Args[0]}, args...)
 					return m, tea.Quit
 				}
@@ -143,7 +204,7 @@ func (m homeModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				m.cursor = 0
 				m.input.Blur()
 				return m, nil
-			case "up", "down", "enter": // Selection keys still work while typing.
+			case "up", "down", "enter", "tab", "?": // Selection keys still work while typing.
 			default:
 				var cmd tea.Cmd
 				m.input, cmd = m.input.Update(msg)
@@ -195,7 +256,7 @@ func (m homeModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				}
 				return m, tea.Quit
 			}
-		case "e":
+		case "e", "tab":
 			if len(items) > 0 {
 				return m.edit(items[m.cursor])
 			}
@@ -287,13 +348,16 @@ func (m homeModel) View() tea.View {
 			}
 			footer := []string{"", "↑/↓ j/k move   Enter open   / search", "e edit   ? help   Esc back   q quit"}
 			if m.searching {
-				footer = []string{"", "↑/↓ select   Enter open   Esc clear", "Type to search · Ctrl+C quit"}
+				footer = []string{"", "↑/↓ select   Enter open   Tab edit", "? help   Esc clear   Ctrl+C quit"}
 			}
 			if m.width < 40 {
 				footer = []string{"", "↑/↓ j/k · Enter open", "e edit  ? help  / search", "Esc back  q quit"}
 				if m.searching {
-					footer = []string{"", "↑/↓ select · Enter open", "Esc clear · Ctrl+C quit"}
+					footer = []string{"", "↑/↓ select · Enter open", "Tab edit  ? help  Esc clear"}
 				}
+			}
+			if status := m.statusLine(); status != "" && m.height >= 18 {
+				footer = append([]string{"", status}, footer[1:]...)
 			}
 			compact := m.width < 64 && m.height >= 12
 			if compact && len(items) > 0 {
@@ -437,6 +501,26 @@ func Pause(ctx context.Context, in io.Reader, out io.Writer, code int) (bool, er
 	return result.(pauseModel).quit, nil
 }
 
+// statusLine is what is known about this machine, and what to do next.
+func (m homeModel) statusLine() string {
+	switch {
+	case m.check == nil && m.status == nil:
+		return ""
+	case m.status == nil:
+		return styled("· Checking this machine", "muted", m.colour)
+	case m.status.Good:
+		return styled("● Reight then", "accent", m.colour) + styled(" · "+plain(m.status.Text), "muted", m.colour)
+	}
+	line := styled("! "+plain(m.status.Text), "warn", m.colour)
+	if m.status.Next != "" {
+		next := styled("Next: "+plain(m.status.Next), "muted", m.colour)
+		if line += styled(" · ", "muted", m.colour) + next; ansi.StringWidth(line) > m.width {
+			line = styled("! ", "warn", m.colour) + next // where both do not fit, what to do is the one to keep
+		}
+	}
+	return line
+}
+
 // wideView is the two-pane home: the grouped list on the left, and what the
 // selected command does on the right. head holds the rows already drawn above.
 func (m homeModel) wideView(head []string, items []Command) tea.View {
@@ -447,13 +531,13 @@ func (m homeModel) wideView(head []string, items []Command) tea.View {
 	} else if m.query != "" {
 		head = append(head, "/ "+plain(m.query))
 	}
-	footer := []string{"", styled("● Reight then", "accent", m.colour) + styled(" · nowt to fettle", "muted", m.colour),
+	footer := []string{"", m.statusLine(),
 		"↑/↓ j/k move   Enter open   / search   e edit   ? help   Esc back   q quit"}
 	if m.width < 84 {
 		footer[2] = "↑/↓ move  Enter open  / search  e edit  ? help  q quit"
 	}
 	if m.searching {
-		footer[2] = "↑/↓ select   Enter open   Esc clear   Ctrl+C quit"
+		footer[2] = "↑/↓ select   Enter open   Tab edit   ? help   Esc clear"
 	}
 	outer := max(m.height-len(head)-len(footer), 6)
 	inner := outer - 2
@@ -490,6 +574,9 @@ func (m homeModel) wideView(head []string, items []Command) tea.View {
 		}
 		detail = styled(strings.ToUpper(g), "muted", m.colour) + "\n" + styled(c.Title, "ok", m.colour) + "\n\n" +
 			styled("reet "+strings.Join(c.Args, " "), "muted", m.colour) + "\n\n" + plain(c.DetailFor())
+		if outer < 12 { // The summary matters more than the group it is already listed under.
+			detail = styled("reet "+strings.Join(c.Args, " "), "muted", m.colour) + "\n" + plain(c.DetailFor())
+		}
 		if len(c.Children) > 0 {
 			detail += "\n\n" + styled("Enter opens "+fmt.Sprint(len(c.Children))+" actions.", "muted", m.colour)
 		}

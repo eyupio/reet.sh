@@ -55,7 +55,7 @@ func runAgentTerminal(args []string, out io.Writer) error {
 }
 func runAgentTerminalInput(args []string, in io.Reader, out io.Writer, version string) error {
 	if len(args) == 0 {
-		return errors.New("usage: reet agent terminal setup|enable|disable|status|sessions|end|browse|clipboard|uploads|models|yolo [--config PATH]")
+		return errors.New("usage: " + agentTerminalUsage)
 	}
 	action := args[0]
 	// browse, clipboard, uploads, models and yolo take their own word: on,
@@ -318,6 +318,12 @@ func runAgentTerminalInput(args []string, in io.Reader, out io.Writer, version s
 	}
 }
 
+// The usage lines of reet agent terminal and reet agent service.
+const (
+	agentTerminalUsage = "reet agent terminal setup|enable|disable|status|sessions|end|browse|clipboard|uploads|models|yolo [--config PATH]"
+	agentServiceUsage  = "reet agent service install|status|uninstall [--config PATH]"
+)
+
 // terminalBrowseUsage is the usage line of the folder-browse switch.
 const terminalBrowseUsage = "reet terminal browse on|off|status [--config PATH]"
 
@@ -385,7 +391,7 @@ func onOff(on bool) string {
 
 func runAgentService(args []string, out io.Writer) error {
 	if len(args) == 0 {
-		return errors.New("usage: reet agent service install|status|uninstall [--config PATH]")
+		return errors.New("usage: " + agentServiceUsage)
 	}
 	action := args[0]
 	fs := flag.NewFlagSet("agent service "+action, flag.ContinueOnError)

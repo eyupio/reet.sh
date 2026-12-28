@@ -221,7 +221,11 @@ backup to preserve accounts, lists, teams and sync references.
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(2)
 		} else if err != nil {
-			log.Fatal(err)
+			if len(args) > 0 && args[0] == "run" {
+				log.Fatal(err) // its log wants the time
+			}
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
 		}
 	case "sync":
 		// Machines follow the library now; there is no plan to apply.
@@ -234,7 +238,8 @@ backup to preserve accounts, lists, teams and sync references.
 		}
 	case "scan":
 		if err := scan.RunVersion(args, os.Stdout, version); err != nil {
-			log.Fatal(err)
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
 		}
 	case "recover-skill":
 		if err := runSkillRecovery(args, os.Stdout); err != nil {

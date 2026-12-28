@@ -371,8 +371,9 @@ token under Account.
 
 Run `reet` with no command in a terminal for its grouped home: Check & maintain,
 Skills & setups, Machines & access and More commands. Use arrows or `j`/`k`,
-Enter, `/` to search, `e` to edit the selected command's arguments and `?` for
-help. Escape returns and `q` quits. Commands that only report keep their output
+Enter, `/` to search, `e` (Tab while searching) to edit the selected command's
+arguments and `?` for help. A line at the bottom says how this machine stands and
+what to do next. Escape returns and `q` quits. Commands that only report keep their output
 in the terminal interface, where you can scroll it; commands that must prompt or
 own the terminal hand it back so passwords and confirmations still work.
 `REET_NO_TUI=1` keeps the no-command `serve` behaviour. Redirected output,

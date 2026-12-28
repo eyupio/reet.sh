@@ -11,18 +11,21 @@ tagline and burnt-orange selection. There is no separate dashboard.
 
 - Up/Down or `j`/`k` move; Enter opens the selected task.
 - `/` searches command names, descriptions and subcommands. Type normally,
-  including `j`, `k` and `q`; use arrows to select a result. Enter opens it and
-  Escape clears the search. An empty search cannot run a command.
+  including `j`, `k` and `q`; use arrows to select a result. Enter opens it, Tab
+  edits its arguments, `?` reads its help and Escape clears the search. An empty search cannot run a command.
 - `e` edits the selected command's arguments. Quoted words and escaped spaces
   are supported. There is no shell expansion, command substitution or shell execution.
   Prefer environment variables or the existing hidden prompts for tokens.
+  Home remembers what you last ran from the editor until you quit, unless it held
+  `--yes`, `--apply` or `--confirm`: those are typed each time.
 - `?` reads the selected command's help.
 - Escape returns from a submenu, then exits home; `q` or Ctrl+C quits.
 
-Backups, Setups, Virtual machines and Terminal open menus of their existing CLI
-tasks. Enter on a virtual machine command that needs a name or changes the
-machine, such as **Prepare the template**, opens its arguments first; Enter again
-runs it. Other selections invoke the command directly. Home never adds `--yes`, `--apply` or
+Backups, Setups, Virtual machines, Sessions, Machine lock and others open menus of
+their existing CLI tasks; between them they hold every public command. Enter on a
+command that needs a name, or that changes the machine without asking, opens its
+arguments first; Enter again runs it. After a command, home is where you left it.
+Other selections invoke the command directly. Home never adds `--yes`, `--apply` or
 authentication flags. Upgrade and installation retain their plans and exact
 `yes` confirmation; empty input does not approve a deployment change.
 
@@ -50,6 +53,11 @@ On a terminal at least 72 columns wide and 16 rows tall, home becomes two panes:
 the grouped list on the left with the selected row as a solid block, and on the
 right what that command does, the exact `reet …` it runs and how many actions
 it opens. Search, argument editing and help work the same in both layouts.
+
+The line above the keys says how this machine stands: whether it is connected, whether its
+agent is running, and whether VMs are on with a template to make them from. When
+something is missing it names the menu entry that comes next. It reads local state
+only; `reet agent status` and `reet agent vm status` say more.
 
 ![A narrow, light terminal](images/cli-home-light.png)
 

@@ -30,7 +30,8 @@ It asks about each step in turn and does nothing you did not say yes to:
 
 1. **This machine.** It checks the list above and stops there, saying what to fix, if something is missing.
 2. **Turn VMs on.** The opt-in itself.
-3. **The template.** Every VM starts as a copy of it. Building it downloads a stock image and takes several minutes;
+3. **The template.** Every VM starts as a copy of it. Building it downloads a stock image, saying how
+   much has arrived, and takes several minutes;
    the set-up builds it with reet, tmux, git, gh and Claude Code in it.
 4. **Sign-ins handed to each VM.** An Anthropic API key, so Claude Code is signed in inside a VM, and a GitHub
    token, to clone private repositories and push. Each value is typed hidden.

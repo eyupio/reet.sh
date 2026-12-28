@@ -29,6 +29,7 @@ import (
 
 	"github.com/eyupio/reet.sh/internal/agentaccounts"
 	"github.com/eyupio/reet.sh/internal/clientconfig"
+	"github.com/eyupio/reet.sh/internal/cliui"
 	"github.com/eyupio/reet.sh/internal/terminalhost"
 	"github.com/eyupio/reet.sh/internal/terminalproto"
 	"github.com/eyupio/reet.sh/internal/vmegress"
@@ -1846,7 +1847,10 @@ func agentVM(args []string, out io.Writer, version string, next bool) error {
 		defer stop()
 		if !set["image"] {
 			fmt.Fprintln(out, "Fetching the stock image.")
-			if o.Image, err = vmFetchImage(ctx, h.Dir, vmhost.StockImage); err != nil {
+			arriving := &vmDownload{out: out, total: vmhost.StockImage.Size, inPlace: cliui.Terminal(out) && os.Getenv("TERM") != "dumb"}
+			o.Image, err = vmFetchImage(ctx, h.Dir, vmhost.StockImage, arriving)
+			arriving.end()
+			if err != nil {
 				return err
 			}
 		}

@@ -50,8 +50,9 @@ func ImageFetched(dir string) bool {
 
 // FetchImage gives the image's file in dir, downloading it when it is not
 // there or is not the file its checksum names. Nothing that does not match
-// is left for a later run to trust.
-func FetchImage(ctx context.Context, dir string, image Image) (string, error) {
+// is left for a later run to trust. progress is written what arrives, as it
+// arrives, and nothing where the file is there already.
+func FetchImage(ctx context.Context, dir string, image Image, progress io.Writer) (string, error) {
 	path := filepath.Join(dir, "image-"+image.SHA256[:12]+".img")
 	if image.matches(path) {
 		return path, nil
@@ -89,7 +90,7 @@ func FetchImage(ctx context.Context, dir string, image Image) (string, error) {
 	part := f.Name()
 	defer os.Remove(part) // gone already once it has been moved into place
 	// One byte more than the image has, so that a longer answer is seen and not stored.
-	_, err = io.Copy(f, putsOff{io.LimitReader(response.Body, image.Size+1), silent})
+	_, err = io.Copy(io.MultiWriter(f, progress), putsOff{io.LimitReader(response.Body, image.Size+1), silent})
 	if closed := f.Close(); err == nil {
 		err = closed
 	}

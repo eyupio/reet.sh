@@ -341,7 +341,7 @@ func preparing(t *testing.T) (fetched *int, asked *[]vmhost.PrepareOptions) {
 	oldFetch, oldPrepare := vmFetchImage, vmPrepare
 	t.Cleanup(func() { vmFetchImage, vmPrepare = oldFetch, oldPrepare })
 	fetched, asked = new(int), &[]vmhost.PrepareOptions{}
-	vmFetchImage = func(_ context.Context, dir string, image vmhost.Image) (string, error) {
+	vmFetchImage = func(_ context.Context, dir string, image vmhost.Image, _ io.Writer) (string, error) {
 		*fetched++
 		if image != vmhost.StockImage {
 			t.Errorf("fetched %+v, not the stock image", image)
@@ -536,7 +536,7 @@ func TestAgentVMStatusSaysWhenTheTemplateWasMade(t *testing.T) {
 func TestAgentVMPrepareSeesALockTakenWhileItFetched(t *testing.T) {
 	config, _ := vmMachine(t)
 	preparing(t)
-	vmFetchImage = func(context.Context, string, vmhost.Image) (string, error) {
+	vmFetchImage = func(context.Context, string, vmhost.Image, io.Writer) (string, error) {
 		return "fetched.img", editAgentConfig(config, func(c *agentConfig) error { c.Locked = true; return nil })
 	}
 	vmPrepare = func(_ context.Context, h *vmhost.Host, _ vmhost.PrepareOptions) error {

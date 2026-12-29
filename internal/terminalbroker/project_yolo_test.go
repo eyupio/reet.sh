@@ -513,13 +513,10 @@ func TestAChatStaysOnYoloWhenItsProjectAllowsItOrItsMachineDidNotRestart(t *test
 	m.connect(same)
 	send("the connection only dropped")
 
-	// The account's own setting is not asked again: it never was, for a chat that runs.
 	m.noYolo(site, false)
-	m.connect(ID())
-	if err := m.b.st.SetSetting("terminal_allow_yolo", "0"); err != nil {
-		t.Fatal(err)
-	}
-	send("the account forbids it now")
+	m.allowYolo("0")
+	m.connect(same)
+	send("Settings forbids it, and the connection only dropped")
 }
 
 // When YOLO cannot be settled nothing is sent, the chat stays marked and a queued message fails with the reason.
@@ -679,4 +676,141 @@ func TestTwoMessagesAtOnceSettleARestoredChatOnce(t *testing.T) {
 	if heard, notices := m.heard(), m.notices(s.ID); heard != "ask, prompt, prompt" || !slices.Equal(notices, []string{restartNotice}) {
 		t.Fatalf("told %q, notices %q", heard, notices)
 	}
+}
+
+// allowYolo saves the Allow YOLO setting.
+func (m *yoloMachine) allowYolo(v string) {
+	m.t.Helper()
+	if err := m.b.st.SetSetting("terminal_allow_yolo", v); err != nil {
+		m.t.Fatal(err)
+	}
+}
+
+// unreadSetting makes only the Allow YOLO setting unreadable.
+func (m *yoloMachine) unreadSetting() {
+	m.exec(`ALTER TABLE settings RENAME TO settings_away`)
+	m.exec(`CREATE VIEW settings AS SELECT key, CASE key WHEN 'terminal_allow_yolo' THEN NULL ELSE value END AS value FROM settings_away`)
+}
+
+// each gives f everything that can set a restored chat working, and what is said not to have happened when refused.
+func (m *yoloMachine) each(f func(name, undone, sent string, do func(session string) error)) {
+	f("message", "your message was not sent", "prompt", func(s string) error { return m.b.PromptChat(m.t.Context(), m.uid, s, "carry on", nil) })
+	f("steer", "your message was not sent", "steer", func(s string) error {
+		_, err := m.b.ChatControl(m.t.Context(), m.uid, s, terminalproto.ACPControl{Action: "steer", Text: "carry on"})
+		return err
+	})
+	f("view", "the terminal view was not opened", "", func(s string) error {
+		_, err := m.b.Ticket(m.uid, "login", s, Options{Cols: 80, Rows: 24, NativeView: true})
+		return err
+	})
+	f("queue", "your message was not sent", "prompt", func(s string) error {
+		m.enqueue(s, "wait")
+		q := m.settled(s)
+		m.exec(`DELETE FROM terminal_chat_queue`)
+		if q.State == "sent" {
+			return nil
+		}
+		if q.State != "failed" {
+			m.t.Fatalf("%+v", q)
+		}
+		return errors.New(q.Note)
+	})
+}
+
+// Allow YOLO turned off reaches a chat that reet brought back on YOLO: it asks first from the next thing it is told on.
+func TestARestoredChatAsksFirstOnceSettingsForbidYolo(t *testing.T) {
+	m, site := yoloFixture(t)
+	for _, both := range []bool{false, true} {
+		m.each(func(name, _, sent string, do func(string) error) {
+			m.allowYolo("1")
+			m.noYolo(site, false)
+			s := m.chat("/srv/site")
+			m.allowYolo("0")
+			m.noYolo(site, both)
+			m.connect(ID())
+			m.heard()
+			want := "reet restarted on this machine, and YOLO is turned off in Settings. This chat now asks you first."
+			if both {
+				want = restartNotice
+			}
+			if err := do(s.ID); err != nil {
+				t.Fatal(name, err)
+			}
+			got := m.row(s.ID)
+			if h := m.heard(); h != strings.TrimSuffix("ask, "+sent, ", ") || got.Yolo || got.YoloRecheck || !slices.Equal(m.notices(s.ID), []string{want}) {
+				t.Fatalf("%s both=%v told %q row %+v notices %q", name, both, h, got, m.notices(s.ID))
+			}
+		})
+	}
+}
+
+// While that cannot be settled nothing is sent, and the next message asks again.
+func TestNothingIsSentWhileTheYoloSettingCannotBeSettled(t *testing.T) {
+	for _, tc := range []struct {
+		name, start, end string
+		unread           bool
+	}{
+		{"unread", "reet could not read whether Settings allows YOLO, so ", ". Try again.", true},
+		{"refused", "YOLO is turned off in Settings, and reet could not turn it off in this chat, so ", ". Try again.", true},
+		{"old", "YOLO is turned off in Settings, and this chat cannot be put on Ask me while it runs, so ", ". End the chat, then continue it on Ask me.", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m, _ := yoloFixture(t)
+			s := m.chat("/srv/site")
+			if tc.name == "old" {
+				m.caps.ACPApproval = false
+			}
+			if tc.name == "refused" {
+				m.answers(func(msg terminalproto.Message) (terminalproto.Body, bool) {
+					if _, ok := msg.Body.(*terminalproto.ACPMode); ok {
+						return terminalproto.Result{Code: terminalproto.Failed}, true
+					}
+					return nil, true
+				})
+			}
+			m.allowYolo("0")
+			m.connect(ID())
+			if tc.name == "unread" {
+				m.unreadSetting()
+			}
+			m.heard()
+			m.each(func(name, undone, _ string, do func(string) error) {
+				err, want := do(s.ID), tc.start+undone+tc.end
+				if err == nil || err.Error() != want {
+					t.Errorf("%s: %v, want %s", name, err, want)
+				}
+				if name != "queue" {
+					wantRefusal(t, err, tc.unread, want)
+				}
+				if h := m.heard(); strings.Contains(h, "prompt") || strings.Contains(h, "steer") {
+					t.Errorf("%s told %q", name, h)
+				}
+			})
+			if got := m.row(s.ID); !got.Yolo || !got.YoloRecheck || len(m.notices(s.ID)) != 0 {
+				t.Fatalf("%+v", got)
+			}
+		})
+	}
+}
+
+// The way from the agent's own terminal to the chat starts the agent on YOLO again, so it is refused too.
+func TestSettingsForbiddingYoloRefusesTheWayBackToTheChat(t *testing.T) {
+	m, _ := yoloFixture(t)
+	s := m.chat("/srv/site")
+	if err := m.b.SwitchSessionMode(t.Context(), m.uid, s.ID, terminalproto.SessionModeTerminal, false); err != nil {
+		t.Fatal(err)
+	}
+	m.exec(`UPDATE terminal_sessions SET yolo_recheck=1`)
+	m.allowYolo("0")
+	m.heard()
+	refused := func(unread bool, want string) {
+		t.Helper()
+		wantRefusal(t, m.b.SwitchSessionMode(t.Context(), m.uid, s.ID, terminalproto.SessionModeChat, false), unread, want)
+		if h, got := m.heard(), m.row(s.ID); h != "" || got.Structured || !got.YoloRecheck {
+			t.Fatalf("told %q row %+v", h, got)
+		}
+	}
+	refused(false, "YOLO is turned off in Settings. End this session, then continue it on Ask me.")
+	m.unreadSetting()
+	refused(true, "reet could not read whether Settings allows YOLO, so nothing was changed. Try again.")
 }

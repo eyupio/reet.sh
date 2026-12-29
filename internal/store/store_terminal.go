@@ -58,7 +58,7 @@ func (s *Store) migrateTerminal() error {
 		{"terminal_sessions", "model TEXT NOT NULL DEFAULT ''"},
 		{"terminal_sessions", "effort TEXT NOT NULL DEFAULT ''"},
 		{"terminal_sessions", "yolo INTEGER NOT NULL DEFAULT 0 CHECK(yolo IN (0,1))"},
-		// A chat on YOLO whose machine restarted reet: whether its project still allows that is asked before it goes on.
+		// A chat on YOLO whose machine restarted reet: whether Settings and its project still allow that is asked before it goes on.
 		{"terminal_sessions", "yolo_recheck INTEGER NOT NULL DEFAULT 0"},
 		{"terminal_sessions", "project_id TEXT"},
 		{"terminal_sessions", "dir TEXT NOT NULL DEFAULT ''"},
@@ -404,8 +404,8 @@ type TerminalSession struct {
 	Provider  string  `json:"provider"`
 	Yolo      bool    `json:"yolo"`
 	ProjectID *string `json:"projectId"`
-	// YoloRecheck marks a session on YOLO whose machine has restarted reet since: its project is asked again whether it
-	// allows that before the agent is told anything more.
+	// YoloRecheck marks a session on YOLO whose machine has restarted reet since: Settings and its project are asked again
+	// whether they allow that before the agent is told anything more.
 	YoloRecheck bool `json:"-"`
 	// OnDesk marks a session held in a desk pane. The listing carries it so Home, Sessions and the session panel can
 	// leave it out without a second read of the desks, which may fail; the Desk page still reads every session.
@@ -1369,7 +1369,7 @@ func (s *Store) SetTerminalYoloFor(uid int64, sessionID string, yolo bool) error
 	return nil
 }
 
-// ClearYoloRecheckFor takes the mark off a session whose project still allows YOLO.
+// ClearYoloRecheckFor takes the mark off a session that may still be on YOLO.
 func (s *Store) ClearYoloRecheckFor(uid int64, sessionID string) error {
 	_, err := s.db.Exec(`UPDATE terminal_sessions SET yolo_recheck=0 WHERE id=? AND user_id=?`, sessionID, uid)
 	return err

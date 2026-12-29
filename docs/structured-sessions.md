@@ -663,7 +663,8 @@ When the shared terminal view is not available, the header's **Terminal** button
   it, or reconnect it, and try again."
 - **YOLO stays YOLO, and is checked again.** A YOLO session moving to the OpenCode TUI starts it with `--auto`, so the
   switch is refused if the account no longer allows YOLO ("An owner or admin can allow YOLO for this account in
-  Settings."), before anything is stopped. A project with `noYolo` refuses it in both directions (409
+  Settings."), before anything is stopped. The way back to the chat is refused while **Allow YOLO** is off as well (409
+  `project_no_yolo`, "YOLO is turned off in Settings. End this session, then continue it on Ask me."). A project with `noYolo` refuses it in both directions (409
   `project_no_yolo`), also before anything is stopped, because either way starts the agent again. The switch is audited (`session-mode`, with `yolo`), and a YOLO switch to the
   OpenCode TUI also records a `yolo-launch` event like a launch when the switch request is answered (a switch settled
   later by a reconnect is not audited).
@@ -722,14 +723,14 @@ lost, so a session survives an upgrade or a reboot rather than asking for a new 
   so the connector drops OpenCode's `session/load` replay and adds a notice that the chat was restored. A reply that was
   running when the connector stopped was stopped; the chat starts idle and can be prompted again.
 - **The gates still apply.** The folder trust recorded at launch is re-checked, so a folder that gained `.opencode`
-  plugins is not reopened without a confirmation. YOLO is re-checked against the account and the machine's local switch,
-  and a chat whose YOLO is no longer allowed reopens asking. A missing or broken OpenCode installation, an unresolvable
+  plugins is not reopened without a confirmation. YOLO is re-checked against the machine's local switch: when that
+  is off, the chat reopens on Ask me. The setting and the project are asked before the next message, below. A missing or broken OpenCode installation, an unresolvable
   folder, or a disabled machine environment drops the record.
-- **The project's `noYolo` is asked before a restored YOLO chat works again.** A machine that connects as a new reet
+- **Allow YOLO in Settings and the project's `noYolo` are asked before a restored YOLO chat works again.** A machine that connects as a new reet
   process has its YOLO sessions marked (`terminal_sessions.yolo_recheck`); a dropped connection marks none. The next
-  message, queued message, steer or shared terminal view settles the mark first (`settleYoloRecheck`). A project that
-  allows YOLO only clears it. One that does not has the chat put on Ask me, with a notice in the chat, and what was asked
-  then goes ahead. When the setting cannot be read, or the machine does not confirm the change, nothing is sent and the
+  message, queued message, steer or shared terminal view settles the mark first (`settleYoloRecheck`). When both
+  allow YOLO it is only cleared. When either does not, the chat is put on Ask me, with a notice in the chat that names the
+  project, or else Settings, and what was asked then goes ahead. When either cannot be read, or the machine does not confirm the change, nothing is sent and the
   reason is given. A chat whose machine did not restart goes on as it was.
 - **Bounded and forgetful.** Records older than seven days are dropped, and a record that fails to reopen is retried at
   most three connector starts. A failed restore retains its conversation id so the person can explicitly try

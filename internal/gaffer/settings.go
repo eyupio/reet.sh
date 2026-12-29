@@ -203,6 +203,9 @@ type Service struct {
 	// checksDue is when GitHub is next asked about each delivery Gaffer waits
 	// on, by outcome and pipeline. reconciling guards it.
 	checksDue map[string]time.Time
+	// accepting is held from an acceptance's write until it is logged: the
+	// controller can move the pipeline on at once, and logs that after it.
+	accepting sync.Mutex
 	// outcomeRuns holds the outcomes being carried on right now, by ID.
 	outcomeRuns sync.Map
 	// endTried holds when ending a session last failed, by session ID.

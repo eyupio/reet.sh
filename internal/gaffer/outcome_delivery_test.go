@@ -1576,18 +1576,57 @@ func TestGafferTakesNoDeliveryDecisionWhenYouDecide(t *testing.T) {
 	r.s.StartGoalSupervisor()
 	in := verifyInput(r)
 	in.Automation = false
+	log := recordAudit(r.s)
 	created, err := r.s.CreateOutcome(r.p.UserID, in)
 	if err != nil {
 		t.Fatal(err)
 	}
-	driveStages(t, r, created.ID, func(p store.GafferOutcomeSession) bool {
+	// It is the person's from its arrival: never Gaffer's for a moment first, in which their decision would hide their wait.
+	p := driveStages(t, r, created.ID, func(p store.GafferOutcomeSession) bool {
 		return p.State == "ready_to_merge" || p.State == "delivery_review"
 	})
-	p := r.piece(t, created.ID, func(p store.GafferOutcomeSession) bool {
-		return p.State == "ready_to_merge" || strings.Contains(p.Note, "set to You decide")
-	})
+	if !strings.Contains(p.Note, "set to You decide") || p.GafferUntil != 0 {
+		t.Fatalf("on arrival: until %d note %q", p.GafferUntil, p.Note)
+	}
+	r.piece(t, created.ID, func(store.GafferOutcomeSession) bool { return log.toldThePerson() == 1 })
 	if p.State != "delivery_review" || p.DeliveryAccepted || len(p.Deliveries) != 0 || !strings.Contains(p.Note, "The verify stage has finished") || !strings.Contains(p.Note, "Nothing merges until you accept it.") {
 		t.Fatalf("Gaffer decided or the note is wrong: state %s note %q deliveries %+v", p.State, p.Note, p.Deliveries)
+	}
+}
+
+// The controller can move an accepted pipeline on before the acceptance is
+// logged. What it logs then still comes after it.
+func TestAnAcceptanceIsLoggedBeforeWhatFollowsIt(t *testing.T) {
+	r := outcomeFixture(t)
+	r.s.StartGoalSupervisor()
+	log := recordAudit(r.s)
+	created, err := r.s.CreateOutcome(r.p.UserID, deliveryInput(r, false))
+	if err != nil {
+		t.Fatal(err)
+	}
+	toReview(t, r, created.ID)
+	v := r.review(t, created.ID)
+	in := decisionFor(r.note(t, created.ID, v, 0, CriterionPassed, "Opened it.", 1), "accept", 2)
+	logged := 0
+	in.Log = func(d store.GafferDeliveryDecision) {
+		logged++
+		r.s.wakeOutcomes()
+		r.piece(t, created.ID, func(p store.GafferOutcomeSession) bool { return p.State == "ready_to_merge" })
+		time.Sleep(50 * time.Millisecond) // time enough to log it, were nothing in the way
+		r.s.audit(r.p.UserID, "accepted", nil)
+	}
+	for range 2 { // The same request again is answered, and not logged again.
+		if _, _, _, _, err := r.s.DecideDelivery(context.Background(), r.p.UserID, created.ID, "a", in); err != nil {
+			t.Fatal(err)
+		}
+	}
+	r.piece(t, created.ID, func(store.GafferOutcomeSession) bool {
+		return slices.ContainsFunc(log.lines(), func(l string) bool { return strings.HasPrefix(l, "gaffer-pipeline-waiting-merge") })
+	})
+	lines := log.lines()
+	at := slices.Index(lines, "accepted")
+	if logged != 1 || at < 0 || at+1 >= len(lines) || !strings.HasPrefix(lines[at+1], "gaffer-pipeline-waiting-merge") {
+		t.Fatalf("logged %d times: %q", logged, lines)
 	}
 }
 

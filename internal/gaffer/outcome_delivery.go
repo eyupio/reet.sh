@@ -1492,6 +1492,10 @@ type DeliveryDecisionInput struct {
 	// ByMCP marks a decision an MCP connection made, which is held to the
 	// send-back limit. It is never read from a request body.
 	ByMCP bool `json:"-"`
+	// Log writes the decision to the activity log once it is recorded: an
+	// acceptance before the pipeline's next step is logged, a send-back once
+	// the session it left is ended. A repeat is not logged.
+	Log func(store.GafferDeliveryDecision) `json:"-"`
 }
 
 // by is who sends the pipeline back with this decision.
@@ -1725,6 +1729,11 @@ func (s *Service) DecideDelivery(ctx context.Context, uid int64, id, key string,
 		trimDeliveries(row)
 		reviewTaken(row)
 	}
+	log := func() {
+		if err == nil && in.Log != nil {
+			in.Log(decision)
+		}
+	}
 	if in.Decision == "send_back" {
 		if notes == "" && len(decision.Failed) == 0 {
 			return o, DeliveryReviewView{}, none, false, invalid("notes", "Say what needs to change, or record which criterion needs work, before sending this back.")
@@ -1742,8 +1751,10 @@ func (s *Service) DecideDelivery(ctx context.Context, uid int64, id, key string,
 		}
 		words := sentBackWords(view, notes)
 		_, err = s.sendPipelineBack(uid, id, key, decision.Stage, in.by(), func(string) string { return words }, check, record, nil)
+		log()
 	} else {
 		var refused error
+		s.accepting.Lock()
 		_, err = s.outcomeStep(uid, id, func(o *store.GafferOutcome) bool {
 			refused = nil
 			for i := range o.Sessions {
@@ -1772,6 +1783,8 @@ func (s *Service) DecideDelivery(ctx context.Context, uid int64, id, key string,
 		if refused != nil {
 			err = refused
 		}
+		log()
+		s.accepting.Unlock()
 	}
 	if errors.Is(err, errDeliveryReplay) {
 		return replay()

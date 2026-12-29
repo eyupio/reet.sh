@@ -1,5 +1,8 @@
 # Handoff: "No YOLO in this project", then the next roadmap slice
 
+**Done.** Both pull requests merged (#1447, #1448). The live handoff is [next-slice.md](next-slice.md); the two candidates in
+section 5 here are still unbuilt.
+
 Written 28 December 2026 for the session that takes over. Nothing in it is built yet. Everything needed is in this file. Check anything here against the code before relying on it: line numbers are from `2cdd415c`.
 
 ## 1. What the owner asked for

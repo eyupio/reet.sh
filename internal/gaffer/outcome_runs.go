@@ -1850,7 +1850,9 @@ func (s *Service) advancePipeline(ctx context.Context, o store.GafferOutcome, it
 	verified := item.Stage < len(item.Stages) && item.Stages[item.Stage].Kind == "verify" && item.Stages[item.Stage].State == "done"
 	review := func(more func(*store.GafferOutcomeSession)) bool {
 		note, until := deliveryWaitNote, int64(0)
-		if verified {
+		if verified && !deliveryAutomation(o, item) {
+			note = youDecideNote // The person's from its arrival, and logged as that.
+		} else if verified {
 			// Written with the arrival, so a controller that stops before it decides takes it up again.
 			note, until = deliveryLookNote, time.Now().Add(checksWait).UnixMilli()
 		}
@@ -1861,7 +1863,7 @@ func (s *Service) advancePipeline(ctx context.Context, o store.GafferOutcome, it
 				more(row)
 			}
 		})
-		if ok && wrote && verified {
+		if ok && wrote && until > 0 {
 			s.verifyDecides(ctx, uid, o.ID, item.Key, false)
 		}
 		return ok

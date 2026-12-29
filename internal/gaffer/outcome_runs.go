@@ -1075,6 +1075,7 @@ func (s *Service) outcomeView(o store.GafferOutcome) store.GafferOutcome {
 }
 
 const stoppedFirstNote = "Not started: this outcome was stopped first."
+const stoppedBeforeNextNote = "Stopped before its next stage. Its session keeps running; look after it from the floor."
 
 // settleStoppedOutcome gives every pipeline of an outcome the controller is
 // no longer starting the state the person is shown for it. It is applied to
@@ -1083,14 +1084,19 @@ const stoppedFirstNote = "Not started: this outcome was stopped first."
 // starts: a pipeline that was waiting when they stopped the outcome stays
 // not started until they try that one again.
 func settleStoppedOutcome(o *store.GafferOutcome) (changed bool) {
-	if o.State == "starting" {
-		return false
-	}
 	for i := range o.Sessions {
 		item := &o.Sessions[i]
 		switch {
+		// The person's stop as saved until December 2026, which looks like a stage that could not start. Corrected also
+		// while another pipeline has set the outcome going again.
+		case item.State == "unfollowed" && item.SessionID == "" && item.Note == stoppedBeforeNextNote:
+			item.State, item.Note = "cancelled", stoppedFirstNote
+		case o.State == "starting":
+			continue
+		case item.State == "advancing" && item.SessionID == "":
+			item.State, item.Note = "cancelled", stoppedFirstNote
 		case item.State == "advancing":
-			item.State, item.Note = "unfollowed", "Stopped before its next stage. Its session keeps running; look after it from the floor."
+			item.State, item.Note = "unfollowed", stoppedBeforeNextNote
 		case (item.State == "waiting" || item.State == "starting") && item.SessionID == "":
 			item.State, item.Note = "cancelled", stoppedFirstNote
 			if item.UnsureRequest != "" {
@@ -1521,6 +1527,10 @@ func setOutcomeSession(key, state, note string, wrote *bool, more func(*store.Ga
 				o.Sessions[i].State, o.Sessions[i].Note, o.Sessions[i].UpdatedAt = state, note, time.Now().UnixMilli()
 				if more != nil {
 					more(&o.Sessions[i])
+				}
+				// The person stopped it before the refusal arrived: it does not wait for them.
+				if o.State == "stopped" && CouldNotStart(o.Sessions[i]) {
+					o.Sessions[i].State = "cancelled"
 				}
 				*wrote = true
 				return true

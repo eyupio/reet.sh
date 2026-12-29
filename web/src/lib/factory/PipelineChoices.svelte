@@ -150,7 +150,7 @@
     try {
       const after = (await checkGafferPipelineLaunch(latest(record), piece.key)).sessions.find(p => p.key === piece.key)
       signalAttentionChanged()
-      onnotice(after && (after.state === 'failed' || after.state === 'unfollowed') ? `“${piece.title}”: ${after.note}` : `“${piece.title}” did start. Gaffer is following it.`)
+      onnotice(after && ['failed', 'unfollowed', 'cancelled'].includes(after.state) ? `“${piece.title}”: ${after.note}` : `“${piece.title}” did start. Gaffer is following it.`)
     } catch (e) { fail(e, 'The machine was not checked.') }
     busy = false
     await onchanged()
@@ -274,7 +274,7 @@
     const now = latest(approved.record), piece = now.sessions.find(p => p.key === approved!.key)
     // The page's record may still be the one from before the approval: a read can fail or be overtaken.
     if (now.revision < approved.record.revision) return
-    if (!piece?.mergeApproved || ['done', 'failed', 'unfollowed'].includes(piece.state)) { approved = null; onnotice('') }
+    if (!piece?.mergeApproved || ['done', 'failed', 'unfollowed', 'cancelled'].includes(piece.state)) { approved = null; onnotice('') }
   })
   async function approve() {
     if (!merging || busy) return

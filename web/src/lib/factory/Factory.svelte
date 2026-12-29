@@ -37,7 +37,7 @@
   import PipelineDetail, { type DetailActions, type DetailHelpers } from './PipelineDetail.svelte'
   import StagePanel from './StagePanel.svelte'
   import PipelineChoices, { mergesByItself, sessionHref, short, usable } from './PipelineChoices.svelte'
-  import { addOnYoloWhy, askMeInstead, askMeNote, factoryItems, inSection, uncertain, unwatched, sectionSummary, yoloOwners as yoloOwnersOf, type FactoryItem, type FactorySection } from './factoryList'
+  import { addOnYoloWhy, askMeInstead, askMeNote, couldNotStart, factoryItems, inSection, uncertain, unwatched, sectionSummary, yoloOwners as yoloOwnersOf, type FactoryItem, type FactorySection } from './factoryList'
   import { yoloRule } from '../vmHost'
   import { pipelineStart } from './pipelineStart'
   import { readSections, writeSections } from './sectionMemory'
@@ -354,8 +354,9 @@
       else { chosenId = ''; address({ pipeline: null }, ''); void tick().then(focusFirst) }
     }
   }
-  // Every finished outcome in view, archived in turn: there is no request that takes several.
-  const clearable = $derived(listed.filter(record => !record.archivedAt && outcomeFinished(record) && !record.sessions.some(piece => unwatched(piece) || uncertain(piece))))
+  // Every finished outcome in view, archived in turn: there is no request that takes several. One with a pipeline that
+  // could not start waits for the person, so it is left out.
+  const clearable = $derived(listed.filter(record => !record.archivedAt && outcomeFinished(record) && !record.sessions.some(piece => unwatched(piece) || uncertain(piece) || !piece.archivedAt && couldNotStart(piece))))
   async function archiveFinished() {
     if (busy) return
     busy = true; notice = ''; bad = false
@@ -597,6 +598,7 @@
   const projectCounts = $derived.by(() => {
     const counts = new Map<string, { waiting: number; working: number }>()
     for (const item of factoryItems(floor, byConversation, new Set(held.keys()), machinesAway)) {
+      if (item.archived) continue
       const count = counts.get(item.projectId) ?? { waiting: 0, working: 0 }
       if (item.section === 'waiting') count.waiting++; else if (item.section === 'working') count.working++
       counts.set(item.projectId, count)

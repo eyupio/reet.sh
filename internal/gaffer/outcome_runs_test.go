@@ -1726,7 +1726,9 @@ func TestAStoppedOutcomeThatReadsFinishedCanBeArchivedAndDeleted(t *testing.T) {
 				t.Fatal(err)
 			}
 			close(r.starter.hold)
-			r.piece(t, created.ID, func(p store.GafferOutcomeSession) bool { return p.State == "failed" })
+			r.piece(t, created.ID, func(p store.GafferOutcomeSession) bool {
+				return p.State == "cancelled" && strings.Contains(p.Note, "No agent of that name")
+			})
 			view, err := r.s.Outcome(r.p.UserID, created.ID)
 			if err != nil || !view.Finished() || view.Sessions[1].State != "cancelled" {
 				t.Fatalf("the stopped outcome as the page reads it: %+v %v", view, err)

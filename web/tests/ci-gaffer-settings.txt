@@ -11,7 +11,7 @@ gaffer-floor 54
 gaffer-outcome 273
 factory-pieces 210
 factory-issues 13
-gaffer-factory 312
+gaffer-factory 322
 gaffer-factory-session 12
 gaffer-context 42
 factory-delivery 211
@@ -19,6 +19,6 @@ work-order 255
 pathways 261
 pathways-choice 244
 home-followups 28
-home-waiting 140
+home-waiting 144
 gaffer-widget-ux 64
 launcher-rows 6

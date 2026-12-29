@@ -211,6 +211,10 @@ func mcpNeeds(o store.GafferOutcome, piece store.GafferOutcomeSession, goal *sto
 	if gaffer.Uncertain(piece) {
 		return "not sure it started: check the machine with reet_check_pipeline_launch"
 	}
+	// The page lists it under what waits: only the person tries it again or leaves it. Put away, it needs nobody.
+	if o.ArchivedAt == 0 && piece.ArchivedAt == 0 && gaffer.CouldNotStart(piece) {
+		return strings.TrimSuffix("failed: "+truncate(piece.Note, 120), ": ")
+	}
 	switch piece.State {
 	case "delivery_review":
 		return "delivery review"
@@ -221,9 +225,6 @@ func mcpNeeds(o store.GafferOutcome, piece store.GafferOutcomeSession, goal *sto
 		if piece.Place == "after" && strings.HasPrefix(piece.Note, "Blocked: ") {
 			return truncate(piece.Note, 120)
 		}
-	case "failed":
-		// The page lists it under what waits: only the person tries it again or leaves it.
-		return strings.TrimSuffix("failed: "+truncate(piece.Note, 120), ": ")
 	}
 	if piece.State != "following" || goal == nil || goal.State != "needs_user" && goal.State != "limit" {
 		return ""
@@ -1207,7 +1208,7 @@ func (s *server) runMCPFactory(ctx context.Context, access mcpAccess, name strin
 		for _, piece := range o.Sessions {
 			switch {
 			case piece.Key != key:
-			case piece.State == "failed" || piece.State == "unfollowed":
+			case piece.State == "failed" || piece.State == "unfollowed" || piece.State == "cancelled":
 				note = piece.Note + " " + note
 			default:
 				note = "The launch did start its session, which still runs: reet takes it up rather than start a second. " + note

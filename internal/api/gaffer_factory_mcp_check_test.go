@@ -61,3 +61,24 @@ func TestFactoryMCPChecksALaunchItIsNotSureStartedBeforeTryingAgain(t *testing.T
 		t.Fatalf("retry after the check: %v %v", out, err)
 	}
 }
+
+// Checked after the person stopped its outcome, a launch that started nothing leaves the pipeline stopped, and the
+// answer does not say that it started.
+func TestFactoryMCPCheckOfAStoppedPipelineDoesNotSayItStarted(t *testing.T) {
+	t.Parallel()
+	s, user, write := factoryMCPFixture(t)
+	o := factoryRecord(t, s, user.ID, "e", "unfollowed", func(p *store.GafferOutcomeSession) { p.Stage, p.UnsureRequest = 1, strings.Repeat("9", 32) })
+	if _, err := s.st.UpdateGafferOutcomeFor(user.ID, o.ID, o.Revision, func(o *store.GafferOutcome) bool { o.State = "stopped"; return true }); err != nil {
+		t.Fatal(err)
+	}
+	out, err := s.executeMCPFactory(context.Background(), write, "reet_check_pipeline_launch", map[string]any{"outcome_id": o.ID, "pipeline": "a"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if note, _ := out["note"].(string); !strings.HasPrefix(note, "Not started: the machine started no session") || strings.Contains(note, "did start") {
+		t.Fatalf("the check's answer: %q", note)
+	}
+	if now, err := s.st.GafferOutcomeFor(user.ID, o.ID); err != nil || now.Sessions[0].State != "cancelled" || now.Sessions[0].UnsureRequest != "" {
+		t.Fatalf("after the check: %+v %v", now.Sessions[0], err)
+	}
+}

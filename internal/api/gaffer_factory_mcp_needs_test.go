@@ -100,6 +100,45 @@ func TestFactoryMCPListSaysWhichPipelinesNeedThePerson(t *testing.T) {
 	}
 }
 
+// A pipeline whose stage could not start waits for the person, whichever stage it was, until it is put away.
+func TestFactoryMCPSaysAStageThatCouldNotStartWaitsForThePerson(t *testing.T) {
+	t.Parallel()
+	s, user, write := factoryMCPFixture(t)
+	const note = "The merge stage was not started: That machine could not start the session."
+	for i, c := range []struct {
+		state, away, needs, progress string
+	}{
+		{"unfollowed", "", "failed: " + note, "waiting_for_you"},
+		{"unfollowed", "pipeline", "", "stopped"},
+		{"unfollowed", "outcome", "", "stopped"},
+		{"failed", "pipeline", "", "stopped"},
+		{"failed", "outcome", "", "stopped"},
+		{"cancelled", "", "", "stopped"},
+	} {
+		o := factoryRecord(t, s, user.ID, string("abcdef"[i]), c.state, func(p *store.GafferOutcomeSession) { p.Stage, p.Note = 1, note })
+		if _, err := s.st.UpdateGafferOutcomeFor(user.ID, o.ID, o.Revision, func(o *store.GafferOutcome) bool {
+			switch c.away {
+			case "pipeline":
+				o.Sessions[0].ArchivedAt = 5000
+			case "outcome":
+				o.ArchivedAt = 5000
+			}
+			return c.away != ""
+		}); err != nil {
+			t.Fatal(err)
+		}
+		out, err := s.executeMCPFactory(context.Background(), write, "reet_get_factory_outcome", map[string]any{"outcome_id": o.ID})
+		if err != nil {
+			t.Fatal(err)
+		}
+		row := out["outcome"].(map[string]any)
+		needs, _ := pipelinesOf(t, row)[0]["needs"].(string)
+		if needs != c.needs || row["progress"] != c.progress || (row["needs_you"] == true) != (c.needs != "") {
+			t.Errorf("%s, put away %q: needs %q, progress %v, needs_you %v", c.state, c.away, needs, row["progress"], row["needs_you"])
+		}
+	}
+}
+
 // The stored state reads "settled" whatever the pipelines are doing; progress
 // says where the outcome stands.
 func TestFactoryMCPProgressTellsRunningFromFinished(t *testing.T) {
@@ -109,7 +148,12 @@ func TestFactoryMCPProgressTellsRunningFromFinished(t *testing.T) {
 	want := map[string]string{"following": "working", "done": "finished", "unfollowed": "stopped", "failed": "waiting_for_you", "ready_to_merge": "waiting_for_you"}
 	ids := map[string]string{}
 	for i, state := range []string{"following", "done", "unfollowed", "failed", "ready_to_merge"} {
-		ids[factoryRecord(t, s, user.ID, string("abcdef"[i]), state, nil).ID] = state
+		ids[factoryRecord(t, s, user.ID, string("abcdef"[i]), state, func(p *store.GafferOutcomeSession) {
+			if state == "unfollowed" {
+				// With no session it would be a stage that could not start.
+				p.SessionID = strings.Repeat("7", 32)
+			}
+		}).ID] = state
 	}
 	out, err := s.executeMCPFactory(ctx, write, "reet_list_factory", map[string]any{})
 	if err != nil || len(out["items"].([]any)) != len(want) {

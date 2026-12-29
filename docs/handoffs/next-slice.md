@@ -25,9 +25,8 @@ Merged in the last session, newest first:
 | #1451, #1450 | a later stage that could not start waits for the person; a stopped merge approval is asked for again |
 | #1448, #1447 | No YOLO in this project |
 
-- main is at `9649c55c` (#1460). All its checks and its binary release passed on 29 December 2026; its image was still being
-  published when this was written. Look before relying on it. dev.reet.sh ran `9c58b1b9` (#1459) then
-  (`curl https://dev.reet.sh/api/version`), and can move to `9649c55c` once that image is out.
+- main was green at `9649c55c` (#1460) on 29 December 2026, image and binary release included. dev.reet.sh ran `9c58b1b9`
+  (#1459) then (`curl https://dev.reet.sh/api/version`), and can move to `9649c55c`.
 - #1393 ("Leave microVM projects out of start choices") is open, conflicts with main, and is not ours. Look at it
   before changing the start dialog.
 

@@ -104,7 +104,9 @@ func (s *Service) auditPipeline(o store.GafferOutcome, key string) {
 		if row.SessionID != "" && row.State != "done" {
 			detail["session"] = row.SessionID
 		}
+		s.accepting.Lock() // An acceptance written before this step is logged before it.
 		s.audit(o.OwnerID, action, detail)
+		s.accepting.Unlock()
 		return
 	}
 }

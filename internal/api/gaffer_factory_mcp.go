@@ -1135,7 +1135,10 @@ func (s *server) runMCPFactory(ctx context.Context, access mcpAccess, name strin
 		whole := func(key string) int { n, _ := args[key].(float64); return int(n) }
 		recorded := false
 		o, _, _, recorded, err = s.gafferProviders.DecideDelivery(ctx, uid, id, key, gaffer.DeliveryDecisionInput{RequestID: str("request_id"), Decision: str("decision"),
-			CriteriaRevision: whole("criteria_revision"), ReviewRevision: whole("review_revision"), Commit: str("commit"), Statuses: statuses, Notes: str("notes"), Stage: str("stage"), Confirmed: true, ByMCP: true})
+			CriteriaRevision: whole("criteria_revision"), ReviewRevision: whole("review_revision"), Commit: str("commit"), Statuses: statuses, Notes: str("notes"), Stage: str("stage"), Confirmed: true, ByMCP: true,
+			Log: func(d store.GafferDeliveryDecision) {
+				s.event(uid, "mcp", "mcp-factory-control", "", map[string]any{"connection": access.Connection.Name, "tool": name, "outcome": id, "pipeline": key, "decision": d.Decision})
+			}})
 		if err == nil && !recorded {
 			applied, unchanged = false, "this request_id already recorded this decision"
 		}
@@ -1160,9 +1163,6 @@ func (s *server) runMCPFactory(ctx context.Context, access mcpAccess, name strin
 	if choseCrew {
 		detail["chose_crew"] = true
 	}
-	if name == "reet_decide_delivery" {
-		detail["decision"] = str("decision")
-	}
 	if changed != nil {
 		detail["stage"] = str("stage")
 		if name == "reet_choose_stage_skill" {
@@ -1177,7 +1177,9 @@ func (s *server) runMCPFactory(ctx context.Context, access mcpAccess, name strin
 			}
 		}
 	}
-	s.event(uid, "mcp", "mcp-factory-control", "", detail)
+	if name != "reet_decide_delivery" { // Logged as it was recorded.
+		s.event(uid, "mcp", "mcp-factory-control", "", detail)
+	}
 	if mcpControllerActs[name] {
 		s.gafferProviders.ControllerActed(uid, id, key, access.Connection.ID)
 	}

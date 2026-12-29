@@ -26,6 +26,9 @@ var checksEvery = time.Minute
 // Gaffer looks once more before it accepts.
 const checksDoneNote = "Delivery review. The checks GitHub lists have passed. Gaffer looks once more in about a minute, in case another check starts, and then decides. You can accept the delivery or send it back now."
 
+// youDecideNote is a delivery from a verify stage on an outcome Gaffer does not decide.
+const youDecideNote = "Delivery review. The verify stage has finished, but this outcome is set to You decide, so the delivery waits for you. Nothing merges until you accept it."
+
 // gafferDecides reports whether a delivery in review is still Gaffer's to
 // decide: within its hour, on an outcome that is not stopped and that Gaffer decides.
 func gafferDecides(o store.GafferOutcome, item store.GafferOutcomeSession) bool {
@@ -147,7 +150,7 @@ func (s *Service) verifyDecides(ctx context.Context, uid int64, id, key string, 
 		leave(deliveryWaitNote)
 		return
 	case !deliveryAutomation(o, item):
-		leave("Delivery review. The verify stage has finished, but this outcome is set to You decide, so the delivery waits for you. Nothing merges until you accept it.")
+		leave(youDecideNote)
 		return
 	}
 	// Past the hour GitHub is read once more, to say why the delivery is the person's.
@@ -247,6 +250,7 @@ func (s *Service) verifyDecides(ctx context.Context, uid int64, id, key string, 
 		}
 		decision.Decision, decision.Notes = "accept", "Every criterion passed in the verify stage"+checks+"."
 		accepted := false
+		s.accepting.Lock()
 		_, err := s.outcomeStep(uid, id, func(o *store.GafferOutcome) bool {
 			accepted = false
 			for i := range o.Sessions {
@@ -265,6 +269,7 @@ func (s *Service) verifyDecides(ctx context.Context, uid int64, id, key string, 
 		if err == nil && accepted {
 			audit("gaffer-delivery-accepted")
 		}
+		s.accepting.Unlock()
 		s.wakeOutcomes()
 	case len(failed) > 0 && item.VerifyRounds < maxVerifyRounds && maySendBack:
 		decision.Notes = "The verify stage found " + criteriaNamed(failed) + " needing work. Round " + strconv.Itoa(item.VerifyRounds+1) + " of " + strconv.Itoa(maxVerifyRounds) + "."

@@ -353,6 +353,13 @@ test('a stage its project refused on YOLO is offered on Ask me, never while its 
     [run, stopped({ unsureRequest: 'r1' }), no], [run, stopped({ state: 'unfollowed', sessionId: 's1' }), no], [run, stopped({ state: 'cancelled' }), no],
     [run, stopped({ state: 'following' }), no], [run, stopped({ stages: [{ ...stage, state: 'done' }] }), no], [{ ...run, archivedAt: 1 }, stopped(), no], [run, stopped({ archivedAt: 1 }), no],
   ]) assert.equal(f.askMeInstead(record, one, project), false)
+  // Settings counts as the project does, but only once it is known to be off.
+  assert.equal(f.askMeInstead(run, stopped(), {}, false), true)
+  assert.equal(f.askMeInstead(run, stopped(), undefined, false), true)
+  assert.equal(f.askMeInstead({}, stopped(), {}, false), false)
+  assert.equal(f.askMeInstead(run, stopped(), {}, true), false)
+  assert.equal(f.askMeInstead(run, stopped(), {}, undefined), false)
+  assert.equal(f.askMeInstead(run, stopped(), no, true), true)
 })
 
 test('Continue on Ask me says when it changes more than the stage', () => {

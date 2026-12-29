@@ -232,6 +232,10 @@ func init() {
 func outcomeFixture(t *testing.T) *outcomeRig {
 	t.Helper()
 	s, st, p := settingsFixture(t)
+	// An absent setting is off, and most runs on YOLO here are not about it.
+	if err := st.SetSetting("terminal_allow_yolo", "1"); err != nil {
+		t.Fatal(err)
+	}
 	rig := &outcomeRig{}
 	provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if rig.reply == nil {

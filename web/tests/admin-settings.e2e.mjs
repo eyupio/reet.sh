@@ -106,7 +106,7 @@ try {
     })
 
     await page.getByRole('checkbox', { name: 'Allow YOLO' }).check()
-    await expect(page.getByText('YOLO is allowed for this account.', { exact: true })).toBeVisible()
+    await expect(page.getByText('YOLO is allowed on this server.', { exact: true })).toBeVisible()
     expect(calls.yolo).toEqual([{ allowed: true }])
 
     await page.getByRole('checkbox', { name: 'Clean up after a worktree is removed (update main, prune merged branches)' }).check()

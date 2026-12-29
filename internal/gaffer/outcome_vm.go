@@ -133,6 +133,10 @@ func (s *Service) prepareVM(ctx context.Context, o store.GafferOutcome, item sto
 		return o, item, false, true
 	}
 	defer s.vmMake.Unlock()
+	// Asked once there is room, so that a pipeline still waiting for it goes on waiting.
+	if refused, proceed := s.startsOnYolo(o, item); refused {
+		return o, item, false, proceed
+	}
 	preparing := store.GafferPipelineVM{Host: o.AgentID, Name: resume, State: "preparing"}
 	if !set(item.State, "Making this pipeline's microVM…", &preparing) {
 		// Stopped by the person meanwhile, or the store failed.

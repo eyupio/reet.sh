@@ -682,3 +682,247 @@ func TestAPipelineInItsMicroVMIsJudgedByWhereThatCameFrom(t *testing.T) {
 		r.noYolo(t, tc.held.ID, false)
 	}
 }
+
+// allowYolo saves the Allow YOLO setting.
+func (r *outcomeRig) allowYolo(t *testing.T, v string) {
+	t.Helper()
+	if err := r.st.SetSetting("terminal_allow_yolo", v); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// unreadSetting makes only the Allow YOLO setting unreadable, until the answer is called.
+func (r *outcomeRig) unreadSetting(t *testing.T) (readable func()) {
+	t.Helper()
+	exec := func(statements string) {
+		t.Helper()
+		db, err := sql.Open("sqlite", "file:"+filepath.Join(r.st.Dir(), "reet.db")+"?_pragma=busy_timeout(5000)")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer db.Close()
+		if _, err = db.Exec(statements); err != nil {
+			t.Fatal(err)
+		}
+	}
+	exec(`BEGIN IMMEDIATE; ALTER TABLE settings RENAME TO settings_away;
+		CREATE VIEW settings AS SELECT key, CASE key WHEN 'terminal_allow_yolo' THEN NULL ELSE value END AS value FROM settings_away; COMMIT`)
+	return func() {
+		t.Helper()
+		exec(`BEGIN IMMEDIATE; DROP VIEW settings; ALTER TABLE settings_away RENAME TO settings; COMMIT`)
+	}
+}
+
+// Allow YOLO turned off in Settings while a stage works is as No YOLO in the project: that stage finishes, the next is
+// not even asked for, and it goes on once it is on Ask me.
+func TestTheNextStageIsNotStartedOnYoloOnceSettingsForbidsIt(t *testing.T) {
+	r := outcomeFixture(t)
+	o, code := yoloRun(t, r)
+	r.allowYolo(t, "0")
+	if !r.s.sessionRunning(r.p.UserID, code.SessionID) {
+		t.Fatal("the running stage was ended")
+	}
+	r.s.stageHandedOver(r.p.UserID, code.ConversationID, "The endpoint is written.", "gaffer")
+	const want = "The review stage was not started: YOLO is turned off in Settings. Set this stage to Ask me, then try again."
+	refused := func() {
+		t.Helper()
+		if p := r.piece(t, o.ID, stopped); p.State != "unfollowed" || p.Note != want || p.UnsureRequest != "" || p.Stages[0].State != "done" {
+			t.Fatalf("%s %q", p.State, p.Note)
+		}
+		r.startsNothingMore(t, 1)
+	}
+	refused()
+	r.retry(t, o.ID)
+	refused()
+	if _, _, err := setStageMode(t, r, o.ID, "a", 1, "ask"); err != nil {
+		t.Fatal(err)
+	}
+	r.retry(t, o.ID)
+	r.piece(t, o.ID, func(p store.GafferOutcomeSession) bool { return p.Stage == 1 && isFollowed(p) })
+	if asked := r.starter.asked(); len(asked) != 2 || asked[1].Yolo {
+		t.Fatalf("tried again: %+v", asked)
+	}
+}
+
+func TestNoMicroVMIsMadeOnceSettingsForbidsYolo(t *testing.T) {
+	r := outcomeFixture(t)
+	vms := &vmsFake{known: true, free: 5}
+	r.s.SetPipelineVMs(vms)
+	r.s.goalCancel = func() {}
+	hub, err := r.st.CreateFolderProjectFor(r.p.UserID, store.FolderProject{Host: r.project.Host, Dir: "/work/hub", Name: "hub", IsRepo: true, Origin: "acme/hub"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	in := pipelineInput(r, false)
+	in.ProjectID, in.Yolo, in.EachInVM = hub.ID, true, true
+	o, err := r.s.CreateOutcome(r.p.UserID, in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.allowYolo(t, "0")
+	_, err = r.s.DryRunOutcome(r.p.UserID, in)
+	wantSaid(t, err, "YOLO is turned off in Settings. Choose Ask me under Approvals.")
+	r.s.runOutcomeSession(t.Context(), o, o.Sessions[0])
+	p := mustOutcome(t, r, o.ID).Sessions[0]
+	if vms.made != 0 || p.VM != nil || p.State != "failed" || p.Note != "Not started: YOLO is turned off in Settings. Set this stage to Ask me, then try again." || len(r.starter.asked()) != 0 {
+		t.Fatalf("%d microVMs made: %s %q", vms.made, p.State, p.Note)
+	}
+}
+
+// What would end a session to start again, add work or put a stage on YOLO is refused before it changes anything. A
+// project that forbids YOLO too is named first, as it was.
+func TestNothingIsChangedToRunOnYoloOnceSettingsForbidsIt(t *testing.T) {
+	r := outcomeFixture(t)
+	o, code := yoloRun(t, r)
+	r.needsThePerson(t, code.ConversationID)
+	o, _, err := setStageMode(t, r, o.ID, "a", 1, "ask")
+	if err != nil {
+		t.Fatal(err)
+	}
+	add := AddPipelinesInput{Confirmed: true, Sessions: []OutcomeSession{{Title: "Export history", Prompt: "Add an export history page."}}}
+	r.allowYolo(t, "0")
+	for _, tc := range []struct {
+		noYolo bool
+		who    string
+	}{{false, "YOLO is turned off in Settings"}, {true, "billing does not allow YOLO"}} {
+		r.noYolo(t, r.project.ID, tc.noYolo)
+		_, err = r.s.RestartPipelineStage(r.p.UserID, o.ID, code.Key, code.SessionID, o.Revision)
+		wantSaid(t, err, tc.who+", and this stage would start again on it. Nothing was changed. Set the stage to Ask me first.")
+		_, err = r.s.AddPipelines(r.p.UserID, o.ID, add)
+		wantSaid(t, err, tc.who+", and this run is on it. Put the run on Ask me, then add them.")
+		_, _, err = setStageMode(t, r, o.ID, "a", 1, "")
+		wantSaid(t, err, tc.who+". Nothing was changed.")
+	}
+	if now := mustOutcome(t, r, o.ID); now.Revision != o.Revision || !r.s.sessionRunning(r.p.UserID, code.SessionID) || len(r.starter.closed()) != 0 {
+		t.Fatalf("changed all the same: %+v, ended %v", now.Sessions[0], r.starter.closed())
+	}
+}
+
+// A setting that could not be read is never taken for off, and never keeps work on YOLO.
+func TestYoloIsTurnedOffWhileTheSettingCannotBeRead(t *testing.T) {
+	r := outcomeFixture(t)
+	o, code := yoloRun(t, r)
+	r.needsThePerson(t, code.ConversationID)
+	o = r.settle(t, o.ID)
+	r.unreadSetting(t)
+	_, err := r.s.RestartPipelineStage(r.p.UserID, o.ID, code.Key, code.SessionID, o.Revision)
+	wantSaid(t, err, "reet could not read whether Settings allows YOLO, so nothing was changed. Try again.")
+	for _, step := range []func() error{
+		func() error { _, _, err := setStageMode(t, r, o.ID, "a", 1, "ask"); return err },
+		func() error { _, _, err := switchYolo(t, r, o.ID, false); return err },
+		func() error { _, _, err := setStageMode(t, r, o.ID, "a", 1, ""); return err },
+	} {
+		if err := step(); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// A pipeline in line is asked about when its turn comes, not while it waits: a setting off for a moment, or one failed
+// read, stops nothing.
+func TestAPipelineInLineIsAskedAboutYoloAtItsTurn(t *testing.T) {
+	line := func(t *testing.T) (*outcomeRig, store.GafferOutcomeSession, store.GafferOutcome) {
+		r := outcomeFixture(t)
+		r.atOnce(t, 1)
+		r.s.StartGoalSupervisor()
+		first := r.at(t, r.one(t, "First").ID, 0, isFollowed)
+		r.in.Yolo = true
+		second := r.one(t, "Second")
+		r.at(t, second.ID, 0, hasNoTurn)
+		return r, first, second
+	}
+	// Its controller looks again every 10 ms here, so it looks many times.
+	stillWaits := func(t *testing.T, r *outcomeRig, id string) {
+		t.Helper()
+		for range 20 {
+			time.Sleep(10 * time.Millisecond)
+			if p := mustOutcome(t, r, id).Sessions[0]; !hasNoTurn(p) {
+				t.Fatalf("no longer in line: %s %q", p.State, p.Note)
+			}
+		}
+	}
+	t.Run("off for a moment", func(t *testing.T) {
+		r, first, second := line(t)
+		r.allowYolo(t, "0")
+		stillWaits(t, r, second.ID)
+		r.allowYolo(t, "1")
+		r.needsThePerson(t, first.ConversationID)
+		r.at(t, second.ID, 0, isFollowed)
+		if asked := r.starter.asked(); len(asked) != 2 || !asked[1].Yolo {
+			t.Fatalf("started %+v", asked)
+		}
+	})
+	t.Run("off at its turn", func(t *testing.T) {
+		r, first, second := line(t)
+		r.allowYolo(t, "0")
+		stillWaits(t, r, second.ID)
+		r.needsThePerson(t, first.ConversationID)
+		if p := r.at(t, second.ID, 0, stopped); p.Note != "Not started: YOLO is turned off in Settings. Put this run on Ask me, then try again." {
+			t.Fatalf("%s %q", p.State, p.Note)
+		}
+		r.startsNothingMore(t, 1)
+		// It gave its place back.
+		r.in.Yolo = false
+		r.at(t, r.one(t, "Third").ID, 0, isFollowed)
+	})
+	t.Run("unreadable for a moment", func(t *testing.T) {
+		r, first, second := line(t)
+		readable := r.unreadSetting(t)
+		stillWaits(t, r, second.ID)
+		readable()
+		r.needsThePerson(t, first.ConversationID)
+		r.at(t, second.ID, 0, isFollowed)
+	})
+}
+
+// So it is for one that waits for a microVM place.
+func TestAPipelineWaitingForAMicroVMIsAskedAboutYoloOnceThereIsRoom(t *testing.T) {
+	r := outcomeFixture(t)
+	vms := &vmsFake{known: true, free: 0}
+	r.in.Yolo = true
+	o := eachInVM(t, r, vms)
+	waits := func(p store.GafferOutcomeSession) bool {
+		return strings.Contains(p.Note, "Waiting for a microVM place") && p.Place == ""
+	}
+	r.at(t, o.ID, 0, waits)
+	r.allowYolo(t, "0")
+	for range 20 {
+		time.Sleep(10 * time.Millisecond)
+		if p := mustOutcome(t, r, o.ID).Sessions[0]; stopped(p) {
+			t.Fatalf("no longer waits: %s %q", p.State, p.Note)
+		}
+	}
+	vms.mu.Lock()
+	vms.free = 1
+	vms.mu.Unlock()
+	if p := r.at(t, o.ID, 0, stopped); !strings.Contains(p.Note, "YOLO is turned off in Settings") || p.VM != nil {
+		t.Fatalf("%s %q, %+v", p.State, p.Note, p.VM)
+	}
+}
+
+// A worker out of its plan keeps its session while Settings forbids YOLO, and is switched once it is allowed again.
+func TestAWorkerIsNotSwitchedOnYoloWhileSettingsForbidsIt(t *testing.T) {
+	r := outcomeFixture(t)
+	in := pipelineInput(r, false)
+	in.Yolo, in.Automation = true, true
+	in.Sessions[0].Stages[0].Backup = &store.GafferStageAgent{Tool: "opencode", Model: "other/coder"}
+	r.s.StartGoalSupervisor()
+	created, err := r.s.CreateOutcome(r.p.UserID, in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	code := r.piece(t, created.ID, isFollowed)
+	o := r.settle(t, created.ID)
+	r.allowYolo(t, "0")
+	if err = r.st.AppendTerminalChatEventFor(r.p.UserID, code.SessionID, 1, time.Now().UnixMilli(), []byte(`{"kind":"status","state":"error","detail":"Free usage limit reached. Free models work in OpenCode."}`)); err != nil {
+		t.Fatal(err)
+	}
+	r.needsThePerson(t, code.ConversationID)
+	r.s.rebalanceStopped(t.Context())
+	if now := mustOutcome(t, r, o.ID); now.Revision != o.Revision || !r.s.sessionRunning(r.p.UserID, code.SessionID) {
+		t.Fatalf("changed all the same: %+v", now.Sessions[0])
+	}
+	r.allowYolo(t, "1")
+	r.s.rebalanceStopped(t.Context())
+	r.piece(t, o.ID, func(p store.GafferOutcomeSession) bool { return isFollowed(p) && p.SessionID != code.SessionID })
+}

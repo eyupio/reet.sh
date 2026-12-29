@@ -2026,9 +2026,6 @@ func (s *Service) runOutcomeSession(ctx context.Context, o store.GafferOutcome, 
 			return err == nil
 		}
 		if needsVM(o, item) {
-			if refused, proceed := s.startsOnYolo(o, item); refused {
-				return proceed
-			}
 			// Making a VM is the machine's work too, so it waits for the pipeline's turn.
 			placed, proceed := s.takePlace(ctx, o, item)
 			if !placed {
@@ -2278,10 +2275,6 @@ func (s *Service) runOutcomeSession(ctx context.Context, o store.GafferOutcome, 
 	// A session Gaffer has no room to follow is not started, or it would run
 	// with nobody looking after it. The pipeline waits for a goal to free a place.
 	if item.SessionID == "" && item.UnsureRequest == "" {
-		// Asked only here, past the merge gates: a merge stage that starts no agent runs nothing on YOLO.
-		if refused, proceed := s.startsOnYolo(o, item); refused {
-			return proceed
-		}
 		if active, err := s.store.ActiveGafferGoalsFor(uid); err == nil && active >= store.MaxActiveGafferGoals {
 			note := "Waiting for room: Gaffer follows at most " + strconv.Itoa(store.MaxActiveGafferGoals) + " sessions at once. This starts when one of them is finished, stopped or paused."
 			if item.Note != note {
@@ -2306,6 +2299,10 @@ func (s *Service) runOutcomeSession(ctx context.Context, o store.GafferOutcome, 
 			return true
 		}
 		if placed, proceed := s.takePlace(ctx, o, item); !placed {
+			return proceed
+		}
+		// Asked only here, past the merge gates: a merge stage that starts no agent runs nothing on YOLO.
+		if refused, proceed := s.startsOnYolo(o, item); refused {
 			return proceed
 		}
 	}

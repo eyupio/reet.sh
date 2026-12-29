@@ -1,10 +1,10 @@
-# Handoff: plan the Allow YOLO slice
+# Handoff: choose and plan the next slice
 
-Written 29 December 2026 for the session that takes over, and brought up to date the same day after MERGE-WAIT-4D merged.
+Written 29 December 2026, and brought up to date the same day after Factory asked Allow YOLO first
+([YOLO-SETTING-3B](log/YOLO-SETTING-3B.md)).
 
-**The owner has chosen the next slice: [Factory asks Allow YOLO first](#chosen-factory-asks-allow-yolo-first-stage-3b-small-to-medium).
-Plan it. Do not build it until they say so.** That section was read against the code at `9649c55c`. The other candidates were
-checked at `b828de08`. Check line numbers and claims again before relying on them.
+**The next slice is not chosen.** Offer the owner the candidates in section 3, the recommendation first. Do not build until they
+say so. The candidates were checked at `b828de08`. Check line numbers and claims again before relying on them.
 
 This file grants nothing. What may be built or merged is for the owner to say in the session that does the work.
 
@@ -14,6 +14,7 @@ Merged in the last session, newest first:
 
 | Pull request | What |
 | --- | --- |
+| #1462 | Factory asks Allow YOLO before it starts a stage, and offers Continue on Ask me (YOLO-SETTING-3B) |
 | #1460 | an approved merge GitHub keeps waiting can be sent back, and waits for you after an hour (MERGE-WAIT-4D) |
 | #1459, #1458 | another session's: sign-in after the Maintenance page, and the web client audit's findings |
 | #1457 | a start is refused when the crew puts a stage on an agent the machine does not have (CREW-CHECK-3B) |
@@ -25,8 +26,8 @@ Merged in the last session, newest first:
 | #1451, #1450 | a later stage that could not start waits for the person; a stopped merge approval is asked for again |
 | #1448, #1447 | No YOLO in this project |
 
-- main was green at `9649c55c` (#1460) on 29 December 2026, image and binary release included. dev.reet.sh ran `9c58b1b9`
-  (#1459) then (`curl https://dev.reet.sh/api/version`), and can move to `9649c55c`.
+- main was green at `46d7d2f6` (#1461) on 29 December 2026, image and binary release included. dev.reet.sh ran `9c58b1b9`
+  (#1459) then (`curl https://dev.reet.sh/api/version`), and can move to `46d7d2f6`.
 - #1393 ("Leave microVM projects out of start choices") is open, conflicts with main, and is not ours. Look at it
   before changing the start dialog.
 
@@ -34,76 +35,16 @@ Merged in the last session, newest first:
 
 1. Read this file, AGENTS.md, CONTRIBUTING.md, docs/roadmap.md, docs/handoffs/stage-4.md and stage-5.md.
 2. See that main is green at its head, image and binary release included. If it is not, find the cause first.
-3. Plan the chosen slice with a workflow: read the code, draft, then have others try to refute the draft. Prototype the server
-   part outside the branch if a claim needs proof.
+3. Have the owner choose the slice, then plan it with a workflow: read the code, draft, then have others try to refute
+   the draft. Prototype the server part outside the branch if a claim needs proof.
 4. Ask only the decisions that are the owner's, one at a time, the recommendation first. Then ask whether to build it. Do not
    build until they say so.
 
-To start the new session, the owner can say: "Read docs/handoffs/next-slice.md and plan the Allow YOLO slice."
+To start the new session, the owner can say: "Read docs/handoffs/next-slice.md and help me choose the next slice."
 
 ## 3. Candidates
 
 None needs a machine update or a migration unless it says so. All can be built and tested on fixtures.
-
-### Chosen: Factory asks Allow YOLO first (stage 3B, small to medium)
-
-**What happens now.** An owner or admin turns **Allow YOLO** off in Settings (`terminal_allow_yolo`, one switch for the whole
-server) while a run is on YOLO. Nothing starts on YOLO against the setting, because the launch itself asks
-(`internal/terminalbroker/broker.go`, `ErrYoloNotAllowed`). But the Factory finds out late:
-
-- The next stage is refused only at its launch. The page offers **Try again**, which is refused again, and not **Continue on
-  Ask me**, which it does offer when the project forbids YOLO.
-- **Run this stage again** ends the open session first and is then refused.
-- A pipeline with its own microVM has the VM made first.
-
-**Where the project's rule is asked today.** `yoloRefusal` (`internal/gaffer/outcome_no_yolo.go`) reads only the project's
-`noYolo`. Its callers:
-
-| Caller | When |
-| --- | --- |
-| `startsOnYolo` (`outcome_runs.go`, twice) | before a microVM is made, and before a session starts, after the merge gates |
-| `againOnYolo` (`outcome_manage.go` twice, `outcome_balance.go` twice) | before a stage's session is ended to start again |
-| the plan (`outcome_runs.go`), added pipelines (`outcome_manage.go`) | before anything is saved |
-| `SetOutcomeYolo`, `SetStageMode` (`outcome_decide.go`), an agent's request for YOLO (`outcome_approval.go`) | before the run or a stage goes on YOLO |
-
-The API asks the account's setting itself (`yoloSetting()` in `internal/api`) for a start, a template launch, putting a run or a
-stage on YOLO, the answer to an agent's request, and that request over MCP. It answers 403 `yolo_not_allowed`. It does not
-ask for **Follow the run** on a stage, nor for added pipelines.
-
-**Smallest fix, to be tested by the plan.**
-
-- Server: have `yoloRefusal` also read the setting, so all its callers follow. A setting that cannot be read is refused with
-  "Try again", as `yoloSettingOff` (`internal/terminalbroker/project_yolo.go`) does, and never taken for off.
-- API: add `yoloAllowed` to `GET /api/v2/gaffer/outcomes` (`gafferOutcomes` in `internal/api/gaffer_outcomes.go`).
-- Page: let `askMeInstead` (`web/src/lib/factory/factoryList.ts`) accept either reason. Factory reads `/api/v2/settings/yolo`
-  once, as it opens, so a later change is not seen. Home reads only the outcomes (`listGafferOutcomes`) and drops the rest of
-  the answer, so it must read the whole one (`readGafferFactory`).
-
-**Look out for**
-
-- **The sentences.** They say "<project> does not allow YOLO". The setting needs its own, naming Settings. The API's 403 must
-  still come first where it is given today.
-- **Turning YOLO off must always work**, also when the setting cannot be read. `SetStageMode` reads the rule for every mode
-  but `ask`, which includes **Follow the run** on a run that is not on YOLO.
-- **Merges.** The rule is asked after the merge gates on purpose: a merge that starts no agent runs nothing on YOLO.
-  `TestTheMergeGatesComeBeforeTheProjectsYoloSetting` holds that.
-- **A launch already sent is taken up**, though YOLO is off since (`TestALaunchInFlightIsTakenUpWhereYoloIsForbiddenSince`).
-- **Fixtures.** An absent setting means off. The `internal/gaffer` tests that run on YOLO never set it, so they will be refused
-  until their fixture turns it on. That is a fixture change, not a weaker test. Count them first.
-- `yoloRefusal` reads the store, so it is never asked inside a write.
-- A stage at work goes on. Whether an agent already running on YOLO should be stopped is not part of this slice.
-- `docs/factory.md` (Approvals) and [YOLO-RESTART-3B](log/YOLO-RESTART-3B.md) (last known gap) describe today's behaviour.
-
-**Tests to copy:** `internal/gaffer/outcome_no_yolo_test.go` has a case for each caller, and `web/tests/gaffer-factory.e2e.mjs`
-covers **Continue on Ask me** for a project (search for `noYolo:true`). `home-waiting` covers Home.
-
-**For the owner.**
-
-1. Should **Continue on Ask me** be the answer here too? Suggested: yes, the same button and words.
-2. Only if the plan finds it matters: when the setting is turned back on, should a stage that was refused go on by itself?
-   Suggested: no, it waits for the person, as every refused stage does.
-
-**Could go with it:** the Allow YOLO text in Settings, listed under the small ones.
 
 ### A backup the machine does not have (stage 3B, small)
 
@@ -135,8 +76,8 @@ launch. `raiseTier` on a send-back, and a stage edited on the page (`outcome_sta
 - **A restored chat still says YOLO when the machine's own switch is off** (very small, server). It asks first, so it is
   safe, but the label is wrong. `settleYoloRecheck` (`internal/terminalbroker/project_yolo.go`) should read the machine's
   reported ability too.
-- **The Allow YOLO text in Settings** (very small). It is one switch for the whole server but says "this account", and
-  "Each session still needs its own confirmation" is not true of a Factory run.
+- **By itself when green clears a merge stage's own Ask me** (very small, server) without asking whether YOLO is allowed
+  (`outcome_manage.go`). The start still refuses YOLO, so the stage only stops there.
 - **"Review the work order" in Start an agent on every page** (stage 2, small to medium, page only). Only Home passes
   `onhandoff`. Passing it is not enough: `App.svelte` also works out the layout and current tab from the address.
 

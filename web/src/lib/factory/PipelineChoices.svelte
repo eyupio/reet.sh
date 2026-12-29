@@ -207,7 +207,7 @@
     busy = false
     await onchanged()
   }
-  // A stage its project refused on YOLO goes on asking the person: it is put on Ask me, then tried again. What the first
+  // A stage refused on YOLO, by its project or Settings, goes on asking the person: it is put on Ask me, then tried again. What the first
   // step answered is kept, so a second press after the second one failed only tries again.
   let asking: Outcome | null = null
   async function askMe(record: Outcome, piece: GafferOutcomeSession) {

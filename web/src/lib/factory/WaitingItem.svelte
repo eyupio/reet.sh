@@ -35,7 +35,7 @@
     note?: string
     /** The outcome's run mode switch, drawn only on the one item the Factory page gives it. */
     yolo?: { on: boolean; partly: boolean; canTurnOn: boolean; why: string; run: (on: boolean) => void }
-    /** Its project does not allow the YOLO it would start on again: it is offered on Ask me instead of Try again. */
+    /** Its project or Settings does not allow the YOLO it would start on again: it is offered on Ask me instead of Try again. */
     askMe?: boolean
     /** What that does besides the stage itself (`askMeNote`), said on the item and linked to the button. */
     askMeNote?: string

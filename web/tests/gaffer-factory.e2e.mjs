@@ -1418,6 +1418,35 @@ try {
       expect(box.sent).toEqual([]);expect(w.errors).toEqual([])
     } finally { await w.context.close() }
   }
+  // Allow YOLO is off in Settings, and the project says nothing of it: a stage refused there goes on asking the person as
+  // well. The setting comes with the list, so a page that stays open follows it.
+  for(const [width,theme] of [[1440,'light'],[390,'dark']]){
+    const wide=width>=1100,y='7'.repeat(32),n='6'.repeat(32),note='Not started: YOLO is turned off in Settings. Set this stage to Ask me, then try again.'
+    const run=(id,yolo,row)=>({...outcomes[0],id,revision:1,objective:row.title,yolo,automation:yolo,decisions:[],sessions:[{key:'a',prompt:'p',updatedAt:now,stage:0,...row}]})
+    const box={allowed:false},records=[run(y,true,{title:'Ledger API',state:'failed',note,stages:[st('code','claude','','pending')]}),
+      run(n,false,{title:'Page tidy',state:'following',sessionId:'s2',conversationId:'2'.repeat(32),note:'The code stage is under way.',stages:[st('code','claude','','running',{sessionId:'s2'})]})]
+    const w=await openWorkspace(browser,{width,height:width<500?844:1100,theme,touch:width<500,terminalMachines:machines,routes:{...routesFor({}),
+      '/api/v2/settings/yolo':{allowed:true},'/api/v2/gaffer/goals':{goals:[goals[1]],readAt:now},'/api/v2/gaffer/outcomes':()=>({outcomes:records,yoloAllowed:box.allowed})}})
+    try {
+      const page=w.page,button=(within,name)=>within.getByRole('button',{name,exact:true}),bar=page.getByRole('group',{name:'What do you want to do?',exact:true})
+      const fits=async()=>expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(width)
+      await page.goto(base+(wide?'/':'/factory'))
+      const item=wide?page.getByRole('article').filter({has:page.getByRole('heading',{name:'Ledger API',exact:true})}):page.locator(`#pipeline-${y}-a`)
+      await expect(button(item,'Continue on Ask me')).toBeVisible();await expect(button(item,'Try again')).toHaveCount(0);await fits()
+      await page.screenshot({path:`${shots}/yolo-off-list-${width}-${theme}.png`,fullPage:true})
+      await page.goto(`${base}/factory?pipeline=${y}.a`)
+      await expect(button(bar,'Continue on Ask me')).toHaveClass(/primary/);await expect(page.getByText(note,{exact:true}).filter({visible:true}).first()).toBeVisible();await fits()
+      await page.screenshot({path:`${shots}/yolo-off-refused-${width}-${theme}.png`,fullPage:true})
+      // On a run that asks, YOLO cannot be chosen until Settings allows it, and then can without a reload.
+      await page.goto(`${base}/factory?pipeline=${n}.a`)
+      const approvals=page.getByRole('radiogroup',{name:'Approvals',exact:true}),yolo=approvals.getByRole('radio',{name:'YOLO',exact:true})
+      await expect(yolo).toBeDisabled();await expect(page.locator('.setting').filter({has:approvals})).toContainText('An owner or admin can allow YOLO for this account in Settings.')
+      box.allowed=true;await expect(yolo).toBeEnabled({timeout:15000})
+      await page.goto(`${base}/factory?pipeline=${y}.a`)
+      await expect(button(bar,'Try again')).toHaveClass(/primary/);await expect(button(bar,'Continue on Ask me')).toHaveCount(0)
+      expect(w.errors).toEqual([])
+    } finally { await w.context.close() }
+  }
   // How Gaffer works is set once for the account: looking after sessions is pre-approved, and pipelines do not merge by themselves, until changed.
   {
     const box={writes:[],merges:[],reviews:[],added:[],retries:[],moved:[],modes:[],told:[],back:[],who:[],crews:[]}

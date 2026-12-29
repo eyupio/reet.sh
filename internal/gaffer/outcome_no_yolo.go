@@ -25,8 +25,9 @@ func (s *Service) noYolo(o store.GafferOutcome, item store.GafferOutcomeSession)
 	return s.store.NoYoloProjectFor(o.OwnerID, agentID, projectID, dir)
 }
 
-// yoloRefusal is why a pipeline may not run on YOLO, or "" when it may. then follows "does not allow YOLO", and undone
-// is what did not happen when the setting could not be read.
+// yoloRefusal is why a pipeline may not run on YOLO, or "" when it may: its project does not allow it, or Allow YOLO is
+// off in Settings. then follows that, and undone is what did not happen when either could not be read, which is never
+// taken for off.
 func (s *Service) yoloRefusal(o store.GafferOutcome, item store.GafferOutcomeSession, then, undone string) string {
 	p, err := s.noYolo(o, item)
 	if err != nil {
@@ -34,6 +35,13 @@ func (s *Service) yoloRefusal(o store.GafferOutcome, item store.GafferOutcomeSes
 	}
 	if p != nil {
 		return p.Name + " does not allow YOLO" + then
+	}
+	v, err := s.store.GetSetting("terminal_allow_yolo")
+	if err != nil {
+		return "reet could not read whether Settings allows YOLO, so " + undone + ". Try again."
+	}
+	if v != "1" {
+		return "YOLO is turned off in Settings" + then
 	}
 	return ""
 }
@@ -46,8 +54,8 @@ func askMeHow(item store.GafferOutcomeSession) string {
 	return "Put this run on Ask me"
 }
 
-// againOnYolo refuses a stage that would start again on YOLO where its project does not allow it, or is nil. It is
-// asked before the session the stage has now is ended.
+// againOnYolo refuses a stage that would start again on YOLO where its project or Settings does not allow it, or is nil.
+// It is asked before the session the stage has now is ended.
 func (s *Service) againOnYolo(o store.GafferOutcome, item store.GafferOutcomeSession) error {
 	if !pieceYolo(o, item) {
 		return nil
@@ -60,7 +68,8 @@ func (s *Service) againOnYolo(o store.GafferOutcome, item store.GafferOutcomeSes
 }
 
 // startsOnYolo stops a pipeline about to ask for a session, or for the microVM it would work in, on YOLO where its
-// project does not allow it. refused is whether it did, and proceed is then runOutcomeSession's answer.
+// project or Settings does not allow it. It is asked once the pipeline has its place, and there is room for its microVM,
+// so one still waiting for either goes on waiting. refused is whether it did, and proceed is then runOutcomeSession's answer.
 func (s *Service) startsOnYolo(o store.GafferOutcome, item store.GafferOutcomeSession) (refused, proceed bool) {
 	if !pieceYolo(o, item) {
 		return false, true

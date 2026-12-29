@@ -71,11 +71,11 @@ const machineOf = (record: { agentId?: string }, piece: { vm?: { agentId?: strin
 export const unwatched = (piece: { state: string; sessionId?: string; sessionState?: string; unsureRequest?: string }) => piece.state === 'unfollowed' && !!piece.sessionId && piece.sessionState === 'running' && !piece.unsureRequest
 const UNWATCHED: Need = { why: 'Its worker is still running, and nothing is following it. Follow it again to have Gaffer check its work, or stop the worker.', choices: [{ id: 'follow-again', label: 'Follow again', primary: true }, { id: 'stop-worker', label: 'Stop the worker…' }] }
 
-/** Whether a pipeline that stopped would only be refused again: its stage in hand is on YOLO, and its project does not
- *  allow that. It can go on asking the person instead. Never while a launch is uncertain or its worker still runs. */
-export const askMeInstead = (record: { yolo?: boolean; archivedAt?: number }, piece: { state: string; stage?: number; stages?: { state: string; stageMode?: string }[]; unsureRequest?: string; sessionId?: string; sessionState?: string; archivedAt?: number }, project: { noYolo?: boolean } | undefined): boolean => {
+/** Whether a pipeline that stopped would only be refused again: its stage in hand is on YOLO, and its project or
+ *  Settings does not allow that (`yoloAllowed`, absent when not known). It can go on asking the person instead. Never while a launch is uncertain or its worker still runs. */
+export const askMeInstead = (record: { yolo?: boolean; archivedAt?: number }, piece: { state: string; stage?: number; stages?: { state: string; stageMode?: string }[]; unsureRequest?: string; sessionId?: string; sessionState?: string; archivedAt?: number }, project: { noYolo?: boolean } | undefined, yoloAllowed?: boolean): boolean => {
   const stage = piece.stages?.[piece.stage ?? 0]
-  return !!project?.noYolo && !record.archivedAt && !piece.archivedAt && (piece.state === 'failed' || piece.state === 'unfollowed')
+  return (!!project?.noYolo || yoloAllowed === false) && !record.archivedAt && !piece.archivedAt && (piece.state === 'failed' || piece.state === 'unfollowed')
     && !uncertain(piece) && !unwatched(piece) && stage?.state !== 'done' && stageOnYolo(record, stage)
 }
 

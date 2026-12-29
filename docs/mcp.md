@@ -246,7 +246,8 @@ Seven tools read the Factory for any connection on a writer account. Two are des
   only the outcomes in that state or with a pipeline in it (`ready_to_merge`
   or `delivery_review`, say). Each page also carries `controller` and `machines`,
   the builds of the controller and of each machine.
-  A pipeline that waits for you has `needs`, a few words saying why: `merge approval`, `delivery review`,
+  A pipeline that waits for you has `needs`, a few words saying why: `merge approval`, `delivery review` (not while
+  Gaffer still waits for GitHub's checks to decide it),
   `its agent waits for an approval or an answer`, `goal needs you: …` with the goal's note,
   `a decision Gaffer left to you`, `not sure it started: …` for a launch to check with `reet_check_pipeline_launch`,
   `Blocked: …` for one whose `after` pipeline stopped short, which only you start without it or stop, or

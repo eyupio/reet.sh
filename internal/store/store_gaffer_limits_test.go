@@ -267,3 +267,15 @@ func TestAReusedOutcomeRequestIDIsAnAnswerOrAConflict(t *testing.T) {
 		t.Fatal("the other account can see it", err)
 	}
 }
+
+// A delivery Gaffer still decides is nothing to report on; the report is made when it becomes the person's.
+func TestAReportWaitsWhileADeliveryIsGaffers(t *testing.T) {
+	o := GafferOutcome{Sessions: []GafferOutcomeSession{{Key: "a", State: "delivery_review", GafferUntil: 1}}}
+	if got := o.AutoReportEvent(); got != "" {
+		t.Fatalf("reported while Gaffer waits: %q", got)
+	}
+	o.Sessions[0].GafferUntil = 0
+	if got := o.AutoReportEvent(); got != "a:delivery_review" {
+		t.Fatalf("not reported once it is the person's: %q", got)
+	}
+}

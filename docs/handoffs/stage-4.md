@@ -36,6 +36,7 @@ handoff entry in `log/`, a changelog fragment where a person would notice, merge
 | Follow-up: a commit pushed after the merge is approved is not merged unreviewed | MERGE-PIN-1 | Merged in #1324 |
 | Follow-up: a later stage that could not start waits for the person | LATER-STAGE-REFUSED-4B | #1451 |
 | Follow-up: a conflict at the merge gate goes back to the code stage | GATE-CONFLICT-4D | #1453 |
+| Follow-up: Gaffer sends back or waits on GitHub's checks after the verify stage | DELIVERY-CHECKS-4 | #1454 |
 | Checkpoint C supervised trial | CHECKPOINT-C-PLAN | Run on 22 and 27 December 2026 (CHECKPOINT-C-RESULTS). Targets met after fixes, one row not run: [results](checkpoint-c.md#results) |
 
 Update this table in the pull request that lands a slice.

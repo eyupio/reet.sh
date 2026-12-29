@@ -304,6 +304,10 @@ type GafferOutcomeSession struct {
 	Evidence         []GafferEvidence         `json:"evidence,omitempty"`
 	Deliveries       []GafferDeliveryDecision `json:"deliveries,omitempty"`
 	DeliveryAccepted bool                     `json:"deliveryAccepted,omitempty"`
+	// GafferUntil is when, in epoch ms, a delivery in review stops being
+	// Gaffer's to decide: an hour after it came from its verify stage. Zero is
+	// the person's. They can decide at any time all the same.
+	GafferUntil int64 `json:"gafferUntil,omitempty"`
 	// VerifyRounds counts the times the verify stage sent this delivery back
 	// by itself; past a limit it stops for the person instead.
 	VerifyRounds int `json:"verifyRounds,omitempty"`
@@ -672,6 +676,9 @@ const MaxGafferAutoReports = 6
 func (o GafferOutcome) AutoReportEvent() string {
 	var parts []string
 	for _, piece := range o.Sessions {
+		if piece.State == "delivery_review" && piece.GafferUntil > 0 {
+			continue // Gaffer waits for its checks: reported once it is the person's.
+		}
 		switch piece.State {
 		case "done", "delivery_review", "ready_to_merge", "failed", "unfollowed":
 			parts = append(parts, piece.Key+":"+piece.State)
@@ -1137,6 +1144,12 @@ func (s *Store) StartingGafferOutcomes() ([]GafferOutcome, error) {
 // still exists.
 func (s *Store) FollowedGafferOutcomes() ([]GafferOutcome, error) {
 	return s.gafferOutcomesWhere(`EXISTS(SELECT 1 FROM json_each(gaffer_outcomes.data,'$.sessions') WHERE json_extract(value,'$.state')='following' AND json_extract(value,'$.sessionId')<>'')`)
+}
+
+// UndecidedGafferOutcomes lists every account's outcomes, not archived, with a
+// delivery that is still Gaffer's to decide.
+func (s *Store) UndecidedGafferOutcomes() ([]GafferOutcome, error) {
+	return s.gafferOutcomesWhere(outcomeNotArchived + ` AND EXISTS(SELECT 1 FROM json_each(gaffer_outcomes.data,'$.sessions') WHERE json_extract(value,'$.state')='delivery_review' AND json_extract(value,'$.gafferUntil')>0)`)
 }
 
 // RetiredGafferOutcomes lists every account's outcomes, not archived, with a

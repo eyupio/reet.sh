@@ -1593,7 +1593,7 @@ func TestGafferTakesNoDeliveryDecisionWhenYouDecide(t *testing.T) {
 
 // Every criterion passed in the verify stage and there is no pull request to
 // be red: Gaffer accepts, records that it did, and the merge still waits for
-// its own approval. With a check failing on the reviewed commit it does not.
+// its own approval.
 func TestGafferAcceptsADeliveryEveryCriterionOfWhichPassed(t *testing.T) {
 	r := outcomeFixture(t)
 	passed := `[{"criterion":1,"verdict":"passed","note":"Opened export.csv."},{"criterion":2,"verdict":"passed","note":"Amounts read 12.50."}]`
@@ -1612,25 +1612,6 @@ func TestGafferAcceptsADeliveryEveryCriterionOfWhichPassed(t *testing.T) {
 	}
 	if d := p.Deliveries[0]; d.Decision != "accept" || d.ByName != gafferName || d.By != 0 || d.Commit != fixedHead || d.Statuses[p.Criteria[0].ID] != CriterionPassed {
 		t.Fatalf("the decision: %+v", d)
-	}
-
-	// The same, with GitHub's check of the reviewed commit failing.
-	red := outcomeFixture(t)
-	verdictModel(red, func() string { return passed })
-	red.starter.work = func(string, bool) (terminalproto.InspectResult, error) {
-		pull := &terminalproto.InspectPull{Number: 3, URL: "https://github.com/acme/billing/pull/3", State: "OPEN", HeadOID: fixedHead, Checks: []terminalproto.InspectCheck{{Name: "test", State: "FAILURE"}}}
-		return terminalproto.InspectResult{Repo: true, Head: fixedHead, Remote: "acme/billing", Pull: pull}, nil
-	}
-	red.s.StartGoalSupervisor()
-	created, err = red.s.CreateOutcome(red.p.UserID, verifyInput(red))
-	if err != nil {
-		t.Fatal(err)
-	}
-	p = driveStages(t, red, created.ID, func(p store.GafferOutcomeSession) bool {
-		return p.State == "ready_to_merge" || p.State == "delivery_review" && strings.Contains(p.Note, "check")
-	})
-	if p.State != "delivery_review" || p.DeliveryAccepted || len(p.Deliveries) != 0 || !strings.Contains(p.Note, "the check “test” fails on this commit") {
-		t.Fatalf("accepted with a red check: state %s note %q", p.State, p.Note)
 	}
 
 	// The same, with a GitHub repository whose pull request could not be
@@ -2042,10 +2023,11 @@ func TestGafferDoesNotAcceptADeliveryWithAThreadOpen(t *testing.T) {
 		t.Fatal(err)
 	}
 	p := driveStages(t, r, created.ID, func(p store.GafferOutcomeSession) bool {
-		return p.State == "ready_to_merge" || p.State == "delivery_review" && strings.Contains(p.Note, "verify stage")
+		return p.State == "ready_to_merge" || p.State == "delivery_review" && strings.Contains(p.Note, "without you")
 	})
-	if p.State != "delivery_review" || p.DeliveryAccepted || !strings.Contains(p.Note, "a review thread open") {
-		t.Fatalf("Gaffer accepted with a thread open: state %s note %q", p.State, p.Note)
+	if p.State != "delivery_review" || p.DeliveryAccepted || p.SendBacks != 3 || p.VerifyRounds != 0 || p.GafferUntil != 0 ||
+		!strings.Contains(p.Note, "a review thread open, and the pipeline has been sent back 3 times") || !strings.Contains(p.Note, "by Gaffer's verify: GitHub's pull request holds the merge back") {
+		t.Fatalf("a thread left open: state %s send-backs %d rounds %d note %q", p.State, p.SendBacks, p.VerifyRounds, p.Note)
 	}
 }
 

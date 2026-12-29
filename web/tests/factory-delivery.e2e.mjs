@@ -827,6 +827,34 @@ try{
         expect(w.errors).toEqual([])
       }finally{await w.context.close()}
     }
+    // While Gaffer waits for GitHub's checks the delivery asks nothing of the person, and they can still decide.
+    {
+      const note='Delivery review. Gaffer is waiting for the check “test” to finish on GitHub, and then decides. If that takes more than an hour from the verify stage, the delivery is yours to decide. You can accept the delivery or send it back now.'
+      const {f,w,page}=await open(width,theme,{allPassed:true,note})
+      f.piece.gafferUntil=Date.now()+50*60000
+      try{
+        await page.goto(REVIEW)
+        const card=cardOf(page)
+        await expect(card.getByText('Waiting for checks',{exact:true})).toBeVisible()
+        await expect(card.getByText('Waiting for your decision',{exact:true})).toHaveCount(0)
+        await expect(card.getByText('Gaffer left this decision to you.')).toHaveCount(0)
+        await expect(page.getByText('Gaffer is waiting for the check “test” to finish on GitHub',{exact:false}).first()).toBeVisible()
+        await expect(decideOf(page).getByRole('button',{name:'Send back',exact:true})).toBeEnabled()
+        await noOverflow(page,card)
+        await page.screenshot({path:`${shots}/waiting-checks-${width}-${theme}.png`})
+        await page.goto(base+'/factory')
+        await page.getByRole('button',{name:/^Working/}).click()
+        const working=page.getByRole('region',{name:'Working',exact:true})
+        await expect(working).toContainText('Waiting for checks')
+        await expect(working).toContainText('Export API')
+        await page.screenshot({path:`${shots}/waiting-checks-list-${width}-${theme}.png`})
+        await page.goto(REVIEW)
+        await decideOf(page).getByRole('button',{name:'Accept delivery',exact:true}).click()
+        await expect(card.getByRole('status').filter({hasText:'Delivery accepted'})).toBeVisible()
+        expect(f.box.decisions).toEqual([expect.objectContaining({decision:'accept'})])
+        expect(w.errors).toEqual([])
+      }finally{await w.context.close()}
+    }
   }
   console.log('Factory delivery review: criteria agreed with the plan, a card that shows each criterion with its evidence, Accept and Send back tied to the commit and revisions, conflicts that keep what was typed, one decision per request, old outcomes unchanged, and Home’s pointer to the exact review.')
 }finally{await browser.close()}

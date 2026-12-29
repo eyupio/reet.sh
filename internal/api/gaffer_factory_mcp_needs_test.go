@@ -319,3 +319,16 @@ func TestFactoryMCPUsageTotalsAddUpTheStages(t *testing.T) {
 		t.Fatalf("an outcome nobody reported on has no total: %v", quiet)
 	}
 }
+
+// A delivery Gaffer still decides, waiting for GitHub's checks, does not call
+// for the person yet; once it is theirs it does.
+func TestADeliveryThatWaitsForChecksDoesNotNeedThePerson(t *testing.T) {
+	o := store.GafferOutcome{State: "settled", Sessions: []store.GafferOutcomeSession{{Key: "a", State: "delivery_review", GafferUntil: 1}}}
+	if row := mcpOutcomeRow(o, nil); row["needs_you"] != nil || row["progress"] != "working" {
+		t.Fatalf("while Gaffer waits: %+v", row)
+	}
+	o.Sessions[0].GafferUntil = 0
+	if row := mcpOutcomeRow(o, nil); row["needs_you"] != true || row["progress"] != "waiting_for_you" {
+		t.Fatalf("once it is the person's: %+v", row)
+	}
+}

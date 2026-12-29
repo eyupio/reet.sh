@@ -424,7 +424,7 @@ until you close it, so answering the last one does not close it under you. A clo
 it: how long the oldest has waited, or the first titles.
 
 A pipeline's status is **Decision**, **Approval**, **Delivery review**, **Ready to merge**, **Agent stopped** or **Failed** while it waits
-for you, **Starting**, **Running** or **Waiting its turn** while it works, and **Finished** or **Stopped** once it ends. Each item in
+for you, **Starting**, **Running**, **Waiting for checks** or **Waiting its turn** while it works, and **Finished** or **Stopped** once it ends. Each item in
 the list shows its status, its title, the outcome it is for and its stages.
 
 - On a wide screen, 1100 pixels and over, an item is one button with its stages as dots and a caption such as
@@ -902,7 +902,7 @@ to merge** (changing their words there withdraws your acceptance and the merge a
 the pipeline moves between stages, or once it has finished or failed, and a pipeline in delivery review cannot have
 every criterion removed.
 
-Gaffer decides a delivery only on an outcome set to **Gaffer decides**, and only as its pipeline arrives from a
+Gaffer decides a delivery only on an outcome set to **Gaffer decides**, and only when its pipeline has come from a
 [verify stage](#stages-and-what-runs-in-each), on that stage's evidence and GitHub's checks, read from the machine. On
 **You decide** every delivery waits for you, and its note says the outcome is set to You decide:
 
@@ -915,9 +915,23 @@ Gaffer decides a delivery only on an outcome set to **Gaffer decides**, and only
 - **A criterion needs work**: Gaffer sends it back to the work (the code stage, or the last stage of work), saying
   which criteria and what the verify agent found, recorded as **Sent back by Gaffer**. It does this at most twice for
   a delivery.
-- **Anything else**: a criterion still needing work after two rounds, one the verify agent could not check, checks
-  not yet green, GitHub not answering about the pull request (no `gh` on the machine, signed out, or offline), or a
-  commit that cannot be read. The delivery waits for you, and its note says why.
+- **Every criterion passed, but the pull request is held back** by something the merge gate would send back (a failing
+  check, an open review thread or a change request that the project's delivery policy counts): Gaffer sends it back to
+  the work with that, within the limit of 3 send-backs, also when your crew says **I accept**. The agent is also told to
+  answer and resolve the threads and to ask the reviewer to look again, since a push does neither. A conflict with the
+  base branch stays the merge gate's.
+- **Every criterion passed, but a required check is still running**: Gaffer waits for it, for up to an hour after the
+  verify stage, asking GitHub about once a minute, and then decides as above. Meanwhile the pipeline is under
+  **Working** as **Waiting for checks**, and Home and the bell do not ask for you. You can still open it and accept it
+  or send it back, and your decision stands; accepting is refused while something already holds the pull request back. Adding evidence or editing the criteria makes the decision yours. The wait
+  carries on after a controller restart and holds no place on the machine. After the hour the delivery waits for you, and
+  its note names the checks that did not finish. Gaffer does not wait when it could neither accept nor send back
+  afterwards. Where the project names no required checks, Gaffer accepts after a wait only when a second look, a minute
+  later, finds no new check: name the required checks if yours start one after another.
+- **Anything else**: a criterion still needing work after two rounds, one the verify agent could not check, GitHub not
+  answering about the pull request (no `gh` on the machine, signed out, or offline) when the verify stage ends, a
+  required check with no pull request to run on or with one that conflicts, or a commit that is not the one verified or
+  cannot be read. The delivery waits for you, and its note says why.
 
 When Gaffer accepts a delivery you are told, in the notification centre and by email unless you turned
 **Gaffer accepted a delivery** off in [Notifications](notifications.md); the review shows what the verify agent found

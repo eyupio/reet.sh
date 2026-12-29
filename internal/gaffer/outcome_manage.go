@@ -1098,6 +1098,11 @@ func (s *Service) sendPipelineBack(uid int64, id, key, kind, by string, why func
 				refused = errDeliveryReplay
 				return false
 			}
+			// Nor does Gaffer send back a delivery that has stopped being its to decide.
+			if by == sentByGaffer && !gafferDecides(*o, *row) {
+				refused = errDeliveryReplay
+				return false
+			}
 			if check != nil {
 				if refused = check(*row); refused != nil {
 					return false

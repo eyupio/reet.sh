@@ -16,7 +16,7 @@ export function waitedText(d: DeliveryFigures): string {
 
 export function sentBackText(d: Pick<DeliveryFigures, 'sentBack' | 'tookMs'>): string {
   const { you, agent, gaffer, gate } = d.sentBack
-  const by = ([[you, 'you'], [agent, 'your agent'], [gaffer, 'the verify stage'], [gate, 'the merge check']] as const).filter(([n]) => n > 0)
+  const by = ([[you, 'you'], [agent, 'your agent'], [gaffer, 'Gaffer'], [gate, 'the merge check']] as const).filter(([n]) => n > 0)
   const all = you + agent + gaffer + gate
   if (!all) return d.tookMs === undefined ? 'Not known' : 'Never'
   return atLeast(d, `${times(all)}, ${by.length === 1 ? `by ${by[0][1]}` : new Intl.ListFormat('en-GB').format(by.map(([n, who]) => `${n} by ${who}`))}`)

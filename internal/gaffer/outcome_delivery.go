@@ -26,6 +26,9 @@ import (
 const (
 	deliveryWaitNote = "Delivery review. The work is ready for your decision against the criteria you agreed. Nothing merges until you accept it."
 
+	// Said from a verify stage's end until Gaffer has read GitHub.
+	deliveryLookNote = "Delivery review. Gaffer is looking at GitHub's checks before it decides. You can accept the delivery or send it back now."
+
 	deliveryChangedNote = "Delivery review. The work changed after you accepted it: a new commit arrived, the criteria were reworded, or the commit could not be read. Nothing merges until you accept what is there now."
 
 	deliveryMergedUnreviewedNote = "Delivery review. The pull request was merged on GitHub at a commit you had not accepted, so nothing was merged again. Review what was merged."
@@ -139,12 +142,12 @@ func (s *Service) gateSendsBack(uid int64, o store.GafferOutcome, item store.Gaf
 			commit = item.Deliveries[i].Commit
 		}
 	}
-	said := "GitHub's pull request holds the merge back: " + namesAnd(against) + "."
+	said := heldBackWords(against)
 	how := ""
 	if strings.HasPrefix(against[0], conflictsWords) {
 		how = conflictHowWords
 	}
-	words := "Sent back from the merge gate of commit " + commitShort(commit) + how + ". " + said + " Put that right on this branch and push. The delivery is reviewed again before it merges."
+	words := "Sent back from the merge gate of commit " + commitShort(commit) + how + ". " + said + putRightWords(against) + " The delivery is reviewed again before it merges."
 	decision := store.GafferDeliveryDecision{RequestID: request, Decision: "send_back", Commit: commit, CriteriaRevision: item.CriteriaRevision, ByName: mergeGateName, At: time.Now().UnixMilli(), Notes: said, Stage: stage}
 	at := item.Stage
 	check := func(row store.GafferOutcomeSession) error {
@@ -164,6 +167,30 @@ func (s *Service) gateSendsBack(uid int64, o store.GafferOutcome, item store.Gaf
 	}
 	s.audit(uid, "gaffer-delivery-sent-back", map[string]any{"outcome": o.ID, "pipeline": item.Key, "commit": commit, "criteriaRevision": item.CriteriaRevision, "stage": stage, "by": "gate", "title": item.Title})
 	return true
+}
+
+// putRightWords asks the worker to put right what holds the merge back. A push
+// closes no review thread and withdraws no change request, so it is told to.
+func putRightWords(against []string) string {
+	words := " Put that right on this branch and push."
+	if slices.ContainsFunc(against, func(one string) bool {
+		return strings.HasPrefix(one, threadsWords) || one == changesWords
+	}) {
+		words += " Then answer each open review thread on GitHub and resolve the ones you dealt with, and ask a reviewer who wanted changes to look again."
+	}
+	return words
+}
+
+// threadsWords begins what open review threads are called among the pieces
+// held against a merge, and changesWords is a change request.
+const (
+	threadsWords = "the pull request has "
+	changesWords = "a reviewer asked for changes on the pull request"
+)
+
+// heldBackWords is what GitHub's pull request holds against the merge, in a sentence.
+func heldBackWords(against []string) string {
+	return "GitHub's pull request holds the merge back: " + namesAnd(against) + "."
 }
 
 // commitShort is a commit as the words a worker is told give it.
@@ -452,12 +479,12 @@ func (f policyFacts) against(at string) []string {
 	}
 	switch {
 	case f.threads == 1:
-		out = append(out, "the pull request has a review thread open")
+		out = append(out, threadsWords+"a review thread open")
 	case f.threads > 1:
-		out = append(out, "the pull request has "+strconv.Itoa(f.threads)+" review threads open")
+		out = append(out, threadsWords+strconv.Itoa(f.threads)+" review threads open")
 	}
 	if f.changes {
-		out = append(out, "a reviewer asked for changes on the pull request")
+		out = append(out, changesWords)
 	}
 	return out
 }
@@ -1125,8 +1152,9 @@ func (s *Service) SetDeliveryCriteria(ctx context.Context, uid int64, id, key st
 		return DeliveryReviewView{}, invalid("criteria", "A pipeline has at most "+strconv.Itoa(store.MaxGafferCriteria)+" acceptance criteria.")
 	}
 	var refused error
-	_, err = s.outcomeStep(uid, id, func(o *store.GafferOutcome) bool {
-		refused = nil
+	ended := false
+	after, err := s.outcomeStep(uid, id, func(o *store.GafferOutcome) bool {
+		refused, ended = nil, false
 		for i := range o.Sessions {
 			row := &o.Sessions[i]
 			if row.Key != key {
@@ -1183,7 +1211,8 @@ func (s *Service) SetDeliveryCriteria(ctx context.Context, uid int64, id, key st
 			if same {
 				return false
 			}
-			row.Criteria, row.CriteriaRevision, row.ReviewRevision, row.UpdatedAt = next, row.CriteriaRevision+1, row.ReviewRevision+1, time.Now().UnixMilli()
+			row.Criteria, row.CriteriaRevision, row.UpdatedAt = next, row.CriteriaRevision+1, time.Now().UnixMilli()
+			ended = reviewTaken(row)
 			return true
 		}
 		refused = store.ErrNotFound
@@ -1194,6 +1223,9 @@ func (s *Service) SetDeliveryCriteria(ctx context.Context, uid int64, id, key st
 	}
 	if err != nil {
 		return DeliveryReviewView{}, err
+	}
+	if ended {
+		s.auditPipeline(after, key) // It waits for the person from now on.
 	}
 	return s.DeliveryReview(ctx, uid, id, key)
 }
@@ -1319,8 +1351,9 @@ func (s *Service) AddDeliveryEvidence(ctx context.Context, uid int64, id, key st
 		}
 	}
 	var refused error
-	_, err = s.outcomeStep(uid, id, func(o *store.GafferOutcome) bool {
-		refused = nil
+	ended := false
+	after, err := s.outcomeStep(uid, id, func(o *store.GafferOutcome) bool {
+		refused, ended = nil, false
 		for i := range o.Sessions {
 			row := &o.Sessions[i]
 			if row.Key != key {
@@ -1343,7 +1376,8 @@ func (s *Service) AddDeliveryEvidence(ctx context.Context, uid int64, id, key st
 				refused = invalid("evidence", "This review holds as much evidence for this commit as it can. Decide on what is recorded.")
 				return false
 			}
-			row.ReviewRevision, row.UpdatedAt = row.ReviewRevision+1, time.Now().UnixMilli()
+			row.UpdatedAt = time.Now().UnixMilli()
+			ended = reviewTaken(row)
 			return true
 		}
 		refused = store.ErrNotFound
@@ -1354,6 +1388,9 @@ func (s *Service) AddDeliveryEvidence(ctx context.Context, uid int64, id, key st
 	}
 	if err != nil {
 		return DeliveryReviewView{}, err
+	}
+	if ended {
+		s.auditPipeline(after, key) // It waits for the person from now on.
 	}
 	_, view, err := s.deliveryAfter(uid, id, key, head)
 	return view, err
@@ -1486,11 +1523,12 @@ func recordedDecision(item store.GafferOutcomeSession, request string) (store.Ga
 // that need work with the reviewer's note on each, the criteria nobody
 // verified, and the reviewer's own notes.
 func sentBackWords(view DeliveryReviewView, notes string) string {
-	return sentBackFrom("the person's delivery review", view, notes)
+	return sentBackFrom("the person's delivery review", view, nil, notes)
 }
 
-// sentBackFrom is sentBackWords for a send-back that came from elsewhere.
-func sentBackFrom(from string, view DeliveryReviewView, notes string) string {
+// sentBackFrom is sentBackWords for a send-back that came from elsewhere, with
+// what GitHub's pull request holds against the merge (held), if anything.
+func sentBackFrom(from string, view DeliveryReviewView, held []string, notes string) string {
 	short := view.Commit
 	if len(short) > 12 {
 		short = short[:12]
@@ -1500,6 +1538,9 @@ func sentBackFrom(from string, view DeliveryReviewView, notes string) string {
 		text += " of commit " + short
 	}
 	text += "."
+	if len(held) > 0 {
+		text += " " + clipBytes(heldBackWords(held), 900) + putRightWords(held) // The criteria after it must fit too.
+	}
 	var failed, unsure []string
 	for i, c := range view.Criteria {
 		line := strconv.Itoa(i+1) + ". " + c.Text
@@ -1682,7 +1723,7 @@ func (s *Service) DecideDelivery(ctx context.Context, uid int64, id, key string,
 	record := func(row *store.GafferOutcomeSession) {
 		row.Deliveries = append(row.Deliveries, decision)
 		trimDeliveries(row)
-		row.ReviewRevision++
+		reviewTaken(row)
 	}
 	if in.Decision == "send_back" {
 		if notes == "" && len(decision.Failed) == 0 {

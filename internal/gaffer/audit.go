@@ -80,6 +80,9 @@ func (s *Service) auditPipeline(o store.GafferOutcome, key string) {
 		case "following":
 			action = "gaffer-stage-started"
 		case "delivery_review":
+			if row.GafferUntil > 0 {
+				return // Gaffer's to decide: verifyDecides logs it once it is the person's.
+			}
 			action = "gaffer-pipeline-waiting-delivery"
 		case "ready_to_merge":
 			action = "gaffer-pipeline-waiting-merge"

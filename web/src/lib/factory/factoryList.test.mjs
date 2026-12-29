@@ -143,6 +143,17 @@ test('a stage whose agent has finished its turn says Gaffer is checking it, not 
   assert.equal(b.why, 'The plan stage is under way.')
 })
 
+test('a delivery Gaffer still decides is at work, not in Waiting for you, and says what it waits for', () => {
+  const said = 'Gaffer is waiting for the check “ci” to finish on GitHub, and then decides. If that takes more than an hour from the verify stage, the delivery is yours to decide. You can accept the delivery or send it back now.'
+  const waits = piece('a', 'delivery_review', { stage: 2, criteria: [{ id: 'c1' }], gafferUntil: 1, note: `Delivery review. ${said}` })
+  const [item] = f.factoryItems([{ id: 'o1', objective: 'Ship it', projectId: 'p1', sessions: [waits] }], new Map())
+  assert.deepEqual([item.section, item.kind, item.chip, item.why, item.need], ['working', 'checking', 'Waiting for checks', said, undefined])
+  assert.equal(item.nodes[2].state, 'running')
+  // It waits for the person from when it became theirs, not from when the verify stage's goal closed.
+  const [theirs] = f.factoryItems([{ id: 'o1', objective: 'Ship it', projectId: 'p1', sessions: [{ ...waits, gafferUntil: undefined, conversationId: 'c', updatedAt: 9000 }] }], new Map([['c', { goal: { state: 'completed', updatedAt: 1000 }, attention: false }]]))
+  assert.deepEqual([theirs.section, theirs.kind, theirs.chip, theirs.since], ['waiting', 'delivery', 'Delivery review', 9000])
+})
+
 test('a pipeline in delivery review is in Waiting for you, named Delivery review, with Review delivery as its filled choice', () => {
   const record = { id: 'o1', objective: 'Ship it', projectId: 'p1', sessions: [
     piece('a', 'delivery_review', { stage: 2, criteria: [{ id: 'c1' }, { id: 'c2' }, { id: 'c3' }], deliveries: [] }),

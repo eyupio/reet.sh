@@ -200,6 +200,9 @@ type Service struct {
 	// reconciling serialises passes of merge reconciliation, so a slow pass
 	// and a direct one do not read every pipeline twice.
 	reconciling sync.Mutex
+	// checksDue is when GitHub is next asked about each delivery Gaffer waits
+	// on, by outcome and pipeline. reconciling guards it.
+	checksDue map[string]time.Time
 	// outcomeRuns holds the outcomes being carried on right now, by ID.
 	outcomeRuns sync.Map
 	// endTried holds when ending a session last failed, by session ID.

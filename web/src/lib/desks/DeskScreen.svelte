@@ -67,8 +67,10 @@
   // desk starts nothing: a shell starts only from New tab, a split or a press on a pane's card (Reopen, Start, Reopen
   // all). The desk's keys (keys.ts) are caught
   // before the terminal sees them.
-  let { id, userId, nav = [], desks, sessions, machines, vms = [], ready, health, healthNow = 0, healthUnavailable = false, removeOnClose = false, onopen, onlist, onnew, ondesk, onfromtemplate, onrefresh, onsignedout }: {
+  let { id, userId, nav = [], desks, sessions, machines, vms = [], ready, health, healthNow = 0, healthUnavailable = false, removeOnClose = false, onopen, onlist, onnew, ondesk, onfromtemplate, onrefresh, onworkorder, onsignedout }: {
     id: string
+    /** Takes a work order pasted in Start an agent to Factory's review. */
+    onworkorder?: (prompt: string, projectId: string) => void
     /** Whose saved panel layout this is. */
     userId: number
     /** The pages of the site's bar, which a phone's drawer starts with. */
@@ -1665,7 +1667,7 @@
 
 {#if agentStart}
   <StartAgentDialog machines={machinesFor(machines, vms, agentStart.again)} snapshot={undefined} projects={agentStart.projects} initialAgent={agentStart.host} projectId={agentStart.projectId} again={agentStart.again} opener={startOpener} vms={true} terminalFirst
-    onstarted={agentStarting} onsignedout={onsignedout} onclose={() => { agentStart = null; if (!openStart) startOpener?.focus() }} />
+    onstarted={agentStarting} {onworkorder} onsignedout={onsignedout} onclose={() => { agentStart = null; if (!openStart) startOpener?.focus() }} />
 {:else if stepsOf}
   <LaunchPage title="Start an agent" onback={() => void closeSteps()}>
     <div class="steps">

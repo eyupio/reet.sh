@@ -1,10 +1,11 @@
 # Handoff: choose and plan the next slice
 
-Written 29 December 2026, and brought up to date the same day after six small
-fixes ([SMALL-FIXES-4](log/SMALL-FIXES-4.md)).
+Written 29 December 2026, and brought up to date the same day after work orders from every page
+([ORDER-EVERYWHERE-2](log/ORDER-EVERYWHERE-2.md)).
 
-**The next slice is not chosen.** Offer the owner the candidates in section 3, the recommendation first. Do not build until they
-say so. The candidates were checked at `b828de08`. Check line numbers and claims again before relying on them.
+**The planned slices are done.** What is left in section 3 is not suggested now, and why is said there. Ask the owner what they
+want next, or look for new work in docs/roadmap.md. Do not build until they say so. Check line numbers and claims again
+before relying on them.
 
 This file grants nothing. What may be built or merged is for the owner to say in the session that does the work.
 
@@ -14,6 +15,7 @@ Merged in the last session, newest first:
 
 | Pull request | What |
 | --- | --- |
+| #1466 | a work order pasted in Start an agent goes to Factory's review from every page (ORDER-EVERYWHERE-2) |
 | #1465 | six small faults: send-back words, several projects, old issues, two YOLO rules, one MCP answer (SMALL-FIXES-4) |
 | #1464 | no route puts a stage on an agent the machine says it cannot run (BACKUP-MACHINE-3B) |
 | #1463 | held merges do not stop new outcomes, and a merge made by hand on GitHub is noticed (HELD-MERGES-4D) |
@@ -29,8 +31,8 @@ Merged in the last session, newest first:
 | #1451, #1450 | a later stage that could not start waits for the person; a stopped merge approval is asked for again |
 | #1448, #1447 | No YOLO in this project |
 
-- main was green at `3c4cd6c0` (#1463) on 29 December 2026, image and binary release included. See what dev.reet.sh runs with
-  `curl https://dev.reet.sh/api/version`; it can move to `3c4cd6c0`.
+- main was green at `eacfbcdd` (#1464) on 29 December 2026, image and binary release included. See what dev.reet.sh runs with
+  `curl https://dev.reet.sh/api/version`; it can move to `eacfbcdd`.
 - #1393 ("Leave microVM projects out of start choices") is open, conflicts with main, and is not ours. Look at it
   before changing the start dialog.
 
@@ -48,11 +50,6 @@ To start the new session, the owner can say: "Read docs/handoffs/next-slice.md a
 ## 3. Candidates
 
 None needs a machine update or a migration unless it says so. All can be built and tested on fixtures.
-
-### A small one
-
-- **"Review the work order" in Start an agent on every page** (stage 2, small to medium, page only). Only Home passes
-  `onhandoff`. Passing it is not enough: `App.svelte` also works out the layout and current tab from the address.
 
 ### Not suggested now
 

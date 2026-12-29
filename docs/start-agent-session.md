@@ -145,6 +145,10 @@ machine. Nothing else is chosen for you, so opening the page from elsewhere star
 project** and **Choose a machine**. The **Folder** and **Folder path** fields appear only under **No
 project: start in a folder**; a project supplies its own folder.
 
+A work order from another agent pasted as the opening prompt is offered to Factory as **Review the work order**, from every
+page that opens **Start an agent**. It goes there word for word, with the project you chose, and nothing starts until you
+approve. Back returns to the page you came from. While images are attached it is not offered, as they would not go with it.
+
 ## On Home: the launch bar
 
 Home's launch bar (`web/src/lib/launch/LaunchBar.svelte`; its rules are in

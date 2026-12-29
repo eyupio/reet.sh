@@ -130,14 +130,14 @@
   const syncMoved = syncRedirect(location.pathname, location.search, location.hash)
   if (syncMoved) window.history.replaceState(window.history.state, '', syncMoved)
   // `/` is Home: the full Home for a writer in accounts mode, the fleet strip alone for everyone else signed in (R16).
-  // Home can pass an unsent brief into Factory without putting it in the URL or browser storage.
+  // Home, Sessions, Machines and a desk can pass an unsent brief into Factory without putting it in the URL or browser storage.
   let workspacePath = $state(location.pathname)
-  const enteredOnHome = location.pathname === '/'
+  const enteredOnHome = location.pathname === '/', enteredOnFactory = location.pathname === '/factory'
   let returnFocus: HTMLElement | null = null
-  let brief = $state('')
+  let brief = $state({ user: 0, text: '' })
   function startOutcome(project = '', objective = '') {
     returnFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null
-    brief = objective
+    brief = { user: currentUser?.id ?? 0, text: objective }
     const params = new URLSearchParams({ outcome: '1' })
     if (project) params.set('project', project)
     history.pushState({ fromHome: true }, '', '/factory?' + params)
@@ -148,8 +148,11 @@
     const moved = () => {
       // Read the address after all popstate handlers, including Factory's draft guard.
       requestAnimationFrame(() => {
+        // After a reload on Factory, the page it was opened from is not in this document: the address is read afresh.
+        if (enteredOnFactory && location.pathname !== '/factory') { location.reload(); return }
+        const left = isFactory && location.pathname !== '/factory'
         workspacePath = location.pathname
-        if (workspacePath === '/') void tick().then(() => returnFocus?.focus())
+        if (left) void tick().then(() => (returnFocus?.isConnected ? returnFocus : document.getElementById('main-content'))?.focus())
       })
     }
     window.addEventListener('popstate', moved)
@@ -169,7 +172,7 @@
   const isFactory = $derived(workspacePath === '/factory')
   // Desks: saved sets of terminals. /desks lists them (or opens the last one used) and /desks/<id> opens one; for the same
   // accounts as the Factory. An open desk takes the whole window, as the session workspace does (`deskOpen`).
-  const isDesks = /^\/desks(?:\/[^/]+)?\/?$/.test(location.pathname)
+  const isDesks = $derived(!isFactory && /^\/desks(?:\/[^/]+)?\/?$/.test(location.pathname))
   let deskOpen = $state(/^\/desks\/[^/]+\/?$/.test(location.pathname))
   const machineView = new URLSearchParams(location.search).get('view')
   const legacyMachinePage = ['/machines', '/account/machines', '/account/sync'].includes(location.pathname)
@@ -179,8 +182,8 @@
   const isSessionsPage = location.pathname === '/sessions'
   // A bare /sessions is the workspace too (its empty state offers a new session); the older list stays at /sessions?view=list.
   const isSessions = isSessionsPage && machineView === 'list'
-  const isTerminals = isSessionsPage && !isSessions || legacyMachinePage && machineView === 'terminal'
-  const isSync = location.pathname === '/sync' || legacyMachinePage && !isTerminals && (machineView === 'compare' || location.pathname === '/account/sync')
+  const isTerminals = $derived(!isFactory && (isSessionsPage && !isSessions || legacyMachinePage && machineView === 'terminal'))
+  const isSync = location.pathname === '/sync' || legacyMachinePage && machineView !== 'terminal' && (machineView === 'compare' || location.pathname === '/account/sync')
   const isHosting = location.pathname === '/hosting'
   const isCommunity = location.pathname === '/community'
   const isShared = location.pathname === '/shared'
@@ -192,9 +195,9 @@
   const isClineUsage = location.pathname === '/usage/cline' || location.pathname === '/usage/cline/'
   const isUsage = isClineUsage || location.pathname === '/usage' || location.pathname === '/usage/'
   // Without Sessions access (a viewer, a token or an open instance) /sessions shows Machines, as /terminals did.
-  const isMachines = isSync || isTerminals || isSessions || location.pathname === '/machines' || ['/account/machines', '/account/sync'].includes(location.pathname)
+  const isMachines = $derived(!isFactory && (isSync || isTerminals || isSessions || location.pathname === '/machines' || ['/account/machines', '/account/sync'].includes(location.pathname)))
   const isAdmin = location.pathname.startsWith('/admin')
-  const isAccount = location.pathname.startsWith('/account')
+  const isAccount = $derived(!isFactory && location.pathname.startsWith('/account'))
   const isMCPConsent = location.pathname === '/account/mcp/authorize'
   const isJoin = location.pathname.startsWith('/join')
   const isReset = location.pathname === '/reset'
@@ -234,6 +237,8 @@
   // Sessions and Machines stay in view on a tablet or phone and the rest
   // move into More. Sessions and the bell are for a writer in accounts mode only (R16), as Terminals and Projects were.
   const sessionsAccess = $derived(authMode === 'accounts' && canWrite)
+  // A work order pasted in Start an agent away from Home goes to Factory's review, where the account has Factory.
+  const reviewOrder = $derived(sessionsAccess ? (prompt: string, projectId: string) => startOutcome(projectId, prompt) : undefined)
   // What waits for the person, by the one rule Home uses (whatWaits): the bell lists it, and its badge and the title
   // count it, so the three always agree. Home reports its own reading; every other page reads it here.
   let waitingEntries = $state<WaitingEntry[]>([])
@@ -830,7 +835,7 @@
       {#await pages.Factory()}
         <RouteSkeleton variant="cards" />
       {:then { default: Page }}
-        <Page userId={currentUser?.id ?? 0} {timeZone} {dateFormat} onsignedout={fail} initialObjective={history.state?.fromHome ? brief : ''} onread={factoryRead} />
+        <Page userId={currentUser?.id ?? 0} {timeZone} {dateFormat} onsignedout={fail} initialObjective={history.state?.fromHome && brief.user === currentUser?.id ? brief.text : ''} onread={factoryRead} />
       {:catch}
         <PageLoadError />
       {/await}
@@ -847,7 +852,7 @@
     {#await pages.Desks()}
       <RouteSkeleton variant={deskOpen ? 'workspace' : 'cards'} />
     {:then { default: Page }}
-      <Page nav={barTabs} userId={currentUser?.id ?? 0} onsignedout={fail} onscreen={open => (deskOpen = open)} />
+      <Page nav={barTabs} userId={currentUser?.id ?? 0} onworkorder={reviewOrder} onsignedout={fail} onscreen={open => (deskOpen = open)} />
     {:catch}
       <PageLoadError />
     {/await}
@@ -872,7 +877,7 @@
     {#await pages.Machines()}
       <RouteSkeleton variant={terminalLayout ? 'workspace' : 'rows'} />
     {:then { default: Page }}
-      <Page userId={currentUser?.id??0} onsignedout={fail} {canWrite} {timeZone} {dateFormat} monitoring={authMode==='accounts'||authMode==='token'} accounts={authMode === 'accounts'}  ontitle={title => (workspaceTitle = title)} />
+      <Page userId={currentUser?.id??0} onworkorder={reviewOrder} onsignedout={fail} {canWrite} {timeZone} {dateFormat} monitoring={authMode==='accounts'||authMode==='token'} accounts={authMode === 'accounts'}  ontitle={title => (workspaceTitle = title)} />
     {:catch}
       <PageLoadError />
     {/await}

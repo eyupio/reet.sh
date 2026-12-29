@@ -13,9 +13,11 @@
   // session in one without leaving the page. Each project's + starts an agent in its folder and opens the new session;
   // right-click (or the menu button) offers the same and the project's colour. The strip is read-only prose until the
   // machines are read, and says so when the read fails.
-  let { canWrite, accounts, onsignedout }: {
+  let { canWrite, accounts, onworkorder, onsignedout }: {
     canWrite: boolean
     accounts: boolean
+    /** Takes a work order pasted in Start an agent to Factory's review. */
+    onworkorder?: (prompt: string, projectId: string) => void
     onsignedout?: (e: unknown) => void
   } = $props()
 
@@ -153,7 +155,7 @@
 {/if}
 
 {#if starting && machines && snapshot}
-  <StartAgentDialog {machines} snapshot={snapshot} projects={projects ?? []} initialAgent={starting.project.host} projectId={starting.project.id} opener={starting.opener} onstarted={started} onleavefailed={leaveFailed} onaddmachine={() => location.assign(addMachine)} onclose={() => (starting = null)} {onsignedout} />
+  <StartAgentDialog {machines} snapshot={snapshot} projects={projects ?? []} initialAgent={starting.project.host} projectId={starting.project.id} opener={starting.opener} {onworkorder} onstarted={started} onleavefailed={leaveFailed} onaddmachine={() => location.assign(addMachine)} onclose={() => (starting = null)} {onsignedout} />
 {/if}
 
 <style>

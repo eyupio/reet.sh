@@ -73,7 +73,7 @@
   import { SidePanel } from './sidePanel.svelte'
   import { clearOpenTerminalRequestId, openTerminalRequestId, reusableSessionFor, wantsOpenTerminal } from './openTerminal'
 
-  let {userId=0,ontitle}:{userId?:number;ontitle?:(title:string)=>void}=$props()
+  let {userId=0,ontitle,onworkorder}:{userId?:number;ontitle?:(title:string)=>void;/** Takes a work order pasted in Start an agent to Factory's review. */onworkorder?:(prompt:string,projectId:string)=>void}=$props()
   // svelte-ignore state_referenced_locally
   const preferenceKey=`reet-terminal-layout:${userId}`
   // A session's menu on the Sessions page opens it in theatre view (?theatre=1); the address then forgets it.
@@ -1188,7 +1188,7 @@
 {#if newSessionOpen}<NewSessionChoice project={newSessionProject?.name ?? ''} machine={newSessionProject ? newSessionProject.machine || startMachine?.host || '' : startMachine?.host || ''} factory={!!$gafferChatEntry}
   onchoose={kind => void chooseNewSession(kind)} onclose={() => { newSessionOpen = false; newSessionProject = null; newSessionOpener = null }} />{/if}
 {#if terminalForm}<TerminalForm machines={formMachines} {projects} {sessions} agent={terminalForm.agent} project={terminalForm.project} again={terminalForm.again} onstarted={agentStarted} onsignedout={()=>{accessDenied=true;terminalForm=null}} onclose={closeTerminalStart} />{/if}
-{#if agentStart && !(agentStart.again && loading)}<StartAgentDialog machines={formMachines} {projects} snapshot={agentFolders} initialAgent={agentStart.agent} projectId={agentStart.projectId ?? ''} again={agentStart.again} opener={agentStart.opener} onstarted={agentStarted} onaddmachine={()=>location.assign('/machines#add-machine')} onclose={closeAgentStart} />{/if}
+{#if agentStart && !(agentStart.again && loading)}<StartAgentDialog machines={formMachines} {projects} snapshot={agentFolders} initialAgent={agentStart.agent} projectId={agentStart.projectId ?? ''} again={agentStart.again} opener={agentStart.opener} {onworkorder} onstarted={agentStarted} onaddmachine={()=>location.assign('/machines#add-machine')} onclose={closeAgentStart} />{/if}
 {#if addingProject}<AddProjectDialog {machines} opener={addingProject.opener} onadded={projectAdded} onsignedout={()=>{accessDenied=true;addingProject=null}} onclose={()=>addingProject=null} />{/if}
 {#if keysOpen}<ShortcutsDialog onclose={()=>{keysOpen=false}}/>{/if}
 {#if detailsOpen}<WorkspaceDialog title="Machine & terminal details" onclose={() => detailsOpen = false}>

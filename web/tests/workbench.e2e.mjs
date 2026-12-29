@@ -294,6 +294,183 @@ try {
     } finally { await w.context.close() }
   }
 
+  // Start an agent opened from Sessions, Machines or a desk offers a pasted work order to Factory's review as Home does:
+  // word for word, with the project, and Back returns to the page it came from.
+  const order = '---\nreet: work-order/1\ntitle: Retry test\n---\nFix the failing retry test.'
+  const desk = { id: 'd1', name: 'Ops', colour: '', template: false, position: 0, version: 1 }
+  const deskRoutes = { '/api/v2/desks': { desks: [{ ...desk, tabs: 0, panes: 0, sessions: [], hosts: [] }] }, '/api/v2/desks/d1': { ...desk, schema: 1, doc: { v: 1, tabs: [] } } }
+  const fleet = { '/api/v2/sync': { environments: [], machines: [], agents: [{ id: 'm1', host: 'Workshop', version: 'dev', paused: false, autoUpdate: false, lastSeen: now }], targets: [], jobs: [], runs: [], updateJobs: [] } }
+  const places = [
+    { path: '/sessions', tab: 'Sessions', opens: async page => { await page.getByRole('button', { name: /^(Open a )?[Nn]ew session/ }).filter({ visible: true }).first().click(); await page.getByRole('button', { name: /agent/i }).filter({ visible: true }).first().click() } },
+    { path: '/machines', tab: 'Machines', opens: page => page.getByRole('button', { name: 'Start an agent', exact: true }).first().click() },
+    { path: '/machines', tab: 'Machines', opens: async page => { await page.locator('.projects-drawer > summary').click(); await page.getByRole('button', { name: 'New session in Reet', exact: true }).click() } },
+    { path: '/desks/d1', tab: 'Desks', opens: async page => { await page.getByRole('button', { name: 'New tab', exact: true }).first().click(); await page.getByRole('menuitem', { name: 'Start an agent…' }).click() } },
+  ]
+  for (const [width, theme] of [[1440, 'light'], [390, 'dark']]) for (const place of places) {
+    const w = await open({ width, theme, routes: { ...deskRoutes, ...fleet } })
+    try {
+      const { page } = w
+      const agent = page.getByRole('region', { name: 'Start an agent', exact: true })
+      const outcome = page.getByRole('region', { name: 'New Factory outcome', exact: true })
+      const text = outcome.getByRole('textbox', { name: 'Outcome', exact: true })
+      const current = page.locator('a[aria-current="page"]').filter({ visible: true })
+      await page.goto(base + place.path)
+      await place.opens(page)
+      const project = agent.getByLabel('Project', { exact: true })
+      await project.selectOption('p1')
+      const from = page.url()
+      const prompt = agent.getByLabel('Opening prompt')
+      await prompt.fill('Fix the failing retry test.')
+      // Only a work order has somewhere to go from here; saving for later is Home's.
+      await expect(agent.getByText('Not ready to start?')).toHaveCount(0)
+      await prompt.fill(order)
+      await expect(agent.getByText('Start the prompt with a word, not a dash.')).toHaveCount(0)
+      await expect(prompt).toHaveAccessibleDescription(/This is a work order from another agent/)
+      const review = agent.getByRole('button', { name: 'Review the work order', exact: true })
+      if (width < 1000) expect((await review.boundingBox()).height).toBeGreaterThanOrEqual(44)
+      await review.focus()
+      await page.keyboard.press('Enter')
+      await expect(text).toHaveValue(order)
+      await expect(outcome.getByRole('combobox', { name: 'Project', exact: true })).toHaveValue('p1')
+      await expect(agent).toHaveCount(0)
+      // The page is Factory's: its tab, its title and no layout left from the page before.
+      await expect(current.first()).toHaveText(/Factory/)
+      await expect(page).toHaveTitle('Factory · reet.sh')
+      expect(await page.evaluate(() => [...document.querySelector('main').classList].filter(name => /layout/.test(name)))).toEqual(['home-layout'])
+      expect(await page.evaluate(() => document.activeElement !== document.body)).toBe(true)
+      expect(await noSideways(page)).toBe(true)
+      await page.screenshot({ path: `${shots}/order-${place.tab}-${width}-${theme}.png` })
+      expect(new URL(page.url()).pathname + new URL(page.url()).search).toBe('/factory?outcome=1&project=p1')
+
+      await page.goBack()
+      await expect(outcome).toHaveCount(0)
+      expect(page.url()).toBe(from)
+      if (width > 1000 && place.tab !== 'Desks') await expect(current.first()).toHaveText(place.tab)
+      await expect(page.locator('#main-content')).toBeFocused()
+      await place.opens(page)
+      await expect(agent).toBeVisible()
+      await agent.getByRole('button', { name: 'Cancel', exact: true }).click()
+      // Forward has the words still; after a reload Back reads the page afresh instead of finding nothing there.
+      await page.goForward()
+      await expect(text).toHaveValue(order)
+      await page.reload()
+      await expect(outcome).toBeVisible()
+      await page.goBack()
+      await expect(outcome).toHaveCount(0)
+      await place.opens(page)
+      await expect(agent).toBeVisible()
+      expect(w.writes).toEqual([])
+      expect(w.errors).toEqual([])
+    } finally { await w.context.close() }
+  }
+
+  // Browser Back on a plan read from an order opened away from Home keeps the draft, and asks before it is thrown away.
+  {
+    const read = { objective: 'Retry test', project: 'Reet', crew: {}, sessions: [{ title: 'Retry test', prompt: 'Fix it.', criteria: ['It passes'], stages: [{ kind: 'code' }, { kind: 'pr' }] }] }
+    const w = await open({ routes: { ...deskRoutes, ...fleet, '/api/v2/gaffer/work-orders/check': { order: read, projectId: 'p1', pathwayId: '', problems: [], notes: [] } } })
+    try {
+      const { page } = w
+      const outcome = page.getByRole('region', { name: 'New Factory outcome', exact: true })
+      const text = outcome.getByRole('textbox', { name: 'Outcome', exact: true })
+      await page.goto(`${base}/machines`)
+      await places[1].opens(page)
+      const agent = page.getByRole('region', { name: 'Start an agent', exact: true })
+      await agent.getByLabel('Project', { exact: true }).selectOption('p1')
+      await agent.getByLabel('Opening prompt').fill(order)
+      await agent.getByRole('button', { name: 'Review the work order', exact: true }).click()
+      await outcome.getByRole('button', { name: 'Read the work order', exact: true }).click()
+      await expect(text).toHaveCount(0)
+      await page.goBack()
+      await expect(text).toHaveValue(order)
+      expect(new URL(page.url()).pathname).toBe('/factory')
+      const asked = []
+      page.on('dialog', d => { asked.push(d.message()); return asked.length === 1 ? d.dismiss() : d.accept() })
+      await page.goBack()
+      await expect.poll(() => asked.length).toBe(1)
+      await expect.poll(() => new URL(page.url()).pathname).toBe('/factory')
+      await expect(text).toHaveValue(order)
+      await page.goBack()
+      await expect.poll(() => asked.length).toBe(2)
+      await expect(outcome).toHaveCount(0)
+      expect(new URL(page.url()).pathname).toBe('/machines')
+      expect(w.errors).toEqual([])
+    } finally { await w.context.close() }
+  }
+
+  // The same after a reload on Factory, where the page before is loaded afresh: one question, and the answer is kept to.
+  // The older /account/machines draws Machines too, and the account menu is not the current place while Factory is open.
+  {
+    const read = { objective: 'Retry test', project: 'Reet', crew: {}, sessions: [{ title: 'Retry test', prompt: 'Fix it.', criteria: ['It passes'], stages: [{ kind: 'code' }, { kind: 'pr' }] }] }
+    const w = await open({ routes: { ...deskRoutes, ...fleet, '/api/v2/gaffer/work-orders/check': { order: read, projectId: 'p1', pathwayId: '', problems: [], notes: [] } } })
+    try {
+      const { page } = w
+      const outcome = page.getByRole('region', { name: 'New Factory outcome', exact: true })
+      const text = outcome.getByRole('textbox', { name: 'Outcome', exact: true })
+      await page.goto(`${base}/account/machines`)
+      await places[1].opens(page)
+      const agent = page.getByRole('region', { name: 'Start an agent', exact: true })
+      await agent.getByLabel('Project', { exact: true }).selectOption('p1')
+      await agent.getByLabel('Opening prompt').fill(order)
+      await agent.getByRole('button', { name: 'Review the work order', exact: true }).click()
+      await expect(text).toHaveValue(order)
+      await expect(page.locator('summary[aria-label^="Account menu"]')).not.toHaveClass(/active/)
+      await page.reload()
+      await text.fill(order)
+      await outcome.getByRole('button', { name: 'Read the work order', exact: true }).click()
+      await expect(text).toHaveCount(0)
+      await page.goBack()
+      await expect(text).toHaveValue(order)
+      const asked = []
+      page.on('dialog', d => { asked.push(d.type()); return d.accept() })
+      await page.goBack()
+      await expect(page.getByRole('button', { name: 'Start an agent', exact: true }).first()).toBeVisible()
+      await expect(outcome).toHaveCount(0)
+      expect(asked).toEqual(['confirm'])
+      expect(new URL(page.url()).pathname).toBe('/account/machines')
+      expect(w.errors).toEqual([])
+    } finally { await w.context.close() }
+  }
+
+  // An order carried by one account is not shown to another that signs in on the same page.
+  {
+    let out = false
+    const read = json => () => out ? { status: 401, json: { error: 'Sign in again.' } } : { json }
+    const w = await open({ routes: { ...deskRoutes, ...fleet, '/api/v2/folder-projects': read({ projects: [project], savedWaiting: 0 }), '/api/v2/auth/sign-in': () => { out = false; return { json: { id: 2, name: 'Alex', email: 'alex@example.test', role: 'owner' } } } } })
+    try {
+      const { page } = w
+      const text = page.getByRole('region', { name: 'New Factory outcome', exact: true }).getByRole('textbox', { name: 'Outcome', exact: true })
+      await page.goto(`${base}/machines`)
+      await places[1].opens(page)
+      const agent = page.getByRole('region', { name: 'Start an agent', exact: true })
+      await agent.getByLabel('Opening prompt').fill(order)
+      await agent.getByRole('button', { name: 'Review the work order', exact: true }).click()
+      await expect(text).toHaveValue(order)
+      out = true
+      await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')))
+      await page.getByLabel(/email/i).first().fill('alex@example.test')
+      await page.getByLabel(/password/i).first().fill('a long password')
+      await page.getByRole('button', { name: /sign in/i }).first().click()
+      await expect(text).toHaveValue('')
+    } finally { await w.context.close() }
+  }
+
+  // Home is there too when Back follows a reload on Factory.
+  {
+    const w = await open()
+    try {
+      const { page } = w
+      const outcome = page.getByRole('region', { name: 'New Factory outcome', exact: true })
+      await page.goto(base)
+      await workbench(page).getByRole('button', { name: 'Deliver a change', exact: true }).click()
+      await expect(outcome).toBeVisible()
+      await page.reload()
+      await expect(outcome).toBeVisible()
+      await page.goBack()
+      await expect(workbench(page)).toBeVisible()
+      expect(w.errors).toEqual([])
+    } finally { await w.context.close() }
+  }
+
   // Direct work remains available without a Factory provider or project.
   {
     const w = await open({ routes: {

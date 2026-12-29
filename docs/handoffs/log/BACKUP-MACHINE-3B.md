@@ -12,8 +12,9 @@ Closes the first gap named by [CREW-CHECK-3B](CREW-CHECK-3B.md).
   **Restart this stage** in the stage panel already waits for a plan the machine reports at nothing left. If the machine
   reports a backup later while the stage still waits, `rebalanceStopped` moves the stage to it, without comparing plans.
 - **While the machine is away** `rebalanceStopped` moves nothing. Without that a stage left for the person went to the missing
-  agent, its session ended, as soon as the machine dropped, because a machine that is away is not judged. A microVM that is
-  away counts, even with its host there.
+  agent, its session ended, as soon as the machine dropped, because a machine that is away is not judged.
+- **A microVM that was shut down** with its host there is not away: a start wakes it, so nothing waits for its next report. It
+  is judged on its last one.
 - **Sent back**: a stage does not move up to a tier whose first agent the machine lacks. It is done again on its own agent.
   The send-back itself is not refused, unlike the handoff's suggestion: Gaffer and the merge gate send back by themselves.
 - **Edited or added stage** (page and HTTP): refused with the sentence a start gives, `422 agent_unavailable`. For a pipeline

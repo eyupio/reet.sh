@@ -351,14 +351,15 @@ func (s *Service) backupState(uid int64, agentID string, choice store.GafferStag
 }
 
 // machineAgents is what the machine a pipeline's next stage starts on says it can run. ok is false when it is not to be
-// judged: it never described its chats, it is away and reports afresh when it is back, or it is a microVM not made yet.
+// judged: it never described its chats, no session can start there until it is back and reports afresh, or it is a microVM
+// not made yet. A microVM that was shut down is woken by a start, so it is judged on its last report.
 func (s *Service) machineAgents(o store.GafferOutcome, item store.GafferOutcomeSession) (caps terminalproto.Capabilities, ok bool) {
-	o.AgentID, _, _ = o.MachineFor(item)
-	if needsVM(o, item) {
+	agentID, _, _ := o.MachineFor(item)
+	if needsVM(o, item) || s.machineAway(o, item) != "" {
 		return caps, false
 	}
-	machine, err := s.store.RemoteCapabilitiesFor(o.OwnerID, o.AgentID)
-	if err != nil || !machine.Capabilities.ACP && machine.Capabilities.ACPAgents == nil || s.machineAway(o, store.GafferOutcomeSession{}) != "" {
+	machine, err := s.store.RemoteCapabilitiesFor(o.OwnerID, agentID)
+	if err != nil || !machine.Capabilities.ACP && machine.Capabilities.ACPAgents == nil {
 		return caps, false
 	}
 	return machine.Capabilities, true
@@ -596,10 +597,8 @@ func (s *Service) rebalanceStopped(ctx context.Context) {
 			if stage.Backup == nil {
 				continue
 			}
-			// Nothing can start while its machine is away, and what that machine can run is not known: it is left until then.
-			own := o
-			own.AgentID, _, _ = o.MachineFor(piece)
-			if s.machineAway(own, store.GafferOutcomeSession{}) != "" {
+			// Nothing can start while its machine is away, and what that machine can run is not judged: it is left until then.
+			if s.machineAway(o, piece) != "" {
 				continue
 			}
 			running := s.sessionRunning(o.OwnerID, piece.SessionID)

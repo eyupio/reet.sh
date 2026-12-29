@@ -430,6 +430,12 @@ func TestAPipelineInAMicroVMIsJudgedOnTheVMsOwnAgents(t *testing.T) {
 
 // Both ways a stage is moved for a low plan go by the pipeline's own microVM, which cannot run the backup. Its host can.
 func TestAStageInAMicroVMStaysOffABackupOnlyItsHostRuns(t *testing.T) {
+	t.Run("connected", func(t *testing.T) { staysOffItsHostsBackup(t, false) })
+	// A start wakes a microVM that was shut down, so it does not wait for its next report.
+	t.Run("shut down", func(t *testing.T) { staysOffItsHostsBackup(t, true) })
+}
+
+func staysOffItsHostsBackup(t *testing.T, down bool) {
 	r := outcomeFixture(t)
 	r.withoutCodex(t)
 	host, _, err := r.st.EnrollSyncAgent(r.p.UserID, "vm host", "linux")
@@ -447,6 +453,9 @@ func TestAStageInAMicroVMStaysOffABackupOnlyItsHostRuns(t *testing.T) {
 		t.Fatal(err)
 	}
 	r.in.Sessions = []OutcomeSession{{Title: "Export API", Prompt: "Add the endpoint.", Stages: []OutcomeStageInput{{Kind: "code", Tool: "opencode", Model: "cheap/coder", Backup: &store.GafferStageAgent{Tool: "codex"}}}}}
+	if down {
+		r.s.SetSessionStarter(oneAwayStarter{r.starter, r.project.Host})
+	}
 	r.s.StartGoalSupervisor()
 	planned, err := r.s.DryRunOutcome(r.p.UserID, r.in)
 	if err != nil {
@@ -469,12 +478,6 @@ func TestAStageInAMicroVMStaysOffABackupOnlyItsHostRuns(t *testing.T) {
 	r.s.rebalanceStopped(t.Context())
 	if stage := mustOutcome(t, r, created.ID).Sessions[0].Stages[0]; stage.Rebalanced || stage.Tool != "opencode" {
 		t.Fatalf("run again for a backup its microVM lacks: %+v", stage)
-	}
-	// Nor while the microVM is away and its host is not.
-	r.s.SetSessionStarter(oneAwayStarter{r.starter, r.project.Host})
-	r.s.rebalanceStopped(t.Context())
-	if stage := mustOutcome(t, r, created.ID).Sessions[0].Stages[0]; stage.Rebalanced || stage.Tool != "opencode" {
-		t.Fatalf("run again while its microVM is away: %+v", stage)
 	}
 }
 

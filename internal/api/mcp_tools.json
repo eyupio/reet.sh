@@ -766,7 +766,7 @@
   {
     "name": "reet_set_pipeline_merge",
     "title": "Make a pipeline wait for merge approval",
-    "description": "Requires management scope and a writer account. Make one pipeline stop at Ready to merge and wait for the user’s approval instead of merging by itself. The only mode is \"wait\": letting a pipeline merge by itself is the user’s choice on the Factory page and cannot be set here. A merge already approved is not withdrawn: the note then says so. It merges nothing. Returns {data: object} as structured content and text.",
+    "description": "Requires management scope and a writer account. Make one pipeline stop at Ready to merge and wait for the user’s approval instead of merging by itself. The only mode is \"wait\": letting a pipeline merge by itself is the user’s choice on the Factory page and cannot be set here. A merge already approved is not withdrawn, and one that has started is not stopped: the note then says so. It merges nothing. Returns {data: object} as structured content and text.",
     "inputSchema": {
       "type": "object",
       "properties": {

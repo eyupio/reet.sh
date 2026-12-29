@@ -926,3 +926,47 @@ func TestAWorkerIsNotSwitchedOnYoloWhileSettingsForbidsIt(t *testing.T) {
 	r.s.rebalanceStopped(t.Context())
 	r.piece(t, o.ID, func(p store.GafferOutcomeSession) bool { return isFollowed(p) && p.SessionID != code.SessionID })
 }
+
+// By itself when green takes a merge stage's own Ask me off, which puts it on YOLO where the run is: refused where YOLO
+// is not allowed, and nothing is changed. A run on Ask me, or a merge stage that follows the run already, goes ahead.
+func TestMergingByItselfPutsNoMergeStageOnYoloWhereItIsForbidden(t *testing.T) {
+	r := outcomeFixture(t)
+	r.s.goalCancel = func() {}
+	in := pipelineInput(r, false)
+	in.Yolo = true
+	o, err := r.s.CreateOutcome(r.p.UserID, in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	byItself := func(yoloOK bool) error {
+		_, err := r.s.SetPipelineAutoMerge(r.p.UserID, o.ID, "a", true, yoloOK)
+		return err
+	}
+	const then = ", and the merge stage would run on it. Nothing was changed. Put this run on Ask me first."
+	r.noYolo(t, r.project.ID, true)
+	if err = byItself(true); err != nil {
+		t.Fatal("a merge stage that follows the run:", err)
+	}
+	if _, err = r.s.SetPipelineAutoMerge(r.p.UserID, o.ID, "a", false, false); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err = setStageMode(t, r, o.ID, "a", 3, "ask"); err != nil {
+		t.Fatal(err)
+	}
+	wantSaid(t, byItself(true), "billing does not allow YOLO"+then)
+	r.noYolo(t, r.project.ID, false)
+	r.allowYolo(t, "0")
+	wantSaid(t, byItself(true), "YOLO is turned off in Settings"+then)
+	if p := mustOutcome(t, r, o.ID).Sessions[0]; p.Stages[3].Mode != "ask" || p.AutoMerge || p.YoloMergeOK {
+		t.Fatalf("a refused choice changed the pipeline: %+v", p)
+	}
+	if _, _, err = switchYolo(t, r, o.ID, false); err != nil {
+		t.Fatal(err)
+	}
+	if err = byItself(false); err != nil {
+		t.Fatal(err)
+	}
+	if now := mustOutcome(t, r, o.ID); !MergesByItself(now, now.Sessions[0]) {
+		t.Fatalf("%+v", now.Sessions[0])
+	}
+}

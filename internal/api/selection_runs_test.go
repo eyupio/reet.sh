@@ -2,6 +2,8 @@ package api
 
 import (
 	"encoding/json"
+	"maps"
+	"path"
 	"strings"
 	"testing"
 	"time"
@@ -331,5 +333,66 @@ func waitUntil(t *testing.T, what string, cond func() bool) {
 			t.Fatal("timed out waiting for " + what)
 		}
 		time.Sleep(2 * time.Millisecond)
+	}
+}
+
+// A start in several projects gives each the base a start in it alone would have: GitHub's latest where the project, else
+// the account, says so, on a machine that reads GitHub first. A replay keeps the base it was sent with.
+func TestAStartInSeveralProjectsStartsFromGitHubsLatest(t *testing.T) {
+	for name, c := range map[string]struct {
+		caps terminalproto.Capabilities
+		want map[string]string
+	}{
+		"reads GitHub first": {baseFreshCaps(), map[string]string{"own": "origin/develop", "local": "develop", "account": "origin/main", "alone": "main"}},
+		"agents only": {func() terminalproto.Capabilities { c := baseFreshCaps(); c.BaseFresh = false; return c }(),
+			map[string]string{"own": "develop", "local": "develop", "account": "main", "alone": "main"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := runMachineFixture(t, c.caps)
+			profile, err := f.st.ProfileFor(f.uid)
+			if err != nil {
+				t.Fatal(err)
+			}
+			profile.DefaultBaseBranch, profile.PullLatestByDefault = "main", true
+			if err := f.st.SaveProfileFor(f.uid, profile); err != nil {
+				t.Fatal(err)
+			}
+			var ids []string
+			for _, p := range []store.FolderProject{{Dir: "/home/tester/own", BaseBranch: "develop", PullLatest: "yes"}, {Dir: "/home/tester/local", BaseBranch: "develop", PullLatest: "no"}, {Dir: "/home/tester/account"}, {Dir: "/home/tester/alone"}} {
+				p.Host, p.IsRepo = f.agent.ID, true
+				saved, err := f.st.CreateFolderProjectFor(f.uid, p)
+				if err != nil {
+					t.Fatal(err)
+				}
+				ids = append(ids, saved.ID)
+			}
+			// Its machine was asked, and it has no repository on GitHub.
+			if err := f.st.SetFolderProjectRemoteFor(f.uid, ids[3], f.agent.ID, "/home/tester/alone", "", 1); err != nil {
+				t.Fatal(err)
+			}
+			body := selectionBody(terminalbroker.ID(), ids)
+			code, out, raw := f.do(t, f.cookie, "POST", "/api/v2/folder-projects/runs", body)
+			if code != 201 {
+				t.Fatal(code, raw)
+			}
+			f.settled(t, out["id"].(string), notRunning)
+			got := map[string]string{}
+			for _, m := range f.creates() {
+				in := m.Body.(terminalproto.Create)
+				got[path.Base(in.Dir)] = in.Base
+			}
+			if !maps.Equal(got, c.want) {
+				t.Fatalf("started from %v, want %v", got, c.want)
+			}
+			// The account's choice changed since: the same request is still answered with its run.
+			profile, _ = f.st.ProfileFor(f.uid)
+			profile.PullLatestByDefault = false
+			if err := f.st.SaveProfileFor(f.uid, profile); err != nil {
+				t.Fatal(err)
+			}
+			if code, again, raw := f.do(t, f.cookie, "POST", "/api/v2/folder-projects/runs", body); code != 200 || again["id"] != out["id"] {
+				t.Fatal(code, raw)
+			}
+		})
 	}
 }

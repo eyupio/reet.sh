@@ -1,6 +1,7 @@
 package api
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -208,6 +209,31 @@ func (s *server) selectionNoYolo(uid int64, ids []string) error {
 	return nil
 }
 
+// selectionLatest is GitHub's own branch for each of these projects that starts from GitHub's latest, by its id, as a
+// start in one project names it (isolatedBase). A project whose machine said it has no GitHub repository starts from its own
+// branch, as before: GitHub has no latest of it.
+func (s *server) selectionLatest(uid int64, ids []string) (map[string]string, error) {
+	profile, err := s.st.ProfileFor(uid)
+	if err != nil {
+		return nil, err
+	}
+	latest := map[string]string{}
+	for _, id := range ids {
+		p, err := s.st.FolderProjectFor(uid, id)
+		if err != nil {
+			continue // the start's own refusal to give
+		}
+		if p.Repo() == "" && p.RemoteCheckedAt > 0 {
+			continue
+		}
+		base := cmp.Or(p.BaseBranch, profile.DefaultBaseBranch)
+		if named := s.isolatedBase(uid, p.Host, p, base, ""); named != base {
+			latest[id] = named
+		}
+	}
+	return latest, nil
+}
+
 // selectionRunStart starts agents in several folder projects at once: one run
 // with a member per project, started in the background by the orchestrator
 // (201, every member pending). Body: {"requestId", "projectIds" (2 to 12),
@@ -284,7 +310,15 @@ func (s *server) selectionRunStart(w http.ResponseWriter, r *http.Request) {
 	case noYolo != nil:
 		projectNoYolo(w, noYolo)
 	default:
-		run, created, err := s.st.StartSelectionRunFor(uid, in.RequestID, in.ProjectIDs, store.RunLaunch{Tool: in.Tool, Model: in.Model, Effort: in.Effort, Prompt: in.Prompt, Worktree: in.Worktree, Yolo: in.Yolo})
+		launch := store.RunLaunch{Tool: in.Tool, Model: in.Model, Effort: in.Effort, Prompt: in.Prompt, Worktree: in.Worktree, Yolo: in.Yolo}
+		if in.Worktree && !replay {
+			var err error
+			if launch.Latest, err = s.selectionLatest(uid, in.ProjectIDs); err != nil {
+				storeRefusal(err).write(w)
+				return
+			}
+		}
+		run, created, err := s.st.StartSelectionRunFor(uid, in.RequestID, in.ProjectIDs, launch)
 		switch {
 		case errors.Is(err, store.ErrRunRequestChanged):
 			refuse(http.StatusConflict, "request_changed", "", "That request changed. Start it again.")

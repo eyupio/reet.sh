@@ -189,11 +189,7 @@ func (s *Service) verifyDecides(ctx context.Context, uid int64, id, key string, 
 	// GitHub starts no checks while the pull request conflicts, so they are not waited for. A conflict is the merge gate's.
 	conflict := mergeFacts(head, policy, nil).conflict
 	passed := len(failed) == 0 && len(unsure) == 0
-	// What the worker is told GitHub holds back: nothing of a pull request that is not open at this commit.
-	var held []string
-	if openAtHead(head) && facts.overridable() {
-		held = facts.against("commit " + commitShort(head.commit))
-	}
+	held := heldAgainst(head, facts)
 	// A person who accepts deliveries themselves is left the acceptance; send-backs stay Gaffer's.
 	crew, err := s.store.GafferCrewFor(uid)
 	if err != nil {

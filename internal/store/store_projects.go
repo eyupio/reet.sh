@@ -99,6 +99,8 @@ type RunLaunch struct {
 	Tool, Model, Effort string
 	Prompt              string `json:"-"`
 	Worktree, Yolo      bool
+	// Latest is GitHub's own branch for each project, by its id, whose worktree starts from GitHub's latest.
+	Latest map[string]string `json:"-"`
 }
 
 type ProjectMember struct {
@@ -989,6 +991,9 @@ func (s *Store) StartSelectionRunFor(uid int64, requestID string, projectIDs []s
 				m.Base = p.BaseBranch
 				if m.Base == "" && profileBase != "" {
 					m.Base, m.BaseInherited = profileBase, true
+				}
+				if latest := launch.Latest[p.ID]; latest != "" {
+					m.Base = latest
 				}
 			}
 			if _, err := tx.Exec(`INSERT INTO project_run_members(run_id,user_id,position,host,dir,tool,model,folder_project_id,name,base,no_worktree,base_inherited) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)`,

@@ -143,3 +143,53 @@ func TestOneProjectShowsGitHubIssues(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// An outcome dropped for age keeps its GitHub issue from coming back as a new one: it is under Show hidden, and can be
+// brought back and started again. Another account's issue of the same number stays as it was.
+func TestAnIssueWhoseOutcomeIsDroppedIsHiddenNotNew(t *testing.T) {
+	s := newStore(t)
+	uid, other := projectUser(t, s, "a"), projectUser(t, s, "b")
+	for _, u := range []int64{uid, other} {
+		if err := s.SaveGitHubIssuesFor(u, "acme/site", "reet", []terminalproto.RepoIssue{{Number: 9, Title: "Export"}, {Number: 8, Title: "Import"}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	start := func(n int, issue *GafferIssue) {
+		t.Helper()
+		o, err := s.CreateGafferOutcomeFor(uid, GafferOutcome{ID: limitID(n), Objective: "Ship it.", Issue: issue, Sessions: []GafferOutcomeSession{{Key: "a", Title: "Part", Prompt: "Do it."}}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err = s.db.Exec(`UPDATE gaffer_outcomes SET created_at=? WHERE id=?`, n, o.ID); err != nil {
+			t.Fatal(err)
+		}
+		if _, err = s.UpdateGafferOutcomeFor(uid, o.ID, o.Revision, func(o *GafferOutcome) bool {
+			o.State, o.Sessions[0].State = "settled", "done"
+			return true
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	issue := &GafferIssue{Repo: "Acme/Site", Number: 9, Title: "Export"}
+	start(1, issue)
+	for n := 2; n <= MaxGafferOutcomes; n++ {
+		start(n, nil)
+	}
+	if shown, hidden := issueNumbers(t, s, uid, "acme/site", "reet"); len(shown) != 1 || shown[0] != 8 || len(hidden) != 0 {
+		t.Fatal("before any is dropped:", shown, hidden)
+	}
+	start(MaxGafferOutcomes+1, nil)
+	if _, err := s.GafferOutcomeFor(uid, limitID(1)); err != ErrNotFound {
+		t.Fatal("the oldest was kept:", err)
+	}
+	if shown, hidden := issueNumbers(t, s, uid, "acme/site", "reet"); len(shown) != 1 || shown[0] != 8 || len(hidden) != 1 || hidden[0] != 9 {
+		t.Fatal("after its outcome was dropped:", shown, hidden)
+	}
+	if shown, hidden := issueNumbers(t, s, other, "acme/site", "reet"); len(shown) != 2 || len(hidden) != 0 {
+		t.Fatal("another account's:", shown, hidden)
+	}
+	if err := s.HideGitHubIssueFor(uid, "acme/site", 9, false); err != nil {
+		t.Fatal(err)
+	}
+	start(MaxGafferOutcomes+2, issue)
+}

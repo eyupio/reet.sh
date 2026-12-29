@@ -853,9 +853,14 @@ func (s *Store) CreateGafferOutcomeFor(uid int64, o GafferOutcome) (GafferOutcom
 	}
 	// Only an outcome with nothing still moving is dropped: one whose pipelines
 	// are followed or waiting for a merge decision is kept however old it is.
-	if _, err = tx.Exec(`DELETE FROM gaffer_outcomes WHERE user_id=? AND json_extract(data,'$.state')!='starting'
+	const dropped = `gaffer_outcomes WHERE user_id=? AND json_extract(data,'$.state')!='starting'
  AND NOT EXISTS(SELECT 1 FROM json_each(gaffer_outcomes.data,'$.sessions') WHERE json_extract(value,'$.state') IN('following','starting','advancing','waiting','delivery_review','ready_to_merge'))
- AND id NOT IN(SELECT id FROM gaffer_outcomes WHERE user_id=? ORDER BY created_at DESC,id DESC LIMIT ?)`, uid, uid, MaxGafferOutcomes); err != nil {
+ AND id NOT IN(SELECT id FROM gaffer_outcomes WHERE user_id=? ORDER BY created_at DESC,id DESC LIMIT ?)`
+	// Its GitHub issue was started, so it does not come back as a new one: it is hidden, and the person can bring it back.
+	if _, err = tx.Exec(`UPDATE github_issues SET hidden=1 WHERE user_id=? AND (lower(repo),number) IN(SELECT lower(json_extract(data,'$.issue.repo')),json_extract(data,'$.issue.number') FROM `+dropped+`)`, uid, uid, uid, MaxGafferOutcomes); err != nil {
+		return o, err
+	}
+	if _, err = tx.Exec(`DELETE FROM `+dropped, uid, uid, MaxGafferOutcomes); err != nil {
 		return o, err
 	}
 	if err = pruneFactoryGoals(tx, uid); err != nil {

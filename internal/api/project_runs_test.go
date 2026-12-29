@@ -35,13 +35,13 @@ type runMachine struct {
 	hold chan struct{}
 }
 
-func runMachineFixture(t *testing.T) *runMachine {
+func runMachineFixture(t *testing.T, caps ...terminalproto.Capabilities) *runMachine {
 	t.Helper()
 	logs := captureLog(t)
 	srv, st, agent, _, _ := privateFixture(t, AuthAccounts, "")
 	uid, _ := st.DefaultOwner()
 	f := &runMachine{launchAPI: &launchAPI{srv: srv, st: st, uid: uid, agent: agent, cookie: terminalLogin(t, st, uid)}, logs: logs, running: map[string]terminalproto.SessionSnapshot{}, worktrees: map[string]string{}}
-	record, err := st.BeginRemoteConnectionFor(uid, agent.ID, terminalbroker.ID(), worktreeCaps("claude", "codex"))
+	record, err := st.BeginRemoteConnectionFor(uid, agent.ID, terminalbroker.ID(), append(caps, worktreeCaps("claude", "codex"))[0])
 	if err != nil {
 		t.Fatal(err)
 	}

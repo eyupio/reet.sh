@@ -15,6 +15,7 @@ import (
 	"github.com/eyupio/reet.sh/internal/sealed"
 	"github.com/eyupio/reet.sh/internal/store"
 	"github.com/eyupio/reet.sh/internal/store/storetest"
+	"github.com/eyupio/reet.sh/internal/terminalproto"
 )
 
 // factoryMCPServer is a controller with remote sessions on and one owner,
@@ -210,9 +211,18 @@ func TestMCPMergeApprovalIsAllowedOnlyFromASignedInBrowser(t *testing.T) {
 // Making a pipeline wait does not withdraw an approval already given, and the answer says so instead of claiming it.
 func TestMCPWaitDoesNotClaimToWithdrawAnApproval(t *testing.T) {
 	t.Parallel()
-	s, user, _ := factoryMCPFixture(t)
+	m := newCrewMachine(t)
+	s, user := m.s, m.user
 	bearer := mcpAccess{User: user, Connection: store.MCPConnection{ID: 2, Name: "manager", Scope: "write", Kind: "bearer"}}
-	const stands, off = "this merge was already approved", "It no longer merges by itself"
+	const stands, off, runs = "this merge was already approved", "It no longer merges by itself", "its merge has started, or may have, and waiting does not stop it. Once it runs, sending the pipeline back does"
+	sessions := map[string]string{"stopped before it started": runningStageSession(t, m, strings.Repeat("c", 32)), "started, not followed yet": runningStageSession(t, m, strings.Repeat("d", 32)), "not followed, still running": runningStageSession(t, m, strings.Repeat("f", 32)), "not followed, ended": runningStageSession(t, m, strings.Repeat("e", 32))}
+	caps, err := s.st.RemoteCapabilitiesFor(user.ID, m.agent)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = s.st.ObserveTerminalStateFor(user.ID, m.agent, sessions["not followed, ended"], caps.Generation, terminalproto.Exited, nil); err != nil {
+		t.Fatal(err)
+	}
 	id := 0
 	for name, c := range map[string]struct {
 		state          string
@@ -225,12 +235,24 @@ func TestMCPWaitDoesNotClaimToWithdrawAnApproval(t *testing.T) {
 		"approved and merging by itself": {"starting", true, true, true, []string{off, stands}, []string{"Nothing was changed"}},
 		"merging by itself":              {"starting", false, true, true, nil, []string{off, stands}},
 		"approved, then stopped":         {"cancelled", true, false, true, nil, []string{off, stands}},
+		"started by itself":              {"following", false, true, true, []string{off, runs}, []string{"Nothing was changed", stands}},
+		"started by itself, asked again": {"following", false, false, false, []string{"Nothing was changed: ", runs}, []string{off, stands}},
+		"started, not followed yet":      {"starting", false, true, true, []string{off, runs}, []string{"Nothing was changed", stands}},
+		"asked for, not answered":        {"starting", false, true, true, []string{off, runs}, []string{"Nothing was changed", stands}},
+		"not answered, and given up":     {"failed", false, false, false, []string{"Nothing was changed: ", runs}, []string{off, stands}},
+		"not followed, still running":    {"unfollowed", false, false, false, []string{"Nothing was changed: ", runs}, []string{off, stands}},
+		"stopped before it started":      {"unfollowed", false, false, true, nil, []string{off, runs}},
+		"not followed, ended":            {"unfollowed", false, false, true, nil, []string{off, runs}},
 	} {
 		id++
-		o := factoryRecord(t, s, user.ID, fmt.Sprint(id), c.state, func(p *store.GafferOutcomeSession) {
+		o := factoryRecord(t, s, user.ID, fmt.Sprintf("%x", id), c.state, func(p *store.GafferOutcomeSession) {
 			p.Stage, p.UpdatedAt, p.MergeApproved, p.AutoMerge = 1, 5000, c.approved, c.auto
-			if c.state == "unfollowed" {
-				p.UnsureRequest = "asked"
+			if strings.Contains(name, "not answered") {
+				p.UnsureRequest = strings.Repeat("7", 32)
+			}
+			p.SessionID = sessions[name]
+			if name != "stopped before it started" { // that one is the session of the stage before
+				p.Stages[1].SessionID = p.SessionID
 			}
 		})
 		// A pipeline is starting only in an outcome that is, and only three may be: each is settled again below.

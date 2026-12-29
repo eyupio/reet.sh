@@ -39,6 +39,7 @@ handoff entry in `log/`, a changelog fragment where a person would notice, merge
 | Follow-up: Gaffer sends back or waits on GitHub's checks after the verify stage | DELIVERY-CHECKS-4 | #1454 |
 | Follow-up: a merge GitHub keeps waiting can be sent back, and waits for the person after an hour | MERGE-WAIT-4D | #1460 |
 | Follow-up: held merges do not stop new outcomes, and a merge made by hand is noticed at Ready to merge | HELD-MERGES-4D | #1463 |
+| Follow-up: your own send-back tells the agent what GitHub holds against the work, and five other small faults | SMALL-FIXES-4 | #1465 |
 | Checkpoint C supervised trial | CHECKPOINT-C-PLAN | Run on 22 and 27 December 2026 (CHECKPOINT-C-RESULTS). Targets met after fixes, one row not run: [results](checkpoint-c.md#results) |
 
 Update this table in the pull request that lands a slice.

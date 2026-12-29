@@ -284,7 +284,7 @@ func mergeGateHolds(head deliveryHead, policy projectPolicy, excused *store.Gaff
 			} else if !autoMergeOff(head.pull) {
 				said += "reet could not read whether auto-merge is on for it. If it is, GitHub could merge the fix before you review it: check on GitHub, and turn it off first. "
 			}
-			// The agent is told only the person's notes, so they must name the conflict.
+			// A person's send-back does not tell the agent of a conflict, so their notes must.
 			said += "Send it back, and say in your notes to merge the base branch in and resolve the conflict. "
 		}
 		return false, said + "Nothing merges until you accept the delivery again.", false
@@ -1525,9 +1525,19 @@ func recordedDecision(item store.GafferOutcomeSession, request string) (store.Ga
 
 // sentBackWords is what the agent of a sent-back stage is told: the criteria
 // that need work with the reviewer's note on each, the criteria nobody
-// verified, and the reviewer's own notes.
-func sentBackWords(view DeliveryReviewView, notes string) string {
-	return sentBackFrom("the person's delivery review", view, nil, notes)
+// verified, what GitHub's pull request holds against the merge (held), and the
+// reviewer's own notes.
+func sentBackWords(view DeliveryReviewView, held []string, notes string) string {
+	return sentBackFrom("the person's delivery review", view, held, notes)
+}
+
+// heldAgainst is what a worker is told GitHub holds against the merge of the commit under review: nothing of a pull
+// request that is not open at it.
+func heldAgainst(head deliveryHead, facts policyFacts) []string {
+	if !openAtHead(head) || !facts.overridable() {
+		return nil
+	}
+	return facts.against("commit " + commitShort(head.commit))
 }
 
 // sentBackFrom is sentBackWords for a send-back that came from elsewhere, with
@@ -1542,9 +1552,6 @@ func sentBackFrom(from string, view DeliveryReviewView, held []string, notes str
 		text += " of commit " + short
 	}
 	text += "."
-	if len(held) > 0 {
-		text += " " + clipBytes(heldBackWords(held), 900) + putRightWords(held) // The criteria after it must fit too.
-	}
 	var failed, unsure []string
 	for i, c := range view.Criteria {
 		line := strconv.Itoa(i+1) + ". " + c.Text
@@ -1567,14 +1574,24 @@ func sentBackFrom(from string, view DeliveryReviewView, held []string, notes str
 			unsure = append(unsure, line)
 		}
 	}
+	work := ""
 	if len(failed) > 0 {
-		text += " These acceptance criteria need work: " + strings.Join(failed, " ")
+		work = " These acceptance criteria need work: " + strings.Join(failed, " ")
+	}
+	if notes != "" {
+		notes = " The reviewer's notes: " + clipBytes(notes, 900)
+	}
+	// What the reviewer wrote comes first: a full prompt keeps only the beginning of these words, as the history does.
+	text += notes + work
+	if len(held) > 0 {
+		// GitHub's list gives way to it, down to 200 bytes: the agent can read the rest on GitHub.
+		right := putRightWords(held)
+		most := maxDeliverySentBackBytes - len(" ") - len(right)
+		text = clipTo(text, most-200)
+		text += " " + clipBytes(heldBackWords(held), min(900, most-len(text))) + right
 	}
 	if len(unsure) > 0 {
 		text += " These were not verified, so show how each is met: " + strings.Join(unsure, " ")
-	}
-	if notes != "" {
-		text += " The reviewer's notes: " + clipBytes(notes, 900)
 	}
 	return clipTo(text, maxDeliverySentBackBytes)
 }
@@ -1749,7 +1766,11 @@ func (s *Service) DecideDelivery(ctx context.Context, uid int64, id, key string,
 		if !offered {
 			return o, DeliveryReviewView{}, none, false, invalid("stage", "Choose a stage this pipeline has done to send the delivery back to. The merge is not one of them.")
 		}
-		words := sentBackWords(view, notes)
+		var held []string
+		if decision.Stage != "plan" && decision.Stage != "design" { // They push nothing, so they are not asked to.
+			held = heldAgainst(head, policyFor(head, s.deliveryPolicy(o)))
+		}
+		words := sentBackWords(view, held, notes)
 		_, err = s.sendPipelineBack(uid, id, key, decision.Stage, in.by(), func(string) string { return words }, check, record, nil)
 		log()
 	} else {

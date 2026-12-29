@@ -298,7 +298,9 @@ request, never a session create:
 `POST /api/v2/folder-projects/runs` with `{requestId, projectIds, tool, model, effort, prompt, worktree}`
 
 Each project starts from its own base: its base branch, else the account's default, else the
-checkout's current commit; the one-project Branch choice is never used. The controller starts the
+checkout's current commit; the one-project Branch choice is never used. That base is GitHub's latest or this
+machine's copy, as the project, else the account, says; a project reet knows to have no GitHub repository starts from this
+machine's copy. The controller starts the
 members, at most two at a time and one per machine. The **Start in several projects** sheet counts
 only what the controller says started ("2 of 3 started"), opens each started session, and offers
 **Retry** for a member that failed (`POST …/runs/{runId}/members/{position}/retry`). Closed with a

@@ -13,6 +13,7 @@ import (
 	"sync"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/eyupio/reet.sh/internal/elicore"
 	"github.com/eyupio/reet.sh/internal/store"
@@ -2671,5 +2672,101 @@ func TestAnAcceptanceAndItsEvidenceOutliveTheTrim(t *testing.T) {
 	}
 	if addEvidence(&full, store.GafferEvidence{ID: "new", Commit: newer}) || len(full.Evidence) != store.MaxGafferEvidence {
 		t.Fatal("the accepted commit's evidence was dropped to make room")
+	}
+}
+
+// The person's own send-back tells the agent what GitHub holds against the work, as Gaffer's and the merge gate's do. A
+// plan or design stage, which pushes nothing, is not told to put it right.
+func TestThePersonsSendBackSaysWhatGitHubHolds(t *testing.T) {
+	failing := func(p *terminalproto.InspectPull) { p.Checks[0].State, p.Threads.Open = "FAILURE", 1 }
+	const held = "GitHub's pull request holds the merge back: the check “test” fails on commit "
+	for name, c := range map[string]struct {
+		stage string
+		pull  func(*terminalproto.InspectPull)
+		told  bool
+	}{
+		"to the code": {"code", failing, true},
+		"to the plan": {"plan", failing, false},
+		"all green":   {"code", func(*terminalproto.InspectPull) {}, false},
+		"at another commit": {"code", func(p *terminalproto.InspectPull) {
+			failing(p)
+			p.HeadOID = strings.Repeat("e", 40)
+		}, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := outcomeFixture(t)
+			r.s.StartGoalSupervisor()
+			plan := deliveryInput(r, false)
+			plan.Sessions[0].Stages = append([]OutcomeStageInput{{Kind: "plan", Tool: "opencode"}}, plan.Sessions[0].Stages...)
+			created, err := r.s.CreateOutcome(r.p.UserID, plan)
+			if err != nil {
+				t.Fatal(err)
+			}
+			toReview(t, r, created.ID)
+			r.starter.mu.Lock()
+			r.starter.work = prAt(c.pull)
+			r.starter.mu.Unlock()
+			in := decisionFor(r.review(t, created.ID), "send_back", 1)
+			in.Notes, in.Stage = "Rename the header too.", c.stage
+			if _, _, _, _, err := r.s.DecideDelivery(context.Background(), r.p.UserID, created.ID, "a", in); err != nil {
+				t.Fatal(err)
+			}
+			for _, st := range mustOutcome(t, r, created.ID).Sessions[0].Stages {
+				if st.Kind != c.stage {
+					continue
+				}
+				if got := strings.Contains(st.SentBack, held+fixedHead[:12]) && strings.Contains(st.SentBack, "Put that right on this branch and push. Then answer each open review thread"); got != c.told || strings.Contains(st.SentBack, "GitHub's") != c.told || !strings.Contains(st.SentBack, "The reviewer's notes: Rename the header too.") {
+					t.Fatalf("told %q", st.SentBack)
+				}
+			}
+		})
+	}
+}
+
+// However long the lists before them, the person's notes reach the agent whole, up to their own 900 bytes.
+func TestALongSendBackKeepsThePersonsNotes(t *testing.T) {
+	var held []string
+	view := DeliveryReviewView{}
+	for i := range 20 {
+		held = append(held, "the check “integration tests, shard "+strconv.Itoa(i)+" of 40” fails on this commit")
+		view.Criteria = append(view.Criteria, DeliveryCriterionView{Text: strings.Repeat("Header shown. ", 12), Status: CriterionUnverified})
+	}
+	notes := strings.Repeat("é", 440) + " Last."
+	got := sentBackWords(view, held, notes)
+	if len(got) > maxDeliverySentBackBytes || !utf8.ValidString(got) || !strings.Contains(got, "The reviewer's notes: "+notes) || !strings.Contains(got, "shard 0 of 40") || !strings.Contains(got, "1. Header shown.") {
+		t.Fatalf("%d bytes: %q", len(got), got)
+	}
+	// Nor do they take what the person wrote on a criterion: GitHub's list gives way first.
+	view.Criteria = nil
+	for i := range 5 {
+		view.Criteria = append(view.Criteria, DeliveryCriterionView{Text: "The page shows part " + strconv.Itoa(i) + ".", Status: CriterionNeedsWork, Evidence: []DeliveryEvidenceView{{GafferEvidence: store.GafferEvidence{
+			Kind: "note", Verdict: CriterionNeedsWork, Text: strings.Repeat("Too small. ", 14) + "End " + strconv.Itoa(i),
+		}}}})
+	}
+	got = sentBackWords(view, held, strings.Repeat("n", 720))
+	for i := range 5 {
+		if !strings.Contains(got, "End "+strconv.Itoa(i)+")") {
+			t.Errorf("the note on criterion %d was lost: %q", i+1, got)
+		}
+	}
+	if len(got) > maxDeliverySentBackBytes || !strings.Contains(got, "shard 0 of 40") || !strings.Contains(got, "Put that right on this branch and push.") {
+		t.Fatalf("%d bytes: %q", len(got), got)
+	}
+	// A prompt with no room keeps the beginning of the words, and the history shows no more: that is what the person wrote.
+	words := sentBackWords(DeliveryReviewView{}, held, "Rename the header to Invoices too.")
+	item := store.GafferOutcomeSession{Title: "Export API", Prompt: strings.Repeat("p", 5000), Stages: []store.GafferOutcomeStage{{Kind: "code", SentBack: words, Brief: "Do it."}}}
+	item.Criteria = []store.GafferCriterion{{ID: "c1", Text: strings.Repeat("c", 240)}}
+	for len(item.Prompt) < MaxOutcomePromptBytes {
+		prompt, ok := stagePrompt(store.GafferOutcome{}, item, 0)
+		if !ok {
+			break
+		}
+		if !strings.Contains(prompt, "Rename the header to Invoices too.") {
+			t.Fatalf("the notes were cut: %q", prompt)
+		}
+		item.Prompt += strings.Repeat("p", 100)
+	}
+	if reason := sendBackReason(words); !strings.HasPrefix(reason, "The reviewer's notes: Rename the header") {
+		t.Fatalf("the history says %q", reason)
 	}
 }

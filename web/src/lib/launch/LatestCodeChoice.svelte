@@ -106,10 +106,10 @@
   .latest{border:0;margin:0;padding:0;min-width:0}
   legend{padding:0;margin:0 0 6px;font-size:14px;font-weight:600;color:var(--ink)}
   .choice{display:grid;grid-template-columns:1fr 1fr;gap:8px}
-  .choice button{display:grid;gap:2px;text-align:left;padding:6px 12px 8px;border:1px solid var(--line);border-radius:10px;background:var(--surface);color:var(--ink);cursor:pointer;transition:border-color .15s ease,background .15s ease,box-shadow .15s ease}
+  .choice button{display:grid;gap:2px;text-align:left;padding:6px 12px 8px;border:1px solid var(--line);border-radius:10px;background:var(--card);color:var(--ink);cursor:pointer;transition:border-color .15s ease,background .15s ease,box-shadow .15s ease}
   .choice button:hover:not(:disabled){border-color:var(--ink-soft)}
   .choice button:focus-visible{outline:2px solid var(--focus);outline-offset:2px}
-  .choice button.on{border-color:var(--accent);background:color-mix(in oklab,var(--accent) 8%,var(--surface));box-shadow:inset 0 0 0 1px var(--accent)}
+  .choice button.on{border-color:var(--accent);background:color-mix(in oklab,var(--accent) 8%,var(--card));box-shadow:inset 0 0 0 1px var(--accent)}
   .choice button:disabled{opacity:.6;cursor:not-allowed}
   .choice strong{font-size:14px;font-weight:600}
   .choice small{font-size:14px;color:var(--muted);line-height:1.35}

@@ -85,6 +85,14 @@ test('every dialog backdrop dims with the scrim', () => {
   assert.deepEqual(wrong.map(r => r.name), [])
 })
 
+// A colour taken from a name nobody sets is silently dropped by the browser.
+test('every custom property a style reads is set somewhere', () => {
+  const sources = readdirSync(join(web, 'src'), { recursive: true }).filter(name => /\.(svelte|css|ts)$/.test(name)).map(name => [name, readFileSync(join(web, 'src', name), 'utf8')])
+  const set = new Set(sources.flatMap(([, text]) => [...text.matchAll(/(--[\w-]+)['"]?\s*[:=,]/g)].map(m => m[1])))
+  const missing = sources.flatMap(([name, text]) => [...text.matchAll(/var\((--[\w-]+)\)/g)].filter(m => !set.has(m[1])).map(m => `${name}: ${m[1]}`))
+  assert.deepEqual(missing, [])
+})
+
 test('the pressed Liked filter uses token contrast, not a literal white', () => {
   const page = readFileSync(join(web, 'src/lib/skills/SkillsPage.svelte'), 'utf8')
   assert.match(page, /\.liked\[aria-pressed='true'\] \{ background: var\(--tint\); color: var\(--ink\); border-color: var\(--heart\); \}/)

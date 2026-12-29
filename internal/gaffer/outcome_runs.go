@@ -2154,7 +2154,8 @@ func (s *Service) runOutcomeSession(ctx context.Context, o store.GafferOutcome, 
 		}
 		// What merges is what was accepted, as GitHub has it now. A commit that
 		// arrived after the acceptance, criteria reworded since, or a pull
-		// request that a check, a review thread or a reviewer now holds back:
+		// request that a conflict, a check, a review thread or a reviewer now
+		// holds back:
 		// the delivery goes back to the person, and so does the merge approval.
 		// A pipeline with no criteria is held on the required checks alone.
 		if stage.Kind == "merge" && item.SessionID == "" && item.UnsureRequest == "" {

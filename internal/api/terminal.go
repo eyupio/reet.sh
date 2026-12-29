@@ -216,8 +216,8 @@ func machineLocked(w http.ResponseWriter, err error) bool {
 	return true
 }
 
-// projectNoYolo answers a request refused because its project does not allow YOLO, or could not be asked, and reports
-// whether it did.
+// projectNoYolo answers a request refused because its project, or for a running session Settings, does not allow YOLO or could
+// not be asked, and reports whether it did.
 func projectNoYolo(w http.ResponseWriter, err error) bool {
 	var refused *terminalbroker.ProjectNoYoloError
 	if !errors.As(err, &refused) {

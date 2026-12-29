@@ -439,8 +439,8 @@ Gap 4 is closed without a new process model. A structured chat's OpenCode id is 
 terminal state; when the connector process starts again after an upgrade, a crash or a reboot, it reopens each recorded
 chat with `session/load` under the same reet session id, drops the replay (the controller already has the transcript),
 and reports the row running so the controller adopts it instead of marking it lost. Ending a chat, archiving it or
-switching it to the OpenCode TUI removes its record. Folder trust is re-checked, YOLO is re-checked against the account
-and the machine switch, records older than seven days are dropped, and a failed reopen is attempted at most three times.
+switching it to the OpenCode TUI removes its record. Folder trust is re-checked, YOLO is re-checked against the machine
+switch, and against the setting and the project before the next message, records older than seven days are dropped, and a failed reopen is attempted at most three times.
 The controller now stores the same bounded transcript (1,000 events / 256 KiB per session) in SQLite, so its own restart
 or a reboot restores the conversation rather than just the row; archiving still drops it. A lost row can return to
 running only for a structured chat, so a plain shell is never resurrected. Detached per-session workers and turn

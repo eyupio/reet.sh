@@ -286,7 +286,8 @@ func switchable(s store.TerminalSession, to string) (done bool, err error) {
 // switchReady refuses a switch the row cannot make: either mode needs the
 // agent session id, and a YOLO session moving to the agent's TUI is a
 // YOLO launch the account must still allow, and a YOLO session needs its
-// project to allow YOLO and the machine's YOLO switch on.
+// project to allow YOLO and the machine's YOLO switch on. Moving to the chat
+// starts the agent on YOLO too, so Settings is asked there as well.
 func (b *Broker) switchReady(uid int64, s store.TerminalSession, to string, caps terminalproto.Capabilities) error {
 	if !terminalproto.ValidACPSessionIDFor(s.Tool, s.ACPSessionID) {
 		if to == terminalproto.SessionModeChat {
@@ -314,6 +315,15 @@ func (b *Broker) switchReady(uid int64, s store.TerminalSession, to string, caps
 		}
 		if err := b.sessionYoloRefusal(uid, s, then); err != nil {
 			return err
+		}
+		if to == terminalproto.SessionModeChat {
+			off, err := b.yoloSettingOff("nothing was changed")
+			if err != nil {
+				return err
+			}
+			if off {
+				return &ProjectNoYoloError{Sentence: "YOLO is turned off in Settings" + then}
+			}
 		}
 	}
 	// The machine's own YOLO switch decides in either direction.

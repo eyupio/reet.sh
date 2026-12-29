@@ -767,6 +767,8 @@ under the stages on each pipeline's page. It is yours unless you choose otherwis
 - YOLO is offered only when your account and the project allow it, the machine accepts it and every agent in the crew has a YOLO
   option, and only after a confirmation. It is never remembered, and no plan and no model can ask for it. The
   controller checks again at every start and records each one.
+- If **Allow YOLO** is turned off in Settings and reet then restarts on the machine, the agent at work asks you where it
+  needs approval, and the run waits for you there.
 - A started outcome is put on YOLO under **Approvals** on a pipeline's page, or with **Switch run to YOLO…** in the
   Factory list, on the outcome's first waiting or working pipeline. Both set all three choices, and a pipeline already at
   **Ready to merge** then merges. **Ask me** under **Approvals** takes back the approvals and the merges YOLO allowed, and

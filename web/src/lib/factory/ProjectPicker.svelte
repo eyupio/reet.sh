@@ -31,7 +31,7 @@
   .choice{display:grid;gap:2px;width:100%;min-height:56px;padding:8px 14px;text-align:left;font:inherit;color:var(--ink);background:var(--card);border:1px solid var(--line);border-radius:10px;cursor:pointer}
   .choice:hover{background:var(--line-soft)}
   .choice[aria-pressed="true"]{border-color:var(--accent);background:var(--tint)}
-  .choice:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+  .choice:focus-visible{outline:2px solid var(--focus);outline-offset:2px}
   .name{font-weight:600;overflow-wrap:anywhere}
   .says{font-size:0.875rem;color:var(--muted);font-variant-numeric:tabular-nums}
 </style>

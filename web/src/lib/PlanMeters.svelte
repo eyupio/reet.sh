@@ -122,7 +122,7 @@
   .plan-meters { display: inline-flex; min-width: 0; max-width: 100%; }
   .strip { display: inline-flex; align-items: center; gap: 8px; min-width: 0; max-width: 100%; min-height: 28px; padding: 2px 6px; border: 1px solid transparent; border-radius: 8px; background: none; color: var(--ink-soft); font: inherit; cursor: pointer; -webkit-tap-highlight-color: transparent; }
   .strip:hover, .strip[aria-expanded=true] { background: var(--tint); border-color: var(--line-soft); }
-  .strip:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+  .strip:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
   .caption { flex: none; color: var(--muted); font-size: 14px; }
   .chip { position: relative; flex: none; display: inline-flex; align-items: center; gap: 5px; min-height: 22px; padding-bottom: 3px; }
   .value, .more { font: 500 14px/1 var(--mono); font-variant-numeric: tabular-nums; color: var(--ink); }
@@ -154,7 +154,7 @@
   .panel h3 { margin: 0; font: 600 14px/1.3 var(--sans); }
   .close { width: 32px; height: 32px; border: 0; border-radius: 8px; background: none; color: var(--muted); font: 400 20px/1 var(--sans); cursor: pointer; }
   .close:hover { background: var(--tint); color: var(--ink); }
-  .close:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+  .close:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
   .panel section { padding: 12px 14px; border-bottom: 1px solid var(--line-soft); }
   .head { display: flex; align-items: center; gap: 8px; min-width: 0; margin-bottom: 10px; }
   .agent { flex: none; font-weight: 600; }
@@ -175,7 +175,7 @@
   .panel footer { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 14px; font-size: 14px; color: var(--muted); }
   .panel footer .links { flex: none; display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 4px 12px; }
   .panel footer a { flex: none; display: inline-flex; align-items: center; min-height: 32px; color: var(--accent-text); }
-  .panel footer a:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 4px; }
+  .panel footer a:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; border-radius: 4px; }
   /* A finger gets a larger target, and there is no hover to explain the chips: the panel is one tap away. */
   @media (pointer: coarse) { .strip { min-height: 36px; } .close { width: 44px; height: 44px; } .panel footer a { min-height: 44px; } }
   @media (prefers-reduced-motion: no-preference) { .tip, .panel { transition: opacity .12s ease; } }

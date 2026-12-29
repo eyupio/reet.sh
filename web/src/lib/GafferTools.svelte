@@ -82,7 +82,7 @@
   .modes button[aria-checked="true"]{background:var(--tint,var(--bg));color:var(--ink);font-weight:700}.modes button.allow[aria-checked="true"]{color:var(--good)}.modes button.ask[aria-checked="true"]{color:var(--warn)}.modes button.off[aria-checked="true"]{color:var(--ink)}
   .modes button:disabled{opacity:.6;cursor:default}
   select{min-height:44px;padding:0 10px;border:1px solid var(--line-strong);border-radius:8px;background:var(--bg);color:var(--ink);font:inherit}
-  select:focus-visible,.fold:focus-visible,.about summary:focus-visible,.modes button:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
+  select:focus-visible,.fold:focus-visible,.about summary:focus-visible,.modes button:focus-visible{outline:2px solid var(--focus);outline-offset:-2px}
   .legend{font-size:.875rem}
   @media(prefers-reduced-motion:reduce){.chevron{transition:none}}
   @media(pointer:coarse){.modes button{height:44px}}

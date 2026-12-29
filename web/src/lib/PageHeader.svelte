@@ -54,7 +54,7 @@
   /* The parent link is a 44px target: padding gives the height and width, and the negative margin hands it back so the label does not move. */
   .group a { position: relative; display: inline-flex; align-items: center; min-height: 44px; padding: 0 8px; margin: -13px -8px; border-radius: 6px; color: inherit; text-decoration: underline; text-decoration-color: color-mix(in srgb, currentColor 55%, transparent); text-underline-offset: 3px; }
   .group a:hover { color: var(--ink); text-decoration-color: currentColor; }
-  .group a:focus-visible { outline: 2px solid var(--accent); outline-offset: 0; color: var(--ink); }
+  .group a:focus-visible { outline: 2px solid var(--focus); outline-offset: 0; color: var(--ink); }
   h1 { grid-area: title; margin: 4px 0 6px; font: 600 1.9rem/1.15 var(--serif); letter-spacing: -0.02em; overflow-wrap: anywhere; }
   .lede { grid-area: lede; margin: 0; color: var(--muted); max-width: 66ch; overflow-wrap: anywhere; font-size: 0.875rem; line-height: 1.55; }
   .meta { grid-area: meta; display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; color: var(--muted); font-size: 0.875rem; font-variant-numeric: tabular-nums; }

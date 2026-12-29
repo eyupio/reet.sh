@@ -23,7 +23,7 @@
   .sec{display:grid;grid-template-columns:minmax(0,1fr);gap:8px}
   .heading{margin:0;font:inherit;min-width:0}
   .head{display:flex;align-items:center;gap:8px;width:100%;min-height:36px;padding:6px 4px;border:0;background:none;font:inherit;font-size:14px;color:var(--ink);cursor:pointer;text-align:left;border-bottom:1px solid var(--line-soft)}
-  .head:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+  .head:focus-visible{outline:2px solid var(--focus);outline-offset:2px}
   .arrow{flex:none;width:0;height:0;border-style:solid;border-color:transparent;border-left-color:var(--muted);border-width:5px 0 5px 7px}
   .arrow.open{border-left-color:transparent;border-top-color:var(--muted);border-width:7px 5px 0 5px}
   .name{flex:none;font-weight:700}

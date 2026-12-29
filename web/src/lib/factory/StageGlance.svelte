@@ -166,7 +166,7 @@
   .links a.primary:hover { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 90%, var(--ink)); }
   .modes button.yolo { border-color: var(--warn); color: var(--warn); }
   .modes button:is(:disabled, [aria-disabled='true']) { opacity: 0.55; cursor: default; }
-  .links a:focus-visible, .modes button:focus-visible, .effort select:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .links a:focus-visible, .modes button:focus-visible, .effort select:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
   .mode-word { color: var(--muted); font-size: 0.875rem; }
   .mode-word.yolo { padding: 1px 8px; border: 1px solid var(--warn); border-radius: 999px; color: var(--warn); font-weight: 600; }
   @media (prefers-reduced-motion: no-preference) { .modes button { transition: border-color 0.12s ease-out; } }

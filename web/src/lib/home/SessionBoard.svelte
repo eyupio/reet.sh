@@ -514,7 +514,7 @@
   .scope-reset:hover { border-color: var(--muted); color: var(--ink); }
   .search { display: flex; align-items: center; gap: 8px; color: var(--muted); flex: 1 1 130px; min-width: 0; max-width: 360px; border: 1px solid var(--line); background: var(--card); border-radius: 8px; padding: 0 12px; }
   .search input { border: 0; min-height: 35px; padding: 8px 0; width: 100%; outline: 0; font-size: 14px; background: transparent; }
-  .search:focus-within { outline: 2px solid var(--accent); outline-offset: 2px; }.search button, .filter-head button { border: 0; padding: 4px; background: transparent; color: var(--muted); cursor: pointer; }
+  .search:focus-within { outline: 2px solid var(--focus); outline-offset: 2px; }.search button, .filter-head button { border: 0; padding: 4px; background: transparent; color: var(--muted); cursor: pointer; }
   .search input::-webkit-search-cancel-button { display: none; }
   .filter-anchor { position: relative; }.filter-button { display: flex; align-items: center; gap: 8px; min-height: 36px; border: 1px solid var(--line); border-radius: 8px; background: var(--card); color: var(--muted); font: 500 14px var(--sans); padding: 6px 12px; cursor: pointer; }
   .filter-button.applied { border-color: var(--accent-text); color: var(--accent-text); }.filter-button > span { background: var(--accent-wash); padding: 0 6px; border-radius: 4px; font-variant-numeric: tabular-nums; }
@@ -544,7 +544,7 @@
   .card-top { display: flex; align-items: center; gap: 8px; min-height: 44px; color: var(--muted); font-size: 14px; }.project-label { display: flex; align-items: center; gap: 6px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }.project-label :global(svg) { flex-shrink: 0; }.image-count { display: flex; align-items: center; gap: 4px; flex: none; min-height: 22px; padding: 1px 6px; margin: -1px -3px; border: 1px solid transparent; border-radius: 6px; background: transparent; color: var(--muted); font: inherit; font-variant-numeric: tabular-nums; cursor: pointer; transition: color .15s, background-color .15s, border-color .15s; }.image-count:hover, .image-count:focus-visible { color: var(--ink); background: var(--bg-sunk); border-color: var(--line); }.image-count :global(svg) { flex: none; }
   .card-top { padding-right: 88px; }
   .card-tools { position: absolute; right: 8px; top: 8px; display: flex; align-items: center; gap: 1px; margin-left: auto; }
-  .disclosure { display: inline-flex; align-items: center; gap: 4px; border: 0; background: transparent; color: var(--muted); margin: -4px -3px -4px 0; padding: 4px 6px; cursor: pointer; border-radius: 4px; font: 500 14px var(--sans); min-height: 24px; }.disclosure:hover { background: var(--bg-sunk); color: var(--ink-soft); }.disclosure:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }.disclosure :global(svg) { transition: transform .18s ease; }.disclosure[aria-expanded='true'] :global(svg) { transform: rotate(180deg); }
+  .disclosure { display: inline-flex; align-items: center; gap: 4px; border: 0; background: transparent; color: var(--muted); margin: -4px -3px -4px 0; padding: 4px 6px; cursor: pointer; border-radius: 4px; font: 500 14px var(--sans); min-height: 24px; }.disclosure:hover { background: var(--bg-sunk); color: var(--ink-soft); }.disclosure:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }.disclosure :global(svg) { transition: transform .18s ease; }.disclosure[aria-expanded='true'] :global(svg) { transform: rotate(180deg); }
   .more { border: 0; background: transparent; color: var(--muted); margin: -4px -5px -4px 0; padding: 4px; cursor: pointer; display: flex; border-radius: 4px; }.more:hover { background: var(--bg-sunk); }
   .details { display: grid; grid-template-rows: 0fr; opacity: 0; transition: grid-template-rows .2s ease, opacity .16s ease; }.details.open { grid-template-rows: 1fr; opacity: 1; }.details-inner { min-height: 0; overflow: hidden; }
   h4 { font: 600 14px/1.45 var(--sans); margin: 8px 0; overflow-wrap: anywhere; }h4 a, h4 button { color: var(--ink); text-decoration: none; }h4 button { border: 0; padding: 0; background: none; text-align: left; font: inherit; cursor: pointer; }h4 a:hover, h4 button:hover { color: var(--accent-text); }h4 button:disabled { cursor: default; opacity: 1; }
@@ -559,7 +559,7 @@
   .open-session { display: flex; align-items: center; gap: 6px; font-size: 14px; font-weight: 500; text-decoration: none; color: var(--muted); }.open-session:hover { color: var(--accent-text); }
   .factory-badge { font-size: 14px; font-weight: 600; color: var(--accent-text); border: 1px solid var(--accent); border-radius: 6px; padding: 1px 8px; text-decoration: none; white-space: nowrap; }
   .factory-badge:hover { background: var(--tint); }
-  .factory-badge:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .factory-badge:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
   .idea-badge { font-size: 14px; font-weight: 600; color: var(--accent-text); border: 1px solid var(--line-strong); border-radius: 6px; padding: 1px 8px; }
   .start-note { font-size: 14px; color: var(--warn); border-top: 1px solid var(--line-soft); margin: 8px 0 0; padding-top: 8px; line-height: 1.5; }.branch { font: 14px/1.5 var(--mono); color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; margin: 0 0 12px; }
   .compact .stage-hint { display: none; }
@@ -593,7 +593,7 @@
   .session-age { white-space: nowrap; }
   .list-window { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; padding: 10px 4px 0; font-size: 14px; color: var(--muted); }
   .list-window button { min-height: 44px; padding: 4px 0; border: 0; background: transparent; color: var(--ink); text-decoration: underline; cursor: pointer; font: inherit; }
-  .list-window button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .list-window button:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
   .compact .card-actions button { min-height: 44px; }
   .compact .session-card:not(.expanded):not(.retrying) .card-actions { display: none; }
   .compact .session-card:not(.expanded).retrying .card-foot { grid-row: 1 / 3; }

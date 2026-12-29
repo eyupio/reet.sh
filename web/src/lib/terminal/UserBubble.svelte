@@ -51,7 +51,7 @@
   .thumb.ghost:hover { transform: none; box-shadow: none; }
   .thumb.ghost svg { width: 16px; height: 16px; flex: none; }
   .thumb.ghost span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .thumb:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .thumb:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
   @media (prefers-reduced-motion: reduce) { .thumb { transition: none; } .thumb:hover { transform: none; } }
   @media (max-width: 650px) { .row.user .bubble { max-width: 92%; } }
 </style>

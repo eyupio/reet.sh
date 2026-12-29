@@ -80,6 +80,6 @@
     .pull { --summary: 44px; }
     .summary-facts { grid-template-columns: auto minmax(0, 1fr); grid-template-areas: 'checks conflicts' 'review review'; row-gap: 4px; }
   }
-  button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  button:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
   @media (pointer: coarse) { .pull-card { --btn: 44px; } }
 </style>

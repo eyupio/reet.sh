@@ -464,14 +464,14 @@
   .commands .narrow { display: none; }
   .tools { display: flex; flex-direction: column; gap: 10px; }
   .search { display: flex; align-items: center; gap: 8px; min-height: 44px; padding: 0 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--card); color: var(--muted); }
-  .search:focus-within { border-color: var(--accent); }
+  .search:focus-within { outline: 2px solid var(--focus); outline-offset: -1px; }
   .search svg { width: 16px; height: 16px; flex: none; }
   .search input { flex: 1; min-width: 0; min-height: 42px; padding: 0; border: 0; outline: 0; background: none; color: var(--ink); font: 400 16px var(--sans); box-shadow: none; }
   .view-row { display: flex; gap: 8px; min-width: 0; }
   .group-by { flex: 1; min-width: 0; display: flex; border: 1px solid var(--line); border-radius: 10px; overflow: hidden; font-size: 14px; }
   .group-by label { position: relative; flex: 1; display: flex; align-items: center; justify-content: center; min-height: 44px; color: var(--muted); cursor: pointer; }
   .group-by label.on { background: var(--line-soft); color: var(--ink); font-weight: 600; }
-  .group-by label:has(:focus-visible) { outline: 2px solid var(--accent); outline-offset: -2px; }
+  .group-by label:has(:focus-visible) { outline: 2px solid var(--focus); outline-offset: -2px; }
   .group-by input { position: absolute; inset: 0; opacity: 0; margin: 0; cursor: pointer; }
   .filters-toggle { flex: none; display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 44px; padding: 0 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--card); color: var(--ink-soft); font: 500 14px var(--sans); cursor: pointer; }
   .filters-toggle:hover { background: var(--tint); }
@@ -577,7 +577,7 @@
   .menu p { margin: 5px 8px 8px; font-size: 14px; font-weight: 600; overflow-wrap: anywhere; }
   .menu small { display: block; margin-top: 3px; font-size: 14px; font-weight: 400; color: var(--muted); }
   .menu [role=menuitem] { display: block; min-height: 36px; padding: 8px 9px; border: 0; border-radius: 6px; background: none; color: var(--ink); font: 400 14px var(--sans); text-align: left; text-decoration: none; cursor: pointer; }
-  .menu [role=menuitem]:hover, .menu [role=menuitem]:focus-visible { background: var(--tint); outline: none; }
+  .menu [role=menuitem]:hover, .menu [role=menuitem]:focus-visible { background: var(--tint); outline-offset: -2px; }
   .menu [role=menuitem]:disabled { opacity: .45; cursor: default; }
   .vh { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
   @media (pointer: coarse) { .menu [role=menuitem] { min-height: 44px; } }

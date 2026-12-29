@@ -9,6 +9,6 @@
 <style>
   p { margin: 0; font-size: 14px; line-height: 1.6; color: var(--muted); }
   button { padding: 4px 0; min-height: 32px; font: inherit; color: var(--accent-text); background: none; border: 0; text-decoration: underline; cursor: pointer; text-align: left; }
-  button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  button:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
   @media (pointer: coarse) { button { min-height: 44px; } }
 </style>

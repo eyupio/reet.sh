@@ -177,7 +177,7 @@
   .close svg { width: 20px; height: 20px; }
   .body { display: flex; flex-direction: column; gap: 12px; min-height: 0; flex: 1; overflow: hidden; padding: 14px 20px; }
   .search { display: flex; align-items: center; gap: 8px; min-height: 40px; padding: 0 10px; border: 1px solid var(--line); border-radius: 9px; background: var(--bg); }
-  .search:focus-within { border-color: var(--accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 18%, transparent); }
+  .search:focus-within { border-color: var(--focus); box-shadow: 0 0 0 3px color-mix(in srgb, var(--focus) 18%, transparent); }
   .search svg { width: 18px; height: 18px; color: var(--muted); flex: none; }
   .search input { flex: 1; min-width: 0; border: 0; outline: none; background: none; color: var(--ink); font: inherit; font-size: 15px; }
   .columns { display: grid; grid-template-columns: minmax(0, 0.95fr) minmax(0, 1.05fr); gap: 14px; min-height: 0; flex: 1; }
@@ -185,7 +185,7 @@
   .option { display: flex; flex-direction: column; gap: 3px; width: 100%; min-height: 56px; padding: 9px 10px; border: 1px solid transparent; border-radius: 9px; background: none; color: var(--ink); text-align: left; font: inherit; cursor: pointer; }
   .option:hover { background: var(--tint); }
   .option[aria-selected='true'] { border-color: color-mix(in srgb, var(--accent) 55%, var(--line)); background: color-mix(in srgb, var(--accent) 9%, var(--card)); }
-  .option:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+  .option:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
   .option-title { font-weight: 600; overflow-wrap: anywhere; }
   .option-description { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; color: var(--muted); font-size: 14px; line-height: 1.4; }
   .option-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; color: var(--muted); font-size: 14px; }

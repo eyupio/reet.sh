@@ -190,10 +190,10 @@
   .item{display:grid;grid-template-columns:minmax(0,1fr);gap:8px;min-width:0;box-sizing:border-box;padding:14px 16px;border:1px solid var(--line);border-radius:10px;background:var(--card);color:var(--ink);font:inherit;text-align:left}
   .item.compact{width:100%;padding:12px 14px}
   .item.compact .opener{display:grid;gap:8px;width:100%;min-width:0;padding:0;border:0;background:none;color:inherit;font:inherit;text-align:left;cursor:pointer}
-  .item.compact .opener:focus-visible{outline:2px solid var(--accent);outline-offset:2px;border-radius:6px}
+  .item.compact .opener:focus-visible{outline:2px solid var(--focus);outline-offset:2px;border-radius:6px}
   .item.compact:hover{border-color:var(--line-strong)}
   .item.compact.selected{border-color:var(--accent);box-shadow:0 0 0 1px var(--accent)}
-  .item.compact:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+  .item.compact:focus-visible{outline:2px solid var(--focus);outline-offset:2px}
   .holder{container-type:inline-size;min-width:0}
   .row{display:grid;grid-template-columns:var(--col-chip,124px) minmax(0,1fr) var(--col-stages,180px) var(--col-actions,248px);grid-template-areas:'chip text stages actions';column-gap:16px;align-items:start;min-width:0;box-sizing:border-box;padding:14px 16px;color:var(--ink);text-align:left}
   .chipcell{grid-area:chip;align-self:start}

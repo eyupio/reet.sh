@@ -907,7 +907,7 @@
   /* Skills New on a machine: one row opening their review on the Skills page. */
   .new-skills { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; min-height: 44px; box-sizing: border-box; padding: 14px 16px; color: var(--ink); text-decoration: none; overflow-wrap: anywhere; }
   .new-skills:hover .new-skills-text { text-decoration: underline; text-underline-offset: 2px; }
-  .new-skills:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; border-radius: 10px; }
+  .new-skills:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; border-radius: 10px; }
   .new-skills-kind { flex: none; padding: 2px 10px; border-radius: 999px; border: 1px solid var(--accent); color: var(--accent-text); font-size: 0.875rem; font-weight: 600; white-space: nowrap; }
   .new-skills-text { min-width: 0; font-weight: 700; }
   .new-skills-ask { min-width: 0; color: var(--muted); font-size: 0.875rem; }
@@ -949,7 +949,7 @@
   @media (pointer: coarse) { .desk-list a { min-height: 44px; } }
   .attention-window { display: flex; flex-wrap: wrap; gap: 4px 16px; align-items: center; font-size: 14px; color: var(--muted); }
   .attention-window button { min-height: 44px; padding: 4px 0; background: transparent; border: 0; color: var(--ink); font: inherit; text-decoration: underline; cursor: pointer; }
-  .attention-window button:focus-visible { outline: 2px solid var(--accent); }
+  .attention-window button:focus-visible { outline: 2px solid var(--focus); }
   .workspace-summary { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 6px 18px; color: var(--muted); font-size: 14px; font-variant-numeric: tabular-nums; }
   /* The header is 61 px on a desktop, 65 px on a tablet and 57 px on a phone (measured at each breakpoint). These only set the
      column's minimum height; if the header changes, the cost is a small gap or a little extra scroll, never an overlap. */
@@ -1014,7 +1014,7 @@
   .none { margin: 0; padding: 4px 4px 8px; color: var(--muted); }
   .working-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px 12px; align-items: start; padding: 12px 4px; color: var(--ink); text-decoration: none; border-radius: 8px; line-height: 1.4; }
   .working-row:hover .title { text-decoration: underline; }
-  .working-row:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+  .working-row:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
   .working-row .title { min-width: 0; overflow-wrap: anywhere; }
   .working-row .where, .working-row .orch, .working-row .stagecell { grid-column: 1 / -1; min-width: 0; }
   .working-row .where { color: var(--muted); font-size: 0.875rem; overflow-wrap: anywhere; }

@@ -374,7 +374,7 @@
   p{margin:0;overflow-wrap:anywhere}
   .hint{color:var(--muted);font-size:0.875rem}.warning{color:var(--bad)}.held{color:var(--warn)}
   .top{display:flex;flex-wrap:wrap;align-items:center;gap:4px 12px}
-  h3{margin:0;font:600 1.1rem var(--serif)}h3:focus{outline:none}h3:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+  h3{margin:0;font:600 1.1rem var(--serif)}h3:focus{outline:none}h3:focus-visible{outline:2px solid var(--focus);outline-offset:2px}
   h4{margin:0;font-size:0.95rem}
   .state{padding:2px 10px;border-radius:999px;border:1px solid var(--line-strong);font-size:0.875rem;font-weight:600}
   .state[data-open=true]{border-color:var(--accent);color:var(--accent-text)}
@@ -425,6 +425,6 @@
   .decisions li{padding:8px 12px;border-left:2px solid var(--line-strong);display:grid;gap:2px}
   .closed{display:grid;gap:4px}
   .sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
-  button:focus-visible,a:focus-visible,select:focus-visible,textarea:focus-visible,input:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+  button:focus-visible,a:focus-visible,select:focus-visible,textarea:focus-visible,input:focus-visible{outline:2px solid var(--focus);outline-offset:2px}
   @media (max-width:559px){.buttons .btn{flex:1 1 0}.delivery{padding:12px}}
 </style>

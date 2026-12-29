@@ -184,7 +184,7 @@
   .segments { display: flex; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
   .segments label { position: relative; display: flex; align-items: center; padding: 5px 10px; color: var(--muted); cursor: pointer; }
   .segments label.on { background: var(--line-soft); color: var(--ink); }
-  .segments label:has(:focus-visible) { outline: 2px solid var(--accent); outline-offset: -2px; }
+  .segments label:has(:focus-visible) { outline: 2px solid var(--focus); outline-offset: -2px; }
   .segments input { position: absolute; inset: 0; opacity: 0; margin: 0; cursor: pointer; }
   .offline { margin: 0; font-size: 14px; color: var(--muted); }
   .none { margin: 0; padding: 16px; border: 1px solid var(--line); border-radius: 13px; background: var(--card); color: var(--muted); }
@@ -207,7 +207,7 @@
   .item-details a { display: inline-flex; align-items: center; min-height: 44px; color: var(--ink); }
   .list-window { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 16px; font-size: 14px; color: var(--muted); }
   .list-window button, .list-window a { min-height: 44px; align-content: center; border: 0; padding: 4px 0; background: transparent; color: var(--ink); font: inherit; cursor: pointer; text-decoration: underline; }
-  .list-window button:focus-visible, .item-details a:focus-visible { outline: 2px solid var(--accent); }
+  .list-window button:focus-visible, .item-details a:focus-visible { outline: 2px solid var(--focus); }
   .row { flex: 1; min-width: 0; display: flex; align-items: center; gap: 14px; min-height: 44px; padding: 10px 16px; color: var(--ink); text-decoration: none; }
   .dot { width: 9px; height: 9px; border-radius: 50%; flex: none; background: var(--status); }
   .status-ring { --ring: 9px; }

@@ -460,10 +460,10 @@
   .skill-add { display: inline-flex; align-items: center; gap: 6px; border: 0; background: none; padding: 8px 0; color: var(--accent-text); font: 600 14px var(--sans); cursor: pointer; }
   .skill-add svg, .attach svg { width: 14px; height: 14px; flex: none; }
   .skill-add:hover { text-decoration: underline; }
-  .skill-add:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+  .skill-add:focus-visible { outline: 2px solid var(--focus); outline-offset: 3px; }
   .attach { position: relative; display: inline-flex; align-items: center; gap: 6px; padding: 8px 0; color: var(--accent-text); font-weight: 600; cursor: pointer; }
   .attach input { position: absolute; width: 100%; height: 100%; inset: 0; opacity: 0; cursor: pointer; }
-  .attach:focus-within { outline: 2px solid var(--accent); outline-offset: 3px; }
+  .attach:focus-within { outline: 2px solid var(--focus); outline-offset: 3px; }
   .images { display: flex; gap: 8px; margin-top: 12px; flex-wrap: wrap; }
   .image { display: flex; align-items: center; gap: 8px; border: 1px solid var(--line); border-radius: 8px; padding: 4px; font-size: 14px; max-width: 220px; }
   .image img { width: 38px; height: 38px; object-fit: cover; border-radius: 4px; }

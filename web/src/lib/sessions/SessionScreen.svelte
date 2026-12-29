@@ -690,7 +690,7 @@
   /* A phone or tablet terminal has no corner for the floating Ask Gaffer circle (it would sit on the agent's prompt), so the header carries it. */
   .gaffer-entry { display: none; align-items: center; justify-content: center; width: 44px; height: 44px; flex: none; padding: 0; border: 1px solid transparent; border-radius: 50%; background: none; cursor: pointer; }
   .gaffer-entry:hover { background: var(--tint); }
-  .gaffer-entry:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .gaffer-entry:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
   @media (max-width: 767px), (pointer: coarse) { .gaffer-entry { display: inline-flex; } }
   .compact-label { display: none; }
   .danger-zone { padding: 14px; border: 1px solid color-mix(in srgb, var(--bad) 35%, var(--line)); border-radius: 12px; background: color-mix(in srgb, var(--bad) 5%, transparent); }
@@ -886,5 +886,5 @@
   .factory-mark { flex: none; font-size: 14px; font-weight: 600; color: var(--accent-text); border: 1px solid var(--accent); border-radius: 6px; padding: 1px 8px; text-decoration: none; white-space: nowrap; }
   .factory-mark:hover { background: var(--tint); }
   .control-mark { display: flex; flex: none; min-width: 0; }
-  .factory-mark:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .factory-mark:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 </style>

@@ -98,7 +98,7 @@
   .attach { display: inline-flex; align-items: center; gap: 6px; min-height: 44px; padding: 0; border: 0; background: none; color: var(--accent-text); font: 600 14px var(--sans); cursor: pointer; justify-self: start; }
   .attach svg { width: 14px; height: 14px; flex: none; }
   .attach:disabled { color: var(--muted); cursor: default; }
-  .attach:focus-visible, .link:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+  .attach:focus-visible, .link:focus-visible { outline: 2px solid var(--focus); outline-offset: 3px; }
   .hint, .status { margin: 0; color: var(--muted); font-size: 0.875rem; }
   .error { margin: 0; color: var(--bad); font-size: 0.875rem; }
   .chosen { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }

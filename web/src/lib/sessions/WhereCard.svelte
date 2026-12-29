@@ -58,6 +58,6 @@
   .full{flex:1 0 100%;justify-content:space-between}
   /* The notice is a sentence, so it wraps and reads left to right under its own label. */
   .from>.full{justify-content:flex-start;white-space:normal;text-align:left;line-height:1.5;color:var(--ink-soft);overflow:visible}
-  a:focus-visible{outline:2px solid var(--accent);outline-offset:2px;border-radius:3px}
+  a:focus-visible{outline:2px solid var(--focus);outline-offset:2px;border-radius:3px}
   @media(pointer:coarse){.where>div,.where>.copyable{min-height:44px}a{display:inline-flex;align-items:center;min-height:44px}}
 </style>

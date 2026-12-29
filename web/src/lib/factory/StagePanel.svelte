@@ -315,7 +315,7 @@ function close() { onclose() }
   .field { display: grid; gap: 6px; min-width: 0; }
   .label { color: var(--ink); font-size: 14px; font-weight: 600; }
   select:not([aria-label='Model']) { width: 100%; min-height: 44px; box-sizing: border-box; padding: 8px 12px; border: 1px solid var(--line-strong); border-radius: 8px; background: var(--bg); color: var(--ink); font: inherit; font-size: 15px; }
-  select:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; border-color: var(--accent); }
+  select:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; border-color: var(--focus); }
   .note { margin: 0; color: var(--muted); font-size: 14px; line-height: 1.5; }
   .note.bad { color: var(--bad); }
   .actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }

@@ -121,8 +121,8 @@
   /* Inline, the element starts at the track's left edge, so the rule stays at the middle of the 8 px track. */
   .panel-resizer.inline .grip { left: 4px; transform: none; }
   .panel-resizer:hover .grip, .panel-resizer:focus-visible .grip, .panel-resizer.dragging .grip { background: var(--accent); }
-  .panel-resizer:focus-visible { outline: 2px solid var(--accent); outline-offset: -1px; }
-  .panel-resizer:focus-visible .grip { background: var(--accent); width: 2px; }
+  .panel-resizer:focus-visible { outline: 2px solid var(--focus); outline-offset: -1px; }
+  .panel-resizer:focus-visible .grip { background: var(--focus); width: 2px; }
   /* A touch tablet gets a 44 × 88 px grip on the panel side; the mini rail keeps only its 24 px track so it covers no button.
      Touch has no scrollbar to protect, so the grip reaches back over the panel's padding. */
   @media (pointer: coarse) {

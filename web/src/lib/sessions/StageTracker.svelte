@@ -272,6 +272,6 @@
     .word { grid-area: word; white-space: nowrap; height: 20px; }
     .long { display: inline; } .short { display: none; }
   }
-  :is(button, a):focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  :is(button, a):focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
   @media (pointer: coarse) { .tracker { --btn: 44px; } .primary, .merged a { min-height: 44px; min-width: 44px; } .fix { min-height: 44px; min-width: 44px; } .menu-item { min-height: 44px; } .follow-stop { min-height: 40px; min-width: 44px; } }
 </style>

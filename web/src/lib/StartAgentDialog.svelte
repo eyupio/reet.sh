@@ -1449,14 +1449,14 @@
  .with-row.on { border-color: var(--accent); background: var(--tint); }
  .with-row label { display: inline-flex; align-items: center; gap: 8px; flex: 1 1 auto; min-width: 0; min-height: 36px; font-weight: 500; cursor: pointer; }
  .with-row select { flex: none; width: auto; min-height: 36px; padding: 4px 8px; }
- .with-row:has(input:focus-visible) { outline: 2px solid var(--accent); outline-offset: 2px; }
+ .with-row:has(input:focus-visible) { outline: 2px solid var(--focus); outline-offset: 2px; }
  @media (pointer: coarse) { .with summary, .with-row label, .with-row select, .trust, .agent-config :is(select, button.picker) { min-height: 44px; } .group .field > label { padding-top: 11px; } }
  @media (pointer: coarse) { .handoff .linklike, .linklike.new-vm { min-height: 44px; } }
  .hint { margin: 0; color: var(--muted); font-size: 0.875rem; line-height: 1.5; }
  .prompt-tools { display: flex; align-items: center; gap: 16px; flex-wrap: wrap; }
  .attach { position: relative; align-self: start; padding: 4px 0; color: var(--accent-text); font-size: 0.875rem; font-weight: 600; cursor: pointer; }
  .attach input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; }
- .attach:focus-within { outline: 2px solid var(--accent); outline-offset: 3px; }
+ .attach:focus-within { outline: 2px solid var(--focus); outline-offset: 3px; }
  .attach:has(input:disabled) { opacity: .55; cursor: default; }
  .attachments { display: flex; flex-wrap: wrap; gap: 6px; margin: 0; padding: 0; list-style: none; }
  .attachments li { display: flex; align-items: center; gap: 8px; max-width: 100%; padding: 4px 6px; border: 1px solid var(--line); border-radius: 8px; font-size: 0.875rem; }

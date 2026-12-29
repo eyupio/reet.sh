@@ -304,7 +304,7 @@
   .lede { margin: -8px 0 0; color: var(--muted); font-size: 0.9375rem; max-width: 62ch; }
   /* Short lines do not sit in a full-width box: the card is full width, what it says is not. */
   .guide > :not(header) { max-width: 720px; }
-  h2:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 6px; }
+  h2:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; border-radius: 6px; }
   .note, .status, .prompt { margin: 0; font-size: 0.9375rem; overflow-wrap: anywhere; }
   /* Empty, it stays in the accessibility tree so its first message is announced, and takes no room. */
   .status:empty { position: absolute; }
@@ -314,7 +314,7 @@
   .agent { display: flex; align-items: flex-start; gap: 12px; min-height: 44px; box-sizing: border-box; padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; cursor: pointer; min-width: 0; }
   .agent.on { border-color: var(--accent); background: var(--accent-wash); }
   .agent input { margin-top: 3px; flex: none; accent-color: var(--accent); }
-  .agent:has(input:focus-visible) { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .agent:has(input:focus-visible) { outline: 2px solid var(--focus); outline-offset: 2px; }
   .what { display: grid; gap: 2px; min-width: 0; }
   .line { display: grid; grid-template-columns: 1.5em minmax(0, 1fr); color: var(--muted); font-size: 0.875rem; overflow-wrap: anywhere; }
   .line .mark { font-weight: 700; color: var(--good); }
@@ -330,7 +330,7 @@
   .quiet-line { margin: 0; color: var(--muted); font-size: 0.875rem; }
   .help a { color: var(--accent-text); font-weight: 600; }
   .help { margin: 0; font-size: 0.875rem; }
-  .help a:focus-visible, .phone-here a:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 6px; }
+  .help a:focus-visible, .phone-here a:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; border-radius: 6px; }
   .phone-here { display: none; margin: 0; font-size: 0.9375rem; }
   .phone-here a { color: var(--accent-text); font-weight: 600; }
   .actions { display: flex; flex-wrap: wrap; gap: 8px; }
@@ -338,7 +338,7 @@
   .phone { border-top: 1px solid var(--line-soft); padding-top: 4px; font-size: 0.9375rem; }
   .phone summary { display: list-item; list-style-position: inside; align-content: center; min-height: 40px; cursor: pointer; color: var(--ink); }
   .phone summary:hover { text-decoration: underline; }
-  .phone summary:focus-visible, .phone a:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 6px; }
+  .phone summary:focus-visible, .phone a:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; border-radius: 6px; }
   .phone p { margin: 4px 0 8px; max-width: 62ch; }
   .phone a { color: var(--accent-text); font-weight: 600; }
   @media (pointer: coarse) {

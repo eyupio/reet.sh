@@ -301,7 +301,7 @@
   .stacked .slot + .slot, .stacked .slot + .add { border-top: 1px solid var(--line-soft); }
   .stacked .card { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: start; gap: 4px 6px; min-height: 0; padding: 10px 4px; border: 0; border-radius: 8px; background: none; }
   .stacked .slot .card:hover .name { text-decoration: underline; }
-  .stacked .card:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+  .stacked .card:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
   .stacked :is(.head, .resources, .foot) { grid-column: 1 / -1; }
   .stacked .head { min-height: 26px; padding-right: 64px; }
   .stacked .name { flex: 0 1 auto; }

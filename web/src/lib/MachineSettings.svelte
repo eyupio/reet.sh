@@ -532,7 +532,7 @@
   .switch { position: relative; flex: none; width: 42px; height: 24px; padding: 0; border: 1px solid var(--line); border-radius: 12px; background: var(--bg); cursor: pointer; }
   .switch[aria-checked='true'] { background: var(--accent); border-color: var(--accent); }
   .switch:disabled { opacity: 0.55; cursor: default; }
-  .switch:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .switch:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
   .knob { position: absolute; top: 2px; left: 2px; width: 18px; height: 18px; border-radius: 50%; background: var(--card); box-shadow: 0 1px 2px rgb(0 0 0 / 0.25); }
   .switch[aria-checked='true'] .knob { transform: translateX(18px); }
   /* The switch's track stays 42 x 24; its hit area grows to 44 x 44 with a transparent layer, the row's own padding making room. */

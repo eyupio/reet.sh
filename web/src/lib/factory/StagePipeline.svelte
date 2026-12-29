@@ -69,7 +69,7 @@
   li.done+li::before{background:var(--good)}
   .cell,button{position:relative;z-index:1;display:grid;justify-items:center;align-content:start;gap:4px;width:100%;min-width:0;padding:0 4px 2px;box-sizing:border-box;border:0;background:none;color:inherit;font:inherit;text-align:center}
   button{cursor:pointer;border-radius:8px}
-  button:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+  button:focus-visible{outline:2px solid var(--focus);outline-offset:2px}
   .mode{color:var(--warn);font-size:0.875rem;font-weight:600;letter-spacing:0.04em;line-height:1}
   .name{min-width:0;max-width:100%;overflow-wrap:break-word;text-align:center}
   .dot{position:relative;z-index:1;display:inline-grid;place-items:center;width:var(--size);height:var(--size);box-sizing:border-box;border-radius:50%;border:2px solid var(--line-strong);background:var(--card);font-size:0.875rem;font-weight:600;font-variant-numeric:tabular-nums}

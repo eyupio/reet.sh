@@ -921,7 +921,7 @@
   .key-row>.tools:global(.more-end) {-webkit-mask-image:linear-gradient(to right,var(--ink) calc(100% - 28px),transparent);mask-image:linear-gradient(to right,var(--ink) calc(100% - 28px),transparent)}
   .key-row>.tools:global(.more-start) {-webkit-mask-image:linear-gradient(to left,var(--ink) calc(100% - 28px),transparent);mask-image:linear-gradient(to left,var(--ink) calc(100% - 28px),transparent)}
   .key-row>.tools:global(.more-start.more-end) {-webkit-mask-image:linear-gradient(to right,transparent,var(--ink) 28px,var(--ink) calc(100% - 28px),transparent);mask-image:linear-gradient(to right,transparent,var(--ink) 28px,var(--ink) calc(100% - 28px),transparent)}
-  .key-row>.tools:focus-visible {outline:2px solid var(--accent);outline-offset:-2px}
+  .key-row>.tools:focus-visible {outline:2px solid var(--focus);outline-offset:-2px}
   /* Action keys carry a pastel wash so they stand out from the typing keys without shouting. */
   .key-tray .tools > .key-enter {border-color:color-mix(in srgb,var(--good) 45%,var(--line));background:color-mix(in srgb,var(--good) 18%,var(--card));color:var(--good)}
   .key-tray .tools > .key-escape {border-color:color-mix(in srgb,var(--warn) 45%,var(--line));background:color-mix(in srgb,var(--warn) 18%,var(--card));color:var(--warn)}
@@ -989,7 +989,7 @@
     .tools:global(.more-end) {-webkit-mask-image:linear-gradient(to right,#000 calc(100% - 36px),transparent);mask-image:linear-gradient(to right,#000 calc(100% - 36px),transparent)}
     .tools:global(.more-start) {-webkit-mask-image:linear-gradient(to left,#000 calc(100% - 36px),transparent);mask-image:linear-gradient(to left,#000 calc(100% - 36px),transparent)}
     .tools:global(.more-start.more-end) {-webkit-mask-image:linear-gradient(to right,transparent,#000 36px,#000 calc(100% - 36px),transparent);mask-image:linear-gradient(to right,transparent,#000 36px,#000 calc(100% - 36px),transparent)}
-    .mobile-keys:focus-visible,.key-scroll:focus-visible {outline:2px solid var(--accent);outline-offset:-2px}
+    .mobile-keys:focus-visible,.key-scroll:focus-visible {outline:2px solid var(--focus);outline-offset:-2px}
     .screen-frame {padding:4px}
     footer {font-size:0.875rem;padding:2px 8px}
     footer span {max-width:75%}

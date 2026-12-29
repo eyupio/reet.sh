@@ -65,7 +65,7 @@
   .dictate[aria-pressed='true'] { border-color: var(--bad); color: var(--bad); }
   .dictate.icon { flex: none; width: 32px; height: 32px; padding: 0; border: 0; border-radius: 8px; background: none; color: var(--muted); cursor: pointer; }
   .dictate.icon:hover:not(:disabled) { background: var(--tint); color: var(--ink); }
-  .dictate.icon:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+  .dictate.icon:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
   .dictate.icon:disabled { opacity: .5; cursor: default; }
   .dictate.icon[aria-pressed='true'] { background: color-mix(in srgb, var(--bad) 14%, transparent); }
   @media (pointer: coarse) { .dictate.icon { width: 44px; height: 44px; } }

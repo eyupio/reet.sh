@@ -68,7 +68,7 @@
   .star:hover:not(:disabled) { color: var(--ink); background: var(--tint); }
   .star.on { color: var(--accent-text); border-color: color-mix(in srgb, var(--accent) 35%, transparent); background: color-mix(in srgb, var(--accent) 10%, transparent); }
   .star:disabled { opacity: .5; cursor: default; }
-  .star:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .star:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
   .hint { margin: 0; color: var(--muted); font-size: 0.875rem; line-height: 1.5; }
   .reason { margin: 0; color: var(--bad); font-size: 0.875rem; line-height: 1.5; }
   @media (max-width: 560px) { select { font-size: 16px; } }

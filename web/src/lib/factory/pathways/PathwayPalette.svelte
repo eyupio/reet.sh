@@ -159,7 +159,7 @@
   [role='tab']:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
   .search { width: 100%; box-sizing: border-box; min-height: 40px; padding: 8px 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--card); color: var(--ink); font: inherit; font-size: 14px; }
   .search:hover { border-color: var(--line-strong); }
-  .search:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; border-color: var(--accent); }
+  .search:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; border-color: var(--focus); }
   .panel { display: grid; grid-auto-rows: max-content; align-content: start; gap: 6px; min-width: 0; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 4px; margin: -4px; }
   .group { margin: 8px 0 2px; color: var(--muted); font-size: 14px; font-variant-caps: all-small-caps; letter-spacing: 0.06em; font-weight: 600; }
   .group:first-child { margin-top: 0; }

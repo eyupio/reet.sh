@@ -1,4 +1,4 @@
-import { readFileSync, existsSync, statSync } from 'node:fs'
+import { readFileSync, readdirSync, existsSync, statSync } from 'node:fs'
 import { execFileSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 import { join } from 'node:path'
@@ -65,6 +65,18 @@ test('the focus ring meets 3:1 on every surface in both palettes', () => {
   assert.match(css, /:focus-visible\s*\{\s*outline:\s*2px solid var\(--focus\)/, 'the global ring uses --focus, not the plain accent')
   for (const p of Object.keys(TOKENS)) for (const bg of ['--bg', '--card', '--card-raised', '--bg-sunk', '--dock-bg'])
     assert.ok(contrast(TOKENS[p]['--accent-text'], TOKENS[p][bg]) >= 3, `${p}: focus ring on ${bg} is ${contrast(TOKENS[p]['--accent-text'], TOKENS[p][bg]).toFixed(2)}`)
+})
+
+// Every rule of the stylesheets and components, with its selector: what the checks below ask of all of them.
+const rules = () => readdirSync(join(web, 'src'), { recursive: true }).filter(name => /\.(svelte|css)$/.test(name)).flatMap(name => {
+  const source = readFileSync(join(web, 'src', name), 'utf8'), at = name.endsWith('.css') ? 0 : source.lastIndexOf('<style')
+  return at < 0 ? [] : [...source.slice(at).replace(/\/\*[\s\S]*?\*\//g, '').matchAll(/([^{}]*)\{([^{}]*)\}/g)].map(([, selector, body]) => ({ name, selector: selector.trim(), body }))
+})
+
+// The plain accent is 2.7:1 on a dark card, so a ring drawn in it cannot be seen there.
+test('no component draws its focus ring in the plain accent', () => {
+  const wrong = rules().filter(r => r.selector.includes('focus') && /outline[^;]*var\(--accent\)/.test(r.body))
+  assert.deepEqual(wrong.map(r => `${r.name}: ${r.selector}`), [])
 })
 
 test('the pressed Liked filter uses token contrast, not a literal white', () => {

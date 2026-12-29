@@ -20,6 +20,8 @@ running, and Send back was refused.
   it, so the controller skill says to read the outcome once after about an hour.
 - **Test fixed on the way:** `TestGafferAcceptsADeliveryEveryCriterionOfWhichPassed` stopped waiting at Gaffer's first note,
   which also says GitHub (since DELIVERY-CHECKS-4), and failed on a slow runner. It waits for the decision now.
+  The race detector then caught `outcomeFixture` writing `checksEvery` while an earlier rig's service read it. The three test
+  timings are set once, in an `init`.
 - No **Withdraw approval** button: sending back to an earlier stage does it, though a pipeline that
   merges by itself merges again after its stages, and the dialog says so. It also says to turn GitHub's auto-merge off
   first. reet does not refuse when it is on: the owner chose no exception for it.

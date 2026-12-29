@@ -70,8 +70,8 @@ A start looks like this. `request_id` is required: 32 lowercase hexadecimal char
 - With `project_id` and `agent` (and `model`, as `reet_start_outcome` takes them) the check does what a start does short
   of saving anything. Each stage in `plan` then says its `agent`, `model`, `effort` and `backup_agent`, and
   `skills` (each skill's `id`, `name` and `revision`; never its text) and `would_start` says whether a start would go ahead. When it would not, `start_refusal` is the sentence a start would
-  give: an agent the machine cannot run, a crew it cannot take, Antigravity without folder trust (an MCP start cannot
-  give it), no room for the pipelines, a connection without management access, a fenced controller, remote sessions off. `ok` is still only about whether the order reads.
+  give: an agent the machine cannot run, a crew it cannot take, a stage the saved crew or a pathway puts on an agent it cannot run,
+  Antigravity without folder trust (an MCP start cannot give it), no room for the pipelines, a connection without management access, a fenced controller, remote sessions off. `ok` is still only about whether the order reads.
   A stage whose tier the work order's crew named, where that crew is not applied, also has `requested` (the agent,
   model, effort and any backups the crew asked for) and `changed` (why it runs on something else). The check also answers `limits`
   (`max_reviews` and `hours` the start takes, and `from`, which says where they come from) and `environment` (`project`,

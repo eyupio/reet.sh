@@ -596,6 +596,50 @@ func TestStartMatrixContinuation(t *testing.T) {
 	sameDifferences(t, "the added pipeline's create New Factory outcome and MCP sent", differences(viewOf(viaHTTP.create), viewOf(viaMCP.create)), nil)
 }
 
+// The saved crew puts a stage on an agent the machine cannot chat with: every check, start and add says so, in the
+// same words, before anything is saved.
+func TestStartMatrixCrewAgentUnavailable(t *testing.T) {
+	t.Parallel()
+	m := newStartMatrix(t)
+	body := m.matrixHTTPBody(strings.Repeat("e", 32))
+	delete(body["sessions"].([]any)[0].(map[string]any), "stages")
+	delete(body["sessions"].([]any)[0].(map[string]any), "criteria")
+	status, _, out := m.do(t, m.cookie, "POST", "/api/v2/gaffer/outcomes", body)
+	var saved store.GafferOutcome
+	if err := json.Unmarshal([]byte(out), &saved); status != 201 || err != nil || saved.ID == "" {
+		t.Fatalf("the outcome to add to: %d %s", status, out)
+	}
+	if _, err := m.srv.s.gafferProviders.SaveCrew(m.uid, store.GafferCrew{Heavy: store.GafferCrewTier{Tool: "claude"}}); err != nil {
+		t.Fatal(err)
+	}
+	stages := []any{map[string]any{"kind": "code", "tier": "heavy"}}
+	body["requestId"] = strings.Repeat("d", 32)
+	body["sessions"].([]any)[0].(map[string]any)["stages"] = stages
+	add := map[string]any{"revision": saved.Revision, "confirmed": true, "sessions": []any{map[string]any{"title": "Docs", "prompt": "Document it. Do not merge.", "stages": stages}}}
+	for path, request := range map[string]map[string]any{"/check": body, "": body, "/" + saved.ID + "/sessions": add} {
+		if status, _, out := m.do(t, m.cookie, "POST", "/api/v2/gaffer/outcomes"+path, request); status != 422 || !strings.Contains(out, "agent_unavailable") || !strings.Contains(out, "runs on Claude Code (your saved heavy crew)") {
+			t.Errorf("%q: %d %s", path, status, out)
+		}
+	}
+	order := strings.Replace(matrixOrder, "crew: heavy=opencode/deep/reviewer\n", "", 1)
+	args := map[string]any{"work_order": order, "project_id": m.project.ID, "agent": "opencode"}
+	checked, err := m.srv.s.executeMCPFactory(context.Background(), m.write, "reet_check_work_order", args)
+	if refusal, _ := checked["start_refusal"].(string); err != nil || checked["would_start"] != false || !strings.Contains(refusal, "runs on Claude Code (your saved heavy crew)") {
+		t.Errorf("the MCP check: %v %v", checked["start_refusal"], err)
+	}
+	args["confirm"], args["request_id"] = true, strings.Repeat("f", 32)
+	if _, err := m.srv.s.executeMCPFactory(context.Background(), m.write, "reet_start_outcome", args); err == nil || !strings.Contains(err.Error(), "runs on Claude Code (your saved heavy crew)") {
+		t.Errorf("the MCP start: %v", err)
+	}
+	if _, err := m.srv.s.executeMCPFactory(context.Background(), m.write, "reet_add_pipelines", map[string]any{"outcome_id": saved.ID, "confirm": true, "pipelines": []any{map[string]any{"title": "Docs", "prompt": "Document it. Do not merge.", "stages": []any{"code"}, "tiers": map[string]any{"code": "heavy"}}}}); err == nil || !strings.Contains(err.Error(), "runs on Claude Code (your saved heavy crew)") || !strings.Contains(err.Error(), "Nothing was added.") {
+		t.Errorf("the MCP add: %v", err)
+	}
+	rows, err := m.st.GafferOutcomesFor(m.uid)
+	if err != nil || len(rows) != 1 || len(rows[0].Sessions) != len(saved.Sessions) {
+		t.Errorf("saved: %+v %v", rows, err)
+	}
+}
+
 // An agent the machine cannot chat with: the MCP start refuses before saving,
 // while New Factory outcome's create saves the outcome and leaves the refusal
 // to the launch. The dialog itself only offers the machine's agents.

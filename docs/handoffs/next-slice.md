@@ -1,7 +1,8 @@
 # Handoff: plan the next roadmap slice
 
-Written 29 December 2026 for the session that takes over. The candidates were checked against the code at `b828de08` by
-one reader, then by a second who tried to refute them. Check line numbers and claims again before relying on them.
+Written 29 December 2026 for the session that takes over, and brought up to date by the one that built CREW-CHECK-3B. The
+candidates were checked against the code at `b828de08` by one reader, then by a second who tried to refute them. Check line
+numbers and claims again before relying on them.
 
 This file grants nothing. What may be built or merged is for the owner to say in the session that does the work.
 
@@ -11,7 +12,8 @@ Merged in the last session, newest first:
 
 | Pull request | What |
 | --- | --- |
-| RESTART-LOOK-TEST-4 | tests only: a restart test no longer depends on the 10 second loop |
+| CREW-CHECK-3B | a start is refused when the crew puts a stage on an agent the machine does not have |
+| #1456 | tests only: a restart test no longer depends on the 10 second loop |
 | #1455 | an acceptance is logged before what follows it (DELIVERY-LOG-ORDER-6) |
 | #1454 | Gaffer sends back or waits on GitHub's checks after the verify stage (DELIVERY-CHECKS-4) |
 | #1453 | a merge conflict goes back to the code stage (GATE-CONFLICT-4D) |
@@ -19,11 +21,10 @@ Merged in the last session, newest first:
 | #1451, #1450 | a later stage that could not start waits for the person; a stopped merge approval is asked for again |
 | #1448, #1447 | No YOLO in this project |
 
-- `b828de08` (#1454) never published its binary release, for the log order that #1455 fixes, and `50aad79b` (#1455) never
-  published its image, for the test that RESTART-LOOK-TEST-4 fixes. dev.reet.sh was seen running `b828de08` on 29 December
-  2026 (`curl https://dev.reet.sh/api/version`): it should move to RESTART-LOOK-TEST-4's merge commit, or a later one.
-- #1393 ("Leave microVM projects out of start choices") is open, conflicts with main, and is not ours. It touches no file
-  of the crew slice below. Look at it before changing the start dialog.
+- `d768d3c8` (#1456) was green on main, image and binary release included. dev.reet.sh was still seen on `b828de08` on 29
+  December 2026 (`curl https://dev.reet.sh/api/version`): it can move to CREW-CHECK-3B's merge commit once that is green.
+- #1393 ("Leave microVM projects out of start choices") is open, conflicts with main, and is not ours. Look at it
+  before changing the start dialog.
 
 ## 2. What to do
 
@@ -36,34 +37,7 @@ Merged in the last session, newest first:
 
 None needs a machine update or a migration unless it says so. All can be built and tested on fixtures.
 
-### Recommended: check the crew before start (stage 3B, small)
-
-**What happens now.** The saved crew puts a stage on an agent the project's machine does not have. The check says it would
-start, the start is saved, and the pipeline fails only when that stage launches. When it is a later stage, the earlier
-ones have already done (and spent) their work. The page mostly protects people: it swaps a missing agent and says so, and
-a pathway holds Approve. The gap is in MCP starts and adds, other HTTP clients, a template launched straight through the
-API, and on the page a pathway with no Verify stage whose criteria add one on the saved heavy crew.
-
-**Why.** `outcomeAgentMissing` (`internal/api/start_resolution.go`) reads only named agents and skips a blank stage. A
-blank stage takes its crew member later, in `outcomePieces` (`internal/gaffer/outcome_runs.go`).
-
-**Smallest fix.** One helper in `internal/gaffer` that judges the finished plan against the machine's last report and
-refuses the first stage whose first-choice agent it cannot run, naming the stage, pipeline and agent. Call it in
-`planOutcome` after the trust and YOLO refusals, and in `addPipelinesOnce` before it saves; only when the pipelines do not
-run in microVMs. A pipeline with no stages runs on the outcome's own agent, so judge that too. A machine that never
-reported its chats is left to launch. About 30 lines of Go, tests and docs. In a trial, eight `internal/gaffer` tests
-failed because their fixture machine does not list the agents they use: make the fixtures report them, keep the
-assertions.
-
-**For the owner.** (1) Refuse, or fall back to the outcome's own agent? Suggested: refuse. (2) The first choice is missing
-but its backup is there: refuse, or start on the backup? Suggested: refuse for now. (3) Does a missing backup hold a
-start? Suggested: no.
-
-**Risks.** Someone who meant to install the agent before a late stage is refused at once. The answer is as fresh as the
-machine's last report, so the refusal at launch stays. In the pathway case the page shows the reason only after Approve.
-`raiseTier` (`outcome_manage.go`) has a similar gap and is separate.
-
-### A way out when an approved merge waits for a check that never ends (stage 4, small to medium)
+### Recommended: a way out when an approved merge waits for a check that never ends (stage 4, small to medium)
 
 **What happens now.** After a merge is approved, a check that never ends or never reports holds the pipeline with no time
 limit. It is listed as running, not under Waiting for you, and has no Send back.
@@ -90,6 +64,15 @@ with "Try again". Add `yoloAllowed` to `GET /api/v2/gaffer/outcomes` and let `as
 either reason. Home reads only the outcomes today (`listGafferOutcomes`), so it must read the whole answer.
 
 **For the owner.** Should "Continue on Ask me" be the answer here too? Suggested: yes, same button and words.
+
+### A backup the machine does not have (stage 3B, small)
+
+**What happens now.** Left open by [CREW-CHECK-3B](log/CREW-CHECK-3B.md): when a plan runs low (`balanceStage`) or hits its
+limit (`recoverPipelineWorker`, `automatic`), a stage can move to a backup the machine cannot run, and is refused at that
+launch. `raiseTier` on a send-back, and a stage edited on the page (`outcome_stage_edit.go`), can do the same.
+
+**Smallest fix.** Skip a backup the machine says it cannot run and try the next, and refuse the other two, with
+`agentsOnMachine`'s test. **For the owner.** When no backup can run after a limit: wait for the plan, or stop as now?
 
 ### Small ones, good to pair
 
@@ -127,6 +110,8 @@ either reason. Home reads only the outcomes today (`listGafferOutcomes`), so it 
   for running checks. After that the delivery is the person's. Conflicts stay the merge gate's.
 - A stage refused at its start waits for the person. A restored YOLO chat is asked about again after a restart.
 - No spending limits yet (28 December 2026).
+- A crew agent the machine does not have is refused, never swapped by the server. A machine that is away is not judged: its
+  work waits (29 December 2026).
 - No YOLO covers reet's YOLO only; Codex's own "Let Codex decide" stays allowed.
 
 ## 5. Rules of work

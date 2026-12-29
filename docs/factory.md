@@ -140,6 +140,14 @@ is not connected, and the reason is beside the button, with the crews to change 
 the reason clears, the same place says **Nothing is holding the plan now.** While a stage cannot start the machine list
 is read every ten seconds, so Approve clears when the machine comes back.
 
+The server judges the same thing before it saves a start, added pipelines or a template launch, whoever asks: a stage
+whose first-choice agent the project's machine says it cannot run is refused, with the stage, the pipeline, the agent and
+what to change, and nothing is started or added. That covers the stages your saved crew does and the Verify stage your
+criteria add. A missing backup holds nothing, a pipeline in a microVM is not judged on the machine's agents, and work for a
+machine that is not connected waits for it. An agent the start itself names is judged on the machine's last report even
+then. After installing an agent on a connected machine, run `reet agent restart`
+there so that the machine reports it.
+
 ## Work orders from another agent
 
 A **work order** is a plan written in reet's own format by an agent outside reet. Use one when you have already worked
@@ -303,7 +311,7 @@ work**, under **Account → MCP access**, beside **May approve Factory merges**.
 on, every agent, backup, model and effort in the crew must be one the project's machine can run, or the start is
 refused and nothing starts; the crew is for that outcome only, your saved crew is never changed, and Activity records
 that the connection chose the crew. With it off, the crew is not applied, the saved crew decides, and the answer says
-so. The same switch lets the connection change the agent, model and effort of a stage that has not started with
+so; a saved crew that puts a stage on an agent the machine cannot run is refused too. The same switch lets the connection change the agent, model and effort of a stage that has not started with
 `reet_set_pipeline_stage`, under the same limits, and choose or remove a skill on a stage that is not done with
 `reet_choose_stage_skill`; without it those tools are refused and nothing changes. A read only connection never has it.
 

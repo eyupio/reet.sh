@@ -638,8 +638,9 @@ project, choose Gaffer's model. Each step links to where it is done and ticks of
    stage. A tier you change here gets a **Back to your saved crew** link (or
    **Back to the outcome's agent**, when no crew is saved for it) that undoes
    your change to that tier. **Save as my crew** keeps the three tiers for your account; every later
-   outcome, from this page or over MCP, starts from them, for the tiers the
-   project's machine can run. Nothing else is saved by it.
+   outcome, from this page or over MCP, starts from them. This page runs a tier
+   whose agent the project's machine cannot run on the outcome's own agent, and
+   says so; a start over MCP is refused, naming the stage. Nothing else is saved by it.
 
    Each tier can also have a **Backup**: a second agent, model and effort.
    When a stage is about to start and its first choice's plan has under 20%

@@ -349,6 +349,57 @@ func (s *Service) backupState(uid int64, agentID string, choice store.GafferStag
 	return "unavailable"
 }
 
+// agentsOnMachine refuses the first stage of a resolved plan whose first-choice agent the outcome's machine says it
+// cannot run as a chat. A pipeline with no stages runs on the outcome's own agent. A machine that never reported its
+// chats is left to the launch, as is one that is away: the work waits for it, and it reports afresh when it is back.
+// A missing backup holds nothing. undone says what did not happen.
+func (s *Service) agentsOnMachine(o store.GafferOutcome, sessions []store.GafferOutcomeSession, undone string) error {
+	machine, err := s.store.RemoteCapabilitiesFor(o.OwnerID, o.AgentID)
+	if err != nil || !machine.Capabilities.ACP && machine.Capabilities.ACPAgents == nil || s.machineAway(o, store.GafferOutcomeSession{}) != "" {
+		return nil
+	}
+	refusal := func(what, tool, from, instead string) error {
+		if _, ok := machine.Capabilities.ChatAgent(tool); ok {
+			return nil
+		}
+		name := terminalproto.ToolName(tool)
+		why, fix := "which this project’s machine cannot run as a chat: it is not installed there or is out of date", "set "+name+" up there and run reet agent restart on that machine"
+		// Claude Code and Codex chat through an adapter of their own, so that is what to say is missing or old.
+		if described := machine.Capabilities.ACPAgents; described != nil {
+			for _, a := range *described {
+				switch {
+				case a.Tool != tool:
+				case a.State == "missing":
+					why, fix = "which this project’s machine cannot run as a chat: reet there cannot find the adapter its chat needs ("+a.Adapter+") on its PATH", "install it there and run reet agent restart on that machine"
+				case a.State == "incompatible":
+					why, fix = "which this project’s machine cannot run as a chat: its chat adapter ("+strings.TrimSpace(a.Adapter+" "+a.Version)+") is older than reet needs", "update it there and run reet agent restart on that machine"
+				}
+			}
+		}
+		if s.store.ChatOffFor(o.OwnerID, tool) {
+			why, fix = "whose chat is turned off for your account", "turn its chat on in Settings > Agents"
+		}
+		return invalid("agent", what+" runs on "+name+from+", "+why+". "+undone+" "+instead+", or "+fix+", then try again.")
+	}
+	for _, piece := range sessions {
+		if len(piece.Stages) == 0 {
+			if err := refusal("“"+piece.Title+"”", o.Tool, "", "Choose another agent"); err != nil {
+				return err
+			}
+		}
+		for _, stage := range piece.Stages {
+			from, instead := "", "Choose another agent for that stage"
+			if stage.FromCrew {
+				from, instead = " (your saved "+stage.Tier+" crew)", "Change your "+stage.Tier+" crew in Gaffer settings"
+			}
+			if err := refusal("The "+stageName(stage)+" stage of “"+piece.Title+"”", stage.Tool, from, instead); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
 func (s *Service) RecoverPipelineWorker(uid int64, id, key, session string, revision int64, worker *WorkerReplacement) (store.GafferOutcome, error) {
 	return s.recoverPipelineWorker(uid, id, key, session, revision, worker, false)
 }

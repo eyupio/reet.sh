@@ -434,6 +434,7 @@ func TestOutcomeStartsAndFollowsItsApprovedSessionsWithoutABrowser(t *testing.T)
 // A Cline stage carries the billing source the person chose all the way to the launch, and the record keeps it.
 func TestOutcomeCarriesAClineBillingSourceToItsLaunch(t *testing.T) {
 	r := outcomeFixture(t)
+	r.alsoRuns(t, effortCaps(true), "cline")
 	r.s.StartGoalSupervisor()
 	r.in.Tool, r.in.Model, r.in.Provider = "cline", "", "cline-pass"
 	r.in.Sessions = []OutcomeSession{{Title: "Export API", Prompt: "Add the CSV export endpoint with tests. Do not merge.", Stages: []OutcomeStageInput{
@@ -1168,6 +1169,7 @@ func TestYoloIsThePersonsChoiceAndReachesEveryStageLaunch(t *testing.T) {
 
 func TestAStageRunsAtItsOwnEffort(t *testing.T) {
 	r := outcomeFixture(t)
+	r.alsoRuns(t, effortCaps(true), "claude")
 	r.s.StartGoalSupervisor()
 	in := pipelineInput(r, false)
 	for i := range in.Sessions[0].Stages {
@@ -1241,6 +1243,7 @@ func TestGafferChatIsToldWhereItsSessionSitsInThePipeline(t *testing.T) {
 
 func TestAnAddedPipelineCanRunOnItsOwnAgentModelAndEffort(t *testing.T) {
 	r := outcomeFixture(t)
+	r.alsoRuns(t, effortCaps(true), "claude")
 	r.s.StartGoalSupervisor()
 	created, err := r.s.CreateOutcome(r.p.UserID, r.in)
 	if err != nil {

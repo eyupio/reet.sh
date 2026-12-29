@@ -244,7 +244,9 @@ func (s *Service) waitInLine(ctx context.Context, o store.GafferOutcome, item st
 		note = "You had this start next. " + note
 	}
 	if wrote := false; item.Place != place || item.Note != note || item.PlanResets != resets {
-		if _, err := s.outcomeStep(o.OwnerID, o.ID, setOutcomeSession(item, "waiting", note, &wrote, func(row *store.GafferOutcomeSession) { row.Place, row.PlanResets = place, resets })); err != nil {
+		if _, err := s.outcomeStep(o.OwnerID, o.ID, setOutcomeSession(item, "waiting", note, &wrote, func(row *store.GafferOutcomeSession) {
+			row.Place, row.PlanResets, row.MergeHeldSince = place, resets, 0 // In line it does not wait for GitHub.
+		})); err != nil {
 			return false
 		}
 	}

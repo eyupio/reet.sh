@@ -894,7 +894,9 @@ conflict, which it does for a while after the base branch moves, the merge waits
 
 An approved merge, or one that merges by itself, can wait for GitHub: a check that is still running or never reports, or
 a conflict GitHub has not worked out. While it waits, and until its merge has started, **Send back…** on the pipeline's
-page has the work done again. That withdraws your acceptance and the merge approval. If auto-merge is on for the pull
+page has the work done again. That withdraws your acceptance and the merge approval. A pipeline that
+merges by itself merges again once those stages are done: choose **Wait for me** under **Merge** first to approve it
+yourself. If auto-merge is on for the pull
 request on GitHub, turn it off there first, or GitHub can still merge what is there now.
 
 After an hour the pipeline moves to **Waiting for you** as **Merge waiting**, and says what it waits for. The merge still

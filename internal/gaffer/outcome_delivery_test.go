@@ -1666,7 +1666,7 @@ func TestGafferAcceptsADeliveryEveryCriterionOfWhichPassed(t *testing.T) {
 		t.Fatal(err)
 	}
 	p = driveStages(t, unread, created.ID, func(p store.GafferOutcomeSession) bool {
-		return p.State == "ready_to_merge" || p.State == "delivery_review" && strings.Contains(p.Note, "GitHub")
+		return p.State == "ready_to_merge" || p.State == "delivery_review" && p.Note != deliveryLookNote && strings.Contains(p.Note, "GitHub")
 	})
 	if p.State != "delivery_review" || p.DeliveryAccepted || len(p.Deliveries) != 0 || !strings.Contains(p.Note, "GitHub could not be asked") {
 		t.Fatalf("accepted without GitHub's answer: state %s note %q", p.State, p.Note)

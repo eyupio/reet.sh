@@ -519,7 +519,7 @@ try{
  const holdMerge=since=>f=>{f.outcome.state='starting';const piece=f.outcome.sessions[2];Object.assign(piece,{state:'starting',sessionId:'',conversationId:'',pullUrl:'https://github.com/acme/billing/pull/7',note:'Ready to merge. Waiting for the check “deploy” to finish on the commit you accepted.',...(since?{mergeHeldSince:since}:{})})
   f.back={posts:[]};f.routes[`/api/v2/gaffer/outcomes/${oid}/sessions/c/back`]=request=>{f.back.posts.push(request.postDataJSON());return f.outcome}}
  for(const [width,theme,since] of [[1280,'light',0],[1280,'light',now-2*3600000],[390,'dark',now-2*3600000]]) await step(`a held merge can be sent back at ${width} px, ${since?'after':'within'} its hour`,async()=>{
-  const {f,w,page}=await open(width,{theme,hash:`?pipeline=${oid}.c`,tweak:holdMerge(since)})
+  const {f,w,page}=await open(width,{theme,hash:`?pipeline=${oid}.c`,tweak:f=>{holdMerge(since)(f);f.outcome.sessions[2].autoMerge=width===390}})
   try{
    const waits=page.getByRole('region',{name:'What is waiting',exact:true})
    if(since){
@@ -532,6 +532,7 @@ try{
    await page.screenshot({path:`${shots}/held-merge-${width}-${theme}-${since?'long':'short'}.png`})
    await page.getByRole('group',{name:'What do you want to do?',exact:true}).getByRole('button',{name:'Send back…',exact:true}).click()
    const dialog=page.getByRole('dialog',{name:'Send “Export docs” back',exact:true})
+   await expect(dialog).toContainText(width===390?'This pipeline merges by itself, so it can merge again without asking you once those stages are done. Choose Wait for me first':'The merge no longer goes ahead until you approve it again.')
    await expect(dialog).toContainText('turn it off there first, or GitHub can still merge what is there now.')
    await expect(dialog.getByRole('combobox',{name:'Stage to do again',exact:true})).toHaveValue('code')
    await page.screenshot({path:`${shots}/held-merge-dialog-${width}-${theme}-${since?'long':'short'}.png`})

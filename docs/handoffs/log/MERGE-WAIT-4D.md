@@ -16,13 +16,18 @@ running, and Send back was refused.
   passed, so no write or event marks the hour. The merge still goes ahead by itself.
 - The page sends `heldMerge` with a send-back made on a held merge, so one confirmed after the merge started is refused and
   the running merge is not ended.
-- No **Withdraw approval** button: sending back to an earlier stage does it. The dialog says to turn GitHub's auto-merge off
+- The hour restarts once the merge has waited in line for its machine, its plan or room, or is approved again. No event marks
+  it, so the controller skill says to read the outcome once after about an hour.
+- **Test fixed on the way:** `TestGafferAcceptsADeliveryEveryCriterionOfWhichPassed` stopped waiting at Gaffer's first note,
+  which also says GitHub (since DELIVERY-CHECKS-4), and failed on a slow runner. It waits for the decision now.
+- No **Withdraw approval** button: sending back to an earlier stage does it, though a pipeline that
+  merges by itself merges again after its stages, and the dialog says so. It also says to turn GitHub's auto-merge off
   first. reet does not refuse when it is on: the owner chose no exception for it.
 
 **MicroVM code touched:** `outcome_vm.go`, only the argument of `setOutcomeSession`. Its writes gain the send-back check. No
 machine update.
 
-**Checked:** each new guard was taken out in turn (`go test -overlay`) and a new test failed. `factory-pieces` covers the
+**Checked:** each new guard and reset was taken out in turn (`go test -overlay`) and a new test failed. `factory-pieces` covers the
 page at 1280 px and 390 px, light and dark. The runs are listed in the pull request. All on fixtures.
 
 **Not checked:** a real GitHub check, real agents and machines, a physical phone, a screen reader.

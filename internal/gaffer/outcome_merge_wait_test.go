@@ -338,6 +338,46 @@ func TestAMergeHeldForOverAnHourWaitsForThePerson(t *testing.T) {
 	}
 }
 
+// Approved again after a check failed, or held again after waiting in line, the merge waits from then.
+func TestAMergeHeldAgainStartsItsHourAgain(t *testing.T) {
+	runs := prAt(func(p *terminalproto.InspectPull) { p.Checks[0].State = "IN_PROGRESS" })
+	for name, away := range map[string]func(t *testing.T, r *outcomeRig, id string){
+		"a check failed": func(t *testing.T, r *outcomeRig, id string) {
+			r.setWork(prAt(func(p *terminalproto.InspectPull) { p.Checks[0].State = "FAILURE" }))
+			r.piece(t, id, func(p store.GafferOutcomeSession) bool { return p.State == "ready_to_merge" })
+			r.setWork(runs)
+			r.approveMerge(t, id)
+		},
+		"it waited in line": func(t *testing.T, r *outcomeRig, id string) {
+			for _, paused := range []bool{true, false} {
+				if err := r.s.PauseQueue(r.p.UserID, paused); err != nil {
+					t.Fatal(err)
+				}
+				r.piece(t, id, func(p store.GafferOutcomeSession) bool { return strings.HasPrefix(p.Note, "Paused:") == paused })
+			}
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r, id, _ := holdMerge(t, heldMerge{})
+			r.change(t, id, func(o *store.GafferOutcome) { o.Sessions[0].MergeHeldSince = 1 })
+			away(t, r, id)
+			if p := r.piece(t, id, func(p store.GafferOutcomeSession) bool { return strings.Contains(p.Note, "Waiting for the check") }); p.MergeHeldSince < 2 {
+				t.Fatalf("held since %d", p.MergeHeldSince)
+			}
+		})
+	}
+}
+
+// Past the gate and waiting for room, a merge is no longer held by GitHub.
+func TestAHeldMergeThatThenWaitsForRoomIsNotHeld(t *testing.T) {
+	r, id, launches := holdMerge(t, heldMerge{})
+	r.follow(t, store.MaxActiveGafferGoals)
+	r.setWork(prAt(func(*terminalproto.InspectPull) {}))
+	if p := r.piece(t, id, func(p store.GafferOutcomeSession) bool { return strings.HasPrefix(p.Note, "Waiting for room") }); p.MergeHeldSince != 0 || merges(r.starter.asked()[launches:]) != 0 {
+		t.Fatalf("%+v", p)
+	}
+}
+
 // Stopped and tried again, the merge is approved again and its hour starts again.
 func TestAMergeTriedAgainStartsItsHourAgain(t *testing.T) {
 	r, id, _ := holdMerge(t, heldMerge{})

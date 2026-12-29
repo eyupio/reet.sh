@@ -264,7 +264,8 @@ Seven tools read the Factory for any connection on a writer account. Two are des
   tell how old `updated_at` is. Every Factory read carries it.
   To watch for changes, do not read the list or an outcome over and over: call
   `reet_list_events` with `source=gaffer` and the `after` cursor, and read an
-  outcome again only when an event names it.
+  outcome again only when an event names it. No event marks a merge that has waited an hour: if one was approved and
+  nothing has come for it since, read its outcome once after about an hour.
 - `reet_get_factory_outcome` reads one outcome in full: each pipeline's state,
   the stage in hand, every stage's state and agent, how its merge is decided,
   and the state of the goal Gaffer follows it with.

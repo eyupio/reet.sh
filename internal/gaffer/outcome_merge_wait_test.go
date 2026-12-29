@@ -451,8 +451,11 @@ func TestAHeldMergeAsksGitHubOnceAMinute(t *testing.T) {
 		t.Fatalf("GitHub was asked %d times in the first minute, want at every look", n)
 	}
 	r.change(t, id, func(o *store.GafferOutcome) { o.Sessions[0].MergeHeldSince = 1 })
-	if n := reads(); n > 2 {
-		t.Fatalf("GitHub was asked %d times after the first minute, want once", n)
+	// Looks already begun, and the one this minute allows, may still read. After them it is quiet.
+	for n, by := reads(), time.Now().Add(10*time.Second); n > 0; n = reads() {
+		if time.Now().After(by) {
+			t.Fatalf("GitHub is still asked %d times a second after the first minute, want once a minute", n)
+		}
 	}
 	if p := mustOutcome(t, r, id).Sessions[0]; p.MergeHeldSince != 1 || !strings.Contains(p.Note, "Waiting for the check") {
 		t.Fatalf("no longer held: %+v", p)

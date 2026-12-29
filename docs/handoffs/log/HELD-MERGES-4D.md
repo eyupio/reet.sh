@@ -28,8 +28,9 @@ that a merge made by hand starts the pipelines that wait for that one with no ot
 
 **MicroVM code touched:** none.
 
-**Checked:** each new test fails with its own part of the change taken out, and fails for the two shortcuts above. The runs
-are listed in the pull request. All on fixtures.
+**Checked:** each part of the change has a test that fails with it taken out, and each of the two shortcuts above fails one.
+`TestAMergeHeldForLongStillStartsWhenItsCheckPasses` passes without the change: it guards against a limit that never asks again.
+The runs are listed in the pull request. All on fixtures.
 
 **Not checked:** a real machine or GitHub, and several accounts with pipelines at Ready to merge at once.
 

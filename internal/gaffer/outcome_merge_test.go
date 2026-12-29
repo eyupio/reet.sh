@@ -545,14 +545,15 @@ func TestAnApprovalDuringAHandMergeStartsNoMerge(t *testing.T) {
 		return merged(dir, github)
 	})
 	go func() { defer close(over); r.s.reconcileMerged(context.Background()) }()
-	defer func() { <-over }()
+	free := sync.OnceFunc(func() { close(release) })
+	defer func() { free(); <-over }()
 	select {
 	case <-reading:
 	case <-time.After(15 * time.Second):
 		t.Fatal("GitHub was not asked about a pipeline at Ready to merge")
 	}
 	r.approveMerge(t, id)
-	close(release)
+	free()
 	r.piece(t, id, func(p store.GafferOutcomeSession) bool { return p.State == "done" })
 	r.startsNothingMore(t, launches)
 	if log.count("gaffer-pipeline-done") != 1 {

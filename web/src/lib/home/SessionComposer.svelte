@@ -435,7 +435,7 @@
 </dialog>
 
 <style>
-  dialog { width: min(760px, calc(100vw - 32px)); max-height: calc(100dvh - 32px); overflow: hidden; padding: 0; border: 1px solid var(--line-strong); border-radius: 16px; background: var(--card); color: var(--ink); box-shadow: 0 24px 100px color-mix(in srgb, var(--ink) 18%, transparent); }
+  dialog { width: min(760px, calc(100vw - 32px)); max-height: calc(100dvh - 32px); overflow: hidden; padding: 0; border: 1px solid var(--line-strong); border-radius: 16px; background: var(--card); color: var(--ink); box-shadow: 0 24px 100px var(--scrim); }
   dialog[open] { display: grid; grid-template-rows: minmax(0, 1fr); }
   dialog::backdrop { background: var(--scrim); backdrop-filter: blur(3px); }
   /* Only the fields scroll. The frame and the form take the same height, so no second scrollbar appears on the dialog. */

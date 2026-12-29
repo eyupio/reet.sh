@@ -471,7 +471,7 @@
 
 <style>
   dialog { width: min(640px, calc(100vw - 32px)); max-height: min(88vh, 760px); padding: 0; border: 1px solid var(--line); border-radius: 16px; background: var(--card); color: var(--ink); box-shadow: 0 30px 90px rgb(0 0 0 / 0.28); }
-  dialog::backdrop { background: rgb(20 18 16 / 0.45); backdrop-filter: blur(2px); }
+  dialog::backdrop { background: var(--scrim); backdrop-filter: blur(2px); }
   .sheet { display: grid; gap: 18px; padding: clamp(20px, 4vw, 30px); }
   header { display: flex; align-items: flex-start; justify-content: space-between; gap: 18px; }
   .eyebrow { margin: 0; color: var(--accent-text); font-size: 0.875rem; font-weight: 600; }

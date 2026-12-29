@@ -197,7 +197,7 @@
 
 <style>
   dialog { width: min(520px, calc(100vw - 32px)); max-height: calc(100dvh - 32px); padding: 0; border: 0; overflow: hidden; background: transparent; color: var(--ink); }
-  dialog::backdrop { background: color-mix(in srgb, var(--ink) 45%, transparent); }
+  dialog::backdrop { background: var(--scrim); }
   .card { display: flex; flex-direction: column; min-height: 0; max-height: calc(100dvh - 32px); overflow: hidden; padding: 8px 8px 12px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--card); overflow-wrap: anywhere; }
   header { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 4px 4px 4px 12px; }
   h2 { margin: 0; font: 600 1.15rem/1.3 var(--serif); }

@@ -473,7 +473,7 @@
 
   dialog { width: min(1080px, calc(100vw - 28px)); max-height: calc(100dvh - 28px); padding: 0; border: 1px solid var(--line); border-radius: 16px; background: var(--card); color: var(--ink); overflow: hidden; }
   dialog[open] { display: flex; flex-direction: column; }
-  dialog::backdrop { background: color-mix(in srgb, var(--ink) 45%, transparent); }
+  dialog::backdrop { background: var(--scrim); }
   .editor-card { display: flex; flex-direction: column; min-height: 0; max-height: calc(100dvh - 28px); }
   .editor-card > header { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; padding: 16px 20px 12px; border-bottom: 1px solid var(--line); }
   .eyebrow { margin: 0 0 3px; color: var(--accent-text); font: 500 14px/1.4 var(--mono); }

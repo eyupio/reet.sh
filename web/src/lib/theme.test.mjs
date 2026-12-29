@@ -79,6 +79,12 @@ test('no component draws its focus ring in the plain accent', () => {
   assert.deepEqual(wrong.map(r => `${r.name}: ${r.selector}`), [])
 })
 
+// --ink is the light colour in the dark palette, so a backdrop mixed from it brightens the page behind a dialog.
+test('every dialog backdrop dims with the scrim', () => {
+  const wrong = rules().filter(r => /::backdrop$/.test(r.selector) && /var\(--ink\)|rgb\(|#/.test(r.body))
+  assert.deepEqual(wrong.map(r => r.name), [])
+})
+
 test('the pressed Liked filter uses token contrast, not a literal white', () => {
   const page = readFileSync(join(web, 'src/lib/skills/SkillsPage.svelte'), 'utf8')
   assert.match(page, /\.liked\[aria-pressed='true'\] \{ background: var\(--tint\); color: var\(--ink\); border-color: var\(--heart\); \}/)

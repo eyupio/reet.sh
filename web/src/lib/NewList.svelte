@@ -73,7 +73,7 @@
 
 <style>
   dialog { max-width: min(600px, calc(100vw - 32px)); max-height:calc(100dvh - 32px); overflow:auto; padding: 0; border: 0; background: transparent; color: var(--ink); }
-  dialog::backdrop { background: rgb(20 18 15 / 0.45); backdrop-filter: blur(2px); }
+  dialog::backdrop { background: var(--scrim); backdrop-filter: blur(2px); }
   .box {
     padding: 28px; background: var(--card); border: 1px solid var(--line); border-radius: var(--radius);
     box-shadow: 0 28px 80px -24px rgb(0 0 0 / 0.45);

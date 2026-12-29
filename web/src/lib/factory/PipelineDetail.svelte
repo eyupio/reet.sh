@@ -190,7 +190,7 @@
   const github = $derived(piece.sessionId ? $sessionInsights[piece.sessionId]?.github : undefined)
   const pull = $derived(github?.pull)
   const pullURL = $derived(safeInsightURL(pull?.url))
-  const result = $derived(item.section === 'finished' ? pullLink(pull?.url, (piece.stages ?? []).map(stage => stage.summary)) : undefined)
+  const result = $derived(item.section === 'finished' || item.kind === 'failed' || item.kind === 'unavailable' ? pullLink(pull?.url, (piece.stages ?? []).map(stage => stage.summary)) : undefined)
   const checks = $derived(pull?.checks ?? [])
   const checksWord = $derived(ciWord(checks))
   const ciClock = $derived(ciRun(checks, clock))
@@ -268,12 +268,12 @@
     // default comes first, and Delete asks first in its own dialog.
     if (finished) {
       if (canSaveAsTemplate(record)) add({ key: 'template', label: 'Save as template…', run: () => actions.savingTemplate(record) })
-      const archive = { key: 'putaway-archive', label: 'Archive outcome', primary: item.kind !== 'unwatched' && !askMe, run: () => actions.putAway(record, 'archive') }
+      const archive = { key: 'putaway-archive', label: 'Archive outcome', primary: item.kind !== 'unwatched' && item.kind !== 'failed' && !askMe, run: () => actions.putAway(record, 'archive') }
       const remove = { key: 'putaway-delete', label: 'Delete outcome…', run: () => actions.deleting(record) }
       if (removeMode === 'delete') { add(remove); add(archive) } else { add(archive); add(remove) }
     } else if (pipelineFinished(piece)) {
       // Its outcome is still on the line, so this pipeline is put away on its own.
-      const archive = { key: 'pipeline-archive', label: 'Archive pipeline', primary: item.kind !== 'unwatched' && !askMe, run: () => actions.putPipelineAway(record, piece, 'archive') }
+      const archive = { key: 'pipeline-archive', label: 'Archive pipeline', primary: item.kind !== 'unwatched' && item.kind !== 'failed' && !askMe, run: () => actions.putPipelineAway(record, piece, 'archive') }
       const remove = { key: 'pipeline-delete', label: 'Delete pipeline…', run: () => actions.deletingPipeline({ record, piece }) }
       if (removeMode === 'delete') { add(remove); add(archive) } else { add(archive); add(remove) }
     }
@@ -408,11 +408,12 @@
 
   <!-- What waits for the person comes first: on a phone the skill suggestions would push it off the screen. -->
   {#snippet skills()}{#if node && selected >= 0}<SkillBuddy compact={item.section !== 'waiting'} context={{outcomeId: record.id, pipeline: piece.key, stage: selected}} disabled={locked} sessionHref={piece.stages?.[selected]?.sessionId ? helpers.sessionHref(record, piece.stages[selected].sessionId!) : ''}/>{/if}{/snippet}
-  {#if item.section !== 'waiting' && item.why && !begins}<p class="note">{#if item.section === 'working'}<strong>Nothing is needed from you.</strong>{' '}{/if}{item.why}{#if result}{' '}<a href={result.url} target="_blank" rel="noopener noreferrer">Open pull request {result.label}<span class="sr-only">{' '}(opens GitHub in a new tab)</span></a>{/if}</p>{/if}
+  {#snippet resultLink(pull: { url: string; label: string })}<a href={pull.url} target="_blank" rel="noopener noreferrer">Open pull request {pull.label}<span class="sr-only">{' '}(opens GitHub in a new tab)</span></a>{/snippet}
+  {#if item.section !== 'waiting' && item.why && !begins}<p class="note">{#if item.section === 'working'}<strong>Nothing is needed from you.</strong>{' '}{/if}{item.why}{#if result}{' '}{@render resultLink(result)}{/if}</p>{/if}
 
   {#if item.section === 'waiting'}<section class="waits" aria-label="What is waiting">
     <p class="waits-head">{usageLimited ? 'Worker usage limit reached' : 'Waiting for you'}</p>
-    <p>{item.need?.why ?? item.why}</p>
+    <p>{item.need?.why ?? item.why}{#if result}{' '}{@render resultLink(result)}{/if}</p>
     {#if item.need?.evidence}<p class="hint">{evidenceLine(item.need.evidence, Date.now())}</p>{/if}
     {#if usageLimited}{@const plan = helpers.planFor(record, piece)}{#if plan.length}<p class="hint">{plan.map(entry => `${chatToolName(entry.tool)} plan: ${entry.plan.detail}`).join(' ')}</p>{/if}{/if}
     {#if reviewWaits && goal?.goal.summary}{@render review(goal.goal.summary, piece.conversationId ?? '')}{/if}

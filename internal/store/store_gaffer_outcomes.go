@@ -34,7 +34,9 @@ var (
 // start, "settled" once every session has an answer, "stopped" when the
 // person or a restore ended it early.
 // Session states: "waiting", "starting", "following", "unfollowed" (started,
-// no goal), "failed" (not started) and "cancelled" (never attempted). A
+// no goal; or, with no session, a later stage that could not start), "failed"
+// (not started) and "cancelled" (never attempted, or refused after the person
+// stopped it). A
 // session with stages is a pipeline and adds "advancing" (the controller is
 // to start its next stage), "delivery_review" (the work is done and waits for
 // the person's decision against the criteria they agreed), "ready_to_merge"

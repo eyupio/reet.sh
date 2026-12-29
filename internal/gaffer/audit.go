@@ -85,7 +85,7 @@ func (s *Service) auditPipeline(o store.GafferOutcome, key string) {
 			action = "gaffer-pipeline-waiting-merge"
 		case "done":
 			action = "gaffer-pipeline-done"
-		case "unfollowed", "failed":
+		case "unfollowed", "failed", "cancelled":
 			action = "gaffer-pipeline-stopped"
 		default:
 			return

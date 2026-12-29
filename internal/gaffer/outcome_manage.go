@@ -38,6 +38,13 @@ func Uncertain(row store.GafferOutcomeSession) bool {
 	return row.UnsureRequest != "" && (row.State == "failed" || row.State == "unfollowed")
 }
 
+// CouldNotStart reports whether a pipeline's stage in hand was refused before any session of it started, so it waits for
+// the person. A later stage refused keeps no session; one that started, or that the person stopped, has one or is
+// "cancelled".
+func CouldNotStart(row store.GafferOutcomeSession) bool {
+	return !Uncertain(row) && (row.State == "failed" || row.State == "unfollowed" && row.SessionID == "")
+}
+
 // CheckPipelineLaunch is the person asking what became of a launch reet
 // could not confirm, from what its machine has reported. A launch the machine
 // never received, or refused, started nothing: the pipeline is left as an
@@ -85,6 +92,9 @@ func (s *Service) CheckPipelineLaunch(uid int64, id, key string, revision int64)
 		for j := range o.Sessions {
 			if r := &o.Sessions[j]; r.Key == key && Uncertain(*r) && r.UnsureRequest == request {
 				r.UnsureRequest, r.Note, r.UpdatedAt = "", note, time.Now().UnixMilli()
+				if o.State == "stopped" && CouldNotStart(*r) {
+					r.State = "cancelled"
+				}
 				found = true
 				return true
 			}

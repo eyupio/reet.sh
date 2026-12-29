@@ -244,8 +244,8 @@ test('a pipeline nothing follows whose worker still runs waits for the person, w
     piece('d', 'unfollowed', { sessionId: '', sessionState: undefined }),
   ] }
   const items = f.factoryItems([record], new Map())
-  assert.deepEqual(items.map(i => i.kind), ['unwatched', 'halted', 'halted', 'halted'])
-  assert.deepEqual(items.map(i => i.section), ['waiting', 'finished', 'finished', 'finished'])
+  assert.deepEqual(items.map(i => i.kind), ['unwatched', 'halted', 'halted', 'failed'])
+  assert.deepEqual(items.map(i => i.section), ['waiting', 'finished', 'finished', 'waiting'])
   assert.equal(items[0].chip, 'Not followed')
   assert.match(items[0].why, /still running/)
   assert.deepEqual(items[0].need.choices.map(c => [c.id, !!c.primary]), [['follow-again', true], ['stop-worker', false]])
@@ -313,6 +313,21 @@ test('a pipeline that waits for its machine does not end by offering Try again',
   assert.equal(away.why, 'Workshop is not connected, so nothing can start there. Try again is offered once it is back. Not started: the machine started no session from that launch.')
   const [back] = f.factoryItems([record], new Map())
   assert.match(back.why, /Try again to start it\.$/)
+})
+
+test('a later stage that could not start waits for the person with its reason, or for its machine while that is away', () => {
+  const note = 'The review stage was not started: That agent isn’t installed on that machine.'
+  const refused = (extra = {}) => piece('a', 'unfollowed', { sessionId: '', sessionState: undefined, stage: 1, stages: stages(3, 1), note, ...extra })
+  const of = (one, away) => f.factoryItems([{ id: 'o1', objective: 'x', projectId: 'p', agentId: 'm1', sessions: [one] }], new Map(), new Set(), away)[0]
+  const item = of(refused())
+  assert.deepEqual([item.kind, item.section, item.chip, item.why], ['failed', 'waiting', 'Failed', note])
+  assert.equal(item.nodes[1].state, 'failed')
+  // Sent back, it can be refused at its first stage again.
+  assert.equal(of(refused({ stage: 0 })).kind, 'failed')
+  const away = of(refused(), new Map([['m1', 'Workshop']]))
+  assert.deepEqual([away.kind, away.section, away.chip], ['unavailable', 'waiting', 'Waiting for Workshop'])
+  // What the person stopped, a launch in doubt and a stage that did start are told apart from it.
+  assert.deepEqual([refused({ state: 'cancelled' }), refused({ unsureRequest: 'r1' }), refused({ sessionId: 's1', sessionState: 'ended' }), refused({ sessionId: 's1', sessionState: 'running' })].map(one => of(one).kind), ['halted', 'uncertain', 'halted', 'unwatched'])
 })
 
 test('a stage its project refused on YOLO is offered on Ask me, never while its launch or its worker is in doubt', () => {

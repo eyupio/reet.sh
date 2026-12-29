@@ -85,8 +85,9 @@ ready for Code**, or whatever its first stage is.
   all of a longer one.
 - **Stop starting sessions** is there as well as in the outcome's menu.
 
-A pipeline that did not start is **Failed**, under **Waiting for you**, and says why; one in a microVM marks the step that
-failed. **Try again** is described under [Stopping, retrying and sending back](#stopping-retrying-and-sending-back).
+A pipeline whose first stage, or any later one, could not start is **Failed**, under **Waiting for you**, and says why; one
+whose microVM could not be made marks the step that failed. **Try again** is described under
+[Stopping, retrying and sending back](#stopping-retrying-and-sending-back).
 
 ### Before you approve
 
@@ -408,9 +409,11 @@ sessions, each with the same buttons; **Details** there opens the pipeline here.
 The page is a list of pipelines from every outcome, and the detail of one pipeline. The line under the title counts
 what is **waiting for you**, **working** and **finished**. The list has four sections:
 
-- **Waiting for you**: every pipeline that needs you, the longest waiting first.
+- **Waiting for you**: every pipeline that needs you, one whose next stage could not start included, the longest waiting
+  first.
 - **Working**: pipelines that run by themselves or wait their turn.
-- **Finished or stopped**: pipelines that finished or were stopped.
+- **Finished or stopped**: pipelines that finished or were stopped. **Archive all … finished outcomes**, there when two or
+  more can go, leaves out an outcome with a pipeline that could not start: archive that one from its own page.
 - **Other sessions**: sessions you started yourself, the ones Gaffer looks after and the running chats it does not
   yet. A stage session's own goal is drawn with its pipeline, never here; the goals left when an outcome is deleted or
   older than this page reads stay hidden as markers and are not listed unless they need you.
@@ -777,9 +780,10 @@ under the stages on each pipeline's page. It is yours unless you choose otherwis
 **In a project set to [No YOLO in this project](projects.md#no-yolo-in-this-project)** no outcome starts on YOLO, and no
 run or stage is put on it. A run that was on YOLO already keeps the work it has done:
 
-- The agent at work finishes. The next stage is not started, and the pipeline stops with the reason.
-- **Continue on Ask me** on that pipeline sets the stage to **Ask me** and tries it again. A **Merge** stage then waits
-  for you. For a pipeline without stages the button puts the whole run on **Ask me**.
+- The agent at work finishes. The next stage is not started, and the pipeline is **Failed**, under **Waiting for you** here
+  and on Home, with the reason.
+- **Continue on Ask me**, on its card or in its detail, sets the stage to **Ask me** and tries it again. A **Merge**
+  stage then waits for you. For a pipeline without stages the button puts the whole run on **Ask me**.
 - Later stages that follow the run stop the same way. Choose **Ask me** under **Approvals** to change them all at once.
 - Restarting a stage, sending it back or giving it another agent is refused while it would start again on YOLO.
 - Pipelines can be added once the run is on **Ask me**.
@@ -961,12 +965,14 @@ pipeline's page, says which.
   start, on its item on a tablet or phone. A session that did start is followed again; otherwise the stage starts in a
   new session. A pipeline whose microVM was ready when its start failed or was stopped goes on in that one; if it was not
   ready, or has been destroyed since on **Machines** or by the [scheduled clean-up](machine-maintenance.md#microvms), reet
-  makes another. A pipeline that was waiting at Ready to merge waits there again, and so does one whose merge you approved
-  but which was stopped before the merge started. Nothing is retried on its own.
+  makes another. That holds only until an agent has worked in it: after that its folder went with the microVM, so Try again
+  cannot start there, and you archive or delete the pipeline instead. A pipeline that was waiting at Ready to merge waits
+  there again, and so does one whose merge you approved but which was stopped before the merge started. Nothing is retried on its own.
 - **Stop starting sessions**, in the outcome's menu while it is still starting, leaves what has not started unstarted.
   That goes for a pipeline whose microVM is being made too: no agent starts in it, and once it is made it is
   [kept for Try again](reet-microvms.md#a-vm-ends-when-its-work-is-done). An agent that the machine was already asked to
-  start may still start. Sessions already started keep running.
+  start may still start; if it is refused instead, the pipeline stays under **Finished or stopped** with the reason.
+  Sessions already started keep running.
 - **Stop following**, in the outcome's menu, ends every unfinished pipeline of an outcome: Gaffer and the controller
   stop looking after them and start nothing more. Sessions that still exist keep running, and nothing is merged or
   closed. A stopped pipeline can be tried again, one at a time.

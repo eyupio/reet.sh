@@ -60,6 +60,10 @@ const QUIET_CHOICES: Need['choices'] = [{ id: 'control', label: 'Take control…
 /** Whether reet cannot tell if a pipeline's last launch started its session. As the controller's `Uncertain`. */
 export const uncertain = (piece: { state: string; unsureRequest?: string }) => !!piece.unsureRequest && (piece.state === 'failed' || piece.state === 'unfollowed')
 
+/** Whether a pipeline's stage in hand was refused before any session of it started. As the controller's `CouldNotStart`. */
+export const couldNotStart = (piece: { state: string; sessionId?: string; unsureRequest?: string }) =>
+  !uncertain(piece) && (piece.state === 'failed' || piece.state === 'unfollowed' && !piece.sessionId)
+
 /** The machine a pipeline's next stage starts on: its microVM's once that is ready, else its outcome's. As the controller's `MachineFor`. */
 const machineOf = (record: { agentId?: string }, piece: { vm?: { agentId?: string; state: string } }) => piece.vm?.state === 'ready' && piece.vm.agentId ? piece.vm.agentId : record.agentId ?? ''
 
@@ -110,8 +114,8 @@ export function factoryItems(records: ListRecord[], goals: ReadonlyMap<string, L
       // Supervision stopped while the worker runs on: the person decides whether it is followed again or stopped.
       else if (unwatched(piece)) kind = 'unwatched'
       // A failure on a machine that is not connected cannot be tried again yet: it waits for that machine.
-      else if (piece.state === 'failed' && away.has(machineOf(record, piece))) kind = 'unavailable'
-      else if (piece.state === 'failed') kind = 'failed'
+      else if (couldNotStart(piece) && away.has(machineOf(record, piece))) kind = 'unavailable'
+      else if (couldNotStart(piece)) kind = 'failed'
       else if (piece.state === 'done') kind = 'done'
       else if (piece.state === 'cancelled' || piece.state === 'unfollowed') kind = 'halted'
       else if (blocked(record, piece)) kind = 'blocked'

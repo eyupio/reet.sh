@@ -610,6 +610,61 @@ try {
       await expect(finished.locator('article.item')).toHaveCount(0)
     } finally { await w.context.close() }
   }
+  // A pipeline whose later stage could not start waits for the person: it is counted, keeps the pull request it opened, and
+  // holds its outcome back from "Archive all" until it is put away itself. One the person stopped is finished.
+  for(const [width,theme] of [[1440,'light'],[390,'dark']]){
+    const wide=width>=1100,box={writes:[],checks:0},note='The merge stage was not started: That agent isn’t installed on that machine.',pr='https://github.com/acme/importer/pull/31'
+    const run=(id,title,extra)=>({...structuredClone(outcomes[1]),id:id.repeat(32),objective:`Tidy ${title}.`,sessions:[{...structuredClone(outcomes[1].sessions[0]),title,...extra}]})
+    const held=stages=>({state:'unfollowed',note,sessionId:'',conversationId:'',stage:3,stages:[...structuredClone(outcomes[1].sessions[0].stages.slice(0,3)),st('merge','claude','','pending')],...stages})
+    const refused=run('8','Importer cache',held()),put=run('9','Importer logs'),plain=run('b','Importer docs')
+    put.sessions.push({...structuredClone(refused.sessions[0]),key:'b',title:'Importer notes',archivedAt:now})
+    const unsure=run('c','Importer tests',held({unsureRequest:'q',note:'reet cannot tell whether it started.'})),merge=run('7','Importer totals',{...held(),state:'ready_to_merge',note:'Ready to merge. Nothing merges until you approve it.',sessionId:'s4'})
+    const list=[refused,put,plain,unsure,merge],health={serverNow:now,machines:[{agentId:'a1',host:'workshop',state:'connected'}]}
+    const routes={...routesFor(box),'/api/v2/gaffer/outcomes':()=>({outcomes:list}),'/api/v2/machines/health':()=>health,
+      // The launch was refused after its outcome was stopped, and so was the merge once it was approved.
+      [`/api/v2/gaffer/outcomes/${unsure.id}/sessions/a/check`]:()=>{box.checks++;Object.assign(unsure.sessions[0],{state:'cancelled',unsureRequest:undefined,note:'The machine started no session from that launch.'});unsure.state='stopped';unsure.revision++;return unsure},
+      [`/api/v2/gaffer/outcomes/${merge.id}/sessions/a/merge`]:()=>{Object.assign(merge.sessions[0],{state:'advancing',mergeApproved:true,note:'You approved the merge.'});merge.revision++;return structuredClone(merge)}}
+    for(const record of list)routes[`/api/v2/gaffer/outcomes/${record.id}/archive`]=()=>{box.writes.push(record.id[0]);record.archivedAt=now;record.revision++;return record}
+    const w=await openWorkspace(browser,{width,height:width<500?844:1100,theme,touch:!wide,terminalMachines:machines,routes})
+    try {
+      const page=w.page,status=page.getByRole('status'),bar=page.getByRole('group',{name:'What do you want to do?',exact:true}),waits=page.getByRole('region',{name:'What is waiting',exact:true})
+      const card=page.locator(`#pipeline-${refused.id}-a`),link=waits.getByRole('link',{name:/^Open pull request acme\/importer#31/})
+      await page.goto(base+'/factory')
+      await expect(page.getByRole('region',{name:'Waiting for you',exact:true}).locator('[id^="pipeline-"]')).toHaveCount(3)
+      await expect(card).toContainText('Failed')
+      // Beside the detail the list leaves the reason and the button to it.
+      if(!wide){await expect(card).toContainText(note);await expect(card.getByRole('button',{name:'Try again',exact:true})).toBeVisible()}
+      else await expect(page.getByRole('complementary',{name:'Projects'})).toContainText('3 waiting · 0 working')
+      expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(width)
+      await page.screenshot({path:`${shots}/refused-list-${width}-${theme}.png`,fullPage:true})
+      await page.getByRole('button',{name:/^Finished or stopped/}).click()
+      await page.getByRole('button',{name:'Archive all 2 finished outcomes',exact:true}).click()
+      await expect(status.filter({hasText:'Archived 2 finished outcomes.'})).toBeVisible();expect(box.writes).toEqual(['9','b'])
+      await expect(card).toBeVisible()
+      // Its pull request is one press away, whether its machine is there or not.
+      await page.goto(`${base}/factory?pipeline=${refused.id}.a`)
+      await expect(waits).toContainText(note);await expect(link).toHaveAttribute('href',pr);await expect(bar.getByRole('button',{name:'Try again',exact:true})).toBeVisible()
+      // One filled button: the way on, not the way to put it away.
+      await expect(page.getByRole('group',{name:'What do you want to do?',exact:true}).locator('button.primary')).toHaveText('Try again')
+      await page.screenshot({path:`${shots}/refused-detail-${width}-${theme}.png`,fullPage:true})
+      health.machines[0].state='disconnected';await page.reload()
+      await expect(waits).toContainText('workshop is not connected');await expect(link).toHaveAttribute('href',pr)
+      health.machines[0].state='connected'
+      // A check that finds nothing started does not say that it did.
+      await page.goto(`${base}/factory?pipeline=${unsure.id}.a`)
+      await bar.getByRole('button',{name:'Check the machine',exact:true}).click()
+      await expect(status.filter({hasText:'“Importer tests”'})).toHaveText('“Importer tests”: The machine started no session from that launch.');expect(box.checks).toBe(1)
+      // What an approval said goes once the pipeline is stopped.
+      await page.goto(`${base}/factory?pipeline=${merge.id}.a`)
+      await bar.getByRole('button',{name:/^Approve the merge…/}).click()
+      await page.getByRole('dialog',{name:'Merge “Importer totals”?',exact:true}).getByRole('button',{name:'Approve merge',exact:true}).click()
+      const said=status.filter({hasText:'Merge approved for “Importer totals”.'});await expect(said).toBeVisible()
+      Object.assign(merge.sessions[0],{state:'cancelled',sessionId:'',note:'Not started: this outcome was stopped first.'});merge.state='stopped';merge.revision++
+      await page.evaluate(()=>document.dispatchEvent(new Event('visibilitychange')))
+      await expect(said).toHaveCount(0)
+      expect(w.errors).toEqual([])
+    } finally { await w.context.close() }
+  }
   // An outcome of four that is being started: one works, one's microVM is cloning, one waits for its turn to make one, and
   // one starts on the machine itself, which has no steps.
   const fourStarting=(id,at)=>{
@@ -1263,7 +1318,7 @@ try {
         // Home's glance: a stage that follows the run's YOLO can be put on Ask me, and then not back.
         await page.goto(base+'/')
         // What waits there offers what can work, not a Try again that would be refused, and says when it changes more than the stage.
-        for(const [title,says] of [['Ledger API',''],['One session','This puts the whole run on Ask me first.']]){
+        for(const [title,says] of [['Ledger API',''],['Ledger button','The merge then waits for you.'],['One session','This puts the whole run on Ask me first.']]){
           const row=page.getByRole('article').filter({has:page.getByRole('heading',{name:title,exact:true})}),go=row.getByRole('button',{name:'Continue on Ask me',exact:true})
           await expect(go).toBeVisible();await expect(go).toHaveAccessibleDescription(says);await expect(row.getByRole('button',{name:'Try again',exact:true})).toHaveCount(0)
           if(says)await expect(row.getByText(says,{exact:true})).toBeVisible()
@@ -1285,6 +1340,7 @@ try {
         const card=page.locator(`#pipeline-${y}-a`)
         await expect(card.getByRole('button',{name:'Continue on Ask me',exact:true})).toBeVisible();await expect(card.getByRole('button',{name:'Try again',exact:true})).toHaveCount(0)
         await expect(card.locator('.yolo')).toHaveText(/^Run mode: YOLO/)
+        await expect(page.getByRole('region',{name:'Waiting for you',exact:true}).locator(`#pipeline-${y}-b`).getByRole('button',{name:'Continue on Ask me',exact:true})).toHaveAccessibleDescription('The merge then waits for you.')
         const whole=page.locator(`#pipeline-${plain}-a`),says='This puts the whole run on Ask me first.'
         await expect(whole.getByRole('button',{name:'Continue on Ask me',exact:true})).toHaveAccessibleDescription(says);await expect(whole.getByText(says,{exact:true})).toBeVisible()
         await fits();await shot('list')

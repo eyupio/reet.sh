@@ -8,7 +8,8 @@ session that was told not to fix it, and then came back asking to be accepted ag
   pipelines with no criteria, whose merge agent may resolve a conflict itself. No override excuses a conflict.
 - The existing `gateSendsBack` does the rest, within the limit of 3 send-backs. The conflict is
   named first, and its first sentence says how to resolve it, so the 400 bytes a full prompt keeps still say both.
-- With GitHub's auto-merge on, a conflict goes to the person: GitHub could merge the pushed fix before it is reviewed.
+- With GitHub's auto-merge on, or not read (it comes with the review threads, from a second read), a conflict goes
+  to the person: GitHub could merge the pushed fix before it is reviewed.
 - A conflict is acted on before checks still running or missing: GitHub starts no pull request workflow while one stands.
 - `UNKNOWN` (GitHub works it out again after the base moves) makes the merge wait, with no time limit, as a pull request
   with no head commit does. The person cannot send it back meanwhile: one that merges by itself can be

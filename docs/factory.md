@@ -877,8 +877,9 @@ the delivery comes back to your review instead, saying what was found and what w
 
 For a conflict, the agent is told to merge the base branch into the work's branch and push, never to rebase or
 force-push. No override excuses a conflict, and one does not stop you accepting: it is looked at just before the merge.
-If auto-merge is on for the pull request on GitHub, a conflict comes back to your review instead, because GitHub could
-merge the fix before you review it: turn auto-merge off there first. While GitHub is still working out whether there is a
+If auto-merge is on for the pull request on GitHub, or reet cannot read whether it is, a conflict
+comes back to your review instead, because GitHub could merge the fix before you review it: turn auto-merge off there
+first. While GitHub is still working out whether there is a
 conflict, which it does for a while after the base branch moves, the merge waits and your acceptance stands. There is no
 time limit, and **Send back** does not work during that wait. If GitHub never answers, choose **Wait for me** under
 **Merge** on a pipeline that merges by itself, then send it back. If you approved the merge yourself, stop the outcome.

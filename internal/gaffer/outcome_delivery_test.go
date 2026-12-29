@@ -1156,6 +1156,7 @@ func TestThePullRequestIsCheckedOnGitHubJustBeforeTheMerge(t *testing.T) {
 		{"a conflict and a check failing", "conflicts with its base branch", pull(func(p *terminalproto.InspectPull) { conflicts(p); p.Checks[0].State = "FAILURE" }), []string{"“test” fails"}, false},
 		{"a conflict on a draft", "conflicts with its base branch", pull(func(p *terminalproto.InspectPull) { conflicts(p); p.Draft = true }), nil, false},
 		{"a conflict with auto-merge on", "Auto-merge is on for it, so GitHub could merge the fix before you review it: turn auto-merge off on GitHub first.", pull(func(p *terminalproto.InspectPull) { conflicts(p); p.AutoMerge = true }), nil, false},
+		{"a conflict, not known whether auto-merge is on", "could not read whether auto-merge is on for it.", pull(func(p *terminalproto.InspectPull) { conflicts(p); p.Reviews, p.Threads = nil, nil }), nil, false},
 		{"a conflict at another commit", "not at the commit you accepted", pull(func(p *terminalproto.InspectPull) { conflicts(p); p.HeadOID = strings.Repeat("e", 40) }), nil, false},
 		{"a conflict not worked out yet", "Waiting for GitHub to say whether the pull request conflicts", pull(func(p *terminalproto.InspectPull) { p.Mergeable = "UNKNOWN" }), nil, true},
 	} {
@@ -1193,7 +1194,7 @@ func TestThePullRequestIsCheckedOnGitHubJustBeforeTheMerge(t *testing.T) {
 				r.piece(t, created.ID, func(p store.GafferOutcomeSession) bool { return p.State == "following" && p.Stage == 3 })
 				return
 			}
-			if strings.HasSuffix(tc.name, "at another commit") || tc.name == "GitHub unreadable" || strings.HasSuffix(tc.name, "auto-merge on") {
+			if strings.HasSuffix(tc.name, "at another commit") || tc.name == "GitHub unreadable" || strings.Contains(tc.name, "auto-merge") {
 				back := r.piece(t, created.ID, func(p store.GafferOutcomeSession) bool { return p.State == "delivery_review" })
 				r.startsNothingMore(t, launches)
 				if back.DeliveryAccepted || back.MergeApproved || back.SendBacks != 0 || !strings.Contains(back.Note, tc.note) {

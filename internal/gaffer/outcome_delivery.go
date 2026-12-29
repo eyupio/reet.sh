@@ -108,9 +108,9 @@ func (s *Service) acceptedStillStands(ctx context.Context, o store.GafferOutcome
 				excused = nil
 			}
 			stands, note, wait = mergeGateHolds(head, policy, excused)
-			// With auto-merge on, GitHub would merge a resolved conflict as soon as
-			// it is pushed, before anyone reviews it: that is the person's.
-			if facts := mergeFacts(head, policy, excused); !stands && !wait && facts.hard == "" && !(facts.conflict != "" && head.pull.AutoMerge) {
+			// With auto-merge on, or not known to be off, GitHub could merge a
+			// resolved conflict before anyone reviews it: that is the person's.
+			if facts := mergeFacts(head, policy, excused); !stands && !wait && facts.hard == "" && (facts.conflict == "" || autoMergeOff(head.pull)) {
 				feedback = facts.against("commit " + commitShort(head.commit))
 			}
 			return stands, note, wait, feedback
@@ -230,6 +230,12 @@ func mergeFacts(head deliveryHead, policy projectPolicy, excused *store.GafferDe
 	return facts
 }
 
+// autoMergeOff reports whether GitHub said auto-merge is off. It comes with
+// the review threads, from a read that can fail on its own.
+func autoMergeOff(pull *terminalproto.InspectPull) bool {
+	return pull.Threads != nil && !pull.AutoMerge
+}
+
 // openAtHead reports whether the pull request is open at the reviewed commit:
 // GitHub's word on conflicts is of no other.
 func openAtHead(head deliveryHead) bool {
@@ -248,6 +254,8 @@ func mergeGateHolds(head deliveryHead, policy projectPolicy, excused *store.Gaff
 		if facts.conflict != "" {
 			if head.pull.AutoMerge {
 				said += "Auto-merge is on for it, so GitHub could merge the fix before you review it: turn auto-merge off on GitHub first. "
+			} else if !autoMergeOff(head.pull) {
+				said += "reet could not read whether auto-merge is on for it. If it is, GitHub could merge the fix before you review it: check on GitHub, and turn it off first. "
 			}
 			// The agent is told only the person's notes, so they must name the conflict.
 			said += "Send it back, and say in your notes to merge the base branch in and resolve the conflict. "

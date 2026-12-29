@@ -869,18 +869,28 @@ After you accept, the pipeline moves on. If, when its merge is about to start, t
 the criteria were reworded, or the commit cannot be read, the pipeline comes back to **Delivery review**: its note
 starts "Delivery review. The work changed after you accepted it", your acceptance and any merge approval are withdrawn,
 and nothing merges until you accept what is there now. If the commit is the one you accepted but the pull request has a
-check failing, a review thread open or a change request that the project's delivery policy holds against it, the merge
-gate sends the pipeline back to its code stage with what it found, withdrawing your acceptance and the merge approval,
-and the delivery comes back to you for review once the work is done again. The review shows it as sent back by the
-**Merge gate**. It counts towards the limit of 3 send-backs: past it, the delivery comes back to your review instead,
-saying what was found and what was tried. **Send back** from **Ready to merge** also clears the
+check failing, a review thread open or a change request that the project's delivery policy holds against it, or GitHub
+says it conflicts with its base branch, the merge gate sends the pipeline back to its code stage with what it found,
+withdrawing your acceptance and the merge approval, and the delivery comes back to you for review once the work is done
+again. The review shows it as sent back by the **Merge gate**. It counts towards the limit of 3 send-backs: past it,
+the delivery comes back to your review instead, saying what was found and what was tried.
+
+For a conflict, the agent is told to merge the base branch into the work's branch and push, never to rebase or
+force-push. No override excuses a conflict, and one does not stop you accepting: it is looked at just before the merge.
+If auto-merge is on for the pull request on GitHub, a conflict comes back to your review instead, because GitHub could
+merge the fix before you review it: turn auto-merge off there first. While GitHub is still working out whether there is a
+conflict, which it does for a while after the base branch moves, the merge waits and your acceptance stands. There is no
+time limit, and **Send back** does not work during that wait. If GitHub never answers, choose **Wait for me** under
+**Merge** on a pipeline that merges by itself, then send it back. If you approved the merge yourself, stop the outcome.
+
+**Send back** from **Ready to merge** also clears the
 acceptance. The merge itself is never a stage you can send back to, so a pipeline with no stage before its merge has no
 **Send back** in its review. The plain **Send back…** is not offered while a pipeline is in delivery review; the card's
 **Send back** is the way.
 
 A commit can also arrive after the merge stage has started. The merge agent is told the one commit you accepted and to merge
-with `--match-head-commit`, so GitHub refuses any other; if it has to push a change first, a conflict resolved say, it stops
-without merging. When the stage is done reet reads the pull request again. If it was not
+with `--match-head-commit`, so GitHub refuses any other; if it has to push a change first (the base branch moved
+after the merge started and now conflicts, say), it stops without merging. When the stage is done reet reads the pull request again. If it was not
 merged, or was merged at another commit, the delivery comes back to **Delivery review** and the note says which. Not merged, it
 waits for you to accept what is there now and approve its merge; already merged, nothing is merged again, and running the stage again asks for no second approval. If the pull request cannot be read then, the pipeline finishes and its note says that
 reet could not check which commit was merged. A pipeline with no acceptance criteria has no accepted commit, so none of this
@@ -930,6 +940,9 @@ pipeline's page, says which.
 - **Waits for you** is the default. The pipeline stops at **Ready to merge**. **Approve the merge** asks you to confirm,
   and **Approve merge** then tells its agent to merge the pull request once every check passes, no review thread is open
   and there are no conflicts. If any of those is not true the agent fixes that first or brings it back to you.
+  With acceptance criteria, the merge waits for a check still running, and a failing check, an open thread or a conflict
+  found before it starts sends the pipeline back to its code stage or to your review (see
+  [Delivery review](#delivery-review)).
 - **By itself when green**, chosen under **Merge** when you approve the plan, lets the agent merge under the same three
   conditions without stopping. That choice starts from **Let new pipelines merge by themselves** in Gaffer settings, which is off by default.
 - Choosing the other one there changes that pipeline, until it is ready to merge.

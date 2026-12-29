@@ -85,8 +85,9 @@ func awaitsDelivery(item store.GafferOutcomeSession) bool {
 // and the acceptance stands. A pipeline with no criteria is held on the
 // project's required checks alone (requiredChecksHold).
 // feedback names what holds the merge back when it is all the worker's to put
-// right on the accepted commit (failing checks, open threads, a change
-// request), for the merge gate to send it back with (4D-2); otherwise none.
+// right on the accepted commit (a conflict with the base branch, failing
+// checks, open threads, a change request), for the merge gate to send it back
+// with (4D-2); otherwise none.
 func (s *Service) acceptedStillStands(ctx context.Context, o store.GafferOutcome, item store.GafferOutcomeSession) (stands bool, note string, wait bool, feedback []string) {
 	if len(item.Criteria) == 0 {
 		stands, note, wait = s.requiredChecksHold(ctx, o, item)
@@ -107,7 +108,9 @@ func (s *Service) acceptedStillStands(ctx context.Context, o store.GafferOutcome
 				excused = nil
 			}
 			stands, note, wait = mergeGateHolds(head, policy, excused)
-			if facts := policyFor(head, policy).excuse(excused); !stands && !wait && facts.hard == "" {
+			// With auto-merge on, GitHub would merge a resolved conflict as soon as
+			// it is pushed, before anyone reviews it: that is the person's.
+			if facts := mergeFacts(head, policy, excused); !stands && !wait && facts.hard == "" && !(facts.conflict != "" && head.pull.AutoMerge) {
 				feedback = facts.against("commit " + commitShort(head.commit))
 			}
 			return stands, note, wait, feedback
@@ -137,7 +140,11 @@ func (s *Service) gateSendsBack(uid int64, o store.GafferOutcome, item store.Gaf
 		}
 	}
 	said := "GitHub's pull request holds the merge back: " + namesAnd(against) + "."
-	words := "Sent back from the merge gate of commit " + commitShort(commit) + ". " + said + " Put that right on this branch and push. The delivery is reviewed again before it merges."
+	how := ""
+	if strings.HasPrefix(against[0], conflictsWords) {
+		how = conflictHowWords
+	}
+	words := "Sent back from the merge gate of commit " + commitShort(commit) + how + ". " + said + " Put that right on this branch and push. The delivery is reviewed again before it merges."
 	decision := store.GafferDeliveryDecision{RequestID: request, Decision: "send_back", Commit: commit, CriteriaRevision: item.CriteriaRevision, ByName: mergeGateName, At: time.Now().UnixMilli(), Notes: said, Stage: stage}
 	at := item.Stage
 	check := func(row store.GafferOutcomeSession) error {
@@ -193,16 +200,59 @@ func (s *Service) deliveryPolicy(o store.GafferOutcome) projectPolicy {
 	return projectPolicy{DeliveryPolicy: project.DeliveryPolicy}
 }
 
-// mergeGateHolds reports whether GitHub's pull request lets an accepted
-// delivery merge under the project's delivery policy (policyFor), less what
-// the acceptance overrode (excused, nil for none). Checks still running, with
-// nothing else against the merge, only make it wait (wait), and the
-// acceptance stands.
-func mergeGateHolds(head deliveryHead, policy projectPolicy, excused *store.GafferDeliveryOverride) (holds bool, note string, wait bool) {
+// conflictsWords begins what a conflict is called among the pieces held
+// against a merge, and conflictHowWords is how its agent is told to put it
+// right: with a merge commit, since others may already have the branch. The
+// how is part of the first sentence, so a full prompt does not cut it off and
+// the send-back log leaves it out (sendBackReason).
+const (
+	conflictsWords   = "the pull request conflicts with its base branch"
+	conflictHowWords = " to resolve a conflict: fetch the base branch, merge it into this branch, keep what both sides meant, and push, with no rebase or force-push; do not merge the pull request itself"
+)
+
+// conflictUnknownWords is the wait while GitHub works out whether the pull
+// request conflicts, as it does for a while after its base branch moves.
+const conflictUnknownWords = "Ready to merge. Waiting for GitHub to say whether the pull request conflicts with its base branch."
+
+// mergeFacts is what holds an accepted delivery's merge back now: policyFor,
+// less what the acceptance overrode, and a conflict with the base branch,
+// which no override excuses. A conflict is only the merge gate's to weigh:
+// policyFor also feeds acceptance and pipelines with no criteria, whose merge
+// agent may resolve one itself.
+func mergeFacts(head deliveryHead, policy projectPolicy, excused *store.GafferDeliveryOverride) policyFacts {
 	facts := policyFor(head, policy).excuse(excused)
+	if openAtHead(head) && facts.hard == "" && head.pull.Mergeable == "CONFLICTING" {
+		facts.conflict = conflictsWords
+		if head.pull.Base != "" {
+			facts.conflict += " " + quoted([]string{head.pull.Base})[0]
+		}
+	}
+	return facts
+}
+
+// openAtHead reports whether the pull request is open at the reviewed commit:
+// GitHub's word on conflicts is of no other.
+func openAtHead(head deliveryHead) bool {
+	return head.atHead() && strings.EqualFold(head.pull.State, "open")
+}
+
+// mergeGateHolds reports whether GitHub's pull request lets an accepted
+// delivery merge (mergeFacts). Checks still running, or GitHub still working
+// out whether there is a conflict, with nothing else against the merge, only
+// make it wait (wait), and the acceptance stands.
+func mergeGateHolds(head deliveryHead, policy projectPolicy, excused *store.GafferDeliveryOverride) (holds bool, note string, wait bool) {
+	facts := mergeFacts(head, policy, excused)
 	if against := facts.against("the commit you accepted"); len(against) > 0 {
 		said := namesAnd(against)
-		return false, "Delivery review. " + strings.ToUpper(said[:1]) + said[1:] + ". Nothing merges until you accept the delivery again.", false
+		said = "Delivery review. " + strings.ToUpper(said[:1]) + said[1:] + ". "
+		if facts.conflict != "" {
+			if head.pull.AutoMerge {
+				said += "Auto-merge is on for it, so GitHub could merge the fix before you review it: turn auto-merge off on GitHub first. "
+			}
+			// The agent is told only the person's notes, so they must name the conflict.
+			said += "Send it back, and say in your notes to merge the base branch in and resolve the conflict. "
+		}
+		return false, said + "Nothing merges until you accept the delivery again.", false
 	}
 	if facts.headUnknown {
 		return false, headUnknownWords, true
@@ -210,6 +260,9 @@ func mergeGateHolds(head deliveryHead, policy projectPolicy, excused *store.Gaff
 	running := quoted(facts.running)
 	switch len(running) {
 	case 0:
+		if openAtHead(head) && head.pull.Mergeable == "UNKNOWN" {
+			return false, conflictUnknownWords, true
+		}
 		return true, "", false
 	case 1:
 		return false, "Ready to merge. Waiting for the check " + running[0] + " to finish on the commit you accepted." + facts.cappedWords(), true
@@ -282,6 +335,9 @@ type policyFacts struct {
 	// headUnknown marks a pull request GitHub gave no head commit for, so
 	// none of its checks can be read as the work's: the merge waits.
 	headUnknown bool
+	// conflict says the pull request conflicts with its base branch. Only
+	// mergeFacts sets it.
+	conflict string
 }
 
 // headUnknownWords is the wait of a pull request whose head commit GitHub did
@@ -376,6 +432,9 @@ func (f policyFacts) against(at string) []string {
 		return []string{strings.Replace(f.hard, "that commit", at, 1)}
 	}
 	var out []string
+	if f.conflict != "" {
+		out = append(out, f.conflict) // first, so that no clip of the list loses it
+	}
 	switch failing := quoted(f.failing); len(failing) {
 	case 0:
 	case 1:

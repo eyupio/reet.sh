@@ -1097,11 +1097,12 @@ func TestAMergeStageThatHandsOverAtAnotherCommitGoesBackForReview(t *testing.T) 
 }
 
 // Just before an accepted delivery merges, GitHub is asked about its pull
-// request. One a check, a review thread or a reviewer holds back, one at
-// another commit, or one GitHub cannot be asked about, sends the delivery
-// back to the person with every reason named, and starts no merge session. A
-// check still running makes the merge wait, the acceptance standing, until it
-// passes. A pull request with nothing against it merges.
+// request. One that a check, a review thread, a reviewer or a conflict with
+// its base branch holds back goes back to the code stage with every reason
+// named; one at another commit, or one GitHub cannot be asked about, goes back
+// to the person. Neither starts a merge session. A check still running, or
+// GitHub not yet saying whether there is a conflict, makes the merge wait, the
+// acceptance standing. A pull request with nothing against it merges.
 func TestThePullRequestIsCheckedOnGitHubJustBeforeTheMerge(t *testing.T) {
 	pull := func(change func(*terminalproto.InspectPull)) func(string, bool) (terminalproto.InspectResult, error) {
 		return func(_ string, github bool) (terminalproto.InspectResult, error) {
@@ -1125,6 +1126,7 @@ func TestThePullRequestIsCheckedOnGitHubJustBeforeTheMerge(t *testing.T) {
 		return got, nil
 	}
 	running := func(p *terminalproto.InspectPull) { p.Checks[1].State = "IN_PROGRESS" }
+	conflicts := func(p *terminalproto.InspectPull) { p.Mergeable, p.Base = "CONFLICTING", "main" }
 	for _, tc := range []struct {
 		name, note string
 		work       func(string, bool) (terminalproto.InspectResult, error)
@@ -1146,6 +1148,16 @@ func TestThePullRequestIsCheckedOnGitHubJustBeforeTheMerge(t *testing.T) {
 		{"changes requested", "asked for changes", pull(func(p *terminalproto.InspectPull) { p.Reviews.ChangesRequested = 1 }), nil, false},
 		{"changes requested, counts not read", "asked for changes", pull(func(p *terminalproto.InspectPull) { p.Reviews, p.Threads, p.Review = nil, nil, "CHANGES_REQUESTED" }), nil, false},
 		{"GitHub unreadable", "could not be asked", unread, nil, false},
+		{"mergeable", "", pull(func(p *terminalproto.InspectPull) { p.Mergeable = "MERGEABLE" }), nil, false},
+		{"a conflict", "conflicts with its base branch “main”", pull(conflicts), nil, false},
+		{"a conflict, its base not given", "conflicts with its base branch.", pull(func(p *terminalproto.InspectPull) { p.Mergeable = "CONFLICTING" }), nil, false},
+		// GitHub starts no checks on a pull request that conflicts, so one is never waited for.
+		{"a conflict and a check running", "conflicts with its base branch", pull(func(p *terminalproto.InspectPull) { running(p); conflicts(p) }), nil, false},
+		{"a conflict and a check failing", "conflicts with its base branch", pull(func(p *terminalproto.InspectPull) { conflicts(p); p.Checks[0].State = "FAILURE" }), []string{"“test” fails"}, false},
+		{"a conflict on a draft", "conflicts with its base branch", pull(func(p *terminalproto.InspectPull) { conflicts(p); p.Draft = true }), nil, false},
+		{"a conflict with auto-merge on", "Auto-merge is on for it, so GitHub could merge the fix before you review it: turn auto-merge off on GitHub first.", pull(func(p *terminalproto.InspectPull) { conflicts(p); p.AutoMerge = true }), nil, false},
+		{"a conflict at another commit", "not at the commit you accepted", pull(func(p *terminalproto.InspectPull) { conflicts(p); p.HeadOID = strings.Repeat("e", 40) }), nil, false},
+		{"a conflict not worked out yet", "Waiting for GitHub to say whether the pull request conflicts", pull(func(p *terminalproto.InspectPull) { p.Mergeable = "UNKNOWN" }), nil, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			r := outcomeFixture(t)
@@ -1181,7 +1193,7 @@ func TestThePullRequestIsCheckedOnGitHubJustBeforeTheMerge(t *testing.T) {
 				r.piece(t, created.ID, func(p store.GafferOutcomeSession) bool { return p.State == "following" && p.Stage == 3 })
 				return
 			}
-			if tc.name == "at another commit" || tc.name == "GitHub unreadable" {
+			if strings.HasSuffix(tc.name, "at another commit") || tc.name == "GitHub unreadable" || strings.HasSuffix(tc.name, "auto-merge on") {
 				back := r.piece(t, created.ID, func(p store.GafferOutcomeSession) bool { return p.State == "delivery_review" })
 				r.startsNothingMore(t, launches)
 				if back.DeliveryAccepted || back.MergeApproved || back.SendBacks != 0 || !strings.Contains(back.Note, tc.note) {
@@ -1198,6 +1210,9 @@ func TestThePullRequestIsCheckedOnGitHubJustBeforeTheMerge(t *testing.T) {
 			prompt := asked[len(asked)-1].Prompt
 			if len(asked) != launches+1 || !strings.Contains(prompt, "Sent back from the merge gate of commit "+fixedHead[:12]) || !strings.Contains(strings.ToLower(prompt), strings.ToLower(tc.note)) {
 				t.Fatalf("the code stage was not told why (%d launches): %q", len(asked)-launches, prompt)
+			}
+			if told := strings.Contains(prompt, conflictHowWords); told != strings.HasPrefix(tc.name, "a conflict") {
+				t.Fatalf("told how to resolve a conflict: %v: %q", told, prompt)
 			}
 			for _, also := range append(tc.also, tc.note) {
 				if !strings.Contains(strings.ToLower(last.Notes), strings.ToLower(also)) {
@@ -2475,6 +2490,106 @@ func TestTheMergeGateLeavesThePersonThePipelineAtTheSendBackLimit(t *testing.T) 
 	for _, want := range []string{"Delivery review. The pull request has a review thread open. It has been sent back 3 times, the most it is sent back without you.", "\nSent back to code by you: Not yet, round 3.", "\nNothing merges until you accept the delivery again."} {
 		if !strings.Contains(back.Note, want) {
 			t.Fatalf("the note leaves out %q: %q", want, back.Note)
+		}
+	}
+}
+
+// A pull request that keeps conflicting is sent back three times and then left
+// to the person: the conflict starts no fourth round and no merge session.
+func TestAConflictThatIsNotResolvedStopsAtTheSendBackLimit(t *testing.T) {
+	r := outcomeFixture(t)
+	r.s.StartGoalSupervisor()
+	created, err := r.s.CreateOutcome(r.p.UserID, deliveryInput(r, false))
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := created.ID
+	r.starter.mu.Lock()
+	r.starter.work = prAt(func(p *terminalproto.InspectPull) { p.Mergeable, p.Base = "CONFLICTING", "main" })
+	r.starter.mu.Unlock()
+	for round := 1; ; round++ {
+		// Reviewing and accepting are not held on the conflict: only the merge is.
+		toReview(t, r, id)
+		if _, _, _, _, err := r.s.DecideDelivery(context.Background(), r.p.UserID, id, "a", decisionFor(r.evidenced(t, id, r.review(t, id), byte(100+10*round)), "accept", byte(round))); err != nil {
+			t.Fatal(err)
+		}
+		r.piece(t, id, func(p store.GafferOutcomeSession) bool { return p.State == "ready_to_merge" })
+		launches := len(r.starter.asked())
+		r.approveMerge(t, id)
+		if round <= maxSendBacks {
+			gateSentBack(t, r, id, launches)
+			continue
+		}
+		back := r.piece(t, id, func(p store.GafferOutcomeSession) bool { return p.State == "delivery_review" })
+		r.startsNothingMore(t, launches)
+		if back.SendBacks != maxSendBacks || back.DeliveryAccepted || back.MergeApproved || back.Stages[3].StartedAt != 0 ||
+			!strings.HasPrefix(back.Note, "Delivery review. The pull request conflicts with its base branch “main”. Send it back, and say in your notes to merge the base branch in and resolve the conflict. It has been sent back 3 times") ||
+			!strings.Contains(back.Note, "by the merge gate: GitHub's pull request holds the merge back: the pull request conflicts with its base branch “main”.") {
+			t.Fatalf("at the limit: %+v", back)
+		}
+		return
+	}
+}
+
+// However much else holds the merge back, the 400 bytes a full prompt keeps of
+// a send-back name the conflict and how to resolve it, and the log names it.
+func TestAConflictIsToldFirstWhenTheListIsLong(t *testing.T) {
+	r := outcomeFixture(t)
+	r.s.StartGoalSupervisor()
+	created, err := r.s.CreateOutcome(r.p.UserID, deliveryInput(r, false))
+	if err != nil {
+		t.Fatal(err)
+	}
+	toReview(t, r, created.ID)
+	if _, _, _, _, err := r.s.DecideDelivery(context.Background(), r.p.UserID, created.ID, "a", decisionFor(r.evidenced(t, created.ID, r.review(t, created.ID), 100), "accept", 1)); err != nil {
+		t.Fatal(err)
+	}
+	r.piece(t, created.ID, func(p store.GafferOutcomeSession) bool { return p.State == "ready_to_merge" })
+	r.starter.mu.Lock()
+	r.starter.work = prAt(func(p *terminalproto.InspectPull) {
+		p.Mergeable, p.Base, p.Checks = "CONFLICTING", "main", nil
+		for _, name := range []string{"1", "2", "3", "4", "5"} {
+			p.Checks = append(p.Checks, terminalproto.InspectCheck{Name: "build and test on the machine (shard " + name + ")", State: "FAILURE"})
+		}
+	})
+	r.starter.mu.Unlock()
+	launches := len(r.starter.asked())
+	r.approveMerge(t, created.ID)
+	gateSentBack(t, r, created.ID, launches)
+	asked := r.starter.asked()
+	_, why, _ := strings.Cut(asked[len(asked)-1].Prompt, "Why: ")
+	for _, want := range []string{conflictHowWords, conflictsWords + " “main”"} {
+		if !strings.Contains(clipBytes(why, 400), want) {
+			t.Fatalf("a full prompt loses %q: %q", want, clipBytes(why, 400))
+		}
+	}
+	if log := mustOutcome(t, r, created.ID).Sessions[0].SendBackLog; len(log) != 1 || !strings.HasPrefix(log[0].Reason, "GitHub's pull request holds the merge back: "+conflictsWords+" “main”") {
+		t.Fatalf("the log: %+v", log)
+	}
+}
+
+// A pipeline with no criteria has no accepted commit, so its merge agent may
+// resolve a conflict itself: the gate starts it as before.
+func TestAConflictDoesNotHoldAPipelineWithoutCriteria(t *testing.T) {
+	for _, mergeable := range []string{"CONFLICTING", "UNKNOWN"} {
+		head := deliveryHead{state: commitVerified, commit: fixedHead, githubAsked: true, pull: &terminalproto.InspectPull{State: "OPEN", HeadOID: fixedHead, Mergeable: mergeable}}
+		if against := policyFor(head, projectPolicy{}).against("that commit"); len(against) > 0 {
+			t.Fatalf("%s is held outside the merge gate: %q", mergeable, against)
+		}
+		r := outcomeFixture(t)
+		r.starter.work = prAt(func(p *terminalproto.InspectPull) { p.Mergeable = mergeable })
+		o, item := store.GafferOutcome{OwnerID: r.p.UserID, ProjectID: r.project.ID}, store.GafferOutcomeSession{WorkDir: "/work/billing"}
+		if stands, note, wait, _ := r.s.acceptedStillStands(context.Background(), o, item); !stands || wait {
+			t.Fatalf("%s held a pipeline with no criteria: %q", mergeable, note)
+		}
+	}
+	// A closed or merged pull request's word on conflicts is of nothing left to merge.
+	for _, state := range []string{"CLOSED", "MERGED"} {
+		for _, mergeable := range []string{"CONFLICTING", "UNKNOWN"} {
+			head := deliveryHead{state: commitVerified, commit: fixedHead, githubAsked: true, pull: &terminalproto.InspectPull{State: state, HeadOID: fixedHead, Mergeable: mergeable}}
+			if holds, note, _ := mergeGateHolds(head, projectPolicy{}, nil); !holds {
+				t.Fatalf("%s and %s: %q", state, mergeable, note)
+			}
 		}
 	}
 }

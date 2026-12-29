@@ -23,7 +23,7 @@ func (s *server) tellDeliveryAccepted(uid int64, detail map[string]any) {
 	if title == "" {
 		title = "A pipeline"
 	}
-	what := deliveryAcceptedDetail(num("criteria"), num("rounds"))
+	what := deliveryAcceptedDetail(num("criteria"), num("sentBack"))
 	link := "/factory?pipeline=" + url.QueryEscape(outcome+"."+key) + "&review=1"
 	s.emit(notify.Event{
 		Type: "factory_delivery_accepted", Key: fmt.Sprintf("delivery-accepted:%s:%s:%s", outcome, key, str("commit")),
@@ -34,17 +34,17 @@ func (s *server) tellDeliveryAccepted(uid int64, detail map[string]any) {
 }
 
 // deliveryAcceptedDetail is what Gaffer found, in a sentence: "3 of 3 criteria
-// passed, after it was sent back once."
-func deliveryAcceptedDetail(criteria, rounds int) string {
+// passed, after the work was sent back once."
+func deliveryAcceptedDetail(criteria, sentBack int) string {
 	out := fmt.Sprintf("%d of %d criteria passed", criteria, criteria)
 	if criteria == 1 {
 		out = "The one criterion passed"
 	}
-	switch rounds {
+	switch sentBack {
 	case 0:
 		return out + " in the verify stage."
 	case 1:
-		return out + ", after the verify stage sent the work back once."
+		return out + ", after the work was sent back once."
 	}
-	return out + fmt.Sprintf(", after the verify stage sent the work back %d times.", rounds)
+	return out + fmt.Sprintf(", after the work was sent back %d times.", sentBack)
 }

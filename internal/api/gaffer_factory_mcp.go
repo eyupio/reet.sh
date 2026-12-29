@@ -217,6 +217,9 @@ func mcpNeeds(o store.GafferOutcome, piece store.GafferOutcomeSession, goal *sto
 	}
 	switch piece.State {
 	case "delivery_review":
+		if piece.GafferUntil > 0 {
+			return "" // Gaffer waits for its checks, and nothing is asked of the person yet.
+		}
 		return "delivery review"
 	case "ready_to_merge":
 		return "merge approval"

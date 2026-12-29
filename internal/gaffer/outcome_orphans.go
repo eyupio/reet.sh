@@ -163,7 +163,8 @@ func (s *Service) StopFollowingOutcome(uid int64, id string, revision int64) (st
 					conversations = append(conversations, row.ConversationID)
 				}
 				// Stopping withdraws a merge approval: tried again, the pipeline waits at Ready to merge.
-				row.MergeApproved, row.UpdatedAt = false, now
+				// It also ends Gaffer's turn at a delivery.
+				row.MergeApproved, row.GafferUntil, row.UpdatedAt = false, 0, now
 			}
 		}
 		if o.State == "starting" {

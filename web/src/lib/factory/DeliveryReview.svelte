@@ -248,7 +248,7 @@
 <section class="delivery" id={anchor} aria-labelledby={`${uid}-title`}>
   <header class="top">
     <h3 id={`${uid}-title`} tabindex="-1" bind:this={heading}>Delivery review</h3>
-    {#if review}<span class="state" data-open={review.open}>{review.open ? 'Waiting for your decision' : review.accepted ? 'Accepted' : 'No decision waiting'}</span>{/if}
+    {#if review}<span class="state" data-open={review.open}>{review.open ? piece.gafferUntil ? 'Waiting for checks' : 'Waiting for your decision' : review.accepted ? 'Accepted' : 'No decision waiting'}</span>{/if}
   </header>
 
   {#if !wanted}

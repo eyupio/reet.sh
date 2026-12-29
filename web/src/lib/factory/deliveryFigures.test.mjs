@@ -35,7 +35,7 @@ test('what was sent back says by whom', () => {
   const back = sentBack => words.sentBackText(delivery({ sentBack: { you: 0, agent: 0, gaffer: 0, gate: 0, ...sentBack } }))
   assert.equal(back({}), 'Never')
   assert.equal(back({ you: 1 }), 'Once, by you')
-  assert.equal(back({ gaffer: 2 }), 'Twice, by the verify stage')
+  assert.equal(back({ gaffer: 2 }), 'Twice, by Gaffer')
   assert.equal(back({ you: 2, gate: 1 }), '3 times, 2 by you and 1 by the merge check')
 })
 

@@ -1064,6 +1064,9 @@ func (s *Service) outcomeView(o store.GafferOutcome) store.GafferOutcome {
 	}
 	for i := range o.Sessions {
 		piece := &o.Sessions[i]
+		if !gafferDecides(o, *piece) {
+			piece.GafferUntil = 0
+		}
 		if piece.State == "following" && piece.WorkDir != "" && piece.Stage < len(piece.Stages) {
 			stage := &piece.Stages[piece.Stage]
 			if backup := nextUsageBackup(*stage); backup != nil {
@@ -1364,6 +1367,7 @@ func (s *Service) startOutcomeSupervisor(ctx context.Context) {
 				return
 			}
 			s.reconcileMerged(ctx)
+			s.decideUndecided(ctx)
 			select {
 			case <-ctx.Done():
 				return
@@ -1376,6 +1380,7 @@ func (s *Service) startOutcomeSupervisor(ctx context.Context) {
 
 func (s *Service) advanceOutcomes(ctx context.Context) {
 	s.reconcileMerged(ctx)
+	s.decideUndecided(ctx)
 	s.advanceOutcomesRest(ctx)
 }
 
@@ -1844,14 +1849,20 @@ func (s *Service) advancePipeline(ctx context.Context, o store.GafferOutcome, it
 	// verify stage just handed over, Gaffer then decides what its evidence allows.
 	verified := item.Stage < len(item.Stages) && item.Stages[item.Stage].Kind == "verify" && item.Stages[item.Stage].State == "done"
 	review := func(more func(*store.GafferOutcomeSession)) bool {
-		ok := set("delivery_review", deliveryWaitNote, func(row *store.GafferOutcomeSession) {
+		note, until := deliveryWaitNote, int64(0)
+		if verified {
+			// Written with the arrival, so a controller that stops before it decides takes it up again.
+			note, until = deliveryLookNote, time.Now().Add(checksWait).UnixMilli()
+		}
+		ok := set("delivery_review", note, func(row *store.GafferOutcomeSession) {
 			row.ReviewRevision++
+			row.GafferUntil = until
 			if more != nil {
 				more(row)
 			}
 		})
 		if ok && wrote && verified {
-			s.verifyDecides(ctx, uid, o.ID, item.Key)
+			s.verifyDecides(ctx, uid, o.ID, item.Key, false)
 		}
 		return ok
 	}

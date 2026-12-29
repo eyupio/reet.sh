@@ -93,6 +93,8 @@ To add work to this outcome, answer with a work order whose header carries `cont
   settles it. Do not redo work because of `unverified`, and do not call it passed. `needs_work` is a real finding.
 - **Waiting for the person.** What only the person can do next: `Delivery review.` or `Ready to merge.` Do not try to
   do it for them.
+- **Waiting for GitHub's checks.** Gaffer decides the delivery when they finish. Nothing is asked of the person or of
+  you yet.
 
 The report ends with a paragraph telling you how to add work: answer with a work order carrying `continues: <id>`.
 See [continuing.md](continuing.md).

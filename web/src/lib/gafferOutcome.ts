@@ -632,7 +632,7 @@ export const stageOnYolo = (o: { yolo?: boolean; automation?: boolean }, stage: 
 
 export type TrackNode = { /** Unique in the pipeline: a split stage has one node for each part. */ key: string; kind: string; /** The part's name, for one part of a split stage. */ part: string; label: string; state: 'done' | 'running' | 'waiting' | 'pending' | 'failed'; tool: string; model: string; effort: string; source?: string; summary: string; /** Why the stage ran on its backup instead of its first choice; empty when it did not. */ balanced: string; /** Another model took over after a usage limit, rather than a backup for a low plan. */ usageFailover: boolean; /** The effort chosen for the stage when its agent did not offer it, so it started on `effort` (the nearest lower level offered) or, with that empty, on the agent's default; empty when nothing was dropped. */ effortNotOffered: string; moved: boolean; /** Gaffer closed the stage itself, on an outcome whose decisions it was given. */ auto: boolean; /** The agent that controls the outcome moved it on. */ controller: boolean; /** GitHub had already merged it, so the merge stage started nothing. */ merged: boolean; choice: StageChoice | null; /** The tier's name, empty for a stage with none, and the reason for it: Gaffer's assessment, or the work order's where `tierWhyFrom` says so. */ tier: string; tierWhy: string; tierWhyFrom: '' | 'work-order' }
 type ChosenStage = { tool: string; model?: string; effort?: string; effortNotOffered?: string; tier?: string; tierWhy?: string; tierWhyFrom?: string; balanced?: string; usageFailover?: boolean; appliedModel?: string; appliedEffort?: string; choiceCheck?: string; choiceNote?: string }
-type PipelinePiece = { state: string; unsureRequest?: string; sessionId?: string; sessionState?: string; stage?: number; stages?: (ChosenStage & { kind: string; part?: string; provider?: string; state: string; summary?: string; closedBy?: string })[] }
+type PipelinePiece = { state: string; gafferUntil?: number; unsureRequest?: string; sessionId?: string; sessionState?: string; stage?: number; stages?: (ChosenStage & { kind: string; part?: string; provider?: string; state: string; summary?: string; closedBy?: string })[] }
 
 /** Whether a stage's agent, model and effort were applied, as the controller read it back from the machine. */
 export type StageChoice = { tone: 'good' | 'bad' | 'idle'; label: string; text: string }
@@ -662,7 +662,8 @@ export function track(piece: PipelinePiece): TrackNode[] {
     let state: TrackNode['state'] = stage.state === 'done' ? 'done' : 'pending'
     if (index === at && stage.state !== 'done') {
       // A launch reet could not confirm waits on the person to check it, not as a failure.
-      if (piece.state === 'ready_to_merge' || piece.state === 'delivery_review' || piece.unsureRequest && (piece.state === 'failed' || piece.state === 'unfollowed') || piece.state === 'unfollowed' && !!piece.sessionId && piece.sessionState === 'running') state = 'waiting'
+      if (piece.state === 'delivery_review' && piece.gafferUntil) state = 'running'
+      else if (piece.state === 'ready_to_merge' || piece.state === 'delivery_review' || piece.unsureRequest && (piece.state === 'failed' || piece.state === 'unfollowed') || piece.state === 'unfollowed' && !!piece.sessionId && piece.sessionState === 'running') state = 'waiting'
       else if (['failed', 'unfollowed', 'cancelled'].includes(piece.state)) state = 'failed'
       else if (['following', 'starting', 'advancing'].includes(piece.state)) state = 'running'
     }
@@ -672,8 +673,9 @@ export function track(piece: PipelinePiece): TrackNode[] {
 }
 
 /** One word for where a pipeline stands, for its badge. */
-export function pipelineStatus(piece: { state: string; sessionState?: string; unsureRequest?: string }, attention: boolean): { label: string; tone: 'good' | 'busy' | 'you' | 'bad' | 'idle' } {
+export function pipelineStatus(piece: { state: string; gafferUntil?: number; sessionState?: string; unsureRequest?: string }, attention: boolean): { label: string; tone: 'good' | 'busy' | 'you' | 'bad' | 'idle' } {
   if (sessionLost(piece)) return { label: 'Needs you', tone: 'you' }
+  if (piece.state === 'delivery_review' && piece.gafferUntil) return { label: 'Waiting for checks', tone: 'busy' }
   if (piece.state === 'delivery_review') return { label: 'Delivery review', tone: 'you' }
   if (piece.state === 'ready_to_merge') return { label: 'Ready to merge', tone: 'you' }
   if (piece.state === 'done') return { label: 'Done', tone: 'good' }
@@ -964,7 +966,7 @@ export function deliveryWhy(piece: { criteria?: readonly unknown[]; deliveries?:
   const count = piece.criteria?.length ?? 0, back = (piece.deliveries ?? []).filter(d => d.decision === 'send_back').length
   return ['Delivery review', changedAfterAccept(piece.note) ? 'changed after you accepted it' : '', `${count} ${count === 1 ? 'criterion' : 'criteria'}`, back ? `sent back ${back === 1 ? 'once' : back === 2 ? 'twice' : `${back} times`} before` : ''].filter(Boolean).join(' · ')
 }
-type WaitingPiece = { key: string; title: string; state: string; note?: string; criteria?: readonly unknown[]; deliveries?: readonly { decision: string }[]; conversationId?: string; sessionId?: string; sessionState?: string; stage?: number; stages?: { kind: string; name?: string; tool?: string; model?: string; first?: { tool: string; model?: string }; usageFailover?: boolean; backup?: { tool: string }; moreBackups?: { tool: string }[]; nextUsageBackup?: string; nextUsageBackupState?: string }[] }
+type WaitingPiece = { key: string; title: string; state: string; gafferUntil?: number; note?: string; criteria?: readonly unknown[]; deliveries?: readonly { decision: string }[]; conversationId?: string; sessionId?: string; sessionState?: string; stage?: number; stages?: { kind: string; name?: string; tool?: string; model?: string; first?: { tool: string; model?: string }; usageFailover?: boolean; backup?: { tool: string }; moreBackups?: { tool: string }[]; nextUsageBackup?: string; nextUsageBackupState?: string }[] }
 const TOOL_WORDS: Record<string, string> = { claude: 'Claude Code', codex: 'Codex', opencode: 'OpenCode', cline: 'Cline', antigravity: 'Google Antigravity (AGY)', copilot: 'GitHub Copilot' }
 /** An agent and its model as the controller words a backup: "OpenCode (paid/backup)". */
 const agentWords = (agent: { tool?: string; model?: string } | undefined): string => agent?.tool ? `${TOOL_WORDS[agent.tool] ?? agent.tool}${agent.model ? ` (${agent.model})` : ''}` : ''
@@ -999,6 +1001,7 @@ export function waitingDecisions<P extends WaitingPiece>(record: { sessions: P[]
     const stage = stages.length ? stageName(stages[at]) : '', last = (piece.stage ?? 0) >= stages.length - 1
     const goal = piece.conversationId ? goals.get(piece.conversationId) : undefined
     if (sessionLost(piece)) out.push({ piece, stage, kind: 'ended', need: sessionEndedChoices(last, piece.sessionState === 'gone') })
+    else if (piece.state === 'delivery_review' && piece.gafferUntil) continue // Gaffer waits for GitHub's checks: nothing is asked of the person yet.
     else if (piece.state === 'delivery_review') out.push({ piece, stage, kind: 'delivery', need: recommend(deliveryWhy(piece), [{ id: 'review', label: 'Review delivery' }, { id: 'open', label: 'Open the session' }]) })
     else if (piece.state === 'ready_to_merge') out.push({ piece, stage, kind: 'merge', need: recommend(piece.note?.startsWith('Merge held.') ? piece.note : 'Ready to merge. Nothing merges until you approve it.', [{ id: 'merge', label: 'Approve the merge…' }, { id: 'open', label: 'Open the session' }]) })
     else if (goal && pipelineStatus(piece, goal.attention).label === 'Needs you') {

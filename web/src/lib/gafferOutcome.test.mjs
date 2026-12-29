@@ -688,6 +688,7 @@ test('a plan with a criterion over the limit cannot be approved, and one with cr
 
 test('a pipeline in delivery review waits for the person, with its own word, tone and stage mark', () => {
   assert.deepEqual(o.pipelineStatus({ state: 'delivery_review' }, false), { label: 'Delivery review', tone: 'you' })
+  assert.deepEqual(o.pipelineStatus({ state: 'delivery_review', gafferUntil: 1 }, true), { label: 'Waiting for checks', tone: 'busy' })
   assert.deepEqual(o.pipelineStatus({ state: 'ready_to_merge' }, false), { label: 'Ready to merge', tone: 'you' })
   const piece = { key: 'a', title: 'A', state: 'delivery_review', stage: 1, stages: [{ kind: 'code', tool: 'claude', state: 'done' }, { kind: 'review', tool: 'claude', state: 'running' }] }
   assert.deepEqual(o.track(piece).map(node => node.state), ['done', 'waiting'])

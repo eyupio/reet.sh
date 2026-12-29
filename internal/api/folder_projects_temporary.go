@@ -228,7 +228,7 @@ func (s *server) temporaryProjectWorker() {
 			s.sessionStarts.sweep(time.Now())
 			s.sweepTemporaryProjects(time.Now())
 			s.learnFolderRemotes(time.Now())
-		case <-folderRemoteNudge:
+		case <-s.folderRemoteNudge:
 			s.learnFolderRemotes(time.Now())
 		}
 	}

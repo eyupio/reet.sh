@@ -4,6 +4,7 @@ import (
 	"context"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -391,4 +392,137 @@ func TestAMergeTriedAgainStartsItsHourAgain(t *testing.T) {
 	if p := r.piece(t, id, func(p store.GafferOutcomeSession) bool { return p.MergeHeldSince != 0 }); p.MergeHeldSince == 1 {
 		t.Fatal("the old hour was kept")
 	}
+}
+
+// asksGitHubEvery sets how often GitHub is asked about what waits for it. Call it before the rig is made, so that it is
+// set back only once the rig's controllers have ended.
+func asksGitHubEvery(t *testing.T, every time.Duration) {
+	t.Helper()
+	was := checksEvery
+	checksEvery = every
+	t.Cleanup(func() { checksEvery = was })
+}
+
+// Three merges GitHub holds do not stop a fourth outcome, and each still merges once when its check passes.
+func TestAFourthOutcomeStartsWhileThreeMergesAreHeld(t *testing.T) {
+	r := outcomeFixture(t)
+	r.starter.work = prAt(func(p *terminalproto.InspectPull) { p.Checks[0].State = "IN_PROGRESS" })
+	r.s.StartGoalSupervisor()
+	in := r.in
+	in.AutoMerge = true
+	in.Sessions = []OutcomeSession{{Title: "Export API", Prompt: "Do it.", Stages: []OutcomeStageInput{{Kind: "code", Tool: "opencode"}, {Kind: "merge", Tool: "opencode"}}}}
+	held := make([]string, 3)
+	for i := range held {
+		o, err := r.s.CreateOutcome(r.p.UserID, in)
+		if err != nil {
+			t.Fatal(err)
+		}
+		held[i] = o.ID
+		r.s.stageHandedOver(r.p.UserID, r.at(t, o.ID, 0, isFollowed).ConversationID, "Done.", "gaffer")
+		r.at(t, o.ID, 0, func(p store.GafferOutcomeSession) bool { return p.MergeHeldSince > 0 })
+	}
+	r.at(t, r.one(t, "Something else").ID, 0, isFollowed)
+	r.setWork(prAt(func(*terminalproto.InspectPull) {}))
+	for _, id := range held {
+		r.at(t, id, 0, func(p store.GafferOutcomeSession) bool { return isFollowed(p) && p.Stage == 1 })
+	}
+	r.startsNothingMore(t, 7)
+	if n := merges(r.starter.asked()); n != 3 {
+		t.Fatalf("%d merges asked for, want one for each held merge", n)
+	}
+}
+
+// GitHub is asked at every look for the first checksEvery of a held merge, and once every checksEvery after that.
+func TestAHeldMergeAsksGitHubOnceAMinute(t *testing.T) {
+	asksGitHubEvery(t, time.Minute)
+	r, id, _ := holdMerge(t, heldMerge{criteria: true})
+	reads := func() int {
+		var n atomic.Int64
+		r.setWork(func(dir string, github bool) (terminalproto.InspectResult, error) {
+			if github {
+				n.Add(1)
+			}
+			return prAt(func(p *terminalproto.InspectPull) { p.Checks[0].State = "IN_PROGRESS" })(dir, github)
+		})
+		time.Sleep(time.Second)
+		return int(n.Load())
+	}
+	if n := reads(); n < 5 {
+		t.Fatalf("GitHub was asked %d times in the first minute, want at every look", n)
+	}
+	r.change(t, id, func(o *store.GafferOutcome) { o.Sessions[0].MergeHeldSince = 1 })
+	// Looks already begun, and the one this minute allows, may still read. After them it is quiet.
+	for n, by := reads(), time.Now().Add(10*time.Second); n > 0; n = reads() {
+		if time.Now().After(by) {
+			t.Fatalf("GitHub is still asked %d times a second after the first minute, want once a minute", n)
+		}
+	}
+	if p := mustOutcome(t, r, id).Sessions[0]; p.MergeHeldSince != 1 || !strings.Contains(p.Note, "Waiting for the check") {
+		t.Fatalf("no longer held: %+v", p)
+	}
+}
+
+// Once GitHub is asked again and holds nothing back, a merge held for longer than checksEvery starts.
+func TestAMergeHeldForLongStillStartsWhenItsCheckPasses(t *testing.T) {
+	asksGitHubEvery(t, 300*time.Millisecond)
+	r, id, launches := holdMerge(t, heldMerge{criteria: true})
+	r.change(t, id, func(o *store.GafferOutcome) { o.Sessions[0].MergeHeldSince = 1 })
+	time.Sleep(50 * time.Millisecond)
+	r.setWork(prAt(func(*terminalproto.InspectPull) {}))
+	r.piece(t, id, func(p store.GafferOutcomeSession) bool { return isFollowed(p) })
+	r.startsNothingMore(t, launches+1)
+}
+
+// What the person does to a held merge, and what the outcome's other pipelines do, never waits for GitHub's turn.
+func TestWhatThePersonDoesToAHeldMergeIsPrompt(t *testing.T) {
+	for name, c := range map[string]struct {
+		how  heldMerge
+		do   func(r *outcomeRig, id string) error
+		want func(store.GafferOutcomeSession) bool
+	}{
+		"send back": {heldMerge{criteria: true}, func(r *outcomeRig, id string) error {
+			_, err := r.s.SendPipelineBack(r.p.UserID, id, "a", "code", "Fix it.")
+			return err
+		}, isFollowed},
+		"wait for me": {heldMerge{auto: true}, func(r *outcomeRig, id string) error {
+			_, err := r.s.SetPipelineAutoMerge(r.p.UserID, id, "a", false, false)
+			return err
+		}, func(p store.GafferOutcomeSession) bool { return p.State == "ready_to_merge" }},
+		"pause": {heldMerge{}, func(r *outcomeRig, _ string) error { return r.s.PauseQueue(r.p.UserID, true) },
+			func(p store.GafferOutcomeSession) bool { return strings.HasPrefix(p.Note, "Paused:") }},
+	} {
+		t.Run(name, func(t *testing.T) {
+			asksGitHubEvery(t, time.Minute)
+			r, id, _ := holdMerge(t, c.how)
+			r.change(t, id, func(o *store.GafferOutcome) { o.Sessions[0].MergeHeldSince = 1 })
+			time.Sleep(100 * time.Millisecond) // GitHub has had its one look
+			if err := c.do(r, id); err != nil {
+				t.Fatal(err)
+			}
+			r.piece(t, id, c.want)
+		})
+	}
+	t.Run("another pipeline hands over", func(t *testing.T) {
+		asksGitHubEvery(t, time.Minute)
+		r := outcomeFixture(t)
+		r.starter.work = prAt(func(p *terminalproto.InspectPull) { p.Checks[0].State = "IN_PROGRESS" })
+		r.s.StartGoalSupervisor()
+		in := r.in
+		in.AutoMerge = true
+		in.Sessions = []OutcomeSession{
+			{Title: "Export API", Prompt: "Do it.", Stages: []OutcomeStageInput{{Kind: "code", Tool: "opencode"}, {Kind: "merge", Tool: "opencode"}}},
+			{Title: "Export button", Prompt: "Do it.", Stages: []OutcomeStageInput{{Kind: "code", Tool: "opencode"}, {Kind: "test", Tool: "opencode"}}},
+		}
+		o, err := r.s.CreateOutcome(r.p.UserID, in)
+		if err != nil {
+			t.Fatal(err)
+		}
+		other := r.at(t, o.ID, 1, isFollowed)
+		r.s.stageHandedOver(r.p.UserID, r.at(t, o.ID, 0, isFollowed).ConversationID, "Done.", "gaffer")
+		r.at(t, o.ID, 0, func(p store.GafferOutcomeSession) bool { return p.MergeHeldSince > 0 })
+		r.change(t, o.ID, func(o *store.GafferOutcome) { o.Sessions[0].MergeHeldSince = 1 })
+		time.Sleep(100 * time.Millisecond)
+		r.s.stageHandedOver(r.p.UserID, other.ConversationID, "Done.", "gaffer")
+		r.at(t, o.ID, 1, func(p store.GafferOutcomeSession) bool { return isFollowed(p) && p.Stage == 1 })
+	})
 }

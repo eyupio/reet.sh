@@ -31,7 +31,7 @@ const (
 
 	deliveryChangedNote = "Delivery review. The work changed after you accepted it: a new commit arrived, the criteria were reworded, or the commit could not be read. Nothing merges until you accept what is there now."
 
-	deliveryMergedUnreviewedNote = "Delivery review. The pull request was merged on GitHub at a commit you had not accepted, so nothing was merged again. Review what was merged."
+	deliveryMergedUnreviewedNote = "Delivery review. The pull request was merged on GitHub, but you had not accepted that commit against the criteria as they are now. Nothing was merged again. Review what was merged."
 	// The merge stage stopped without merging, at the commit that was accepted.
 	deliveryNotMergedNote = "Delivery review. The merge stage ended without merging the pull request; its last message says why. Accept the delivery to ask for the merge again, or send it back."
 

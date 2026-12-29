@@ -203,6 +203,9 @@ type Service struct {
 	// checksDue is when GitHub is next asked about each delivery Gaffer waits
 	// on, by outcome and pipeline. reconciling guards it.
 	checksDue map[string]time.Time
+	// readyAsked is when GitHub was last asked about each pipeline at Ready to
+	// merge, by outcome and pipeline. reconciling guards it.
+	readyAsked map[string]time.Time
 	// accepting is held from an acceptance's write until it is logged: the
 	// controller can move the pipeline on at once, and logs that after it.
 	accepting sync.Mutex

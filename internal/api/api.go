@@ -42,6 +42,8 @@ type server struct {
 	// vmWakes holds a one-place channel for each kept VM being started again, by its agent id: its lock, which a
 	// waiter can leave when its own context ends.
 	vmWakes sync.Map
+	// folderRemoteNudge wakes the worker for a project just added or moved.
+	folderRemoteNudge chan struct{}
 	// autoPrunes holds, for each machine whose branches are being cleaned up after a worktree went, the repositories still
 	// to do. A machine answers one such request at a time.
 	autoPruneMu sync.Mutex
@@ -292,6 +294,7 @@ func newServer(st *store.Store, f meta.Fetcher, token string, opts ...Option) *s
 		s.sso.UseStoredBehaviour(st, log.Printf)
 	}
 	s.gafferProviders = gaffer.New(st, s.gafferSealer)
+	s.folderRemoteNudge = make(chan struct{}, 1)
 	s.issues = issueReads{last: map[string]issueRead{}, nudge: make(chan struct{}, 1), ready: make(chan struct{})}
 	if s.authMode == AuthToken || s.authMode == AuthNone {
 		if id, err := st.DefaultOwner(); err == nil {

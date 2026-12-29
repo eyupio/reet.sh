@@ -52,7 +52,7 @@
  // folder and a prompt; the machine decides the program and its flags. Nothing here is kept in browser storage or the URL, and
  // the prompt lives only in this component: it is cleared when the dialog closes.
  // opener is the element the person pressed to open this, which gets focus back on close.
- let { machines, snapshot, projects = [], initialAgent = '', projectId = '', initialPrompt = '', again, opener = null, vms = true, terminalFirst = false, delivery = false, onhandoff, onstarted, onleavefailed, onaddmachine, onsignedout, onclose }: {
+ let { machines, snapshot, projects = [], initialAgent = '', projectId = '', initialPrompt = '', again, opener = null, vms = true, terminalFirst = false, delivery = false, onhandoff, onworkorder, onstarted, onleavefailed, onaddmachine, onsignedout, onclose }: {
   /** The machines from /api/v2/terminal/machines, with their readiness and launch capabilities. */
   machines: TerminalMachine[]
   /** The machines' reported folders (from the sync state), or undefined while they are unknown: the home folder and a typed path still work. */
@@ -77,6 +77,8 @@
   /** Takes the prompt and project elsewhere instead of starting: to Save for later, or to Factory. The dialog closes
    *  first. Without it the dialog offers neither. */
   onhandoff?: (to: 'later' | 'factory', prompt: string, projectId: string) => void
+  /** Takes a pasted work order, and the project, to Factory's review, from a page that offers no other hand-off. */
+  onworkorder?: (prompt: string, projectId: string) => void
   opener?: HTMLElement | null
   /** Whether a start may be in a VM. A page that shows sessions on its machines only (a desk) says no. */
   vms?: boolean
@@ -782,14 +784,15 @@
  function close() { if (busy) return; shutdown(true); onclose() }
  // The person's words and project go on to another way of working; shutdown clears the prompt, so they are read first.
  function handoff(to: 'later' | 'factory') {
-  if (busy || !onhandoff) return
-  const text = prompt, project = pickedProject?.id ?? '', hand = onhandoff
+  const hand = onhandoff ?? (onworkorder && ((_: string, prompt: string, projectId: string) => onworkorder(prompt, projectId)))
+  if (busy || !hand) return
+  const text = prompt, project = pickedProject?.id ?? ''
   shutdown(false); hand(to, text, project); onclose()
  }
  // Another agent's work order pasted here would start as an ordinary prompt; Factory reads it and opens its plan instead.
- const workOrder = $derived(delivery && isWorkOrder(prompt))
+ const workOrder = $derived((onhandoff ? delivery : !!onworkorder) && isWorkOrder(prompt))
  // Offered, the work order line stands in for the prompt's own error (a work order starts with a dash), saying where it goes instead.
- const offerOrder = $derived(workOrder && !!onhandoff && !attachments.length && !locked)
+ const offerOrder = $derived(workOrder && !attachments.length && !locked)
  // The hand-off is read before onclose: a parent may derive it from the state that onclose clears.
  function addMachine() { if (busy) return; const add = onaddmachine; shutdown(false); onclose(); add?.() }
 
@@ -1312,7 +1315,7 @@
     {#if imageReason}<p class="reason" id={`${id}-image-error`}>{imageReason}</p>{/if}
     {#if promptError && !offerOrder}<p class="reason" id={`${id}-prompt-error`}>{promptError}</p>{/if}
     {#if lackingNamed.length && machine && chosenTool}<p class="hint missing-skills" role="status" data-missing-skills><span aria-hidden="true">!</span> {machine.host} does not have these skills for {toolName(chosenTool)} yet: {lackingNamed.join(', ')}. The agent will not find them.</p>{/if}
-    {#if onhandoff && !attachments.length && !locked}
+    {#if (onhandoff || offerOrder) && !attachments.length && !locked}
      {#if offerOrder}<WorkOrderOffer id={promptError ? `${id}-prompt-error` : undefined} onreview={() => handoff('factory')} />
      {:else}<p class="hint handoff">Not ready to start? <button type="button" class="linklike" onclick={() => handoff('later')}>Save for later</button>{#if delivery}{' '}or <button type="button" class="linklike" onclick={() => handoff('factory')}>deliver it as a reviewed change</button>{/if}. Your prompt and project go with it.</p>{/if}
     {/if}

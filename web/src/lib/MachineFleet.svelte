@@ -51,6 +51,7 @@
     onupdate,
     onerror,
     onnotice,
+    onworkorder,
     onsignedout,
   }: {
     machines: Machine[]
@@ -73,6 +74,8 @@
     onupdate: (state: SyncState) => void
     onerror: (error: unknown) => void
     onnotice: (message: string, href?: string, action?: { label: string; run: () => void | Promise<void> }) => void
+    /** Takes a work order pasted in Start an agent to Factory's review. */
+    onworkorder?: (prompt: string, projectId: string) => void
     // The sign-in ran out inside a dialog: the page clears it and shows its sign-in card.
     onsignedout?: (error: unknown) => void
   } = $props()
@@ -745,7 +748,7 @@
 {/if}
 {#if cleanup}<DiskCleanupReview health={health.machines.find(item => item.agentId === cleanup?.agent)} now={health.serverNow + healthElapsed} agent={cleanup.agent} host={cleanup.host} {timeZone} {dateFormat} onclose={closeCleanup} />{/if}
 
-{#if startAgent && terminalAccess && terminals}<StartAgentDialog machines={terminals} snapshot={snapshot.machines ?? []} projects={folderProjects} initialAgent={startAgent.agent} opener={startAgent.opener} onstarted={agentStarted} onleavefailed={agentLeaveFailed} onaddmachine={addFromStart(startAgent)} {onsignedout} onclose={() => void startClosed()} />{/if}
+{#if startAgent && terminalAccess && terminals}<StartAgentDialog machines={terminals} snapshot={snapshot.machines ?? []} projects={folderProjects} initialAgent={startAgent.agent} opener={startAgent.opener} {onworkorder} onstarted={agentStarted} onleavefailed={agentLeaveFailed} onaddmachine={addFromStart(startAgent)} {onsignedout} onclose={() => void startClosed()} />{/if}
 
 {#if commandsFor}
   <MachineCommands

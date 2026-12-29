@@ -730,8 +730,10 @@
     const moved = () => {
       const wantsOutcome = new URLSearchParams(location.search).get('outcome') === '1'
       if (outcomeOpen && !outcomeAddTo && !wantsOutcome) {
-        if (location.pathname === '/') {
+        if (location.pathname !== '/factory') {
           if (!leavingHome && wizard?.keepDraft()) history.pushState({ fromHome: true }, '', '/factory?outcome=1' + (outcomeProject ? '&project=' + encodeURIComponent(outcomeProject) : ''))
+          // The person has answered: the form goes now, so that a page loaded afresh does not ask a second time.
+          else outcomeOpen = false
           return
         }
         if (openedHere && wizard?.keepDraft()) {

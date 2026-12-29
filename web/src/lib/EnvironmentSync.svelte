@@ -18,7 +18,7 @@
   import { agoLabel } from './time'
   import { formatWhen } from './time'
 
-  let { canWrite, accounts=false, terminalAccess=false, monitorAccess=false, timeZone = '', dateFormat = 'locale', tokenSetup, header, startConnect = false, onsignedout }: { canWrite: boolean; accounts?: boolean; terminalAccess?:boolean;monitorAccess?:boolean;timeZone?: string; dateFormat?: string; tokenSetup?: Snippet; /** The page's own header, given this page's buttons to put in it; without one they sit above the machines. */ header?: Snippet<[Snippet]>; startConnect?: boolean; onsignedout?: (e: unknown) => void } = $props()
+  let { canWrite, accounts=false, terminalAccess=false, monitorAccess=false, timeZone = '', dateFormat = 'locale', tokenSetup, header, startConnect = false, onworkorder, onsignedout }: { canWrite: boolean; accounts?: boolean; terminalAccess?:boolean;monitorAccess?:boolean;timeZone?: string; dateFormat?: string; tokenSetup?: Snippet; /** The page's own header, given this page's buttons to put in it; without one they sit above the machines. */ header?: Snippet<[Snippet]>; startConnect?: boolean; onworkorder?: (prompt: string, projectId: string) => void; onsignedout?: (e: unknown) => void } = $props()
 
   let skills = $state<SyncSkills | null>(null)
   let syncState = $state<SyncState>({ environments: [] })
@@ -258,7 +258,7 @@
     {#if loading && !loaded}
       <Skeleton label="Reading your machines…" shape="cards" count={2} height="150px" />
     {:else if visibleMachines.length || (loaded && monitorAccess)}
-      <MachineFleet machines={visibleMachines} snapshot={syncState} {skills} {site} {canWrite} {accounts} {timeZone} {dateFormat} {terminalAccess} {monitorAccess} onjoin={canAdd ? openJoin : undefined} oncopy={canAdd ? environmentId => (importSource = { environmentId, name: '' }) : undefined} highlight={justAdded} updated={lastRefresh ? agoLabel(lastRefresh) : ''} onupdate={updateState} onerror={actionFailed} {onsignedout} onnotice={notify} />
+      <MachineFleet machines={visibleMachines} snapshot={syncState} {skills} {site} {canWrite} {accounts} {timeZone} {dateFormat} {terminalAccess} {monitorAccess} onjoin={canAdd ? openJoin : undefined} oncopy={canAdd ? environmentId => (importSource = { environmentId, name: '' }) : undefined} highlight={justAdded} updated={lastRefresh ? agoLabel(lastRefresh) : ''} onupdate={updateState} onerror={actionFailed} {onworkorder} {onsignedout} onnotice={notify} />
     {/if}
     {#if loaded && !visibleMachines.length}
       <section class="sync-empty" aria-labelledby="machines-empty-title">

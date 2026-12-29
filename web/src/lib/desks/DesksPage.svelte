@@ -12,10 +12,12 @@
   // The Desks tab: /desks lists the desks and /desks/<id> opens one. /desks opens the desk last used in this browser
   // when it is still there (the one id kept in this browser), else the list. The sessions and machines the panes need
   // are read here, every 15 seconds while the page is in view, as Sessions does.
-  let { userId, nav = [], onsignedout, onscreen }: {
+  let { userId, nav = [], onworkorder, onsignedout, onscreen }: {
     userId: number
     /** The pages of the site's bar, which a phone's desk puts in its drawer. */
     nav?: { href: string; label: string }[]
+    /** Takes a work order pasted in Start an agent to Factory's review. */
+    onworkorder?: (prompt: string, projectId: string) => void
     onsignedout: (e: unknown) => void
     /** Told whether a desk (rather than the list) is open, so the shell can give it the whole window. */
     onscreen?: (desk: boolean) => void
@@ -253,7 +255,7 @@
 {#if notice}<p class="page-notice" class:bad={notice.bad} role={notice.bad ? 'alert' : 'status'}>{notice.text}</p>{/if}
 {#if route.kind === 'desk'}
   <DeskScreen bind:this={screen} id={route.id} {userId} {nav} {desks} {sessions} {machines} {vms} {ready} {health} {healthNow} {healthUnavailable} {removeOnClose}
-    onopen={open} onlist={showList} onnew={() => void newDesk()} ondesk={(a, d) => void desk(a, d)} onfromtemplate={t => void fromTemplate(t)} onrefresh={refreshLive} onsignedout={e => signedOut(e) || onsignedout(e)} />
+    onopen={open} onlist={showList} onnew={() => void newDesk()} ondesk={(a, d) => void desk(a, d)} onfromtemplate={t => void fromTemplate(t)} onrefresh={refreshLive} {onworkorder} onsignedout={e => signedOut(e) || onsignedout(e)} />
 {:else if deciding || !listed && !listFailed}
   <div class="loading" role="status">Reading your desks…</div>
 {:else}

@@ -404,6 +404,8 @@ func (s *Service) addPipelinesOnce(uid int64, id string, in AddPipelinesInput) (
 		}
 	} else if err == nil && project.Isolation == store.IsolationVM {
 		return current, invalid("sessions", project.Name+" only lets agents work in a microVM, and this outcome works on the machine itself. Give Gaffer a new outcome instead.")
+	} else if err = s.agentsOnMachine(current, pieces, "Nothing was added."); err != nil {
+		return current, err
 	}
 	o, err := s.store.UpdateGafferOutcomeFor(uid, id, current.Revision, func(o *store.GafferOutcome) bool {
 		if o.ArchivedAt > 0 {

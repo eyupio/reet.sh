@@ -775,6 +775,11 @@ func (s *Service) planOutcome(uid int64, in OutcomeInput) (o store.GafferOutcome
 			return o, false, invalid("yolo", why)
 		}
 	}
+	if !in.EachInVM {
+		if err = s.agentsOnMachine(store.GafferOutcome{OwnerID: uid, AgentID: project.Host, Tool: in.Tool}, sessions, "Nothing was started."); err != nil {
+			return o, false, err
+		}
+	}
 	if in.PullLatest != "" && in.PullLatest != "yes" && in.PullLatest != "no" {
 		return o, false, invalid("pullLatest", "Choose GitHub's latest code, this machine's copy, or the project's default.")
 	}

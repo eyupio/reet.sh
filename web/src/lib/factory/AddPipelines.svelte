@@ -7,7 +7,7 @@
   import { CHAT_AGENTS } from '../catalogue'
   import WorkspaceDialog from '../terminal/WorkspaceDialog.svelte'
   import GafferModelSelect from '../GafferModelSelect.svelte'
-  import { CREW_TIERS, DEFAULT_STAGES, STAGES, cleanCriteria, criteriaBlocker, defaultTier, partsBlocker, stagePlan, tierLabel, stageParts, stageTakesParts, withNewPart, withPart, withoutParts, withReportedEfforts, type Crew, type CrewSpare, type StagePart } from '../gafferOutcome'
+  import { CREW_TIERS, DEFAULT_STAGES, STAGES, cleanCriteria, criteriaBlocker, defaultTier, partsBlocker, stagePlan, tierLabel, stageParts, stageTakesParts, orderStages, withVerify, withNewPart, withPart, withoutParts, withReportedEfforts, type Crew, type CrewSpare, type StagePart } from '../gafferOutcome'
   import StageParts from './StageParts.svelte'
   import CriteriaEditor from './CriteriaEditor.svelte'
   import PathwayChoice, { stageLine } from './pathways/PathwayChoice.svelte'
@@ -45,7 +45,11 @@
     return [...new Set([...kept, ...found, ...saved])]
   })
   const stageLabel = (kind: string) => STAGES.find(item => item.kind === kind)?.label ?? kind
-  const kinds = (item: Proposal) => item.stages?.length ? item.stages : DEFAULT_STAGES
+  // The stages a pipeline is added with, the Verify stage its criteria add included, as the server gives them.
+  const kinds = (item: Proposal, at: number) => {
+    const chosen = item.stages?.length ? item.stages : DEFAULT_STAGES, sent = withVerify(chosen, cleanCriteria(criteria[at]).length > 0)
+    return sent.length > chosen.length ? orderStages(sent) : chosen
+  }
   // An added pipeline starts as the outcome runs: its agent and model, and the effort its own stages on that agent were given.
   const inherited = () => record.sessions.flatMap(piece => piece.stages ?? []).find(stage => stage.tool === record.tool && stage.effort)?.effort ?? ''
   // The outcome's own agent and model, unless this machine does not offer it: then the first it does offer, on its default
@@ -81,7 +85,7 @@
   const whoWords = (title: string, tier: keyof Crew) => { const one = crewOf(title)[tier]; return `${chatToolName(one.tool)}${one.model.trim() ? ` · ${one.model.trim()}` : ''}${one.effort ? ` · ${one.effort} effort` : ''}` }
   // The acceptance criteria the person agrees for each added pipeline, as for a new outcome's.
   let criteria = $state<Record<number, string[]>>({})
-  const blocked = $derived(yoloWhy || (pathway ? proposals.map((item, at) => criteriaBlocker(criteria[at], `“${item.title}”`)).find(Boolean) || '' : partsBlocker(proposals.map(item => ({ title: item.title, stages: kinds(item), parts: splits[item.title] }))) || proposals.map((item, at) => criteriaBlocker(criteria[at], `“${item.title}”`)).find(Boolean) || ''))
+  const blocked = $derived(yoloWhy || (pathway ? proposals.map((item, at) => criteriaBlocker(criteria[at], `“${item.title}”`)).find(Boolean) || '' : partsBlocker(proposals.map((item, at) => ({ title: item.title, stages: kinds(item, at), parts: splits[item.title] }))) || proposals.map((item, at) => criteriaBlocker(criteria[at], `“${item.title}”`)).find(Boolean) || ''))
   // With a pathway, each stage runs as the controller resolves it (outcomePieces): on its own agent, else on its tier's
   // saved crew member and that member's backups whether or not this machine has them, else (a tier not saved) on the
   // outcome's own agent. Nothing chosen in this dialog is sent.
@@ -108,7 +112,7 @@
   const plans = $derived(proposals.map((item, at) => ({
     title: item.title, prompt: item.prompt,
     ...(cleanCriteria(criteria[at]).length ? { criteria: cleanCriteria(criteria[at]) } : {}),
-    ...(pathway ? {} : { stages: withReportedEfforts(stagePlan(kinds(item), crewSent(item.title), true, ratingsOf(item.title)), known ? efforts : null) }),
+    ...(pathway ? {} : { stages: withReportedEfforts(stagePlan(kinds(item, at), crewSent(item.title), true, ratingsOf(item.title)), known ? efforts : null) }),
   })))
   const unoffered = $derived(known ? [...new Set(pathway ? pathwayRuns.map(run => run.tool) : plans.flatMap(({ stages }) => (stages ?? []).flatMap(stage => [stage.tool, stage.backup?.tool, ...(stage.moreBackups ?? []).map(one => one.tool)])))].filter((id): id is string => !!id && !tools.includes(id)) : [])
   const needsTrust = $derived(!record.trust && proposals.some(item => usedTools(item.title).some(id => id === 'opencode')))
@@ -179,7 +183,7 @@
         <div class="what"><strong>{item.title}</strong>{@render stageLine(pathway.name, pathway.stages)}</div>
         <p class="hint">Each pipeline follows this pathway. Its stages, models, skills and prompts come from it.</p>
         {:else}
-        <div class="what"><strong>{item.title}</strong><span>{kinds(item).map(stageLabel).join(' → ')}</span></div>
+        <div class="what"><strong>{item.title}</strong><span>{kinds(item, at).map(stageLabel).join(' → ')}</span></div>
         <div class="who">
           <label>Agent<select aria-label={`Agent for ${item.title}`} value={who.tool} disabled={busy} onchange={event => setMain(item.title, { tool: event.currentTarget.value, model: event.currentTarget.value === record.tool ? record.model ?? '' : '', effort: '' })}>
             {#each tools as id (id)}<option value={id}>{chatToolName(id)}</option>{/each}
@@ -211,13 +215,13 @@
               </div>{/if}
             </div>{/each}
           </div>
-          <p class="hint">{kinds(item).length} {kinds(item).length === 1 ? 'stage' : 'stages'}, each in an agent session of its own.</p>
+          <p class="hint">{kinds(item, at).length} {kinds(item, at).length === 1 ? 'stage' : 'stages'}, each in an agent session of its own.{kinds(item, at).length > (item.stages?.length || DEFAULT_STAGES.length) ? ' Your criteria add the Verify stage.' : ''}</p>
           <div class="splits" role="group" aria-label={`Split stages of ${item.title}`}>
-            {#each kinds(item).filter(stageTakesParts) as kind (kind)}{@const parts = stageParts(ratingsOf(item.title), kind)}
+            {#each kinds(item, at).filter(stageTakesParts) as kind (kind)}{@const parts = stageParts(ratingsOf(item.title), kind)}
               {#if parts.length > 1}<StageParts {kind} where={item.title} {parts} {busy} who={tier => whoWords(item.title, tier)}
-                onchange={(at, next) => splits[item.title] = withPart(ratingsOf(item.title), kind, at, next)} onadd={() => splits[item.title] = withNewPart({ parts: splits[item.title], tiers: { [kind]: defaultTier(kind) } }, kind)} onjoin={() => splits[item.title] = withoutParts(ratingsOf(item.title), kind)}/>{/if}
+                onchange={(part, next) => splits[item.title] = withPart(ratingsOf(item.title), kind, part, next)} onadd={() => splits[item.title] = withNewPart({ parts: splits[item.title], tiers: { [kind]: defaultTier(kind) } }, kind)} onjoin={() => splits[item.title] = withoutParts(ratingsOf(item.title), kind)}/>{/if}
             {/each}
-            {#if kinds(item).some(kind => stageTakesParts(kind) && stageParts(ratingsOf(item.title), kind).length < 2)}<p class="split-offer">Split a stage into parts of different work:{#each kinds(item).filter(kind => stageTakesParts(kind) && stageParts(ratingsOf(item.title), kind).length < 2) as kind (kind)}<button class="inline" type="button" disabled={busy} aria-label={`Split ${stageLabel(kind)} of ${item.title} into parts`} onclick={() => splits[item.title] = withNewPart({ parts: splits[item.title], tiers: { [kind]: defaultTier(kind) } }, kind)}>{stageLabel(kind)}</button>{/each}</p>{/if}
+            {#if kinds(item, at).some(kind => stageTakesParts(kind) && stageParts(ratingsOf(item.title), kind).length < 2)}<p class="split-offer">Split a stage into parts of different work:{#each kinds(item, at).filter(kind => stageTakesParts(kind) && stageParts(ratingsOf(item.title), kind).length < 2) as kind (kind)}<button class="inline" type="button" disabled={busy} aria-label={`Split ${stageLabel(kind)} of ${item.title} into parts`} onclick={() => splits[item.title] = withNewPart({ parts: splits[item.title], tiers: { [kind]: defaultTier(kind) } }, kind)}>{stageLabel(kind)}</button>{/each}</p>{/if}
           </div>
         </details>
         {/if}

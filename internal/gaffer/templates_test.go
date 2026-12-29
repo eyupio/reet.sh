@@ -163,6 +163,7 @@ func TestATemplateIsSavedFromASuccessfulPlanWithOnlyWhatIsReusable(t *testing.T)
 // at their revisions. A repeated request starts nothing more.
 func TestALaunchedTemplateIsItsPlanWithTheCrewOfTheMoment(t *testing.T) {
 	r := outcomeFixture(t)
+	r.alsoRuns(t, effortCaps(true), "codex")
 	r.s.StartGoalSupervisor()
 	o := finishedOutcome(t, r)
 	saved, err := r.s.SaveTemplate(r.p.UserID, TemplateSaveInput{RequestID: request(1), OutcomeID: o.ID, Name: "CSV export"})
@@ -499,6 +500,7 @@ func TestAnAcceptedPipelineThatThenFailedIsNotSuccessful(t *testing.T) {
 // keeps the template's name after the template goes.
 func TestALaunchTakesItsCrewAndTheRunKeepsTheTemplateName(t *testing.T) {
 	r := outcomeFixture(t)
+	r.alsoRuns(t, effortCaps(true), "claude", "codex")
 	r.s.StartGoalSupervisor()
 	o := finishedOutcome(t, r)
 	saved, err := r.s.SaveTemplate(r.p.UserID, TemplateSaveInput{RequestID: request(1), OutcomeID: o.ID, Name: "CSV export"})

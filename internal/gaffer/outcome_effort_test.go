@@ -52,6 +52,29 @@ func effortCaps(startOptions bool, options ...terminalproto.ACPAgentOption) term
 		ACP: true, ACPLiveControls: true, ACPStartOptions: startOptions, ACPAgentOptions: len(options) > 0, ACPAgents: &agents}
 }
 
+// alsoRuns has the machine report caps with these agents' chats available too, and turns each chat on for the account.
+func (r *outcomeRig) alsoRuns(t *testing.T, caps terminalproto.Capabilities, tools ...string) {
+	t.Helper()
+	adapters := map[string]string{"claude": "claude-agent-acp", "codex": "codex-acp", "cline": "cline"}
+	profile, err := r.st.ProfileFor(r.p.UserID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	profile.ChatAgents = map[string]bool{}
+	for _, tool := range tools {
+		*caps.ACPAgents = append(*caps.ACPAgents, terminalproto.ACPAgent{Tool: tool, Adapter: adapters[tool], State: "available", MinimumVersion: "1.0.0"})
+		if slices.Contains(terminalproto.GatedChatTools(), tool) {
+			profile.ChatAgents[tool] = true
+		}
+	}
+	if err := r.st.SaveProfileFor(r.p.UserID, profile); err != nil {
+		t.Fatal(err)
+	}
+	caps.Tools, caps.AgentsV2 = append(caps.Tools, tools...), true
+	slices.Sort(caps.Tools)
+	r.reconnect(t, caps)
+}
+
 func effortLogged(log *auditLog, how string) bool {
 	for _, row := range log.all() {
 		if row.action == "gaffer-stage-effort-not-offered" && row.detail["stage"] == "code" && row.detail["effort"] == "high" && row.detail["agent"] == "opencode" && row.detail["how"] == how && row.detail["reason"] == highDropped {

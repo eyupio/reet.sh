@@ -136,8 +136,7 @@ starts, an environment variable, a service) is missed **silently, with exit 0**.
 
 ## Docker
 
-- `cache-from` and `cache-to` with `type=gha,mode=max,scope=<image>`, or a registry cache if 10 GB is too small.
-  Lockfile and install above the source copy, a tight `.dockerignore`, and unrelated stages side by side.
+- What to cache, and where, is under "Images" in recipes.md. Lockfile and install above the source copy, a tight `.dockerignore`, and unrelated stages side by side.
 - On a pull request build one architecture and do not push. Each architecture on its own runner, joined afterwards with
   `docker buildx imagetools create`.
 

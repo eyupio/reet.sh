@@ -7,7 +7,7 @@ description: Make GitHub Actions checks faster and cheaper. Use when they are sl
 
 A pull request waits for its **longest chain of jobs**, and each link is time waiting for a runner plus time
 running. Measure both, shorten that chain, measure again. Speed that comes from a check quietly not running is a
-fault: every step below says what still catches the mistake.
+fault: every step says what still catches the mistake.
 
 **Asked to make CI faster:** do the work on a branch, check it, report it. **Asked to audit or advise:** measure and
 report in the same order, and change nothing.
@@ -26,12 +26,13 @@ tried and rejected, and measure again: its figures are old.
 slowest jobs and steps. Without the script, read `gh api "repos/O/N/actions/runs/ID/attempts/1/jobs?per_page=100"`:
 waiting is `started_at - created_at`, running is `completed_at - started_at`. Take about 20 finished pull requests,
 without cancelled runs and jobs. Save the figures, because GitHub deletes old runs. If you cannot reach GitHub, use
-timings kept in the repository, or time the suites on a copy by CPU time, because a busy machine distorts wall time.
+timings kept in the repository, or time the suites by CPU time, because a busy machine distorts wall time.
 
-A merge queue runs everything a second time: measure it too (`--event merge_group`) and report the sum. Then run the
-project's lint, build and tests once **before you edit**, and note what already fails and how many tests there are.
+A merge queue runs everything a second time: measure it too (`--event merge_group`) and report the sum. If publishing is
+slow, measure `--event push --branch main`. Then run the project's lint, build and tests once **before you edit**, and
+note what already fails and how many tests there are.
 
-Write down the chain that ended last, link by link, such as `wait 9 + test 24 + wait 9 + e2e 40`. Then go to its
+Write down the chain that ended last, such as `wait 9 + test 24 + wait 9 + e2e 40`. Then go to its
 biggest part:
 
 | Biggest part | Go to |
@@ -40,9 +41,10 @@ biggest part:
 | A job waiting for another whose result it does not use | Step 3 |
 | Small changes running everything | Step 4 |
 | One long step or one slow suite | Step 5, then 7 |
-| Installs, compiling, image layers | Step 6 |
+| Installs, compiling | Step 6 |
+| Images, checkouts | Images and Checkouts in recipes.md |
 
-After each change work out the chain again: the famous slow job soon stops being the longest.
+After each change work out the chain again.
 
 ## 2. Stop runs nobody needs
 
@@ -61,7 +63,7 @@ After each change work out the chain again: the famous slow job soon stops being
 `needs:` is for a result the job uses. Lint, type checks and unit tests should run beside the browser suite, not in
 front of it. If a job needs only the build from a long job, give the build its own job and pass it as an artifact.
 Split a job that runs lint, types, unit, build and image one after another whenever it is on the longest chain. The
-price is that a pull request with a lint error now also spends browser time.
+price: a pull request with a lint error now also spends browser time.
 
 ## 4. Run only what a change can affect
 
@@ -75,29 +77,30 @@ One small `plan` job maps changed paths to parts, and each job asks it. Follow t
 - Separate what ships from what only tests it: a changed unit test needs no browser run or image.
 - **The default branch runs everything**, or the merge queue does. That is what makes a narrow pull request safe.
 - Before you change a job's checkout depth, find the scripts in it that read git history. Many pass on a shallow clone
-  by finding nothing to compare.
+  by comparing nothing.
 
 Inside a part, use the tool's own selection or its result cache if it has one (stacks.md). A wrong selection is
-silent and green in almost every tool.
+silent in almost every tool.
 
 ## 5. Make the slow thing cheap
 
-Do this before you add runners. List the slowest tests and steps, and profile the worst. The usual finds:
+Before you add runners, list the slowest tests and steps, and profile the worst. The usual finds:
 
 - **Set-up repeated for every test**: migrations, seeds, sign-in. Do it once, then copy it: a template database, a
-  copied SQLite file, saved sign-in state. Often the largest gain in a unit suite.
+  copied SQLite file, saved sign-in state.
 - **Instrumentation on code that is not yours**: a race detector, sanitizer or coverage inside a vendored or
   machine-translated library. Exclude that one package by exact name, never the vendor's whole tree.
 - Production-strength password hashing in tests; fixed sleeps; real network calls; one pathological file.
-- Work CI throws away: coverage, screenshots, every platform or architecture on a pull request. Keep one, and leave
+- The same program compiled in two jobs, or in a job and again in an image: compile once, hand the files on.
+- Work CI throws away: coverage, screenshots, every platform on a pull request. Keep one, and leave
   the rest to the default branch. Build arm64 on arm64 runners, not under emulation.
-- Tools that count the host's CPUs in a small container. Set the worker count, and the memory limit, explicitly.
+- Tools that count the host's CPUs in a small container. Set workers and memory.
 
 ## 6. Reuse
 
 Key each cache on what it contains: lockfile, tool version and kind of build. Let the default branch write and pull
 requests read. Then **prove it hits** in the second run's log (`(cached)`, `FROM-CACHE`, `CACHED`, restored size):
-caches that fall back to cold only warn. Drop a cache whose restore takes as long as the work.
+a cold fallback only warns. Drop a cache that takes as long to load **or save** as the work it spares.
 
 ## 7. Split what is still longest
 

@@ -552,7 +552,7 @@
         </select>
       </label>
       <button id="agents-add-model" type="button" class="picker addpicker" bind:this={addButton} disabled={!canWrite || !addTool || !!favBusy}
-        aria-haspopup="dialog" aria-label={`Star a model for ${toolName(addTool)}`} onclick={() => openPicker(addTool, true)}>
+        aria-haspopup="dialog" aria-label={`Choose a model to star for ${toolName(addTool)}`} onclick={() => openPicker(addTool, true)}>
         <span class="value">Choose a model</span><span class="chev" aria-hidden="true">⌄</span>
       </button>
     </div>

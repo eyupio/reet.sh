@@ -300,7 +300,7 @@ try{
    await page.goto(`${base}/factory`)
    const item=page.locator('.item.compact, .item.card',{hasText:'Export API'})
    await expect(item).toContainText('Run mode: Ask me')
-   await item.getByRole('button',{name:'Put this whole run on YOLO',exact:true}).click()
+   await item.getByRole('button',{name:'Switch run to YOLO…',exact:true}).click()
    const dialog=page.getByRole('dialog',{name:'Put this whole run on YOLO?',exact:true})
    await expect(dialog).toContainText('act without asking you')
    expect(list.box.yolo).toEqual([])
@@ -308,15 +308,15 @@ try{
    await expect.poll(()=>list.box.yolo).toEqual([{revision:5,on:true,confirmed:true,merge:true}])
    await expect.poll(()=>list.box.automation).toEqual([{revision:6,on:true}])
    await expect(item).toContainText('Run mode: YOLO')
-   await item.getByRole('button',{name:'Make this whole run ask me',exact:true}).click()
+   await item.getByRole('button',{name:'Make it ask me, for the whole run',exact:true}).click()
    await expect.poll(()=>list.box.yolo.at(-1)).toEqual({revision:7,on:false})
    await expect(item).toContainText('Run mode: Ask me')
    // Agents on YOLO while the person decides: the list offers both ways out of it, not only more YOLO.
    list.outcome.yolo=true;list.outcome.revision++
    await page.reload()
    await expect(item).toContainText('Run mode: Partly YOLO')
-   await expect(item.getByRole('button',{name:'Put this whole run on YOLO',exact:true})).toBeVisible()
-   await item.getByRole('button',{name:'Make this whole run ask me',exact:true}).click()
+   await expect(item.getByRole('button',{name:'Switch run to YOLO…',exact:true})).toBeVisible()
+   await item.getByRole('button',{name:'Make it ask me, for the whole run',exact:true}).click()
    await expect.poll(()=>list.box.yolo.at(-1)).toEqual({revision:10,on:false})
    await expect(item).toContainText('Run mode: Ask me')
    expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true)
@@ -333,7 +333,7 @@ try{
   const item=page.locator('.item.compact, .item.card',{hasText:'Export API'})
   await expect(item).toContainText('Run mode: Ask me')
   await expect(item).toContainText('An owner or admin can allow YOLO for this account in Settings.')
-  await expect(item.getByRole('button',{name:'Put this whole run on YOLO',exact:true})).toHaveCount(0)
+  await expect(item.getByRole('button',{name:'Switch run to YOLO…',exact:true})).toHaveCount(0)
  }finally{await rw.context.close()}
  // A long recommendation on a phone must not bury the decision's own choices under the fixed-height workspace: the
  // block keeps a bounded height and scrolls itself, so the last choice can be brought into view and pressed.

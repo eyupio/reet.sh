@@ -73,13 +73,13 @@ try {
  await expect(page.getByRole('button', { name: 'Model: cline-pass/deepseek-v4', exact: true })).toBeVisible()
 
  // Make default saves the source on the profile; pressing it again clears it.
- await page.getByRole('button', { name: 'Make ClinePass the default source', exact: true }).click()
+ await page.getByRole('button', { name: 'Make default source: ClinePass', exact: true }).click()
  await expect.poll(() => patches.some(p => p.defaultClineSource === 'cline-pass')).toBe(true)
  const clear = page.getByRole('button', { name: 'ClinePass is the default source. Clear it', exact: true })
  await expect(clear).toBeVisible()
  await clear.click()
  await expect.poll(() => patches.some(p => p.defaultClineSource === '')).toBe(true)
- await expect(page.getByRole('button', { name: 'Make ClinePass the default source', exact: true })).toBeVisible()
+ await expect(page.getByRole('button', { name: 'Make default source: ClinePass', exact: true })).toBeVisible()
 
  // A credit failure points at the other sources the session offers.
  await page.evaluate(() => window.__chatStream.emit('chat', { seq: 2, kind: 'status', state: 'error', detail: 'Cline: Internal error: Insufficient balance. Your Cline Credits balance is $-0.00' }))

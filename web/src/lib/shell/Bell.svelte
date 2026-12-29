@@ -133,7 +133,7 @@
             <div class="actions">
               <a class="btn open" href={card.href} aria-label={answers ? `Answer in chat: ${card.title}` : `Open ${card.title}`} onclick={() => { close(); if (!card.start) void onseen?.(card.sessionId) }}>{answers ? 'Answer in chat' : 'Open'}</a>
               {#if card.markSeen}
-                <button type="button" class="btn seen" aria-label={`Mark ${card.title} as seen`} onclick={() => void settled(index, () => onseen?.(card.sessionId))}>Mark seen</button>
+                <button type="button" class="btn seen" aria-label={`Mark seen: ${card.title}`} onclick={() => void settled(index, () => onseen?.(card.sessionId))}>Mark seen</button>
               {/if}
             </div>
           </li>

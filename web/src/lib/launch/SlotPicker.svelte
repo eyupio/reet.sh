@@ -192,8 +192,8 @@ export type SlotOption = { value: string; label: string; description?: string; d
     {/if}
     {#if o.ondefault}
       <button type="button" class="make-default" aria-pressed={o.isDefault ? 'true' : 'false'}
-        aria-label={o.defaultLabel ?? (o.isDefault ? `Clear ${o.label} as the default` : `Make ${o.label} the default`)}
-        title={o.defaultLabel ?? (o.isDefault ? `Clear ${o.label} as the default` : `Make ${o.label} the default`)}
+        aria-label={o.defaultLabel ?? (o.isDefault ? `Clear ${o.label} as the default` : `Make default: ${o.label}`)}
+        title={o.defaultLabel ?? (o.isDefault ? `Clear ${o.label} as the default` : `Make default: ${o.label}`)}
         onclick={(event) => { event.stopPropagation(); void makeDefault(o) }}>
         <span aria-hidden="true">{o.isDefault ? 'Default' : 'Make default'}</span>
       </button>

@@ -451,7 +451,7 @@
                   type="button"
                   disabled={!canApply || applying === row.agentId || batchActive}
                   onclick={() => openApply(row)}
-                  aria-label={`Apply ${row.action} plan on ${row.host}`}
+                  aria-label={`Apply plan on ${row.host}: ${row.action}`}
                 >
                   {applying === row.agentId ? 'Applying…' : 'Apply plan'}
                 </button>

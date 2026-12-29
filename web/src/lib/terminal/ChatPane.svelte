@@ -1151,7 +1151,7 @@ const promptBlocked = $derived(!!locked || reattaching || sending || uploading |
          {#if !currentSource}<option value="" disabled>Unconfirmed</option>{/if}
          {#each sourceList as choice (choice.id)}<option value={choice.id}>{choice.label}</option>{/each}
         </select>
-        <button type="button" class="star" class:on={sourceIsDefault} disabled={!currentSource || sourceBusy || chat.connection !== 'open'} aria-pressed={sourceIsDefault} aria-label={sourceIsDefault ? `${sourceLabel(currentSource)} is the default source. Clear it` : `Make ${sourceLabel(currentSource)} the default source`} title={sourceIsDefault ? 'New Cline sessions start on this source. Click to clear.' : 'Make this the source new Cline sessions start on'} onclick={() => void toggleSourceDefault()}>
+        <button type="button" class="star" class:on={sourceIsDefault} disabled={!currentSource || sourceBusy || chat.connection !== 'open'} aria-pressed={sourceIsDefault} aria-label={sourceIsDefault ? `${sourceLabel(currentSource)} is the default source. Clear it` : currentSource ? `Make default source: ${sourceLabel(currentSource)}` : 'Make default source'} title={sourceIsDefault ? 'New Cline sessions start on this source. Click to clear.' : 'Make this the source new Cline sessions start on'} onclick={() => void toggleSourceDefault()}>
          <svg viewBox="0 0 24 24" fill={sourceIsDefault ? 'currentColor' : 'none'} stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true"><path d="M12 3.5l2.6 5.4 5.9.8-4.3 4.1 1 5.9L12 16.9 6.8 19.7l1-5.9L3.5 9.7l5.9-.8z" /></svg>
          <span class="star-word">{sourceBusy ? 'Saving…' : sourceIsDefault ? 'Default' : 'Make default'}</span>
         </button>

@@ -539,13 +539,13 @@ try {
   ])
   expect(popBottom).toBeLessThanOrEqual(viewBottom)
   await page.keyboard.press('Escape')
-  await waitingItems(page).nth(1).getByRole('button',{name:/^Mark .+ as seen$/}).click()
+  await waitingItems(page).nth(1).getByRole('button',{name:/^Mark seen: ./}).click()
   await expect.poll(() => box.writes.some(w => w.path === '/api/v2/terminal/sessions/s3/seen')).toBe(true)
   await expect(waitingHead(page)).toContainText('· 2')
   await expect(waitingItems(page)).toHaveCount(2)
   await expect.poll(() => page.title()).toBe('(2) Home · reet.sh')
   await expect(page.getByRole('button',{name:'Needs you: 2',exact:true})).toBeVisible()
-  await waitingItems(page).nth(0).getByRole('button',{name:/^Mark .+ as seen$/}).click()
+  await waitingItems(page).nth(0).getByRole('button',{name:/^Mark seen: ./}).click()
   await expect(waitingItems(page)).toHaveCount(1)
   box.sessions = []
   await page.reload()
@@ -570,8 +570,8 @@ try {
   await page.goto(base)
   await expect(waitingItems(page)).toHaveCount(4)
   // A bell with nothing held open can be marked seen without opening it; the session holding an approval cannot.
-  await expect(waitingItems(page).filter({hasText:'Refactor the store layer'}).getByRole('button',{name:'Mark Refactor the store layer as seen',exact:true})).toBeVisible()
-  await expect(waitingItems(page).filter({hasText:'Fix the build'}).getByRole('button',{name:/as seen$/})).toHaveCount(0)
+  await expect(waitingItems(page).filter({hasText:'Refactor the store layer'}).getByRole('button',{name:'Mark seen: Refactor the store layer',exact:true})).toBeVisible()
+  await expect(waitingItems(page).filter({hasText:'Fix the build'}).getByRole('button',{name:/^Mark seen/})).toHaveCount(0)
   // Home and the bell both say how many one press takes, and the approval is not among them.
   const homeAll = needs(page).getByRole('button',{name:'Mark 3 seen',exact:true})
   await expect(homeAll).toBeVisible()

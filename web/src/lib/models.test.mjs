@@ -381,7 +381,7 @@ test('effort choices, favourite moves, keys and star labels', () => {
   assert.equal(starLabel('opencode', 'anthropic/sonnet', false), 'Star anthropic/sonnet for OpenCode')
   assert.equal(starLabel('claude', 'sonnet', true), 'Unstar sonnet for Claude Code')
   assert.equal(starLabel('custom-tool', 'model', false), 'Star model for custom-tool')
-  assert.equal(defaultLabel('opencode', 'anthropic/sonnet', false), 'Make anthropic/sonnet the default for OpenCode')
+  assert.equal(defaultLabel('opencode', 'anthropic/sonnet', false), 'Make default: anthropic/sonnet for OpenCode')
   assert.equal(defaultLabel('claude', 'sonnet', true), 'Clear sonnet as the default for Claude Code')
 })
 

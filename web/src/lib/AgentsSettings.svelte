@@ -458,7 +458,7 @@
           {/if}
         </div>
         {#if agent.id === 'cline'}
-          <div class="extra">
+          <div class="extra" role="cell" aria-colspan="3">
             {#key redraw}
               <ClineSourceSelect label="Cline billing source" value={saved.source} saved={saved.source} disabled={!canWrite || loading || busy} star={false}
                 note="The source new Cline sessions bill to. A default model is only used on this source."

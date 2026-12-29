@@ -340,7 +340,7 @@ try {
   await expect(drawer).toBeVisible()
   await drawer.getByRole('button',{name:/^Speed up the runner pool on server/}).click()
   await expect(drawer).toHaveCount(0)
-  await expect(page.locator('.session-screen h2')).toHaveText('Speed up the runner pool')
+  await expect(page.locator('.session-screen h1')).toHaveText('Speed up the runner pool')
   expect(errors).toEqual([])
   await context.close()
  }

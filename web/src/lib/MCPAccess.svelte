@@ -180,7 +180,8 @@
           {/each}
         </div>
         <p class="hint">{chosenClient.where}</p>
-        <div class="config-block"><pre><code>{clientConfig}</code></pre><CopyButton text={clientConfig} label={`Copy ${chosenClient.label} config`} /></div>
+        <!-- svelte-ignore a11y_no_noninteractive_tabindex (a block that scrolls sideways must be reachable by keyboard) -->
+        <div class="config-block"><pre role="region" aria-label={`${chosenClient.label} config`} tabindex="0"><code>{clientConfig}</code></pre><CopyButton text={clientConfig} label={`Copy ${chosenClient.label} config`} /></div>
       </div>
     </section>
 

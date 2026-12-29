@@ -464,7 +464,7 @@
       <div class="identity-row">
       <a class="back" href="/sessions" aria-label="Back to sessions"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M15 5l-7 7 7 7" /></svg></a>
       <div class="heading">
-        <h2 class="title" title={session.title}>{session.title}</h2>
+        <h1 class="title" title={session.title}>{session.title}</h1>
         {#if factory}<a class="factory-mark" href={factory.key ? `/factory#pipeline-${factory.outcomeId}-${factory.key}` : '/factory'} title={`Part of a Factory pipeline: ${factory.pipeline}. Outcome: ${factory.objective}`}>{factoryBadge(factory)}</a>{/if}{#if sessionAgent(factory, session)}{@const agent = sessionAgent(factory, session)!}<span class="control-mark"><AgentControl name={agent.name} client={agent.client} /></span>{/if}
         <p class="sub">{headerMeta(view === 'terminal' && chatView ? { ...session, model: '' } : session, starting ? undefined : session.createdAt, now, host)}</p>
         <p class="location">{[project, host].filter(Boolean).join(' · ')}</p>

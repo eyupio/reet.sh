@@ -1167,7 +1167,7 @@ const promptBlocked = $derived(!!locked || reattaching || sending || uploading |
      {/if}
      {#if skillsOpen}<SkillPicker data={skillData} loading={skillsLoading} error={skillsError} tool={toolName} initialQuery={skillQuery} {commands} {commandsNote} onpickcommand={command => insertInvocation(`/${command.name} `)} onrefresh={() => void loadSkills()} onpick={skill => insertInvocation(skill.invocation, skill)} onclose={() => void closeSkills()} onretry={() => void loadSkills()} />{/if}
      {#if promptPickerOpen}<PromptPicker opener={promptButton ?? null} sheet={touchModels} context={promptContext} limit={MAX_CHAT_BYTES} oninsert={usePromptFromPicker} onclose={() => { promptPickerOpen = false; void tick().then(() => composerInput?.focus()) }} />{/if}
-    {#if canAttach}<input class="vh" bind:this={fileInput} type="file" accept="image/png,image/jpeg,image/gif,image/webp" multiple onchange={picked} />{/if}
+    {#if canAttach}<input class="vh" bind:this={fileInput} type="file" tabindex="-1" aria-hidden="true" accept="image/png,image/jpeg,image/gif,image/webp" multiple onchange={picked} />{/if}
    {/snippet}
   </ChatComposer>
  {/if}

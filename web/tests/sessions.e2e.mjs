@@ -954,19 +954,19 @@ try {
  if (run('opening a row adds a tab; closing a tab never ends the session')) {
   const {context,page,errors,box} = await open()
   await page.goto(`${base}/sessions?agent=a1&session=s2`)
-  await expect(screen(page).getByRole('heading',{name:'Add browse-v1 protocol',level:2})).toBeVisible()
+  await expect(screen(page).getByRole('heading',{name:'Add browse-v1 protocol',level:1})).toBeVisible()
   expect(await tabTitles(page)).toEqual(['Add browse-v1 protocol'])
   await expect(tabs(page).getByRole('link',{name:/Add browse-v1 protocol/})).toHaveAttribute('aria-current','page')
   // Opening another session from the panel adds its tab and raises it; the page is not reloaded.
   await page.evaluate(() => { window.__same = true })
   await sidebarRow(page, 'Refactor the store layer').click()
-  await expect(screen(page).getByRole('heading',{name:'Refactor the store layer',level:2})).toBeVisible()
+  await expect(screen(page).getByRole('heading',{name:'Refactor the store layer',level:1})).toBeVisible()
   expect(await tabTitles(page)).toEqual(['Add browse-v1 protocol','Refactor the store layer'])
   await expect(tabs(page).getByRole('link',{name:/Refactor the store layer/})).toHaveAttribute('aria-current','page')
   // A tab is a link to its session; choosing it switches in place.
   await expect(tabs(page).getByRole('link',{name:/Add browse-v1 protocol/})).toHaveAttribute('href','/sessions?agent=a1&session=s2')
   await tabs(page).getByRole('link',{name:/Add browse-v1 protocol/}).click()
-  await expect(screen(page).getByRole('heading',{name:'Add browse-v1 protocol',level:2})).toBeVisible()
+  await expect(screen(page).getByRole('heading',{name:'Add browse-v1 protocol',level:1})).toBeVisible()
   expect(await page.evaluate(() => window.__same)).toBe(true)
   // Closing a tab closes the view only: the session keeps running and nothing is sent to the machine.
   await tabs(page).getByRole('button',{name:'Close Refactor the store layer'}).click()
@@ -974,10 +974,10 @@ try {
   await expect(sidebarRow(page, 'Refactor the store layer')).toBeVisible()
   // Middle-click closes the current tab too; the next tab is shown in its place.
   await sidebarRow(page, 'Speed up the runner pool').click()
-  await expect(screen(page).getByRole('heading',{name:'Speed up the runner pool',level:2})).toBeVisible()
+  await expect(screen(page).getByRole('heading',{name:'Speed up the runner pool',level:1})).toBeVisible()
   await tabs(page).getByRole('link',{name:/Speed up the runner pool/}).click({button:'middle'})
   expect(await tabTitles(page)).toEqual(['Add browse-v1 protocol'])
-  await expect(screen(page).getByRole('heading',{name:'Add browse-v1 protocol',level:2})).toBeVisible()
+  await expect(screen(page).getByRole('heading',{name:'Add browse-v1 protocol',level:1})).toBeVisible()
   expect(box.writes.filter(w => w.kind === 'end' || w.kind === 'archive')).toEqual([])
   expect(box.sessions.every(s => s.state !== 'end_requested')).toBe(true)
   // + asks what to start, the same choice as the New session button, rather than assuming an agent session.
@@ -1185,10 +1185,10 @@ try {
   const nine = Array.from({length:9}, (_, i) => session(`n${i+1}`,'a1',`Task ${i+1}`,(i+1)*MIN,{tool:'claude'}))
   const {context,page,errors} = await open({sessions:nine})
   await page.goto(`${base}/sessions?agent=a1&session=n1`)
-  await expect(screen(page).getByRole('heading',{name:'Task 1',level:2})).toBeVisible()
+  await expect(screen(page).getByRole('heading',{name:'Task 1',level:1})).toBeVisible()
   for (let i = 2; i <= 9; i++) {
    await sidebarRow(page, `Task ${i}`).click()
-   await expect(screen(page).getByRole('heading',{name:`Task ${i}`,level:2})).toBeVisible()
+   await expect(screen(page).getByRole('heading',{name:`Task ${i}`,level:1})).toBeVisible()
   }
   expect(await tabTitles(page)).toEqual(['Task 2','Task 3','Task 4','Task 5','Task 6','Task 7','Task 8','Task 9'])
   // Opening one that already has a tab raises it; it is not added twice.
@@ -1822,7 +1822,7 @@ try {
   await closeActions(page)
   await sidebarRow(page, 'Add browse-v1 protocol').click()
   await openActions(page)
-  await expect(screen(page).getByRole('heading',{name:'Add browse-v1 protocol',level:2})).toBeVisible()
+  await expect(screen(page).getByRole('heading',{name:'Add browse-v1 protocol',level:1})).toBeVisible()
   await page.waitForTimeout(300)
   lists = box.lists
   finish({status:409, json:{error:ENDED, code:'session_mode_ended'}})
@@ -1894,7 +1894,7 @@ try {
  if (run('YOLO session shows its decisions line')) {
   const {context,page,errors} = await open()
   await page.goto(`${base}/sessions?agent=a2&session=s4`)
-  await expect(screen(page).getByRole('heading',{name:'Speed up the runner pool',level:2})).toBeVisible()
+  await expect(screen(page).getByRole('heading',{name:'Speed up the runner pool',level:1})).toBeVisible()
   await openActions(page)
   await expect(screen(page).locator('.head .badge.yolo')).toHaveText('YOLO')
   await closeActions(page)
@@ -2061,7 +2061,7 @@ try {
   await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')))
   await expect.poll(() => tabTitles(page)).toEqual(['Refactor the store layer','Speed up the runner pool'])
   await tabs(page).getByRole('button',{name:'Close Speed up the runner pool'}).click()
-  await expect(screen(page).getByRole('heading',{name:'Refactor the store layer',level:2})).toBeVisible()
+  await expect(screen(page).getByRole('heading',{name:'Refactor the store layer',level:1})).toBeVisible()
   expect(new URL(page.url()).searchParams.get('session')).toBe('s1')
   expect(errors).toEqual([])
   await context.close()
@@ -2266,7 +2266,7 @@ try {
     for (const title of ['Add browse-v1 protocol','Review code','Speed up the runner pool']) await page.evaluate(t => [...document.querySelectorAll('nav[aria-label="Terminal sessions"] button')].find(b => b.textContent.trim().startsWith(t))?.click(), title)
     await page.locator('nav[aria-label="Open sessions"] a.tab').nth(1).click()
    }
-   await expect(page.locator('.session-screen h2')).toHaveText('Add browse-v1 protocol')
+   await expect(page.locator('.session-screen h1')).toHaveText('Add browse-v1 protocol')
    await page.waitForTimeout(300)
    await page.screenshot({path:`${shots}/session-${width}-${theme}.png`})
    // REET_AXE=<path to axe.min.js> (kept outside the repository) checks the screen, with Details open where it is collapsed

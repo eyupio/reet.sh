@@ -1,6 +1,7 @@
 # Handoff: plan the next roadmap slice
 
-Written 29 December 2026 for the session that takes over, and brought up to date by the one that built CREW-CHECK-3B. The
+Written 29 December 2026 for the session that takes over, and brought up to date by the one that built CREW-CHECK-3B and
+MERGE-WAIT-4D. The
 candidates were checked against the code at `b828de08` by one reader, then by a second who tried to refute them. Check line
 numbers and claims again before relying on them.
 
@@ -12,7 +13,8 @@ Merged in the last session, newest first:
 
 | Pull request | What |
 | --- | --- |
-| CREW-CHECK-3B | a start is refused when the crew puts a stage on an agent the machine does not have |
+| #1460 | an approved merge GitHub keeps waiting can be sent back, and waits for you after an hour (MERGE-WAIT-4D) |
+| #1457 | a start is refused when the crew puts a stage on an agent the machine does not have (CREW-CHECK-3B) |
 | #1456 | tests only: a restart test no longer depends on the 10 second loop |
 | #1455 | an acceptance is logged before what follows it (DELIVERY-LOG-ORDER-6) |
 | #1454 | Gaffer sends back or waits on GitHub's checks after the verify stage (DELIVERY-CHECKS-4) |
@@ -21,8 +23,8 @@ Merged in the last session, newest first:
 | #1451, #1450 | a later stage that could not start waits for the person; a stopped merge approval is asked for again |
 | #1448, #1447 | No YOLO in this project |
 
-- `d768d3c8` (#1456) was green on main, image and binary release included. dev.reet.sh was still seen on `b828de08` on 29
-  December 2026 (`curl https://dev.reet.sh/api/version`): it can move to CREW-CHECK-3B's merge commit once that is green.
+- `94678dea` (#1457) was green on main, image and binary release included, and dev.reet.sh ran it on 29 December 2026
+  (`curl https://dev.reet.sh/api/version`). It can move to MERGE-WAIT-4D's merge commit once that is green.
 - #1393 ("Leave microVM projects out of start choices") is open, conflicts with main, and is not ours. Look at it
   before changing the start dialog.
 
@@ -37,22 +39,7 @@ Merged in the last session, newest first:
 
 None needs a machine update or a migration unless it says so. All can be built and tested on fixtures.
 
-### Recommended: a way out when an approved merge waits for a check that never ends (stage 4, small to medium)
-
-**What happens now.** After a merge is approved, a check that never ends or never reports holds the pipeline with no time
-limit. It is listed as running, not under Waiting for you, and has no Send back.
-
-**Smallest fix.** Let the person send back a pipeline held at its merge stage while it has no session and no unanswered
-launch, checked again inside the write as `gateSendsBack` does, and show Send back then (`PipelineDetail.svelte`). Tell
-this wait from a merge that is starting by the stage kind and the missing session, not by the note's words.
-
-**For the owner.** Does a long wait move to Waiting for you, and after how long? The one hour they chose covers only
-Gaffer's wait after the verify stage.
-
-**Risks.** The merge launch may be under way as the button is pressed: the write must win before a session is asked for,
-or be refused.
-
-### Factory asks Allow YOLO first (stage 3B, small to medium)
+### Recommended: Factory asks Allow YOLO first (stage 3B, small to medium)
 
 **What happens now.** Allow YOLO is turned off in Settings while a run is on YOLO. Its next stage is refused only at the
 launch, and "Continue on Ask me" is not offered, though it is when a project forbids YOLO. "Run this stage again" ends the
@@ -76,6 +63,12 @@ launch. `raiseTier` on a send-back, and a stage edited on the page (`outcome_sta
 
 ### Small ones, good to pair
 
+- **Three held merges stop every new outcome** (small, server). An outcome whose merge waits for GitHub is still "starting",
+  and only three may be (`store_gaffer_outcomes.go`). Do not count one that is only held at its merge. No decision needed.
+- **A held merge asks GitHub every 2 seconds** (very small, server). `outcomeFollowEvery` is meant for the machine's queue;
+  `checksEvery` would do for what GitHub says. No decision needed.
+- **`reet_set_pipeline_merge` says it worked on a merge the person already approved** (very small, server). Wait for me does
+  not withdraw an approval. It should say so.
 - **A pipeline at Ready to merge does not notice a merge made by hand on GitHub** (small, server). `reconcileMerged`
   (`outcome_merge.go`) takes only `following` rows. Take `ready_to_merge` too, through a query of its own
   (`outcome_orphans.go` shares `FollowedGafferOutcomes`), about once a minute (`checksEvery`), not every 10 seconds: each
@@ -108,6 +101,8 @@ launch. `raiseTier` on a send-back, and a stage edited on the page (`outcome_sta
 
 - Where Gaffer decides, it sends back by itself everything the merge gate does, within the limit of 3, and waits one hour
   for running checks. After that the delivery is the person's. Conflicts stay the merge gate's.
+- An approved merge that GitHub keeps waiting moves to Waiting for you after one hour, and still merges by itself if the wait
+  ends (29 December 2026).
 - A stage refused at its start waits for the person. A restored YOLO chat is asked about again after a restart.
 - No spending limits yet (28 December 2026).
 - A crew agent the machine does not have is refused, never swapped by the server. A machine that is away is not judged: its

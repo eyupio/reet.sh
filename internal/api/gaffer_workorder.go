@@ -171,6 +171,10 @@ func workOrderSteering(o store.GafferOutcome, order gaffer.WorkOrder) ([]workOrd
 			problem("“" + piece.Title + "” has finished or was stopped, so it cannot be " + done + ". Try it again on the Factory page first.")
 			continue
 		default:
+			if gaffer.HeldAtMerge(o, piece) {
+				problem("“" + piece.Title + "” is waiting to merge, so it cannot be " + done + " from a pasted work order. Send it back on the Factory page.")
+				continue
+			}
 			problem("“" + piece.Title + "” has no stage at work right now, so it cannot be " + done + ". Paste this again once it has started.")
 			continue
 		}

@@ -4,7 +4,7 @@ import { stageKey, stageOnYolo, track, waitingDecisions } from '../gafferOutcome
 import type { Need, TrackNode } from '../gafferOutcome'
 
 export type FactorySection = 'waiting' | 'working' | 'finished'
-export type ItemKind = 'decision' | 'approval' | 'delivery' | 'merge' | 'stopped' | 'failed' | 'uncertain' | 'unwatched' | 'unavailable' | 'blocked' | 'starting' | 'running' | 'checking' | 'controller' | 'queued' | 'done' | 'halted'
+export type ItemKind = 'decision' | 'approval' | 'delivery' | 'merge' | 'held' | 'stopped' | 'failed' | 'uncertain' | 'unwatched' | 'unavailable' | 'blocked' | 'starting' | 'running' | 'checking' | 'controller' | 'queued' | 'done' | 'halted'
 export type FactoryItem = {
   id: string
   /** The session the pipeline has in hand, '' when none. */
@@ -36,7 +36,7 @@ export type ListRecord = {
     key: string; title: string; state: string; sessionState?: string; sessionId?: string; conversationId?: string
     stage?: number; updatedAt: number; note?: string; unsureRequest?: string; after?: string; place?: string; planResets?: number; vm?: { agentId?: string; host?: string; state: string; steps?: readonly { state: string }[] }; archivedAt?: number; controllerWait?: number; controllerNote?: string
     /** What the outcome list carries of a pipeline's delivery review, enough to say its status without reading the machine. */
-    criteria?: readonly unknown[]; deliveries?: readonly { decision: string }[]; gafferUntil?: number
+    criteria?: readonly unknown[]; deliveries?: readonly { decision: string }[]; gafferUntil?: number; mergeHeldSince?: number
     stages?: { kind: string; part?: string; tool: string; model?: string; effort?: string; effortNotOffered?: string; provider?: string; tier?: string; tierWhy?: string; balanced?: string; nextUsageBackup?: string; nextUsageBackupState?: string; appliedModel?: string; agentState?: string; appliedEffort?: string; agentActiveAt?: number; agentHeldSince?: number; choiceCheck?: string; choiceNote?: string; state: string; summary?: string; closedBy?: string }[]
   }[]
 }
@@ -46,8 +46,8 @@ export type ListGoal = {
   goal: { state: string; note: string; waitingOnWorker?: boolean; reviewFailed?: boolean; noStep?: boolean; advice?: { choice: string; why: string; text?: string }; updatedAt: number }
 }
 
-const CHIPS: Record<ItemKind, string> = { decision: 'Decision', approval: 'Approval', delivery: 'Delivery review', merge: 'Ready to merge', stopped: 'Agent stopped', failed: 'Failed', uncertain: 'Not sure it started', unwatched: 'Not followed', unavailable: 'Waiting for its machine', blocked: 'Blocked', starting: 'Starting', running: 'Running', checking: 'Checking', controller: 'With your agent', queued: 'Waiting its turn', done: 'Finished', halted: 'Stopped' }
-const SECTIONS: Record<ItemKind, FactorySection> = { decision: 'waiting', approval: 'waiting', delivery: 'waiting', merge: 'waiting', stopped: 'waiting', failed: 'waiting', uncertain: 'waiting', unwatched: 'waiting', unavailable: 'waiting', blocked: 'waiting', starting: 'working', running: 'working', checking: 'working', controller: 'working', queued: 'working', done: 'finished', halted: 'finished' }
+const CHIPS: Record<ItemKind, string> = { decision: 'Decision', approval: 'Approval', delivery: 'Delivery review', merge: 'Ready to merge', held: 'Merge waiting', stopped: 'Agent stopped', failed: 'Failed', uncertain: 'Not sure it started', unwatched: 'Not followed', unavailable: 'Waiting for its machine', blocked: 'Blocked', starting: 'Starting', running: 'Running', checking: 'Checking', controller: 'With your agent', queued: 'Waiting its turn', done: 'Finished', halted: 'Stopped' }
+const SECTIONS: Record<ItemKind, FactorySection> = { decision: 'waiting', approval: 'waiting', delivery: 'waiting', merge: 'waiting', held: 'waiting', stopped: 'waiting', failed: 'waiting', uncertain: 'waiting', unwatched: 'waiting', unavailable: 'waiting', blocked: 'waiting', starting: 'working', running: 'working', checking: 'working', controller: 'working', queued: 'working', done: 'finished', halted: 'finished' }
 
 /** Whether a pipeline waits on its outcome's controlling agent, which is still acting: once the agent has gone quiet the
  *  goal is the person's (`needs_user`) and the pipeline waits for them instead. */
@@ -108,6 +108,8 @@ export function factoryItems(records: ListRecord[], goals: ReadonlyMap<string, L
       const decision = decisions.get(piece.key)
       let kind: ItemKind
       if (decision) kind = decision.kind === 'merge' ? 'merge' : decision.kind === 'delivery' ? 'delivery' : decision.kind === 'ended' ? 'stopped' : goal?.goal.waitingOnWorker && piece.sessionId && permissions.has(piece.sessionId) ? 'approval' : 'decision'
+      // An approved merge that GitHub has held for over an hour: it still merges by itself, and the person can send it back.
+      else if (piece.mergeHeldSince) kind = 'held'
       else if (record.controllerId && withController(piece, goal)) kind = 'controller'
       // A launch that was not answered may have started its session: it is checked, not tried again.
       else if (uncertain(piece)) kind = 'uncertain'
@@ -139,6 +141,7 @@ export function factoryItems(records: ListRecord[], goals: ReadonlyMap<string, L
         : kind === 'unwatched' ? waits + UNWATCHED.why
         : kind === 'unavailable' ? `${host} is not connected, so nothing can start there. Try again is offered once it is back.${piece.note ? ` ${piece.note.replace(/ Try again to (start it( afresh)?|make its VM)\.$/, '')}` : ''}`
         : forChecks ? (piece.note ?? '').replace(/^Delivery review\. /, '')
+        : kind === 'held' ? `${(piece.note ?? '').replace(/^Ready to merge\. /, '')} It has waited for more than an hour. It still merges by itself if the wait ends, or you can send the work back.`
         : kind === 'checking' ? `The ${inHand.part ? `“${inHand.part}” part of the ` : ''}${stageKey(inHand)} stage’s agent finished its turn. Gaffer is checking the work before it moves on.`
         : kind === 'controller' ? piece.controllerNote || piece.note || ''
         : kind === 'queued' && piece.place === 'plan' && (piece.planResets ?? 0) > Date.now() ? `${piece.note ?? ''} That is due ${new Date(piece.planResets!).toLocaleString([], { weekday: 'long', day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit' })}.`
@@ -153,7 +156,7 @@ export function factoryItems(records: ListRecord[], goals: ReadonlyMap<string, L
         ...(kind === 'controller' ? { caption: `${nodes[at]?.label ?? 'Its stage'} · waiting on ${controller}` } : {}),
         ...(kind === 'decision' && (inHand?.agentState || inHand?.agentActiveAt) ? { agent: { agentState: inHand.agentState, agentActiveAt: inHand.agentActiveAt, agentHeldSince: inHand.agentHeldSince } } : {}),
         // A delivery can be Gaffer's for an hour after its goal closed; the pipeline says since when it is the person's.
-        since: kind !== 'delivery' && goal?.goal.updatedAt || piece.updatedAt,
+        since: kind === 'held' && piece.mergeHeldSince || kind !== 'delivery' && goal?.goal.updatedAt || piece.updatedAt,
         nodes, at,
         archived: !!record.archivedAt || !!piece.archivedAt,
       })

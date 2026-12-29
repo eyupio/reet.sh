@@ -215,6 +215,9 @@ func mcpNeeds(o store.GafferOutcome, piece store.GafferOutcomeSession, goal *sto
 	if o.ArchivedAt == 0 && piece.ArchivedAt == 0 && gaffer.CouldNotStart(piece) {
 		return strings.TrimSuffix("failed: "+truncate(piece.Note, 120), ": ")
 	}
+	if piece.MergeHeldSince > 0 {
+		return "its merge has waited over an hour: " + truncate(strings.TrimPrefix(piece.Note, "Ready to merge. "), 160)
+	}
 	switch piece.State {
 	case "delivery_review":
 		if piece.GafferUntil > 0 {

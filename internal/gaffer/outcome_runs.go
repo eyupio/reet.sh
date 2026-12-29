@@ -1072,6 +1072,10 @@ func (s *Service) outcomeView(o store.GafferOutcome) store.GafferOutcome {
 		if !gafferDecides(o, *piece) {
 			piece.GafferUntil = 0
 		}
+		// The merge gate's wait is the person's to look at once it has taken long; a machine that is away, a pause or a used-up plan (Place) says so itself.
+		if !HeldAtMerge(o, *piece) || piece.Place != "" || time.Since(time.UnixMilli(piece.MergeHeldSince)) < checksWait {
+			piece.MergeHeldSince = 0
+		}
 		if piece.State == "following" && piece.WorkDir != "" && piece.Stage < len(piece.Stages) {
 			stage := &piece.Stages[piece.Stage]
 			if backup := nextUsageBackup(*stage); backup != nil {
@@ -1526,12 +1530,13 @@ func controllerHolds(state string) bool {
 // launch or a goal setup takes a while, and the person may stop the outcome
 // meanwhile: the controller therefore writes only while the pipeline is still
 // its to move, and wrote says whether it did. What the person decided stands.
-func setOutcomeSession(key, state, note string, wrote *bool, more func(*store.GafferOutcomeSession)) func(*store.GafferOutcome) bool {
+func setOutcomeSession(item store.GafferOutcomeSession, state, note string, wrote *bool, more func(*store.GafferOutcomeSession)) func(*store.GafferOutcome) bool {
 	return func(o *store.GafferOutcome) bool {
 		*wrote = false
 		for i := range o.Sessions {
-			if o.Sessions[i].Key == key {
-				if !controllerHolds(o.Sessions[i].State) {
+			if o.Sessions[i].Key == item.Key {
+				// Sent back since item was read: what was found out about the stage it left is not written over the new one.
+				if !controllerHolds(o.Sessions[i].State) || o.Sessions[i].SendBacks != item.SendBacks {
 					return false
 				}
 				o.Sessions[i].State, o.Sessions[i].Note, o.Sessions[i].UpdatedAt = state, note, time.Now().UnixMilli()
@@ -1552,8 +1557,8 @@ func setOutcomeSession(key, state, note string, wrote *bool, more func(*store.Ga
 
 // setUnlessStopped is setOutcomeSession for what comes before a launch is sent: once the person has stopped the outcome
 // it writes nothing, so nothing more is started. What a launch that was sent leads to is written after a stop too.
-func setUnlessStopped(key, state, note string, wrote *bool, more func(*store.GafferOutcomeSession)) func(*store.GafferOutcome) bool {
-	change := setOutcomeSession(key, state, note, wrote, more)
+func setUnlessStopped(item store.GafferOutcomeSession, state, note string, wrote *bool, more func(*store.GafferOutcomeSession)) func(*store.GafferOutcome) bool {
+	change := setOutcomeSession(item, state, note, wrote, more)
 	return func(o *store.GafferOutcome) bool {
 		*wrote = false
 		return o.State != "stopped" && change(o)
@@ -1839,7 +1844,7 @@ func (s *Service) advancePipeline(ctx context.Context, o store.GafferOutcome, it
 	// the pipeline was still the controller's to move and so was changed.
 	wrote := false
 	set := func(state, note string, more func(*store.GafferOutcomeSession)) bool {
-		after, err := s.outcomeStep(uid, o.ID, setOutcomeSession(item.Key, state, note, &wrote, more))
+		after, err := s.outcomeStep(uid, o.ID, setOutcomeSession(item, state, note, &wrote, more))
 		if err == nil && wrote {
 			s.auditPipeline(after, item.Key)
 		}
@@ -1931,7 +1936,7 @@ func (s *Service) advancePipeline(ctx context.Context, o store.GafferOutcome, it
 	// in the pipeline's folder. The session of the stage before is finished
 	// with and is ended once this one is followed.
 	if !set("starting", "Starting the "+stage.Label()+" stage…", func(row *store.GafferOutcomeSession) {
-		row.Stage = next
+		row.Stage, row.MergeHeldSince = next, 0
 		row.SessionID, row.ConversationID = row.Stages[next].SessionID, ""
 	}) {
 		return false
@@ -2014,7 +2019,7 @@ func (s *Service) runOutcomeSession(ctx context.Context, o store.GafferOutcome, 
 		// The account is read before the VM is made, as it is again before the session starts.
 		if _, err := s.chatPrincipal(uid); err != nil {
 			wrote := false
-			after, err := s.outcomeStep(uid, o.ID, setOutcomeSession(item.Key, "failed", "Not started: this account can no longer start sessions.", &wrote, nil))
+			after, err := s.outcomeStep(uid, o.ID, setOutcomeSession(item, "failed", "Not started: this account can no longer start sessions.", &wrote, nil))
 			if err == nil && wrote {
 				s.auditPipeline(after, item.Key)
 			}
@@ -2040,7 +2045,7 @@ func (s *Service) runOutcomeSession(ctx context.Context, o store.GafferOutcome, 
 	agentID, projectID, dir := o.MachineFor(item)
 	wrote := false
 	fail := func(state, note string) bool {
-		after, err := s.outcomeStep(uid, o.ID, setOutcomeSession(item.Key, state, note, &wrote, nil))
+		after, err := s.outcomeStep(uid, o.ID, setOutcomeSession(item, state, note, &wrote, nil))
 		if err == nil && wrote {
 			s.auditPipeline(after, item.Key)
 		}
@@ -2061,7 +2066,7 @@ func (s *Service) runOutcomeSession(ctx context.Context, o store.GafferOutcome, 
 	// sessions, so it is read only while this one may.
 	if item.UnsureRequest != "" && item.SessionID == "" {
 		if _, err := s.chatPrincipal(uid); err == nil && !s.launchSent(uid, agentID, item.UnsureRequest) {
-			if _, err := s.outcomeStep(uid, o.ID, setOutcomeSession(item.Key, item.State, item.Note, &wrote, func(row *store.GafferOutcomeSession) { row.UnsureRequest = "" })); err != nil {
+			if _, err := s.outcomeStep(uid, o.ID, setOutcomeSession(item, item.State, item.Note, &wrote, func(row *store.GafferOutcomeSession) { row.UnsureRequest = "" })); err != nil {
 				return false
 			}
 			if !wrote {
@@ -2110,7 +2115,7 @@ func (s *Service) runOutcomeSession(ctx context.Context, o store.GafferOutcome, 
 		// a hand-over: a pipeline tried again at its merge stage, or one whose
 		// first stage is the merge, waits for the person like any other.
 		if stage.Kind == "merge" && awaitsDelivery(item) {
-			after, err := s.outcomeStep(uid, o.ID, setOutcomeSession(item.Key, "delivery_review", deliveryWaitNote, &wrote, func(row *store.GafferOutcomeSession) { row.ReviewRevision++ }))
+			after, err := s.outcomeStep(uid, o.ID, setOutcomeSession(item, "delivery_review", deliveryWaitNote, &wrote, func(row *store.GafferOutcomeSession) { row.ReviewRevision++ }))
 			if err == nil && wrote {
 				s.auditPipeline(after, item.Key)
 			}
@@ -2136,7 +2141,7 @@ func (s *Service) runOutcomeSession(ctx context.Context, o store.GafferOutcome, 
 				// Merged at a commit nobody accepted: it is not called accepted.
 				// The person reviews what merged; nothing is merged again.
 				if !acceptedAt(item, pull.HeadOID) {
-					after, err := s.outcomeStep(uid, o.ID, setOutcomeSession(item.Key, "delivery_review", deliveryMergedUnreviewedNote, &wrote, func(row *store.GafferOutcomeSession) {
+					after, err := s.outcomeStep(uid, o.ID, setOutcomeSession(item, "delivery_review", deliveryMergedUnreviewedNote, &wrote, func(row *store.GafferOutcomeSession) {
 						row.DeliveryAccepted, row.MergeApproved = false, false
 						row.ReviewRevision++
 					}))
@@ -2150,7 +2155,7 @@ func (s *Service) runOutcomeSession(ctx context.Context, o store.GafferOutcome, 
 					merged = false
 					for i := range o.Sessions {
 						row := &o.Sessions[i]
-						if row.Key != item.Key || row.Stage != at || at >= len(row.Stages) || row.SessionID != "" || row.UnsureRequest != "" || !controllerHolds(row.State) {
+						if row.Key != item.Key || row.Stage != at || at >= len(row.Stages) || row.SessionID != "" || row.UnsureRequest != "" || !controllerHolds(row.State) || row.SendBacks != item.SendBacks {
 							continue
 						}
 						row.Stages[at].State, row.Stages[at].EndedAt, row.Stages[at].ClosedBy = "done", now, "github"
@@ -2180,15 +2185,20 @@ func (s *Service) runOutcomeSession(ctx context.Context, o store.GafferOutcome, 
 			if stands, note, wait, feedback := s.acceptedStillStands(ctx, o, item); wait {
 				// Checks still running: the acceptance stands and the merge waits for them.
 				// Its place on the machine goes to another pipeline meanwhile.
-				if item.Note != note || item.Place != "" {
-					if _, err := s.outcomeStep(uid, o.ID, setOutcomeSession(item.Key, item.State, note, &wrote, func(row *store.GafferOutcomeSession) { row.Place = "" })); err != nil {
+				if item.Note != note || item.Place != "" || item.MergeHeldSince == 0 {
+					if _, err := s.outcomeStep(uid, o.ID, setOutcomeSession(item, item.State, note, &wrote, func(row *store.GafferOutcomeSession) {
+						row.Place = ""
+						if row.MergeHeldSince == 0 {
+							row.MergeHeldSince = time.Now().UnixMilli()
+						}
+					})); err != nil {
 						return false
 					}
 				}
 				return passOver(ctx, item.Key, outcomeFollowEvery)
 			} else if !stands && len(item.Criteria) == 0 {
 				// No acceptance to undo: the merge goes back to the person, its approval taken back.
-				after, err := s.outcomeStep(uid, o.ID, setOutcomeSession(item.Key, "ready_to_merge", note, &wrote, func(row *store.GafferOutcomeSession) {
+				after, err := s.outcomeStep(uid, o.ID, setOutcomeSession(item, "ready_to_merge", note, &wrote, func(row *store.GafferOutcomeSession) {
 					row.MergeApproved = false
 				}))
 				if err == nil && wrote {
@@ -2204,7 +2214,7 @@ func (s *Service) runOutcomeSession(ctx context.Context, o store.GafferOutcome, 
 				if len(feedback) > 0 && item.SendBacks >= maxSendBacks {
 					note = strings.TrimSuffix(note, "Nothing merges until you accept the delivery again.") + "It has been sent back " + strconv.Itoa(item.SendBacks) + " times, the most it is sent back without you. " + sendBackHistory(item) + "Nothing merges until you accept the delivery again."
 				}
-				after, err := s.outcomeStep(uid, o.ID, setOutcomeSession(item.Key, "delivery_review", note, &wrote, func(row *store.GafferOutcomeSession) {
+				after, err := s.outcomeStep(uid, o.ID, setOutcomeSession(item, "delivery_review", note, &wrote, func(row *store.GafferOutcomeSession) {
 					row.DeliveryAccepted, row.MergeApproved = false, false
 					row.ReviewRevision++
 				}))
@@ -2275,10 +2285,11 @@ func (s *Service) runOutcomeSession(ctx context.Context, o store.GafferOutcome, 
 		if active, err := s.store.ActiveGafferGoalsFor(uid); err == nil && active >= store.MaxActiveGafferGoals {
 			note := "Waiting for room: Gaffer follows at most " + strconv.Itoa(store.MaxActiveGafferGoals) + " sessions at once. This starts when one of them is finished, stopped or paused."
 			if item.Note != note {
-				if _, err := s.outcomeStep(uid, o.ID, setOutcomeSession(item.Key, "waiting", note, &wrote, func(row *store.GafferOutcomeSession) {
+				if _, err := s.outcomeStep(uid, o.ID, setOutcomeSession(item, "waiting", note, &wrote, func(row *store.GafferOutcomeSession) {
 					if row.Place == "plan" {
 						row.Place, row.PlanResets = "waiting", 0
 					}
+					row.MergeHeldSince = 0 // Past the merge gate: it waits for room, not for GitHub.
 					// The agent of a microVM that was just made is not started yet: its step waits again, as after a stop.
 					if vm := row.VM; row.Stage == 0 && vm != nil && len(vm.Steps) > 0 {
 						vm.Steps[len(vm.Steps)-1].State = "stopped"
@@ -2307,11 +2318,22 @@ func (s *Service) runOutcomeSession(ctx context.Context, o store.GafferOutcome, 
 			// Nothing was sent yet, so a stop holds. One that was sent is taken up all the same: its session may be running.
 			inFlight, set = launch.RequestID, setUnlessStopped
 		}
-		if _, err := s.outcomeStep(uid, o.ID, set(item.Key, "starting", "Starting the session…", &wrote, func(row *store.GafferOutcomeSession) { row.UnsureRequest = inFlight })); err != nil {
+		change := set(item, "starting", "Starting the session…", &wrote, func(row *store.GafferOutcomeSession) { row.UnsureRequest, row.MergeHeldSince = inFlight, 0 })
+		if _, err := s.outcomeStep(uid, o.ID, func(o *store.GafferOutcome) bool {
+			wrote = false
+			for _, row := range o.Sessions {
+				// What is asked for now is still what the record asks for, and a merge is still wanted.
+				if row.Key == item.Key && item.UnsureRequest == "" && (launchRequest(row) != launch.RequestID ||
+					staged && item.Stages[item.Stage].Kind == "merge" && (!HeldAtMerge(*o, row) || !mergeWanted(*o, row))) {
+					return false
+				}
+			}
+			return change(o)
+		}); err != nil {
 			return false
 		}
 		if !wrote {
-			// Stopped by the person before anything was asked for.
+			// Stopped, sent back or changed by the person before anything was asked for: the record is read again.
 			return true
 		}
 		s.mu.Lock()
@@ -2377,7 +2399,7 @@ func (s *Service) runOutcomeSession(ctx context.Context, o store.GafferOutcome, 
 						if staged && item.Stage > 0 {
 							state, note = "unfollowed", "The "+item.Stages[item.Stage].Label()+" stage did start, and its session has ended since. Try again to start it afresh."
 						}
-						after, stepErr := s.outcomeStep(uid, o.ID, setOutcomeSession(item.Key, state, note, &wrote, func(row *store.GafferOutcomeSession) {
+						after, stepErr := s.outcomeStep(uid, o.ID, setOutcomeSession(item, state, note, &wrote, func(row *store.GafferOutcomeSession) {
 							row.UnsureRequest = ""
 							// Nobody can tell what an ended merge session did, so its merge is approved again.
 							if staged && item.Stages[item.Stage].Kind == "merge" {
@@ -2397,7 +2419,7 @@ func (s *Service) runOutcomeSession(ctx context.Context, o store.GafferOutcome, 
 				// That launch is known not to have started. The pipeline goes
 				// round again with nothing in flight, so the merge gate and
 				// balancing it was spared are run before anything new is sent.
-				_, stepErr := s.outcomeStep(uid, o.ID, setOutcomeSession(item.Key, "starting", "Starting the session…", &wrote, func(row *store.GafferOutcomeSession) { row.UnsureRequest = "" }))
+				_, stepErr := s.outcomeStep(uid, o.ID, setOutcomeSession(item, "starting", "Starting the session…", &wrote, func(row *store.GafferOutcomeSession) { row.UnsureRequest = "" }))
 				if stepErr == nil && !wrote {
 					stepErr = s.startedNothing(uid, o.ID, item.Key, unsure)
 				}
@@ -2472,7 +2494,7 @@ func (s *Service) runOutcomeSession(ctx context.Context, o store.GafferOutcome, 
 			case unsure != "":
 				note = asked + " was not asked for again: " + reason + " reet cannot tell whether an earlier launch started it. Check the machine once it can be reached: a session that did start is taken up."
 			}
-			after, stepErr := s.outcomeStep(uid, o.ID, setOutcomeSession(item.Key, state, note, &wrote, func(row *store.GafferOutcomeSession) {
+			after, stepErr := s.outcomeStep(uid, o.ID, setOutcomeSession(item, state, note, &wrote, func(row *store.GafferOutcomeSession) {
 				row.UnsureRequest = unsure
 				// An approval was of the merge that was asked for. One known to
 				// have started nothing is asked again, so Try again waits at
@@ -2582,7 +2604,7 @@ func (s *Service) runOutcomeSession(ctx context.Context, o store.GafferOutcome, 
 		if staged {
 			note = "The " + item.Stages[item.Stage].Label() + " stage is under way."
 		}
-		after, err := s.outcomeStep(uid, o.ID, setOutcomeSession(item.Key, "following", note, &wrote, func(row *store.GafferOutcomeSession) {
+		after, err := s.outcomeStep(uid, o.ID, setOutcomeSession(item, "following", note, &wrote, func(row *store.GafferOutcomeSession) {
 			row.ConversationID = cid
 			if row.Stage < len(row.Stages) {
 				row.Stages[row.Stage].ConversationID = cid

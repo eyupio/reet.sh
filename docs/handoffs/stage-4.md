@@ -37,6 +37,7 @@ handoff entry in `log/`, a changelog fragment where a person would notice, merge
 | Follow-up: a later stage that could not start waits for the person | LATER-STAGE-REFUSED-4B | #1451 |
 | Follow-up: a conflict at the merge gate goes back to the code stage | GATE-CONFLICT-4D | #1453 |
 | Follow-up: Gaffer sends back or waits on GitHub's checks after the verify stage | DELIVERY-CHECKS-4 | #1454 |
+| Follow-up: a merge GitHub keeps waiting can be sent back, and waits for the person after an hour | MERGE-WAIT-4D | #1460 |
 | Checkpoint C supervised trial | CHECKPOINT-C-PLAN | Run on 22 and 27 December 2026 (CHECKPOINT-C-RESULTS). Targets met after fixes, one row not run: [results](checkpoint-c.md#results) |
 
 Update this table in the pull request that lands a slice.
@@ -99,8 +100,8 @@ Written at the end of the session that landed 4A-2 to 4C-1b, and brought up to d
 
 - ~~MCP has no "stop the worker" tool (NOT-FOLLOWED-4B).~~ It is `reet_stop_pipeline_worker` (STOP-WORKER-MCP-4B,
   #1291), and "check the machine" is `reet_check_pipeline_launch` (CHECK-MACHINE-MCP-4B, #1289).
-- A check that never finishes keeps its pipeline's merge waiting, with the note naming it; other pipelines carry on
-  (MERGE-GATE-NAMES-4C).
+- ~~A check that never finishes keeps its pipeline's merge waiting, with no way out~~ (MERGE-GATE-NAMES-4C). It can be sent
+  back, and after an hour it is under Waiting for you (MERGE-WAIT-4D).
 - A named check can still be dropped by the machine's 12 KiB answer limit when the named checks alone (with long links)
   fill it; it then reads as not reported and the merge waits, without the cap note (CHECK-CAP-4C). Not seen with GitHub's
   links, which are short.

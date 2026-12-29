@@ -221,12 +221,16 @@ type outcomeRig struct {
 	reply   func(http.ResponseWriter, *http.Request)
 }
 
-func outcomeFixture(t *testing.T) *outcomeRig {
-	t.Helper()
+// Set once, before any test: a service another rig of the same test started reads them.
+func init() {
 	outcomeFollowEvery = 10 * time.Millisecond
 	// A machine that cannot be reached is given up at once, unless a test waits for it.
 	outcomeResumeWait = 0
 	checksEvery = 10 * time.Millisecond
+}
+
+func outcomeFixture(t *testing.T) *outcomeRig {
+	t.Helper()
 	s, st, p := settingsFixture(t)
 	rig := &outcomeRig{}
 	provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

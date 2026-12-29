@@ -91,7 +91,7 @@ To add work to this outcome, answer with a work order whose header carries `cont
   A project folder that is not a git repository has no branch to read, so it always gets the recorded line.
   **`unverified` is not a failure.** It means the report cannot say. The work may be fine; the live view in reet
   settles it. Do not redo work because of `unverified`, and do not call it passed. `needs_work` is a real finding.
-- **Waiting for the person.** What only the person can do next: `Delivery review.` or `Ready to merge.` Do not try to
+- **Waiting for the person.** What only the person can do next: `Delivery review.`, `Ready to merge.`, or `Merge waiting for more than an hour.` with what it waits for. Do not try to
   do it for them.
 - **Waiting for GitHub's checks.** Gaffer decides the delivery when they finish. Nothing is asked of the person or of
   you yet.

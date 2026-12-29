@@ -175,3 +175,33 @@ func TestSteeringAsSeenRefusesAYoloOutcome(t *testing.T) {
 		t.Fatalf("plain send-back: %d %s", code, body)
 	}
 }
+
+// A merge held at its gate is sent back on the Factory page. A page that
+// showed it held is refused once it is not, and a pasted work order says where to go.
+func TestAHeldMergeIsSentBackOnlyWhileItIsHeld(t *testing.T) {
+	st, srv, owner, _, _ := pathwayStart(t)
+	o := steerOutcome(t, st, 1, strings.Repeat("a", 32), false)
+	back := func() (int, string) {
+		return gafferClient(t, owner, srv, "POST", "/api/v2/gaffer/outcomes/"+o.ID+"/sessions/a/back", `{"stage":"code","reason":"Again.","confirmed":true,"heldMerge":true}`)
+	}
+	if code, body := back(); code != 409 || !strings.Contains(body, "The merge is no longer waiting") {
+		t.Fatalf("not held: %d %s", code, body)
+	}
+	at := 0
+	if _, err := st.UpdateGafferOutcomeFor(o.OwnerID, o.ID, o.Revision, func(o *store.GafferOutcome) bool {
+		row := &o.Sessions[0]
+		at = len(row.Stages)
+		row.Stages = append(row.Stages, store.GafferOutcomeStage{Kind: "merge", Tool: row.Stages[0].Tool, State: "pending", RequestID: strings.Repeat("9", 32)})
+		o.State, row.State, row.Stage, row.SessionID, row.ConversationID, row.MergeApproved = "starting", "starting", at, "", "", true
+		return true
+	}); err != nil {
+		t.Fatal(err)
+	}
+	code, _, body := checkWorkOrder(t, owner, srv, "---\nreet: work-order/1\ncontinues: "+o.ID+"\n---\n\n## Send back: Reports / exports / Code\n\nAgain.\n")
+	if code != 200 || !strings.Contains(body, "is waiting to merge, so it cannot be sent back from a pasted work order") {
+		t.Fatalf("pasted: %d %s", code, body)
+	}
+	if code, body := back(); code != 200 {
+		t.Fatalf("held: %d %s", code, body)
+	}
+}

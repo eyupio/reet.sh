@@ -908,3 +908,12 @@ test('the launch trail marks the microVM step only when the outcome uses microVM
   assert.deepEqual(o.outcomeLaunchTrail([at('failed', 'Not started.', 'failed')], 'settled', true), { vm: 'failed', start: 'failed' })
   assert.deepEqual(o.outcomeLaunchTrail([at('following', 'The code stage is under way.', 'ready')], 'settled', true), { vm: 'done', start: 'done' })
 })
+
+test('a merge is held only at its merge stage with nothing asked for', () => {
+  const piece = { state: 'waiting', stage: 1, stages: [{ kind: 'code' }, { kind: 'merge' }] }
+  assert.equal(o.mergeHeld({ state: 'starting' }, piece), true)
+  assert.equal(o.mergeHeld({ state: 'starting' }, { ...piece, state: 'starting' }), true)
+  assert.equal(o.mergeHeld({ state: 'stopped' }, piece), false)
+  for (const other of [{ stage: 0 }, { sessionId: 's' }, { unsureRequest: 'r' }, { state: 'following' }, { state: 'advancing' }]) assert.equal(o.mergeHeld({ state: 'starting' }, { ...piece, ...other }), false, JSON.stringify(other))
+  assert.deepEqual(o.pipelineStatus({ state: 'starting', mergeHeldSince: 1 }, false), { label: 'Merge waiting', tone: 'you' })
+})

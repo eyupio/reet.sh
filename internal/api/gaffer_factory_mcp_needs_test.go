@@ -332,3 +332,19 @@ func TestADeliveryThatWaitsForChecksDoesNotNeedThePerson(t *testing.T) {
 		t.Fatalf("once it is the person's: %+v", row)
 	}
 }
+
+// A merge GitHub has held for over an hour is the person's to look at, and
+// its need says what it waits for, not what to do about it.
+func TestAMergeHeldForOverAnHourNeedsThePerson(t *testing.T) {
+	o := store.GafferOutcome{State: "starting", Sessions: []store.GafferOutcomeSession{{Key: "a", State: "starting", Note: "Ready to merge. Waiting for the check “deploy” to finish on the commit you accepted."}}}
+	if row := mcpOutcomeRow(o, nil); row["needs_you"] != nil || row["progress"] != "working" {
+		t.Fatalf("within the hour: %+v", row)
+	}
+	o.Sessions[0].MergeHeldSince = 1
+	if row := mcpOutcomeRow(o, nil); row["needs_you"] != true || row["progress"] != "waiting_for_you" {
+		t.Fatalf("after it: %+v", row)
+	}
+	if got := mcpNeeds(o, o.Sessions[0], nil); got != "its merge has waited over an hour: Waiting for the check “deploy” to finish on the commit you accepted." {
+		t.Fatal(got)
+	}
+}

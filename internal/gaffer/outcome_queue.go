@@ -39,7 +39,7 @@ func (s *Service) takePlace(ctx context.Context, o store.GafferOutcome, item sto
 	if limit < 1 {
 		// One that waited, for a machine that was away say, is no longer in line.
 		if item.Place == "waiting" || item.Place == "plan" {
-			_, err := s.outcomeStep(uid, o.ID, setOutcomeSession(item.Key, item.State, item.Note, &waited, func(row *store.GafferOutcomeSession) { row.Place, row.Next, row.PlanResets = "", 0, 0 }))
+			_, err := s.outcomeStep(uid, o.ID, setOutcomeSession(item, item.State, item.Note, &waited, func(row *store.GafferOutcomeSession) { row.Place, row.Next, row.PlanResets = "", 0, 0 }))
 			return err == nil && waited, err == nil
 		}
 		return true, true
@@ -74,7 +74,7 @@ func (s *Service) takePlace(ctx context.Context, o store.GafferOutcome, item sto
 		if item.Place == "held" {
 			return true, true
 		}
-		_, err := s.outcomeStep(uid, o.ID, setOutcomeSession(item.Key, item.State, item.Note, &wrote, func(row *store.GafferOutcomeSession) { row.Place, row.Next, row.PlanResets = "held", 0, 0 }))
+		_, err := s.outcomeStep(uid, o.ID, setOutcomeSession(item, item.State, item.Note, &wrote, func(row *store.GafferOutcomeSession) { row.Place, row.Next, row.PlanResets = "held", 0, 0 }))
 		return err == nil && wrote, err == nil
 	}
 	note = "Waiting for its turn: your Factory crew lets " + strconv.Itoa(limit) + " pipelines work at once on this machine. This starts by itself when one finishes or waits for you."
@@ -244,7 +244,9 @@ func (s *Service) waitInLine(ctx context.Context, o store.GafferOutcome, item st
 		note = "You had this start next. " + note
 	}
 	if wrote := false; item.Place != place || item.Note != note || item.PlanResets != resets {
-		if _, err := s.outcomeStep(o.OwnerID, o.ID, setOutcomeSession(item.Key, "waiting", note, &wrote, func(row *store.GafferOutcomeSession) { row.Place, row.PlanResets = place, resets })); err != nil {
+		if _, err := s.outcomeStep(o.OwnerID, o.ID, setOutcomeSession(item, "waiting", note, &wrote, func(row *store.GafferOutcomeSession) {
+			row.Place, row.PlanResets, row.MergeHeldSince = place, resets, 0 // In line it does not wait for GitHub.
+		})); err != nil {
 			return false
 		}
 	}

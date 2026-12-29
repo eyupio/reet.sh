@@ -120,6 +120,10 @@ func (s *Service) dropStageEffort(o store.GafferOutcome, key string, at int, kin
 			if row.Key != key || row.Stage != at || at >= len(row.Stages) || row.SessionID != "" || !controllerHolds(row.State) || row.Stages[at].RequestID != from {
 				continue
 			}
+			// The machine started nothing, so a merge the person has since held back is not asked for again.
+			if request != "" && row.Stages[at].Kind == "merge" && !mergeWanted(*o, *row) {
+				return false
+			}
 			if effort != "" {
 				row.Stages[at].Effort = instead
 				if row.Stages[at].EffortNotOffered == "" {

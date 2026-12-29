@@ -256,10 +256,17 @@ func (r *outcomeRig) atRest(t *testing.T, id string) {
 	}
 }
 
+// stop stops the outcome as read. A supervisor at work may write it in between, and then it is read again, as the page does.
 func (r *outcomeRig) stop(t *testing.T, id string) {
 	t.Helper()
-	if _, err := r.s.StopOutcome(r.p.UserID, id, mustOutcome(t, r, id).Revision); err != nil {
-		t.Fatal(err)
+	for {
+		_, err := r.s.StopOutcome(r.p.UserID, id, mustOutcome(t, r, id).Revision)
+		if err == nil {
+			return
+		}
+		if !errors.Is(err, store.ErrGafferOutcomeBusy) {
+			t.Fatal(err)
+		}
 	}
 }
 

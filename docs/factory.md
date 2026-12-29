@@ -115,9 +115,10 @@ Under the line are the backups, folded until you open them:
   why. Balancing moves a stage to a backup only when the first choice's plan figures are less than six hours old and
   low, the backup is signed in, and, if it has figures, has more of its plan left. A backup on the same agent shares
   that agent's plan, so it is not balanced onto. A backup whose own figures are old or absent takes over without a
-  comparison, and is not something to look at. After a usage limit the next backup is tried whatever its sign-in, so one
-  whose agent is not on the machine or is not signed in is still tried and is likely to be refused there; that is
-  something to look at, and the folded line counts it. Backups that fail for the same reason are said together, and a
+  comparison, and is not something to look at. A backup whose agent is not on the machine is passed
+  over, both when a plan runs low and after a usage limit. After a usage limit the next backup is tried whatever its
+  sign-in, so one that is not signed in is likely to be refused there. Both are something to look at, and the folded
+  line counts them. Backups that fail for the same reason are said together, and a
   backup on the first choice's own agent is not said again when that agent's missing sign-in already is.
 
 Sign-ins are read from the machine's last answer even when the latest read could not be made; only that read is then
@@ -628,7 +629,7 @@ when the plan resets if the machine reports that, and starts by itself then. It 
 another agent goes on. **Start it anyway** in its Details starts that stage without waiting.
 
 reet waits only when it is sure: figures less than six hours old show 0% left for the stage's own model, and for each
-backup it has still to try. An agent without plan figures, such as one on an API key, starts as before, and so does an
+backup it has still to try that the machine can run. An agent without plan figures, such as one on an API key, starts as before, and so does an
 OpenCode model that is not on the Go plan. A pipeline in a microVM goes by the sign-ins in that microVM, so it is made
 first. When an agent stops at its usage limit, reet asks the machine for new figures before it starts the next stage
 there; if the machine does not answer, that stage starts as before. A stage that has already stopped is
@@ -721,8 +722,14 @@ Under that sentence an **Evidence** line says where the stop was read from and h
 report, with its time, or "not verified" when the report carries none. It also says whether the backup is known to
 exist: "The backup is …" only when the stage's machine lists the backup's agent as set up there (this says nothing
 about what its plan has left), "The saved backup is …" with "Backup availability not verified" when the machine could
-not be asked, and, when the machine lacks the agent, that it will not be tried, with **Choose another model** as the
-only action. Nothing is ever started in place of a backup that cannot run.
+not be asked, and, when the machine lacks the agent, that it cannot be used now, with **Choose another model** as the
+only action. Your **Continue with the backup** never starts another in place of a backup that cannot run.
+
+Where **Gaffer decides**, it carries on by itself once, with the first backup the machine can run. When it can run none,
+nothing is started, the stopped session stays open and the stage waits for you. If the machine reports one of them while
+the stage still waits, the stage moves to it then, without comparing plans. To stay on the same agent, open the stage and
+choose **Restart this stage**: it waits for the plan when the machine's figures show nothing left, and otherwise starts
+again at once. While the machine is away nothing is moved. One that never said what it can run is not judged.
 
 Both buttons check again when you press them. If the worker has been written to since and is working again, if the
 stage has moved on to another session, or if the backup cannot be started, the pipeline says so, nothing is started and

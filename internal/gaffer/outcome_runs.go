@@ -1078,7 +1078,7 @@ func (s *Service) outcomeView(o store.GafferOutcome) store.GafferOutcome {
 		}
 		if piece.State == "following" && piece.WorkDir != "" && piece.Stage < len(piece.Stages) {
 			stage := &piece.Stages[piece.Stage]
-			if backup := nextUsageBackup(*stage); backup != nil {
+			if backup := nextUsageBackup(*stage, laterSpares(*stage)); backup != nil {
 				stage.NextUsageBackup = agentWords(*backup)
 			}
 		}
@@ -2244,7 +2244,7 @@ func (s *Service) runOutcomeSession(ctx context.Context, o store.GafferOutcome, 
 		// plan is running low and the backup's has more left. A launch that
 		// was asked for and not answered is left on what it was asked on.
 		if item.SessionID == "" && item.UnsureRequest == "" {
-			if next, changed := s.balanceStage(o, stage); changed {
+			if next, changed := s.balanceStage(o, item, stage); changed {
 				at := item.Stage
 				if _, err := s.outcomeStep(uid, o.ID, func(o *store.GafferOutcome) bool {
 					for i := range o.Sessions {

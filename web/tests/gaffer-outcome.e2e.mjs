@@ -1457,7 +1457,7 @@ try {
         const {w,row,causes,summary,approve}=await planWith(width,theme,{crew:crewOf({light:{tool:'claude',model:'',effort:''}}),later:gone})
         try{
           await expect(causes).toHaveCount(1)
-          await expect(causes.first()).toContainText('Look at · Heavy crew, used by Review. Backup 1, OpenCode: OpenCode is not on workshop. It is still tried after a usage limit, and is likely to be refused there.')
+          await expect(causes.first()).toContainText('Look at · Heavy crew, used by Review. Backup 1, OpenCode: OpenCode is not on workshop. A stage moves to it only if its machine has it by then.')
           await expect(summary).toHaveText('Launch readiness on workshop. ! 5 of 6 stages ready, 1 to look at.')
           const review=row('review')
           await expect(backupsOf(review)).not.toHaveAttribute('open','')

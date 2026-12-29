@@ -228,9 +228,7 @@ func TestALaunchedTemplateIsItsPlanWithTheCrewOfTheMoment(t *testing.T) {
 		}
 	}
 	// An account starts three at a time.
-	if _, err = r.s.StopOutcome(r.p.UserID, older.ID, mustOutcome(t, r, older.ID).Revision); err != nil {
-		t.Fatal(err)
-	}
+	r.stop(t, older.ID)
 	onYolo.RequestID, onYolo.YoloMerge = strings.Repeat("a", 32), true
 	yolo, _, err := r.s.LaunchTemplate(r.p.UserID, saved.ID, onYolo, approved)
 	if err != nil {

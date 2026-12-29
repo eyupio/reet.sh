@@ -25,7 +25,7 @@ func (s *Service) planUsedUp(o store.GafferOutcome, item store.GafferOutcomeSess
 }
 
 // usedUp is planUsedUp on the figures at hand. It answers "" unless the stage's
-// choice and every backup still to try have fresh figures at nothing left: one
+// choice and every backup still to try that the machine can run have fresh figures at nothing left: one
 // without figures is tried, so work that has one starts as it always did.
 func (s *Service) usedUp(o store.GafferOutcome, item store.GafferOutcomeSession) (note string, resets int64) {
 	if needsVM(o, item) || item.PlanAnyway != "" && item.PlanAnyway == launchRequest(item) {
@@ -36,12 +36,12 @@ func (s *Service) usedUp(o store.GafferOutcome, item store.GafferOutcomeSession)
 		stage := item.Stages[item.Stage]
 		choices[0] = store.GafferStageAgent{Tool: stage.Tool, Model: stage.Model, Provider: stage.Provider}
 		if stage.UsageFailover {
-			choices = append(choices, laterSpares(stage)...)
+			choices = append(choices, s.runnable(o, item, laterSpares(stage))...)
 		} else {
 			if stage.First != nil {
 				choices[0] = *stage.First
 			}
-			choices = append(choices, store.Spares(stage.Backup, stage.More)...)
+			choices = append(choices, s.runnable(o, item, store.Spares(stage.Backup, stage.More))...)
 		}
 	}
 	machine, _, _ := o.MachineFor(item)

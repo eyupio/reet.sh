@@ -130,7 +130,7 @@ try{
   }finally{await w.context.close()}}
  {const f=limitFixture('Codex (gpt-backup)','unavailable'),w=await openWorkspace(browser,{width:1280,height:900,routes:f.routes})
   try{await open(w,'/factory')
-   await expect(waiting(w.page)).toContainText('Codex (gpt-backup) is not set up on this stage’s machine, so it will not be tried')
+   await expect(waiting(w.page)).toContainText('Codex (gpt-backup) is not set up on this stage’s machine, so it cannot be used now')
    await expect(waiting(w.page)).toContainText('The backup’s agent is not set up on this stage’s machine.')
    await expect(w.page.getByRole('button',{name:/Continue with the backup/})).toHaveCount(0)
    await expect(w.page.getByRole('button',{name:/^Choose another model/}).first()).toBeVisible()

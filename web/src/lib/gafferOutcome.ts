@@ -984,7 +984,7 @@ export function usageLimitWhy(stage: NonNullable<WaitingPiece['stages']>[number]
   // and one the machine lacks is not offered, because nothing else is tried in its place.
   const spare = stage.nextUsageBackup
   const backup = !spare ? none
-    : stage.nextUsageBackupState === 'unavailable' ? `${spare} is not set up on this stage’s machine, so it will not be tried; choose another model to carry on in the same folder and branch.`
+    : stage.nextUsageBackupState === 'unavailable' ? `${spare} is not set up on this stage’s machine, so it cannot be used now; choose another model to carry on in the same folder and branch.`
     : stage.nextUsageBackupState === 'available' ? `The backup is ${spare}. ${carry}`
     : `The saved backup is ${spare}. ${carry}`
   // The buttons say what each choice does; this says what happened. usageFailover is also set when the person chose the

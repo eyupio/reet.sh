@@ -596,6 +596,26 @@ func TestStartMatrixContinuation(t *testing.T) {
 	sameDifferences(t, "the added pipeline's create New Factory outcome and MCP sent", differences(viewOf(viaHTTP.create), viewOf(viaMCP.create)), nil)
 }
 
+// A stage changed or added on the page, on an agent the machine cannot chat with, is refused with the start's own code.
+func TestStartMatrixStageAgentUnavailable(t *testing.T) {
+	t.Parallel()
+	m := newStartMatrix(t)
+	o := stageAPIOutcome(t, m.st, []store.GafferOutcomeStage{{Kind: "code", Tool: "opencode"}, {Kind: "pr", Tool: "opencode"}}, "following", 0)
+	o, err := m.st.UpdateGafferOutcomeFor(m.uid, o.ID, o.Revision, func(o *store.GafferOutcome) bool { o.AgentID = m.project.Host; return true })
+	if err != nil {
+		t.Fatal(err)
+	}
+	stage := map[string]any{"revision": o.Revision, "worker": map[string]any{"tool": "claude"}}
+	path := "/api/v2/gaffer/outcomes/" + o.ID + "/sessions/a/stages"
+	if status, _, out := m.do(t, m.cookie, "POST", path+"/1", stage); status != 422 || !strings.Contains(out, "agent_unavailable") || !strings.Contains(out, "The stage was left as it was.") {
+		t.Errorf("a stage changed: %d %s", status, out)
+	}
+	stage["kind"] = "review"
+	if status, _, out := m.do(t, m.cookie, "POST", path, stage); status != 422 || !strings.Contains(out, "agent_unavailable") || !strings.Contains(out, "No stage was added.") {
+		t.Errorf("a stage added: %d %s", status, out)
+	}
+}
+
 // The saved crew puts a stage on an agent the machine cannot chat with: every check, start and add says so, in the
 // same words, before anything is saved.
 func TestStartMatrixCrewAgentUnavailable(t *testing.T) {

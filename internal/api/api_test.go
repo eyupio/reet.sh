@@ -98,10 +98,16 @@ func quickPost(t *testing.T, client *http.Client, srv *httptest.Server, query, a
 	return resp.StatusCode, string(b)
 }
 
-func deadFetcher(t *testing.T) meta.Fetcher {
-	dead := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { http.Error(w, "x", 500) }))
-	t.Cleanup(dead.Close)
-	return meta.Fetcher{Client: dead.Client(), PageBase: dead.URL + "/"}
+// deadSite answers every request with a 500 and no network: a test on fake time cannot have a listener, which holds the
+// clock still.
+type deadSite struct{}
+
+func (deadSite) RoundTrip(r *http.Request) (*http.Response, error) {
+	return &http.Response{StatusCode: 500, Header: http.Header{}, Body: http.NoBody, Request: r}, nil
+}
+
+func deadFetcher(*testing.T) meta.Fetcher {
+	return meta.Fetcher{Client: &http.Client{Transport: deadSite{}}, PageBase: "http://dead.invalid/"}
 }
 
 func do(t *testing.T, srv *httptest.Server, method, path, body string, hdr ...string) (int, string) {

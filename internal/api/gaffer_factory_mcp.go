@@ -1030,7 +1030,9 @@ func (s *server) runMCPFactory(ctx context.Context, access mcpAccess, name strin
 		}
 		o, err = s.gafferProviders.SetPipelineAutoMerge(uid, id, key, false, false)
 		mergedItself := slices.ContainsFunc(was.Sessions, func(p store.GafferOutcomeSession) bool { return p.Key == key && p.AutoMerge })
-		stillApproved = slices.ContainsFunc(o.Sessions, func(p store.GafferOutcomeSession) bool { return p.Key == key && p.MergeApproved && p.Moving() })
+		stillApproved = slices.ContainsFunc(o.Sessions, func(p store.GafferOutcomeSession) bool {
+			return p.Key == key && p.MergeApproved && (p.Moving() || gaffer.Uncertain(p))
+		})
 		if stillApproved && !mergedItself {
 			applied, unchanged = false, mergeStands
 		}

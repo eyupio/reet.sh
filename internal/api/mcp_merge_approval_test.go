@@ -220,6 +220,7 @@ func TestMCPWaitDoesNotClaimToWithdrawAnApproval(t *testing.T) {
 		applied        bool
 		says, not      []string
 	}{
+		"approved, launch not answered":  {"unfollowed", true, false, false, []string{"Nothing was changed: ", stands}, []string{off}},
 		"approved":                       {"starting", true, false, false, []string{"Nothing was changed: ", stands}, []string{off}},
 		"approved and merging by itself": {"starting", true, true, true, []string{off, stands}, []string{"Nothing was changed"}},
 		"merging by itself":              {"starting", false, true, true, nil, []string{off, stands}},
@@ -228,6 +229,9 @@ func TestMCPWaitDoesNotClaimToWithdrawAnApproval(t *testing.T) {
 		id++
 		o := factoryRecord(t, s, user.ID, fmt.Sprint(id), c.state, func(p *store.GafferOutcomeSession) {
 			p.Stage, p.UpdatedAt, p.MergeApproved, p.AutoMerge = 1, 5000, c.approved, c.auto
+			if c.state == "unfollowed" {
+				p.UnsureRequest = "asked"
+			}
 		})
 		// A pipeline is starting only in an outcome that is, and only three may be: each is settled again below.
 		becomes := func(state string) {

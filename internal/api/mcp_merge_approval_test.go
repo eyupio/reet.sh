@@ -206,3 +206,78 @@ func TestMCPMergeApprovalIsAllowedOnlyFromASignedInBrowser(t *testing.T) {
 		t.Fatal("the browser's approval was not recorded")
 	}
 }
+
+// Making a pipeline wait does not withdraw an approval already given, and the answer says so instead of claiming it.
+func TestMCPWaitDoesNotClaimToWithdrawAnApproval(t *testing.T) {
+	t.Parallel()
+	s, user, _ := factoryMCPFixture(t)
+	bearer := mcpAccess{User: user, Connection: store.MCPConnection{ID: 2, Name: "manager", Scope: "write", Kind: "bearer"}}
+	const stands, off = "this merge was already approved", "It no longer merges by itself"
+	id := 0
+	for name, c := range map[string]struct {
+		state          string
+		approved, auto bool
+		applied        bool
+		says, not      []string
+	}{
+		"approved":                       {"starting", true, false, false, []string{"Nothing was changed: ", stands}, []string{off}},
+		"approved and merging by itself": {"starting", true, true, true, []string{off, stands}, []string{"Nothing was changed"}},
+		"merging by itself":              {"starting", false, true, true, nil, []string{off, stands}},
+		"approved, then stopped":         {"cancelled", true, false, true, nil, []string{off, stands}},
+	} {
+		id++
+		o := factoryRecord(t, s, user.ID, fmt.Sprint(id), c.state, func(p *store.GafferOutcomeSession) {
+			p.Stage, p.UpdatedAt, p.MergeApproved, p.AutoMerge = 1, 5000, c.approved, c.auto
+		})
+		// A pipeline is starting only in an outcome that is, and only three may be: each is settled again below.
+		becomes := func(state string) {
+			t.Helper()
+			now, err := s.st.GafferOutcomeFor(user.ID, o.ID)
+			if err == nil {
+				_, err = s.st.UpdateGafferOutcomeFor(user.ID, o.ID, now.Revision, func(o *store.GafferOutcome) bool { o.State = state; return true })
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+		}
+		if c.state == "starting" {
+			becomes("starting")
+		}
+		out, err := s.executeMCPFactory(context.Background(), bearer, "reet_set_pipeline_merge", map[string]any{"outcome_id": o.ID, "pipeline": "a"})
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		note := out["note"].(string)
+		for _, want := range c.says {
+			if !strings.Contains(note, want) {
+				t.Errorf("%s: %q does not say %q", name, note, want)
+			}
+		}
+		for _, not := range c.not {
+			if strings.Contains(note, not) {
+				t.Errorf("%s: %q says %q", name, note, not)
+			}
+		}
+		now, err := s.st.GafferOutcomeFor(user.ID, o.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if p := now.Sessions[0]; out["applied"] != c.applied || p.MergeApproved != c.approved || p.AutoMerge {
+			t.Errorf("%s: applied %v, pipeline %+v", name, out["applied"], p)
+		}
+		events, err := s.st.ListEvents(100, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		logged := 0
+		for _, e := range events {
+			if e.Action == "mcp-factory-control" && strings.Contains(e.Detail, o.ID) {
+				logged++
+			}
+		}
+		if logged != map[bool]int{true: 1}[c.applied] {
+			t.Errorf("%s: logged %d times", name, logged)
+		}
+		becomes("settled")
+	}
+}

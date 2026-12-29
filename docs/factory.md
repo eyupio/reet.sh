@@ -905,7 +905,8 @@ yourself. If auto-merge is on for the pull
 request on GitHub, turn it off there first, or GitHub can still merge what is there now.
 
 After an hour the pipeline moves to **Waiting for you** as **Merge waiting**, and says what it waits for. The merge still
-goes ahead by itself if the wait ends. A pipeline in line for its machine or its plan is not shown as **Merge waiting**:
+goes ahead by itself if the wait ends. After the first minute reet asks GitHub about once a minute, so the merge can
+start up to a minute later. A pipeline in line for its machine or its plan is not shown as **Merge waiting**:
 it says so itself.
 
 **Send back** from **Ready to merge** also clears the
@@ -982,6 +983,9 @@ pipeline's page, says which.
   With acceptance criteria, the merge waits for a check still running, and a failing check, an open thread or a conflict
   found before it starts sends the pipeline back to its code stage or to your review (see
   [Delivery review](#delivery-review)).
+  If you merge the pull request on GitHub yourself while the pipeline waits there, reet notices, usually within about a
+  minute (longer with many pipelines at **Ready to merge**), and moves it on, as long as what merged is the commit in its
+  folder. If you had not accepted that commit, it goes to your delivery review instead.
 - **By itself when green**, chosen under **Merge** when you approve the plan, lets the agent merge under the same three
   conditions without stopping. That choice starts from **Let new pipelines merge by themselves** in Gaffer settings, which is off by default.
 - Choosing the other one there changes that pipeline, until it is ready to merge.
@@ -1176,7 +1180,7 @@ reads need a writer account; the rest also need a management connection.
 - `reet_retry_pipeline` tries a pipeline that did not start, or stopped, again. One that is not sure it started is checked first.
 - `reet_check_pipeline_launch` is **Check the machine** for a pipeline that is not sure it started: it reads what the machine reported and changes nothing there.
 - `reet_stop_pipeline_worker` is **Stop the worker** for a pipeline that is **Not followed**: it ends that session on the machine, history kept, and changes nothing else. It needs a `request_id`, `confirm` and your permission; see below.
-- `reet_set_pipeline_merge` makes a pipeline wait for your approval before merging. It cannot do the opposite.
+- `reet_set_pipeline_merge` makes a pipeline wait for your approval before merging. It cannot do the opposite. It does not withdraw an approval already given, and says so. Sending the pipeline back before the merge starts does.
 - `reet_set_pipeline_stage` changes the agent, model and effort of one stage that has not started, or of the stage in hand for its next start, as the stage panel does. It needs your permission to choose the crew (see below), `seen_updated_at` from the read it is made on, and an agent, model and effort the project's machine can run. A stage that is done, one of a pathway, and an outcome on YOLO (unless this connection controls it) are refused. At one part of a split stage, pass `part`: only that part changes.
 - `reet_choose_stage_skill` gives one stage that is not done a skill from `reet_recommend_skills`, or takes one off, as **Use for this stage** and remove do on the Factory page; the stage in hand takes it for its next start, and `part` names the part of a split stage. It needs your permission to choose the crew (see above), `seen_updated_at` from the read it is made on, at most two skills a stage, and a skill that can be loaded. A stage that is done, an archived outcome or pipeline and an outcome on YOLO (unless this connection controls it) are refused.
 - `reet_approve_pipeline_merge` records your approval for a pipeline that is Ready to merge. The connection needs your permission to approve merges; see below.
@@ -1234,8 +1238,8 @@ the outcome, the approval is withdrawn: **Try again** brings the pipeline back t
 - A tier has at most three backups.
 - Gaffer takes at most three decisions on a stage.
 - Gaffer follows at most ten sessions at once, so a plan with more pipelines than it has room for is not approved.
-- At most three outcomes may be starting at once, and thirty open with pipelines still to start, those that only wait
-  their turn included.
+- At most three outcomes may be starting at once. One that only waits, for its turn or for GitHub before a merge, does
+  not count, but at most thirty may be open with pipelines still to start.
 - With **Have Gaffer report across this outcome by itself** ticked, Gaffer reports at most six times for an outcome
   and never within ten minutes of the last.
 - An account keeps its thirty newest outcomes. An older one is dropped only when nothing in it is still moving.

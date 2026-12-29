@@ -914,6 +914,9 @@ func (s *server) runMCPFactory(ctx context.Context, access mcpAccess, name strin
 	// applied says whether the call changed anything; a control that found
 	// nothing to do says so, with why, instead of reporting a change.
 	applied, unchanged := true, "this outcome had already finished"
+	// Said when a pipeline is made to wait once its merge was approved.
+	const mergeStands = "this merge was already approved, and waiting does not withdraw that or stop it. Sending the pipeline back before the merge starts does"
+	stillApproved := false
 	switch name {
 	case "reet_start_outcome":
 		// A start that was not answered is asked again, and must not start a
@@ -1021,7 +1024,16 @@ func (s *server) runMCPFactory(ctx context.Context, access mcpAccess, name strin
 		if mode := str("mode"); mode != "" && mode != "wait" {
 			return nil, errors.New("Over MCP a pipeline can only be made to wait for approval. Letting it merge by itself is set on the Factory page.")
 		}
+		was, rerr := s.gafferProviders.Outcome(uid, id)
+		if rerr != nil {
+			return nil, rerr
+		}
 		o, err = s.gafferProviders.SetPipelineAutoMerge(uid, id, key, false, false)
+		mergedItself := slices.ContainsFunc(was.Sessions, func(p store.GafferOutcomeSession) bool { return p.Key == key && p.AutoMerge })
+		stillApproved = slices.ContainsFunc(o.Sessions, func(p store.GafferOutcomeSession) bool { return p.Key == key && p.MergeApproved && p.Moving() })
+		if stillApproved && !mergedItself {
+			applied, unchanged = false, mergeStands
+		}
 	case "reet_approve_pipeline_merge":
 		// An approval is of the pipeline as the caller read it. One that has
 		// changed since (sent back and done again, say) is different work, so
@@ -1187,6 +1199,9 @@ func (s *server) runMCPFactory(ctx context.Context, access mcpAccess, name strin
 		s.gafferProviders.ControllerActed(uid, id, key, access.Connection.ID)
 	}
 	note := mcpOutcomeMore
+	if stillApproved {
+		note = "It no longer merges by itself, but " + mergeStands + ". " + note
+	}
 	if name == "reet_choose_stage_skill" {
 		if str("action") == "remove" {
 			note = "The skill was taken off this stage. " + note

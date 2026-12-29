@@ -1643,6 +1643,21 @@ type mergeHolds map[string]time.Time
 
 type mergeHoldsKey struct{}
 
+// mergeAsked reports whether GitHub was asked about this held merge less than
+// checksEvery ago, and otherwise notes that it is asked now.
+func mergeAsked(ctx context.Context, item store.GafferOutcomeSession) bool {
+	held, ok := ctx.Value(mergeHoldsKey{}).(mergeHolds)
+	if !ok {
+		return false
+	}
+	at := "github " + item.Key
+	if time.Now().Before(held[at]) {
+		return true
+	}
+	held[at] = time.Now().Add(checksEvery)
+	return false
+}
+
 // pipelineStage reports whether this conversation's goal is the stage in hand
 // of a pipeline. It reads the store only.
 func (s *Service) pipelineStage(uid int64, conversation string) bool {
@@ -2126,6 +2141,10 @@ func (s *Service) runOutcomeSession(ctx context.Context, o store.GafferOutcome, 
 			}
 			if note, resets := s.planUsedUp(o, item); note != "" {
 				return s.waitInLine(ctx, o, item, "plan", note, resets)
+			}
+			// GitHub is asked about a held merge once every checksEvery; what the person does is still seen at every look.
+			if item.MergeHeldSince > 0 && time.Since(time.UnixMilli(item.MergeHeldSince)) > checksEvery && mergeAsked(ctx, item) {
+				return passOver(ctx, item.Key, outcomeFollowEvery)
 			}
 		}
 		// A merge stage that already ran a session may have merged before it

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -395,5 +396,213 @@ func TestAMergeDuringDeliveryReviewKeepsItsEvidenceAndFinishesOnAccept(t *testin
 	item.Stages = []store.GafferOutcomeStage{{Kind: "code", StartedAt: merged.MergedAt + 1}}
 	if mergedAndLeft(terminalproto.InspectResult{Branch: "main", Pull: merged}, item) {
 		t.Fatal("work sent back after the merge was read as merged")
+	}
+}
+
+// toReadyToMerge runs an outcome's first pipeline until its merge waits for the person, its delivery accepted if it has criteria.
+func toReadyToMerge(t *testing.T, r *outcomeRig, in OutcomeInput) (id string, launches int) {
+	t.Helper()
+	o, err := r.s.CreateOutcome(r.p.UserID, in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for {
+		p := r.piece(t, o.ID, func(p store.GafferOutcomeSession) bool {
+			return isFollowed(p) || p.State == "delivery_review" || p.State == "ready_to_merge"
+		})
+		switch p.State {
+		case "ready_to_merge":
+			return o.ID, len(r.starter.asked())
+		case "delivery_review":
+			if _, _, _, _, err := r.s.DecideDelivery(t.Context(), r.p.UserID, o.ID, "a", decisionFor(r.evidenced(t, o.ID, r.review(t, o.ID), 100), "accept", 1)); err != nil {
+				t.Fatal(err)
+			}
+		default:
+			r.s.stageHandedOver(r.p.UserID, p.ConversationID, "Done.", "gaffer")
+		}
+		r.piece(t, o.ID, func(now store.GafferOutcomeSession) bool { return now.State != p.State || now.Stage != p.Stage })
+	}
+}
+
+// githubHas is a folder at one commit whose pull request GitHub has in the given state at another.
+func githubHas(folder, head, state string) func(string, bool) (terminalproto.InspectResult, error) {
+	pull := mergedPullResult(head, state, 0)
+	if state == "MERGED" {
+		pull.MergedAt = time.Now().UnixMilli()
+	}
+	return func(_ string, github bool) (terminalproto.InspectResult, error) {
+		got := baseWork(github, pull)
+		got.Head = folder
+		return got, nil
+	}
+}
+
+// The person merges on GitHub instead of approving the merge: the pipeline moves on, starts no merge session, and calls
+// only what was accepted accepted.
+func TestAMergeMadeByHandAtReadyToMerge(t *testing.T) {
+	later := strings.Repeat("b", 40)
+	for name, c := range map[string]struct {
+		criteria, known, reworded bool
+		folder, head, state, want string
+	}{
+		"no criteria":                         {folder: fixedHead, head: fixedHead, state: "MERGED", want: "done"},
+		"no criteria, pull request known":     {known: true, folder: fixedHead, head: fixedHead, state: "MERGED", want: "done"},
+		"accepted":                            {criteria: true, folder: fixedHead, head: fixedHead, state: "MERGED", want: "done"},
+		"accepted, pull request known":        {criteria: true, known: true, folder: fixedHead, head: fixedHead, state: "MERGED", want: "done"},
+		"at a commit nobody accepted":         {criteria: true, folder: later, head: later, state: "MERGED", want: "delivery_review"},
+		"criteria reworded since":             {criteria: true, reworded: true, folder: fixedHead, head: fixedHead, state: "MERGED", want: "delivery_review"},
+		"merged at a commit it does not have": {criteria: true, folder: fixedHead, head: later, state: "MERGED", want: "ready_to_merge"},
+		"still open":                          {criteria: true, folder: fixedHead, head: fixedHead, state: "OPEN", want: "ready_to_merge"},
+		"closed without merging":              {criteria: true, folder: fixedHead, head: fixedHead, state: "CLOSED", want: "ready_to_merge"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := outcomeFixture(t)
+			r.s.StartGoalSupervisor()
+			in := pipelineInput(r, false)
+			if c.criteria {
+				in = deliveryInput(r, false)
+			}
+			id, launches := toReadyToMerge(t, r, in)
+			r.settle(t, id)
+			r.change(t, id, func(o *store.GafferOutcome) {
+				if c.known {
+					o.Sessions[0].PullNumber = 7
+				}
+				if c.reworded {
+					o.Sessions[0].Criteria[0].Text, o.Sessions[0].CriteriaRevision = "Another.", o.Sessions[0].CriteriaRevision+1
+				}
+			})
+			r.setWork(githubHas(c.folder, c.head, c.state))
+			log := recordAudit(r.s)
+			r.s.reconcileMerged(t.Context())
+			p := r.piece(t, id, func(p store.GafferOutcomeSession) bool { return p.State == c.want })
+			r.startsNothingMore(t, launches)
+			if p.PullNumber != 7 || p.MergeApproved {
+				t.Fatalf("%+v", p)
+			}
+			switch c.want {
+			case "done":
+				if p.Stages[p.Stage].Kind != "merge" || p.Stages[p.Stage].ClosedBy != "github" || log.count("gaffer-pipeline-done") != 1 {
+					t.Fatalf("%+v, logged %v", p, log.lines())
+				}
+			case "delivery_review":
+				if p.DeliveryAccepted || p.Note != deliveryMergedUnreviewedNote || log.count("gaffer-pipeline-waiting-delivery") != 1 {
+					t.Fatalf("%+v, logged %v", p, log.lines())
+				}
+			default:
+				if p.Note != mergeWaitNote(p) || p.DeliveryAccepted != c.criteria || len(log.lines()) != 0 {
+					t.Fatalf("%+v, logged %v", p, log.lines())
+				}
+			}
+		})
+	}
+}
+
+// A pipeline that waits for one merged by hand starts once it is done, and not while what merged is still to be reviewed.
+func TestAPipelineWaitingForAHandMergedOneStartsOnce(t *testing.T) {
+	for _, accepted := range []bool{true, false} {
+		r := outcomeFixture(t)
+		r.s.StartGoalSupervisor()
+		in := deliveryInput(r, false)
+		in.Sessions = append(in.Sessions, OutcomeSession{Title: "Second", Prompt: "Do the second.", After: in.Sessions[0].Title})
+		id, launches := toReadyToMerge(t, r, in)
+		head := fixedHead
+		if !accepted {
+			head = strings.Repeat("b", 40)
+		}
+		r.setWork(githubHas(head, head, "MERGED"))
+		r.s.reconcileMerged(t.Context())
+		if accepted {
+			r.at(t, id, 1, isFollowed)
+			launches++
+		} else {
+			r.piece(t, id, func(p store.GafferOutcomeSession) bool { return p.State == "delivery_review" })
+		}
+		r.startsNothingMore(t, launches)
+		if merges(r.starter.asked()) != 0 {
+			t.Fatal("a merge session was started")
+		}
+	}
+}
+
+// The person approves the merge while GitHub is being read, which then says it is merged: it is recorded once and no session merges.
+func TestAnApprovalDuringAHandMergeStartsNoMerge(t *testing.T) {
+	r := outcomeFixture(t)
+	r.s.StartGoalSupervisor()
+	id, launches := toReadyToMerge(t, r, deliveryInput(r, false))
+	r.settle(t, id)
+	r.change(t, id, func(o *store.GafferOutcome) {
+		o.Sessions[0].PullNumber, o.Sessions[0].PullURL = 7, mergedPullResult("", "", 0).URL
+	})
+	log := recordAudit(r.s)
+	reading, release, over := make(chan struct{}), make(chan struct{}), make(chan struct{})
+	var once sync.Once
+	merged := githubHas(fixedHead, fixedHead, "MERGED")
+	r.setWork(func(dir string, github bool) (terminalproto.InspectResult, error) {
+		if github {
+			once.Do(func() { close(reading); <-release })
+		}
+		return merged(dir, github)
+	})
+	go func() { defer close(over); r.s.reconcileMerged(context.Background()) }()
+	defer func() { <-over }()
+	select {
+	case <-reading:
+	case <-time.After(15 * time.Second):
+		t.Fatal("GitHub was not asked about a pipeline at Ready to merge")
+	}
+	r.approveMerge(t, id)
+	close(release)
+	r.piece(t, id, func(p store.GafferOutcomeSession) bool { return p.State == "done" })
+	r.startsNothingMore(t, launches)
+	if log.count("gaffer-pipeline-done") != 1 {
+		t.Fatalf("logged %v", log.lines())
+	}
+}
+
+// A machine reads one GitHub view at a time, and a merge just approved needs it too: one pipeline at Ready to merge is
+// read a pass, the one read longest ago, and none again within checksEvery.
+func TestReadyPipelinesAreReadOneAPass(t *testing.T) {
+	asksGitHubEvery(t, time.Minute)
+	r := outcomeFixture(t)
+	var read []string
+	r.setWork(func(dir string, github bool) (terminalproto.InspectResult, error) {
+		if github {
+			read = append(read, dir)
+		}
+		return githubHas(fixedHead, fixedHead, "OPEN")(dir, github)
+	})
+	ready := func(n string, state string) {
+		o, err := r.st.CreateGafferOutcomeFor(r.p.UserID, store.GafferOutcome{ID: strings.Repeat(n, 32), AgentID: r.starter.agent, ProjectID: r.project.ID, Sessions: []store.GafferOutcomeSession{{Key: "a", Title: "Part", WorkDir: "/work/" + n, Stages: []store.GafferOutcomeStage{{Kind: "merge"}}}}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		r.change(t, o.ID, func(o *store.GafferOutcome) { o.State, o.Sessions[0].State = state, "ready_to_merge" })
+	}
+	for _, n := range []string{"1", "2", "3"} {
+		ready(n, "settled")
+	}
+	ready("4", "stopped")
+	for pass := 1; pass <= 5; pass++ {
+		r.s.reconcileMerged(t.Context())
+		if len(read) != min(pass, 3) {
+			t.Fatalf("after pass %d these were read: %v", pass, read)
+		}
+	}
+	if slices.Sort(read); !slices.Equal(read, []string{"/work/1", "/work/2", "/work/3"}) {
+		t.Fatalf("read %v", read)
+	}
+	// Due again, the one read longest ago comes first.
+	for key := range r.s.readyAsked {
+		ago := 2 * time.Minute
+		if strings.HasPrefix(key, "2") {
+			ago = 3 * time.Minute
+		}
+		r.s.readyAsked[key] = time.Now().Add(-ago)
+	}
+	read = nil
+	r.s.reconcileMerged(t.Context())
+	if !slices.Equal(read, []string{"/work/2"}) {
+		t.Fatalf("read %v, want the one read longest ago", read)
 	}
 }

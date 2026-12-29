@@ -799,10 +799,12 @@ func (s *Store) CreateGafferOutcomeFor(uid int64, o GafferOutcome) (GafferOutcom
 	}
 	defer tx.Rollback()
 	// An outcome whose pipelines only wait, for their turn on the machine, for
-	// another pipeline or for a plan to reset, starts nothing yet: it is one of the queue, which has a limit of its own.
+	// another pipeline, for a plan to reset or for GitHub at their merge, starts nothing yet: it is one of the queue,
+	// which has a limit of its own. One that moves on keeps its old mergeHeldSince for a moment, and counts.
+	const parked = `(COALESCE(json_extract(value,'$.place'),'') IN('waiting','after','plan') OR json_extract(value,'$.state') IN('starting','waiting') AND COALESCE(json_extract(value,'$.mergeHeldSince'),0)>0)`
 	var starting, open int
-	if err = tx.QueryRow(`SELECT COUNT(*),COALESCE(SUM(NOT EXISTS(SELECT 1 FROM json_each(gaffer_outcomes.data,'$.sessions') WHERE json_extract(value,'$.place') IN('waiting','after','plan'))
- OR EXISTS(SELECT 1 FROM json_each(gaffer_outcomes.data,'$.sessions') WHERE json_extract(value,'$.state') IN('starting','advancing','waiting') AND COALESCE(json_extract(value,'$.place'),'') NOT IN('waiting','after','plan'))),0)
+	if err = tx.QueryRow(`SELECT COUNT(*),COALESCE(SUM(NOT EXISTS(SELECT 1 FROM json_each(gaffer_outcomes.data,'$.sessions') WHERE `+parked+`)
+ OR EXISTS(SELECT 1 FROM json_each(gaffer_outcomes.data,'$.sessions') WHERE json_extract(value,'$.state') IN('starting','advancing','waiting') AND NOT `+parked+`)),0)
  FROM gaffer_outcomes WHERE user_id=? AND json_extract(data,'$.state')='starting'`, uid).Scan(&open, &starting); err != nil {
 		return o, err
 	}
@@ -1148,6 +1150,12 @@ func (s *Store) StartingGafferOutcomes() ([]GafferOutcome, error) {
 // still exists.
 func (s *Store) FollowedGafferOutcomes() ([]GafferOutcome, error) {
 	return s.gafferOutcomesWhere(`EXISTS(SELECT 1 FROM json_each(gaffer_outcomes.data,'$.sessions') WHERE json_extract(value,'$.state')='following' AND json_extract(value,'$.sessionId')<>'')`)
+}
+
+// ReadyGafferOutcomes lists every account's outcomes with a pipeline that
+// waits for the person to approve its merge, oldest first.
+func (s *Store) ReadyGafferOutcomes() ([]GafferOutcome, error) {
+	return s.gafferOutcomesWhere(outcomeNotArchived + ` AND EXISTS(SELECT 1 FROM json_each(gaffer_outcomes.data,'$.sessions') WHERE json_extract(value,'$.state')='ready_to_merge')`)
 }
 
 // UndecidedGafferOutcomes lists every account's outcomes, not archived, with a

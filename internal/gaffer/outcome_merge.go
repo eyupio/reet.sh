@@ -11,7 +11,8 @@ import (
 // reconcileMerged ends pipelines whose pull request GitHub has confirmed as
 // merged at the commit their folder is at. It runs on the outcome supervisor's
 // own cycle, so a merge by someone else during a following stage ends that
-// session and moves the pipeline on instead of leaving the agent running.
+// session and moves the pipeline on instead of leaving the agent running. One
+// made by hand while the pipeline waits at Ready to merge moves it on too.
 func (s *Service) reconcileMerged(ctx context.Context) {
 	s.reconciling.Lock()
 	defer s.reconciling.Unlock()
@@ -36,16 +37,55 @@ func (s *Service) reconcileMerged(ctx context.Context) {
 			if piece.State != "following" || piece.WorkDir == "" || piece.SessionID == "" {
 				continue
 			}
-			head := s.readDeliveryHead(ctx, o, piece, true)
-			if head.pull != nil && head.pull.Number > 0 {
-				s.rememberPull(o, piece, head.pull)
-			}
-			pull := mergedHead(head)
-			if pull == nil {
+			s.reconcilePipeline(ctx, o, piece)
+		}
+	}
+	s.reconcileReady(ctx)
+}
+
+// reconcileReady looks for a merge made by hand on one pipeline at Ready to merge, the one asked about longest ago, and
+// on each at most once every checksEvery: a machine reads one GitHub view at a time, and a merge just approved needs it too.
+func (s *Service) reconcileReady(ctx context.Context) {
+	rows, err := s.store.ReadyGafferOutcomes()
+	if err != nil || ctx.Err() != nil {
+		return
+	}
+	asked, oldest, next := map[string]time.Time{}, time.Now().Add(-checksEvery), ""
+	var outcome store.GafferOutcome
+	var item store.GafferOutcomeSession
+	for _, o := range rows {
+		if o.State == "stopped" {
+			continue
+		}
+		if _, err := s.chatPrincipal(o.OwnerID); err != nil {
+			continue
+		}
+		for _, piece := range o.Sessions {
+			if piece.State != "ready_to_merge" || piece.WorkDir == "" {
 				continue
 			}
-			s.completeMerged(ctx, o, piece, pull)
+			id := o.ID + " " + piece.Key
+			asked[id] = s.readyAsked[id]
+			if asked[id].Before(oldest) {
+				oldest, next, outcome, item = asked[id], id, o, piece
+			}
 		}
+	}
+	s.readyAsked = asked
+	if next != "" {
+		asked[next] = time.Now()
+		s.reconcilePipeline(ctx, outcome, item)
+	}
+}
+
+// reconcilePipeline asks GitHub about one pipeline and records its merge.
+func (s *Service) reconcilePipeline(ctx context.Context, o store.GafferOutcome, piece store.GafferOutcomeSession) {
+	head := s.readDeliveryHead(ctx, o, piece, true)
+	if head.pull != nil && head.pull.Number > 0 {
+		s.rememberPull(o, piece, head.pull)
+	}
+	if pull := mergedHead(head); pull != nil {
+		s.completeMerged(ctx, o, piece, pull)
 	}
 }
 
@@ -71,9 +111,9 @@ func (s *Service) rememberPull(o store.GafferOutcome, item store.GafferOutcomeSe
 	})
 }
 
-// completeMerged records the merge on the pipeline and ends its following
-// session. Only the one write that still sees the same following session
-// moves it, so a repeated or concurrent reconciliation does nothing twice.
+// completeMerged records the merge on the pipeline and ends the session it
+// has. Only the one write that still sees the pipeline as it was read moves
+// it, so a repeated or concurrent reconciliation does nothing twice.
 func (s *Service) completeMerged(ctx context.Context, o store.GafferOutcome, item store.GafferOutcomeSession, pull *terminalproto.InspectPull) {
 	uid, id, key := o.OwnerID, o.ID, item.Key
 	session, conversation := item.SessionID, item.ConversationID
@@ -90,7 +130,7 @@ func (s *Service) completeMerged(ctx context.Context, o store.GafferOutcome, ite
 		}
 		for i := range o.Sessions {
 			row := &o.Sessions[i]
-			if row.Key != key || row.State != "following" || row.SessionID != session {
+			if row.Key != key || row.State != item.State || row.SessionID != session {
 				continue
 			}
 			row.PullNumber, row.PullURL = pull.Number, pull.URL

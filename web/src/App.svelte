@@ -318,8 +318,10 @@
   paletteHost.jump = jumpItems
   $effect(() => { paletteHost.live = jumpLive })
 
+  // A page shows its own errors; it hands them here so that an ended sign-in leads to the sign-in screen, whichever client
+  // the 401 came from (the terminal's is a TerminalError).
   function fail(e: unknown) {
-    if (e instanceof UnauthorizedError) {
+    if (e instanceof UnauthorizedError || (e as { status?: number } | null)?.status === 401) {
       // The session is gone, so only the browser's side can be turned off here.
       void disablePushOnSignOut()
       clearToken()

@@ -136,7 +136,7 @@
   .where legend { padding: 0; margin-bottom: 6px; font-weight: 600; }
   .where label { display: inline-flex; align-items: center; gap: 8px; min-height: 44px; cursor: pointer; }
   .where input { accent-color: var(--accent); width: 18px; height: 18px; margin: 0; }
-  .where input:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .where input:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
   .field small { font-weight: 400; color: var(--muted); font-size: 14px; }
   .folder { display: flex; gap: 8px; }
   .folder input { flex: 1; font-family: var(--mono); }

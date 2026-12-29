@@ -65,5 +65,5 @@
   .more{display:flex;flex-wrap:wrap;justify-content:center;gap:0 4px;min-width:0;max-width:100%}
   .later{border:0;background:none;padding:0 8px;min-height:44px;font:inherit;font-size:.875rem;font-weight:600;color:var(--accent-text);cursor:pointer}
   @media (max-width:500px){.workbench{gap:8px;padding:14px}}
-  .later:hover{text-decoration:underline}.later:focus-visible{outline:2px solid var(--accent);outline-offset:2px;border-radius:6px}
+  .later:hover{text-decoration:underline}.later:focus-visible{outline:2px solid var(--focus);outline-offset:2px;border-radius:6px}
 </style>

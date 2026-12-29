@@ -647,7 +647,7 @@
   .note{color:var(--ink)}.note a{color:var(--accent-text);font-weight:600;overflow-wrap:anywhere}
   .said{white-space:pre-line}
   .first-steps{display:grid;gap:16px;min-width:0}
-  h2:focus{outline:none}h2:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+  h2:focus{outline:none}h2:focus-visible{outline:2px solid var(--focus);outline-offset:2px}
   .stage{display:grid;gap:10px;padding:12px 16px;border:1px solid var(--line);border-radius:10px;background:var(--card);min-width:0}
   .github{display:grid;gap:10px;padding:12px 16px;border:1px solid var(--line);border-radius:10px;background:var(--card);min-width:0}
   .github a{color:var(--accent-text);font-weight:600}
@@ -677,7 +677,7 @@
   .row[open] summary::before{transform:rotate(90deg)}
   .row summary::-webkit-details-marker{display:none}.row summary{list-style:none}
   .row .headline{margin-left:auto;color:var(--muted);font-size:0.875rem;overflow-wrap:anywhere}
-  .row summary:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
+  .row summary:focus-visible{outline:2px solid var(--focus);outline-offset:-2px}
   /* A row of its own, not a disclosure: the label where the others have theirs, the two actions where their headline is. */
   .agent{display:flex;align-items:center;flex-wrap:wrap;gap:6px 12px;min-height:44px;padding:6px 16px 6px 40px}
   .agent-actions{display:flex;flex-wrap:wrap;gap:8px;margin-left:auto}.agent-actions .btn{min-height:44px}
@@ -708,7 +708,7 @@
   .lead{display:grid;gap:2px;min-width:0}
   .rec{font-size:0.875rem;font-weight:600;color:var(--accent-text);line-height:1.3}
   .sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
-  a:focus-visible,button:focus-visible,summary:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+  a:focus-visible,button:focus-visible,summary:focus-visible{outline:2px solid var(--focus);outline-offset:2px}
   @media(max-width:560px){.choices .btn,.choices .lead{flex:1 1 auto}.history li{grid-template-columns:minmax(0,1fr);gap:0}.row .headline{margin-left:24px;flex-basis:100%}}
   @media(pointer:coarse){.inline{min-height:44px}.note a{display:inline-flex;align-items:center;min-height:44px}.menu ul button{min-height:44px}}
 </style>

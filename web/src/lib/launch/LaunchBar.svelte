@@ -1619,7 +1619,7 @@
   .segments label { position: relative; display: flex; align-items: center; padding: 6px 12px; color: var(--muted); cursor: pointer; }
   .segments label.on { background: var(--line-soft); color: var(--ink); font-weight: 600; }
   .segments label.off { cursor: default; }
-  .segments label:has(:focus-visible) { outline: 2px solid var(--accent); outline-offset: -2px; }
+  .segments label:has(:focus-visible) { outline: 2px solid var(--focus); outline-offset: -2px; }
   .segments input { position: absolute; inset: 0; opacity: 0; margin: 0; cursor: inherit; }
 
   .vh { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }

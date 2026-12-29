@@ -84,6 +84,6 @@
  .code pre code { font: inherit; }
  .copy { padding: 4px 8px; border: 1px solid transparent; border-radius: 6px; background: none; color: var(--faint); font: 500 14px var(--sans); letter-spacing: 0.01em; cursor: pointer; }
  .copy:hover { border-color: var(--line); color: var(--ink); }
- .copy:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; border-radius: 8px; }
+ .copy:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; border-radius: 8px; }
  @media (pointer: coarse) { .copy { min-height: 32px; padding: 0 10px; } }
 </style>

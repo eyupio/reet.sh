@@ -130,6 +130,6 @@
   .limit-editor summary{min-height:44px;display:list-item;align-content:center;cursor:pointer;font-variant-numeric:tabular-nums}.limit-editor summary span{color:var(--accent-text);margin-left:8px}
   .limits{display:grid;grid-template-columns:1fr 1fr;gap:12px;padding-top:8px}.limits label{display:grid;gap:6px}.limits input{width:100%}
   .actions{display:flex;flex-wrap:wrap;gap:8px}.btn{min-height:44px}
-  button:focus-visible,a:focus-visible,summary:focus-visible,select:focus-visible,textarea:focus-visible,input:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+  button:focus-visible,a:focus-visible,summary:focus-visible,select:focus-visible,textarea:focus-visible,input:focus-visible{outline:2px solid var(--focus);outline-offset:2px}
   @media(max-width:559px){.limits{grid-template-columns:1fr}}
 </style>

@@ -764,7 +764,7 @@
               <div class="select-wrap">
                 <select id={`${id}-approvals`} bind:value={() => opensOnYolo, v => { defaultYolo = v }} onchange={edited} aria-describedby={noYolo ? `${id}-approvals-off` : undefined}>
                   <option value={false}>Ask me before each command or edit</option>
-                  <option value={true} disabled={noYolo}>YOLO — run without asking</option>
+                  <option value={true} disabled={noYolo}>YOLO: run without asking</option>
                 </select>
                 <svg class="chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M6 9l6 6 6-6" /></svg>
               </div>
@@ -863,7 +863,7 @@
   .toggle:hover:not(:disabled), .cancel:hover:not(:disabled), .ghost:hover { border-color: var(--line-strong); }
   /* The machine: the drawn row is what shows; the real select lies over it, so it is what is clicked, focused and read. */
   .machine-row { position: relative; display: flex; align-items: center; gap: 10px; height: 42px; padding: 0 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); }
-  .machine-row:focus-within { outline: 2px solid var(--accent); outline-offset: 0; }
+  .machine-row:focus-within { outline: 2px solid var(--focus); outline-offset: 0; }
   .machine-row:hover { border-color: var(--muted); }
   .machine-row select { position: absolute; inset: 0; height: 100%; opacity: 0; cursor: pointer; font-size: 16px; }
   .dot { width: 8px; height: 8px; flex: none; border-radius: 50%; background: var(--muted); }

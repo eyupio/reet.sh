@@ -26,5 +26,5 @@
   .changes{display:grid;gap:6px;padding:12px;border:1px solid var(--line);border-radius:12px;background:var(--tint);font-size:14px;line-height:1.5;min-width:0}
   h4{margin:0;font:600 14px/1.5 var(--sans)}p{margin:0}.note{color:var(--ink-soft)}
   ul{list-style:none;margin:0;padding:0;display:grid;gap:2px;color:var(--ink-soft)}li{overflow-wrap:anywhere}li ul{padding-left:12px}strong{color:var(--ink)}
-  .inline{border:0;background:none;padding:0;font:inherit;font-weight:600;color:var(--accent-text);cursor:pointer;text-decoration:underline;min-height:24px}.inline:focus-visible{outline:2px solid var(--accent);outline-offset:2px}@media(pointer:coarse){.inline{min-height:44px}}
+  .inline{border:0;background:none;padding:0;font:inherit;font-weight:600;color:var(--accent-text);cursor:pointer;text-decoration:underline;min-height:24px}.inline:focus-visible{outline:2px solid var(--focus);outline-offset:2px}@media(pointer:coarse){.inline{min-height:44px}}
 </style>

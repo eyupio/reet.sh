@@ -291,7 +291,6 @@
     .usage-row { grid-template-columns: 1fr; }
     .usage-team { grid-column: 1; }
   }
-  @media (pointer: coarse) { .team-search input, .team-filters select { min-height: 44px; } }
   .report-list { list-style: none; padding: 0; margin: 10px 0 0; }
   .team-details summary, .additional-usage > summary { cursor: pointer; min-height: 36px; font-size: 0.875rem; color: var(--ink); padding: 8px 0; }
   .team-details .memberchips { margin-top: 8px; }
@@ -299,4 +298,5 @@
   .report-list strong { font-size: 0.875rem; font-weight: 500; }
   .report-list span { font-size: 0.875rem; color: var(--muted); }
   .additional-usage { border-top: 1px solid var(--line); margin-top: 20px; }
+  @media (pointer: coarse) { .team-search input, .team-filters select { min-height: 44px; } .listchip { display: inline-flex; align-items: center; min-height: 44px; } .team-details summary, .additional-usage > summary { padding-block: 12px; } }
 </style>

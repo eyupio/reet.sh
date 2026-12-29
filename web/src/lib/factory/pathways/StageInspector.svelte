@@ -245,7 +245,7 @@
   }
   textarea { resize: vertical; line-height: 1.5; min-height: 110px; }
   input:hover, select:hover, textarea:hover { border-color: var(--muted); }
-  input:focus-visible, select:focus-visible, textarea:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; border-color: var(--accent); }
+  input:focus-visible, select:focus-visible, textarea:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; border-color: var(--focus); }
   [aria-invalid='true'] { border-color: var(--warn); }
   .note { margin: 0; color: var(--muted); font-size: 14px; line-height: 1.5; }
   .over { color: var(--warn); font-weight: 600; }
@@ -322,7 +322,7 @@
   /* On a touch screen every control is 44 px; the chip's ✕ reaches it past the chip's edge, so the chip keeps its size. */
   @media (pointer: coarse) {
     .retry, .link { min-height: 44px; }
-    .tools .btn, .pills label, .tier select, input, select { min-height: 44px; }
+    .tools .btn, .pills label, .tier select, input, select, .named :global(.model select), .named :global(.model input), .named :global(.cline-source select) { min-height: 44px; }
     .chip button { width: 44px; height: 44px; margin: -6px -6px -6px -4px; }
   }
 </style>

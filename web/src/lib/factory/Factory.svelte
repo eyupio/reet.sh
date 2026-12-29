@@ -957,7 +957,7 @@
   @media (max-width:650px),(max-height:500px) and (pointer:coarse) and (orientation:landscape){
     :global(html[data-bottom-tabs]) .factory.reading{margin-bottom:calc(-1 * var(--gaffer-reserve,0px))}
   }
-  .inline{border:0;background:none;padding:0 2px;font:inherit;font-weight:600;color:var(--accent-text);cursor:pointer;min-height:24px;text-decoration:underline}.inline:focus-visible{outline:2px solid var(--accent);outline-offset:2px}@media(pointer:coarse){.inline{min-height:44px}}
-  a:focus-visible,button:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+  .inline{border:0;background:none;padding:0 2px;font:inherit;font-weight:600;color:var(--accent-text);cursor:pointer;min-height:24px;text-decoration:underline}.inline:focus-visible{outline:2px solid var(--focus);outline-offset:2px}@media(pointer:coarse){.inline{min-height:44px}}
+  a:focus-visible,button:focus-visible{outline:2px solid var(--focus);outline-offset:2px}
   @media(max-width:640px){.factory{--gutter:16px}.setup{grid-template-columns:1fr}.top-actions{width:100%}.top-actions .btn{flex:1 1 auto;justify-content:center}}
 </style>

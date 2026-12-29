@@ -181,10 +181,10 @@
 
 <style>
   .templates{display:grid;gap:14px;min-width:0;font-size:14px;line-height:1.5}p{margin:0;overflow-wrap:anywhere}.hint,.meta{color:var(--muted)}.warning{color:var(--bad)}
-  .notice{padding:10px 14px;border:1px solid var(--line);border-radius:10px;background:var(--tint);font-weight:600}.notice.bad{color:var(--bad)}.edit .notice{font-weight:400}.newer{display:flex}.newer .badge{overflow-wrap:anywhere}.notice:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+  .notice{padding:10px 14px;border:1px solid var(--line);border-radius:10px;background:var(--tint);font-weight:600}.notice.bad{color:var(--bad)}.edit .notice{font-weight:400}.newer{display:flex}.newer .badge{overflow-wrap:anywhere}.notice:focus-visible{outline:2px solid var(--focus);outline-offset:2px}
   /* The status line is always on the page so a change to it is announced; with nothing to say it takes no room. */
   .none{position:absolute;width:1px;height:1px;padding:0;border:0;margin:-1px;overflow:hidden;clip-path:inset(50%)}
-  .head{display:grid;gap:4px}.head h3{margin:0;font:600 1.1rem/1.3 var(--sans);overflow-wrap:anywhere}.head h3:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+  .head{display:grid;gap:4px}.head h3{margin:0;font:600 1.1rem/1.3 var(--sans);overflow-wrap:anywhere}.head h3:focus-visible{outline:2px solid var(--focus);outline-offset:2px}
   h4{margin:0;font:600 1rem/1.3 var(--sans)}
   .moves{display:grid;gap:8px;justify-items:start}.bar{display:flex}.actions{display:flex;flex-wrap:wrap;gap:8px}.btn{min-height:44px}
   .list{list-style:none;margin:0;padding:0;display:grid;gap:8px}.list li{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:12px;border:1px solid var(--line);border-radius:12px;min-width:0}.what{display:grid;gap:2px;min-width:0}
@@ -193,6 +193,6 @@
   .edit{display:grid;gap:8px;padding:12px;border:1px solid var(--line);border-radius:12px}.edit label{font-weight:600}
   input,select,textarea{font:inherit;font-weight:400;color:var(--ink);background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:10px 12px;min-width:0;width:100%;max-width:100%;min-height:44px;box-sizing:border-box}textarea{resize:vertical}
   .compare{display:grid;gap:10px}
-  button:focus-visible,select:focus-visible,textarea:focus-visible,input:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+  button:focus-visible,select:focus-visible,textarea:focus-visible,input:focus-visible{outline:2px solid var(--focus);outline-offset:2px}
   @media(max-width:479px){.list li{flex-wrap:wrap}.list li>.btn{flex:1 1 auto}.pair{grid-template-columns:1fr}}
 </style>

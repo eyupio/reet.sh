@@ -159,7 +159,7 @@
   .result:empty { display: none; }
   .result:focus { outline: none; }
   /* The product's own ring, and only while the keyboard is what focused it. */
-  .result.ring:focus { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 4px; }
+  .result.ring:focus { outline: 2px solid var(--focus); outline-offset: 2px; border-radius: 4px; }
   .result.error { color: var(--bad); }
   .result.done { font-weight: 600; }
   .result .way { font-weight: 500; }

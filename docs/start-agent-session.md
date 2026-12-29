@@ -3,7 +3,7 @@
 Home, Machines and the Sessions panel share a full-page **Start an agent**
 workspace. Pick a project and a machine, then an agent and, if
 you like, a model and an opening prompt. Choose **A repository from GitHub…** to start in a repository
-without adding a project first, or **No project — start in a folder** to pick a folder instead. Press **Start**
+without adding a project first, or **No project: start in a folder** to pick a folder instead. Press **Start**
 and the session's page opens at once. It shows each step while the agent starts, and turns into the session, a
 terminal or a Gaffer chat, when the agent is there: see [After you press Start](#after-you-press-start).
 
@@ -143,7 +143,7 @@ Every entry point asks for the same two required choices. A project or machine a
 already knows: a project action fills the project and its machine, and a machine action fills the
 machine. Nothing else is chosen for you, so opening the page from elsewhere starts on **Choose a
 project** and **Choose a machine**. The **Folder** and **Folder path** fields appear only under **No
-project — start in a folder**; a project supplies its own folder.
+project: start in a folder**; a project supplies its own folder.
 
 ## On Home: the launch bar
 
@@ -326,7 +326,7 @@ clone that the same press makes.
 
 | Field | What it offers |
 | --- | --- |
-| **Project** (required) | The folder projects this account can start in. A project on a machine that isn't ready is listed but can't be chosen. **No project — start in a folder** is an explicit choice which reveals the folder fields. |
+| **Project** (required) | The folder projects this account can start in. A project on a machine that isn't ready is listed but can't be chosen. **No project: start in a folder** is an explicit choice which reveals the folder fields. |
 | **Machine** (required) | Every terminal machine. A machine that isn't ready is listed but can't be chosen. Only a machine an action named is preselected; otherwise nothing is chosen. A machine change leaves a project that belongs to another machine. **Add a machine**, beside **Where it works**, opens the Add a machine dialog. |
 | **Agent** | Claude Code, Codex, OpenCode and, on a machine with `agents-v2`, Cline, Google Antigravity (AGY) and GitHub Copilot. Only an agent the machine reports as installed can be chosen. Any other is listed but disabled, with the reason "Not installed on <machine>." |
 | **Model** (optional) | The shared picker: **Agent default**, the account's favourites for this agent, the machine's list by provider, reet's suggestions and **Other…** for any model name made of letters, digits and `. _ : / @ + -`, up to 100 characters. A star adds or removes a favourite. A list is only a hint; if a model name doesn't exist, the agent says so itself. Nothing is sent for Agent default. |

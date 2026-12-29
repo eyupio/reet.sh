@@ -250,8 +250,8 @@
   .crew-spare{grid-column:1/-1;display:grid;grid-template-columns:subgrid;gap:6px 10px;align-items:start}.spare-name{grid-column:1/-1;font-size:0.875rem;font-weight:600;color:var(--muted)}.crew-spare select{min-width:0;width:100%}.crew-spare>select:last-child{grid-column:1/-1}
   .splits{display:grid;gap:8px;margin:8px 0 0}.split-offer{display:flex;flex-wrap:wrap;gap:4px 14px;align-items:center;font-size:0.875rem;color:var(--muted)}.split-offer button,.crew-reset{min-height:44px;border:0;background:none;padding:0 2px;font:inherit;font-weight:600;color:var(--accent-text);cursor:pointer}.split-offer button:hover,.crew-reset:hover{text-decoration:underline}.crew-reset{margin-left:auto;font-size:0.875rem}
   .crew-rows{display:grid;gap:10px;padding:6px 0 8px}.crew-row{display:grid;grid-template-columns:1fr 1.3fr .9fr;gap:6px 10px;align-items:start}.crew-role{grid-column:1/-1;display:flex;flex-wrap:wrap;align-items:baseline;gap:2px 8px;min-width:0}.crew-role span{font-size:0.875rem;color:var(--muted)}
-  summary:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+  summary:focus-visible{outline:2px solid var(--focus);outline-offset:2px}
   .actions{display:flex;flex-wrap:wrap;gap:8px}.btn{min-height:44px}
-  button:focus-visible,select:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+  button:focus-visible,select:focus-visible{outline:2px solid var(--focus);outline-offset:2px}
   @media(max-width:559px){.who,.crew-row{grid-template-columns:1fr}}
 </style>

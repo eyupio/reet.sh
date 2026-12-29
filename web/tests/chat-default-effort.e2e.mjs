@@ -60,7 +60,7 @@ try {
  await expect(effort).toHaveValue('medium')
 
  // Making the model the default saves the effort this chat is running beside it.
- await page.getByRole('button', { name: 'Make opus the default for Claude Code', exact: true }).press('Enter')
+ await page.getByRole('button', { name: 'Make default: opus for Claude Code', exact: true }).press('Enter')
  await expect(page.getByText('New claude sessions use opus at medium effort.')).toBeVisible()
  expect(state.calls).toEqual([['star', { tool: 'claude', model: 'opus' }], ['default', { tool: 'claude', model: 'opus' }], ['effort', { tool: 'claude', effort: 'medium' }]])
  const pressed = page.getByRole('button', { name: 'Clear opus as the default for Claude Code', exact: true })
@@ -68,7 +68,7 @@ try {
 
  // A changed effort is a different default again: the star lets go, and pressing it saves just the new level.
  await effort.selectOption('high')
- const again = page.getByRole('button', { name: 'Make opus the default for Claude Code', exact: true })
+ const again = page.getByRole('button', { name: 'Make default: opus for Claude Code', exact: true })
  await expect(again).toHaveAttribute('aria-pressed', 'false')
  state.calls.length = 0
  await again.click()
@@ -78,18 +78,18 @@ try {
 
  // A level the server will not keep ("ultra") is tried, and the person is told the model alone is the default.
  await effort.selectOption('ultra')
- await expect(page.getByRole('button', { name: 'Make opus the default for Claude Code', exact: true })).toHaveAttribute('aria-pressed', 'false')
- await page.getByRole('button', { name: 'Make opus the default for Claude Code', exact: true }).press('Enter')
+ await expect(page.getByRole('button', { name: 'Make default: opus for Claude Code', exact: true })).toHaveAttribute('aria-pressed', 'false')
+ await page.getByRole('button', { name: 'Make default: opus for Claude Code', exact: true }).press('Enter')
  await expect(page.getByText('Saved the model as the default. reet could not keep ultra as a default for Claude Code.')).toBeVisible()
 
  // A save that comes back without the level asked for says so, rather than claiming it was kept.
  state.dropEffort = true
  await effort.selectOption('low')
- await page.getByRole('button', { name: 'Make opus the default for Claude Code', exact: true }).press('Enter')
+ await page.getByRole('button', { name: 'Make default: opus for Claude Code', exact: true }).press('Enter')
  await expect(page.getByText('Saved the model as the default. reet could not keep low as a default for Claude Code.')).toBeVisible()
  state.dropEffort = false
  await effort.selectOption('high')
- await page.getByRole('button', { name: 'Make opus the default for Claude Code', exact: true }).press('Enter')
+ await page.getByRole('button', { name: 'Make default: opus for Claude Code', exact: true }).press('Enter')
  await expect(page.getByText('New claude sessions use opus at high effort.')).toBeVisible()
 
  // The star is the pair: clearing it clears the agent's effort too, which the server now keeps apart from the model.
@@ -105,7 +105,7 @@ try {
  await page.waitForFunction(() => window.__chatStream)
  await page.evaluate(() => { window.__chatStream.emit('reset', { truncated: false }); window.__chatStream.emit('chat', { seq: 1, kind: 'status', state: 'idle' }) })
  await effort.selectOption('xhigh')
- await page.getByRole('button', { name: 'Make opus the default for Codex', exact: true }).press('Enter')
+ await page.getByRole('button', { name: 'Make default: opus for Codex', exact: true }).press('Enter')
  await expect(page.getByText('New codex sessions use opus at xhigh effort.')).toBeVisible()
  expect(state.calls.at(-1)).toEqual(['effort', { tool: 'codex', effort: 'xhigh' }])
  expect(state.favourites[0].effort).toBe('xhigh')

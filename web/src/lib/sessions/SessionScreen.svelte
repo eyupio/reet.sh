@@ -464,7 +464,7 @@
       <div class="identity-row">
       <a class="back" href="/sessions" aria-label="Back to sessions"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M15 5l-7 7 7 7" /></svg></a>
       <div class="heading">
-        <h2 class="title" title={session.title}>{session.title}</h2>
+        <h1 class="title" title={session.title}>{session.title}</h1>
         {#if factory}<a class="factory-mark" href={factory.key ? `/factory#pipeline-${factory.outcomeId}-${factory.key}` : '/factory'} title={`Part of a Factory pipeline: ${factory.pipeline}. Outcome: ${factory.objective}`}>{factoryBadge(factory)}</a>{/if}{#if sessionAgent(factory, session)}{@const agent = sessionAgent(factory, session)!}<span class="control-mark"><AgentControl name={agent.name} client={agent.client} /></span>{/if}
         <p class="sub">{headerMeta(view === 'terminal' && chatView ? { ...session, model: '' } : session, starting ? undefined : session.createdAt, now, host)}</p>
         <p class="location">{[project, host].filter(Boolean).join(' · ')}</p>
@@ -690,7 +690,7 @@
   /* A phone or tablet terminal has no corner for the floating Ask Gaffer circle (it would sit on the agent's prompt), so the header carries it. */
   .gaffer-entry { display: none; align-items: center; justify-content: center; width: 44px; height: 44px; flex: none; padding: 0; border: 1px solid transparent; border-radius: 50%; background: none; cursor: pointer; }
   .gaffer-entry:hover { background: var(--tint); }
-  .gaffer-entry:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .gaffer-entry:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
   @media (max-width: 767px), (pointer: coarse) { .gaffer-entry { display: inline-flex; } }
   .compact-label { display: none; }
   .danger-zone { padding: 14px; border: 1px solid color-mix(in srgb, var(--bad) 35%, var(--line)); border-radius: 12px; background: color-mix(in srgb, var(--bad) 5%, transparent); }
@@ -886,5 +886,5 @@
   .factory-mark { flex: none; font-size: 14px; font-weight: 600; color: var(--accent-text); border: 1px solid var(--accent); border-radius: 6px; padding: 1px 8px; text-decoration: none; white-space: nowrap; }
   .factory-mark:hover { background: var(--tint); }
   .control-mark { display: flex; flex: none; min-width: 0; }
-  .factory-mark:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .factory-mark:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 </style>

@@ -1151,7 +1151,7 @@ const promptBlocked = $derived(!!locked || reattaching || sending || uploading |
          {#if !currentSource}<option value="" disabled>Unconfirmed</option>{/if}
          {#each sourceList as choice (choice.id)}<option value={choice.id}>{choice.label}</option>{/each}
         </select>
-        <button type="button" class="star" class:on={sourceIsDefault} disabled={!currentSource || sourceBusy || chat.connection !== 'open'} aria-pressed={sourceIsDefault} aria-label={sourceIsDefault ? `${sourceLabel(currentSource)} is the default source. Clear it` : `Make ${sourceLabel(currentSource)} the default source`} title={sourceIsDefault ? 'New Cline sessions start on this source. Click to clear.' : 'Make this the source new Cline sessions start on'} onclick={() => void toggleSourceDefault()}>
+        <button type="button" class="star" class:on={sourceIsDefault} disabled={!currentSource || sourceBusy || chat.connection !== 'open'} aria-pressed={sourceIsDefault} aria-label={sourceIsDefault ? `${sourceLabel(currentSource)} is the default source. Clear it` : currentSource ? `Make default source: ${sourceLabel(currentSource)}` : 'Make default source'} title={sourceIsDefault ? 'New Cline sessions start on this source. Click to clear.' : 'Make this the source new Cline sessions start on'} onclick={() => void toggleSourceDefault()}>
          <svg viewBox="0 0 24 24" fill={sourceIsDefault ? 'currentColor' : 'none'} stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true"><path d="M12 3.5l2.6 5.4 5.9.8-4.3 4.1 1 5.9L12 16.9 6.8 19.7l1-5.9L3.5 9.7l5.9-.8z" /></svg>
          <span class="star-word">{sourceBusy ? 'Saving…' : sourceIsDefault ? 'Default' : 'Make default'}</span>
         </button>
@@ -1167,7 +1167,7 @@ const promptBlocked = $derived(!!locked || reattaching || sending || uploading |
      {/if}
      {#if skillsOpen}<SkillPicker data={skillData} loading={skillsLoading} error={skillsError} tool={toolName} initialQuery={skillQuery} {commands} {commandsNote} onpickcommand={command => insertInvocation(`/${command.name} `)} onrefresh={() => void loadSkills()} onpick={skill => insertInvocation(skill.invocation, skill)} onclose={() => void closeSkills()} onretry={() => void loadSkills()} />{/if}
      {#if promptPickerOpen}<PromptPicker opener={promptButton ?? null} sheet={touchModels} context={promptContext} limit={MAX_CHAT_BYTES} oninsert={usePromptFromPicker} onclose={() => { promptPickerOpen = false; void tick().then(() => composerInput?.focus()) }} />{/if}
-    {#if canAttach}<input class="vh" bind:this={fileInput} type="file" accept="image/png,image/jpeg,image/gif,image/webp" multiple onchange={picked} />{/if}
+    {#if canAttach}<input class="vh" bind:this={fileInput} type="file" tabindex="-1" aria-hidden="true" accept="image/png,image/jpeg,image/gif,image/webp" multiple onchange={picked} />{/if}
    {/snippet}
   </ChatComposer>
  {/if}
@@ -1192,14 +1192,14 @@ const promptBlocked = $derived(!!locked || reattaching || sending || uploading |
  .model-picker .chev { flex: none; color: var(--muted); font-size: 14px; }
  .model-picker:hover:not(:disabled) { border-color: var(--line); }
  .model-picker[aria-expanded='true'] { border-color: var(--accent-text); background: var(--card); color: var(--ink); }
- .model-picker:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+ .model-picker:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
  .model-picker:disabled { opacity: .6; cursor: default; }
  .star { display: inline-flex; align-items: center; gap: 4px; flex: none; height: 30px; padding: 0 8px; border: 1px solid transparent; border-radius: 8px; background: none; color: var(--muted); font: 500 14px var(--sans); cursor: pointer; transition: color .15s, background .15s, border-color .15s; }
  .star svg { width: 15px; height: 15px; }
  .star:hover:not(:disabled) { background: var(--tint); color: var(--ink); }
  .star.on { color: var(--accent-text); border-color: color-mix(in srgb, var(--accent) 35%, transparent); background: color-mix(in srgb, var(--accent) 10%, transparent); }
  .star:disabled { opacity: .5; cursor: default; }
- .star:focus-visible, .tile:focus-visible, .tile-remove:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+ .star:focus-visible, .tile:focus-visible, .tile-remove:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
  .chat-pane { display: flex; flex-direction: column; min-height: 0; min-width: 0; overflow: hidden; height: 100%; background: var(--bg); container: chat-pane / inline-size; }
  .chat-status { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 4px 12px; border-bottom: 1px solid var(--line-soft); font-size: 14px; color: var(--muted); background: var(--bg); }
  .chat-live { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; min-width: 0; }
@@ -1208,7 +1208,7 @@ const promptBlocked = $derived(!!locked || reattaching || sending || uploading |
  /* On a phone the companion has no clear floating corner over a chat; its entry sits in the status row instead. */
  .gaffer-entry { display: none; align-items: center; justify-content: center; width: 36px; height: 36px; padding: 0; border: 1px solid transparent; border-radius: 50%; background: none; cursor: pointer; }
  .gaffer-entry:hover { background: var(--tint); }
- .gaffer-entry:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+ .gaffer-entry:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
  .chat-status .detail { min-width: 0; color: var(--muted); overflow-wrap: anywhere; }
  .status-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--line-strong); flex: none; }
  .status-dot.busy { background: var(--accent-text); animation: pulse 1.6s ease-in-out infinite; }
@@ -1243,7 +1243,7 @@ const promptBlocked = $derived(!!locked || reattaching || sending || uploading |
  .notice.unlisted, .notice.kept { border: 1px solid var(--line-strong); border-radius: 8px; }
  .notice .link { display: inline; padding: 0 4px; border: 0; background: none; color: var(--accent-text); font: inherit; font-weight: 600; text-decoration: underline; cursor: pointer; }
  @media (pointer: coarse) { .notice .link { display: inline-flex; align-items: center; min-height: 44px; } }
- .notice .link:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+ .notice .link:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
  .notice.bad { border-left-color: var(--bad); color: var(--bad); }
  /* A tool: one line at rest, with the detail folded under it. */
  .tool { margin: 1px 0; border: 1px solid var(--line-soft); border-radius: 8px; background: var(--card); overflow: hidden; }
@@ -1252,7 +1252,7 @@ const promptBlocked = $derived(!!locked || reattaching || sending || uploading |
  .tool.failed { border-color: color-mix(in srgb, var(--bad) 42%, var(--line)); }
  .tool-head { display: grid; grid-template-columns: 8px 16px auto minmax(0, 1fr) auto auto 14px; align-items: center; gap: 8px; width: 100%; min-height: 38px; padding: 6px 10px; border: 0; background: none; color: inherit; text-align: left; cursor: pointer; }
  div.tool-head { cursor: default; }
- .tool-head:focus-visible, .think-head:focus-visible, .icon-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; border-radius: 8px; }
+ .tool-head:focus-visible, .think-head:focus-visible, .icon-btn:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; border-radius: 8px; }
  .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--line-strong); flex: none; }
  .dot.good { background: var(--good); }
  .dot.warn { background: var(--warn); }
@@ -1308,7 +1308,7 @@ const promptBlocked = $derived(!!locked || reattaching || sending || uploading |
  .approval.decided { border-color: var(--line); border-left-color: var(--line-strong); background: var(--card); }
  .approval-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
  button.approval-head { width: 100%; padding: 0; border: 0; background: none; color: inherit; text-align: left; cursor: pointer; }
- button.approval-head:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 6px; }
+ button.approval-head:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; border-radius: 6px; }
  .approval-head strong { font: 500 14px var(--sans); color: var(--ink); }
  .approval-head .state { margin-left: auto; color: var(--warn); }
  .approval.decided .approval-head .state { color: var(--muted); }
@@ -1355,7 +1355,7 @@ const promptBlocked = $derived(!!locked || reattaching || sending || uploading |
  .queue-actions button:hover { background: var(--tint); color: var(--ink); }
  .queue-actions .retry { color: var(--accent-text); font-weight: 600; }
  .queue-actions .remove:hover { color: var(--bad); }
- .queue-actions button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+ .queue-actions button:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
  .skill-buddy-slot { margin: 0 14px 10px; max-height: 35vh; overflow: auto; flex-shrink: 0; }
  .composer-bar { display: flex; align-items: center; gap: 10px; min-width: 0; padding: 0 2px; }
  .composer-tools { display: flex; align-items: center; gap: 6px; flex: 1; min-width: 0; }
@@ -1456,7 +1456,6 @@ const promptBlocked = $derived(!!locked || reattaching || sending || uploading |
   .approval-actions .btn { min-height: 46px; flex: 1 1 0; }
   .qoption { min-height: 44px; align-items: center; }
   .tile-remove { width: 30px; height: 30px; top: -8px; right: -8px; }
-  .star { height: 36px; }
-  .model-picker { height: 36px; }
+  .star, .model-picker { height: 44px; }
  }
 </style>

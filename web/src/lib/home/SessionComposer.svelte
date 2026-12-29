@@ -435,7 +435,7 @@
 </dialog>
 
 <style>
-  dialog { width: min(760px, calc(100vw - 32px)); max-height: calc(100dvh - 32px); overflow: hidden; padding: 0; border: 1px solid var(--line-strong); border-radius: 16px; background: var(--card); color: var(--ink); box-shadow: 0 24px 100px color-mix(in srgb, var(--ink) 18%, transparent); }
+  dialog { width: min(760px, calc(100vw - 32px)); max-height: calc(100dvh - 32px); overflow: hidden; padding: 0; border: 1px solid var(--line-strong); border-radius: 16px; background: var(--card); color: var(--ink); box-shadow: 0 24px 100px var(--scrim); }
   dialog[open] { display: grid; grid-template-rows: minmax(0, 1fr); }
   dialog::backdrop { background: var(--scrim); backdrop-filter: blur(3px); }
   /* Only the fields scroll. The frame and the form take the same height, so no second scrollbar appears on the dialog. */
@@ -460,10 +460,10 @@
   .skill-add { display: inline-flex; align-items: center; gap: 6px; border: 0; background: none; padding: 8px 0; color: var(--accent-text); font: 600 14px var(--sans); cursor: pointer; }
   .skill-add svg, .attach svg { width: 14px; height: 14px; flex: none; }
   .skill-add:hover { text-decoration: underline; }
-  .skill-add:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+  .skill-add:focus-visible { outline: 2px solid var(--focus); outline-offset: 3px; }
   .attach { position: relative; display: inline-flex; align-items: center; gap: 6px; padding: 8px 0; color: var(--accent-text); font-weight: 600; cursor: pointer; }
   .attach input { position: absolute; width: 100%; height: 100%; inset: 0; opacity: 0; cursor: pointer; }
-  .attach:focus-within { outline: 2px solid var(--accent); outline-offset: 3px; }
+  .attach:focus-within { outline: 2px solid var(--focus); outline-offset: 3px; }
   .images { display: flex; gap: 8px; margin-top: 12px; flex-wrap: wrap; }
   .image { display: flex; align-items: center; gap: 8px; border: 1px solid var(--line); border-radius: 8px; padding: 4px; font-size: 14px; max-width: 220px; }
   .image img { width: 38px; height: 38px; object-fit: cover; border-radius: 4px; }
@@ -503,4 +503,5 @@
   .discard, .blocked { margin-bottom: 16px; background: var(--card); }.discard div { display: flex; gap: 8px; margin-top: 8px; }
   .over { color: var(--bad); }
   @media (max-width: 650px) { input, textarea, select, .picker { font-size: 16px; } header, .body, footer { padding: 16px; } h2 { font-size: 23px; } .settings { grid-template-columns: 1fr; gap: 0; } .field small { display: block; margin: 2px 0 0; } footer > span { display: none; } footer { justify-content: flex-end; } .skill-add { min-height: 44px; } }
+  @media (pointer: coarse) { .mode button, .picker, .skill-add, .attach { min-height: 44px; } }
 </style>

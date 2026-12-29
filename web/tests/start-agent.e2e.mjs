@@ -184,7 +184,7 @@ const locked=async p=>{
 }
 // The project is a required choice. A start that is not opened from a project must choose No project before the folder
 // fields appear; this helper does that, leaving the machine selection as the entry point supplied it.
-const useFolder=async d=>{const p=parts(d);if(await p.folder.count()===0){await p.project.selectOption({label:'No project — start in a folder'});await expect(p.folder).toBeVisible()}}
+const useFolder=async d=>{const p=parts(d);if(await p.folder.count()===0){await p.project.selectOption({label:'No project: start in a folder'});await expect(p.folder).toBeVisible()}}
 const openFromSidebar=async(folder=true)=>{await sidebarEntry().click();await page.getByRole('region',{name:'New session',exact:true}).getByRole('button',{name:'Agent session',exact:true}).click();const d=dialog();await expect(d).toBeVisible();if(folder)await useFolder(d);return d}
 const openFromCard=async(host,folder=true)=>{await cardEntry(host).click();const d=dialog();await expect(d).toBeVisible();if(folder)await useFolder(d);return d}
 
@@ -1297,7 +1297,7 @@ try{
  // Not confirmed yet, so nothing says the agent will not ask.
  await expect(d.getByText('Starts only after a confirmation.',{exact:true})).toBeVisible()
  await expect(d.getByText(/without asking you/)).toHaveCount(0)
- await p.project.selectOption({label:'No project — start in a folder'})
+ await p.project.selectOption({label:'No project: start in a folder'})
  await p.machine.selectOption(A)
  await expect(page.getByRole('alertdialog')).toContainText('Start this session on YOLO?')
  await page.getByRole('alertdialog').getByRole('button',{name:'Start with YOLO'}).click()

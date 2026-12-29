@@ -47,5 +47,5 @@
 <style>
   .model{display:grid;gap:6px;min-width:0}.unchecked{font-size:.875rem;font-weight:400;color:var(--muted)}
   select,input{font:inherit;font-weight:400;color:var(--ink);background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:10px 12px;min-width:0;width:100%;max-width:100%;min-height:44px;box-sizing:border-box}
-  select:focus-visible,input:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+  select:focus-visible,input:focus-visible{outline:2px solid var(--focus);outline-offset:2px}
 </style>

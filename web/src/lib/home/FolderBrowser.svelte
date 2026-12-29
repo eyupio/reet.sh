@@ -174,7 +174,7 @@
   .box { width: 16px; height: 16px; flex: none; border: 1px solid var(--line-deep); border-radius: 3px; display: grid; place-items: center; }
   .hidden input:checked + .box { background: var(--accent); border-color: var(--accent); }
   .hidden input:checked + .box::after { content: ''; width: 4px; height: 8px; margin-top: -2px; border: solid var(--accent-ink); border-width: 0 2px 2px 0; transform: rotate(45deg); }
-  .hidden input:focus-visible + .box { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .hidden input:focus-visible + .box { outline: 2px solid var(--focus); outline-offset: 2px; }
   .scroll { height: 300px; overflow-y: auto; overscroll-behavior: contain; }
   ul { list-style: none; margin: 0; padding: 0; }
   .row { display: flex; align-items: center; gap: 12px; width: 100%; height: 44px; padding: 0 14px; border: 0; background: transparent; color: var(--ink); text-align: left; cursor: pointer; font: inherit; }

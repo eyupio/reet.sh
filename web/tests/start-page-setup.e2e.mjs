@@ -97,7 +97,7 @@ try {
   }
   const repository = 'A repository from GitHub…', latest = { name: /^GitHub’s latest/ }
   const kinds = {
-    'a folder on the machine': [{ label: 'No project — start in a folder' }, async (page, form) => {
+    'a folder on the machine': [{ label: 'No project: start in a folder' }, async (page, form) => {
       await form.select('Agent').selectOption('claude')
       await form.select('Session').selectOption('terminal')
       await inFolder(form)

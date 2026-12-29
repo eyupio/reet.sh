@@ -51,7 +51,7 @@
   h3{margin:0;font:600 1rem/1.3 var(--sans);overflow-wrap:anywhere}
   summary{min-height:44px;display:list-item;align-content:center;cursor:pointer;color:var(--accent-text);font-weight:600}
   .pipeline>summary{color:var(--ink);overflow-wrap:anywhere}.pipeline[open]>summary{margin-bottom:4px}
-  summary:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+  summary:focus-visible{outline:2px solid var(--focus);outline-offset:2px}
   .prompt{margin:0;white-space:pre-wrap;overflow-wrap:anywhere;color:var(--ink-soft)}
   .stages,.criteria{list-style:none;margin:0;padding:0;display:grid;gap:0}.criteria{gap:2px}
   .stages>li{display:grid;grid-template-columns:minmax(6rem,auto) 5rem minmax(0,1fr);gap:2px 10px;align-items:baseline;padding:8px 0;border-top:1px solid var(--line-soft)}

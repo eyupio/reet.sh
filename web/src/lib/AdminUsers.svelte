@@ -325,7 +325,7 @@
   .user-list { display: grid; }
   .user-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 6px 16px; align-items: start; padding: 16px 2px; border-top: 1px solid var(--line-soft); }
   .user-row:first-child { border-top: 0; }
-  .user-row.disabled { opacity: 0.65; }
+  .user-row.disabled strong { color: var(--muted); }
   .user-identity { min-width: 0; }
   .user-identity strong { display: block; overflow-wrap: anywhere; }
   .user-identity small { display: block; color: var(--muted); font-size: 0.875rem; overflow-wrap: anywhere; }

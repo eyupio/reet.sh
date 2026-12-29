@@ -84,7 +84,7 @@
  .queue-summary .needs { flex: none; color: var(--bad); font-weight: 600; }
  .queue-summary .next { flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); }
  .queue-summary .chev { flex: none; color: var(--muted); }
- .queue-summary:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+ .queue-summary:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
  header { justify-content: space-between; }
  small { color: var(--muted); }
  ol { margin: 6px 0 0; padding: 0; list-style: none; }

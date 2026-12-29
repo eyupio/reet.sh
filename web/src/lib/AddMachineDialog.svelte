@@ -282,7 +282,7 @@
 <style>
  dialog { width: min(720px, calc(100vw - 28px)); max-height: calc(100dvh - 28px); padding: 0; color: var(--ink); background: var(--card); border: 1px solid var(--line); border-radius: 16px; box-shadow: var(--shadow); }
  dialog[open] { display: grid; grid-template-rows: auto minmax(0, 1fr) auto; }
- dialog::backdrop { background: rgb(20 18 15 / 0.45); }
+ dialog::backdrop { background: var(--scrim); }
  header { display: flex; gap: 20px; align-items: flex-start; justify-content: space-between; padding: 22px; border-bottom: 1px solid var(--line); border-radius: 16px 16px 0 0; }
  header > div { min-width: 0; }
  h2 { margin: 4px 0 0; font: 500 1.65rem/1.2 var(--serif); overflow-wrap: anywhere; }

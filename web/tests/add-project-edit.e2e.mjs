@@ -189,7 +189,7 @@ try {
    // The setting turned on by someone else meanwhile: the refusal of a YOLO default opens the fold at Approvals.
    await edit()
    await more.click()
-   await approvals.selectOption({label:'YOLO — run without asking'})
+   await approvals.selectOption({label:'YOLO: run without asking'})
    await d.getByRole('textbox', {name:/^Name/}).fill('reet two')
    await more.click()
    current = saved({...current, noYolo:true, version:current.version + 1})

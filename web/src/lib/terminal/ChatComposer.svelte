@@ -37,7 +37,7 @@
   .composer > :global(:not(.server-queue)) { flex-shrink: 0; }
   .field { display: flex; align-items: flex-end; gap: 8px; padding: 8px 8px 8px 12px; border: 1.5px solid var(--line-strong); border-radius: 12px; background: var(--bg-sunk); transition: border-color .15s, box-shadow .15s, background .15s; }
   .field:hover { border-color: color-mix(in srgb, var(--ink) 30%, var(--line-strong)); }
-  .field:focus-within { border-color: var(--accent); background: var(--bg); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 22%, transparent); }
+  .field:focus-within { border-color: var(--focus); background: var(--bg); box-shadow: 0 0 0 3px color-mix(in srgb, var(--focus) 22%, transparent); }
   .field.busy { border-style: dashed; }
   .field-prompt { align-self: flex-start; padding-top: 7px; font: 600 18px/1.3 var(--mono); color: var(--accent-text); user-select: none; }
   .composer-input { flex: 1; min-width: 0; min-height: 44px; max-height: 12rem; padding: 7px 0 4px; border: 0; background: none; color: var(--ink); font-size: 14.5px; line-height: 1.5; resize: none; field-sizing: content; }

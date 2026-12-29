@@ -43,7 +43,7 @@
   li{display:grid;gap:4px;padding:12px 14px;border:1px solid var(--line);border-radius:12px;background:var(--card)}
   p{margin:0;overflow-wrap:anywhere}
   .sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
-  .title{font-weight:600}.title a{color:var(--ink)}.title a:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+  .title{font-weight:600}.title a{color:var(--ink)}.title a:focus-visible{outline:2px solid var(--focus);outline-offset:2px}
   .hint{color:var(--muted);font-size:14px}.warning{color:var(--bad)}
   .actions{display:flex;flex-wrap:wrap;gap:8px;margin-top:4px}.more{justify-self:start}
   @media(pointer:coarse){.btn{min-height:44px}.title a{display:inline-flex;align-items:center;min-height:44px}}

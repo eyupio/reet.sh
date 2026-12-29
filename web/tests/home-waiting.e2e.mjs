@@ -266,7 +266,7 @@ try{
    await expect(entries(page)).toHaveCount(6)
    await expect.poll(focused).toBe('Speed up the runner pool')
    // Mark seen: the next entry.
-   await entries(page).filter({hasText:'Billing tidy-up'}).getByRole('button',{name:'Mark Billing tidy-up as seen',exact:true}).click()
+   await entries(page).filter({hasText:'Billing tidy-up'}).getByRole('button',{name:'Mark seen: Billing tidy-up',exact:true}).click()
    await expect(entries(page)).toHaveCount(5)
    await expect.poll(focused).toBe('Release notes')
    // The last entry answered: the one before it.

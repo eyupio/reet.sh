@@ -269,7 +269,7 @@
   label { display: grid; gap: 7px; font-size: 14px; font-weight: 600; min-width: 0; }
   label small { font-weight: 400; }
   input:not([type='checkbox']), select { min-width: 0; width: 100%; box-sizing: border-box; min-height: 44px; border: 1px solid var(--line-strong); border-radius: 8px; background: var(--bg); color: var(--ink); padding: 10px 12px; font: 400 14px/1.4 var(--sans); }
-  input:focus-visible, select:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  input:focus-visible, select:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
   .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
   .check { display: flex; align-items: center; gap: 10px; min-height: 36px; font-weight: 400; }
   .check input { width: 18px; height: 18px; flex: none; accent-color: var(--accent); }

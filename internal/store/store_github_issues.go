@@ -10,13 +10,14 @@ import (
 // GitHub issues that wait on the Factory page: the open issues with a
 // project's label, as its machine last listed them, one row for a repository
 // and issue number. A row stays after its issue leaves the listing only while
-// the person has put that issue out of sight. Which issues were started is
+// that issue is out of sight. Which issues were started is
 // read from the outcomes themselves, so the two can never disagree.
 
 // ErrIssueIntakeTaken refuses a second project with an issue label.
 var ErrIssueIntakeTaken = errors.New("another project already shows GitHub issues")
 
-// GitHubIssue is one issue in the list. Hidden means the person chose Not this one.
+// GitHubIssue is one issue in the list. Hidden means the person chose Not this one, or the
+// outcome started from it was dropped for age.
 type GitHubIssue struct {
 	Number    int    `json:"number"`
 	Title     string `json:"title"`

@@ -726,12 +726,13 @@ lost, so a session survives an upgrade or a reboot rather than asking for a new 
   plugins is not reopened without a confirmation. YOLO is re-checked against the machine's local switch: when that
   is off, the chat reopens on Ask me. The setting and the project are asked before the next message, below. A missing or broken OpenCode installation, an unresolvable
   folder, or a disabled machine environment drops the record.
-- **Allow YOLO in Settings and the project's `noYolo` are asked before a restored YOLO chat works again.** A machine that connects as a new reet
+- **Allow YOLO in Settings, the project's `noYolo` and the machine's local switch are asked before a restored YOLO chat works again.** A machine that connects as a new reet
   process has its YOLO sessions marked (`terminal_sessions.yolo_recheck`); a dropped connection marks none. The next
-  message, queued message, steer or shared terminal view settles the mark first (`settleYoloRecheck`). When both
-  allow YOLO it is only cleared. When either does not, the chat is put on Ask me, with a notice in the chat that names the
-  project, or else Settings, and what was asked then goes ahead. When either cannot be read, or the machine does not confirm the change, nothing is sent and the
-  reason is given. A chat whose machine did not restart goes on as it was.
+  message, queued message, steer or shared terminal view settles the mark first (`settleYoloRecheck`). When all
+  allow YOLO it is only cleared. When one does not, the chat is put on Ask me, with a notice in the chat that names the
+  project, else Settings, else the machine, and what was asked then goes ahead. When one cannot be read, or the machine does not confirm the change, nothing is sent and the
+  reason is given. The machine's switch is read as it is then, so one turned off for the restart and on again before the
+  next message leaves the chat saying YOLO while its agent asks first. A chat whose machine did not restart goes on as it was.
 - **Bounded and forgetful.** Records older than seven days are dropped, and a record that fails to reopen is retried at
   most three connector starts. A failed restore retains its conversation id so the person can explicitly try
   **Continue with history** (or **Reconnect**, on a machine with `chat-reattach-v1`) without restarting the connector. A connector that stops does not leave its chats in the controller's quota: the controller marks a

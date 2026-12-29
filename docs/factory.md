@@ -644,7 +644,8 @@ label, and one project can show issues at a time.
 - **Start** reads the issue again and opens the outcome form filled in with its title, author and text. Nothing runs until
   you approve the plan, as with any outcome. Text too long for an outcome is shortened, and the form says so.
 - **Not this one** puts an issue out of sight in reet. The section keeps it under **Show hidden**, where you can bring it back.
-- An issue you started leaves the list. One issue has one outcome: delete that outcome to start the issue again.
+- An issue you started leaves the list. One issue has one outcome: delete that outcome to start the issue again. When an
+  old outcome is dropped to make room (an account keeps its thirty newest), its issue goes to **Show hidden** if it is still open.
 - An issue that is closed, or loses its label, leaves the list at the next read. Work already started carries on.
 - The pull request names the issue. With one pipeline it says "Closes", so merging it into the default branch closes the
   issue. With several pipelines each says "For", and you close the issue when they are all in.
@@ -868,7 +869,9 @@ override: Gaffer and an MCP connection never do.
 waits for your approval then stops at **Ready to merge**, where **Approve the merge** is still its own action, and one
 set to merge by itself carries on to its merge stage. **Send back** asks for the stage to do again and your notes (the
 notes are required when no criterion is marked **Needs work**). That stage and the later ones are done again in a fresh
-session in the same folder and branch, and the agent is told which criteria failed or were not verified, and your notes.
+session in the same folder and branch, and the agent is told which criteria failed or were not verified, and your notes. Unless you send it back to the plan or
+design stage, the agent is also told which checks fail and which review threads or change requests are open on GitHub at that commit. A
+conflict with the base branch is not named: say it in your notes.
 
 A pipeline is sent back at most 3 times without you. Every send-back counts, yours, an MCP connection's and Gaffer's
 verify rounds and the merge gate's alike, and the pipeline keeps the latest of them. Past 3, Gaffer, MCP and the merge
@@ -995,6 +998,7 @@ pipeline's page, says which.
   folder. If you had not accepted that commit, it goes to your delivery review instead.
 - **By itself when green**, chosen under **Merge** when you approve the plan, lets the agent merge under the same three
   conditions without stopping. That choice starts from **Let new pipelines merge by themselves** in Gaffer settings, which is off by default.
+  It takes the merge stage's own **Ask me** off. On a run on YOLO that would put the merge on YOLO, so it is refused while the project or Settings does not allow YOLO.
 - Choosing the other one there changes that pipeline, until it is ready to merge.
 - Choosing [YOLO](#yolo) sets **By itself when green** for every pipeline of the outcome, which removes the last human
   gate before code lands. Choose **Wait for me** to keep that gate. An outcome that was already on YOLO before YOLO
@@ -1187,7 +1191,7 @@ reads need a writer account; the rest also need a management connection.
 - `reet_retry_pipeline` tries a pipeline that did not start, or stopped, again. One that is not sure it started is checked first.
 - `reet_check_pipeline_launch` is **Check the machine** for a pipeline that is not sure it started: it reads what the machine reported and changes nothing there.
 - `reet_stop_pipeline_worker` is **Stop the worker** for a pipeline that is **Not followed**: it ends that session on the machine, history kept, and changes nothing else. It needs a `request_id`, `confirm` and your permission; see below.
-- `reet_set_pipeline_merge` makes a pipeline wait for your approval before merging. It cannot do the opposite. It does not withdraw an approval already given, and says so. Sending the pipeline back before the merge starts does.
+- `reet_set_pipeline_merge` makes a pipeline wait for your approval before merging. It cannot do the opposite. It does not withdraw an approval already given or stop a merge that has started, and says so. Sending the pipeline back before the merge starts does.
 - `reet_set_pipeline_stage` changes the agent, model and effort of one stage that has not started, or of the stage in hand for its next start, as the stage panel does. It needs your permission to choose the crew (see below), `seen_updated_at` from the read it is made on, and an agent, model and effort the project's machine can run. A stage that is done, one of a pathway, and an outcome on YOLO (unless this connection controls it) are refused. At one part of a split stage, pass `part`: only that part changes.
 - `reet_choose_stage_skill` gives one stage that is not done a skill from `reet_recommend_skills`, or takes one off, as **Use for this stage** and remove do on the Factory page; the stage in hand takes it for its next start, and `part` names the part of a split stage. It needs your permission to choose the crew (see above), `seen_updated_at` from the read it is made on, at most two skills a stage, and a skill that can be loaded. A stage that is done, an archived outcome or pipeline and an outcome on YOLO (unless this connection controls it) are refused.
 - `reet_approve_pipeline_merge` records your approval for a pipeline that is Ready to merge. The connection needs your permission to approve merges; see below.

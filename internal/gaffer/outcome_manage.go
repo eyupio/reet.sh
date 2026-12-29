@@ -777,8 +777,22 @@ func (s *Service) SetPipelineAutoMerge(uid int64, id, key string, on, yoloOK boo
 	if _, err := s.chatPrincipal(uid); err != nil {
 		return store.GafferOutcome{}, err
 	}
-	found, refused := false, false
+	// Taking the merge stage's own Ask me off can put it on YOLO. What was read counts only if this change does.
+	forbidden := ""
+	if on {
+		cur, err := s.store.GafferOutcomeFor(uid, id)
+		if err != nil {
+			return cur, err
+		}
+		for _, row := range cur.Sessions {
+			if row.Key == key && cur.Yolo {
+				forbidden = s.yoloRefusal(cur, row, ", and the merge stage would run on it. Nothing was changed. Put this run on Ask me first.", "nothing was changed")
+			}
+		}
+	}
+	found, refused, noYolo := false, false, false
 	o, err := s.outcomeStep(uid, id, func(o *store.GafferOutcome) bool {
+		noYolo = false
 		for i := range o.Sessions {
 			row := &o.Sessions[i]
 			if row.Key != key || len(row.Stages) == 0 || row.State == "done" {
@@ -787,6 +801,9 @@ func (s *Service) SetPipelineAutoMerge(uid int64, id, key string, on, yoloOK boo
 			found = true
 			if on && o.Yolo && !yoloOK {
 				refused = true
+				return false
+			}
+			if noYolo = on && o.Yolo && forbidden != "" && mergeAsks(*row); noYolo {
 				return false
 			}
 			confirmed := on && o.Yolo
@@ -807,6 +824,9 @@ func (s *Service) SetPipelineAutoMerge(uid int64, id, key string, on, yoloOK boo
 	}
 	if !found {
 		return s.outcomeView(o), invalid("merge", "That pipeline has no merge left to decide.")
+	}
+	if noYolo {
+		return s.outcomeView(o), invalid("yolo", forbidden)
 	}
 	if refused {
 		return s.outcomeView(o), invalid("merge", "This pipeline’s agent runs on YOLO. Confirm that it may also merge by itself, with nothing stopping for you between code and merge.")
@@ -988,6 +1008,17 @@ func validSendBackReason(reason string) bool {
 func HeldAtMerge(o store.GafferOutcome, row store.GafferOutcomeSession) bool {
 	return o.State == "starting" && (row.State == "starting" || row.State == "waiting") &&
 		row.Stage < len(row.Stages) && row.Stages[row.Stage].Kind == "merge" && row.SessionID == "" && row.UnsureRequest == ""
+}
+
+// MergeMayRun reports whether the session of a pipeline's merge stage runs, followed, not yet or no longer, or was asked for
+// and may. Until the merge stage starts, the pipeline still names the session of the stage before.
+func (s *Service) MergeMayRun(uid int64, row store.GafferOutcomeSession) bool {
+	if row.Stage >= len(row.Stages) || row.Stages[row.Stage].Kind != "merge" {
+		return false
+	}
+	own := row.SessionID != "" && row.SessionID == row.Stages[row.Stage].SessionID
+	return row.UnsureRequest != "" || row.State == "following" ||
+		own && (row.State == "starting" || row.State == "unfollowed" && s.sessionRunning(uid, row.SessionID))
 }
 
 // mergeWanted reports whether a merge about to be asked for is still what the

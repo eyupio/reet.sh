@@ -1,7 +1,7 @@
 # Handoff: choose and plan the next slice
 
-Written 29 December 2026, and brought up to date the same day after backups the
-machine does not have ([BACKUP-MACHINE-3B](log/BACKUP-MACHINE-3B.md)).
+Written 29 December 2026, and brought up to date the same day after six small
+fixes ([SMALL-FIXES-4](log/SMALL-FIXES-4.md)).
 
 **The next slice is not chosen.** Offer the owner the candidates in section 3, the recommendation first. Do not build until they
 say so. The candidates were checked at `b828de08`. Check line numbers and claims again before relying on them.
@@ -14,6 +14,7 @@ Merged in the last session, newest first:
 
 | Pull request | What |
 | --- | --- |
+| #1465 | six small faults: send-back words, several projects, old issues, two YOLO rules, one MCP answer (SMALL-FIXES-4) |
 | #1464 | no route puts a stage on an agent the machine says it cannot run (BACKUP-MACHINE-3B) |
 | #1463 | held merges do not stop new outcomes, and a merge made by hand on GitHub is noticed (HELD-MERGES-4D) |
 | #1462 | Factory asks Allow YOLO before it starts a stage, and offers Continue on Ask me (YOLO-SETTING-3B) |
@@ -28,8 +29,8 @@ Merged in the last session, newest first:
 | #1451, #1450 | a later stage that could not start waits for the person; a stopped merge approval is asked for again |
 | #1448, #1447 | No YOLO in this project |
 
-- main was green at `da65d1e5` (#1462) on 29 December 2026, image and binary release included. See what dev.reet.sh runs with
-  `curl https://dev.reet.sh/api/version`; it can move to `da65d1e5`.
+- main was green at `3c4cd6c0` (#1463) on 29 December 2026, image and binary release included. See what dev.reet.sh runs with
+  `curl https://dev.reet.sh/api/version`; it can move to `3c4cd6c0`.
 - #1393 ("Leave microVM projects out of start choices") is open, conflicts with main, and is not ours. Look at it
   before changing the start dialog.
 
@@ -48,21 +49,8 @@ To start the new session, the owner can say: "Read docs/handoffs/next-slice.md a
 
 None needs a machine update or a migration unless it says so. All can be built and tested on fixtures.
 
-### Small ones, good to pair
+### A small one
 
-- **Your own send-back does not tell the agent what GitHub holds against the work** (small). `sentBackWords` passes no
-  held list; build it as `verifyDecides` does. Keep room for the person's notes in the 2,400 bytes. No decision needed.
-- **Starting several projects at once ignores GitHub's latest** (small, server). `selectionRunStart` does not go through
-  `isolatedBase`; give it the base already settled, not an empty one. No decision needed.
-- **A started issue comes back as new** (very small). Only the 30 newest outcomes are kept, and a dropped one's open issue
-  is listed again. Hide it in the same transaction. For the owner: is "hidden, with Bring back" enough? Suggested: yes.
-- **`reet_set_pipeline_merge` says it worked while the merge session is already running by itself** (very small, server).
-  Waiting stops nothing then. It should say so, as it does for a merge already approved.
-- **A restored chat still says YOLO when the machine's own switch is off** (very small, server). It asks first, so it is
-  safe, but the label is wrong. `settleYoloRecheck` (`internal/terminalbroker/project_yolo.go`) should read the machine's
-  reported ability too.
-- **By itself when green clears a merge stage's own Ask me** (very small, server) without asking whether YOLO is allowed
-  (`outcome_manage.go`). The start still refuses YOLO, so the stage only stops there.
 - **"Review the work order" in Start an agent on every page** (stage 2, small to medium, page only). Only Home passes
   `onhandoff`. Passing it is not enough: `App.svelte` also works out the layout and current tab from the address.
 
@@ -88,6 +76,7 @@ None needs a machine update or a migration unless it says so. All can be built a
   work waits (29 December 2026).
 - When Gaffer decides after a usage limit and no backup can run on the machine, reet stops and leaves it to the person. The
   session stays open (29 December 2026).
+- The issue of an outcome dropped to keep thirty is hidden, with **Bring back** (29 December 2026).
 - No YOLO covers reet's YOLO only; Codex's own "Let Codex decide" stays allowed.
 
 ## 5. Rules of work

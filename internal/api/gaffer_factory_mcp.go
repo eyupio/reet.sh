@@ -916,7 +916,9 @@ func (s *server) runMCPFactory(ctx context.Context, access mcpAccess, name strin
 	applied, unchanged := true, "this outcome had already finished"
 	// Said when a pipeline is made to wait once its merge was approved.
 	const mergeStands = "this merge was already approved, and waiting does not withdraw that or stop it. Sending the pipeline back before the merge starts does"
-	stillApproved := false
+	// Said when it had begun by itself.
+	const mergeRuns = "its merge has started, or may have, and waiting does not stop it. Once it runs, sending the pipeline back does, unless it has merged by then"
+	stands := ""
 	switch name {
 	case "reet_start_outcome":
 		// A start that was not answered is asked again, and must not start a
@@ -1030,11 +1032,17 @@ func (s *server) runMCPFactory(ctx context.Context, access mcpAccess, name strin
 		}
 		o, err = s.gafferProviders.SetPipelineAutoMerge(uid, id, key, false, false)
 		mergedItself := slices.ContainsFunc(was.Sessions, func(p store.GafferOutcomeSession) bool { return p.Key == key && p.AutoMerge })
-		stillApproved = slices.ContainsFunc(o.Sessions, func(p store.GafferOutcomeSession) bool {
-			return p.Key == key && p.MergeApproved && (p.Moving() || gaffer.Uncertain(p))
-		})
-		if stillApproved && !mergedItself {
-			applied, unchanged = false, mergeStands
+		for _, p := range o.Sessions {
+			switch {
+			case p.Key != key:
+			case p.MergeApproved && (p.Moving() || gaffer.Uncertain(p)):
+				stands = mergeStands
+			case s.gafferProviders.MergeMayRun(uid, p):
+				stands = mergeRuns
+			}
+		}
+		if stands != "" && !mergedItself {
+			applied, unchanged = false, stands
 		}
 	case "reet_approve_pipeline_merge":
 		// An approval is of the pipeline as the caller read it. One that has
@@ -1201,8 +1209,8 @@ func (s *server) runMCPFactory(ctx context.Context, access mcpAccess, name strin
 		s.gafferProviders.ControllerActed(uid, id, key, access.Connection.ID)
 	}
 	note := mcpOutcomeMore
-	if stillApproved {
-		note = "It no longer merges by itself, but " + mergeStands + ". " + note
+	if stands != "" {
+		note = "It no longer merges by itself, but " + stands + ". " + note
 	}
 	if name == "reet_choose_stage_skill" {
 		if str("action") == "remove" {

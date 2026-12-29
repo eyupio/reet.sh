@@ -814,3 +814,35 @@ func TestSettingsForbiddingYoloRefusesTheWayBackToTheChat(t *testing.T) {
 	m.unreadSetting()
 	refused(true, "reet could not read whether Settings allows YOLO, so nothing was changed. Try again.")
 }
+
+// A machine whose own switch is off brings the chat back asking and does not say so: the page stops saying YOLO from the
+// next thing the chat is told, with a notice.
+func TestARestoredChatSaysAskMeOnceItsMachineForbidsYolo(t *testing.T) {
+	m, _ := yoloFixture(t)
+	m.each(func(name, _, sent string, do func(string) error) {
+		m.caps.Yolo = true
+		m.connect(ID())
+		s := m.chat("/srv/site")
+		m.caps.Yolo = false
+		m.connect(ID())
+		m.heard()
+		if err := do(s.ID); err != nil {
+			t.Fatal(name, err)
+		}
+		got, want := m.row(s.ID), "reet restarted on this machine, and YOLO is turned off on this machine. This chat now asks you first."
+		if h := m.heard(); h != strings.TrimSuffix("ask, "+sent, ", ") || got.Yolo || got.YoloRecheck || !slices.Equal(m.notices(s.ID), []string{want}) {
+			t.Fatalf("%s told %q row %+v notices %q", name, h, got, m.notices(s.ID))
+		}
+	})
+	// A report that cannot be read is not taken for either answer.
+	m.caps.Yolo = true
+	m.connect(ID())
+	s := m.chat("/srv/site")
+	m.connect(ID())
+	m.heard()
+	m.exec(`UPDATE remote_agent_capabilities SET capabilities='x'`)
+	wantRefusal(t, m.b.PromptChat(t.Context(), m.uid, s.ID, "carry on", nil), true, "reet could not read whether this machine allows YOLO, so your message was not sent. Try again.")
+	if h := m.heard(); h != "" {
+		t.Fatalf("told %q", h)
+	}
+}

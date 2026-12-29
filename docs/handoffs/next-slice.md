@@ -11,16 +11,17 @@ Merged in the last session, newest first:
 
 | Pull request | What |
 | --- | --- |
-| DELIVERY-LOG-ORDER-6 (the one that adds this file) | an acceptance is logged before what follows it |
+| RESTART-LOOK-TEST-4 | tests only: a restart test no longer depends on the 10 second loop |
+| #1455 | an acceptance is logged before what follows it (DELIVERY-LOG-ORDER-6) |
 | #1454 | Gaffer sends back or waits on GitHub's checks after the verify stage (DELIVERY-CHECKS-4) |
 | #1453 | a merge conflict goes back to the code stage (GATE-CONFLICT-4D) |
 | #1452 | a restored YOLO chat is asked about again (YOLO-RESTART-3B) |
 | #1451, #1450 | a later stage that could not start waits for the person; a stopped merge approval is asked for again |
 | #1448, #1447 | No YOLO in this project |
 
-- `b828de08` (#1454) never published its binary release: a test stopped it, for the log order that DELIVERY-LOG-ORDER-6
-  fixes. dev.reet.sh was seen running `b828de08` on 29 December 2026 (`curl https://dev.reet.sh/api/version`): it should
-  move to that pull request's merge commit, or a later one.
+- `b828de08` (#1454) never published its binary release, for the log order that #1455 fixes, and `50aad79b` (#1455) never
+  published its image, for the test that RESTART-LOOK-TEST-4 fixes. dev.reet.sh was seen running `b828de08` on 29 December
+  2026 (`curl https://dev.reet.sh/api/version`): it should move to RESTART-LOOK-TEST-4's merge commit, or a later one.
 - #1393 ("Leave microVM projects out of start choices") is open, conflicts with main, and is not ours. It touches no file
   of the crew slice below. Look at it before changing the start dialog.
 

@@ -155,13 +155,17 @@ func TestADeliveryThatArrivedBeforeARestartIsStillDecided(t *testing.T) {
 	gh.set(func(p *shipPull) { p.check = "SUCCESS" })
 	// As the arrival itself is saved.
 	if _, err := r.s.outcomeStep(r.p.UserID, id, func(o *store.GafferOutcome) bool {
-		o.Sessions[0].Note = deliveryLookNote
+		o.Sessions[0].Note, o.Sessions[0].GafferUntil = deliveryLookNote, time.Now().Add(checksWait).UnixMilli()
 		return true
 	}); err != nil {
 		t.Fatal(err)
 	}
 	r.restart(t)
-	if p := r.piece(t, id, func(p store.GafferOutcomeSession) bool { return p.State != "delivery_review" }); !p.DeliveryAccepted {
+	// It takes two looks. The controller's own loop makes them, woken here rather than waited for: it looks every 10 seconds.
+	if p := r.piece(t, id, func(p store.GafferOutcomeSession) bool {
+		r.s.wakeOutcomes()
+		return p.State != "delivery_review"
+	}); !p.DeliveryAccepted {
 		t.Fatalf("state %s note %q", p.State, p.Note)
 	}
 }

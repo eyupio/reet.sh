@@ -633,6 +633,7 @@
     .empty button { min-height: 44px; padding-inline: 12px; }
     .session-card h4 { margin: 0; }
     .session-card h4 a { display: block; padding: 13px 0; }
+    .compact .session-card:not(.expanded) h4 { margin: -1px 0; }
     .scope-reset, .factory-badge { display: inline-flex; align-items: center; min-height: 44px; }
   }
   @media (prefers-reduced-motion: reduce) { .session-card, .details, .disclosure :global(svg) { transition: none; } }

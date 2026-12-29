@@ -308,6 +308,10 @@ type GafferOutcomeSession struct {
 	// Gaffer's to decide: an hour after it came from its verify stage. Zero is
 	// the person's. They can decide at any time all the same.
 	GafferUntil int64 `json:"gafferUntil,omitempty"`
+	// MergeHeldSince is since when, in epoch ms, a merge that may start has
+	// waited for what GitHub says (a check still running, say). A read gives it
+	// only once that has taken so long that the person should look.
+	MergeHeldSince int64 `json:"mergeHeldSince,omitempty"`
 	// VerifyRounds counts the times the verify stage sent this delivery back
 	// by itself; past a limit it stops for the person instead.
 	VerifyRounds int `json:"verifyRounds,omitempty"`

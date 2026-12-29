@@ -368,3 +368,14 @@ test('nothing is added to a run on YOLO in a project that does not allow it', ()
   assert.equal(f.addOnYoloWhy({}, 'Site does not allow YOLO.'), '')
   assert.equal(f.addOnYoloWhy({ yolo: true }, ''), '')
 })
+
+test('a merge held for over an hour waits for the person, says why, and offers no filled button', () => {
+  const note = 'Ready to merge. Waiting for the check “deploy” to finish on the commit you accepted.'
+  const held = piece('a', 'starting', { stage: 1, stages: [{ kind: 'code', tool: 'claude', state: 'done' }, { kind: 'merge', tool: 'claude', state: 'pending' }], note, updatedAt: 900 })
+  const read = extra => f.factoryItems([{ id: 'o1', objective: 'x', projectId: 'p', state: 'starting', sessions: [{ ...held, sessionId: '', ...extra }] }], new Map())[0]
+  assert.equal(read({}).section, 'working')
+  const item = read({ mergeHeldSince: 100 })
+  assert.deepEqual([item.kind, item.chip, item.section, item.since, item.need], ['held', 'Merge waiting', 'waiting', 100, undefined])
+  assert.equal(item.nodes[1].state, 'waiting')
+  assert.equal(item.why, 'Waiting for the check “deploy” to finish on the commit you accepted. It has waited for more than an hour. It still merges by itself if the wait ends, or you can send the work back.')
+})

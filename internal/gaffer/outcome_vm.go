@@ -63,7 +63,7 @@ func (s *Service) prepareVM(ctx context.Context, o store.GafferOutcome, item sto
 		return after, item
 	}
 	set := func(state, note string, vm *store.GafferPipelineVM) bool {
-		_, err := s.outcomeStep(uid, o.ID, setUnlessStopped(item.Key, state, note, &wrote, func(row *store.GafferOutcomeSession) {
+		_, err := s.outcomeStep(uid, o.ID, setUnlessStopped(item, state, note, &wrote, func(row *store.GafferOutcomeSession) {
 			if vm != nil {
 				row.VM = vm
 			}
@@ -73,7 +73,7 @@ func (s *Service) prepareVM(ctx context.Context, o store.GafferOutcome, item sto
 	// made keeps what Make came to on the pipeline's VM, also after a stop and for a cancelled pipeline: another try goes
 	// on from it, and the clean-up sees whose it is. State and note are written as set does.
 	made := func(state, note string, vm store.GafferPipelineVM) (store.GafferOutcome, error) {
-		change := setUnlessStopped(item.Key, state, note, &wrote, nil)
+		change := setUnlessStopped(item, state, note, &wrote, nil)
 		return s.outcomeStep(uid, o.ID, func(o *store.GafferOutcome) bool {
 			change(o)
 			i := slices.IndexFunc(o.Sessions, func(row store.GafferOutcomeSession) bool { return row.Key == item.Key })
@@ -116,7 +116,7 @@ func (s *Service) prepareVM(ctx context.Context, o store.GafferOutcome, item sto
 		s.vmMake.Unlock()
 		// Its turn on the machine is given back: the pipeline that frees a VM may be waiting for one.
 		if item.Note != noPlace || item.Place != "" {
-			if _, err := s.outcomeStep(uid, o.ID, setUnlessStopped(item.Key, item.State, noPlace, &wrote, func(row *store.GafferOutcomeSession) {
+			if _, err := s.outcomeStep(uid, o.ID, setUnlessStopped(item, item.State, noPlace, &wrote, func(row *store.GafferOutcomeSession) {
 				row.Place = ""
 				if idle != nil {
 					row.VM = idle

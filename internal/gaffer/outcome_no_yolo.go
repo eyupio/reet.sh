@@ -75,7 +75,7 @@ func (s *Service) startsOnYolo(o store.GafferOutcome, item store.GafferOutcomeSe
 		state, note = "unfollowed", "The "+item.Stages[item.Stage].Label()+" stage was not started: "+why
 	}
 	wrote := false
-	change := setOutcomeSession(item.Key, state, note, &wrote, func(row *store.GafferOutcomeSession) {
+	change := setOutcomeSession(item, state, note, &wrote, func(row *store.GafferOutcomeSession) {
 		// As for any merge that is known to have started nothing: Try again waits at Ready to merge.
 		if staged && item.Stages[item.Stage].Kind == "merge" {
 			row.MergeApproved = false

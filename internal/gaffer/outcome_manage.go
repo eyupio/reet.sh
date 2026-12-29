@@ -234,7 +234,7 @@ func (s *Service) retryPipeline(uid int64, id, key string, revision int64, only 
 					row.State = "waiting"
 				}
 			}
-			row.Note, row.UpdatedAt = "Trying again…", time.Now().UnixMilli()
+			row.Note, row.UpdatedAt, row.MergeHeldSince = "Trying again…", time.Now().UnixMilli(), 0
 			if gone && row.State == "waiting" {
 				row.VM = nil
 			}
@@ -916,10 +916,12 @@ func sendBackHistory(row store.GafferOutcomeSession) string {
 
 // StageSeen is the stage in hand a person was shown for a pipeline: its name
 // as StageInHand gives it and its index, which tells the parts of a split
-// stage apart. Index is -1 when only the name is known.
+// stage apart. Index is -1 when only the name is known. Held is a person
+// shown a merge that had not started: only that is checked, not the stage.
 type StageSeen struct {
 	Name  string
 	Index int
+	Held  bool
 }
 
 // SteeringRefused is a tell or send-back from a pasted work order refused
@@ -947,6 +949,12 @@ func (seen *StageSeen) moved(o store.GafferOutcome, piece store.GafferOutcomeSes
 	if seen == nil {
 		return nil
 	}
+	if seen.Held {
+		if HeldAtMerge(o, piece) {
+			return nil
+		}
+		return &SteeringRefused{"The merge is no longer waiting: it has started, or something else changed. Nothing was " + done + ". Look at the pipeline again."}
+	}
 	if pieceYolo(o, piece) {
 		return &SteeringRefused{SteerYoloRefusal}
 	}
@@ -973,6 +981,20 @@ const maxSendBackReasonBytes = 2000
 func validSendBackReason(reason string) bool {
 	reason = strings.TrimSpace(reason)
 	return reason != "" && len(reason) <= maxSendBackReasonBytes && store.ValidWorkerText(reason)
+}
+
+// HeldAtMerge reports whether a pipeline is at its merge stage with nothing
+// asked for yet: no session of the merge exists and none may be starting.
+func HeldAtMerge(o store.GafferOutcome, row store.GafferOutcomeSession) bool {
+	return o.State == "starting" && (row.State == "starting" || row.State == "waiting") &&
+		row.Stage < len(row.Stages) && row.Stages[row.Stage].Kind == "merge" && row.SessionID == "" && row.UnsureRequest == ""
+}
+
+// mergeWanted reports whether a merge about to be asked for is still what the
+// person wants: they may have said Wait for me, or stopped the outcome, since
+// it was read.
+func mergeWanted(o store.GafferOutcome, row store.GafferOutcomeSession) bool {
+	return o.State == "starting" && !awaitsDelivery(row) && (row.MergeApproved || MergesByItself(o, row))
 }
 
 // sendPipelineBack does the sending back. why is given the stage the pipeline
@@ -1025,8 +1047,9 @@ func (s *Service) sendPipelineBack(uid int64, id, key, kind, by string, why func
 	if piece != nil && by != sentByPerson && piece.SendBacks >= maxSendBacks {
 		return s.outcomeView(o), sendBackLimit(*piece)
 	}
-	// The merge gate sends back an accepted pipeline the controller holds, before its merge starts.
-	if piece == nil || len(piece.Stages) == 0 || piece.State != "following" && piece.State != "delivery_review" && piece.State != "ready_to_merge" && piece.State != "done" && piece.State != "unfollowed" && !(by == sentByGate && controllerHolds(piece.State)) {
+	// A pipeline held at its merge is sent back too, by the merge gate or anyone else, before its merge starts.
+	waits := piece != nil && HeldAtMerge(o, *piece)
+	if piece == nil || len(piece.Stages) == 0 || piece.State != "following" && piece.State != "delivery_review" && piece.State != "ready_to_merge" && piece.State != "done" && piece.State != "unfollowed" && !waits {
 		return s.outcomeView(o), invalid("back", "That pipeline has no stage to send back to.")
 	}
 	at := piece.Stage
@@ -1109,6 +1132,10 @@ func (s *Service) sendPipelineBack(uid int64, id, key, kind, by string, why func
 				if refused = check(*row); refused != nil {
 					return false
 				}
+			} else if !HeldAtMerge(*o, *row) && (waits || o.State == "starting" && controllerHolds(row.State)) {
+				// Its merge was asked for, or another stage is starting: that is not undone here.
+				refused = invalid("back", "That pipeline has just moved on. Nothing was sent back. Look at it again.")
+				return false
 			}
 			// After check (a replay is its own decision), before any change.
 			if by != sentByPerson && row.SendBacks >= maxSendBacks {

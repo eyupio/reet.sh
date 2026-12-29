@@ -113,6 +113,7 @@ From checking it against the outcome:
 - `“<title>” is waiting for your delivery review. Send it back from the review, so the decision and its reasons are recorded.` (a tell is still allowed there)
 - `“<title>” has finished or was stopped, so it cannot be told anything. Try it again on the Factory page first.` (or `sent back`)
 - `“<title>” has no stage at work right now, so it cannot be told anything. Paste this again once it has started.` (or `sent back`)
+- `“<title>” is waiting to merge, so it cannot be sent back from a pasted work order. Send it back on the Factory page.` (or `told anything`)
 - `This outcome runs on YOLO, so its agents are not told anything or sent back from a pasted work order. Do it on the Factory page.`
 
 When the person approves and the pipeline has moved on since: `That pipeline has moved on since the work order was read: it was at the <stage> stage and is now at the <stage> stage. Nothing was told.` (or `Nothing was sent back.`; a split stage names its part).

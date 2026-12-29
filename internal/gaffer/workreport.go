@@ -81,6 +81,9 @@ func WorkReport(o store.GafferOutcome, opts WorkReportOptions) string {
 		case "ready_to_merge":
 			b.WriteString("\n### Waiting for the person\nReady to merge.\n")
 		}
+		if piece.MergeHeldSince > 0 {
+			b.WriteString("\n### Waiting for the person\nMerge waiting for more than an hour. " + oneLine(strings.TrimPrefix(piece.Note, "Ready to merge. ")) + "\n")
+		}
 	}
 	b.WriteString("\nTo add work to this outcome, answer with a work order whose header carries `continues: " + o.ID + "` and one `## Pipeline: <title>` section per new pipeline. Its objective is ignored.\n")
 	return b.String()

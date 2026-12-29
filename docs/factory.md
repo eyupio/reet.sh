@@ -431,7 +431,7 @@ open. **Other sessions** also opens by itself when a session in it needs you, an
 until you close it, so answering the last one does not close it under you. A closed section still says what is in
 it: how long the oldest has waited, or the first titles.
 
-A pipeline's status is **Decision**, **Approval**, **Delivery review**, **Ready to merge**, **Agent stopped** or **Failed** while it waits
+A pipeline's status is **Decision**, **Approval**, **Delivery review**, **Ready to merge**, **Merge waiting**, **Agent stopped** or **Failed** while it waits
 for you, **Starting**, **Running**, **Waiting for checks** or **Waiting its turn** while it works, and **Finished** or **Stopped** once it ends. Each item in
 the list shows its status, its title, the outcome it is for and its stages.
 
@@ -888,12 +888,21 @@ force-push. No override excuses a conflict, and one does not stop you accepting:
 If auto-merge is on for the pull request on GitHub, or reet cannot read whether it is, a conflict
 comes back to your review instead, because GitHub could merge the fix before you review it: turn auto-merge off there
 first. While GitHub is still working out whether there is a
-conflict, which it does for a while after the base branch moves, the merge waits and your acceptance stands. There is no
-time limit, and **Send back** does not work during that wait. If GitHub never answers, choose **Wait for me** under
-**Merge** on a pipeline that merges by itself, then send it back. If you approved the merge yourself, stop the outcome.
+conflict, which it does for a while after the base branch moves, the merge waits and your acceptance stands.
+
+### When a merge keeps waiting
+
+An approved merge, or one that merges by itself, can wait for GitHub: a check that is still running or never reports, or
+a conflict GitHub has not worked out. While it waits, and until its merge has started, **Send back…** on the pipeline's
+page has the work done again. That withdraws your acceptance and the merge approval. If auto-merge is on for the pull
+request on GitHub, turn it off there first, or GitHub can still merge what is there now.
+
+After an hour the pipeline moves to **Waiting for you** as **Merge waiting**, and says what it waits for. The merge still
+goes ahead by itself if the wait ends. A pipeline in line for its machine or its plan is not shown as **Merge waiting**:
+it says so itself.
 
 **Send back** from **Ready to merge** also clears the
-acceptance. The merge itself is never a stage you can send back to, so a pipeline with no stage before its merge has no
+acceptance. The delivery review never offers the merge itself as a stage to do again, so a pipeline with no stage before its merge has no
 **Send back** in its review. The plain **Send back…** is not offered while a pipeline is in delivery review; the card's
 **Send back** is the way.
 
@@ -998,7 +1007,8 @@ pipeline's page, says which.
 - **Send back…** has the stage in hand, or an earlier one, done again. You choose the stage and say why (it starts on
   the stage in hand, or on the code when that is the verify or the merge, which do no work again); that stage
   and every later one start over in a fresh agent session in the same folder and branch, and the agent is told your
-  reason. Nothing already committed is undone.
+  reason. Nothing already committed is undone. It is also offered while a merge waits for GitHub and has not started (see
+  [When a merge keeps waiting](#when-a-merge-keeps-waiting)).
 - **Try again** is offered on a pipeline that did not start or has stopped, in its detail and, for one that did not
   start, on its item on a tablet or phone. A session that did start is followed again; otherwise the stage starts in a
   new session. A pipeline whose microVM was ready when its start failed or was stopped goes on in that one; if it was not

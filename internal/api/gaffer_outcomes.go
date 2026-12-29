@@ -659,6 +659,8 @@ func (s *server) gafferOutcomeBack(w http.ResponseWriter, r *http.Request) {
 		// StageInHand and StageIndex, when given, are the stage the person was shown.
 		StageInHand *string `json:"stageInHand"`
 		StageIndex  *int    `json:"stageIndex"`
+		// HeldMerge says the person was shown a merge that had not started: it is not sent back once it has.
+		HeldMerge bool `json:"heldMerge"`
 	}
 	if !decodeStrictJSON(w, r, 8<<10, &in, "That request is invalid.") {
 		return
@@ -671,7 +673,11 @@ func (s *server) gafferOutcomeBack(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 403, "Remote sessions are disabled on this controller, so Gaffer cannot start any.")
 		return
 	}
-	o, err := s.gafferProviders.SendPipelineBackAsSeen(s.uid(r), r.PathValue("id"), r.PathValue("key"), in.Stage, in.Reason, stageSeen(in.StageInHand, in.StageIndex))
+	seen := stageSeen(in.StageInHand, in.StageIndex)
+	if in.HeldMerge {
+		seen = &gaffer.StageSeen{Held: true}
+	}
+	o, err := s.gafferProviders.SendPipelineBackAsSeen(s.uid(r), r.PathValue("id"), r.PathValue("key"), in.Stage, in.Reason, seen)
 	if err != nil {
 		gafferOutcomeError(w, err)
 		return

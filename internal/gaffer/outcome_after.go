@@ -50,7 +50,7 @@ func (s *Service) waitsForAnother(ctx context.Context, o store.GafferOutcome, it
 				return false, true
 			}
 			// In line from here on: read again, so what follows sees it as it now is.
-			_, err := s.outcomeStep(o.OwnerID, o.ID, setOutcomeSession(item.Key, "waiting", turnNote(needsVM(o, item)), &wrote, func(row *store.GafferOutcomeSession) { row.Place = "" }))
+			_, err := s.outcomeStep(o.OwnerID, o.ID, setOutcomeSession(item, "waiting", turnNote(needsVM(o, item)), &wrote, func(row *store.GafferOutcomeSession) { row.Place = "" }))
 			return true, err == nil
 		case "failed", "unfollowed", "cancelled":
 			note = "Blocked: “" + row.Title + "” stopped before it was done. This starts by itself if you try that one again and it finishes. You can also start this without it, or stop it."
@@ -59,7 +59,7 @@ func (s *Service) waitsForAnother(ctx context.Context, o store.GafferOutcome, it
 		}
 	}
 	if item.Place != "after" || item.Note != note {
-		if _, err := s.outcomeStep(o.OwnerID, o.ID, setOutcomeSession(item.Key, "waiting", note, &wrote, func(row *store.GafferOutcomeSession) { row.Place = "after" })); err != nil {
+		if _, err := s.outcomeStep(o.OwnerID, o.ID, setOutcomeSession(item, "waiting", note, &wrote, func(row *store.GafferOutcomeSession) { row.Place = "after" })); err != nil {
 			return true, false
 		}
 	}

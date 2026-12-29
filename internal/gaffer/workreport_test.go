@@ -210,3 +210,14 @@ func TestWorkReportSaysWhoADeliveryWaitsFor(t *testing.T) {
 		}
 	}
 }
+
+func TestWorkReportSaysAMergeHasWaitedLong(t *testing.T) {
+	piece := store.GafferOutcomeSession{Title: "Part", State: "starting", Note: "Ready to merge. Waiting for the check “deploy” to finish."}
+	for since, want := range map[int64]int{0: 0, 1: 1} {
+		piece.MergeHeldSince = since
+		got := WorkReport(store.GafferOutcome{ID: "x", Sessions: []store.GafferOutcomeSession{piece}}, WorkReportOptions{})
+		if strings.Count(got, "\n### Waiting for the person\nMerge waiting for more than an hour. Waiting for the check “deploy” to finish.\n") != want {
+			t.Fatalf("since %d:\n%s", since, got)
+		}
+	}
+}

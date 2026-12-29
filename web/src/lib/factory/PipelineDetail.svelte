@@ -73,7 +73,7 @@
   // One pipeline, all of it: where it stands, what waits on the person, the facts of the stage they pick, the rest in
   // rows that open, and one bar of what can be done. Every action is the page's own; this only draws and asks.
   import { tick, type Snippet } from 'svelte'
-  import { changedAfterAccept, DEFAULT_STAGES, GOAL_ACCESS_NOTE, MAX_STAGE_DECISIONS, agentActivity, agentTokensText, ago, contextLeft, decisionText, outcomeAgentUsage, outcomeFinished, outcomeUsage, pipelineAgentUsage, pipelineFinished, pipelineStatus, pipelineUsage, runMode, runModeLabel, sessionLost, stageChoice, stageOnYolo, stillYours, stageKey, stageLabel, timeLeft, tokensText } from '../gafferOutcome'
+  import { changedAfterAccept, DEFAULT_STAGES, GOAL_ACCESS_NOTE, MAX_STAGE_DECISIONS, agentActivity, agentTokensText, ago, contextLeft, decisionText, mergeHeld, outcomeAgentUsage, outcomeFinished, outcomeUsage, pipelineAgentUsage, pipelineFinished, pipelineStatus, pipelineUsage, runMode, runModeLabel, sessionLost, stageChoice, stageOnYolo, stillYours, stageKey, stageLabel, timeLeft, tokensText } from '../gafferOutcome'
   import { chatToolName, type SessionStart } from '../terminal/api'
   import { sourceLabel } from '../clineSource'
   import { eventLabel } from '../events'
@@ -190,7 +190,7 @@
   const github = $derived(piece.sessionId ? $sessionInsights[piece.sessionId]?.github : undefined)
   const pull = $derived(github?.pull)
   const pullURL = $derived(safeInsightURL(pull?.url))
-  const result = $derived(item.section === 'finished' || item.kind === 'failed' || item.kind === 'unavailable' ? pullLink(pull?.url, (piece.stages ?? []).map(stage => stage.summary)) : undefined)
+  const result = $derived(item.section === 'finished' || item.kind === 'failed' || item.kind === 'unavailable' || item.kind === 'held' ? pullLink(pull?.url ?? piece.pullUrl, (piece.stages ?? []).map(stage => stage.summary)) : undefined)
   const checks = $derived(pull?.checks ?? [])
   const checksWord = $derived(ciWord(checks))
   const ciClock = $derived(ciRun(checks, clock))
@@ -218,7 +218,7 @@
   // A decision Gaffer could not take, or chose to leave, keeps this stop with the person; saying it is deciding would be
   // a promise nothing is going to keep.
   const leftToYou = $derived(used > 0 && taken.some(d => d.failed && d.key === piece.key && !!inHand && d.stage === stageKey(inHand)))
-  const gafferNote = $derived(locked || !record.automation || item.kind === 'merge' || item.kind === 'delivery' || usageLimited ? '' : goal?.goal.note === GOAL_ACCESS_NOTE ? 'Only you can allow this again. Have Gaffer look again asks first.' : leftToYou ? 'Gaffer left this one to you. See what it decided, below.' : goal?.goal.waitingOnWorker ? (used >= MAX_STAGE_DECISIONS ? '' : 'If the agent is asking a multiple-choice question and nothing else, Gaffer answers it. You can still answer first.') : used >= MAX_STAGE_DECISIONS ? `Gaffer has taken its ${MAX_STAGE_DECISIONS} decisions on this stage, so this one is yours.` : 'Gaffer is deciding this. You can still choose first.')
+  const gafferNote = $derived(locked || !record.automation || item.kind === 'merge' || item.kind === 'held' || item.kind === 'delivery' || usageLimited ? '' : goal?.goal.note === GOAL_ACCESS_NOTE ? 'Only you can allow this again. Have Gaffer look again asks first.' : leftToYou ? 'Gaffer left this one to you. See what it decided, below.' : goal?.goal.waitingOnWorker ? (used >= MAX_STAGE_DECISIONS ? '' : 'If the agent is asking a multiple-choice question and nothing else, Gaffer answers it. You can still answer first.') : used >= MAX_STAGE_DECISIONS ? `Gaffer has taken its ${MAX_STAGE_DECISIONS} decisions on this stage, so this one is yours.` : 'Gaffer is deciding this. You can still choose first.')
 
   // Its project does not allow the YOLO it would start on again. With no stages the mode to change is the whole run's.
   const askMe = $derived(item.kind !== 'unavailable' && helpers.askMe(record, piece))
@@ -250,7 +250,7 @@
     const add = (entry: Entry) => { if (!does.has(entry.key)) { does.add(entry.key); out.push(entry) } }
     if (piece.state === 'ready_to_merge') add({ key: 'merge', label: 'Approve merge', run: () => actions.merging({ record, piece }) })
     if (!usageLimited && piece.sessionId && piece.conversationId && alive && !goal?.goal.waitingOnWorker && ['following', 'unfollowed', 'ready_to_merge'].includes(piece.state)) add({ key: 'tell', label: 'Tell the agent…', run: () => actions.telling({ record, piece }) })
-    if (!usageLimited && nodes.length && !lost && ['following', 'ready_to_merge', 'done', 'unfollowed'].includes(piece.state)) add({ key: 'send', label: 'Send back…', run: () => actions.sending({ record, piece }) })
+    if (!usageLimited && nodes.length && !lost && (['following', 'ready_to_merge', 'done', 'unfollowed'].includes(piece.state) || mergeHeld(record, piece))) add({ key: 'send', label: 'Send back…', run: () => actions.sending({ record, piece }) })
     if (!usageLimited && piece.state === 'following' && nodes.length && piece.conversationId) add({ key: 'move', label: last ? 'Finish this stage' : 'Move to next stage', run: () => actions.moving({ record, piece }) })
     // A launch reet could not confirm is checked first: Try again is offered once the machine has said what became of it.
     if (item.kind === 'uncertain') add({ key: 'check-launch', label: 'Check the machine', primary: true, run: () => actions.choose({ id: 'check-launch', label: 'Check the machine' }, record, piece, goal) })

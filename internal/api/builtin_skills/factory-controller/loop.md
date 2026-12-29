@@ -42,6 +42,8 @@ wrote.
   - `reet_tell_pipeline_agent`: a `request_id` of 32 lowercase hex characters. Keep it when you retry.
 - A tell is refused while a pipeline waits at Ready to merge or in its delivery review. A pipeline in its delivery
   review is sent back with `reet_decide_delivery` (decision `send_back`), not `reet_send_pipeline_back`.
+- A pipeline whose `needs` says its merge has waited over an hour is held by GitHub, and still merges by itself if that
+  ends. Tell the person what it waits for. Send it back only if they ask.
 - `reet_retry_pipeline` also counts as acting. It is only for a pipeline that is stopped or failed, and needs no
   `confirm`. A pipeline whose `needs` says it is not sure it started is checked with `reet_check_pipeline_launch`
   first (no `confirm`, also acting): retry is refused until then. If the machine has not answered, leave it and check

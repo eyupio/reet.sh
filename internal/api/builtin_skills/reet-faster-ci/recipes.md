@@ -299,8 +299,77 @@ table. Write the fast helper's name in the contributor guide, or new tests go ba
 - **Self-hosted**: keep dependencies and build output on the host's disk in two separate folders (cleaning deletes whole
   folders), and fall back to the hosted cache where the folder is missing. Never build what you ship from a folder that
   pull request jobs can write.
-- **Docker**: `cache-to: type=gha,mode=max,scope=<image>`. Without `scope`, images overwrite each other's cache; without
-  `mode=max`, build stages are not saved. Copy the lockfile and install before you copy the source.
+- **Images**: see below.
+
+## Images
+
+First read the log of a few default-branch runs: the seconds of `exporting cache`, `exporting layers` and `pushing
+layers`, and how many steps say `CACHED`. Then:
+
+- **Compile once, outside the image.** A compile inside an image cannot use the machine's compiler cache, and often a
+  release job compiles the same program again. Build the files in one job that waits for nothing, pass them as an
+  artifact, and put them in place of the Dockerfile's stage of that name: `build-contexts: build=dist/images`. For
+  several architectures give each file its own name (`server-$TARGETARCH`), in that stage too. An artifact loses the
+  execute bit, so copy with `COPY --chmod=755`. If people build from the Dockerfile, keep one job that still does.
+- **An image that only copies files in needs no layer cache.** Saving one can take longer than the build: minutes a run,
+  with no step reused, in a real case.
+- **An image that installs things**: `cache-to: type=gha,mode=max,scope=<image>`. Without `scope`, images overwrite each
+  other's cache; without `mode=max`, build stages are not saved. Copy the lockfile and install before the source.
+  GitHub can drop a layer that its cache still lists, and the build then fails: let one step read the cache with
+  `continue-on-error: true`, and build without it in the next step if that one failed.
+- **Gigabytes of toolchains** do not fit in the Actions cache. Use the image you last published as the cache. Layers it
+  already has are then neither built nor uploaded, and machines that pull the image do not download them again.
+- **Cross-compile** where the compiler can: `FROM --platform=$BUILDPLATFORM golang AS build` with `GOARCH=$TARGETARCH`.
+  Without the first part the compiler itself runs under emulation.
+
+```yaml
+      - uses: docker/build-push-action@v7 # or the version the repository already uses
+        with:
+          target: full
+          push: ${{ github.event_name == 'push' }}
+          tags: ghcr.io/OWNER/tools:edge
+          build-args: VERSION=${{ github.sha }}
+          cache-from: type=registry,ref=ghcr.io/OWNER/tools:edge
+          cache-to: ${{ github.event_name == 'push' && 'type=inline' || '' }}
+```
+
+**A version argument can make every layer new.** A stage inherits the `ARG`s of the stage it is built `FROM`, and an `ARG`
+in scope is part of what each later `RUN` is cached by, even if the command never uses it. So "labels last" is not enough
+in a file with several images. Give the shared steps a stage without a version, and stamp each image at its own end:
+
+```dockerfile
+FROM ubuntu:24.04 AS docker-tools
+RUN echo install the docker client
+
+FROM docker-tools AS docker
+ARG VERSION=dev
+LABEL org.opencontainers.image.version="$VERSION"
+
+FROM docker-tools AS full
+RUN echo install the toolchains
+ARG VERSION=dev
+LABEL org.opencontainers.image.version="$VERSION"
+```
+
+**Prove it before you merge**: publish once with `cache-to: type=inline`, then build again with a different `VERSION`. Every
+`RUN` must say `CACHED`. Afterwards compare two published commits: the `layers` in
+`docker buildx imagetools inspect --raw` have the same digests. The first run after the merge still uploads everything.
+
+**What this gives up**: packages under a reused layer stay as they were. Pin the base image by digest and let a scheduled
+update move it, and the layers above it are built afresh.
+
+## Checkouts
+
+`fetch-depth: 0` downloads every version of every file there has ever been. Each job that does it pays again, and jobs that
+publish often do it one after another. Compare the checkout step's seconds with those of a job that takes one commit.
+
+- A job that runs no git command, and no script that does, takes the default single commit.
+- A job that needs commits (a base to compare with, a tag to move) takes them without the old files:
+  `with: { fetch-depth: 0, filter: "blob:none" }`. In a repository of 500 MB that was 19 seconds in place of 164.
+- **The short name of a commit changes.** `git rev-parse --short` answers with fewer characters in a smaller clone, so a
+  version or an image tag made from it changes shape. Write today's length out: `git rev-parse --short=9 HEAD`.
+- Use `git diff --no-renames --name-only`. Looking for renames reads files that are no longer there and fetches them, and a
+  scope script that ignores a failed fetch says that nothing changed.
 
 ## Keep the workflow honest
 

@@ -194,7 +194,7 @@
   .problem { color: var(--warn); }
   .mark { font-weight: 700; }
   /* Off: the pathway's own text steps back; its switch and menu stay at full strength. */
-  .card.off :is(h2, .line) { opacity: 0.6; }
+  .card.off :is(h2, .chip) { color: var(--muted); }
 
   .controls { display: flex; align-items: center; gap: 2px; flex: none; margin-top: -4px; }
   .toggle { display: inline-flex; align-items: center; gap: 8px; min-height: 36px; padding: 0 8px; border: 0; border-radius: 8px; background: none; color: var(--muted); font: inherit; font-size: 14px; cursor: pointer; }

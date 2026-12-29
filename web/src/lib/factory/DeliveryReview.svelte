@@ -405,7 +405,7 @@
   .text{flex:1 1 220px;min-width:0;font-weight:600}
   .evidence{padding-left:12px;border-left:2px solid var(--line-strong);gap:8px}
   .evidence li{display:grid;gap:2px;min-width:0}
-  .evidence li.historical{opacity:.7;border-left:2px dashed var(--line-strong);padding-left:8px;margin-left:-10px}
+  .evidence li.historical{border-left:2px dashed var(--line-strong);padding-left:8px;margin-left:-10px}
   .ev-head{display:flex;flex-wrap:wrap;align-items:baseline;gap:2px 8px}
   .verdict{font-weight:600}.verdict[data-verdict=passed]{color:var(--good)}.verdict[data-verdict=needs_work]{color:var(--bad)}
   .tone{font-weight:600;color:var(--muted)}.tone[data-tone=good]{color:var(--good)}.tone[data-tone=warn]{color:var(--warn)}.tone[data-tone=bad]{color:var(--bad)}

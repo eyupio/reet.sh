@@ -413,3 +413,42 @@ func TestTheLastStagesSessionIsEndedWhenTheNextStageCannotStart(t *testing.T) {
 		t.Fatalf("ended %v, want %s", got, code.SessionID)
 	}
 }
+
+// Stop starting sessions takes a merge approval back, as Stop following does: a merge that was approved and not started
+// waits for approval again when its pipeline is tried again, whether or not the pipeline had reached its merge stage.
+func TestRetryingAnApprovedMergeStoppedBeforeItStartedWaitsForApprovalAgain(t *testing.T) {
+	for _, state := range []string{"advancing", "starting"} {
+		t.Run(state, func(t *testing.T) {
+			r := outcomeFixture(t)
+			r.s.StartGoalSupervisor()
+			in := pipelineInput(r, false)
+			in.Sessions[0].Stages = []OutcomeStageInput{{Kind: "code", Tool: "opencode"}, {Kind: "merge", Tool: "opencode"}}
+			created, err := r.s.CreateOutcome(r.p.UserID, in)
+			if err != nil {
+				t.Fatal(err)
+			}
+			code := r.piece(t, created.ID, func(p store.GafferOutcomeSession) bool { return p.State == "following" })
+			r.s.stageHandedOver(r.p.UserID, code.ConversationID, "Done.", "gaffer")
+			r.mergeWaits(t, created.ID, 1)
+			// Approved, and stopped before the controller sent the launch.
+			if _, err := r.st.UpdateGafferOutcomeFor(r.p.UserID, created.ID, mustOutcome(t, r, created.ID).Revision, func(o *store.GafferOutcome) bool {
+				row := &o.Sessions[0]
+				row.MergeApproved, row.State, o.State = true, state, "stopped"
+				if state == "advancing" {
+					row.Stage = 0
+				} else {
+					row.SessionID, row.ConversationID = "", ""
+				}
+				return true
+			}); err != nil {
+				t.Fatal(err)
+			}
+			r.retry(t, created.ID)
+			if again := r.mergeWaits(t, created.ID, 1); again.MergeApproved {
+				t.Fatalf("after the retry: %+v", again)
+			}
+			r.approveMerge(t, created.ID)
+			r.piece(t, created.ID, func(p store.GafferOutcomeSession) bool { return p.State == "following" && p.Stage == 1 })
+		})
+	}
+}

@@ -237,11 +237,12 @@ const { applyTheme, rememberThemeChoice, takeThemeChoice, clearThemeChoice } = a
 function page() {
   const store = new Map()
   const root = { dataset: {} }
-  globalThis.document = { documentElement: root }
+  const metas = ['light', 'dark'].map(scheme => ({ media: `(prefers-color-scheme: ${scheme})`, dataset: { for: scheme } }))
+  globalThis.document = { documentElement: root, querySelectorAll: () => metas }
   globalThis.window = { dispatchEvent: () => true }
   globalThis.CustomEvent = class { constructor(type, init) { this.type = type; this.detail = init?.detail } }
   globalThis.localStorage = { getItem: key => store.get(key) ?? null, setItem: (key, value) => store.set(key, value), removeItem: key => store.delete(key) }
-  return { root, store }
+  return { root, store, metas }
 }
 
 test('a chosen theme is cached for the next first paint', () => {
@@ -260,6 +261,18 @@ test('following the system clears the attribute and caches that choice', () => {
   applyTheme('system')
   assert.equal('theme' in root.dataset, false)
   assert.equal(store.get('reet-theme'), 'system')
+})
+
+test('the browser bar follows a chosen theme and goes back to the system', () => {
+  const { metas } = page(), media = () => metas.map(meta => meta.media)
+  applyTheme('dark')
+  assert.deepEqual(media(), ['not all', 'all'])
+  applyTheme('light')
+  assert.deepEqual(media(), ['all', 'not all'])
+  applyTheme('system')
+  assert.deepEqual(media(), ['(prefers-color-scheme: light)', '(prefers-color-scheme: dark)'])
+  const html = readFileSync(join(web, 'index.html'), 'utf8')
+  for (const p of PALETTES) assert.ok(html.includes(`data-for="${p}" content="${TOKENS[p]['--bg']}"`), `${p} bar colour is --bg`)
 })
 
 test('a blocked store still applies the theme to this visit', () => {

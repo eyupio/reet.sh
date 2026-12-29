@@ -1675,6 +1675,9 @@ export function applyTheme(theme: string) {
   const root = document.documentElement
   if (theme === 'light' || theme === 'dark') root.dataset.theme = theme
   else delete root.dataset.theme
+  // The browser's own bar follows the chosen theme, not only the system's (index.html does the same before first paint).
+  for (const meta of document.querySelectorAll<HTMLMetaElement>('meta[name="theme-color"]'))
+    meta.media = theme !== 'light' && theme !== 'dark' ? `(prefers-color-scheme: ${meta.dataset.for})` : meta.dataset.for === theme ? 'all' : 'not all'
   try {
     localStorage.setItem(THEME_KEY, theme === 'light' || theme === 'dark' ? theme : 'system')
   } catch {

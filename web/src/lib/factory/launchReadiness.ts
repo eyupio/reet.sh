@@ -24,7 +24,7 @@ export type AgentSource = 'saved' | 'outcome' | 'chosen' | 'order' | 'fallback' 
 export type Choice = { tool: string; model: string; effort?: string; provider?: string }
 export type SpareReadiness = {
   agent: string; model: string; effort: string
-  /** Balancing can use it: on this machine and signed in. After a usage limit the next backup is tried whatever this says. */
+  /** Balancing can use it: on this machine and signed in. After a usage limit one that is on the machine is tried whatever this says. */
   eligible: boolean
   /** Whether balancing can move a stage onto it: the first choice's figures are fresh and it is signed in. */
   balances: boolean
@@ -173,15 +173,15 @@ function effortFact(input: ReadinessInput): Fact {
 
 /** One backup, judged as the controller does (internal/gaffer/outcome_balance.go, outcome_runs.go). Balancing moves a stage
  *  to a backup only when the first choice's figures are fresh and low, the backup is signed in and, if it has figures, has
- *  more left. After a usage limit the next configured backup is tried without any of that, and may be refused when it starts.
+ *  more left. After a usage limit the next backup on the machine is tried without any of that, and may be refused when it starts.
  *  shortcut: "more left" compares the tightest windows, where the server also matches a window that names a model. */
 function spareReadiness(spare: Choice, first: AgentAccount | undefined, input: ReadinessInput): SpareReadiness {
   const { machine, accounts, now } = input, agent = name(spare.tool), host = machine?.host || 'this machine', firstName = name(input.member.tool)
   const out = { agent, model: spare.model.trim(), effort: spare.effort ?? '' }
   const after = 'after a usage limit it is still the next one tried'
-  const no = (reason: string): SpareReadiness => ({ ...out, eligible: false, balances: false, pending: false, verdict: 'balancing will not use it', reason: `${reason} It is still tried after a usage limit, and is likely to be refused there.` })
+  const no = (reason: string, then = 'It is still tried after a usage limit, and is likely to be refused there.'): SpareReadiness => ({ ...out, eligible: false, balances: false, pending: false, verdict: 'balancing will not use it', reason: `${reason} ${then}` })
   const yes = (balances: boolean, reason: string, verdict = balances ? 'can take over' : 'takes over only after a usage limit'): SpareReadiness => ({ ...out, eligible: true, balances, pending: false, verdict, reason })
-  if (!input.tools.includes(spare.tool)) return no(`${agent} is not on ${host}.`)
+  if (!input.tools.includes(spare.tool)) return no(`${agent} is not on ${host}.`, 'A stage moves to it only if its machine has it by then.')
   if (!usesPlan(spare) || !usesPlan(input.member)) return yes(false, 'ClinePass plan figures apply to stages using the ClinePass provider.')
   if (accounts === undefined) return { ...yes(false, 'Reading plan figures…'), pending: true }
   const account = accountFor({ accounts: kept(accounts) }, spare.tool)

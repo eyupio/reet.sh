@@ -457,8 +457,8 @@ func TestBalancingRefreshesAStaleReadingOnce(t *testing.T) {
 	})
 	stage := store.GafferOutcomeStage{Kind: "code", Tool: "opencode", Model: "cheap/coder", Backup: &store.GafferStageAgent{Tool: "opencode", Model: "other/coder"}}
 	o := store.GafferOutcome{OwnerID: r.p.UserID, AgentID: r.project.Host}
-	r.s.balanceStage(o, stage)
-	r.s.balanceStage(o, stage)
+	r.s.balanceStage(o, store.GafferOutcomeSession{}, stage)
+	r.s.balanceStage(o, store.GafferOutcomeSession{}, stage)
 	if want := strconv.FormatInt(r.p.UserID, 10) + "/" + r.project.Host; len(asked) != 1 || asked[0] != want {
 		t.Fatalf("refreshed %v, want once for %s", asked, want)
 	}
@@ -480,13 +480,13 @@ func TestBalancingDoesNotRefreshAFreshReadingOrWithoutARefresher(t *testing.T) {
 	r, o, stage := refreshRig(t, &now, planAccount("opencode", now, window("week", 20, "")))
 	calls := 0
 	r.s.SetAccountRefresher(func(context.Context, int64, string) error { calls++; return nil })
-	r.s.balanceStage(o, stage)
+	r.s.balanceStage(o, store.GafferOutcomeSession{}, stage)
 	if calls != 0 {
 		t.Fatalf("a fresh reading was refreshed %d times", calls)
 	}
 	old := now.Add(-2 * time.Hour)
 	r, o, stage = refreshRig(t, &old, planAccount("opencode", old, window("week", 20, "")))
-	if _, changed := r.s.balanceStage(o, stage); changed {
+	if _, changed := r.s.balanceStage(o, store.GafferOutcomeSession{}, stage); changed {
 		t.Fatal("moved on a stale reading without a refresher")
 	}
 }
@@ -497,7 +497,7 @@ func TestBalancingRefreshesAMissingReadingAndBalancesOnTheNewRow(t *testing.T) {
 		now := time.Now()
 		return r.st.SaveMachineAccountsFor(uid, machine, []terminalproto.AgentAccount{planAccount("opencode", now, window("week", 20, ""), window("week", 91, "cheap"))}, now.UnixMilli())
 	})
-	if moved, changed := r.s.balanceStage(o, stage); !changed || moved.Model != "other/coder" {
+	if moved, changed := r.s.balanceStage(o, store.GafferOutcomeSession{}, stage); !changed || moved.Model != "other/coder" {
 		t.Fatalf("not balanced on the new reading: %v %+v", changed, moved)
 	}
 }
@@ -537,7 +537,7 @@ func TestTwoStageStartsRefreshAMachineOnce(t *testing.T) {
 	var wg sync.WaitGroup
 	for range 8 {
 		wg.Add(1)
-		go func() { defer wg.Done(); r.s.balanceStage(o, stage) }()
+		go func() { defer wg.Done(); r.s.balanceStage(o, store.GafferOutcomeSession{}, stage) }()
 	}
 	wg.Wait()
 	if calls.Load() != 1 {

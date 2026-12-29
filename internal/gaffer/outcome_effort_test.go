@@ -407,14 +407,14 @@ func TestBalancingTreatsADroppedEffortAsTheOneAskedFor(t *testing.T) {
 	r := outcomeFixture(t)
 	stage := store.GafferOutcomeStage{Kind: "code", Tool: "opencode", Model: "cheap/coder", EffortNotOffered: "high", Backup: &store.GafferStageAgent{Tool: "opencode", Model: "other/coder"}}
 	o := store.GafferOutcome{OwnerID: r.p.UserID, AgentID: r.project.Host}
-	if _, changed := r.s.balanceStage(o, stage); changed {
+	if _, changed := r.s.balanceStage(o, store.GafferOutcomeSession{}, stage); changed {
 		t.Fatal("a stage on its first choice with a dropped effort was changed by balancing")
 	}
 	now := time.Now()
 	if err := r.st.SaveMachineAccountsFor(r.p.UserID, r.project.Host, []terminalproto.AgentAccount{planAccount("opencode", now, window("week", 20, ""), window("week", 91, "cheap"))}, now.UnixMilli()); err != nil {
 		t.Fatal(err)
 	}
-	moved, changed := r.s.balanceStage(o, stage)
+	moved, changed := r.s.balanceStage(o, store.GafferOutcomeSession{}, stage)
 	if !changed || moved.Model != "other/coder" || moved.First == nil || moved.First.Effort != "high" || moved.EffortNotOffered != "" {
 		t.Fatalf("moved to the backup: %v %+v", changed, moved)
 	}
@@ -423,7 +423,7 @@ func TestBalancingTreatsADroppedEffortAsTheOneAskedFor(t *testing.T) {
 	// backup's effort, and be refused it, again.
 	onBackup := store.GafferOutcomeStage{Kind: "code", Tool: "opencode", Model: "other/coder", EffortNotOffered: "low", Backup: &store.GafferStageAgent{Tool: "opencode", Model: "other/coder", Effort: "low"},
 		First: &store.GafferStageAgent{Tool: "opencode", Model: "cheap/coder", Effort: "high"}, Balanced: "OpenCode (cheap/coder)’s plan had 15% left, so this stage runs on OpenCode (other/coder), which had 85% left."}
-	if again, changed := r.s.balanceStage(o, onBackup); changed {
+	if again, changed := r.s.balanceStage(o, store.GafferOutcomeSession{}, onBackup); changed {
 		t.Fatalf("a stage on its backup was changed for its plan figures alone: %+v", again)
 	}
 }

@@ -1100,6 +1100,11 @@ func (s *Service) sendPipelineBack(uid int64, id, key, kind, by string, why func
 	} else if d, err := s.launchDefaultsFor(uid, agentID); err == nil {
 		// The stage took its agent's default when it was planned, so the crew it is judged against does too.
 		crew = d.crew(crew)
+		// Nor does it move to a tier whose agent the machine says it cannot run.
+		stage := piece.Stages[target]
+		if at := slices.Index(StageTiers, stage.Tier); at >= 0 && at < len(StageTiers)-1 && len(s.runnable(o, *piece, []store.GafferStageAgent{{Tool: crew.Tier(StageTiers[at+1]).Tool}})) == 0 {
+			crew = store.GafferCrew{}
+		}
 	}
 	found := false
 	var refused error

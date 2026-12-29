@@ -1,7 +1,7 @@
 # Handoff: choose and plan the next slice
 
-Written 29 December 2026, and brought up to date the same day after merges that wait
-([HELD-MERGES-4D](log/HELD-MERGES-4D.md)).
+Written 29 December 2026, and brought up to date the same day after backups the
+machine does not have ([BACKUP-MACHINE-3B](log/BACKUP-MACHINE-3B.md)).
 
 **The next slice is not chosen.** Offer the owner the candidates in section 3, the recommendation first. Do not build until they
 say so. The candidates were checked at `b828de08`. Check line numbers and claims again before relying on them.
@@ -14,6 +14,7 @@ Merged in the last session, newest first:
 
 | Pull request | What |
 | --- | --- |
+| #1464 | no route puts a stage on an agent the machine says it cannot run (BACKUP-MACHINE-3B) |
 | #1463 | held merges do not stop new outcomes, and a merge made by hand on GitHub is noticed (HELD-MERGES-4D) |
 | #1462 | Factory asks Allow YOLO before it starts a stage, and offers Continue on Ask me (YOLO-SETTING-3B) |
 | #1460 | an approved merge GitHub keeps waiting can be sent back, and waits for you after an hour (MERGE-WAIT-4D) |
@@ -46,15 +47,6 @@ To start the new session, the owner can say: "Read docs/handoffs/next-slice.md a
 ## 3. Candidates
 
 None needs a machine update or a migration unless it says so. All can be built and tested on fixtures.
-
-### A backup the machine does not have (stage 3B, small)
-
-**What happens now.** Left open by [CREW-CHECK-3B](log/CREW-CHECK-3B.md): when a plan runs low (`balanceStage`) or hits its
-limit (`recoverPipelineWorker`, `automatic`), a stage can move to a backup the machine cannot run, and is refused at that
-launch. `raiseTier` on a send-back, and a stage edited on the page (`outcome_stage_edit.go`), can do the same.
-
-**Smallest fix.** Skip a backup the machine says it cannot run and try the next, and refuse the other two, with
-`agentsOnMachine`'s test. **For the owner.** When no backup can run after a limit: wait for the plan, or stop as now?
 
 ### Small ones, good to pair
 
@@ -94,6 +86,8 @@ launch. `raiseTier` on a send-back, and a stage edited on the page (`outcome_sta
 - No spending limits yet (28 December 2026).
 - A crew agent the machine does not have is refused, never swapped by the server. A machine that is away is not judged: its
   work waits (29 December 2026).
+- When Gaffer decides after a usage limit and no backup can run on the machine, reet stops and leaves it to the person. The
+  session stays open (29 December 2026).
 - No YOLO covers reet's YOLO only; Codex's own "Let Codex decide" stays allowed.
 
 ## 5. Rules of work

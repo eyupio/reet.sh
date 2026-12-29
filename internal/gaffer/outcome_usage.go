@@ -81,8 +81,9 @@ func (s *Service) withAgentUsage(uid int64, o store.GafferOutcome) store.GafferO
 			continue
 		}
 		if piece.State == "following" && piece.Stages[at].NextUsageBackup != "" {
-			if backup := nextUsageBackup(piece.Stages[at]); backup != nil {
-				piece.Stages[at].NextUsageBackupState = s.backupState(uid, o.AgentID, *backup)
+			if backup := nextUsageBackup(piece.Stages[at], laterSpares(piece.Stages[at])); backup != nil {
+				agentID, _, _ := o.MachineFor(*piece)
+				piece.Stages[at].NextUsageBackupState = s.backupState(uid, agentID, *backup)
 			}
 		}
 		if piece.SessionID != "" && (piece.State == "following" || piece.State == "delivery_review" || piece.State == "ready_to_merge") {

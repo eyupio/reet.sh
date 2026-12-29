@@ -99,6 +99,7 @@ func TestAPipelineWaitingForItsPlanHoldsBackNoOther(t *testing.T) {
 
 func TestOnlyFreshFiguresForEveryChoiceHoldAStage(t *testing.T) {
 	r := outcomeFixture(t)
+	r.alsoRuns(t, effortCaps(true), "claude", "codex")
 	now := time.Now()
 	soon, late := now.Add(time.Hour), now.Add(4*time.Hour)
 	backup := &store.GafferStageAgent{Tool: "codex", Model: "gpt"}
@@ -181,6 +182,7 @@ func TestAStopAtTheUsageLimitHasTheFiguresReadAgain(t *testing.T) {
 // A stop is remembered after its stage has moved to a backup, and one on a backup counts as well.
 func TestALimitStopIsRememberedOnceItsStageMovedOn(t *testing.T) {
 	r, now := outcomeFixture(t), time.Now()
+	r.alsoRuns(t, effortCaps(true), "codex")
 	left := func(used int, at time.Time) []terminalproto.AgentAccount {
 		return []terminalproto.AgentAccount{planAccount("opencode", at, usedUntil(100, at.Add(time.Hour))), planAccount("codex", at, usedUntil(used, at.Add(time.Hour)))}
 	}
@@ -228,7 +230,7 @@ func TestALimitStopIsRememberedOnceItsStageMovedOn(t *testing.T) {
 	})
 	time.Sleep(3 * time.Millisecond)
 	r.s.limitStop(r.p.UserID, r.project.Host, time.Now().UnixMilli())
-	if stage, _ := r.s.balanceStage(o, item.Stages[0]); stage.Tool != "codex" {
+	if stage, _ := r.s.balanceStage(o, store.GafferOutcomeSession{}, item.Stages[0]); stage.Tool != "codex" {
 		t.Fatalf("balanced on figures older than the stop: %+v", stage)
 	}
 }

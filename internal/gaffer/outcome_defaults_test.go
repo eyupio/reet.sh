@@ -228,6 +228,7 @@ func TestAStageStartsOnTheDefaultsItsPlanShowed(t *testing.T) {
 // back moves up a tier as it did before the default was filled.
 func TestASentBackCrewStageWithAFilledDefaultStillMovesUp(t *testing.T) {
 	r := outcomeFixture(t)
+	r.alsoRuns(t, effortCaps(true), "claude")
 	markDefault(t, r, "opencode", "cheap/coder", "")
 	markDefault(t, r, "claude", "big/claude", "")
 	if _, err := r.st.SetGafferCrewFor(r.p.UserID, store.GafferCrew{

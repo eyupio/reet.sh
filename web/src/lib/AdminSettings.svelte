@@ -78,7 +78,7 @@
     error = ''
     try {
       yolo = await setYoloSetting(allowed)
-      yoloNotice = allowed ? 'YOLO is allowed for this account.' : 'YOLO is off for this account.'
+      yoloNotice = allowed ? 'YOLO is allowed on this server.' : 'YOLO is off on this server.'
     } catch (e) {
       input.checked = yolo.allowed
       error = e instanceof Error ? e.message : String(e)
@@ -176,9 +176,9 @@
 {#if (role === 'owner' || role === 'admin') && yolo}
 <section class="block" aria-labelledby="admin-yolo">
   <h2 id="admin-yolo">Approvals</h2>
-  <p class="muted">Lets people start a session where the agent doesn't ask before acting. Each session still needs its own confirmation.</p>
+  <p class="muted">Lets people start sessions and Factory runs where the agent doesn't ask before acting. Each session needs its own confirmation. A Factory run needs one for all its stages.</p>
   <label class="check"><input type="checkbox" checked={yolo.allowed} disabled={yoloSaving} onchange={saveYolo} /> Allow YOLO</label>
-  <p class="muted">Turning this off stops new YOLO starts. A chat already on YOLO carries on until reet restarts on its machine, then asks first. An agent on YOLO in its own terminal carries on until it ends.</p>
+  <p class="muted">Turning this off stops new YOLO starts on this server. In Factory, the agent at work finishes, and the next stage on YOLO waits for the person whose run it is. A chat already on YOLO carries on until reet restarts on its machine, then asks first. An agent on YOLO in its own terminal carries on until it ends.</p>
   <p class="muted" role="status">{yoloNotice || (yolo.changedBy ? `Last changed by ${yolo.changedBy}.` : 'Off unless an owner or admin allows it.')}</p>
 </section>
 {/if}

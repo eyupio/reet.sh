@@ -235,7 +235,7 @@ func TestGafferOutcomeRoutesNeedTheOwningBrowserAndRemoteSessions(t *testing.T) 
 		t.Fatalf("remote sessions off: %d %s", code, body)
 	}
 	code, body := gafferClient(t, owner, srv, "GET", "/api/v2/gaffer/outcomes", "")
-	if code != 200 || strings.TrimSpace(body) != `{"outcomes":[],"queuePaused":false}` {
+	if code != 200 || strings.TrimSpace(body) != `{"outcomes":[],"queuePaused":false,"yoloAllowed":false}` {
 		t.Fatalf("list: %d %s", code, body)
 	}
 	// Pausing the queue is the owning browser's, and says which way.

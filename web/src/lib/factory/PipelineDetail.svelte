@@ -220,7 +220,7 @@
   const leftToYou = $derived(used > 0 && taken.some(d => d.failed && d.key === piece.key && !!inHand && d.stage === stageKey(inHand)))
   const gafferNote = $derived(locked || !record.automation || item.kind === 'merge' || item.kind === 'held' || item.kind === 'delivery' || usageLimited ? '' : goal?.goal.note === GOAL_ACCESS_NOTE ? 'Only you can allow this again. Have Gaffer look again asks first.' : leftToYou ? 'Gaffer left this one to you. See what it decided, below.' : goal?.goal.waitingOnWorker ? (used >= MAX_STAGE_DECISIONS ? '' : 'If the agent is asking a multiple-choice question and nothing else, Gaffer answers it. You can still answer first.') : used >= MAX_STAGE_DECISIONS ? `Gaffer has taken its ${MAX_STAGE_DECISIONS} decisions on this stage, so this one is yours.` : 'Gaffer is deciding this. You can still choose first.')
 
-  // Its project does not allow the YOLO it would start on again. With no stages the mode to change is the whole run's.
+  // Its project or Settings does not allow the YOLO it would start on again. With no stages the mode to change is the whole run's.
   const askMe = $derived(item.kind !== 'unavailable' && helpers.askMe(record, piece))
   const askMeNote = $derived(askMe ? noteOf(piece) : '')
 

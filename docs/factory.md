@@ -775,8 +775,9 @@ under the stages on each pipeline's page. It is yours unless you choose otherwis
 - YOLO is offered only when your account and the project allow it, the machine accepts it and every agent in the crew has a YOLO
   option, and only after a confirmation. It is never remembered, and no plan and no model can ask for it. The
   controller checks again at every start and records each one.
-- If **Allow YOLO** is turned off in Settings and reet then restarts on the machine, the agent at work asks you where it
-  needs approval, and the run waits for you there.
+- If **Allow YOLO** is turned off in Settings, a run already on YOLO goes on as in a project with
+  No YOLO, described below. If reet then restarts on the machine, the agent at work asks you where it needs
+  approval, and the run waits for you there.
 - A started outcome is put on YOLO under **Approvals** on a pipeline's page, or with **Switch run to YOLO…** in the
   Factory list, on the outcome's first waiting or working pipeline. Both set all three choices, and a pipeline already at
   **Ready to merge** then merges. **Ask me** under **Approvals** takes back the approvals and the merges YOLO allowed, and
@@ -787,16 +788,20 @@ under the stages on each pipeline's page. It is yours unless you choose otherwis
   for that stage only, and **Follow the run** undoes that. A **Merge** stage set to **Ask me** waits for you.
 - An outcome started over MCP never runs on YOLO.
 
-**In a project set to [No YOLO in this project](projects.md#no-yolo-in-this-project)** no outcome starts on YOLO, and no
-run or stage is put on it. A run that was on YOLO already keeps the work it has done:
+**In a project set to [No YOLO in this project](projects.md#no-yolo-in-this-project), or while Allow YOLO is off in
+Settings,** no outcome starts on YOLO, and no run or stage is put on it. A run that was on YOLO already keeps the work it
+has done:
 
 - The agent at work finishes. The next stage is not started, and the pipeline is **Failed**, under **Waiting for you** here
-  and on Home, with the reason.
+  and on Home, with the reason. No microVM is made for it.
+- A pipeline still waiting for its turn, or for a microVM place, goes on waiting, and is asked about when it would start.
 - **Continue on Ask me**, on its card or in its detail, sets the stage to **Ask me** and tries it again. A **Merge**
   stage then waits for you. For a pipeline without stages the button puts the whole run on **Ask me**.
 - Later stages that follow the run stop the same way. Choose **Ask me** under **Approvals** to change them all at once.
 - Restarting a stage, sending it back or giving it another agent is refused while it would start again on YOLO.
 - Pipelines can be added once the run is on **Ask me**.
+- When YOLO is allowed again, a stage that was refused waits for you to try it again. One whose agent ran out of its plan
+  is switched to its backup by itself, where Gaffer decides.
 - An agent in control that already asked for YOLO can only be declined.
 
 ## Delivery review

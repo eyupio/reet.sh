@@ -106,6 +106,10 @@ func (s *server) gafferOutcomes(w http.ResponseWriter, r *http.Request) {
 	if issues != nil {
 		out["issues"] = issues
 	}
+	// Left out when it cannot be read: unread is not off.
+	if setting, err := s.yoloSetting(); err == nil {
+		out["yoloAllowed"] = setting.Allowed
+	}
 	w.Header().Set("Cache-Control", "no-store")
 	writeJSON(w, 200, out)
 }

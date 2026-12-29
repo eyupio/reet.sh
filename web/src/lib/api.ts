@@ -457,8 +457,8 @@ export type IssueChange = { outcomeId: string; number: number; what: ('edited' |
 /** One issue whole, as it is on GitHub now. A closed one, one of another repository than the project shows now, or one without the label any more, is refused. */
 export async function readGafferIssue(repo: string, number: number, signal?: AbortSignal): Promise<{ projectId: string; repo: string; number: number; title: string; author: string; text: string; cut: boolean; revision: string }> { return (await req(`/api/v2/gaffer/issues/${number}?repo=${encodeURIComponent(repo)}`, { signal, cache: 'no-store' })).json() }
 export async function hideGafferIssue(repo: string, number: number, hidden: boolean): Promise<void> { await req(`/api/v2/gaffer/issues/${number}/hide`, { method: 'POST', body: json({ repo, hidden }) }) }
-/** The account's outcomes, and whether its queue is paused: nothing new starts until it is resumed. */
-export async function readGafferFactory(signal?: AbortSignal, quiet = false): Promise<{ outcomes: GafferOutcome[]; queuePaused?: boolean; issues?: FactoryIssues }> { return (await req('/api/v2/gaffer/outcomes', { signal, cache: 'no-store' }, quiet)).json() }
+/** The account's outcomes, whether its queue is paused (nothing new starts until it is resumed), and whether Settings allows YOLO: absent when that is not known, which is not off. */
+export async function readGafferFactory(signal?: AbortSignal, quiet = false): Promise<{ outcomes: GafferOutcome[]; queuePaused?: boolean; yoloAllowed?: boolean; issues?: FactoryIssues }> { return (await req('/api/v2/gaffer/outcomes', { signal, cache: 'no-store' }, quiet)).json() }
 export async function pauseGafferQueue(paused: boolean): Promise<void> { await req('/api/v2/gaffer/queue', { method: 'PUT', body: json({ paused }) }) }
 /** What the person, Gaffer and the controller did to an outcome's pipelines, newest first, from the activity log. */
 export async function listGafferOutcomeHistory(id: string, signal?: AbortSignal): Promise<Event[]> { return (await (await req(`/api/v2/gaffer/outcomes/${encodeURIComponent(id)}/history`, { signal, cache: 'no-store' })).json()).events }

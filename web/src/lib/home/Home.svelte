@@ -6,7 +6,7 @@
   import { onDestroy, onMount, tick } from 'svelte'
   import { signalAttentionChanged } from '../attentionSignal'
   import { agentOnline } from '../machines'
-  import { ApiError, getProfile, loadMachineState, listGafferGoals, listGafferOutcomes, loadNewSkills, UnauthorizedError, type NewSkill, type SyncState, type GafferGoalOverviewView } from '../api'
+  import { ApiError, getProfile, loadMachineState, listGafferGoals, readGafferFactory, loadNewSkills, UnauthorizedError, type NewSkill, type SyncState, type GafferGoalOverviewView } from '../api'
   import { FACTORY_SESSION_END_DEFAULT, factoryMembers, factorySessionEndModeOf, offFinishedFactory, type FactoryMember, type FactorySessionEndMode } from '../gafferOutcome'
   import { gafferChatEntry, GAFFER_GOALS_CHANGED } from '../gafferContext'
   import { folderProjectList, listProjectGroups, machineHealth, markSessionSeen, readiness, terminalFleet, folderProjectForLegacy, sessionHref, terminalInventory, TerminalError,
@@ -156,6 +156,8 @@
   // The Factory's pipelines that are not archived: the ones waiting for the person join Home's list, the working ones
   // have a section of their own.
   let factoryRecords = $state<Outcome[]>([])
+  // Whether Settings allows YOLO, as read with the outcomes; undefined when not known.
+  let yoloAllowed = $state<boolean | undefined>()
   // The skills New on a machine: one Waiting for you entry opens their review on the Skills page.
   let newSkills = $state<NewSkill[]>([])
   // What reet microVMs brought back beside a folder: one Waiting for you entry each, merged, kept or discarded there.
@@ -374,7 +376,7 @@
         writer && accounts ? listGafferGoals(bounded()) : Promise.resolve(undefined),
         // The Factory's pipelines, read with the sessions so a pipeline's session is never shown twice while one is late.
         // A failed read keeps the last pipelines and says so; 403 and 404 are an account without Gaffer, and stay quiet.
-        writer && accounts ? listGafferOutcomes(bounded()) : Promise.resolve(undefined),
+        writer && accounts ? readGafferFactory(bounded()) : Promise.resolve(undefined),
         writer ? listDesks(bounded()) : Promise.resolve(undefined),
         // Never a problem line: a failed read keeps the new skills as last read.
         writer ? loadNewSkills(bounded()) : Promise.resolve(undefined),
@@ -399,7 +401,7 @@
           if (f.status === 'fulfilled' && f.value) followups = f.value
           // Every outcome names its sessions, archived ones too, so a stage the Factory has finished with leaves the lists
           // even after its pipeline is put away. Only the unarchived ones draw on Home.
-          if (o.status === 'fulfilled' && o.value) { const floor = o.value.filter(record => !record.archivedAt); factory = factoryMembers(o.value); factoryRecords = floor; onoutcomes?.(o.value) }
+          if (o.status === 'fulfilled' && o.value) { const { outcomes } = o.value; factory = factoryMembers(outcomes); factoryRecords = outcomes.filter(record => !record.archivedAt); yoloAllowed = o.value.yoloAllowed; onoutcomes?.(outcomes) }
           factoryFailed = missed(f) || missed(o)
         }
         if (s.status === 'fulfilled' && s.value) { sessions = s.value.sessions; starts = s.value.starts; sessionsFailed = false } else { failed = true; sessionsFailed = sessions === undefined }
@@ -699,7 +701,7 @@
 {:else}
 {#snippet waitingEntry(entry: WaitingEntry)}
   {#if entry.source === 'factory'}{@const pair = pairs.get(entry.id)}{#if pair}
-    <WaitingItem item={entry.item} layout={narrow ? 'card' : 'row'} pipeline={narrow ? (phone ? 'circles' : 'labelled') : 'dots'} {busy} askMe={askMeInstead(pair.record, pair.piece, projects?.find(p => p.id === pair.record.projectId))} askMeNote={askMeNote(pair.piece)}
+    <WaitingItem item={entry.item} layout={narrow ? 'card' : 'row'} pipeline={narrow ? (phone ? 'circles' : 'labelled') : 'dots'} {busy} askMe={askMeInstead(pair.record, pair.piece, projects?.find(p => p.id === pair.record.projectId), yoloAllowed)} askMeNote={askMeNote(pair.piece)}
       permission={entry.approval} sessionId={pair.piece.sessionId ?? ''} sessionHref={pair.piece.sessionId ? sessionHref({ agentId: pair.record.agentId, id: pair.piece.sessionId }) : ''} usable={choice => usable(choice, pair.piece)}
       onchoose={choice => choice.id === 'review' ? location.assign(deliveryHref(pair.record.id, pair.piece.key)) : choices?.choose(choice, pair.record, pair.piece)} detailsHref={pipelineHref(entry.item)} ondetails={() => location.assign(pipelineHref(entry.item))} onanswered={answered}/>
   {/if}

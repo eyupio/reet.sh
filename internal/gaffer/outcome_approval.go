@@ -15,8 +15,8 @@ const MaxApprovalReason = 400
 // RequestOutcomeApproval is the controlling agent asking the person for YOLO:
 // the person answers on the Factory page, and the agent is told by an event.
 // Only the connection that controls the outcome may ask, and asking again
-// replaces the reason without starting a second request. The account's Allow
-// YOLO setting is the caller's to check.
+// replaces the reason without starting a second request. The project and
+// Settings must allow YOLO.
 func (s *Service) RequestOutcomeApproval(uid int64, id string, connID int64, kind, reason string) (store.GafferOutcome, error) {
 	reason = strings.TrimSpace(reason)
 	if kind != "yolo" || reason == "" || utf8.RuneCountInString(reason) > MaxApprovalReason {
@@ -68,7 +68,7 @@ func (s *Service) RequestOutcomeApproval(uid int64, id string, connID int64, kin
 
 // AnswerOutcomeApproval is the person's answer to the agent's request: yes puts
 // the outcome on YOLO and leaves the agent in control of its decisions, no
-// clears the request. The account's Allow YOLO setting is the caller's to check.
+// clears the request. A yes needs a project and Settings that allow YOLO.
 func (s *Service) AnswerOutcomeApproval(ctx context.Context, uid int64, id string, revision int64, approve bool) (store.GafferOutcome, []string, error) {
 	cur, err := s.store.GafferOutcomeFor(uid, id)
 	if err != nil {

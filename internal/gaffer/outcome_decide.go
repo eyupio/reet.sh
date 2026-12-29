@@ -555,7 +555,7 @@ type SessionYolo interface {
 // SetOutcomeYolo puts a started outcome on YOLO, or takes it off: the stages
 // still to start take the new choice, and the session each pipeline has in
 // hand is switched now. It is the person's own choice, as at approval; the
-// account's Allow YOLO setting is the caller's to check. merge says that their
+// project and Settings must allow YOLO to turn it on. merge says that their
 // confirmation covered merging too: every pipeline then merges by itself, one
 // already at Ready to merge included. Without it a pipeline set to merge by
 // itself waits for the person again. Taking YOLO off takes back the merges it
@@ -697,8 +697,8 @@ func deliveryAutomation(o store.GafferOutcome, piece store.GafferOutcomeSession)
 // SetStageMode gives one stage of a pipeline its own mode: "yolo" (its agent
 // asks for no approvals and Gaffer takes its decisions), "ask" (both come to
 // the person), or "" to follow the outcome. Like SetOutcomeYolo it is the
-// person's own choice, and the account's Allow YOLO setting is the caller's to
-// check. A stage running now has its session switched; the answer says
+// person's own choice, and its project and Settings must allow the YOLO it would
+// put a stage on. A stage running now has its session switched; the answer says
 // whether that failed, so the session still asks.
 func (s *Service) SetStageMode(ctx context.Context, uid int64, id string, revision int64, key string, at int, mode string) (store.GafferOutcome, bool, error) {
 	if mode != "" && mode != "yolo" && mode != "ask" {

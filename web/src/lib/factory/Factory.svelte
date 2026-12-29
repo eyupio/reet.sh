@@ -193,10 +193,10 @@
     reading = startedAt
     try {
       // The sessions hold the requests to allow, so they are read with the pipelines that wait on them. Without them the last ones stay.
-      const [{ outcomes: owned, queuePaused: paused, issues: listed }, view, live] = await Promise.all([readGafferFactory(current.signal, quiet), listGafferGoals(current.signal, quiet).then(view => ({ ...view, ahead: view.readAt - Date.now() })), terminalSessions(current.signal).catch(() => undefined)])
+      const [{ outcomes: owned, queuePaused: paused, yoloAllowed: allowed, issues: listed }, view, live] = await Promise.all([readGafferFactory(current.signal, quiet), listGafferGoals(current.signal, quiet).then(view => ({ ...view, ahead: view.readAt - Date.now() })), terminalSessions(current.signal).catch(() => undefined)])
       if (mine !== epoch) return
       // The server's time came with the goals, and has gone on while the slowest of the three was waited for.
-      records = owned; issues = listed; queuePaused = !!paused; goals = view.goals; readAt = Date.now() + view.ahead; error = ''
+      records = owned; issues = listed; queuePaused = !!paused; yoloAllowed = allowed; goals = view.goals; readAt = Date.now() + view.ahead; error = ''
       if (live) { sessions = live; sessionsFailed = false }
       onread?.(owned, view.goals, startedAt)
     } catch (e) { if (mine === epoch && !current.signal.aborted) error = e instanceof Error ? e.message : 'The factory could not be read.' }
@@ -394,15 +394,18 @@
   // A started outcome's run mode: YOLO is its agents acting without asking, Gaffer taking its decisions and its
   // pipelines merging by themselves, all switched together. Turning it on is confirmed first.
   let yoloAsk = $state<Outcome | null>(null)
-  // The account's Allow YOLO setting, read once: a hint before the click; the server's refusal is still always shown.
+  // The Allow YOLO setting: a hint before the click; the server's refusal is still always shown. It comes with every read
+  // of the outcomes, absent when not known. The one read as the page opens stands in for that, and counts a failed read
+  // as off, so it never decides what a refused stage is offered.
+  let yoloAllowed = $state<boolean | undefined>()
   let yoloSetting = $state<YoloSetting | null>(null)
   const outcomeTools = (record: Outcome) => [...new Set([record.tool, ...record.sessions.flatMap(piece => (piece.stages ?? []).map(stage => stage.tool))].filter(Boolean))]
   const projectOf = (record: Outcome) => projects?.find(p => p.id === record.projectId)
   function yoloFor(record: Outcome) {
-    const account = yoloSetting?.allowed === true, rule = yoloRule(projectOf(record))
+    const account = yoloAllowed ?? yoloSetting?.allowed, rule = yoloRule(projectOf(record))
     const without = outcomeTools(record).filter(id => !CATALOGUE.find(agent => agent.id === id)?.yolo)
     const why = !account
-      ? yoloSetting ? 'An owner or admin can allow YOLO for this account in Settings.' : 'Reading whether your account allows YOLO…'
+      ? account === false ? 'An owner or admin can allow YOLO for this account in Settings.' : 'Reading whether your account allows YOLO…'
       : rule ? rule
       : without.length ? `${without.map(chatToolName).join(' and ')} ${without.length === 1 ? 'has' : 'have'} no YOLO option reet can use for that.` : ''
     const on = runMode(record) === 'yolo'
@@ -792,12 +795,12 @@
     merging: ({ record, piece }) => choose({ id: 'merge', label: 'Approve merge' }, record, piece), managing: goal => choices?.manage(goal),
     changed: next => { if (next) records = records.map(item => item.id === next.id ? next : item); return load() },
   }
-  const helpers: DetailHelpers = { crew, planFor, sessionHref, when, usable, mergesByItself, yoloWhy: record => { const { canTurnOn, why } = yoloFor(record); return canTurnOn ? '' : why }, noYolo: record => yoloRule(projectOf(record)), askMe: (record, piece) => askMeInstead(record, piece, projectOf(record)), pipelineOf, policyOf: record => { const found = projectOf(record); return found && JSON.stringify(found.deliveryPolicy ?? {}) } }
+  const helpers: DetailHelpers = { crew, planFor, sessionHref, when, usable, mergesByItself, yoloWhy: record => { const { canTurnOn, why } = yoloFor(record); return canTurnOn ? '' : why }, noYolo: record => yoloRule(projectOf(record)), askMe: (record, piece) => askMeInstead(record, piece, projectOf(record), yoloAllowed), pipelineOf, policyOf: record => { const found = projectOf(record); return found && JSON.stringify(found.deliveryPolicy ?? {}) } }
 </script>
 
 {#snippet entry(item: FactoryItem)}{@const pair = pairs.get(item.id)}{#if pair}{@const record = pair.record}{@const piece = pair.piece}
   <WaitingItem {item} standing start={starts.get(item.id)} layout={narrow ? 'card' : 'compact'} pipeline={narrow ? (item.section === 'finished' ? 'dots' : phone ? 'circles' : 'labelled') : 'dots'} selected={!narrow && item.id === selectedId} {busy}
-    yolo={record.state !== 'stopped' && yoloOwners.get(record.id) === item.id ? yoloFor(record) : undefined} askMe={askMeInstead(record, piece, projectOf(record))} askMeNote={askMeNote(piece)}
+    yolo={record.state !== 'stopped' && yoloOwners.get(record.id) === item.id ? yoloFor(record) : undefined} askMe={askMeInstead(record, piece, projectOf(record), yoloAllowed)} askMeNote={askMeNote(piece)}
     permission={approvalFor(piece.sessionId)} sessionId={piece.sessionId ?? ''} sessionHref={piece.sessionId ? sessionHref(record, piece.sessionId) : ''} sessionLabel={sessionWord(piece)} putaway={putawayFor(record, piece)} usable={choice => usable(choice, piece)} onchoose={choice => choose(choice, record, piece)}
     ondetails={() => open(item.id)} onanswered={answered} onselectstage={index => (stagePanel = { record, piece, at: index })} id={pipelineAnchor(record.id, piece.key)}/>
 {/if}{/snippet}

@@ -153,6 +153,9 @@ func TestTellAndSendBackRefuseAMovedPipeline(t *testing.T) {
 // judged as they always were.
 func TestSteeringAsSeenRefusesAYoloOutcome(t *testing.T) {
 	st, srv, owner, _, _ := pathwayStart(t)
+	if err := st.SetSetting(yoloSettingKey, "1"); err != nil {
+		t.Fatal(err)
+	}
 	o := steerOutcome(t, st, 1, strings.Repeat("a", 32), true)
 	base := "/api/v2/gaffer/outcomes/" + o.ID + "/sessions/"
 	seen := `,"stageInHand":"review","stageIndex":1`

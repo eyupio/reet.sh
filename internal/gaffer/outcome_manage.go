@@ -183,6 +183,8 @@ func (s *Service) retryPipeline(uid int64, id, key string, revision int64, only 
 			case staged && row.Stages[row.Stage].State == "done":
 				// The stage in hand was already handed over; what is left is to start the next.
 				row.State = "advancing"
+				// An approved merge that was stopped before it started is approved again.
+				row.MergeApproved = false
 			default:
 				if dead != "" && row.SessionID == dead {
 					row.Retire(row.ConversationID)
@@ -190,12 +192,6 @@ func (s *Service) retryPipeline(uid int64, id, key string, revision int64, only 
 					if staged {
 						row.Stages[row.Stage].SessionID, row.Stages[row.Stage].ConversationID = "", ""
 						carryUsage(&row.Stages[row.Stage], deadStage)
-						// The approval was of the merge that session was doing. A new
-						// one is asked for at Ready to merge, unless a launch may
-						// still be running that the approval was for.
-						if row.Stages[row.Stage].Kind == "merge" && row.UnsureRequest == "" {
-							row.MergeApproved = false
-						}
 					}
 				}
 				if staged && row.SessionID != "" && row.SessionID != row.Stages[row.Stage].SessionID {
@@ -207,6 +203,10 @@ func (s *Service) retryPipeline(uid int64, id, key string, revision int64, only 
 				if row.SessionID == "" {
 					// Nothing is running for this step, so it is asked for afresh.
 					if staged {
+						// So is the approval of its merge, unless a launch may still be running that it was for.
+						if row.Stages[row.Stage].Kind == "merge" && row.UnsureRequest == "" {
+							row.MergeApproved = false
+						}
 						row.Stages[row.Stage].RequestID, row.Stages[row.Stage].State = fresh, "pending"
 						// Asked for afresh, a dropped effort is asked for again: the
 						// machine may offer it now. A launch still unanswered was

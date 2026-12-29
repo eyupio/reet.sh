@@ -82,11 +82,14 @@
   .dots li{flex:1 1 0}.dots li:first-child{flex:0 0 var(--size)}
   .dots li+li::before{left:calc(var(--size) / -2);right:calc(var(--size) / 2);width:auto}
   .dots .cell,.dots button{justify-items:end;padding:0 0 2px}
+  /* A dot is too small to hit, so its button reaches 6px past it; from the second on it starts 6px in, where the one before ends. */
+  .dots button{padding:6px;margin:-6px 0 -6px 6px}
+  .dots li:first-child button{width:calc(var(--size) + 12px);margin-left:-6px}
   li.done{color:var(--ink)}li.done .dot{background:var(--good);border-color:var(--good);color:var(--bg)}li.done .dot.moved{background:var(--card);color:var(--good)}
   li.here,li.running{color:var(--ink);font-weight:600}li.here .dot,li.running .dot{border-color:var(--good);box-shadow:0 0 0 2px var(--good);color:var(--good)}
   li.waiting{color:var(--ink);font-weight:600}li.waiting .dot{border-color:var(--accent);background:var(--accent);color:var(--accent-ink)}
   li.failed{color:var(--bad)}li.failed .dot{border-color:var(--bad);color:var(--bad)}
   li.chosen .name{text-decoration:underline;text-underline-offset:3px}
   .caption{margin:6px 0 0;color:var(--muted);font-size:0.875rem;line-height:1.35;overflow-wrap:anywhere}
-  @media (pointer: coarse){button{min-height:44px}}
+  @media (pointer: coarse){button{min-height:44px}.dots button{margin-block:0}}
 </style>

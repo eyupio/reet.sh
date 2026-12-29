@@ -322,7 +322,7 @@
   /* On a touch screen every control is 44 px; the chip's ✕ reaches it past the chip's edge, so the chip keeps its size. */
   @media (pointer: coarse) {
     .retry, .link { min-height: 44px; }
-    .tools .btn, .pills label, .tier select, input, select { min-height: 44px; }
+    .tools .btn, .pills label, .tier select, input, select, .named :global(.model select), .named :global(.model input), .named :global(.cline-source select) { min-height: 44px; }
     .chip button { width: 44px; height: 44px; margin: -6px -6px -6px -4px; }
   }
 </style>

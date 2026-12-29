@@ -620,6 +620,7 @@
     .order-actions, .batch-actions { width: 100%; }
   }
   @media (pointer: coarse) {
-    footer .btn, .apply, .batch-actions .btn, .what-option, .typed-confirm input, .confirm-actions .btn { min-height: 44px; }
+    .machines > summary { padding: 12px 0; }
+    footer .btn, .apply, .batch-actions .btn, .batch-foot .btn, .what-option, .typed-confirm input, .confirm-actions .btn { min-height: 44px; }
   }
 </style>

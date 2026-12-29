@@ -631,7 +631,9 @@
     .views button, .search input, .filter-button { min-height: 44px; }
     .search input { font-size: 16px; }
     .empty button { min-height: 44px; padding-inline: 12px; }
-    .session-card h4 a { display: block; padding: 6px 0; margin: -6px 0; }
+    .session-card h4 { margin: 0; }
+    .session-card h4 a { display: block; padding: 13px 0; }
+    .scope-reset, .factory-badge { display: inline-flex; align-items: center; min-height: 44px; }
   }
   @media (prefers-reduced-motion: reduce) { .session-card, .details, .disclosure :global(svg) { transition: none; } }
 @media(pointer:coarse){.board-foot a{min-height:44px}}

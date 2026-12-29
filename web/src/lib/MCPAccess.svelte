@@ -345,5 +345,6 @@
   .good { border-color:var(--good); }
   @media(max-width:640px) { .fields,.edit-form { grid-template-columns:1fr; } .endpoint { align-items:flex-start; } .config-block { flex-direction:column; align-items:stretch; } .heading > button { width:100%; } .browser-options > label { width:100%; } }
   @media (pointer:coarse) { .scope, .connection-search input, .merges, .endpoint-actions .btn, .config-block .btn, .test-result .btn { min-height:44px; } }
+  @media (pointer: coarse) { .manual > summary { padding-block: 12px; } }
 </style>
 

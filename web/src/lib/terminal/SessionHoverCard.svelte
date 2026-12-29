@@ -204,5 +204,5 @@
   .actions .open { gap: 6px; border-color: var(--accent); background: var(--accent); color: var(--accent-ink); font-weight: 600; }
   .actions .open:hover { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 90%, var(--ink)); }
   .actions button:focus-visible, .actions a:focus-visible, .approval button:focus-visible, .effort select:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
-  @media (pointer: coarse) { .approval button, .actions button, .actions a { min-height: 40px; } }
+  @media (pointer: coarse) { .approval button, .actions button, .actions a { min-height: 44px; } }
 </style>

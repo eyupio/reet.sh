@@ -503,4 +503,5 @@
   .discard, .blocked { margin-bottom: 16px; background: var(--card); }.discard div { display: flex; gap: 8px; margin-top: 8px; }
   .over { color: var(--bad); }
   @media (max-width: 650px) { input, textarea, select, .picker { font-size: 16px; } header, .body, footer { padding: 16px; } h2 { font-size: 23px; } .settings { grid-template-columns: 1fr; gap: 0; } .field small { display: block; margin: 2px 0 0; } footer > span { display: none; } footer { justify-content: flex-end; } .skill-add { min-height: 44px; } }
+  @media (pointer: coarse) { .mode button, .picker, .skill-add, .attach { min-height: 44px; } }
 </style>

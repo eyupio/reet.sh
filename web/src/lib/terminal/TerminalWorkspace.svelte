@@ -1255,4 +1255,5 @@ reet agent service install</pre><CopyButton text={'reet agent stop\nreet agent s
   @container session-head (max-width:700px){.details-toggle{min-width:36px;padding:0;justify-content:center}.details-toggle span{display:none}}
   @media(max-width:650px){.details-toggle{padding:0;justify-content:center}.details-toggle span{display:none}}
   @media(pointer:coarse){.details-toggle{min-height:44px;min-width:44px}}
+  @media (pointer: coarse) { .ended-banner button { min-height: 44px; } }
 </style>

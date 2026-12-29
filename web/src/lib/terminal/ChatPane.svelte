@@ -1456,7 +1456,6 @@ const promptBlocked = $derived(!!locked || reattaching || sending || uploading |
   .approval-actions .btn { min-height: 46px; flex: 1 1 0; }
   .qoption { min-height: 44px; align-items: center; }
   .tile-remove { width: 30px; height: 30px; top: -8px; right: -8px; }
-  .star { height: 36px; }
-  .model-picker { height: 36px; }
+  .star, .model-picker { height: 44px; }
  }
 </style>

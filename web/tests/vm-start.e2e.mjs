@@ -289,7 +289,7 @@ try {
   const inside = {...project, dir:'/home/ubuntu/reet/repos/acme/site'}
   const {page, context, dialog, posts, errors} = await open({width:1440, theme:'light', extra:able, known:[inside], more:[vm]})
   try {
-   await pick(dialog, {label:'No project — start in a folder'})
+   await pick(dialog, {label:'No project: start in a folder'})
    await dialog.getByRole('combobox', {name:'Folder', exact:true}).selectOption({label:'Type a path…'})
    await dialog.getByRole('textbox', {name:'Folder path', exact:true}).fill('/home/dev/scratch')
    await say(dialog)
@@ -311,7 +311,7 @@ try {
  {
   const {context, dialog, posts, errors} = await open({width:1440, theme:'light', extra:able, known:[{...site, isolation:'vm'}]})
   try {
-   await pick(dialog, {label:'No project — start in a folder'})
+   await pick(dialog, {label:'No project: start in a folder'})
    await dialog.getByRole('combobox', {name:'Folder', exact:true}).selectOption({label:'Type a path…'})
    await dialog.getByRole('textbox', {name:'Folder path', exact:true}).fill(site.dir)
    await say(dialog)

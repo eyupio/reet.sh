@@ -1777,7 +1777,7 @@ async function tabsPart() {
     await tp.getByRole('button', { name: 'New tab' }).click()
     await tp.getByRole('menuitem', { name: 'Start an agent…' }).click()
     const form = tp.getByRole('region', { name: 'Start an agent', exact: true })
-    await form.getByLabel('Project').selectOption({ label: 'No project — start in a folder' })
+    await form.getByLabel('Project').selectOption({ label: 'No project: start in a folder' })
     await form.getByRole('button', { name: 'Start', exact: true }).click()
     await expect.poll(() => touched.seen.posts.length).toBe(1)
     touched.step(touched.seen.posts[0].requestId, { steps: stepsAt('machine', { names: ['machine', 'agent'] }) })

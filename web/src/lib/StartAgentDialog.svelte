@@ -1138,7 +1138,7 @@
      <option value="" disabled>Choose a project</option>
      {#each allProjects as item (item.id)}<option value={item.id} disabled={item.id !== projectSel && !projectReady(item)}>{item.name}{item.machine ? ` · ${item.machine}` : ''}{projectReady(item) ? '' : ' · machine not ready'}</option>{/each}
      <option value={GITHUB}>A repository from GitHub…</option>
-     <option value={NO_PROJECT}>No project — start in a folder</option>
+     <option value={NO_PROJECT}>No project: start in a folder</option>
     </select>
     {#if projectBlocked}<p class="reason" class:hint={!projectSel} id={`${id}-project-error`}>{projectBlocked}</p>{/if}
     {#if !withOffered.length}{@render leftOut()}{/if}
@@ -1270,7 +1270,7 @@
     <div class="field">
      <label for={`${id}-effort`}>{structured ? 'Effort' : 'Thinking'}</label>
      <select id={`${id}-effort`} aria-describedby={effortWhy ? `${id}-effort-why` : undefined} bind:this={effortSelect} bind:value={effort} onchange={() => { explicitEffort = true; heldEffort = ''; edited() }} disabled={!chosenTool || effortOptions.length < 2 && !effort}>
-      {#if effortError}<option value={effort} disabled>{effort} — unavailable</option>{/if}
+      {#if effortError}<option value={effort} disabled>{effort} (unavailable)</option>{/if}
       {#each effortOptions as value (value || 'default')}<option value={value}>{value || 'Agent default'}</option>{/each}
      </select>
      {#if effortError}<p class="reason" role="alert">{effortError}</p>{/if}

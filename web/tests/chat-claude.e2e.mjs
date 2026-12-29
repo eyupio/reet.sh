@@ -55,7 +55,7 @@ try {
   await expect(dialog.getByText('Only your own Claude settings apply', { exact: false })).toBeVisible()
   await expect(dialog.getByText('.opencode', { exact: false })).toHaveCount(0)
   await dialog.getByRole('textbox', { name: /Opening prompt/ }).fill('fix the failing build')
-  await dialog.getByRole('combobox', { name: 'Project', exact: true }).selectOption({ label: 'No project — start in a folder' })
+  await dialog.getByRole('combobox', { name: 'Project', exact: true }).selectOption({ label: 'No project: start in a folder' })
   await dialog.getByRole('button', { name: 'Start', exact: true }).click()
   await page.waitForURL(new RegExp(`session=${S}`))
   expect(server.seen.posts.at(-1)).toMatchObject({ where: 'machine', structured: true, tool: 'claude', prompt: 'fix the failing build' })

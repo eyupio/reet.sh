@@ -41,7 +41,7 @@ try {
     await page.getByRole('region',{name:'New session',exact:true}).getByRole('button',{name:'Agent session',exact:true}).click()
    }
    const modal=page.getByRole('region',{name:'Start an agent',exact:true})
-   await modal.getByRole('combobox',{name:'Project',exact:true}).selectOption({label:'No project — start in a folder'})
+   await modal.getByRole('combobox',{name:'Project',exact:true}).selectOption({label:'No project: start in a folder'})
    await modal.getByRole('combobox',{name:'Agent',exact:true}).selectOption('codex')
    await expect(modal.getByRole('combobox',{name:'Session',exact:true})).toHaveValue('reet')
    await pickModel(modal)

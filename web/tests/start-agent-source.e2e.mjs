@@ -47,7 +47,7 @@ async function openDialog() {
   const dialog = page.getByRole('region', { name: 'Start an agent', exact: true })
   await dialog.getByRole('combobox', { name: 'Agent', exact: true }).selectOption({ label: 'Cline' })
   await expect(dialog.getByRole('combobox', { name: 'Session', exact: true })).toHaveValue('reet')
-  await dialog.getByRole('combobox', { name: 'Project', exact: true }).selectOption({ label: 'No project — start in a folder' })
+  await dialog.getByRole('combobox', { name: 'Project', exact: true }).selectOption({ label: 'No project: start in a folder' })
   return dialog
 }
 const sourceOf = dialog => dialog.getByRole('combobox', { name: 'Source', exact: true })

@@ -764,7 +764,7 @@
               <div class="select-wrap">
                 <select id={`${id}-approvals`} bind:value={() => opensOnYolo, v => { defaultYolo = v }} onchange={edited} aria-describedby={noYolo ? `${id}-approvals-off` : undefined}>
                   <option value={false}>Ask me before each command or edit</option>
-                  <option value={true} disabled={noYolo}>YOLO — run without asking</option>
+                  <option value={true} disabled={noYolo}>YOLO: run without asking</option>
                 </select>
                 <svg class="chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M6 9l6 6 6-6" /></svg>
               </div>

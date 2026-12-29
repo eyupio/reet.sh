@@ -83,7 +83,7 @@ try {
    await dialog.getByRole('combobox', { name: 'Effort', exact: true }).selectOption('medium')
    await dialog.getByRole('textbox', { name: /Opening prompt/ }).fill('hello')
    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
-   await dialog.getByRole('combobox', { name: 'Project', exact: true }).selectOption({ label: 'No project — start in a folder' })
+   await dialog.getByRole('combobox', { name: 'Project', exact: true }).selectOption({ label: 'No project: start in a folder' })
    await dialog.getByRole('checkbox', { name: 'I trust this folder; AGY workspace hooks and customizations may run.', exact: true }).check()
    await dialog.getByRole('button', { name: 'Start', exact: true }).click()
    // Only the machine knows that its sign-in is missing, so that is said on the page of the start, which is tried again there.

@@ -222,7 +222,7 @@
         <div class="controls">
           <label>Status
             <select value={selected.status} disabled={busy} onchange={(e) => changeStatus(e.currentTarget.value as TicketStatus, e.currentTarget)}>
-              <option value="open">Open — ours to answer</option>
+              <option value="open">Open: ours to answer</option>
               <option value="waiting">Waiting on requester</option>
               <option value="closed">Closed</option>
             </select>

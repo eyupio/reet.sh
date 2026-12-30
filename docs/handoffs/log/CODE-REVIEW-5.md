@@ -10,7 +10,8 @@ has its results, plan progress and steering rows as child components, with phase
 
 Checked. `gofmt`, `go vet ./internal/terminalbroker ./internal/api`, `go test ./internal/terminalbroker
 ./internal/api ./internal/gaffer ./internal/scan ./internal/acpagent`, `npm run test`, `npx svelte-check` and
-`npm run build`. A new API test covers the session-mode isolation refusal.
+`npm run build`. A new API test covers the session-mode isolation refusal. Rebased onto `daa9ec92` and opened
+as PR #1474; CI and review follow there.
 
 Not checked. Browser end-to-end suites; a live machine; the review report's findings beyond F1 were not in
 the handover.

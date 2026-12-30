@@ -205,7 +205,7 @@ func (s *server) importSkills(w http.ResponseWriter, r *http.Request) {
 			Errors  []string `json:"errors"`
 		} `json:"environments"`
 	}
-	if !decode(w, r, &in) {
+	if !decodeLenientJSON(w, r, &in) {
 		return
 	}
 	// Refused before the lock: every entry is written one at a time while every other import, merge and forget waits.

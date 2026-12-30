@@ -64,6 +64,6 @@ const (
 
 // decode reads exactly one JSON value of at most 16 MiB. It ignores a field it does not know, which an older web bundle
 // or client may still send; a new route that has no such callers uses decodeStrictJSON.
-func decode(w http.ResponseWriter, r *http.Request, v any) bool {
+func decodeLenientJSON(w http.ResponseWriter, r *http.Request, v any) bool {
 	return decodeJSONBody(w, r, 16<<20, v, "invalid JSON body", false)
 }

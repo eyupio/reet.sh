@@ -60,7 +60,7 @@ func (s *server) adminUserUpdate(w http.ResponseWriter, r *http.Request) {
 		Role     *string `json:"role"`
 		Disabled *bool   `json:"disabled"`
 	}
-	if !decode(w, r, &in) {
+	if !decodeLenientJSON(w, r, &in) {
 		return
 	}
 	target, ok := s.adminTarget(w, r, in.ID)
@@ -154,7 +154,7 @@ func (s *server) adminUserReset(w http.ResponseWriter, r *http.Request) {
 	var in struct {
 		ID int64 `json:"id"`
 	}
-	if !decode(w, r, &in) {
+	if !decodeLenientJSON(w, r, &in) {
 		return
 	}
 	target, ok := s.adminTarget(w, r, in.ID)
@@ -201,7 +201,7 @@ func (s *server) adminUserRevoke(w http.ResponseWriter, r *http.Request) {
 	var in struct {
 		ID int64 `json:"id"`
 	}
-	if !decode(w, r, &in) {
+	if !decodeLenientJSON(w, r, &in) {
 		return
 	}
 	target, ok := s.adminTarget(w, r, in.ID)
@@ -225,7 +225,7 @@ func (s *server) adminUserTransfer(w http.ResponseWriter, r *http.Request) {
 	var in struct {
 		ID int64 `json:"id"`
 	}
-	if !decode(w, r, &in) {
+	if !decodeLenientJSON(w, r, &in) {
 		return
 	}
 	target, ok, err := s.st.UserByID(in.ID)

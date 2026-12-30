@@ -170,6 +170,14 @@ func (b *Broker) SwitchSessionMode(ctx context.Context, uid int64, session, to s
 	if b.unplaced(uid, s) {
 		return ErrFolderUnknown
 	}
+	b.mu.Lock()
+	gate := b.reattachGate
+	b.mu.Unlock()
+	if gate != nil {
+		if err := gate(uid, s); err != nil {
+			return err
+		}
+	}
 	if s.Structured && b.chatBusy(uid, session) {
 		return ErrSessionModeBusy
 	}

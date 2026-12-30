@@ -140,7 +140,7 @@ func (s *server) saveMailSettings(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var f mail.Form
-	if !decode(w, r, &f) {
+	if !decodeLenientJSON(w, r, &f) {
 		return
 	}
 	c, err := s.mail.Settings.Save(f, s.currentUser(r).Email)
@@ -158,7 +158,7 @@ func (s *server) checkMailSettings(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var f mail.Form
-	if !decode(w, r, &f) {
+	if !decodeLenientJSON(w, r, &f) {
 		return
 	}
 	if strings.TrimSpace(f.BaseURL) == "" {
@@ -301,7 +301,7 @@ func (s *server) resendMail(w http.ResponseWriter, r *http.Request) {
 	var in struct {
 		ID string `json:"id"`
 	}
-	if !decode(w, r, &in) {
+	if !decodeLenientJSON(w, r, &in) {
 		return
 	}
 	m, err := s.st.RequeueMail(strings.TrimSpace(in.ID))
@@ -333,7 +333,7 @@ func (s *server) forgotPassword(w http.ResponseWriter, r *http.Request) {
 	var in struct {
 		Email string `json:"email"`
 	}
-	if !decode(w, r, &in) {
+	if !decodeLenientJSON(w, r, &in) {
 		return
 	}
 	email := strings.ToLower(strings.TrimSpace(in.Email))
@@ -385,7 +385,7 @@ func (s *server) resetPassword(w http.ResponseWriter, r *http.Request) {
 		Token    string `json:"token"`
 		Password string `json:"password"`
 	}
-	if !decode(w, r, &in) {
+	if !decodeLenientJSON(w, r, &in) {
 		return
 	}
 	if !s.limiter.Take("reset-ip:" + s.clientKey(r)) {
@@ -489,7 +489,7 @@ func (s *server) saveGroupNotifications(w http.ResponseWriter, r *http.Request) 
 		Recipients  string   `json:"recipients"`
 		ExtraEmails []string `json:"extraEmails"`
 	}
-	if !decode(w, r, &in) {
+	if !decodeLenientJSON(w, r, &in) {
 		return
 	}
 	n, err := s.st.TeamNotifyFor(g.ID)

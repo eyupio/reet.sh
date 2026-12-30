@@ -213,38 +213,13 @@ type Session struct {
 }
 
 func Start(ctx context.Context, opts Options) (*Session, error) {
-	if opts.Agent.Key == "" {
-		return nil, errors.New("the chat agent is not configured")
-	}
-	if opts.Dir == "" || !filepath.IsAbs(opts.Dir) {
-		return nil, errors.New("the chat folder must be absolute")
-	}
-	if info, err := os.Stat(opts.Dir); err != nil || !info.IsDir() {
-		return nil, errors.New("the chat folder is unavailable")
-	}
-	if opts.Home == "" || !filepath.IsAbs(opts.Home) {
-		return nil, errors.New("the chat home is unavailable")
-	}
-	spec := opts.Agent
-	binary := opts.Binary
-	if binary == "" {
-		found, err := exec.LookPath(spec.Command)
-		if err != nil {
-			return nil, &VersionError{Agent: spec.displayName(), Required: spec.MinVersion, Reason: "the agent is not installed"}
-		}
-		binary = found
-	}
-	if err := spec.CheckTrust(opts.Dir, opts.Trust); err != nil {
+	if err := validateStartOptions(opts); err != nil {
 		return nil, err
 	}
-	if spec.LoginFolderMustExist {
-		// The adapter exits at once when its login folder is not there, which would read as a crash; no folder is no sign-in.
-		if folder, err := loginHome(spec, opts.BaseEnv); err == nil {
-			// Only a folder that is not there (or is not a folder) is a missing sign-in; another stat error is left to the adapter to report.
-			if info, statErr := os.Stat(folder); errors.Is(statErr, fs.ErrNotExist) || (statErr == nil && !info.IsDir()) {
-				return nil, signInError(spec)
-			}
-		}
+	spec := opts.Agent
+	binary, err := resolveStartBinary(opts)
+	if err != nil {
+		return nil, err
 	}
 	version, err := ProbeVersion(ctx, binary, spec, opts.Dir, opts.Home, opts.BaseEnv)
 	if err != nil {
@@ -262,6 +237,82 @@ func Start(ctx context.Context, opts Options) (*Session, error) {
 			}
 		}()
 	}
+	s, err := startSessionProcess(opts, spec, binary, native, nativeArgs, password)
+	if err != nil {
+		return nil, err
+	}
+	initResult, raw, err := initializeAgent(ctx, s, spec)
+	if err != nil {
+		return nil, err
+	}
+	newCtx, newCancel := context.WithTimeout(ctx, 45*time.Second)
+	defer newCancel()
+	raw, opened, err := openAgentSession(newCtx, s, opts, spec, raw, initResult.AgentCapabilities.MCPCapabilities.HTTP)
+	if err != nil {
+		return nil, err
+	}
+	keptSourceLost, err := configureStartedSession(newCtx, s, opts, spec, raw, opened)
+	if err != nil {
+		return nil, err
+	}
+	// Every replayed update was handled by the reader before the load reply
+	// it precedes, so the replay has been delivered by now.
+	if opts.OnReady != nil {
+		opts.OnReady()
+	}
+	if !opened {
+		s.markInterrupted()
+	}
+	if keptSourceLost {
+		s.emit(Event{Kind: "notice", Text: "Cline did not switch back to the source this chat used, so it reopened on the source Cline has."})
+	}
+	s.emit(Event{Kind: "status", State: "idle", Detail: s.Model()})
+	s.startNativeView()
+	return s, nil
+}
+
+func validateStartOptions(opts Options) error {
+	if opts.Agent.Key == "" {
+		return errors.New("the chat agent is not configured")
+	}
+	if opts.Dir == "" || !filepath.IsAbs(opts.Dir) {
+		return errors.New("the chat folder must be absolute")
+	}
+	if info, err := os.Stat(opts.Dir); err != nil || !info.IsDir() {
+		return errors.New("the chat folder is unavailable")
+	}
+	if opts.Home == "" || !filepath.IsAbs(opts.Home) {
+		return errors.New("the chat home is unavailable")
+	}
+	return nil
+}
+
+func resolveStartBinary(opts Options) (string, error) {
+	spec := opts.Agent
+	binary := opts.Binary
+	if binary == "" {
+		found, err := exec.LookPath(spec.Command)
+		if err != nil {
+			return "", &VersionError{Agent: spec.displayName(), Required: spec.MinVersion, Reason: "the agent is not installed"}
+		}
+		binary = found
+	}
+	if err := spec.CheckTrust(opts.Dir, opts.Trust); err != nil {
+		return "", err
+	}
+	if spec.LoginFolderMustExist {
+		// The adapter exits at once when its login folder is not there, which would read as a crash; no folder is no sign-in.
+		if folder, err := loginHome(spec, opts.BaseEnv); err == nil {
+			// Only a folder that is not there (or is not a folder) is a missing sign-in; another stat error is left to the adapter to report.
+			if info, statErr := os.Stat(folder); errors.Is(statErr, fs.ErrNotExist) || (statErr == nil && !info.IsDir()) {
+				return "", signInError(spec)
+			}
+		}
+	}
+	return binary, nil
+}
+
+func startSessionProcess(opts Options, spec Spec, binary string, native *nativeView, nativeArgs []string, password string) (*Session, error) {
 	args := append(append([]string(nil), spec.Args...), nativeArgs...)
 	cmd := exec.Command(binary, args...)
 	// A descendant can retain stderr after the leader exits. Bound exec's
@@ -320,28 +371,34 @@ func Start(ctx context.Context, opts Options) (*Session, error) {
 			s.mu.Unlock()
 		}
 	}()
+	return s, nil
+}
+
+type startInitializeResult struct {
+	Meta struct {
+		Steering struct {
+			Supported bool `json:"supported"`
+		} `json:"steering"`
+	} `json:"_meta"`
+	ProtocolVersion int `json:"protocolVersion"`
+	AgentInfo       struct {
+		Name    string `json:"name"`
+		Version string `json:"version"`
+	} `json:"agentInfo"`
+	AgentCapabilities struct {
+		PromptCapabilities struct {
+			Image bool `json:"image"`
+		} `json:"promptCapabilities"`
+		MCPCapabilities struct {
+			HTTP bool `json:"http"`
+		} `json:"mcpCapabilities"`
+	} `json:"agentCapabilities"`
+}
+
+func initializeAgent(ctx context.Context, s *Session, spec Spec) (startInitializeResult, []byte, error) {
+	var initResult startInitializeResult
 	initCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
-	var initResult struct {
-		Meta struct {
-			Steering struct {
-				Supported bool `json:"supported"`
-			} `json:"steering"`
-		} `json:"_meta"`
-		ProtocolVersion int `json:"protocolVersion"`
-		AgentInfo       struct {
-			Name    string `json:"name"`
-			Version string `json:"version"`
-		} `json:"agentInfo"`
-		AgentCapabilities struct {
-			PromptCapabilities struct {
-				Image bool `json:"image"`
-			} `json:"promptCapabilities"`
-			MCPCapabilities struct {
-				HTTP bool `json:"http"`
-			} `json:"mcpCapabilities"`
-		} `json:"agentCapabilities"`
-	}
 	raw, err := s.request(initCtx, "initialize", map[string]any{
 		"protocolVersion": ProtocolVersion,
 		"clientCapabilities": map[string]any{
@@ -352,56 +409,60 @@ func Start(ctx context.Context, opts Options) (*Session, error) {
 	})
 	if err != nil {
 		s.Close()
-		return nil, ErrExited
+		return initResult, nil, ErrExited
 	}
 	if json.Unmarshal(raw, &initResult) != nil {
 		s.Close()
-		return nil, ErrExited
+		return initResult, nil, ErrExited
 	}
 	s.promptImages = initResult.AgentCapabilities.PromptCapabilities.Image
 	s.steering = initResult.Meta.Steering.Supported
 	if initResult.ProtocolVersion != ProtocolVersion {
 		s.Close()
-		return nil, &VersionError{Agent: spec.displayName(), Found: fmt.Sprintf("ACP protocol %d", initResult.ProtocolVersion), Required: fmt.Sprintf("ACP protocol %d", ProtocolVersion)}
+		return initResult, nil, &VersionError{Agent: spec.displayName(), Found: fmt.Sprintf("ACP protocol %d", initResult.ProtocolVersion), Required: fmt.Sprintf("ACP protocol %d", ProtocolVersion)}
 	}
 	if spec.ExpectedName != "" && initResult.AgentInfo.Name != spec.ExpectedName {
 		s.Close()
-		return nil, &VersionError{Agent: spec.displayName(), Found: "agent name " + safeName(initResult.AgentInfo.Name), Reason: "a different agent answered"}
+		return initResult, nil, &VersionError{Agent: spec.displayName(), Found: "agent name " + safeName(initResult.AgentInfo.Name), Reason: "a different agent answered"}
 	}
 	if err := checkVersion(spec, initResult.AgentInfo.Version); err != nil {
 		s.Close()
-		return nil, err
+		return initResult, nil, err
 	}
-	newCtx, newCancel := context.WithTimeout(ctx, 45*time.Second)
-	defer newCancel()
-	opened := opts.Resume == ""
-	method, params := sessionRequest(spec, opts.Dir, opts.Resume, opts.MCP, initResult.AgentCapabilities.MCPCapabilities.HTTP)
-	raw, err = s.request(newCtx, method, params)
+	return initResult, raw, nil
+}
+
+type startSessionCreated struct {
+	SessionID     string         `json:"sessionId"`
+	ConfigOptions []configOption `json:"configOptions"`
+}
+
+func openAgentSession(ctx context.Context, s *Session, opts Options, spec Spec, initRaw []byte, httpMCP bool) (raw []byte, opened bool, err error) {
+	opened = opts.Resume == ""
+	method, params := sessionRequest(spec, opts.Dir, opts.Resume, opts.MCP, httpMCP)
+	raw, err = s.request(ctx, method, params)
 	if err != nil {
 		s.Close()
 		if login := loginError(spec, err); login != nil {
-			return nil, login
+			return nil, opened, login
 		}
 		if !opened && noStoredConversation(err) {
-			return nil, ErrNoStoredConversation
+			return nil, opened, ErrNoStoredConversation
 		}
-		return nil, ErrExited
+		return nil, opened, ErrExited
 	}
-	var created struct {
-		SessionID     string         `json:"sessionId"`
-		ConfigOptions []configOption `json:"configOptions"`
-	}
+	var created startSessionCreated
 	valid := json.Unmarshal(raw, &created) == nil && (!opened || created.SessionID != "")
 	if !valid {
 		s.Close()
-		return nil, ErrExited
+		return nil, opened, ErrExited
 	}
 	// A profile may pin an option that must be in force before any turn, such as
 	// Cline's auto-approve switch being off. The launch flag is a request; only
 	// the session's own report is the acknowledgement.
 	if err := spec.checkRequiredOptions(created.ConfigOptions); err != nil {
 		s.Close()
-		return nil, err
+		return nil, opened, err
 	}
 	mode, model := "", ""
 	for _, option := range created.ConfigOptions {
@@ -417,10 +478,10 @@ func Start(ctx context.Context, opts Options) (*Session, error) {
 	specified := spec.StartMode != "" && mode != ""
 	if specified && mode != spec.StartMode {
 		session := sessionID0(created.SessionID, opts.Resume)
-		switched, err := s.switchMode(newCtx, session, spec.StartMode)
+		switched, err := s.switchMode(ctx, session, spec.StartMode)
 		if err != nil || switched != spec.StartMode {
 			s.Close()
-			return nil, fmt.Errorf("%s did not start in %s mode; the chat was not started", spec.displayName(), spec.StartMode)
+			return nil, opened, fmt.Errorf("%s did not start in %s mode; the chat was not started", spec.displayName(), spec.StartMode)
 		}
 		mode = switched
 	}
@@ -428,7 +489,7 @@ func Start(ctx context.Context, opts Options) (*Session, error) {
 	// become the default behind the approval config.
 	if spec.RequireMode != "" && mode != spec.RequireMode {
 		s.Close()
-		return nil, fmt.Errorf("%s is not in %s mode; the chat was not started", spec.displayName(), spec.RequireMode)
+		return nil, opened, fmt.Errorf("%s is not in %s mode; the chat was not started", spec.displayName(), spec.RequireMode)
 	}
 	sessionID := created.SessionID
 	if !opened {
@@ -440,6 +501,10 @@ func Start(ctx context.Context, opts Options) (*Session, error) {
 	s.model = model
 	s.mu.Unlock()
 	s.updateSettings(raw)
+	return raw, opened, nil
+}
+
+func configureStartedSession(ctx context.Context, s *Session, opts Options, spec Spec, raw []byte, opened bool) (keptSourceLost bool, err error) {
 	// The launch environment carries a request, not an acknowledgement. A
 	// chosen model needs one unambiguous read-back on both new and load before
 	// this session can be announced or receive its opening prompt. An adapter
@@ -447,7 +512,6 @@ func Start(ctx context.Context, opts Options) (*Session, error) {
 	// switch instead; an unconfirmed switch still refuses the chat.
 	// On a load the kept source is a preference: if Cline will not switch to it the chat reopens on the source
 	// Cline restored, without the kept model (it is named for the kept source).
-	keptSourceLost := false
 	if opts.Provider != "" {
 		providerID, providerNow := "", ""
 		for _, o := range s.Controls().Options {
@@ -457,17 +521,17 @@ func Start(ctx context.Context, opts Options) (*Session, error) {
 		}
 		if providerID == "" && opts.Resume == "" {
 			s.Close()
-			return nil, ErrProvider
+			return false, ErrProvider
 		}
 		// Already on the chosen source: nothing to switch, nothing to confirm.
 		if providerID != "" && providerNow != opts.Provider {
-			if err := s.SetOption(newCtx, providerID, opts.Provider); err != nil {
+			if err := s.SetOption(ctx, providerID, opts.Provider); err != nil {
 				if opts.Resume == "" {
 					s.Close()
 					if errors.Is(err, ErrControl) {
-						return nil, ErrProviderUnconfirmed
+						return false, ErrProviderUnconfirmed
 					}
-					return nil, ErrProvider
+					return false, ErrProvider
 				}
 				keptSourceLost = true
 			}
@@ -481,23 +545,23 @@ func Start(ctx context.Context, opts Options) (*Session, error) {
 		switch {
 		case ok && confirmed == opts.Model:
 		case spec.ConfirmModelBySwitch:
-			if err := s.setModel(newCtx, opts.Model, true); err != nil {
+			if err := s.setModel(ctx, opts.Model, true); err != nil {
 				s.Close()
 				// Keep the adapter's own reason, so a model it lists but refuses says why.
 				if errors.Is(err, ErrModel) {
-					return nil, err
+					return false, err
 				}
-				return nil, fmt.Errorf("%w: %w", ErrModel, err)
+				return false, fmt.Errorf("%w: %w", ErrModel, err)
 			}
 		default:
 			s.Close()
-			return nil, modelNotUsed(confirmed, ok)
+			return false, modelNotUsed(confirmed, ok)
 		}
 	}
 	if opts.Model != "" && !keptSourceLost && s.Model() != opts.Model {
 		now := s.Model()
 		s.Close()
-		return nil, modelNotUsed(now, now != "")
+		return false, modelNotUsed(now, now != "")
 	}
 	if opts.Effort != "" {
 		effortID := ""
@@ -508,27 +572,14 @@ func Start(ctx context.Context, opts Options) (*Session, error) {
 		}
 		if effortID == "" {
 			s.Close()
-			return nil, ErrControl
+			return false, ErrControl
 		}
-		if err := s.SetOption(newCtx, effortID, opts.Effort); err != nil {
+		if err := s.SetOption(ctx, effortID, opts.Effort); err != nil {
 			s.Close()
-			return nil, err
+			return false, err
 		}
 	}
-	// Every replayed update was handled by the reader before the load reply
-	// it precedes, so the replay has been delivered by now.
-	if opts.OnReady != nil {
-		opts.OnReady()
-	}
-	if !opened {
-		s.markInterrupted()
-	}
-	if keptSourceLost {
-		s.emit(Event{Kind: "notice", Text: "Cline did not switch back to the source this chat used, so it reopened on the source Cline has."})
-	}
-	s.emit(Event{Kind: "status", State: "idle", Detail: s.Model()})
-	s.startNativeView()
-	return s, nil
+	return keptSourceLost, nil
 }
 
 // SessionID is the agent's own id, for diagnostics only; the controller uses

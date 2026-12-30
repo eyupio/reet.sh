@@ -69,7 +69,7 @@ func (s *server) updateSyncAgent(w http.ResponseWriter, r *http.Request) {
 		ID      string `json:"id"`
 		Version string `json:"version"`
 	}
-	if !decode(w, r, &in) {
+	if !decodeLenientJSON(w, r, &in) {
 		return
 	}
 	if _, err := s.st.QueueAgentUpdate(s.uid(r), in.ID, in.Version); err != nil {
@@ -87,7 +87,7 @@ func (s *server) enrollSyncAgent(w http.ResponseWriter, r *http.Request) {
 		// Replaces is the id of the enrolled machine a code may enrol again in place.
 		Replaces string `json:"replaces"`
 	}
-	if !decode(w, r, &in) {
+	if !decodeLenientJSON(w, r, &in) {
 		return
 	}
 	uid, via := s.uid(r), store.EnrolledOpen
@@ -160,7 +160,7 @@ func (s *server) controlSyncAgent(w http.ResponseWriter, r *http.Request) {
 		// Limits are the VM limits to change; one left out stays as it is.
 		Limits terminalproto.VMLimits `json:"limits"`
 	}
-	if !decode(w, r, &in) {
+	if !decodeLenientJSON(w, r, &in) {
 		return
 	}
 	if in.Action == "destroy" {
@@ -533,7 +533,7 @@ func (s *server) agentEnrolled(uid int64, agentID string) bool {
 // controlSyncJob cancels a job that has not started.
 func (s *server) controlSyncJob(w http.ResponseWriter, r *http.Request) {
 	var in struct{ ID, Action string }
-	if !decode(w, r, &in) {
+	if !decodeLenientJSON(w, r, &in) {
 		return
 	}
 	if err := s.st.ControlSyncJob(s.uid(r), in.ID, in.Action); err != nil {
@@ -601,7 +601,7 @@ func (s *server) reportUpdateStage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var in struct{ ID, Stage, Detail string }
-	if !decode(w, r, &in) {
+	if !decodeLenientJSON(w, r, &in) {
 		return
 	}
 	if err := s.st.SetAgentUpdateStage(s.uid(r), a.ID, in.ID, in.Stage, in.Detail); err != nil {

@@ -77,7 +77,7 @@ func (s *server) softwareMirrorPut(w http.ResponseWriter, r *http.Request) {
 		Enabled   *bool `json:"enabled"`
 		Preferred *bool `json:"preferred"`
 	}
-	if !decode(w, r, &in) {
+	if !decodeLenientJSON(w, r, &in) {
 		return
 	}
 	if in.Enabled == nil && in.Preferred == nil {

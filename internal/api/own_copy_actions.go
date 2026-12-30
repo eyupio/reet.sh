@@ -78,7 +78,7 @@ func (s *server) compareOwnCopy(w http.ResponseWriter, r *http.Request) {
 		Folder  string `json:"folder"`
 		Name    string `json:"name"`
 	}
-	if !decode(w, r, &in) {
+	if !decodeLenientJSON(w, r, &in) {
 		return
 	}
 	if !ownCopyArgs(w, in.AgentID, in.Folder, in.Name) {
@@ -288,7 +288,7 @@ func (s *server) dismissOwnCopy(w http.ResponseWriter, r *http.Request) {
 		Name    string `json:"name"`
 		Digest  string `json:"digest"`
 	}
-	if !decode(w, r, &in) {
+	if !decodeLenientJSON(w, r, &in) {
 		return
 	}
 	if !ownCopyArgs(w, in.AgentID, in.Folder, in.Name) {
@@ -309,7 +309,7 @@ func (s *server) undoDismissOwnCopy(w http.ResponseWriter, r *http.Request) {
 		Folder  string `json:"folder"`
 		Name    string `json:"name"`
 	}
-	if !decode(w, r, &in) {
+	if !decodeLenientJSON(w, r, &in) {
 		return
 	}
 	if !ownCopyArgs(w, in.AgentID, in.Folder, in.Name) {

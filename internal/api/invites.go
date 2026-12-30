@@ -20,7 +20,7 @@ func (s *server) adminInvite(w http.ResponseWriter, r *http.Request) {
 		Email string `json:"email"`
 		Role  string `json:"role"`
 	}
-	if !decode(w, r, &in) {
+	if !decodeLenientJSON(w, r, &in) {
 		return
 	}
 	email := strings.ToLower(strings.TrimSpace(in.Email))
@@ -103,7 +103,7 @@ func (s *server) join(w http.ResponseWriter, r *http.Request) {
 		Name     string `json:"name"`
 		Password string `json:"password"`
 	}
-	if !decode(w, r, &in) {
+	if !decodeLenientJSON(w, r, &in) {
 		return
 	}
 	invite, ok, err := s.st.InviteByHash(auth.HashToken(in.Token), time.Now().UnixMilli())

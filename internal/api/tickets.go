@@ -89,7 +89,7 @@ func (s *server) ticketOpen(w http.ResponseWriter, r *http.Request) {
 		Body    string `json:"body"`
 		GroupID int64  `json:"groupId"`
 	}
-	if !decode(w, r, &in) {
+	if !decodeLenientJSON(w, r, &in) {
 		return
 	}
 	u := s.currentUser(r)
@@ -186,7 +186,7 @@ func (s *server) ticketReply(w http.ResponseWriter, r *http.Request) {
 	var in struct {
 		Body string `json:"body"`
 	}
-	if !decode(w, r, &in) {
+	if !decodeLenientJSON(w, r, &in) {
 		return
 	}
 	kind := s.ticketKind(t, u, s.role(r))
@@ -280,7 +280,7 @@ func (s *server) adminTicketMessage(w http.ResponseWriter, r *http.Request, inte
 		Body   string `json:"body"`
 		Status string `json:"status"`
 	}
-	if !decode(w, r, &in) {
+	if !decodeLenientJSON(w, r, &in) {
 		return
 	}
 	t, err := s.st.GetTicket(id)
@@ -325,7 +325,7 @@ func (s *server) adminTicketStatus(w http.ResponseWriter, r *http.Request) {
 	var in struct {
 		Status string `json:"status"`
 	}
-	if !decode(w, r, &in) {
+	if !decodeLenientJSON(w, r, &in) {
 		return
 	}
 	if err := s.st.SetTicketStatus(id, in.Status); err != nil {
@@ -350,7 +350,7 @@ func (s *server) adminTicketAssign(w http.ResponseWriter, r *http.Request) {
 	var in struct {
 		AssigneeID int64 `json:"assigneeId"`
 	}
-	if !decode(w, r, &in) {
+	if !decodeLenientJSON(w, r, &in) {
 		return
 	}
 	if err := s.st.AssignTicket(id, in.AssigneeID); err != nil {

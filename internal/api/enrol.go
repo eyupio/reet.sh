@@ -82,7 +82,7 @@ func (s *server) createVMEnrolCode(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var in struct{ Name string }
-	if !decode(w, r, &in) {
+	if !decodeLenientJSON(w, r, &in) {
 		return
 	}
 	if !s.enrolLimiter.Take("vm-enrol-code:" + host.ID) {

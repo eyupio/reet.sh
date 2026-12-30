@@ -207,6 +207,26 @@ func TestAChatInTheProjectsFolderIsNotBroughtBack(t *testing.T) {
 	}
 }
 
+// Switching a chat between Gaffer and the TUI starts its agent again in the project's folder.
+func TestASessionInTheProjectsFolderIsNotSwitched(t *testing.T) {
+	f := launchAPIFixture(t, modeCaps())
+	session := modeChat(t, f)
+	row, err := f.st.TerminalSessionFor(f.uid, session)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.st.CreateFolderProjectFor(f.uid, store.FolderProject{Host: f.agent.ID, Dir: row.Dir, Name: "Site", IsRepo: true, Isolation: store.IsolationWorktree}); err != nil {
+		t.Fatal(err)
+	}
+	code, out, raw := f.do(t, f.cookie, "POST", modePath(session), map[string]any{"mode": "terminal"})
+	f.mu.Lock()
+	asked := len(f.modes)
+	f.mu.Unlock()
+	if code != http.StatusConflict || out["code"] != "isolation_required" || !strings.Contains(raw, "cannot continue there") || asked != 0 {
+		t.Fatal(code, raw, asked)
+	}
+}
+
 // A machine starts an agent given no folder in its home, which can be the project.
 func TestAnAgentGivenNoFolderIsKeptOutOfAProjectAtHome(t *testing.T) {
 	f, _, _ := isolatedFixture(t)

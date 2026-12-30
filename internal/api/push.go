@@ -165,7 +165,7 @@ func (s *server) pushSubscribe(w http.ResponseWriter, r *http.Request) {
 		Replace  int64  `json:"replace"`
 		Previous string `json:"previous"`
 	}
-	if !decode(w, r, &in) {
+	if !decodeLenientJSON(w, r, &in) {
 		return
 	}
 	if !s.pushEndpointAllowed(in.Endpoint) {
@@ -205,7 +205,7 @@ func (s *server) pushUnsubscribe(w http.ResponseWriter, r *http.Request) {
 		Endpoint string `json:"endpoint"`
 		ID       int64  `json:"id"`
 	}
-	if !decode(w, r, &in) {
+	if !decodeLenientJSON(w, r, &in) {
 		return
 	}
 	if in.Endpoint == "" && in.ID == 0 {

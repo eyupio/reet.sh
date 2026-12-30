@@ -83,7 +83,7 @@ func (s *server) notificationRead(w http.ResponseWriter, r *http.Request) {
 		IDs  []int64 `json:"ids"`
 		Read *bool   `json:"read"`
 	}
-	if !decode(w, r, &in) {
+	if !decodeLenientJSON(w, r, &in) {
 		return
 	}
 	read := true
@@ -117,7 +117,7 @@ func (s *server) saveNotificationPreferences(w http.ResponseWriter, r *http.Requ
 	var in struct {
 		Preferences []notify.Preference `json:"preferences"`
 	}
-	if !decode(w, r, &in) {
+	if !decodeLenientJSON(w, r, &in) {
 		return
 	}
 	if err := s.notify.SetPreferences(s.uid(r), s.role(r), in.Preferences); err != nil {
@@ -152,7 +152,7 @@ func (s *server) saveNotificationDefaults(w http.ResponseWriter, r *http.Request
 	var in struct {
 		Defaults []notify.Default `json:"defaults"`
 	}
-	if !decode(w, r, &in) {
+	if !decodeLenientJSON(w, r, &in) {
 		return
 	}
 	if err := s.notify.SetDefaults(s.currentUser(r).Email, in.Defaults); err != nil {

@@ -416,7 +416,7 @@ func (s *server) saveBackupSettings(w http.ResponseWriter, r *http.Request, svc 
 		Compression  *string `json:"compression"`
 		Password     *string `json:"password"`
 	}
-	if !decode(w, r, &in) {
+	if !decodeLenientJSON(w, r, &in) {
 		return
 	}
 	current, err := svc.Settings(r.Context(), ownerID)
@@ -456,7 +456,7 @@ func (s *server) saveBackupSettings(w http.ResponseWriter, r *http.Request, svc 
 
 func (s *server) createBackupRemote(w http.ResponseWriter, r *http.Request, svc *backup.Service, ownerID int64) {
 	var in backup.RemoteInput
-	if !decode(w, r, &in) {
+	if !decodeLenientJSON(w, r, &in) {
 		return
 	}
 	view, err := svc.CreateRemote(ownerID, in)
@@ -470,7 +470,7 @@ func (s *server) createBackupRemote(w http.ResponseWriter, r *http.Request, svc 
 
 func (s *server) updateBackupRemote(w http.ResponseWriter, r *http.Request, svc *backup.Service, ownerID int64) {
 	var in backup.RemoteInput
-	if !decode(w, r, &in) {
+	if !decodeLenientJSON(w, r, &in) {
 		return
 	}
 	view, err := svc.UpdateRemote(ownerID, r.PathValue("name"), in)
@@ -503,7 +503,7 @@ func (s *server) deleteBackupRemote(w http.ResponseWriter, r *http.Request, svc 
 
 func (s *server) testBackupRemoteDraft(w http.ResponseWriter, r *http.Request, svc *backup.Service, ownerID int64) {
 	var in backup.RemoteInput
-	if !decode(w, r, &in) {
+	if !decodeLenientJSON(w, r, &in) {
 		return
 	}
 	steps, err := svc.TestRemoteDraft(r.Context(), ownerID, in)

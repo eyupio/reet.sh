@@ -57,7 +57,7 @@ func (s *server) branchPruneSettingPut(w http.ResponseWriter, r *http.Request) {
 	var in struct {
 		AfterWorktree *bool `json:"afterWorktree"`
 	}
-	if !decode(w, r, &in) {
+	if !decodeLenientJSON(w, r, &in) {
 		return
 	}
 	if in.AfterWorktree == nil {

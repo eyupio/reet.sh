@@ -98,7 +98,7 @@ func (s *server) hostedUsername(w http.ResponseWriter, r *http.Request) {
 	var in struct {
 		Username string `json:"username"`
 	}
-	if !decode(w, r, &in) {
+	if !decodeLenientJSON(w, r, &in) {
 		return
 	}
 	name := strings.ToLower(strings.TrimSpace(in.Username))
@@ -151,7 +151,7 @@ func hostedConflict(w http.ResponseWriter, err error) bool {
 
 func (s *server) hostedSave(w http.ResponseWriter, r *http.Request) {
 	var sk store.HostedSkill
-	if !decode(w, r, &sk) {
+	if !decodeLenientJSON(w, r, &sk) {
 		return
 	}
 	sk.Slug = r.PathValue("slug")
@@ -292,7 +292,7 @@ func (s *server) hostedRename(w http.ResponseWriter, r *http.Request) {
 		Name      string `json:"name"`
 		UpdatedAt int64  `json:"updatedAt"`
 	}
-	if !decode(w, r, &in) {
+	if !decodeLenientJSON(w, r, &in) {
 		return
 	}
 	slug := r.PathValue("slug")

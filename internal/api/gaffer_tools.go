@@ -21,13 +21,10 @@ import (
 
 // gafferToolGroup names the settings group a tool is listed under.
 func gafferToolGroup(name string, readOnly bool) string {
+	if spec, ok := mcpFactorySpecs[name]; ok {
+		return spec.group
+	}
 	switch {
-	case mcpFactoryReads[name]:
-		return "Factory: read"
-	case name == "reet_approve_pipeline_merge":
-		return "Factory: merge"
-	case name == "reet_start_outcome" || name == "reet_add_pipelines":
-		return "Factory: start agents"
 	case name == startAgentSessionTool:
 		return "Sessions: start agents"
 	case mcpFactoryWrites[name]:
@@ -48,7 +45,10 @@ func gafferToolGroup(name string, readOnly bool) string {
 // stage's crew or skills: a Gaffer connection has no permission to choose a crew, so each would always be refused.
 // Nor is stopping a worker, which is the person's or a connection's they allowed (the person's choice).
 func gafferToolOffered(name string) bool {
-	return !mcpWorkerTool(name) && !mcpContextTool(name) && !mcpFactoryDecisions[name] && mcpCrewChanges[name] == "" && name != "reet_stop_pipeline_worker"
+	if spec, ok := mcpFactorySpecs[name]; ok {
+		return !spec.decision && spec.crewChange == "" && name != "reet_stop_pipeline_worker"
+	}
+	return !mcpWorkerTool(name) && !mcpContextTool(name)
 }
 
 // gafferToolReturnsSessionText reports whether a tool's answer can carry
@@ -57,7 +57,8 @@ func gafferToolOffered(name string) bool {
 // Factory control is marked too, as when it answered with the outcome in full,
 // though it now answers in short: a change after one still waits for the person.
 func gafferToolReturnsSessionText(name string) bool {
-	return mcpFactoryTool(name) && name != "reet_list_factory" && name != "reet_list_factory_projects" && name != "reet_list_pathways" && name != "reet_check_work_order" && name != "reet_list_crew_options"
+	spec, ok := mcpFactorySpecs[name]
+	return ok && (!spec.read || spec.sessionText)
 }
 
 // gafferToolReturnsOthersText reports whether a tool's answer can carry words

@@ -193,7 +193,7 @@ func (s *server) mcpSettings(w http.ResponseWriter, r *http.Request) {
 		// Factory is what every management connection of the account may do in the Factory.
 		Factory *store.FactoryAccess `json:"factory"`
 	}
-	if !decode(w, r, &in) {
+	if !decodeLenientJSON(w, r, &in) {
 		return
 	}
 	noChanges := in.Enabled == nil && in.BrowserEnabled == nil && in.BrowserScope == nil && in.Factory == nil
@@ -273,7 +273,7 @@ func (s *server) mcpCreate(w http.ResponseWriter, r *http.Request) {
 		Scope         string `json:"scope"`
 		ExpiresInDays int    `json:"expiresInDays"`
 	}
-	if !decode(w, r, &in) {
+	if !decodeLenientJSON(w, r, &in) {
 		return
 	}
 	if in.Scope == "" {
@@ -338,7 +338,7 @@ func (s *server) mcpUpdate(w http.ResponseWriter, r *http.Request) {
 		Enabled       *bool   `json:"enabled"`
 		ExpiresInDays *int    `json:"expiresInDays"`
 	}
-	if !decode(w, r, &in) {
+	if !decodeLenientJSON(w, r, &in) {
 		return
 	}
 	oldScope := c.Scope

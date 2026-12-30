@@ -74,7 +74,7 @@ func (s *server) profileSave(w http.ResponseWriter, r *http.Request) {
 		ChatAgents            *map[string]bool `json:"chatAgents"`
 		PlanLimits            *bool            `json:"planLimits"`
 	}
-	if !decode(w, r, &in) {
+	if !decodeLenientJSON(w, r, &in) {
 		return
 	}
 	user := s.currentUser(r)
@@ -356,7 +356,7 @@ func (s *server) profilePassword(w http.ResponseWriter, r *http.Request) {
 		Current  string `json:"current"`
 		Password string `json:"password"`
 	}
-	if !decode(w, r, &in) {
+	if !decodeLenientJSON(w, r, &in) {
 		return
 	}
 	user := s.currentUser(r)

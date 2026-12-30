@@ -21,35 +21,75 @@ import (
 // anything itself, and an approval or a delivery is answered only by a
 // connection the person has allowed to.
 
-var mcpFactoryReads = map[string]bool{"reet_list_factory": true, "reet_get_factory_outcome": true, "reet_list_factory_projects": true, "reet_list_pathways": true, "reet_check_work_order": true, "reet_get_work_report": true, "reet_list_crew_options": true}
-var mcpFactoryWrites = map[string]bool{
-	"reet_move_pipeline_on": true, "reet_retry_pipeline": true, "reet_check_pipeline_launch": true, "reet_stop_pipeline_worker": true, "reet_set_pipeline_merge": true,
-	"reet_approve_pipeline_merge": true, "reet_stop_outcome": true, "reet_archive_outcome": true, "reet_report_outcome": true,
-	"reet_start_outcome": true, "reet_add_pipelines": true, "reet_tell_pipeline_agent": true, "reet_send_pipeline_back": true,
-	"reet_answer_pipeline_agent": true, "reet_decide_delivery": true, "reet_set_pipeline_stage": true, "reet_choose_stage_skill": true,
-	"reet_request_approval": true,
+// factoryToolSpec describes one Factory MCP tool once: whether it reads or
+// changes, the confirmation and YOLO rules that protect a change, and how the
+// tool is offered to Gaffer and grouped in its settings.
+type factoryToolSpec struct {
+	read          bool
+	group         string
+	sessionText   bool
+	controllerAct bool
+	decision      bool
+	confirm       bool
+	yoloBlocked   bool
+	crewChange    string
 }
 
-// mcpControllerActs are the tools that act on one pipeline, so that, from the
-// connection controlling its outcome, the pipeline no longer waits on it.
-// reet_tell_pipeline_agent counts too, once its instruction was taken.
-var mcpControllerActs = map[string]bool{
-	"reet_move_pipeline_on": true, "reet_send_pipeline_back": true, "reet_answer_pipeline_agent": true,
-	"reet_decide_delivery": true, "reet_retry_pipeline": true, "reet_check_pipeline_launch": true, "reet_set_pipeline_stage": true,
+var mcpFactorySpecs = map[string]factoryToolSpec{
+	"reet_list_factory":           {read: true, group: "Factory: read"},
+	"reet_list_factory_projects":  {read: true, group: "Factory: read"},
+	"reet_list_pathways":          {read: true, group: "Factory: read"},
+	"reet_check_work_order":       {read: true, group: "Factory: read"},
+	"reet_list_crew_options":      {read: true, group: "Factory: read"},
+	"reet_get_factory_outcome":    {read: true, group: "Factory: read", sessionText: true},
+	"reet_get_work_report":        {read: true, group: "Factory: read", sessionText: true},
+	"reet_move_pipeline_on":       {group: "Factory: control", controllerAct: true, confirm: true, yoloBlocked: true},
+	"reet_retry_pipeline":         {group: "Factory: control", controllerAct: true, yoloBlocked: true},
+	"reet_check_pipeline_launch":  {group: "Factory: control", controllerAct: true, yoloBlocked: true},
+	"reet_stop_pipeline_worker":   {group: "Factory: control", confirm: true},
+	"reet_set_pipeline_merge":     {group: "Factory: control"},
+	"reet_approve_pipeline_merge": {group: "Factory: merge", confirm: true, yoloBlocked: true},
+	"reet_stop_outcome":           {group: "Factory: control", confirm: true},
+	"reet_archive_outcome":        {group: "Factory: control", confirm: true},
+	"reet_report_outcome":         {group: "Factory: control"},
+	"reet_start_outcome":          {group: "Factory: start agents", confirm: true},
+	"reet_add_pipelines":          {group: "Factory: start agents", confirm: true, yoloBlocked: true},
+	"reet_tell_pipeline_agent":    {group: "Factory: control", controllerAct: true, confirm: true, yoloBlocked: true},
+	"reet_send_pipeline_back":     {group: "Factory: control", controllerAct: true, confirm: true, yoloBlocked: true},
+	"reet_answer_pipeline_agent":  {group: "Factory: control", controllerAct: true, decision: true, confirm: true, yoloBlocked: true},
+	"reet_decide_delivery":        {group: "Factory: control", controllerAct: true, decision: true, confirm: true, yoloBlocked: true},
+	"reet_set_pipeline_stage":     {group: "Factory: control", controllerAct: true, confirm: true, yoloBlocked: true, crewChange: "change a stage's agent, model or effort"},
+	"reet_choose_stage_skill":     {group: "Factory: control", confirm: true, yoloBlocked: true, crewChange: "choose a stage's skills"},
+	"reet_request_approval":       {group: "Factory: control"},
 }
 
-// mcpCrewChanges are the tools that choose who or what does a stage after its
-// outcome has started, so they need the same permission as a work order's crew.
-// Each is mapped to what a refusal says the connection may not do.
-var mcpCrewChanges = map[string]string{
-	"reet_set_pipeline_stage": "change a stage's agent, model or effort",
-	"reet_choose_stage_skill": "choose a stage's skills",
+func factoryToolNames(pick func(factoryToolSpec) bool) map[string]bool {
+	out := map[string]bool{}
+	for name, spec := range mcpFactorySpecs {
+		if pick(spec) {
+			out[name] = true
+		}
+	}
+	return out
 }
 
-// mcpFactoryDecisions are the tools that take a decision the person is waited
-// on for: a stage agent's approval or question, and a delivery review. A
-// connection uses them only when the person has allowed it to.
-var mcpFactoryDecisions = map[string]bool{"reet_answer_pipeline_agent": true, "reet_decide_delivery": true}
+var (
+	mcpFactoryReads  = factoryToolNames(func(s factoryToolSpec) bool { return s.read })
+	mcpFactoryWrites = factoryToolNames(func(s factoryToolSpec) bool { return !s.read })
+	// mcpControllerActs are the tools that act on one pipeline, so that, from
+	// the connection controlling its outcome, the pipeline no longer waits on it.
+	mcpControllerActs   = factoryToolNames(func(s factoryToolSpec) bool { return s.controllerAct })
+	mcpFactoryDecisions = factoryToolNames(func(s factoryToolSpec) bool { return s.decision })
+	mcpCrewChanges      = func() map[string]string {
+		out := map[string]string{}
+		for name, spec := range mcpFactorySpecs {
+			if spec.crewChange != "" {
+				out[name] = spec.crewChange
+			}
+		}
+		return out
+	}()
+)
 
 // mcpDeliveryNote is said when work has acceptance criteria, so a client knows what finishing it takes.
 const mcpDeliveryNote = "Pipelines with acceptance criteria stop for a delivery review before they merge or finish. reet_get_factory_outcome shows the review and reet_decide_delivery records the decision, for a connection the user has allowed to take the Factory’s decisions under Account → MCP access. Otherwise the user decides in reet."
@@ -657,70 +697,16 @@ func (s *server) runMCPFactory(ctx context.Context, access mcpAccess, name strin
 	// them only when the provider that will read the result is allowed it.
 	uid, full := access.User.ID, access.canWrite() && (access.Connection.Kind != "gaffer" || gaffer.SessionTextAllowed(ctx))
 	str := func(key string) string { v, _ := args[key].(string); return v }
-	if name == "reet_list_factory" {
-		// A row carries states only, so what each stage has used is not read for it.
-		rows, err := s.gafferProviders.OutcomesInShort(uid)
-		if err != nil {
-			return nil, err
-		}
-		out, goals := []any{}, s.mcpGoals(uid)
-		for _, o := range rows {
-			inState := func(piece store.GafferOutcomeSession) bool { return piece.State == str("state") }
-			if o.ArchivedAt > 0 && args["include_archived"] != true || str("outcome_id") != "" && o.ID != str("outcome_id") ||
-				str("state") != "" && o.State != str("state") && !slices.ContainsFunc(o.Sessions, inState) {
-				continue
-			}
-			out = append(out, mcpOutcomeRow(o, goals))
-		}
-		// The builds answer "is this controller, or that machine, new enough
-		// for a feature": a client otherwise has to guess from side effects.
-		machines := []map[string]any{}
-		if agents, err := s.st.SyncAgentsFor(uid); err == nil {
-			for _, a := range agents {
-				machines = append(machines, map[string]any{"id": a.ID, "name": a.Host, "version": a.Version, "commit": a.Commit, "last_seen": a.LastSeen})
-			}
-		}
-		return mcpPage(out, args, map[string]any{"controller": map[string]any{"version": s.version, "commit": s.commit}, "machines": machines})
-	}
-	if name == "reet_list_factory_projects" {
-		rows, err := s.st.ListFolderProjectsFor(uid)
-		if err != nil {
-			return nil, err
-		}
-		out := []map[string]any{}
-		for _, row := range rows {
-			out = append(out, map[string]any{"id": row.ID, "name": row.Name, "machine": row.Host, "git": row.IsRepo})
-		}
-		return map[string]any{"projects": out}, nil
-	}
-	// A pathway's stages are listed by name; their prompts are not.
-	if name == "reet_list_pathways" {
-		rows, err := s.gafferProviders.Pathways(uid)
-		if err != nil {
-			return nil, err
-		}
-		out := []any{}
-		for _, p := range rows {
-			if !p.Enabled {
-				continue
-			}
-			stages := []string{}
-			for _, st := range p.Stages {
-				stages = append(stages, store.GafferOutcomeStage{Kind: st.Kind, Name: st.Name}.Label())
-			}
-			problems := s.gafferProviders.PathwayProblems(p, s.templateSkills(uid))
-			if problems == nil {
-				problems = []string{}
-			}
-			out = append(out, map[string]any{"id": p.ID, "name": p.Name, "description": p.Description, "stages": stages, "problems": problems})
-		}
-		// Fifty pathways of twelve named stages do not fit one answer, so they are paged.
-		return mcpPage(out, args, nil)
-	}
-	if name == "reet_check_work_order" {
+	switch name {
+	case "reet_list_factory":
+		return s.mcpListFactory(uid, args, str)
+	case "reet_list_factory_projects":
+		return s.mcpListFactoryProjects(uid)
+	case "reet_list_pathways":
+		return s.mcpListPathways(uid, args)
+	case "reet_check_work_order":
 		return s.mcpCheckWorkOrder(uid, access, args)
-	}
-	if name == "reet_list_crew_options" {
+	case "reet_list_crew_options":
 		return s.mcpCrewOptions(uid, str("project_id"), str("agent"), args)
 	}
 	id, key := str("outcome_id"), str("pipeline")
@@ -728,85 +714,16 @@ func (s *server) runMCPFactory(ctx context.Context, access mcpAccess, name strin
 		// Any call on its outcome from the controlling connection is the controller being there.
 		s.gafferProviders.ControllerSeen(uid, id, access.Connection.ID)
 	}
-	if name == "reet_get_work_report" {
-		o, err := s.gafferProviders.WorkReportOutcome(uid, id)
-		if err != nil {
-			return nil, err
-		}
-		// Criteria go where reet_get_factory_outcome gives them: to a full read only.
-		opts := gaffer.WorkReportOptions{Handovers: full, Criteria: full}
-		if full {
-			opts.Live = s.workReportLive(ctx, uid, o)
-		}
-		return map[string]any{"report": gaffer.WorkReport(o, opts)}, nil
+	switch name {
+	case "reet_get_work_report":
+		return s.mcpGetWorkReport(ctx, uid, id, full)
+	case "reet_get_factory_outcome":
+		return s.mcpGetFactoryOutcome(ctx, uid, id, key, full, args, str)
 	}
-	if name == "reet_get_factory_outcome" {
-		o, err := s.gafferProviders.Outcome(uid, id)
-		if err != nil {
-			return nil, err
-		}
-		// An outcome of many pipelines can be too long to read whole, so one can be read alone.
-		if key != "" {
-			o.Sessions = slices.DeleteFunc(o.Sessions, func(piece store.GafferOutcomeSession) bool { return piece.Key != key })
-			if len(o.Sessions) == 0 {
-				return nil, errors.New("That outcome has no pipeline \"" + key + "\". reet_list_factory has the keys of its pipelines.")
-			}
-		}
-		// One stage's handover whole, where a read of the outcome clips each to mcpHandoverBytes.
-		if named := str("handover_stage"); named != "" {
-			if key == "" {
-				return nil, errors.New("Pass pipeline with handover_stage: the key of the pipeline whose stage it is.")
-			}
-			if !full {
-				return nil, errors.New("Handover notes are derived from session text, so they go only to a connection with management scope.")
-			}
-			if err := mcpStageNamed(o, key, named); err != nil {
-				return nil, errors.New(strings.TrimSuffix(err.Error(), " Nothing was changed."))
-			}
-			// The parts of a split stage share its name, so each part's note is given.
-			notes, left, cut := []map[string]any{}, mcpResponseLimit-2000, false
-			out := map[string]any{"outcome_id": o.ID, "pipeline": key}
-			// Gaffer does not review a controlled stage, and an open stage has no handover yet: the controller judges the agent's own reply.
-			if piece := o.Sessions[0]; piece.ControllerNote != "" && piece.SessionID != "" && piece.Stage < len(piece.Stages) && piece.Stages[piece.Stage].Label() == named {
-				if r, err := s.gafferProviders.LatestReply(uid, piece.SessionID); err == nil && r != nil {
-					out["agent_reply"] = map[string]any{"text": r.Text, "at": r.At, "start_omitted": r.StartOmitted}
-					left -= len(r.Text)
-				}
-			}
-			for _, stage := range o.Sessions[0].Stages {
-				if stage.Label() != named || stage.Summary == "" {
-					continue
-				}
-				text := stage.Summary
-				if len(text) > left {
-					text, cut = truncate(text, left), true
-				}
-				left -= len(text)
-				note := map[string]any{"stage": named, "state": stage.State, "text": text}
-				if stage.Part != "" {
-					note["part"] = stage.Part
-				}
-				notes = append(notes, note)
-			}
-			out["handovers"] = notes
-			if cut {
-				out["truncated"] = true
-			}
-			return out, nil
-		}
-		return map[string]any{"outcome": s.mcpOutcome(ctx, uid, o, full, args["full_objective"] == true)}, nil
-	}
-	confirmed := args["confirm"] == true
-	needsConfirm := name == "reet_tell_pipeline_agent" || name == "reet_start_outcome" || name == "reet_add_pipelines" || name == "reet_send_pipeline_back" || name == "reet_move_pipeline_on" || name == "reet_approve_pipeline_merge" || name == "reet_stop_outcome" || name == "reet_archive_outcome" || name == "reet_stop_pipeline_worker" || mcpCrewChanges[name] != "" || mcpFactoryDecisions[name]
-	if needsConfirm && !confirmed {
+	spec := mcpFactorySpecs[name]
+	if spec.confirm && args["confirm"] != true {
 		return nil, errors.New("Pass confirm=true only when the user has asked for exactly this, or to steer an outcome this connection controls. Nothing was changed.")
 	}
-	// An outcome on YOLO has agents that act without approvals. Whatever sets
-	// one going, moves it on or lets it merge is decided on the Factory page
-	// by the person: what its agents are told, what joins them, a stage sent
-	// back, a pipeline tried again or moved on, and a merge approved. A client
-	// can still read it, make a pipeline wait for approval, ask for a report
-	// and stop it.
 	// A work order that continues an outcome gets one sentence for not yours,
 	// not there, finished and archived, as the page's check gives.
 	if text, ok := args["work_order"].(string); ok && name == "reet_add_pipelines" {
@@ -820,8 +737,13 @@ func (s *server) runMCPFactory(ctx context.Context, access mcpAccess, name strin
 			}
 		}
 	}
-	if name == "reet_tell_pipeline_agent" || name == "reet_add_pipelines" || name == "reet_send_pipeline_back" ||
-		name == "reet_retry_pipeline" || name == "reet_check_pipeline_launch" || name == "reet_move_pipeline_on" || name == "reet_approve_pipeline_merge" || mcpCrewChanges[name] != "" || mcpFactoryDecisions[name] {
+	// An outcome on YOLO has agents that act without approvals. Whatever sets
+	// one going, moves it on or lets it merge is decided on the Factory page
+	// by the person: what its agents are told, what joins them, a stage sent
+	// back, a pipeline tried again or moved on, and a merge approved. A client
+	// can still read it, make a pipeline wait for approval, ask for a report
+	// and stop it.
+	if spec.yoloBlocked {
 		cur, err := s.gafferProviders.Outcome(uid, id)
 		if err != nil {
 			return nil, err
@@ -868,9 +790,13 @@ func (s *server) runMCPFactory(ctx context.Context, access mcpAccess, name strin
 	// The record moves while pipelines run, so a control that checks the
 	// revision is applied to the record as it now stands and tried again if
 	// a pipeline stepped in between.
-	latest := func(act func(revision int64) (store.GafferOutcome, error)) (store.GafferOutcome, error) {
+	c := &mcpFactoryControl{
+		s: s, ctx: ctx, access: access, uid: uid, name: name, id: id, key: key, args: args, str: str,
+		applied: true, unchanged: "this outcome had already finished",
+	}
+	c.latest = func(act func(revision int64) (store.GafferOutcome, error)) (store.GafferOutcome, error) {
 		for attempt := 0; ; attempt++ {
-			cur, err := s.gafferProviders.Outcome(uid, id)
+			cur, err := c.s.gafferProviders.Outcome(c.uid, c.id)
 			if err != nil {
 				return cur, err
 			}
@@ -880,367 +806,463 @@ func (s *server) runMCPFactory(ctx context.Context, access mcpAccess, name strin
 			}
 		}
 	}
-	if name == "reet_tell_pipeline_agent" {
-		m, err := s.gafferProviders.TellPipelineAgent(ctx, uid, id, key, str("request_id"), str("text"))
-		if errors.Is(err, store.ErrNotFound) {
-			// The outcome was read above, so what is missing is the session's chat.
-			return nil, errors.New("That pipeline’s session can no longer be told anything: its chat is not available to Gaffer. No instruction was queued.")
-		}
-		if err != nil {
-			return nil, err
-		}
-		s.event(uid, "mcp", "mcp-factory-control", "", map[string]any{"connection": access.Connection.Name, "tool": name, "outcome": id, "pipeline": key, "message": m.ID, "state": m.State})
-		m.Text = ""
-		// A receipt is not a delivery: an instruction the agent could not take
-		// (it is waiting on an approval, say) was not queued, and is not
-		// reported as applied. The same request_id reads that receipt again, so
-		// trying once more takes a new one.
-		out := map[string]any{"message": m, "applied": m.State != "blocked" && m.State != "failed"}
-		if out["applied"] == false {
-			out["note"] = "No instruction was queued. To try again, use a new request_id: this one keeps this receipt."
-		} else {
-			s.gafferProviders.ControllerActed(uid, id, key, access.Connection.ID)
-		}
-		return out, nil
-	}
-	var o store.GafferOutcome
+	var early map[string]any
 	var err error
-	// crewIgnored is a work order's crew that was not applied; choseCrew one that was.
-	crewIgnored, choseCrew, delivery := false, false, false
-	// onMachine is why a start that would have run in reet microVMs where they fit runs on the machine instead.
-	onMachine := ""
-	// changed is the stage reet_set_pipeline_stage or reet_choose_stage_skill changed, as a read shows it.
-	var changed map[string]any
-	// applied says whether the call changed anything; a control that found
-	// nothing to do says so, with why, instead of reporting a change.
-	applied, unchanged := true, "this outcome had already finished"
-	// Said when a pipeline is made to wait once its merge was approved.
-	const mergeStands = "this merge was already approved, and waiting does not withdraw that or stop it. Sending the pipeline back before the merge starts does"
-	// Said when it had begun by itself.
-	const mergeRuns = "its merge has started, or may have, and waiting does not stop it. Once it runs, sending the pipeline back does, unless it has merged by then"
-	stands := ""
 	switch name {
 	case "reet_start_outcome":
-		// A start that was not answered is asked again, and must not start a
-		// second outcome: the request_id is required, and the same one is
-		// answered with the outcome it already started, whatever else has
-		// changed since (the machine going offline, say).
-		rid := str("request_id")
-		if !store.ValidGafferOutcomeID(rid) {
-			return nil, errors.New("Pass request_id: 32 lowercase hexadecimal characters you choose for this start and keep if you ask again, so a call that was not answered does not start a second outcome. Nothing was started.")
-		}
-		if existing, eerr := s.gafferProviders.Outcome(uid, rid); eerr == nil {
-			return map[string]any{"outcome": mcpOutcomeRow(existing, s.mcpGoals(uid)), "applied": false, "each_in_vm": existing.EachInVM, "note": "This request_id already started this outcome. Nothing more was started. " + mcpOutcomeMore}, nil
-		}
-		in, _, ignored, chose, perr := s.mcpStartInput(uid, access, args)
-		if perr != nil {
-			return nil, perr
-		}
-		crewIgnored, choseCrew = ignored, chose
-		in.RequestID = rid
-		o, err = s.gafferProviders.CreateOutcome(uid, in)
-		id = o.ID
-		if err == nil && in.VMIfRoom && !o.EachInVM {
-			onMachine = s.gafferProviders.VMRoomWhy(uid, o)
-		}
-		delivery = slices.ContainsFunc(in.Sessions, func(p gaffer.OutcomeSession) bool { return len(p.Criteria) > 0 })
-		if err == nil {
-			s.recordAddedSkills(uid, o, len(in.Sessions))
-		}
+		early, err = c.startOutcome()
 	case "reet_add_pipelines":
-		_, pathwayName, pipelines, crew, perr := s.mcpPipelinesFor(uid, name, args, id)
-		crewIgnored = len(crew) > 0
-		if perr != nil {
-			return nil, perr
-		}
-		// Added pipelines run on the crew the outcome resolves for them. A
-		// connection that may choose a crew is told so rather than have it ignored.
-		if crewIgnored && access.Connection.ChooseCrew {
-			return nil, errors.New("reet_add_pipelines takes no crew: added pipelines run on the crew the outcome resolves for them. Remove crew: from the work order and give the stages a tier with tiers: instead. Nothing was added.")
-		}
-		_, perr = s.mcpUsePathway(uid, pathwayName, pipelines)
-		if perr != nil {
-			return nil, perr
-		}
-		objective, where := "", stageWhere{}
-		if existing, e := s.gafferProviders.Outcome(uid, id); e == nil {
-			objective, where = existing.Objective, s.existingOutcomeWhere(uid, existing.AgentID, existing.Tool)
-		}
-		s.resolveStageSkills(uid, objective, pipelines, where)
-		o, err = s.gafferProviders.AddPipelines(uid, id, gaffer.AddPipelinesInput{Confirmed: true, Sessions: pipelines})
-		delivery = slices.ContainsFunc(pipelines, func(p gaffer.OutcomeSession) bool { return len(p.Criteria) > 0 })
-		if err == nil {
-			s.recordAddedSkills(uid, o, len(pipelines))
-		}
+		err = c.addPipelines()
 	case "reet_send_pipeline_back":
-		// A stage sent back starts again, so the same call made twice would
-		// end the stage that had just restarted: it is of the pipeline as read.
-		cur, cerr := s.gafferProviders.Outcome(uid, id)
-		if cerr != nil {
-			return nil, cerr
-		}
-		if _, err := mcpPipelineSeen(cur, key, args, "sent back"); err != nil {
-			return nil, err
-		}
-		o, err = s.gafferProviders.SendPipelineBackByMCP(uid, id, key, str("stage"), str("reason"))
+		err = c.sendPipelineBack()
 	case "reet_move_pipeline_on":
-		// The stage is what makes this the move the caller read: without it a pipeline that has moved on since would be moved again.
-		if str("stage") == "" {
-			return nil, errors.New("Pass stage, the stage you read as in hand, so a pipeline that has moved on since is not moved again. Nothing was changed.")
-		}
-		o, err = s.gafferProviders.MovePipelinePartOn(uid, id, key, str("stage"), str("part"), str("summary"), access.Connection.ID)
+		err = c.movePipelineOn()
 	case "reet_retry_pipeline":
-		o, err = latest(func(int64) (store.GafferOutcome, error) {
-			// Read where the retry is applied: a launch reet cannot confirm is checked
-			// first, as on the page, and one that became so since the read above is too.
-			cur, err := s.gafferProviders.Outcome(uid, id)
-			if err != nil {
-				return cur, err
-			}
-			if slices.ContainsFunc(cur.Sessions, func(p store.GafferOutcomeSession) bool { return p.Key == key && gaffer.Uncertain(p) }) {
-				return cur, errMCPRetryUncertain
-			}
-			return s.gafferProviders.RetryPipeline(uid, id, key, cur.Revision)
-		})
+		err = c.retryPipeline()
 	case "reet_check_pipeline_launch":
-		o, err = latest(func(revision int64) (store.GafferOutcome, error) {
-			return s.gafferProviders.CheckPipelineLaunch(uid, id, key, revision)
-		})
+		err = c.checkPipelineLaunch()
 	case "reet_set_pipeline_stage":
-		o, err = latest(func(int64) (store.GafferOutcome, error) {
-			var set store.GafferOutcome
-			var serr error
-			set, changed, serr = s.mcpSetPipelineStage(uid, id, key, args)
-			return set, serr
-		})
+		err = c.setPipelineStage()
 	case "reet_choose_stage_skill":
-		// The choice retries itself when the controller wrote in between, so it is not wrapped in latest.
-		o, changed, err = s.mcpChooseStageSkill(uid, id, key, args)
-		if err == nil && changed == nil {
-			// Nothing came back to show: the skill to take off was not on the stage.
-			applied, unchanged = false, "that skill is not on this stage"
-		}
+		err = c.chooseStageSkill()
 	case "reet_set_pipeline_merge":
-		// A client may only make a pipeline wait. Letting one merge by itself is the
-		// person's own choice, made on the Factory page.
-		if mode := str("mode"); mode != "" && mode != "wait" {
-			return nil, errors.New("Over MCP a pipeline can only be made to wait for approval. Letting it merge by itself is set on the Factory page.")
-		}
-		was, rerr := s.gafferProviders.Outcome(uid, id)
-		if rerr != nil {
-			return nil, rerr
-		}
-		o, err = s.gafferProviders.SetPipelineAutoMerge(uid, id, key, false, false)
-		mergedItself := slices.ContainsFunc(was.Sessions, func(p store.GafferOutcomeSession) bool { return p.Key == key && p.AutoMerge })
-		for _, p := range o.Sessions {
-			switch {
-			case p.Key != key:
-			case p.MergeApproved && (p.Moving() || gaffer.Uncertain(p)):
-				stands = mergeStands
-			case s.gafferProviders.MergeMayRun(uid, p):
-				stands = mergeRuns
-			}
-		}
-		if stands != "" && !mergedItself {
-			applied, unchanged = false, stands
-		}
+		err = c.setPipelineMerge()
 	case "reet_approve_pipeline_merge":
-		// An approval is of the pipeline as the caller read it. One that has
-		// changed since (sent back and done again, say) is different work, so
-		// an approval made earlier, or one Gaffer asked for and the person
-		// answered later, does not carry over to it.
-		o, err = latest(func(revision int64) (store.GafferOutcome, error) {
-			cur, err := s.gafferProviders.Outcome(uid, id)
-			if err != nil {
-				return cur, err
-			}
-			// The same approval asked again is answered as already given: the
-			// pipeline moved when it was approved, so it is no longer as read.
-			for _, piece := range cur.Sessions {
-				if piece.Key == key && piece.MergeApproved && piece.State != "ready_to_merge" {
-					applied, unchanged = false, "this pipeline’s merge was already approved"
-					return cur, nil
-				}
-			}
-			if _, err := mcpPipelineSeen(cur, key, args, "approved"); err != nil {
-				return cur, err
-			}
-			return s.gafferProviders.ApproveMerge(uid, id, key, cur.Revision, "")
-		})
+		err = c.approvePipelineMerge()
 	case "reet_stop_outcome":
-		// Stopping is everything the person means by it: nothing more starts,
-		// and nothing still moving is looked after.
-		var before int64
-		o, err = latest(func(revision int64) (store.GafferOutcome, error) {
-			before = revision
-			return s.gafferProviders.StopFollowingOutcome(uid, id, revision)
-		})
-		// An outcome that had already finished is left as it is.
-		applied = err == nil && o.Revision != before
+		err = c.stopOutcome()
 	case "reet_archive_outcome":
-		// Only a finished outcome goes: one still moving is stopped first, which
-		// is how a client finishes one. archive=false brings it back.
-		archive := args["archive"] != false
-		var before int64
-		o, err = latest(func(revision int64) (store.GafferOutcome, error) {
-			before = revision
-			return s.gafferProviders.ArchiveOutcome(uid, id, revision, archive)
-		})
-		if errors.Is(err, store.ErrGafferOutcomeActive) {
-			return nil, errors.New(err.Error() + " reet_stop_outcome stops it, and then it can be put away. Nothing was changed.")
-		}
-		applied, unchanged = err == nil && o.Revision != before, "it was already archived"
-		if !archive {
-			unchanged = "it was not archived"
-		}
+		err = c.archiveOutcome()
 	case "reet_answer_pipeline_agent":
-		if o, err = s.gafferProviders.Outcome(uid, id); err != nil {
-			return nil, err
-		}
-		piece, serr := mcpPipelineSeen(o, key, args, "answered")
-		if serr != nil {
-			return nil, serr
-		}
-		// What is answered is what the read shows waiting now, first in line.
-		waiting := s.mcpWaiting(uid, piece)
-		approval, _ := waiting["approval"].(map[string]any)
-		question, _ := waiting["question"].(map[string]any)
-		gone := errors.New("That is not what this pipeline’s agent is waiting on now. Read the outcome again: waiting has the approval or question first in line. Nothing was answered.")
-		switch {
-		case str("approval_id") != "" && str("question_id") == "":
-			allow, given := args["allow"].(bool)
-			if !given {
-				return nil, errors.New("Pass allow, true or false, with approval_id. Nothing was answered.")
-			}
-			if approval == nil || approval["id"] != str("approval_id") {
-				return nil, gone
-			}
-			if allow && approval["truncated"] == true {
-				return nil, errors.New("That approval is longer than is shown here, so over MCP it can only be denied. Allow it in reet, where all of it is shown. Nothing was answered.")
-			}
-			err = s.terminals.PermissionChat(ctx, uid, piece.SessionID, str("approval_id"), allow, false)
-		case str("question_id") != "" && str("approval_id") == "":
-			if question == nil || question["id"] != str("question_id") {
-				return nil, gone
-			}
-			action, answers := "decline", json.RawMessage(nil)
-			if args["decline"] != true {
-				if _, given := args["answers"].(map[string]any); !given {
-					return nil, errors.New("Pass answers, an object of each field’s key to its answer, or decline=true. Nothing was answered.")
-				}
-				action = "accept"
-				answers, _ = json.Marshal(args["answers"])
-			}
-			err = s.terminals.AnswerQuestionChat(ctx, uid, piece.SessionID, str("question_id"), action, answers)
-		default:
-			return nil, errors.New("Pass approval_id with allow, or question_id with answers, from waiting in reet_get_factory_outcome. Nothing was answered.")
-		}
-		if err != nil {
-			// The words the session's own page would show for it.
-			capture := &replyCapture{header: http.Header{}}
-			s.terminalChatError(capture, err)
-			var reply struct {
-				Error string `json:"error"`
-			}
-			if json.Unmarshal(capture.body.Bytes(), &reply) != nil || reply.Error == "" {
-				reply.Error = "the session’s machine did not take the answer"
-			}
-			return nil, errors.New("Nothing was answered: " + reply.Error + ". Read the outcome again before answering again.")
-		}
+		err = c.answerPipelineAgent()
 	case "reet_decide_delivery":
-		// The decision is of the review as it was read: the revisions, the
-		// commit and each criterion's status are checked again as the page's
-		// are, and the same request_id is answered from its record.
-		statuses := map[string]string{}
-		if given, ok := args["statuses"].(map[string]any); ok {
-			for criterion, status := range given {
-				statuses[criterion], _ = status.(string)
-			}
-		}
-		whole := func(key string) int { n, _ := args[key].(float64); return int(n) }
-		recorded := false
-		o, _, _, recorded, err = s.gafferProviders.DecideDelivery(ctx, uid, id, key, gaffer.DeliveryDecisionInput{RequestID: str("request_id"), Decision: str("decision"),
-			CriteriaRevision: whole("criteria_revision"), ReviewRevision: whole("review_revision"), Commit: str("commit"), Statuses: statuses, Notes: str("notes"), Stage: str("stage"), Confirmed: true, ByMCP: true,
-			Log: func(d store.GafferDeliveryDecision) {
-				s.event(uid, "mcp", "mcp-factory-control", "", map[string]any{"connection": access.Connection.Name, "tool": name, "outcome": id, "pipeline": key, "decision": d.Decision})
-			}})
-		if err == nil && !recorded {
-			applied, unchanged = false, "this request_id already recorded this decision"
-		}
+		err = c.decideDelivery()
 	case "reet_request_approval":
-		if refused := s.yoloRefusal(); refused != nil {
-			return nil, errors.New(refused.Error() + " Nothing was asked.")
-		}
-		o, err = s.gafferProviders.RequestOutcomeApproval(uid, id, access.Connection.ID, str("kind"), str("reason"))
-		if err == nil {
-			return map[string]any{"outcome": mcpOutcomeRow(o, s.mcpGoals(uid)), "applied": true, "note": "The user is asked in reet. Poll reet_list_events with source=gaffer for gaffer-approval-answered, and keep steering meanwhile: nothing changes until they answer."}, nil
-		}
+		early, err = c.requestApproval()
 	case "reet_report_outcome":
-		o, err = s.gafferProviders.ReviewOutcome(ctx, gaffer.Principal{UserID: uid, CanUseLocal: access.User.Role == "owner" || access.User.Role == "admin"}, id, 0)
+		err = c.reportOutcome()
 	}
 	if err != nil {
 		return nil, err
 	}
-	if !applied {
-		return map[string]any{"outcome": mcpOutcomeRow(o, s.mcpGoals(uid)), "applied": false, "note": "Nothing was changed: " + unchanged + ". " + mcpOutcomeMore}, nil
+	if early != nil {
+		return early, nil
 	}
-	detail := map[string]any{"connection": access.Connection.Name, "tool": name, "outcome": id, "pipeline": key}
-	if choseCrew {
+	if !c.applied {
+		return c.notApplied(), nil
+	}
+	return c.finished(), nil
+}
+
+// mcpFactoryControl carries one Factory control from its checks to its answer.
+type mcpFactoryControl struct {
+	s             *server
+	ctx           context.Context
+	access        mcpAccess
+	uid           int64
+	name, id, key string
+	args          map[string]any
+	str           func(string) string
+	latest        func(func(int64) (store.GafferOutcome, error)) (store.GafferOutcome, error)
+	o             store.GafferOutcome
+	crewIgnored   bool
+	choseCrew     bool
+	delivery      bool
+	onMachine     string
+	changed       map[string]any
+	applied       bool
+	unchanged     string
+	stands        string
+}
+
+// Said when a pipeline is made to wait once its merge was approved.
+const mcpMergeStands = "this merge was already approved, and waiting does not withdraw that or stop it. Sending the pipeline back before the merge starts does"
+
+// Said when it had begun by itself.
+const mcpMergeRuns = "its merge has started, or may have, and waiting does not stop it. Once it runs, sending the pipeline back does, unless it has merged by then"
+
+func (c *mcpFactoryControl) startOutcome() (map[string]any, error) {
+	// A start that was not answered is asked again, and must not start a
+	// second outcome: the request_id is required, and the same one is
+	// answered with the outcome it already started, whatever else has
+	// changed since (the machine going offline, say).
+	rid := c.str("request_id")
+	if !store.ValidGafferOutcomeID(rid) {
+		return nil, errors.New("Pass request_id: 32 lowercase hexadecimal characters you choose for this start and keep if you ask again, so a call that was not answered does not start a second outcome. Nothing was started.")
+	}
+	if existing, eerr := c.s.gafferProviders.Outcome(c.uid, rid); eerr == nil {
+		return map[string]any{"outcome": mcpOutcomeRow(existing, c.s.mcpGoals(c.uid)), "applied": false, "each_in_vm": existing.EachInVM, "note": "This request_id already started this outcome. Nothing more was started. " + mcpOutcomeMore}, nil
+	}
+	in, _, ignored, chose, perr := c.s.mcpStartInput(c.uid, c.access, c.args)
+	if perr != nil {
+		return nil, perr
+	}
+	c.crewIgnored, c.choseCrew = ignored, chose
+	in.RequestID = rid
+	o, err := c.s.gafferProviders.CreateOutcome(c.uid, in)
+	c.o, c.id = o, o.ID
+	if err == nil && in.VMIfRoom && !o.EachInVM {
+		c.onMachine = c.s.gafferProviders.VMRoomWhy(c.uid, o)
+	}
+	c.delivery = slices.ContainsFunc(in.Sessions, func(p gaffer.OutcomeSession) bool { return len(p.Criteria) > 0 })
+	if err == nil {
+		c.s.recordAddedSkills(c.uid, o, len(in.Sessions))
+	}
+	return nil, err
+}
+
+func (c *mcpFactoryControl) addPipelines() error {
+	_, pathwayName, pipelines, crew, perr := c.s.mcpPipelinesFor(c.uid, c.name, c.args, c.id)
+	c.crewIgnored = len(crew) > 0
+	if perr != nil {
+		return perr
+	}
+	// Added pipelines run on the crew the outcome resolves for them. A
+	// connection that may choose a crew is told so rather than have it ignored.
+	if c.crewIgnored && c.access.Connection.ChooseCrew {
+		return errors.New("reet_add_pipelines takes no crew: added pipelines run on the crew the outcome resolves for them. Remove crew: from the work order and give the stages a tier with tiers: instead. Nothing was added.")
+	}
+	_, perr = c.s.mcpUsePathway(c.uid, pathwayName, pipelines)
+	if perr != nil {
+		return perr
+	}
+	objective, where := "", stageWhere{}
+	if existing, e := c.s.gafferProviders.Outcome(c.uid, c.id); e == nil {
+		objective, where = existing.Objective, c.s.existingOutcomeWhere(c.uid, existing.AgentID, existing.Tool)
+	}
+	c.s.resolveStageSkills(c.uid, objective, pipelines, where)
+	o, err := c.s.gafferProviders.AddPipelines(c.uid, c.id, gaffer.AddPipelinesInput{Confirmed: true, Sessions: pipelines})
+	c.delivery = slices.ContainsFunc(pipelines, func(p gaffer.OutcomeSession) bool { return len(p.Criteria) > 0 })
+	if err == nil {
+		c.s.recordAddedSkills(c.uid, o, len(pipelines))
+	}
+	c.o = o
+	return err
+}
+
+func (c *mcpFactoryControl) sendPipelineBack() error {
+	// A stage sent back starts again, so the same call made twice would
+	// end the stage that had just restarted: it is of the pipeline as read.
+	cur, cerr := c.s.gafferProviders.Outcome(c.uid, c.id)
+	if cerr != nil {
+		return cerr
+	}
+	if _, err := mcpPipelineSeen(cur, c.key, c.args, "sent back"); err != nil {
+		return err
+	}
+	o, err := c.s.gafferProviders.SendPipelineBackByMCP(c.uid, c.id, c.key, c.str("stage"), c.str("reason"))
+	c.o = o
+	return err
+}
+
+func (c *mcpFactoryControl) movePipelineOn() error {
+	// The stage is what makes this the move the caller read: without it a pipeline that has moved on since would be moved again.
+	if c.str("stage") == "" {
+		return errors.New("Pass stage, the stage you read as in hand, so a pipeline that has moved on since is not moved again. Nothing was changed.")
+	}
+	o, err := c.s.gafferProviders.MovePipelinePartOn(c.uid, c.id, c.key, c.str("stage"), c.str("part"), c.str("summary"), c.access.Connection.ID)
+	c.o = o
+	return err
+}
+
+func (c *mcpFactoryControl) retryPipeline() error {
+	o, err := c.latest(func(int64) (store.GafferOutcome, error) {
+		// Read where the retry is applied: a launch reet cannot confirm is checked
+		// first, as on the page, and one that became so since the read above is too.
+		cur, err := c.s.gafferProviders.Outcome(c.uid, c.id)
+		if err != nil {
+			return cur, err
+		}
+		if slices.ContainsFunc(cur.Sessions, func(p store.GafferOutcomeSession) bool { return p.Key == c.key && gaffer.Uncertain(p) }) {
+			return cur, errMCPRetryUncertain
+		}
+		return c.s.gafferProviders.RetryPipeline(c.uid, c.id, c.key, cur.Revision)
+	})
+	c.o = o
+	return err
+}
+
+func (c *mcpFactoryControl) checkPipelineLaunch() error {
+	o, err := c.latest(func(revision int64) (store.GafferOutcome, error) {
+		return c.s.gafferProviders.CheckPipelineLaunch(c.uid, c.id, c.key, revision)
+	})
+	c.o = o
+	return err
+}
+
+func (c *mcpFactoryControl) setPipelineStage() error {
+	o, err := c.latest(func(int64) (store.GafferOutcome, error) {
+		set, changed, serr := c.s.mcpSetPipelineStage(c.uid, c.id, c.key, c.args)
+		c.changed = changed
+		return set, serr
+	})
+	c.o = o
+	return err
+}
+
+func (c *mcpFactoryControl) chooseStageSkill() error {
+	// The choice retries itself when the controller wrote in between, so it is not wrapped in latest.
+	o, changed, err := c.s.mcpChooseStageSkill(c.uid, c.id, c.key, c.args)
+	c.o, c.changed = o, changed
+	if err == nil && changed == nil {
+		// Nothing came back to show: the skill to take off was not on the stage.
+		c.applied, c.unchanged = false, "that skill is not on this stage"
+	}
+	return err
+}
+
+func (c *mcpFactoryControl) setPipelineMerge() error {
+	// A client may only make a pipeline wait. Letting one merge by itself is the
+	// person's own choice, made on the Factory page.
+	if mode := c.str("mode"); mode != "" && mode != "wait" {
+		return errors.New("Over MCP a pipeline can only be made to wait for approval. Letting it merge by itself is set on the Factory page.")
+	}
+	was, rerr := c.s.gafferProviders.Outcome(c.uid, c.id)
+	if rerr != nil {
+		return rerr
+	}
+	o, err := c.s.gafferProviders.SetPipelineAutoMerge(c.uid, c.id, c.key, false, false)
+	c.o = o
+	mergedItself := slices.ContainsFunc(was.Sessions, func(p store.GafferOutcomeSession) bool { return p.Key == c.key && p.AutoMerge })
+	for _, p := range o.Sessions {
+		switch {
+		case p.Key != c.key:
+		case p.MergeApproved && (p.Moving() || gaffer.Uncertain(p)):
+			c.stands = mcpMergeStands
+		case c.s.gafferProviders.MergeMayRun(c.uid, p):
+			c.stands = mcpMergeRuns
+		}
+	}
+	if c.stands != "" && !mergedItself {
+		c.applied, c.unchanged = false, c.stands
+	}
+	return err
+}
+
+func (c *mcpFactoryControl) approvePipelineMerge() error {
+	// An approval is of the pipeline as the caller read it. One that has
+	// changed since (sent back and done again, say) is different work, so
+	// an approval made earlier, or one Gaffer asked for and the person
+	// answered later, does not carry over to it.
+	o, err := c.latest(func(revision int64) (store.GafferOutcome, error) {
+		cur, err := c.s.gafferProviders.Outcome(c.uid, c.id)
+		if err != nil {
+			return cur, err
+		}
+		// The same approval asked again is answered as already given: the
+		// pipeline moved when it was approved, so it is no longer as read.
+		for _, piece := range cur.Sessions {
+			if piece.Key == c.key && piece.MergeApproved && piece.State != "ready_to_merge" {
+				c.applied, c.unchanged = false, "this pipeline’s merge was already approved"
+				return cur, nil
+			}
+		}
+		if _, err := mcpPipelineSeen(cur, c.key, c.args, "approved"); err != nil {
+			return cur, err
+		}
+		return c.s.gafferProviders.ApproveMerge(c.uid, c.id, c.key, cur.Revision, "")
+	})
+	c.o = o
+	return err
+}
+
+func (c *mcpFactoryControl) stopOutcome() error {
+	// Stopping is everything the person means by it: nothing more starts,
+	// and nothing still moving is looked after.
+	var before int64
+	o, err := c.latest(func(revision int64) (store.GafferOutcome, error) {
+		before = revision
+		return c.s.gafferProviders.StopFollowingOutcome(c.uid, c.id, revision)
+	})
+	c.o = o
+	// An outcome that had already finished is left as it is.
+	c.applied = err == nil && o.Revision != before
+	return err
+}
+
+func (c *mcpFactoryControl) archiveOutcome() error {
+	// Only a finished outcome goes: one still moving is stopped first, which
+	// is how a client finishes one. archive=false brings it back.
+	archive := c.args["archive"] != false
+	var before int64
+	o, err := c.latest(func(revision int64) (store.GafferOutcome, error) {
+		before = revision
+		return c.s.gafferProviders.ArchiveOutcome(c.uid, c.id, revision, archive)
+	})
+	if errors.Is(err, store.ErrGafferOutcomeActive) {
+		return errors.New(err.Error() + " reet_stop_outcome stops it, and then it can be put away. Nothing was changed.")
+	}
+	c.o = o
+	c.applied, c.unchanged = err == nil && o.Revision != before, "it was already archived"
+	if !archive {
+		c.unchanged = "it was not archived"
+	}
+	return err
+}
+
+func (c *mcpFactoryControl) answerPipelineAgent() error {
+	o, err := c.s.gafferProviders.Outcome(c.uid, c.id)
+	if err != nil {
+		return err
+	}
+	c.o = o
+	piece, serr := mcpPipelineSeen(o, c.key, c.args, "answered")
+	if serr != nil {
+		return serr
+	}
+	// What is answered is what the read shows waiting now, first in line.
+	waiting := c.s.mcpWaiting(c.uid, piece)
+	approval, _ := waiting["approval"].(map[string]any)
+	question, _ := waiting["question"].(map[string]any)
+	gone := errors.New("That is not what this pipeline’s agent is waiting on now. Read the outcome again: waiting has the approval or question first in line. Nothing was answered.")
+	switch {
+	case c.str("approval_id") != "" && c.str("question_id") == "":
+		allow, given := c.args["allow"].(bool)
+		if !given {
+			return errors.New("Pass allow, true or false, with approval_id. Nothing was answered.")
+		}
+		if approval == nil || approval["id"] != c.str("approval_id") {
+			return gone
+		}
+		if allow && approval["truncated"] == true {
+			return errors.New("That approval is longer than is shown here, so over MCP it can only be denied. Allow it in reet, where all of it is shown. Nothing was answered.")
+		}
+		err = c.s.terminals.PermissionChat(c.ctx, c.uid, piece.SessionID, c.str("approval_id"), allow, false)
+	case c.str("question_id") != "" && c.str("approval_id") == "":
+		if question == nil || question["id"] != c.str("question_id") {
+			return gone
+		}
+		action, answers := "decline", json.RawMessage(nil)
+		if c.args["decline"] != true {
+			if _, given := c.args["answers"].(map[string]any); !given {
+				return errors.New("Pass answers, an object of each field’s key to its answer, or decline=true. Nothing was answered.")
+			}
+			action = "accept"
+			answers, _ = json.Marshal(c.args["answers"])
+		}
+		err = c.s.terminals.AnswerQuestionChat(c.ctx, c.uid, piece.SessionID, c.str("question_id"), action, answers)
+	default:
+		return errors.New("Pass approval_id with allow, or question_id with answers, from waiting in reet_get_factory_outcome. Nothing was answered.")
+	}
+	if err != nil {
+		// The words the session's own page would show for it.
+		capture := &replyCapture{header: http.Header{}}
+		c.s.terminalChatError(capture, err)
+		var reply struct {
+			Error string `json:"error"`
+		}
+		if json.Unmarshal(capture.body.Bytes(), &reply) != nil || reply.Error == "" {
+			reply.Error = "the session’s machine did not take the answer"
+		}
+		return errors.New("Nothing was answered: " + reply.Error + ". Read the outcome again before answering again.")
+	}
+	return nil
+}
+
+func (c *mcpFactoryControl) decideDelivery() error {
+	// The decision is of the review as it was read: the revisions, the
+	// commit and each criterion's status are checked again as the page's
+	// are, and the same request_id is answered from its record.
+	statuses := map[string]string{}
+	if given, ok := c.args["statuses"].(map[string]any); ok {
+		for criterion, status := range given {
+			statuses[criterion], _ = status.(string)
+		}
+	}
+	whole := func(key string) int { n, _ := c.args[key].(float64); return int(n) }
+	recorded := false
+	o, _, _, recorded, err := c.s.gafferProviders.DecideDelivery(c.ctx, c.uid, c.id, c.key, gaffer.DeliveryDecisionInput{RequestID: c.str("request_id"), Decision: c.str("decision"),
+		CriteriaRevision: whole("criteria_revision"), ReviewRevision: whole("review_revision"), Commit: c.str("commit"), Statuses: statuses, Notes: c.str("notes"), Stage: c.str("stage"), Confirmed: true, ByMCP: true,
+		Log: func(d store.GafferDeliveryDecision) {
+			c.s.event(c.uid, "mcp", "mcp-factory-control", "", map[string]any{"connection": c.access.Connection.Name, "tool": c.name, "outcome": c.id, "pipeline": c.key, "decision": d.Decision})
+		}})
+	c.o = o
+	if err == nil && !recorded {
+		c.applied, c.unchanged = false, "this request_id already recorded this decision"
+	}
+	return err
+}
+
+func (c *mcpFactoryControl) requestApproval() (map[string]any, error) {
+	if refused := c.s.yoloRefusal(); refused != nil {
+		return nil, errors.New(refused.Error() + " Nothing was asked.")
+	}
+	o, err := c.s.gafferProviders.RequestOutcomeApproval(c.uid, c.id, c.access.Connection.ID, c.str("kind"), c.str("reason"))
+	if err != nil {
+		return nil, err
+	}
+	c.o = o
+	return map[string]any{"outcome": mcpOutcomeRow(o, c.s.mcpGoals(c.uid)), "applied": true, "note": "The user is asked in reet. Poll reet_list_events with source=gaffer for gaffer-approval-answered, and keep steering meanwhile: nothing changes until they answer."}, nil
+}
+
+func (c *mcpFactoryControl) reportOutcome() error {
+	o, err := c.s.gafferProviders.ReviewOutcome(c.ctx, gaffer.Principal{UserID: c.uid, CanUseLocal: c.access.User.Role == "owner" || c.access.User.Role == "admin"}, c.id, 0)
+	c.o = o
+	return err
+}
+
+func (c *mcpFactoryControl) notApplied() map[string]any {
+	return map[string]any{"outcome": mcpOutcomeRow(c.o, c.s.mcpGoals(c.uid)), "applied": false, "note": "Nothing was changed: " + c.unchanged + ". " + mcpOutcomeMore}
+}
+
+func (c *mcpFactoryControl) finished() map[string]any {
+	detail := map[string]any{"connection": c.access.Connection.Name, "tool": c.name, "outcome": c.id, "pipeline": c.key}
+	if c.choseCrew {
 		detail["chose_crew"] = true
 	}
-	if changed != nil {
-		detail["stage"] = str("stage")
-		if name == "reet_choose_stage_skill" {
-			detail["skill"], detail["action"] = str("skill_id"), str("action")
-			if str("part") != "" {
-				detail["part"] = str("part")
+	if c.changed != nil {
+		detail["stage"] = c.str("stage")
+		if c.name == "reet_choose_stage_skill" {
+			detail["skill"], detail["action"] = c.str("skill_id"), c.str("action")
+			if c.str("part") != "" {
+				detail["part"] = c.str("part")
 			}
 		} else {
-			detail["agent"], detail["model"], detail["effort"] = str("agent"), str("model"), str("effort")
-			if str("part") != "" {
-				detail["part"] = str("part")
+			detail["agent"], detail["model"], detail["effort"] = c.str("agent"), c.str("model"), c.str("effort")
+			if c.str("part") != "" {
+				detail["part"] = c.str("part")
 			}
 		}
 	}
-	if name != "reet_decide_delivery" { // Logged as it was recorded.
-		s.event(uid, "mcp", "mcp-factory-control", "", detail)
+	if c.name != "reet_decide_delivery" { // Logged as it was recorded.
+		c.s.event(c.uid, "mcp", "mcp-factory-control", "", detail)
 	}
-	if mcpControllerActs[name] {
-		s.gafferProviders.ControllerActed(uid, id, key, access.Connection.ID)
+	if mcpControllerActs[c.name] {
+		c.s.gafferProviders.ControllerActed(c.uid, c.id, c.key, c.access.Connection.ID)
 	}
 	note := mcpOutcomeMore
-	if stands != "" {
-		note = "It no longer merges by itself, but " + stands + ". " + note
+	if c.stands != "" {
+		note = "It no longer merges by itself, but " + c.stands + ". " + note
 	}
-	if name == "reet_choose_stage_skill" {
-		if str("action") == "remove" {
+	if c.name == "reet_choose_stage_skill" {
+		if c.str("action") == "remove" {
 			note = "The skill was taken off this stage. " + note
 		} else {
 			note = "The skill's guidance as it is now is pinned to this stage, so a later change to the skill does not reach it. " + note
 		}
 	}
-	if changed["in_hand"] == true {
+	if c.changed["in_hand"] == true {
 		note = "This is the stage in hand: it takes the change when it next starts (tried again or sent back), and its running session is not touched. " + note
 	}
-	if changed["effort_not_offered"] != nil {
-		note = "The agent does not offer the effort " + changed["effort_not_offered"].(string) + " here, so the stage will start on another effort it offers or its default effort. " + note
+	if c.changed["effort_not_offered"] != nil {
+		note = "The agent does not offer the effort " + c.changed["effort_not_offered"].(string) + " here, so the stage will start on another effort it offers or its default effort. " + note
 	}
 	switch {
-	case choseCrew:
+	case c.choseCrew:
 		note = workOrderCrewAppliedNote + " " + note
-	case crewIgnored && name == "reet_start_outcome" && crewSwitchable(access):
+	case c.crewIgnored && c.name == "reet_start_outcome" && crewSwitchable(c.access):
 		note = workOrderCrewNote + " " + workOrderCrewAllowNote + " " + note
-	case crewIgnored:
+	case c.crewIgnored:
 		note = workOrderCrewNote + " " + note
 	}
-	if delivery {
+	if c.delivery {
 		note = mcpDeliveryNote + " " + note
 	}
-	if name == "reet_check_pipeline_launch" {
+	if c.name == "reet_check_pipeline_launch" {
 		// What the check found is on the pipeline, which the outcome in short leaves out.
-		for _, piece := range o.Sessions {
+		for _, piece := range c.o.Sessions {
 			switch {
-			case piece.Key != key:
+			case piece.Key != c.key:
 			case piece.State == "failed" || piece.State == "unfollowed" || piece.State == "cancelled":
 				note = piece.Note + " " + note
 			default:
@@ -1248,17 +1270,151 @@ func (s *server) runMCPFactory(ctx context.Context, access mcpAccess, name strin
 			}
 		}
 	}
-	if onMachine != "" {
-		note = "These pipelines run on the machine, not in reet microVMs: " + onMachine + " " + note
+	if c.onMachine != "" {
+		note = "These pipelines run on the machine, not in reet microVMs: " + c.onMachine + " " + note
 	}
-	out := map[string]any{"outcome": mcpOutcomeRow(o, s.mcpGoals(uid)), "applied": true, "note": note}
-	if name == "reet_start_outcome" {
-		out["each_in_vm"] = o.EachInVM
+	out := map[string]any{"outcome": mcpOutcomeRow(c.o, c.s.mcpGoals(c.uid)), "applied": true, "note": note}
+	if c.name == "reet_start_outcome" {
+		out["each_in_vm"] = c.o.EachInVM
 	}
-	if changed != nil {
-		out["stage"] = changed
+	if c.changed != nil {
+		out["stage"] = c.changed
 	}
-	return out, nil
+	return out
+}
+
+// mcpListFactory answers with the outcomes in short, filtered by state and archive.
+func (s *server) mcpListFactory(uid int64, args map[string]any, str func(string) string) (map[string]any, error) {
+	// A row carries states only, so what each stage has used is not read for it.
+	rows, err := s.gafferProviders.OutcomesInShort(uid)
+	if err != nil {
+		return nil, err
+	}
+	out, goals := []any{}, s.mcpGoals(uid)
+	for _, o := range rows {
+		inState := func(piece store.GafferOutcomeSession) bool { return piece.State == str("state") }
+		if o.ArchivedAt > 0 && args["include_archived"] != true || str("outcome_id") != "" && o.ID != str("outcome_id") ||
+			str("state") != "" && o.State != str("state") && !slices.ContainsFunc(o.Sessions, inState) {
+			continue
+		}
+		out = append(out, mcpOutcomeRow(o, goals))
+	}
+	// The builds answer "is this controller, or that machine, new enough
+	// for a feature": a client otherwise has to guess from side effects.
+	machines := []map[string]any{}
+	if agents, err := s.st.SyncAgentsFor(uid); err == nil {
+		for _, a := range agents {
+			machines = append(machines, map[string]any{"id": a.ID, "name": a.Host, "version": a.Version, "commit": a.Commit, "last_seen": a.LastSeen})
+		}
+	}
+	return mcpPage(out, args, map[string]any{"controller": map[string]any{"version": s.version, "commit": s.commit}, "machines": machines})
+}
+
+func (s *server) mcpListFactoryProjects(uid int64) (map[string]any, error) {
+	rows, err := s.st.ListFolderProjectsFor(uid)
+	if err != nil {
+		return nil, err
+	}
+	out := []map[string]any{}
+	for _, row := range rows {
+		out = append(out, map[string]any{"id": row.ID, "name": row.Name, "machine": row.Host, "git": row.IsRepo})
+	}
+	return map[string]any{"projects": out}, nil
+}
+
+// mcpListPathways lists a pathway's stages by name; their prompts are not.
+func (s *server) mcpListPathways(uid int64, args map[string]any) (map[string]any, error) {
+	rows, err := s.gafferProviders.Pathways(uid)
+	if err != nil {
+		return nil, err
+	}
+	out := []any{}
+	for _, p := range rows {
+		if !p.Enabled {
+			continue
+		}
+		stages := []string{}
+		for _, st := range p.Stages {
+			stages = append(stages, store.GafferOutcomeStage{Kind: st.Kind, Name: st.Name}.Label())
+		}
+		problems := s.gafferProviders.PathwayProblems(p, s.templateSkills(uid))
+		if problems == nil {
+			problems = []string{}
+		}
+		out = append(out, map[string]any{"id": p.ID, "name": p.Name, "description": p.Description, "stages": stages, "problems": problems})
+	}
+	// Fifty pathways of twelve named stages do not fit one answer, so they are paged.
+	return mcpPage(out, args, nil)
+}
+
+func (s *server) mcpGetWorkReport(ctx context.Context, uid int64, id string, full bool) (map[string]any, error) {
+	o, err := s.gafferProviders.WorkReportOutcome(uid, id)
+	if err != nil {
+		return nil, err
+	}
+	// Criteria go where reet_get_factory_outcome gives them: to a full read only.
+	opts := gaffer.WorkReportOptions{Handovers: full, Criteria: full}
+	if full {
+		opts.Live = s.workReportLive(ctx, uid, o)
+	}
+	return map[string]any{"report": gaffer.WorkReport(o, opts)}, nil
+}
+
+func (s *server) mcpGetFactoryOutcome(ctx context.Context, uid int64, id, key string, full bool, args map[string]any, str func(string) string) (map[string]any, error) {
+	o, err := s.gafferProviders.Outcome(uid, id)
+	if err != nil {
+		return nil, err
+	}
+	// An outcome of many pipelines can be too long to read whole, so one can be read alone.
+	if key != "" {
+		o.Sessions = slices.DeleteFunc(o.Sessions, func(piece store.GafferOutcomeSession) bool { return piece.Key != key })
+		if len(o.Sessions) == 0 {
+			return nil, errors.New("That outcome has no pipeline \"" + key + "\". reet_list_factory has the keys of its pipelines.")
+		}
+	}
+	// One stage's handover whole, where a read of the outcome clips each to mcpHandoverBytes.
+	if named := str("handover_stage"); named != "" {
+		if key == "" {
+			return nil, errors.New("Pass pipeline with handover_stage: the key of the pipeline whose stage it is.")
+		}
+		if !full {
+			return nil, errors.New("Handover notes are derived from session text, so they go only to a connection with management scope.")
+		}
+		if err := mcpStageNamed(o, key, named); err != nil {
+			return nil, errors.New(strings.TrimSuffix(err.Error(), " Nothing was changed."))
+		}
+		// The parts of a split stage share its name, so each part's note is given.
+		notes, left, cut := []map[string]any{}, mcpResponseLimit-2000, false
+		out := map[string]any{"outcome_id": o.ID, "pipeline": key}
+		// Gaffer does not review a controlled stage, and an open stage has no handover yet: the controller judges the agent's own reply.
+		if piece := o.Sessions[0]; piece.ControllerNote != "" && piece.SessionID != "" && piece.Stage < len(piece.Stages) && piece.Stages[piece.Stage].Label() == named {
+			if r, err := s.gafferProviders.LatestReply(uid, piece.SessionID); err == nil && r != nil {
+				out["agent_reply"] = map[string]any{"text": r.Text, "at": r.At, "start_omitted": r.StartOmitted}
+				left -= len(r.Text)
+			}
+		}
+		for _, stage := range o.Sessions[0].Stages {
+			if stage.Label() != named || stage.Summary == "" {
+				continue
+			}
+			text := stage.Summary
+			if len(text) > left {
+				text, cut = truncate(text, left), true
+			}
+			left -= len(text)
+			note := map[string]any{"stage": named, "state": stage.State, "text": text}
+			if stage.Part != "" {
+				note["part"] = stage.Part
+			}
+			notes = append(notes, note)
+		}
+		out["handovers"] = notes
+		if cut {
+			out["truncated"] = true
+		}
+		return out, nil
+	}
+	return map[string]any{"outcome": s.mcpOutcome(ctx, uid, o, full, args["full_objective"] == true)}, nil
 }
 
 // mcpSetPipelineStage gives one stage a new agent, model and effort, as the

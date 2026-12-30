@@ -119,7 +119,7 @@ func (s *server) changeMaintenance(w http.ResponseWriter, r *http.Request, t mai
 		IntervalHours *int  `json:"intervalHours"`
 		MinAgeDays    *int  `json:"minAgeDays"`
 	}
-	if !decode(w, r, &in) {
+	if !decodeLenientJSON(w, r, &in) {
 		return
 	}
 	if in.Enabled == nil && in.IntervalHours == nil && in.MinAgeDays == nil {

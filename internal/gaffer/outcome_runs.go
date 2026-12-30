@@ -2040,48 +2040,90 @@ func (s *Service) endFinishedSession(ctx context.Context, o store.GafferOutcome,
 // piece, without stages) and puts it in Gaffer's care. It reports false when
 // the controller is stopping and the session must be picked up again later.
 func (s *Service) runOutcomeSession(ctx context.Context, o store.GafferOutcome, item store.GafferOutcomeSession) bool {
-	uid := o.OwnerID
+	r := &outcomeRun{s: s, ctx: ctx, uid: o.OwnerID, o: o, item: item}
 	if wait, proceed := s.waitsForAnother(ctx, o, item); wait {
 		return proceed
 	}
+	if done, proceed := r.prepareVM(); done {
+		return proceed
+	}
+	if done, proceed := r.prepareLaunch(); done {
+		return proceed
+	}
+	if r.item.SessionID != "" {
+		return r.followSession(r.item.SessionID)
+	}
+	sessionID, done, proceed := r.launchSession()
+	if done {
+		return proceed
+	}
+	return r.followSession(sessionID)
+}
+
+// outcomeRun carries one pipeline's stage from its launch checks through to its session being followed.
+type outcomeRun struct {
+	s             *Service
+	ctx           context.Context
+	uid           int64
+	o             store.GafferOutcome
+	item          store.GafferOutcomeSession
+	wrote         bool
+	agentID       string
+	projectID     string
+	dir           string
+	launch        OutcomeLaunch
+	goal          string
+	staged        bool
+	droppedEffort bool
+}
+
+func (r *outcomeRun) fail(state, note string) bool {
+	after, err := r.s.outcomeStep(r.uid, r.o.ID, setOutcomeSession(r.item, state, note, &r.wrote, nil))
+	if err == nil && r.wrote {
+		r.s.auditPipeline(after, r.item.Key)
+	}
+	return err == nil
+}
+
+func (r *outcomeRun) prepareVM() (done, proceed bool) {
+	o, item := r.o, r.item
 	// A pipeline that works in a microVM of its own gets it before its first session starts.
 	if o.EachInVM && item.SessionID == "" && item.UnsureRequest == "" {
 		// The account is read before the VM is made, as it is again before the session starts.
-		if _, err := s.chatPrincipal(uid); err != nil {
+		if _, err := r.s.chatPrincipal(r.uid); err != nil {
 			wrote := false
-			after, err := s.outcomeStep(uid, o.ID, setOutcomeSession(item, "failed", "Not started: this account can no longer start sessions.", &wrote, nil))
+			after, err := r.s.outcomeStep(r.uid, o.ID, setOutcomeSession(item, "failed", "Not started: this account can no longer start sessions.", &wrote, nil))
 			if err == nil && wrote {
-				s.auditPipeline(after, item.Key)
+				r.s.auditPipeline(after, item.Key)
 			}
-			return err == nil
+			return true, err == nil
 		}
 		if needsVM(o, item) {
 			// Making a VM is the machine's work too, so it waits for the pipeline's turn.
-			placed, proceed := s.takePlace(ctx, o, item)
+			placed, proceed := r.s.takePlace(r.ctx, o, item)
 			if !placed {
-				return proceed
+				return true, proceed
 			}
 			item.Place = "held"
 		}
 		var ready, keep bool
-		if o, item, ready, keep = s.prepareVM(ctx, o, item); !ready {
-			return keep
+		if o, item, ready, keep = r.s.prepareVM(r.ctx, o, item); !ready {
+			return true, keep
 		}
 	}
+	r.o, r.item = o, item
+	return false, false
+}
+
+func (r *outcomeRun) prepareLaunch() (done, proceed bool) {
+	s, ctx, uid, o, item := r.s, r.ctx, r.uid, r.o, r.item
 	// The machine, project and folder this pipeline works on: its microVM's once it has one.
 	agentID, projectID, dir := o.MachineFor(item)
-	wrote := false
-	fail := func(state, note string) bool {
-		after, err := s.outcomeStep(uid, o.ID, setOutcomeSession(item, state, note, &wrote, nil))
-		if err == nil && wrote {
-			s.auditPipeline(after, item.Key)
-		}
-		return err == nil
-	}
+	r.agentID, r.projectID, r.dir = agentID, projectID, dir
 	// A pipeline that works in a microVM of its own never starts on the machine itself, whatever else its record says:
 	// without a VM that is ready, it is not started at all.
 	if needsVM(o, item) {
-		return fail("failed", "Not started: this pipeline works in a microVM of its own and has none ready, so it was not started on the machine itself. Try again to make its VM.")
+		return true, r.fail("failed", "Not started: this pipeline works in a microVM of its own and has none ready, so it was not started on the machine itself. Try again to make its VM.")
 	}
 	launch := OutcomeLaunch{AgentID: agentID, RequestID: item.RequestID, Title: item.Title, Tool: o.Tool, Model: o.Model, Provider: o.Provider, Trust: o.Trust, Yolo: o.Yolo, PullLatest: o.PullLatest, Dir: dir, ProjectID: projectID, Prompt: item.Prompt, Images: append([]string(nil), o.Images...)}
 	goal := OutcomeGoal(o.Objective, item.Title)
@@ -2093,219 +2135,34 @@ func (s *Service) runOutcomeSession(ctx context.Context, o store.GafferOutcome, 
 	// sessions, so it is read only while this one may.
 	if item.UnsureRequest != "" && item.SessionID == "" {
 		if _, err := s.chatPrincipal(uid); err == nil && !s.launchSent(uid, agentID, item.UnsureRequest) {
-			if _, err := s.outcomeStep(uid, o.ID, setOutcomeSession(item, item.State, item.Note, &wrote, func(row *store.GafferOutcomeSession) { row.UnsureRequest = "" })); err != nil {
-				return false
+			if _, err := s.outcomeStep(uid, o.ID, setOutcomeSession(item, item.State, item.Note, &r.wrote, func(row *store.GafferOutcomeSession) { row.UnsureRequest = "" })); err != nil {
+				return true, false
 			}
-			if !wrote {
-				return true
+			if !r.wrote {
+				return true, true
 			}
 			item.UnsureRequest = ""
 		}
 	}
-	// droppedEffort is whether the stage in hand starts without an effort its
-	// agent was found not to offer.
-	droppedEffort := false
+	r.item = item
+	r.launch, r.goal, r.staged = launch, goal, staged
 	if staged {
-		stage := item.Stages[item.Stage]
-		launch.SkillScope = "factory:" + o.ID + ":" + item.Key + ":" + strconv.Itoa(item.Stage)
-		launch.RequestID, launch.Tool, launch.Model, launch.Provider = stage.RequestID, stage.Tool, stage.Model, stage.Provider
-		launch.Yolo = stageYolo(o, stage)
-		for _, sk := range stage.SkillGuidance {
-			if sk.Mode == skillbuddy.ModeInstalled {
-				launch.InstalledSkills = append(launch.InstalledSkills, sk.Name)
-			}
-		}
-		prompt, fits := stagePrompt(o, item, item.Stage)
-		if !fits {
-			// Sent cut, a skill would reach the worker half told: the stage says why it did not start.
-			if item.Stage > 0 {
-				return fail("unfollowed", "The "+stage.Label()+" stage was not started: its skills, instructions and acceptance criteria do not fit in one opening prompt. Remove a skill from the stage or shorten the criteria, then try again.")
-			}
-			return fail("failed", "Not started: the "+stage.Label()+" stage's skills, instructions and acceptance criteria do not fit in one opening prompt. Remove a skill from the stage or shorten the criteria, then try again.")
-		}
-		launch.Prompt = prompt
-		launch.Effort = stage.Effort
-		launch.Trust = o.Trust && (stage.Tool == "opencode" || stage.Tool == "antigravity")
-		// A custom stage's name can be long: the pipeline's title gives way so the whole stays a valid title.
-		launch.Title = clipBytes(item.Title, min(60, terminalproto.MaxTitleRunes-3-utf8.RuneCountInString(stage.Label()))) + " · " + stage.Label()
-		goal = StageGoal(o.Objective, item.Title, stage)
-		if commit := acceptedCommit(item); stage.Kind == "merge" && commit != "" {
-			goal += pinnedMerge(commit)
-		}
-		if stage.Part != "" {
-			// One part of a split stage: Gaffer follows it against the part's own brief.
-			launch.Title = partTitle(item.Title, stage.Label(), stage.Part)
-			// The brief is clipped hard here so a long title, objective and part name cannot take the goal past the 2,000 bytes a goal may hold.
-			goal += "\nThis session does one part of the stage only, “" + clipBytes(stage.Part, 80) + "”: " + clipBytes(stage.Brief, 400) + " Hand over when this part is done; the stage's other parts are done in sessions of their own."
-		}
-		// The merge gate holds on every path into the merge stage, not only on
-		// a hand-over: a pipeline tried again at its merge stage, or one whose
-		// first stage is the merge, waits for the person like any other.
-		if stage.Kind == "merge" && awaitsDelivery(item) {
-			after, err := s.outcomeStep(uid, o.ID, setOutcomeSession(item, "delivery_review", deliveryWaitNote, &wrote, func(row *store.GafferOutcomeSession) { row.ReviewRevision++ }))
-			if err == nil && wrote {
-				s.auditPipeline(after, item.Key)
-			}
-			return err == nil
-		}
-		waits := stage.Kind == "merge" && !item.MergeApproved && !MergesByItself(o, item)
-		// A merge that may not start now asks GitHub nothing meanwhile.
-		if stage.Kind == "merge" && !waits && item.SessionID == "" && item.UnsureRequest == "" {
-			if held, proceed := s.queueHeld(ctx, o, item); held {
-				return proceed
-			}
-			if note, resets := s.planUsedUp(o, item); note != "" {
-				return s.waitInLine(ctx, o, item, "plan", note, resets)
-			}
-			// GitHub is asked about a held merge once every checksEvery; what the person does is still seen at every look.
-			if item.MergeHeldSince > 0 && time.Since(time.UnixMilli(item.MergeHeldSince)) > checksEvery && mergeAsked(ctx, item) {
-				return passOver(ctx, item.Key, outcomeFollowEvery)
-			}
-		}
-		// A merge stage that already ran a session may have merged before it
-		// ended. A merge GitHub already has is not made again: the stage is
-		// recorded done and the pipeline moves on, with no approval to ask for.
-		// So may a person or another stage's agent have, once there is a pull
-		// request; one that still waits for its approval with none known asks
-		// nothing (reconcileReady does).
-		if stage.Kind == "merge" && (!waits || stage.StartedAt > 0 || item.PullNumber > 0) && item.SessionID == "" && item.UnsureRequest == "" {
-			if pull, elsewhere := s.mergedPull(ctx, o, item); pull != nil {
-				// Merged at a commit nobody accepted: it is not called accepted.
-				// The person reviews what merged; nothing is merged again.
-				if !acceptedAt(item, pull.HeadOID) {
-					after, err := s.outcomeStep(uid, o.ID, setOutcomeSession(item, "delivery_review", mergedUnreviewedNote(elsewhere), &wrote, func(row *store.GafferOutcomeSession) {
-						row.DeliveryAccepted, row.MergeApproved = false, false
-						row.ReviewRevision++
-					}))
-					if err == nil && wrote {
-						s.auditPipeline(after, item.Key)
-					}
-					return err == nil
-				}
-				at, now, merged := item.Stage, time.Now().UnixMilli(), false
-				after, err := s.outcomeStep(uid, o.ID, func(o *store.GafferOutcome) bool {
-					merged = false
-					for i := range o.Sessions {
-						row := &o.Sessions[i]
-						if row.Key != item.Key || row.Stage != at || at >= len(row.Stages) || row.SessionID != "" || row.UnsureRequest != "" || !controllerHolds(row.State) || row.SendBacks != item.SendBacks {
-							continue
-						}
-						row.Stages[at].State, row.Stages[at].EndedAt, row.Stages[at].ClosedBy = "done", now, "github"
-						row.Stages[at].Summary = clipBytes("Already merged on GitHub, so no merge session was started: "+pull.URL+elsewhere, maxHandoverBytes)
-						row.State, row.Note, row.UpdatedAt = "advancing", "Already merged on GitHub. Nothing was merged again."+elsewhere, now
-						merged = true
-						return true
-					}
-					return false
-				})
-				if err == nil && merged {
-					s.auditPipeline(after, item.Key)
-				}
-				return err == nil
-			}
-		}
-		if waits {
-			return fail("ready_to_merge", mergeWaitNote(item))
-		}
-		// What merges is what was accepted, as GitHub has it now. A commit that
-		// arrived after the acceptance, criteria reworded since, or a pull
-		// request that a conflict, a check, a review thread or a reviewer now
-		// holds back:
-		// the delivery goes back to the person, and so does the merge approval.
-		// A pipeline with no criteria is held on the required checks alone.
-		if stage.Kind == "merge" && item.SessionID == "" && item.UnsureRequest == "" {
-			if stands, note, wait, feedback := s.acceptedStillStands(ctx, o, item); wait {
-				// Checks still running: the acceptance stands and the merge waits for them.
-				// Its place on the machine goes to another pipeline meanwhile.
-				if item.Note != note || item.Place != "" || item.MergeHeldSince == 0 {
-					if _, err := s.outcomeStep(uid, o.ID, setOutcomeSession(item, item.State, note, &wrote, func(row *store.GafferOutcomeSession) {
-						row.Place = ""
-						if row.MergeHeldSince == 0 {
-							row.MergeHeldSince = time.Now().UnixMilli()
-						}
-					})); err != nil {
-						return false
-					}
-				}
-				return passOver(ctx, item.Key, outcomeFollowEvery)
-			} else if !stands && len(item.Criteria) == 0 {
-				// No acceptance to undo: the merge goes back to the person, its approval taken back.
-				after, err := s.outcomeStep(uid, o.ID, setOutcomeSession(item, "ready_to_merge", note, &wrote, func(row *store.GafferOutcomeSession) {
-					row.MergeApproved = false
-				}))
-				if err == nil && wrote {
-					s.auditPipeline(after, item.Key)
-				}
-				return err == nil
-			} else if !stands {
-				// What the worker can put right goes back to the work, within
-				// the send-back limit; anything else, or past it, to the person.
-				if s.gateSendsBack(uid, o, item, feedback) {
-					return true
-				}
-				if len(feedback) > 0 && item.SendBacks >= maxSendBacks {
-					note = strings.TrimSuffix(note, "Nothing merges until you accept the delivery again.") + "It has been sent back " + strconv.Itoa(item.SendBacks) + " times, the most it is sent back without you. " + sendBackHistory(item) + "Nothing merges until you accept the delivery again."
-				}
-				after, err := s.outcomeStep(uid, o.ID, setOutcomeSession(item, "delivery_review", note, &wrote, func(row *store.GafferOutcomeSession) {
-					row.DeliveryAccepted, row.MergeApproved = false, false
-					row.ReviewRevision++
-				}))
-				if err == nil && wrote {
-					s.auditPipeline(after, item.Key)
-				}
-				return err == nil
-			}
-		}
-		// A stage about to start runs on its backup when its first choice's
-		// plan is running low and the backup's has more left. A launch that
-		// was asked for and not answered is left on what it was asked on.
-		if item.SessionID == "" && item.UnsureRequest == "" {
-			if next, changed := s.balanceStage(o, item, stage); changed {
-				at := item.Stage
-				if _, err := s.outcomeStep(uid, o.ID, func(o *store.GafferOutcome) bool {
-					for i := range o.Sessions {
-						if row := &o.Sessions[i]; row.Key == item.Key && row.Stage == at && at < len(row.Stages) && row.Stages[at].RequestID == stage.RequestID {
-							row.Stages[at].Tool, row.Stages[at].Model, row.Stages[at].Effort, row.Stages[at].Provider = next.Tool, next.Model, next.Effort, next.Provider
-							row.Stages[at].First, row.Stages[at].Balanced = next.First, next.Balanced
-							row.Stages[at].Rebalanced = row.Stages[at].Rebalanced || next.Rebalanced
-							row.Stages[at].EffortNotOffered = next.EffortNotOffered
-							return true
-						}
-					}
-					return false
-				}); err != nil {
-					return false
-				}
-				stage = next
-				launch.Tool, launch.Model, launch.Provider, launch.Effort = stage.Tool, stage.Model, stage.Provider, stage.Effort
-				launch.Trust = o.Trust && (stage.Tool == "opencode" || stage.Tool == "antigravity")
-				if stage.Balanced != "" {
-					s.audit(uid, "gaffer-stage-balanced", map[string]any{"outcome": o.ID, "pipeline": item.Key, "stage": stage.Label(), "tool": stage.Tool, "reason": stage.Balanced})
-				}
-			}
-			// An effort the machine's last report says the agent does not offer
-			// is not asked for: the stage starts on the nearest lower level the
-			// agent lists, or on its default.
-			if item.SessionID == "" && item.UnsureRequest == "" {
-				if notOffered, instead := s.effortNotReported(uid, agentID, launch.Tool, launch.Model, launch.Effort); notOffered && s.dropStageEffort(o, item.Key, item.Stage, stage.Label(), launch, instead, "", "reported") {
-					if stage.EffortNotOffered == "" {
-						stage.EffortNotOffered = launch.Effort
-					}
-					launch.Effort, stage.Effort = instead, instead
-				}
-			}
-			droppedEffort = launch.Effort == "" && stage.EffortNotOffered != ""
+		if d, p, ok := r.prepareStaged(); ok {
+			return d, p
 		}
 	}
+	launch = r.launch
+	staged = r.staged
 	if item.WorkDir != "" {
 		// A later stage, or a step started again, works where the first one
 		// did. It is not a new project launch, so it gets no worktree of its own.
 		launch.Dir, launch.ProjectID, launch.LinkProjectID = item.WorkDir, "", projectID
+		r.launch = launch
 	}
 	// The account is read again before every session: a person who lost
 	// write access after approving starts nothing more.
 	if _, err := s.chatPrincipal(uid); err != nil {
-		return fail("failed", "Not started: this account can no longer start sessions.")
+		return true, r.fail("failed", "Not started: this account can no longer start sessions.")
 	}
 	// A session Gaffer has no room to follow is not started, or it would run
 	// with nobody looking after it. The pipeline waits for a goal to free a place.
@@ -2313,7 +2170,7 @@ func (s *Service) runOutcomeSession(ctx context.Context, o store.GafferOutcome, 
 		if active, err := s.store.ActiveGafferGoalsFor(uid); err == nil && active >= store.MaxActiveGafferGoals {
 			note := "Waiting for room: Gaffer follows at most " + strconv.Itoa(store.MaxActiveGafferGoals) + " sessions at once. This starts when one of them is finished, stopped or paused."
 			if item.Note != note || !item.NoRoom {
-				if _, err := s.outcomeStep(uid, o.ID, setOutcomeSession(item, "waiting", note, &wrote, func(row *store.GafferOutcomeSession) {
+				if _, err := s.outcomeStep(uid, o.ID, setOutcomeSession(item, "waiting", note, &r.wrote, func(row *store.GafferOutcomeSession) {
 					row.NoRoom = true
 					if row.Place == "plan" {
 						row.Place, row.PlanResets = "waiting", 0
@@ -2324,310 +2181,520 @@ func (s *Service) runOutcomeSession(ctx context.Context, o store.GafferOutcome, 
 						vm.Steps[len(vm.Steps)-1].State = "stopped"
 					}
 				})); err != nil {
-					return false
+					return true, false
 				}
 			}
 			select {
 			case <-ctx.Done():
-				return false
+				return true, false
 			case <-time.After(outcomeFollowEvery):
 			}
-			return true
+			return true, true
 		}
 		if placed, proceed := s.takePlace(ctx, o, item); !placed {
-			return proceed
+			return true, proceed
 		}
 		// Asked only here, past the merge gates: a merge stage that starts no agent runs nothing on YOLO.
 		if refused, proceed := s.startsOnYolo(o, item); refused {
-			return proceed
+			return true, proceed
 		}
 	}
-	sessionID := item.SessionID
-	if sessionID == "" {
-		// The request is recorded before it is sent: a lost answer or a restart
-		// then takes this request up instead of starting a second session.
-		inFlight, set := item.UnsureRequest, setOutcomeSession
-		if inFlight == "" {
-			// Nothing was sent yet, so a stop holds. One that was sent is taken up all the same: its session may be running.
-			inFlight, set = launch.RequestID, setUnlessStopped
+	return false, false
+}
+
+// prepareStaged fills the launch from the stage in hand and runs the stage's merge gates.
+// ok says the caller must return proceed now.
+func (r *outcomeRun) prepareStaged() (done, proceed, ok bool) {
+	s, ctx, uid, o, item := r.s, r.ctx, r.uid, r.o, r.item
+	launch := r.launch
+	stage := item.Stages[item.Stage]
+	stageLabel := stage.Label()
+	launch.SkillScope = "factory:" + o.ID + ":" + item.Key + ":" + strconv.Itoa(item.Stage)
+	launch.RequestID, launch.Tool, launch.Model, launch.Provider = stage.RequestID, stage.Tool, stage.Model, stage.Provider
+	launch.Yolo = stageYolo(o, stage)
+	for _, sk := range stage.SkillGuidance {
+		if sk.Mode == skillbuddy.ModeInstalled {
+			launch.InstalledSkills = append(launch.InstalledSkills, sk.Name)
 		}
-		change := set(item, "starting", "Starting the session…", &wrote, func(row *store.GafferOutcomeSession) { row.UnsureRequest, row.MergeHeldSince = inFlight, 0 })
-		if _, err := s.outcomeStep(uid, o.ID, func(o *store.GafferOutcome) bool {
-			wrote = false
-			for _, row := range o.Sessions {
-				// What is asked for now is still what the record asks for, and a merge is still wanted.
-				if row.Key == item.Key && item.UnsureRequest == "" && (launchRequest(row) != launch.RequestID ||
-					staged && item.Stages[item.Stage].Kind == "merge" && (!HeldAtMerge(*o, row) || !mergeWanted(*o, row))) {
-					return false
-				}
-			}
-			return change(o)
-		}); err != nil {
-			return false
+	}
+	prompt, fits := stagePrompt(o, item, item.Stage)
+	if !fits {
+		// Sent cut, a skill would reach the worker half told: the stage says why it did not start.
+		if item.Stage > 0 {
+			return true, r.fail("unfollowed", "The "+stageLabel+" stage was not started: its skills, instructions and acceptance criteria do not fit in one opening prompt. Remove a skill from the stage or shorten the criteria, then try again."), true
 		}
-		if !wrote {
-			// Stopped, sent back or changed by the person before anything was asked for: the record is read again.
-			return true
-		}
-		s.mu.Lock()
-		starter := s.starter
-		s.mu.Unlock()
-		if starter == nil {
-			return false
-		}
-		// ask makes one launch request. unknown says the answer tells nothing
-		// about whether a session started: the request reached the machine and
-		// no answer came back.
-		ask := func(request string) (id, dir string, err error, unknown bool) {
-			in := launch
-			in.RequestID = request
-			startCtx, cancel := context.WithTimeout(ctx, outcomeStartWait)
-			defer cancel()
-			id, dir, err = starter.StartOutcomeSession(startCtx, uid, in)
-			if err == nil {
-				return id, dir, nil, false
-			}
-			unknown = errors.Is(err, ErrLaunchUnknown) || startCtx.Err() != nil
-			return id, dir, err, unknown && s.launchSent(uid, agentID, request)
-		}
-		var started, workDir string
-		var err error
-		unsure, unknown := item.UnsureRequest, false
-		// launchedYolo is the approval mode the session in hand was started on.
-		launchedYolo := launch.Yolo
-		if unsure == launch.RequestID {
-			unsure = ""
-		}
-		if unsure != "" {
-			// An earlier launch was not answered and may have started its
-			// session all the same. Its request is asked again first: a session
-			// it started is taken up. A machine that cannot be reached now says
-			// nothing about it, so the request is kept.
-			started, workDir, err, unknown = ask(unsure)
-			if ctx.Err() != nil {
-				return false
-			}
-			if err != nil && !unknown {
-				// A request asked again with anything changed since (the person
-				// put the outcome on YOLO, say) is refused whether or not it
-				// started a session, so its record decides, not the refusal.
-				if op, opErr := s.store.TerminalOperationFor(uid, agentID, "create", unsure); opErr == nil && op.State != "failed" {
-					held, heldErr := s.store.TerminalSessionFor(uid, op.SessionID)
-					unplaced := held.WorktreePath == "" && op.Create != nil && op.Create.Worktree != ""
-					switch {
-					case heldErr == nil && unplaced && s.sessionRunning(uid, held.ID):
-						unknown, err = true, ErrFolderUnknown
-					case heldErr == nil && s.sessionRunning(uid, held.ID):
-						started, workDir, err, launchedYolo = held.ID, held.WorktreePath, nil, held.Yolo
-						if workDir == "" {
-							workDir = held.Dir
-						}
-					case heldErr != nil || !held.State.Closed():
-						unknown = true
-					default:
-						// It did start, and has ended since. That is not a launch
-						// that started nothing: a new session is started only when
-						// the person tries again, never in its place unasked.
-						state, note := "failed", "The session did start, and has ended since. Try again to start it afresh."
-						if staged && item.Stage > 0 {
-							state, note = "unfollowed", "The "+item.Stages[item.Stage].Label()+" stage did start, and its session has ended since. Try again to start it afresh."
-						}
-						after, stepErr := s.outcomeStep(uid, o.ID, setOutcomeSession(item, state, note, &wrote, func(row *store.GafferOutcomeSession) {
-							row.UnsureRequest = ""
-							// Nobody can tell what an ended merge session did, so its merge is approved again.
-							if staged && item.Stages[item.Stage].Kind == "merge" {
-								row.MergeApproved = false
-							}
-						}))
-						if stepErr == nil && wrote {
-							s.auditPipeline(after, item.Key)
-						}
-						return stepErr == nil
-					}
-				} else if opErr != nil {
-					unknown = s.launchSent(uid, agentID, unsure)
-				}
-			}
-			if err != nil && !unknown {
-				// That launch is known not to have started. The pipeline goes
-				// round again with nothing in flight, so the merge gate and
-				// balancing it was spared are run before anything new is sent.
-				_, stepErr := s.outcomeStep(uid, o.ID, setOutcomeSession(item, "starting", "Starting the session…", &wrote, func(row *store.GafferOutcomeSession) { row.UnsureRequest = "" }))
-				if stepErr == nil && !wrote {
-					stepErr = s.startedNothing(uid, o.ID, item.Key, unsure)
-				}
-				return stepErr == nil
-			}
-		}
-		if unsure == "" {
-			started, workDir, err, unknown = ask(launch.RequestID)
-			// A start refused because the agent did not confirm the chosen
-			// effort started nothing and sent no prompt. It is asked for again
-			// on the nearest lower level of the agent's chat, when the chat
-			// does not list the refused one, and then without an effort, on
-			// the agent's default, each time under a request of its own: the refused one stays refused on the machine, and is
-			// replaced on the stage before it is sent, so a restart sends the
-			// new request again and takes up what it started. A launch that
-			// asked for no effort is never asked for twice, unless its stage's
-			// effort was dropped already: the refusal is then the one recorded
-			// for its old request, answered again.
-			for err != nil && !unknown && staged && (launch.Effort != "" || droppedEffort) && errors.Is(err, ErrEffortNotOffered) && ctx.Err() == nil {
-				droppedEffort = false
-				_, instead := s.chatLacksEffort(uid, agentID, launch.Tool, launch.Effort)
-				fresh, idErr := newChatID()
-				if idErr != nil || !s.dropStageEffort(o, item.Key, item.Stage, item.Stages[item.Stage].Label(), launch, instead, fresh, "refused") {
-					break
-				}
-				launch.RequestID, launch.Effort = fresh, instead
-				started, workDir, err, unknown = ask(launch.RequestID)
-			}
-			if err != nil && !unknown {
-				// An error can come after the session started: reet's own, or a refusal of a request asked again.
-				// The launch's record decides, so that Try again takes that session up and starts no second one.
-				open, openErr := s.store.TerminalCreateOpenFor(uid, agentID, launch.RequestID)
-				unknown = open || openErr != nil
-			}
-			if unknown {
-				unsure = launch.RequestID
-			}
-		}
-		if ctx.Err() != nil {
-			// The same request ID is sent again after a restart, so a launch
-			// whose answer was lost is adopted, not repeated.
-			return false
-		}
-		if until, _ := ctx.Value(resumeUntil{}).(time.Time); errors.Is(err, ErrLaunchUnknown) && time.Now().Before(until) {
-			// The controller has just started and machines are still reconnecting:
-			// the launch is asked for again instead of being given up.
-			select {
-			case <-ctx.Done():
-				return false
-			case <-time.After(outcomeFollowEvery):
-			}
-			return true
-		}
-		if errors.Is(err, ErrLaunchUnknown) && unsure == "" && s.machineAway(o, item) != "" {
-			// The machine went away before this was sent: it waits for the machine, as it would have.
-			return true
-		}
-		if err != nil {
-			state, note := "failed", "Not started: "+clipBytes(err.Error(), 400)
-			if staged && item.Stage > 0 {
-				state, note = "unfollowed", "The "+item.Stages[item.Stage].Label()+" stage was not started: "+clipBytes(err.Error(), 400)
-			}
-			// A machine that is away is said to be, rather than in the words of a refusal that asks for a retry.
-			reason := clipBytes(err.Error(), 300)
-			if host := s.machineAway(o, item); host != "" {
-				reason = host + " is not connected."
-			} else if !strings.HasSuffix(reason, ".") {
-				reason += "."
-			}
-			asked := "The session"
-			if staged && item.Stage > 0 {
-				asked = "The " + item.Stages[item.Stage].Label() + " stage"
-			}
-			switch {
-			case unsure == launch.RequestID:
-				note = asked + " was asked for, and reet cannot tell whether it started: " + reason + " Check the machine once it can be reached: a session that did start is taken up, not started twice."
-			case unsure != "":
-				note = asked + " was not asked for again: " + reason + " reet cannot tell whether an earlier launch started it. Check the machine once it can be reached: a session that did start is taken up."
-			}
-			after, stepErr := s.outcomeStep(uid, o.ID, setOutcomeSession(item, state, note, &wrote, func(row *store.GafferOutcomeSession) {
-				row.UnsureRequest = unsure
-				// An approval was of the merge that was asked for. One known to
-				// have started nothing is asked again, so Try again waits at
-				// Ready to merge. A launch that may have started is taken up.
-				if staged && item.Stages[item.Stage].Kind == "merge" && unsure == "" {
-					row.MergeApproved = false
-				}
-			}))
-			if stepErr == nil && wrote {
-				s.auditPipeline(after, item.Key)
-			}
-			// Its record decides, not the error: a session may have started all the same.
-			if stepErr == nil && !wrote && unsure == "" && !s.launchSent(uid, agentID, launch.RequestID) {
-				stepErr = s.startedNothing(uid, o.ID, item.Key, launch.RequestID)
-			}
-			return stepErr == nil
-		}
-		sessionID = started
-		// The launch took a while. The session is put in Gaffer's care only if
-		// the pipeline is still the controller's to start and still asks for
-		// this launch. If the person stopped it meanwhile, their stop stands:
-		// the session is kept on the record, so it can be found and tried
-		// again, and nothing follows it.
-		kept, left := false, false
-		// The person may have put the outcome on YOLO, or taken it off, while
-		// this launch was in flight: the session then started on the old choice.
-		yoloNow := launch.Yolo
-		after, err := s.outcomeStep(uid, o.ID, func(o *store.GafferOutcome) bool {
-			kept, left = false, false
-			yoloNow = o.Yolo
-			if staged {
-				for _, row := range o.Sessions {
-					if row.Key == item.Key && item.Stage < len(row.Stages) {
-						yoloNow = stageYolo(*o, row.Stages[item.Stage])
-					}
-				}
-			}
-			for i := range o.Sessions {
-				row := &o.Sessions[i]
-				if row.Key != item.Key {
-					continue
-				}
-				request := row.RequestID
-				if len(row.Stages) > 0 && row.Stage < len(row.Stages) {
-					request = row.Stages[row.Stage].RequestID
-				}
-				if request != launch.RequestID || row.SessionID != "" {
-					return false
-				}
-				if controllerHolds(row.State) {
-					row.State, row.Note, kept = "starting", "Started. Putting it in Gaffer’s care…", true
-				} else {
-					row.State, row.Note, left = "unfollowed", "Started, but not followed: this outcome was stopped while its session was starting. Look after it from the floor.", true
-				}
-				row.SessionID, row.UpdatedAt, row.UnsureRequest = sessionID, time.Now().UnixMilli(), ""
-				if row.WorkDir == "" {
-					row.WorkDir = workDir
-				}
-				if row.Stage < len(row.Stages) {
-					row.Stages[row.Stage].SessionID, row.Stages[row.Stage].State, row.Stages[row.Stage].StartedAt = sessionID, "running", time.Now().UnixMilli()
-				}
-				return true
-			}
-			return false
-		})
-		if err != nil && !errors.Is(err, store.ErrNotFound) {
-			return false
-		}
-		if (kept || left) && yoloNow != launchedYolo {
-			s.mu.Lock()
-			setter, _ := s.starter.(SessionYolo)
-			s.mu.Unlock()
-			switched := false
-			if setter != nil {
-				setCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
-				switched = setter.SetOutcomeSessionYolo(setCtx, uid, sessionID, yoloNow) == nil
-				cancel()
-			}
-			s.audit(uid, "gaffer-session-yolo", map[string]any{"outcome": o.ID, "pipeline": item.Key, "session": sessionID, "on": yoloNow, "switched": switched, "reason": "The outcome's approvals were changed while this session was starting."})
-		}
-		if left {
+		return true, r.fail("failed", "Not started: the "+stageLabel+" stage's skills, instructions and acceptance criteria do not fit in one opening prompt. Remove a skill from the stage or shorten the criteria, then try again."), true
+	}
+	launch.Prompt = prompt
+	launch.Effort = stage.Effort
+	launch.Trust = o.Trust && (stage.Tool == "opencode" || stage.Tool == "antigravity")
+	// A custom stage's name can be long: the pipeline's title gives way so the whole stays a valid title.
+	launch.Title = clipBytes(item.Title, min(60, terminalproto.MaxTitleRunes-3-utf8.RuneCountInString(stageLabel))) + " · " + stageLabel
+	goal := StageGoal(o.Objective, item.Title, stage)
+	if commit := acceptedCommit(item); stage.Kind == "merge" && commit != "" {
+		goal += pinnedMerge(commit)
+	}
+	if stage.Part != "" {
+		// One part of a split stage: Gaffer follows it against the part's own brief.
+		launch.Title = partTitle(item.Title, stageLabel, stage.Part)
+		// The brief is clipped hard here so a long title, objective and part name cannot take the goal past the 2,000 bytes a goal may hold.
+		goal += "\nThis session does one part of the stage only, “" + clipBytes(stage.Part, 80) + "”: " + clipBytes(stage.Brief, 400) + " Hand over when this part is done; the stage's other parts are done in sessions of their own."
+	}
+	// The merge gate holds on every path into the merge stage, not only on
+	// a hand-over: a pipeline tried again at its merge stage, or one whose
+	// first stage is the merge, waits for the person like any other.
+	if stage.Kind == "merge" && awaitsDelivery(item) {
+		after, err := s.outcomeStep(uid, o.ID, setOutcomeSession(item, "delivery_review", deliveryWaitNote, &r.wrote, func(row *store.GafferOutcomeSession) { row.ReviewRevision++ }))
+		if err == nil && r.wrote {
 			s.auditPipeline(after, item.Key)
 		}
-		if !kept {
-			if !left {
-				// The outcome was deleted, or the pipeline asks for another
-				// launch by now: nothing refers to this session, so it is ended
-				// instead of being left to run with nobody looking.
-				s.endFinishedSession(ctx, o, item.Key, sessionID, "Its pipeline was stopped while the session was starting.")
+		return true, err == nil, true
+	}
+	waits := stage.Kind == "merge" && !item.MergeApproved && !MergesByItself(o, item)
+	// A merge that may not start now asks GitHub nothing meanwhile.
+	if stage.Kind == "merge" && !waits && item.SessionID == "" && item.UnsureRequest == "" {
+		if held, proceed := s.queueHeld(ctx, o, item); held {
+			return true, proceed, true
+		}
+		if note, resets := s.planUsedUp(o, item); note != "" {
+			return true, s.waitInLine(ctx, o, item, "plan", note, resets), true
+		}
+		// GitHub is asked about a held merge once every checksEvery; what the person does is still seen at every look.
+		if item.MergeHeldSince > 0 && time.Since(time.UnixMilli(item.MergeHeldSince)) > checksEvery && mergeAsked(ctx, item) {
+			return true, passOver(ctx, item.Key, outcomeFollowEvery), true
+		}
+	}
+	// A merge stage that already ran a session may have merged before it
+	// ended. A merge GitHub already has is not made again: the stage is
+	// recorded done and the pipeline moves on, with no approval to ask for.
+	// So may a person or another stage's agent have, once there is a pull
+	// request; one that still waits for its approval with none known asks
+	// nothing (reconcileReady does).
+	if stage.Kind == "merge" && (!waits || stage.StartedAt > 0 || item.PullNumber > 0) && item.SessionID == "" && item.UnsureRequest == "" {
+		if pull, elsewhere := s.mergedPull(ctx, o, item); pull != nil {
+			// Merged at a commit nobody accepted: it is not called accepted.
+			// The person reviews what merged; nothing is merged again.
+			if !acceptedAt(item, pull.HeadOID) {
+				after, err := s.outcomeStep(uid, o.ID, setOutcomeSession(item, "delivery_review", mergedUnreviewedNote(elsewhere), &r.wrote, func(row *store.GafferOutcomeSession) {
+					row.DeliveryAccepted, row.MergeApproved = false, false
+					row.ReviewRevision++
+				}))
+				if err == nil && r.wrote {
+					s.auditPipeline(after, item.Key)
+				}
+				return true, err == nil, true
+			}
+			at, now, merged := item.Stage, time.Now().UnixMilli(), false
+			after, err := s.outcomeStep(uid, o.ID, func(o *store.GafferOutcome) bool {
+				merged = false
+				for i := range o.Sessions {
+					row := &o.Sessions[i]
+					if row.Key != item.Key || row.Stage != at || at >= len(row.Stages) || row.SessionID != "" || row.UnsureRequest != "" || !controllerHolds(row.State) || row.SendBacks != item.SendBacks {
+						continue
+					}
+					row.Stages[at].State, row.Stages[at].EndedAt, row.Stages[at].ClosedBy = "done", now, "github"
+					row.Stages[at].Summary = clipBytes("Already merged on GitHub, so no merge session was started: "+pull.URL+elsewhere, maxHandoverBytes)
+					row.State, row.Note, row.UpdatedAt = "advancing", "Already merged on GitHub. Nothing was merged again."+elsewhere, now
+					merged = true
+					return true
+				}
+				return false
+			})
+			if err == nil && merged {
+				s.auditPipeline(after, item.Key)
+			}
+			return true, err == nil, true
+		}
+	}
+	if waits {
+		return true, r.fail("ready_to_merge", mergeWaitNote(item)), true
+	}
+	// What merges is what was accepted, as GitHub has it now. A commit that
+	// arrived after the acceptance, criteria reworded since, or a pull
+	// request that a conflict, a check, a review thread or a reviewer now
+	// holds back:
+	// the delivery goes back to the person, and so does the merge approval.
+	// A pipeline with no criteria is held on the required checks alone.
+	if stage.Kind == "merge" && item.SessionID == "" && item.UnsureRequest == "" {
+		if stands, note, wait, feedback := s.acceptedStillStands(ctx, o, item); wait {
+			// Checks still running: the acceptance stands and the merge waits for them.
+			// Its place on the machine goes to another pipeline meanwhile.
+			if item.Note != note || item.Place != "" || item.MergeHeldSince == 0 {
+				if _, err := s.outcomeStep(uid, o.ID, setOutcomeSession(item, item.State, note, &r.wrote, func(row *store.GafferOutcomeSession) {
+					row.Place = ""
+					if row.MergeHeldSince == 0 {
+						row.MergeHeldSince = time.Now().UnixMilli()
+					}
+				})); err != nil {
+					return true, false, true
+				}
+			}
+			return true, passOver(ctx, item.Key, outcomeFollowEvery), true
+		} else if !stands && len(item.Criteria) == 0 {
+			// No acceptance to undo: the merge goes back to the person, its approval taken back.
+			after, err := s.outcomeStep(uid, o.ID, setOutcomeSession(item, "ready_to_merge", note, &r.wrote, func(row *store.GafferOutcomeSession) {
+				row.MergeApproved = false
+			}))
+			if err == nil && r.wrote {
+				s.auditPipeline(after, item.Key)
+			}
+			return true, err == nil, true
+		} else if !stands {
+			// What the worker can put right goes back to the work, within
+			// the send-back limit; anything else, or past it, to the person.
+			if s.gateSendsBack(uid, o, item, feedback) {
+				return true, true, true
+			}
+			if len(feedback) > 0 && item.SendBacks >= maxSendBacks {
+				note = strings.TrimSuffix(note, "Nothing merges until you accept the delivery again.") + "It has been sent back " + strconv.Itoa(item.SendBacks) + " times, the most it is sent back without you. " + sendBackHistory(item) + "Nothing merges until you accept the delivery again."
+			}
+			after, err := s.outcomeStep(uid, o.ID, setOutcomeSession(item, "delivery_review", note, &r.wrote, func(row *store.GafferOutcomeSession) {
+				row.DeliveryAccepted, row.MergeApproved = false, false
+				row.ReviewRevision++
+			}))
+			if err == nil && r.wrote {
+				s.auditPipeline(after, item.Key)
+			}
+			return true, err == nil, true
+		}
+	}
+	// A stage about to start runs on its backup when its first choice's
+	// plan is running low and the backup's has more left. A launch that
+	// was asked for and not answered is left on what it was asked on.
+	if item.SessionID == "" && item.UnsureRequest == "" {
+		if next, changed := s.balanceStage(o, item, stage); changed {
+			at := item.Stage
+			if _, err := s.outcomeStep(uid, o.ID, func(o *store.GafferOutcome) bool {
+				for i := range o.Sessions {
+					if row := &o.Sessions[i]; row.Key == item.Key && row.Stage == at && at < len(row.Stages) && row.Stages[at].RequestID == stage.RequestID {
+						row.Stages[at].Tool, row.Stages[at].Model, row.Stages[at].Effort, row.Stages[at].Provider = next.Tool, next.Model, next.Effort, next.Provider
+						row.Stages[at].First, row.Stages[at].Balanced = next.First, next.Balanced
+						row.Stages[at].Rebalanced = row.Stages[at].Rebalanced || next.Rebalanced
+						row.Stages[at].EffortNotOffered = next.EffortNotOffered
+						return true
+					}
+				}
+				return false
+			}); err != nil {
+				return true, false, true
+			}
+			stage = next
+			launch.Tool, launch.Model, launch.Provider, launch.Effort = stage.Tool, stage.Model, stage.Provider, stage.Effort
+			launch.Trust = o.Trust && (stage.Tool == "opencode" || stage.Tool == "antigravity")
+			if stage.Balanced != "" {
+				s.audit(uid, "gaffer-stage-balanced", map[string]any{"outcome": o.ID, "pipeline": item.Key, "stage": stage.Label(), "tool": stage.Tool, "reason": stage.Balanced})
+			}
+		}
+		// An effort the machine's last report says the agent does not offer
+		// is not asked for: the stage starts on the nearest lower level the
+		// agent lists, or on its default.
+		if item.SessionID == "" && item.UnsureRequest == "" {
+			if notOffered, instead := s.effortNotReported(uid, r.agentID, launch.Tool, launch.Model, launch.Effort); notOffered && s.dropStageEffort(o, item.Key, item.Stage, stage.Label(), launch, instead, "", "reported") {
+				if stage.EffortNotOffered == "" {
+					stage.EffortNotOffered = launch.Effort
+				}
+				launch.Effort, stage.Effort = instead, instead
+			}
+		}
+		r.droppedEffort = launch.Effort == "" && stage.EffortNotOffered != ""
+	}
+	r.launch, r.goal = launch, goal
+	return false, false, false
+}
+
+func (r *outcomeRun) launchSession() (sessionID string, done, proceed bool) {
+	s, ctx, uid, o, item := r.s, r.ctx, r.uid, r.o, r.item
+	launch, staged := r.launch, r.staged
+	agentID, droppedEffort := r.agentID, r.droppedEffort
+	// The request is recorded before it is sent: a lost answer or a restart
+	// then takes this request up instead of starting a second session.
+	inFlight, set := item.UnsureRequest, setOutcomeSession
+	if inFlight == "" {
+		// Nothing was sent yet, so a stop holds. One that was sent is taken up all the same: its session may be running.
+		inFlight, set = launch.RequestID, setUnlessStopped
+	}
+	change := set(item, "starting", "Starting the session…", &r.wrote, func(row *store.GafferOutcomeSession) { row.UnsureRequest, row.MergeHeldSince = inFlight, 0 })
+	if _, err := s.outcomeStep(uid, o.ID, func(o *store.GafferOutcome) bool {
+		r.wrote = false
+		for _, row := range o.Sessions {
+			// What is asked for now is still what the record asks for, and a merge is still wanted.
+			if row.Key == item.Key && item.UnsureRequest == "" && (launchRequest(row) != launch.RequestID ||
+				staged && item.Stages[item.Stage].Kind == "merge" && (!HeldAtMerge(*o, row) || !mergeWanted(*o, row))) {
+				return false
+			}
+		}
+		return change(o)
+	}); err != nil {
+		return "", true, false
+	}
+	if !r.wrote {
+		// Stopped, sent back or changed by the person before anything was asked for: the record is read again.
+		return "", true, true
+	}
+	s.mu.Lock()
+	starter := s.starter
+	s.mu.Unlock()
+	if starter == nil {
+		return "", true, false
+	}
+	// ask makes one launch request. unknown says the answer tells nothing
+	// about whether a session started: the request reached the machine and
+	// no answer came back.
+	ask := func(request string) (id, dir string, err error, unknown bool) {
+		in := launch
+		in.RequestID = request
+		startCtx, cancel := context.WithTimeout(ctx, outcomeStartWait)
+		defer cancel()
+		id, dir, err = starter.StartOutcomeSession(startCtx, uid, in)
+		if err == nil {
+			return id, dir, nil, false
+		}
+		unknown = errors.Is(err, ErrLaunchUnknown) || startCtx.Err() != nil
+		return id, dir, err, unknown && s.launchSent(uid, agentID, request)
+	}
+	var started, workDir string
+	var err error
+	unsure, unknown := item.UnsureRequest, false
+	// launchedYolo is the approval mode the session in hand was started on.
+	launchedYolo := launch.Yolo
+	if unsure == launch.RequestID {
+		unsure = ""
+	}
+	if unsure != "" {
+		// An earlier launch was not answered and may have started its
+		// session all the same. Its request is asked again first: a session
+		// it started is taken up. A machine that cannot be reached now says
+		// nothing about it, so the request is kept.
+		started, workDir, err, unknown = ask(unsure)
+		if ctx.Err() != nil {
+			return "", true, false
+		}
+		if err != nil && !unknown {
+			// A request asked again with anything changed since (the person
+			// put the outcome on YOLO, say) is refused whether or not it
+			// started a session, so its record decides, not the refusal.
+			if op, opErr := s.store.TerminalOperationFor(uid, agentID, "create", unsure); opErr == nil && op.State != "failed" {
+				held, heldErr := s.store.TerminalSessionFor(uid, op.SessionID)
+				unplaced := held.WorktreePath == "" && op.Create != nil && op.Create.Worktree != ""
+				switch {
+				case heldErr == nil && unplaced && s.sessionRunning(uid, held.ID):
+					unknown, err = true, ErrFolderUnknown
+				case heldErr == nil && s.sessionRunning(uid, held.ID):
+					started, workDir, err, launchedYolo = held.ID, held.WorktreePath, nil, held.Yolo
+					if workDir == "" {
+						workDir = held.Dir
+					}
+				case heldErr != nil || !held.State.Closed():
+					unknown = true
+				default:
+					// It did start, and has ended since. That is not a launch
+					// that started nothing: a new session is started only when
+					// the person tries again, never in its place unasked.
+					state, note := "failed", "The session did start, and has ended since. Try again to start it afresh."
+					if staged && item.Stage > 0 {
+						state, note = "unfollowed", "The "+item.Stages[item.Stage].Label()+" stage did start, and its session has ended since. Try again to start it afresh."
+					}
+					after, stepErr := s.outcomeStep(uid, o.ID, setOutcomeSession(item, state, note, &r.wrote, func(row *store.GafferOutcomeSession) {
+						row.UnsureRequest = ""
+						// Nobody can tell what an ended merge session did, so its merge is approved again.
+						if staged && item.Stages[item.Stage].Kind == "merge" {
+							row.MergeApproved = false
+						}
+					}))
+					if stepErr == nil && r.wrote {
+						s.auditPipeline(after, item.Key)
+					}
+					return "", true, stepErr == nil
+				}
+			} else if opErr != nil {
+				unknown = s.launchSent(uid, agentID, unsure)
+			}
+		}
+		if err != nil && !unknown {
+			// That launch is known not to have started. The pipeline goes
+			// round again with nothing in flight, so the merge gate and
+			// balancing it was spared are run before anything new is sent.
+			_, stepErr := s.outcomeStep(uid, o.ID, setOutcomeSession(item, "starting", "Starting the session…", &r.wrote, func(row *store.GafferOutcomeSession) { row.UnsureRequest = "" }))
+			if stepErr == nil && !r.wrote {
+				stepErr = s.startedNothing(uid, o.ID, item.Key, unsure)
+			}
+			return "", true, stepErr == nil
+		}
+	}
+	if unsure == "" {
+		started, workDir, err, unknown = ask(launch.RequestID)
+		// A start refused because the agent did not confirm the chosen
+		// effort started nothing and sent no prompt. It is asked for again
+		// on the nearest lower level of the agent's chat, when the chat
+		// does not list the refused one, and then without an effort, on
+		// the agent's default, each time under a request of its own: the refused one stays refused on the machine, and is
+		// replaced on the stage before it is sent, so a restart sends the
+		// new request again and takes up what it started. A launch that
+		// asked for no effort is never asked for twice, unless its stage's
+		// effort was dropped already: the refusal is then the one recorded
+		// for its old request, answered again.
+		for err != nil && !unknown && staged && (launch.Effort != "" || droppedEffort) && errors.Is(err, ErrEffortNotOffered) && ctx.Err() == nil {
+			droppedEffort = false
+			_, instead := s.chatLacksEffort(uid, agentID, launch.Tool, launch.Effort)
+			fresh, idErr := newChatID()
+			if idErr != nil || !s.dropStageEffort(o, item.Key, item.Stage, item.Stages[item.Stage].Label(), launch, instead, fresh, "refused") {
+				break
+			}
+			launch.RequestID, launch.Effort = fresh, instead
+			started, workDir, err, unknown = ask(launch.RequestID)
+		}
+		if err != nil && !unknown {
+			// An error can come after the session started: reet's own, or a refusal of a request asked again.
+			// The launch's record decides, so that Try again takes that session up and starts no second one.
+			open, openErr := s.store.TerminalCreateOpenFor(uid, agentID, launch.RequestID)
+			unknown = open || openErr != nil
+		}
+		if unknown {
+			unsure = launch.RequestID
+		}
+	}
+	if ctx.Err() != nil {
+		// The same request ID is sent again after a restart, so a launch
+		// whose answer was lost is adopted, not repeated.
+		return "", true, false
+	}
+	if until, _ := ctx.Value(resumeUntil{}).(time.Time); errors.Is(err, ErrLaunchUnknown) && time.Now().Before(until) {
+		// The controller has just started and machines are still reconnecting:
+		// the launch is asked for again instead of being given up.
+		select {
+		case <-ctx.Done():
+			return "", true, false
+		case <-time.After(outcomeFollowEvery):
+		}
+		return "", true, true
+	}
+	if errors.Is(err, ErrLaunchUnknown) && unsure == "" && s.machineAway(o, item) != "" {
+		// The machine went away before this was sent: it waits for the machine, as it would have.
+		return "", true, true
+	}
+	if err != nil {
+		state, note := "failed", "Not started: "+clipBytes(err.Error(), 400)
+		if staged && item.Stage > 0 {
+			state, note = "unfollowed", "The "+item.Stages[item.Stage].Label()+" stage was not started: "+clipBytes(err.Error(), 400)
+		}
+		// A machine that is away is said to be, rather than in the words of a refusal that asks for a retry.
+		reason := clipBytes(err.Error(), 300)
+		if host := s.machineAway(o, item); host != "" {
+			reason = host + " is not connected."
+		} else if !strings.HasSuffix(reason, ".") {
+			reason += "."
+		}
+		asked := "The session"
+		if staged && item.Stage > 0 {
+			asked = "The " + item.Stages[item.Stage].Label() + " stage"
+		}
+		switch {
+		case unsure == launch.RequestID:
+			note = asked + " was asked for, and reet cannot tell whether it started: " + reason + " Check the machine once it can be reached: a session that did start is taken up, not started twice."
+		case unsure != "":
+			note = asked + " was not asked for again: " + reason + " reet cannot tell whether an earlier launch started it. Check the machine once it can be reached: a session that did start is taken up."
+		}
+		after, stepErr := s.outcomeStep(uid, o.ID, setOutcomeSession(item, state, note, &r.wrote, func(row *store.GafferOutcomeSession) {
+			row.UnsureRequest = unsure
+			// An approval was of the merge that was asked for. One known to
+			// have started nothing is asked again, so Try again waits at
+			// Ready to merge. A launch that may have started is taken up.
+			if staged && item.Stages[item.Stage].Kind == "merge" && unsure == "" {
+				row.MergeApproved = false
+			}
+		}))
+		if stepErr == nil && r.wrote {
+			s.auditPipeline(after, item.Key)
+		}
+		// Its record decides, not the error: a session may have started all the same.
+		if stepErr == nil && !r.wrote && unsure == "" && !s.launchSent(uid, agentID, launch.RequestID) {
+			stepErr = s.startedNothing(uid, o.ID, item.Key, launch.RequestID)
+		}
+		return "", true, stepErr == nil
+	}
+	sessionID = started
+	// The launch took a while. The session is put in Gaffer's care only if
+	// the pipeline is still the controller's to start and still asks for
+	// this launch. If the person stopped it meanwhile, their stop stands:
+	// the session is kept on the record, so it can be found and tried
+	// again, and nothing follows it.
+	kept, left := false, false
+	// The person may have put the outcome on YOLO, or taken it off, while
+	// this launch was in flight: the session then started on the old choice.
+	yoloNow := launch.Yolo
+	after, err := s.outcomeStep(uid, o.ID, func(o *store.GafferOutcome) bool {
+		kept, left = false, false
+		yoloNow = o.Yolo
+		if staged {
+			for _, row := range o.Sessions {
+				if row.Key == item.Key && item.Stage < len(row.Stages) {
+					yoloNow = stageYolo(*o, row.Stages[item.Stage])
+				}
+			}
+		}
+		for i := range o.Sessions {
+			row := &o.Sessions[i]
+			if row.Key != item.Key {
+				continue
+			}
+			request := row.RequestID
+			if len(row.Stages) > 0 && row.Stage < len(row.Stages) {
+				request = row.Stages[row.Stage].RequestID
+			}
+			if request != launch.RequestID || row.SessionID != "" {
+				return false
+			}
+			if controllerHolds(row.State) {
+				row.State, row.Note, kept = "starting", "Started. Putting it in Gaffer’s care…", true
+			} else {
+				row.State, row.Note, left = "unfollowed", "Started, but not followed: this outcome was stopped while its session was starting. Look after it from the floor.", true
+			}
+			row.SessionID, row.UpdatedAt, row.UnsureRequest = sessionID, time.Now().UnixMilli(), ""
+			if row.WorkDir == "" {
+				row.WorkDir = workDir
+			}
+			if row.Stage < len(row.Stages) {
+				row.Stages[row.Stage].SessionID, row.Stages[row.Stage].State, row.Stages[row.Stage].StartedAt = sessionID, "running", time.Now().UnixMilli()
 			}
 			return true
 		}
+		return false
+	})
+	if err != nil && !errors.Is(err, store.ErrNotFound) {
+		return "", true, false
 	}
+	if (kept || left) && yoloNow != launchedYolo {
+		s.mu.Lock()
+		setter, _ := s.starter.(SessionYolo)
+		s.mu.Unlock()
+		switched := false
+		if setter != nil {
+			setCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+			switched = setter.SetOutcomeSessionYolo(setCtx, uid, sessionID, yoloNow) == nil
+			cancel()
+		}
+		s.audit(uid, "gaffer-session-yolo", map[string]any{"outcome": o.ID, "pipeline": item.Key, "session": sessionID, "on": yoloNow, "switched": switched, "reason": "The outcome's approvals were changed while this session was starting."})
+	}
+	if left {
+		s.auditPipeline(after, item.Key)
+	}
+	if !kept {
+		if !left {
+			// The outcome was deleted, or the pipeline asks for another
+			// launch by now: nothing refers to this session, so it is ended
+			// instead of being left to run with nobody looking.
+			s.endFinishedSession(ctx, o, item.Key, sessionID, "Its pipeline was stopped while the session was starting.")
+		}
+		return "", true, true
+	}
+	return sessionID, false, true
+}
+
+func (r *outcomeRun) followSession(sessionID string) bool {
+	s, ctx, uid, o, item := r.s, r.ctx, r.uid, r.o, r.item
+	staged, goal := r.staged, r.goal
 	unfollowed := func(reason string) bool {
-		return fail("unfollowed", "Started, but not followed: "+clipBytes(reason, 400)+" Look after it from the floor.")
+		return r.fail("unfollowed", "Started, but not followed: "+clipBytes(reason, 400)+" Look after it from the floor.")
 	}
 	c, err := s.CreateConversation(uid, ConversationInput{SessionID: sessionID, ProviderID: o.ProviderID})
 	if err != nil {
@@ -2642,13 +2709,13 @@ func (s *Service) runOutcomeSession(ctx context.Context, o store.GafferOutcome, 
 		if staged {
 			note = "The " + item.Stages[item.Stage].Label() + " stage is under way."
 		}
-		after, err := s.outcomeStep(uid, o.ID, setOutcomeSession(item, "following", note, &wrote, func(row *store.GafferOutcomeSession) {
+		after, err := s.outcomeStep(uid, o.ID, setOutcomeSession(item, "following", note, &r.wrote, func(row *store.GafferOutcomeSession) {
 			row.ConversationID = cid
 			if row.Stage < len(row.Stages) {
 				row.Stages[row.Stage].ConversationID = cid
 			}
 		}))
-		if err == nil && wrote {
+		if err == nil && r.wrote {
 			s.auditPipeline(after, item.Key)
 			// Staged or not, the session is asked what it is running.
 			s.checkStageChoice(ctx, o, item.Key, item.Stage, sessionID)
@@ -2662,7 +2729,7 @@ func (s *Service) runOutcomeSession(ctx context.Context, o store.GafferOutcome, 
 				}
 			}
 		}
-		if err == nil && !wrote {
+		if err == nil && !r.wrote {
 			// The person stopped the pipeline while its goal was being set: nothing follows it.
 			s.stopPipelineGoal(uid, cid, stoppedFollowingNote)
 		}

@@ -80,11 +80,15 @@ async function sendOsc52(send, page, payload, marker) {
 
 // A payload over the pane's 32 KiB frame limit has to arrive in paced frames,
 // exactly as the controller splits a large stream, or the connection resynchronises.
+// The pane also resynchronises when more than 256 KiB waits to be parsed, so each frame waits for the redraw that
+// follows the parsing of the one before it: a fixed pause overruns a slow page.
 async function sendLargeOsc52(send, page, payload, marker) {
   const sequence = `\x1b]52;${payload}\x07`
+  await page.evaluate(() => { window.__redraws = 0; new MutationObserver(() => window.__redraws++).observe(document.querySelector('.xterm-rows'), { childList: true, subtree: true }) })
   for (let offset = 0; offset < sequence.length; offset += 16 * 1024) {
+    const before = await page.evaluate(() => window.__redraws)
     await send(sequence.slice(offset, offset + 16 * 1024))
-    await page.waitForTimeout(5)
+    await page.waitForFunction(count => window.__redraws > count, before)
   }
   await send(`${marker}\r\n`)
   await expect.poll(() => page.locator('.xterm-rows').textContent()).toContain(marker)

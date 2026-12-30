@@ -85,7 +85,7 @@ two.
   reads the head from the machine again, recomputes the statuses, and applies the decision in one conditional write
   that re-checks the pipeline state and both revisions. Any difference is **409** with a `code`:
   `delivery_closed`, `delivery_changed`, `delivery_criteria_changed`, `delivery_head_changed`,
-  `delivery_head_unverified`, `delivery_request_reused`.
+  `delivery_head_unverified`, `delivery_request_reused`, `delivery_stopped`.
 - `requestId` (32 lowercase hex) makes a decision idempotent: the same request again returns the recorded decision,
   also after the pipeline has moved on; the same ID with different content is refused. Two reviewers deciding at once
   produce one decision and one `delivery_closed`.

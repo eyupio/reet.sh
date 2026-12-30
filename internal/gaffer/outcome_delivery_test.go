@@ -225,16 +225,17 @@ func TestAPipelineWithoutCriteriaNeverStopsForADeliveryReview(t *testing.T) {
 	if _, _, _, _, err := r.s.DecideDelivery(context.Background(), r.p.UserID, created.ID, "a", decisionFor(v, "accept", 1)); conflictCode(err) != "delivery_closed" {
 		t.Fatalf("a decision on a pipeline with no review: %v", err)
 	}
-	// Its merge is approved and started, the machine asked once, by the merge
-	// gate, for the project's required checks (MERGE-CHECKS-NO-CRITERIA-4C).
+	// Its merge is approved and started, the machine asked twice: whether it is
+	// already merged (MERGE-GAPS-4D), then by the merge gate for the project's
+	// required checks (MERGE-CHECKS-NO-CRITERIA-4C).
 	r.approveMerge(t, created.ID)
 	merge := r.piece(t, created.ID, func(p store.GafferOutcomeSession) bool {
 		return p.State == "following" && p.Stage == 2 && p.ConversationID != ""
 	})
 	r.s.stageHandedOver(r.p.UserID, merge.ConversationID, "Merged.", "gaffer")
 	r.piece(t, created.ID, func(p store.GafferOutcomeSession) bool { return p.State == "done" })
-	if r.starter.worked != 1 {
-		t.Fatalf("a pipeline without criteria had its machine asked %d times, want once at its merge", r.starter.worked)
+	if r.starter.worked != 2 {
+		t.Fatalf("a pipeline without criteria had its machine asked %d times, want twice at its merge", r.starter.worked)
 	}
 }
 
@@ -2546,7 +2547,7 @@ func TestAConflictThatIsNotResolvedStopsAtTheSendBackLimit(t *testing.T) {
 		back := r.piece(t, id, func(p store.GafferOutcomeSession) bool { return p.State == "delivery_review" })
 		r.startsNothingMore(t, launches)
 		if back.SendBacks != maxSendBacks || back.DeliveryAccepted || back.MergeApproved || back.Stages[3].StartedAt != 0 ||
-			!strings.HasPrefix(back.Note, "Delivery review. The pull request conflicts with its base branch “main”. Send it back, and say in your notes to merge the base branch in and resolve the conflict. It has been sent back 3 times") ||
+			!strings.HasPrefix(back.Note, "Delivery review. The pull request conflicts with its base branch “main”. Send it back, and its agent is told to resolve the conflict. It has been sent back 3 times") ||
 			!strings.Contains(back.Note, "by the merge gate: GitHub's pull request holds the merge back: the pull request conflicts with its base branch “main”.") {
 			t.Fatalf("at the limit: %+v", back)
 		}
@@ -2679,19 +2680,26 @@ func TestAnAcceptanceAndItsEvidenceOutliveTheTrim(t *testing.T) {
 // plan or design stage, which pushes nothing, is not told to put it right.
 func TestThePersonsSendBackSaysWhatGitHubHolds(t *testing.T) {
 	failing := func(p *terminalproto.InspectPull) { p.Checks[0].State, p.Threads.Open = "FAILURE", 1 }
-	const held = "GitHub's pull request holds the merge back: the check “test” fails on commit "
+	conflicting := func(p *terminalproto.InspectPull) { failing(p); p.Mergeable, p.Base = "CONFLICTING", "main" }
+	const held = "the check “test” fails on commit "
+	const conflict = "GitHub's pull request holds the merge back: the pull request conflicts with its base branch “main”"
 	for name, c := range map[string]struct {
 		stage string
 		pull  func(*terminalproto.InspectPull)
 		told  bool
+		// named is whether the conflict is.
+		named bool
 	}{
-		"to the code": {"code", failing, true},
-		"to the plan": {"plan", failing, false},
-		"all green":   {"code", func(*terminalproto.InspectPull) {}, false},
+		"to the code":              {"code", failing, true, false},
+		"to the plan":              {"plan", conflicting, false, false},
+		"all green":                {"code", func(*terminalproto.InspectPull) {}, false, false},
+		"conflict":                 {"code", conflicting, true, true},
+		"conflict alone":           {"code", func(p *terminalproto.InspectPull) { p.Mergeable, p.Base = "CONFLICTING", "main" }, false, true},
+		"conflict with auto-merge": {"code", func(p *terminalproto.InspectPull) { conflicting(p); p.AutoMerge = true }, true, false},
 		"at another commit": {"code", func(p *terminalproto.InspectPull) {
 			failing(p)
 			p.HeadOID = strings.Repeat("e", 40)
-		}, false},
+		}, false, false},
 	} {
 		t.Run(name, func(t *testing.T) {
 			r := outcomeFixture(t)
@@ -2715,9 +2723,161 @@ func TestThePersonsSendBackSaysWhatGitHubHolds(t *testing.T) {
 				if st.Kind != c.stage {
 					continue
 				}
-				if got := strings.Contains(st.SentBack, held+fixedHead[:12]) && strings.Contains(st.SentBack, "Put that right on this branch and push. Then answer each open review thread"); got != c.told || strings.Contains(st.SentBack, "GitHub's") != c.told || !strings.Contains(st.SentBack, "The reviewer's notes: Rename the header too.") {
+				if strings.Contains(st.SentBack, conflict) != c.named || strings.Contains(st.SentBack, " To resolve the conflict, "+conflictSteps+".") != c.named {
+					t.Fatalf("the conflict: told %q", st.SentBack)
+				}
+				if got := strings.Contains(st.SentBack, held+fixedHead[:12]) && strings.Contains(st.SentBack, "Put that right on this branch and push. Then answer each open review thread"); got != c.told || strings.Contains(st.SentBack, "GitHub's") != (c.told || c.named) || !strings.Contains(st.SentBack, "The reviewer's notes: Rename the header too.") {
 					t.Fatalf("told %q", st.SentBack)
 				}
+			}
+		})
+	}
+}
+
+// So does the plain Send back…, outside a delivery review: the person's reason first, then what GitHub holds.
+func TestAPlainSendBackSaysWhatGitHubHolds(t *testing.T) {
+	r := outcomeFixture(t)
+	r.s.StartGoalSupervisor()
+	id, _ := toReadyToMerge(t, r, deliveryInput(r, false))
+	r.setWork(prAt(func(p *terminalproto.InspectPull) {
+		p.Checks[0].State, p.Mergeable, p.Base = "FAILURE", "CONFLICTING", "main"
+	}))
+	o, err := r.s.SendPipelineBack(r.p.UserID, id, "a", "code", "Rename the header.")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "Sent back from the merge stage. Rename the header. GitHub's pull request holds the merge back: the pull request conflicts with its base branch “main” and the check “test” fails on commit " + fixedHead[:12] + ". Put that right on this branch and push. To resolve the conflict, " + conflictSteps + "."
+	if got := o.Sessions[0].Stages[0].SentBack; got != want {
+		t.Fatalf("told %q", got)
+	}
+	// A machine that does not answer leaves the person's own words, and the send-back goes through.
+	r = outcomeFixture(t)
+	r.s.StartGoalSupervisor()
+	id, _ = toReadyToMerge(t, r, deliveryInput(r, false))
+	r.setWork(func(string, bool) (terminalproto.InspectResult, error) {
+		return terminalproto.InspectResult{}, errors.New("offline")
+	})
+	if o, err = r.s.SendPipelineBack(r.p.UserID, id, "a", "code", "Rename the header."); err != nil || o.Sessions[0].Stages[0].SentBack != "Sent back from the merge stage. Rename the header." {
+		t.Fatalf("%v, %+v", err, o.Sessions[0].Stages[0])
+	}
+}
+
+// Sent back twice at once, by two tabs say, it is sent back once: the second finds it moved on while GitHub was read.
+func TestASendBackDuringAnothersReadIsRefused(t *testing.T) {
+	r := outcomeFixture(t)
+	r.s.StartGoalSupervisor()
+	id, launches := toReadyToMerge(t, r, deliveryInput(r, false))
+	r.s.beforeBackWrite = func() {
+		r.s.beforeBackWrite = nil
+		if _, err := r.s.SendPipelineBack(r.p.UserID, id, "a", "code", "The first."); err != nil {
+			t.Error(err)
+		}
+		r.piece(t, id, func(p store.GafferOutcomeSession) bool { return p.State == "following" && p.ConversationID != "" })
+	}
+	_, err := r.s.SendPipelineBack(r.p.UserID, id, "a", "code", "The second.")
+	r.startsNothingMore(t, launches+1)
+	if p := mustOutcome(t, r, id).Sessions[0]; err == nil || !strings.Contains(err.Error(), "has just moved on") || p.SendBacks != 1 || p.State != "following" {
+		t.Fatalf("%v, %+v", err, p)
+	}
+}
+
+// A stage run again in a new session while GitHub is read keeps that session: a send-back that ended only the one it first
+// saw would leave two agents at work in one folder.
+func TestAStageRunAgainDuringTheReadOfGitHubIsNotSentBack(t *testing.T) {
+	r := outcomeFixture(t)
+	r.s.StartGoalSupervisor()
+	created, err := r.s.CreateOutcome(r.p.UserID, pipelineInput(r, false))
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := created.ID
+	code := r.piece(t, id, func(p store.GafferOutcomeSession) bool { return p.State == "following" && p.ConversationID != "" })
+	r.settle(t, id)
+	g, err := r.st.GafferGoalFor(r.p.UserID, code.ConversationID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = r.st.ObserveGafferGoal(g, "needs_user", "Gaffer needs your decision. Read its latest review.", 0); err != nil {
+		t.Fatal(err)
+	}
+	r.s.beforeBackWrite = sync.OnceFunc(func() {
+		if _, err := r.s.RestartPipelineStage(r.p.UserID, id, code.Key, code.SessionID, mustOutcome(t, r, id).Revision); err != nil {
+			t.Error(err)
+		}
+		r.piece(t, id, func(p store.GafferOutcomeSession) bool {
+			return p.State == "following" && p.SessionID != code.SessionID
+		})
+	})
+	launches := len(r.starter.asked())
+	_, err = r.s.SendPipelineBack(r.p.UserID, id, code.Key, "code", "Rename the header.")
+	r.startsNothingMore(t, launches+1)
+	p := mustOutcome(t, r, id).Sessions[0]
+	if err == nil || !strings.Contains(err.Error(), "has just moved on") || p.SendBacks != 0 || p.State != "following" || !r.s.sessionRunning(r.p.UserID, p.SessionID) {
+		t.Fatalf("%v, %+v", err, p)
+	}
+}
+
+// A Stop pressed while GitHub is read for the person's send-back or decision stands: nothing sets the outcome going again.
+// Asked for again after the stop, it does, as it always has.
+func TestAStopDuringTheReadOfGitHubStands(t *testing.T) {
+	for _, kind := range []string{"plain", "send_back", "accept"} {
+		t.Run(kind, func(t *testing.T) {
+			r := outcomeFixture(t)
+			r.s.StartGoalSupervisor()
+			in := deliveryInput(r, false)
+			in.Sessions = append(in.Sessions, OutcomeSession{Title: "Docs", Prompt: "Write it up.", After: "Export API"})
+			created, err := r.s.CreateOutcome(r.p.UserID, in)
+			if err != nil {
+				t.Fatal(err)
+			}
+			id := created.ID
+			before := toReview(t, r, id)
+			act := func() error { return nil }
+			stop := func() {
+				if _, err := r.s.StopOutcome(r.p.UserID, id, mustOutcome(t, r, id).Revision); err != nil {
+					t.Error(err)
+				}
+			}
+			decision := decisionFor(r.evidenced(t, id, r.review(t, id), 100), "accept", 1)
+			if kind == "plain" {
+				if _, _, _, _, err := r.s.DecideDelivery(t.Context(), r.p.UserID, id, "a", decision); err != nil {
+					t.Fatal(err)
+				}
+				before = r.piece(t, id, func(p store.GafferOutcomeSession) bool { return p.State == "ready_to_merge" })
+				r.s.beforeBackWrite = sync.OnceFunc(stop)
+				act = func() error {
+					_, err := r.s.SendPipelineBack(r.p.UserID, id, "a", "code", "Rename the header.")
+					return err
+				}
+			} else {
+				decision.Decision, decision.Notes = kind, "Rename the header."
+				once := sync.OnceFunc(stop)
+				r.setWork(func(_ string, github bool) (terminalproto.InspectResult, error) {
+					if github {
+						once()
+					}
+					return baseWork(github, nil), nil
+				})
+				act = func() error {
+					_, _, _, _, err := r.s.DecideDelivery(t.Context(), r.p.UserID, id, "a", decision)
+					return err
+				}
+			}
+			launches := len(r.starter.asked())
+			err = act()
+			r.startsNothingMore(t, launches)
+			o := mustOutcome(t, r, id)
+			if p := o.Sessions[0]; err == nil || !strings.Contains(err.Error(), "was stopped") || o.State != "stopped" || p.State != before.State || p.SendBacks != 0 || len(p.Deliveries) != len(before.Deliveries) {
+				t.Fatalf("%v, outcome %s, %+v", err, o.State, p)
+			}
+			if kind != "plain" && conflictCode(err) != "delivery_stopped" {
+				t.Fatalf("code %q", conflictCode(err))
+			}
+			if err := act(); err != nil {
+				t.Fatalf("asked for after the stop: %v", err)
+			}
+			if o := mustOutcome(t, r, id); o.Sessions[0].State == before.State {
+				t.Fatalf("still %s", o.Sessions[0].State)
 			}
 		})
 	}

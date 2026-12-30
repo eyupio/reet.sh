@@ -6,7 +6,7 @@
   // retry after a lost answer, so an interrupted request is recorded once.
   import { onMount, tick, untrack, type Snippet } from 'svelte'
   import { ApiError, addGafferDeliveryEvidence, decideGafferDelivery, getGafferDelivery, setGafferDeliveryCriteria, type DeliveryCriterion, type DeliveryEvidence, type DeliveryReview, type GafferOutcome, type GafferOutcomeSession } from '../api'
-  import { changedAfterAccept, cleanCriteria, criteriaBlocker, deliveryAnchor, stageLabel } from '../gafferOutcome'
+  import { changedAfterAccept, cleanCriteria, criteriaBlocker, deliveryAnchor, gafferOff, REMOTE_OFF, stageLabel } from '../gafferOutcome'
   import { signalAttentionChanged } from '../attentionSignal'
   import { checkLabel, checkTone, safeInsightURL } from '../sessionInsights'
   import CriteriaEditor from './CriteriaEditor.svelte'
@@ -248,7 +248,7 @@
 <section class="delivery" id={anchor} aria-labelledby={`${uid}-title`}>
   <header class="top">
     <h3 id={`${uid}-title`} tabindex="-1" bind:this={heading}>Delivery review</h3>
-    {#if review}<span class="state" data-open={review.open}>{review.open ? piece.gafferUntil ? 'Waiting for checks' : 'Waiting for your decision' : review.accepted ? 'Accepted' : 'No decision waiting'}</span>{/if}
+    {#if review}<span class="state" data-open={review.open}>{review.open ? gafferOff(piece.note) ? REMOTE_OFF : piece.gafferUntil ? 'Waiting for checks' : 'Waiting for your decision' : review.accepted ? 'Accepted' : 'No decision waiting'}</span>{/if}
   </header>
 
   {#if !wanted}

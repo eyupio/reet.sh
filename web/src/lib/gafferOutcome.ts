@@ -632,7 +632,7 @@ export const stageOnYolo = (o: { yolo?: boolean; automation?: boolean }, stage: 
 
 export type TrackNode = { /** Unique in the pipeline: a split stage has one node for each part. */ key: string; kind: string; /** The part's name, for one part of a split stage. */ part: string; label: string; state: 'done' | 'running' | 'waiting' | 'pending' | 'failed'; tool: string; model: string; effort: string; source?: string; summary: string; /** Why the stage ran on its backup instead of its first choice; empty when it did not. */ balanced: string; /** Another model took over after a usage limit, rather than a backup for a low plan. */ usageFailover: boolean; /** The effort chosen for the stage when its agent did not offer it, so it started on `effort` (the nearest lower level offered) or, with that empty, on the agent's default; empty when nothing was dropped. */ effortNotOffered: string; moved: boolean; /** Gaffer closed the stage itself, on an outcome whose decisions it was given. */ auto: boolean; /** The agent that controls the outcome moved it on. */ controller: boolean; /** GitHub had already merged it, so the merge stage started nothing. */ merged: boolean; choice: StageChoice | null; /** The tier's name, empty for a stage with none, and the reason for it: Gaffer's assessment, or the work order's where `tierWhyFrom` says so. */ tier: string; tierWhy: string; tierWhyFrom: '' | 'work-order'; /** Why it did not move up a tier when it was sent back; empty when it moved, or would not have. */ tierHeld: string }
 type ChosenStage = { tool: string; model?: string; effort?: string; effortNotOffered?: string; tier?: string; tierWhy?: string; tierWhyFrom?: string; tierHeld?: string; balanced?: string; usageFailover?: boolean; appliedModel?: string; appliedEffort?: string; choiceCheck?: string; choiceNote?: string }
-type PipelinePiece = { state: string; gafferUntil?: number; mergeHeldSince?: number; unsureRequest?: string; sessionId?: string; sessionState?: string; stage?: number; stages?: (ChosenStage & { kind: string; part?: string; provider?: string; state: string; summary?: string; closedBy?: string })[] }
+type PipelinePiece = { state: string; note?: string; gafferUntil?: number; mergeHeldSince?: number; unsureRequest?: string; sessionId?: string; sessionState?: string; stage?: number; stages?: (ChosenStage & { kind: string; part?: string; provider?: string; state: string; summary?: string; closedBy?: string })[] }
 
 /** Whether a stage's agent, model and effort were applied, as the controller read it back from the machine. */
 export type StageChoice = { tone: 'good' | 'bad' | 'idle'; label: string; text: string }
@@ -662,7 +662,7 @@ export function track(piece: PipelinePiece): TrackNode[] {
     let state: TrackNode['state'] = stage.state === 'done' ? 'done' : 'pending'
     if (index === at && stage.state !== 'done') {
       // A launch reet could not confirm waits on the person to check it, not as a failure.
-      if (piece.state === 'delivery_review' && piece.gafferUntil) state = 'running'
+      if (piece.state === 'delivery_review' && piece.gafferUntil && !gafferOff(piece.note)) state = 'running'
       else if (piece.mergeHeldSince || piece.state === 'ready_to_merge' || piece.state === 'delivery_review' || piece.unsureRequest && (piece.state === 'failed' || piece.state === 'unfollowed') || piece.state === 'unfollowed' && !!piece.sessionId && piece.sessionState === 'running') state = 'waiting'
       else if (['failed', 'unfollowed', 'cancelled'].includes(piece.state)) state = 'failed'
       else if (['following', 'starting', 'advancing'].includes(piece.state)) state = 'running'
@@ -672,9 +672,15 @@ export function track(piece: PipelinePiece): TrackNode[] {
   })
 }
 
+/** Whether a delivery that was Gaffer's says that remote sessions are switched off, from the note's first words: nobody
+ *  can decide it until they are on. `gafferOffNote` in internal/gaffer/outcome_verify.go. */
+export const gafferOff = (note: string | undefined): boolean => (note ?? '').startsWith('Delivery review. Remote sessions are disabled on this controller')
+/** What such a delivery is called in place of "Waiting for checks". */
+export const REMOTE_OFF = 'Remote sessions off'
 /** One word for where a pipeline stands, for its badge. */
-export function pipelineStatus(piece: { state: string; gafferUntil?: number; mergeHeldSince?: number; sessionState?: string; unsureRequest?: string }, attention: boolean): { label: string; tone: 'good' | 'busy' | 'you' | 'bad' | 'idle' } {
+export function pipelineStatus(piece: { state: string; note?: string; gafferUntil?: number; mergeHeldSince?: number; sessionState?: string; unsureRequest?: string }, attention: boolean): { label: string; tone: 'good' | 'busy' | 'you' | 'bad' | 'idle' } {
   if (sessionLost(piece)) return { label: 'Needs you', tone: 'you' }
+  if (piece.state === 'delivery_review' && gafferOff(piece.note)) return { label: REMOTE_OFF, tone: 'idle' }
   if (piece.state === 'delivery_review' && piece.gafferUntil) return { label: 'Waiting for checks', tone: 'busy' }
   if (piece.state === 'delivery_review') return { label: 'Delivery review', tone: 'you' }
   if (piece.state === 'ready_to_merge') return { label: 'Ready to merge', tone: 'you' }

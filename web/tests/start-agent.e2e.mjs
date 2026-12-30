@@ -22,7 +22,7 @@ const A='connector-laptop000000001',B='connector-oldbox00000001',C='connector-sp
 const HOME_A='/home/dev',SITE='/home/dev/work/site'
 let authMode='accounts',viewer=false,machinesFail=false,theme='light',machineReads=0
 const account={yolo:true},folderProjects=[],sessions=[]
-let profileDefaults={},modelsFail=false,favourites=[],baseHold=null
+let profileDefaults={},modelsFail=false,favourites=[],baseHold=null,baseAnswer={base:'main',relation:'same',local:'a'.repeat(40),start:'a'.repeat(40)}
 const saveProjects=(...all)=>folderProjects.splice(0,Infinity,...all)
 const tmachines=[
  {agentId:A,host:'dev-laptop',ready:true,serverEnabled:true,capabilities:{protocolVersion:1,os:'linux',osUser:'dev',terminalEnabled:true,terminalControl:true,healthEnabled:true,readiness:'ready',launch:true,agentsV2:true,models:true,worktree:true,acpWorktree:true,with:true,browse:true,tools:['claude','codex','gemini','cline']}},
@@ -92,7 +92,7 @@ await page.route('**/api/**',async route=>{
  else if(path.endsWith('/command-history'))data={entries:[],sources:[],truncated:false,skipped:0}
  else if(path==='/api/v2/settings/yolo')data={allowed:account.yolo,changedBy:'Sam'}
  // The base check answers only while a check holds it, so the dialog can be looked at as it waits.
- else if(baseHold&&path===`/api/v2/machines/${A}/base-check`){await baseHold;data={base:'main',relation:'same',local:'a'.repeat(40),start:'a'.repeat(40)}}
+ else if(baseHold&&path===`/api/v2/machines/${A}/base-check`){await baseHold;if(baseAnswer.code)return route.fulfill({status:422,json:baseAnswer});data=baseAnswer}
  else{unmocked.push(`${method} ${path}`);return route.fulfill({status:404,json:{error:`Unmocked ${path}`}})}
  await route.fulfill({json:data})
 })
@@ -1425,6 +1425,27 @@ try{
  await p.project.selectOption(PROJECT_ID)
  await expect(d.getByText('Code for this worktree',{exact:true})).toBeVisible()
  await d.getByRole('button',{name:/GitHub’s latest/}).click()
+ // A base branch GitHub does not have is said before the start, which would be refused.
+ const answered=baseAnswer
+ baseHold=Promise.resolve();baseAnswer={base:'main',relation:'ahead',local:'a'.repeat(40),start:'a'.repeat(40)}
+ await d.getByRole('button',{name:'Check GitHub',exact:true}).click()
+ await expect(d.getByText('GitHub has no main yet, so there is no latest to start from. Choose This machine’s copy, or push the branch.')).toBeVisible()
+ baseAnswer={...baseAnswer,remote:'b'.repeat(40)}
+ await d.getByRole('button',{name:'Check again',exact:true}).click()
+ await expect(d.getByText('has commits GitHub doesn’t have. Starting from GitHub’s latest would leave them out.')).toBeVisible()
+ // A machine that could not compare them does not say that there is no remote: a last fetched copy may still start.
+ baseAnswer={base:'main',relation:'no_remote',local:'a'.repeat(40),start:'a'.repeat(40)}
+ await d.getByRole('button',{name:'Check again',exact:true}).click()
+ await expect(d.getByText('dev-laptop can’t compare main with GitHub: the folder may have no GitHub remote, or the machine no GitHub sign-in. GitHub’s latest is then only what was last fetched, if anything. This machine’s copy always starts.')).toBeVisible()
+ // A branch on neither side is refused with either choice.
+ baseAnswer={code:'base_missing',field:'base',error:'That branch isn\'t in the repository on dev-laptop.'}
+ await d.getByRole('button',{name:'Check again',exact:true}).click()
+ await expect(d.getByText('Couldn’t find main on dev-laptop or read it from GitHub, so a start is likely to be refused with either choice. Choose another base branch, or create this one on GitHub.')).toBeVisible()
+ await expect(d.getByText('Either choice still starts',{exact:false})).toHaveCount(0)
+ baseAnswer={code:'not_repo_root',field:'dir',error:'That folder isn\'t the top of a git repository.'}
+ await d.getByRole('button',{name:'Check again',exact:true}).click()
+ await expect(d.getByText('That folder isn\'t the top of a git repository. A start is likely to be refused with either choice.')).toBeVisible()
+ baseHold=null;baseAnswer=answered
  await p.pick('Claude Code')
  await p.prompt.fill('update the readme')
  const latestPosts=posts.length

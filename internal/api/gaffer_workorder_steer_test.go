@@ -2,6 +2,7 @@ package api
 
 import (
 	"encoding/json"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -200,11 +201,25 @@ func TestAHeldMergeIsSentBackOnlyWhileItIsHeld(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
+	// A pasted work order sends it back too, and says that it was read as held. A Tell still has no agent to go to.
 	code, _, body := checkWorkOrder(t, owner, srv, "---\nreet: work-order/1\ncontinues: "+o.ID+"\n---\n\n## Send back: Reports / exports / Code\n\nAgain.\n")
-	if code != 200 || !strings.Contains(body, "is waiting to merge, so it cannot be sent back from a pasted work order") {
+	if code != 200 || !strings.Contains(body, `"stageInHand":"merge","stageIndex":`+strconv.Itoa(at)+`,"heldMerge":true`) {
 		t.Fatalf("pasted: %d %s", code, body)
 	}
-	if code, body := back(); code != 200 {
+	code, _, body = checkWorkOrder(t, owner, srv, "---\nreet: work-order/1\ncontinues: "+o.ID+"\n---\n\n## Tell: Reports / exports\n\nHurry.\n")
+	if code != 200 || strings.Contains(body, `"heldMerge"`) || !strings.Contains(body, "it cannot be told") {
+		t.Fatalf("told: %d %s", code, body)
+	}
+	pasted := func(index int) (int, string) {
+		return gafferClient(t, owner, srv, "POST", "/api/v2/gaffer/outcomes/"+o.ID+"/sessions/a/back", `{"stage":"code","reason":"Again.","confirmed":true,"stageInHand":"merge","stageIndex":`+strconv.Itoa(index)+`,"heldMerge":true}`)
+	}
+	if code, body := pasted(at - 1); code != 409 {
+		t.Fatalf("another stage: %d %s", code, body)
+	}
+	if code, body := pasted(at); code != 200 {
 		t.Fatalf("held: %d %s", code, body)
+	}
+	if code, body := pasted(at); code != 409 || !strings.Contains(body, "The merge is no longer waiting") {
+		t.Fatalf("no longer held: %d %s", code, body)
 	}
 }

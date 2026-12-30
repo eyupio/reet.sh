@@ -178,6 +178,15 @@ still fits git's 255-byte branch limit. A project's base branch is what is
 prefixed; a project that saved none leaves the branch to the machine and gains
 no choice for that start.
 
+A branch that GitHub does not have yet has no latest to start from. The start is
+refused with `base_missing`, and the sentence says to push the branch or start
+from this machine's copy: a local branch of the same name is never used in its
+place unasked. **Check GitHub** under the choice says so before a start. It also
+says when the branch is neither on the machine nor readable from GitHub, so that
+a start is likely to be refused with either choice, and when the machine could
+not compare the two sides (no GitHub remote, or an ssh origin with no `gh`
+sign-in): GitHub's latest is then the last fetched commit, if there is one.
+
 If the add fails, the connector removes only what this same call created:
 `git worktree unlock <destination>`, then `git worktree remove --force
 <destination>` (only if git lists it; otherwise it removes the destination only if

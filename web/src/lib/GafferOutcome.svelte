@@ -886,7 +886,7 @@
     const rows: { label: string; ok: boolean; unsure?: boolean; said: string }[] = []
     const why = (e: unknown, fallback: string) => e instanceof Error && e.message ? e.message : fallback
     for (const one of steerOrder(ticked)) {
-      const seen = { stageInHand: one.stageInHand, ...(one.stageIndex !== undefined ? { stageIndex: one.stageIndex } : {}) }
+      const seen = { stageInHand: one.stageInHand, ...(one.stageIndex !== undefined ? { stageIndex: one.stageIndex } : {}), ...(one.heldMerge ? { heldMerge: one.heldMerge } : {}) }
       const label = steerLabel(one)
       try {
         if (one.kind === 'sendBack') {

@@ -123,6 +123,8 @@ func (p *Peer) lateTarget(request string) (WorktreeTarget, bool) {
 type WorktreeError struct {
 	Reason terminalproto.WorktreeReason
 	Detail string
+	// Base is the branch a refused create named to start from, if any.
+	Base string
 }
 
 func (e *WorktreeError) Error() string {

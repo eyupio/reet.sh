@@ -1078,6 +1078,10 @@ func (s *Service) outcomeView(o store.GafferOutcome) store.GafferOutcome {
 	}
 	for i := range o.Sessions {
 		piece := &o.Sessions[i]
+		// Nobody decides a delivery meanwhile, so it does not say that Gaffer waits for GitHub.
+		if piece.State == "delivery_review" && piece.GafferUntil > 0 && s.workerEnabled != nil && !s.workerEnabled() {
+			piece.Note = gafferOffNote
+		}
 		if !gafferDecides(o, *piece) {
 			piece.GafferUntil = 0
 		}
@@ -1549,6 +1553,7 @@ func setOutcomeSession(item store.GafferOutcomeSession, state, note string, wrot
 					return false
 				}
 				o.Sessions[i].State, o.Sessions[i].Note, o.Sessions[i].UpdatedAt = state, note, time.Now().UnixMilli()
+				o.Sessions[i].NoRoom = false // Only the wait for room sets it, in more.
 				if more != nil {
 					more(&o.Sessions[i])
 				}
@@ -1949,7 +1954,8 @@ func (s *Service) advancePipeline(ctx context.Context, o store.GafferOutcome, it
 	// A merge stage that already ran may have merged: its start asks GitHub
 	// first, and waits for the same approval when it has not. A pull request
 	// already merged some other way has no approval to ask for either.
-	if stage.Kind == "merge" && stage.StartedAt == 0 && !item.MergeApproved && !MergesByItself(o, item) && (item.PullNumber == 0 || s.mergedPull(ctx, o, item) == nil) {
+	merged := func() bool { pull, _ := s.mergedPull(ctx, o, item); return pull != nil }
+	if stage.Kind == "merge" && stage.StartedAt == 0 && !item.MergeApproved && !MergesByItself(o, item) && (item.PullNumber == 0 || !merged()) {
 		return set("ready_to_merge", mergeWaitNote(item), func(row *store.GafferOutcomeSession) { row.Stage = next })
 	}
 	if _, err := s.chatPrincipal(uid); err != nil {
@@ -2160,13 +2166,14 @@ func (s *Service) runOutcomeSession(ctx context.Context, o store.GafferOutcome, 
 		// ended. A merge GitHub already has is not made again: the stage is
 		// recorded done and the pipeline moves on, with no approval to ask for.
 		// So may a person or another stage's agent have, once there is a pull
-		// request; a first merge with none known asks nothing.
-		if stage.Kind == "merge" && (stage.StartedAt > 0 || item.PullNumber > 0) && item.SessionID == "" && item.UnsureRequest == "" {
-			if pull := s.mergedPull(ctx, o, item); pull != nil {
+		// request; one that still waits for its approval with none known asks
+		// nothing (reconcileReady does).
+		if stage.Kind == "merge" && (!waits || stage.StartedAt > 0 || item.PullNumber > 0) && item.SessionID == "" && item.UnsureRequest == "" {
+			if pull, elsewhere := s.mergedPull(ctx, o, item); pull != nil {
 				// Merged at a commit nobody accepted: it is not called accepted.
 				// The person reviews what merged; nothing is merged again.
 				if !acceptedAt(item, pull.HeadOID) {
-					after, err := s.outcomeStep(uid, o.ID, setOutcomeSession(item, "delivery_review", deliveryMergedUnreviewedNote, &wrote, func(row *store.GafferOutcomeSession) {
+					after, err := s.outcomeStep(uid, o.ID, setOutcomeSession(item, "delivery_review", mergedUnreviewedNote(elsewhere), &wrote, func(row *store.GafferOutcomeSession) {
 						row.DeliveryAccepted, row.MergeApproved = false, false
 						row.ReviewRevision++
 					}))
@@ -2184,8 +2191,8 @@ func (s *Service) runOutcomeSession(ctx context.Context, o store.GafferOutcome, 
 							continue
 						}
 						row.Stages[at].State, row.Stages[at].EndedAt, row.Stages[at].ClosedBy = "done", now, "github"
-						row.Stages[at].Summary = clipBytes("Already merged on GitHub, so no merge session was started: "+pull.URL, maxHandoverBytes)
-						row.State, row.Note, row.UpdatedAt = "advancing", "Already merged on GitHub. Nothing was merged again.", now
+						row.Stages[at].Summary = clipBytes("Already merged on GitHub, so no merge session was started: "+pull.URL+elsewhere, maxHandoverBytes)
+						row.State, row.Note, row.UpdatedAt = "advancing", "Already merged on GitHub. Nothing was merged again."+elsewhere, now
 						merged = true
 						return true
 					}
@@ -2305,8 +2312,9 @@ func (s *Service) runOutcomeSession(ctx context.Context, o store.GafferOutcome, 
 	if item.SessionID == "" && item.UnsureRequest == "" {
 		if active, err := s.store.ActiveGafferGoalsFor(uid); err == nil && active >= store.MaxActiveGafferGoals {
 			note := "Waiting for room: Gaffer follows at most " + strconv.Itoa(store.MaxActiveGafferGoals) + " sessions at once. This starts when one of them is finished, stopped or paused."
-			if item.Note != note {
+			if item.Note != note || !item.NoRoom {
 				if _, err := s.outcomeStep(uid, o.ID, setOutcomeSession(item, "waiting", note, &wrote, func(row *store.GafferOutcomeSession) {
+					row.NoRoom = true
 					if row.Place == "plan" {
 						row.Place, row.PlanResets = "waiting", 0
 					}

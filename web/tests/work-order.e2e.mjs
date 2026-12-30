@@ -41,6 +41,9 @@ const second={key:'b',title:'Export UI',prompt:'p',state:'following',note:'The r
 // A follow-up with a Send back and a Tell, and what the check answers for it (the grammar of TestWorkOrderSteering).
 const steerText=`---\nreet: work-order/1\ncontinues: ${oid}\n---\n\n## Send back: Export API / code\n\nThe permission check is missing.\n\n## Tell: Export UI\n\nUse the existing CSV writer in internal/export; do not add a dependency.\n`
 const steering=[{kind:'sendBack',pipelineKey:'a',pipelineTitle:'Export API',stage:'code',stageInHand:'code',stageIndex:0,text:'The permission check is missing.',line:6},{kind:'tell',pipelineKey:'b',pipelineTitle:'Export UI',stage:'',stageInHand:'review',stageIndex:1,text:'Use the existing CSV writer in internal/export; do not add a dependency.',line:10}]
+// The same, its first pipeline at a merge that has not started.
+const heldText=steerText.replace('The permission check is missing.','The held merge is wrong.')
+const heldSteering=steering.map((one,i)=>i?one:{...one,stageInHand:'merge',stageIndex:1,heldMerge:true,text:'The held merge is wrong.'})
 const steerWithPipeline=steerText+'\n## Pipeline: Export endpoint\n\nAdd the endpoint.\n'
 function fixture({machines=everyAgent,reportsProject=true,withOutcome=false,crew=savedCrew,crewFails=false,accountsFail=false,two=false,isolation=undefined,noYolo=false,onYolo=noYolo,yoloSetting={allowed:true,changedBy:'owner@example.test'}}={}){
   const box={checks:[],approved:[],added:[],others:[],options:[],revision:3,finished:false,calls:[],refuse:{}}
@@ -63,7 +66,7 @@ function fixture({machines=everyAgent,reportsProject=true,withOutcome=false,crew
       const {text}=r.postDataJSON();box.checks.push(text)
       const empty={order:null,problems:[],projectId:'',pathwayId:'',notes:[]}
       if(text.includes('## Tell: Export UI')&&text.includes('ambiguous'))return{...empty,problems:[{line:10,text:'This outcome has 2 pipelines called “Export UI”, so which one is meant cannot be told. Do this one on the Factory page.'}],steering:[]}
-      if(text.includes('## Tell:')){const {crew:_,...rest}=order;return{...empty,order:{...rest,objective:'',project:undefined,continues:oid,sessions:text.includes('## Pipeline:')?rest.sessions:[]},steering}}
+      if(text.includes('## Tell:')){const {crew:_,...rest}=order;return{...empty,order:{...rest,objective:'',project:undefined,continues:oid,sessions:text.includes('## Pipeline:')?rest.sessions:[]},steering:text===heldText?heldSteering:steering}}
       if(text.includes('continues: '+'f'.repeat(32)))return{...empty,order:{...order,crew:undefined,objective:'',project:undefined,continues:'f'.repeat(32)}}
       if(text.includes('pathway: Careful review'))return{...empty,order:{...order,crew:undefined,pathway:'Careful review'},projectId:'p-reports',pathwayId:'pw1'}
       if(text.includes('yolo: true'))return{...empty,problems:[{line:4,text:'The header has no “yolo” key. Use reet, objective, project, crew, pathway or continues.'}]}
@@ -1456,6 +1459,17 @@ try{
       await expect(result).toBeFocused()
       await expect(result.getByRole('listitem')).toHaveText(['✓Send code of “Export API” back Done. The controller is starting the code stage again, with your reason.'])
       void approve
+      expect(w.errors).toEqual([])
+    }finally{await w.context.close()}
+  }
+  // A merge read as held is sent back as held, so the server refuses it once the merge has started.
+  {
+    const {f,w,dialog}=await openSteer(1440,'light',heldText)
+    try{
+      await dialog.getByRole('checkbox',{name:'Tell “Export UI” · at review now',exact:true}).uncheck()
+      await dialog.getByRole('button',{name:'Approve 1 action',exact:true}).click()
+      await expect.poll(()=>f.box.calls.length).toBe(1)
+      expect(f.box.calls[0]).toEqual({kind:'back',key:'a',body:{stage:'code',reason:heldSteering[0].text,confirmed:true,stageInHand:'merge',stageIndex:1,heldMerge:true}})
       expect(w.errors).toEqual([])
     }finally{await w.context.close()}
   }

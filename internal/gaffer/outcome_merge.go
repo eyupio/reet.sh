@@ -2,6 +2,7 @@ package gaffer
 
 import (
 	"context"
+	"sync"
 	"time"
 
 	"github.com/eyupio/reet.sh/internal/store"
@@ -43,16 +44,21 @@ func (s *Service) reconcileMerged(ctx context.Context) {
 	s.reconcileReady(ctx)
 }
 
-// reconcileReady looks for a merge made by hand on one pipeline at Ready to merge, the one asked about longest ago, and
-// on each at most once every checksEvery: a machine reads one GitHub view at a time, and a merge just approved needs it too.
+// reconcileReady looks for a merge made by hand on one pipeline at Ready to merge a machine, the one asked about longest
+// ago, and on each at most once every checksEvery: a machine reads one GitHub view at a time, and a merge just approved
+// needs it too. The machines are asked side by side, so that one that is slow holds up no other.
 func (s *Service) reconcileReady(ctx context.Context) {
 	rows, err := s.store.ReadyGafferOutcomes()
 	if err != nil || ctx.Err() != nil {
 		return
 	}
-	asked, oldest, next := map[string]time.Time{}, time.Now().Add(-checksEvery), ""
-	var outcome store.GafferOutcome
-	var item store.GafferOutcomeSession
+	type look struct {
+		at   time.Time
+		id   string
+		o    store.GafferOutcome
+		item store.GafferOutcomeSession
+	}
+	asked, due, next := map[string]time.Time{}, time.Now().Add(-checksEvery), map[string]look{}
 	for _, o := range rows {
 		if o.State == "stopped" {
 			continue
@@ -66,16 +72,19 @@ func (s *Service) reconcileReady(ctx context.Context) {
 			}
 			id := o.ID + " " + piece.Key
 			asked[id] = s.readyAsked[id]
-			if asked[id].Before(oldest) {
-				oldest, next, outcome, item = asked[id], id, o, piece
+			machine, _, _ := o.MachineFor(piece)
+			if first, ok := next[machine]; asked[id].Before(due) && (!ok || asked[id].Before(first.at)) {
+				next[machine] = look{asked[id], id, o, piece}
 			}
 		}
 	}
 	s.readyAsked = asked
-	if next != "" {
-		asked[next] = time.Now()
-		s.reconcilePipeline(ctx, outcome, item)
+	var wg sync.WaitGroup
+	for _, one := range next {
+		asked[one.id] = time.Now()
+		wg.Go(func() { s.reconcilePipeline(ctx, one.o, one.item) })
 	}
+	wg.Wait()
 }
 
 // reconcilePipeline asks GitHub about one pipeline and records its merge.
@@ -85,7 +94,9 @@ func (s *Service) reconcilePipeline(ctx context.Context, o store.GafferOutcome, 
 		s.rememberPull(o, piece, head.pull)
 	}
 	if pull := mergedHead(head); pull != nil {
-		s.completeMerged(ctx, o, piece, pull)
+		s.completeMerged(ctx, o, piece, pull, "")
+	} else if pull, at := mergedElsewhere(head, piece); pull != nil && piece.State == "ready_to_merge" {
+		s.completeMerged(ctx, o, piece, pull, at)
 	}
 }
 
@@ -113,8 +124,9 @@ func (s *Service) rememberPull(o store.GafferOutcome, item store.GafferOutcomeSe
 
 // completeMerged records the merge on the pipeline and ends the session it
 // has. Only the one write that still sees the pipeline as it was read moves
-// it, so a repeated or concurrent reconciliation does nothing twice.
-func (s *Service) completeMerged(ctx context.Context, o store.GafferOutcome, item store.GafferOutcomeSession, pull *terminalproto.InspectPull) {
+// it, so a repeated or concurrent reconciliation does nothing twice. elsewhere
+// says where it merged when that is not the commit its folder is at.
+func (s *Service) completeMerged(ctx context.Context, o store.GafferOutcome, item store.GafferOutcomeSession, pull *terminalproto.InspectPull, elsewhere string) {
 	uid, id, key := o.OwnerID, o.ID, item.Key
 	session, conversation := item.SessionID, item.ConversationID
 	now := time.Now().UnixMilli()
@@ -122,6 +134,7 @@ func (s *Service) completeMerged(ctx context.Context, o store.GafferOutcome, ite
 	if pull.URL == "" {
 		why = "The pull request was merged on GitHub."
 	}
+	why += elsewhere
 	wrote := false
 	after, err := s.outcomeStep(uid, id, func(o *store.GafferOutcome) bool {
 		wrote = false
@@ -179,7 +192,7 @@ func (s *Service) completeMerged(ctx context.Context, o store.GafferOutcome, ite
 				row.DeliveryAccepted, row.MergeApproved = false, false
 				row.ReviewRevision++
 				row.Stage = last
-				row.State, row.Note, row.UpdatedAt = "delivery_review", deliveryMergedUnreviewedNote, now
+				row.State, row.Note, row.UpdatedAt = "delivery_review", mergedUnreviewedNote(elsewhere), now
 				wrote = true
 				return true
 			}

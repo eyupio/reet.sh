@@ -149,6 +149,10 @@ test('a delivery Gaffer still decides is at work, not in Waiting for you, and sa
   const [item] = f.factoryItems([{ id: 'o1', objective: 'Ship it', projectId: 'p1', sessions: [waits] }], new Map())
   assert.deepEqual([item.section, item.kind, item.chip, item.why, item.need], ['working', 'checking', 'Waiting for checks', said, undefined])
   assert.equal(item.nodes[2].state, 'running')
+  // With remote sessions switched off nobody waits for a check.
+  const why = 'Remote sessions are disabled on this controller, so neither you nor Gaffer can decide this delivery until they are on again. Nothing merges meanwhile.'
+  const [off] = f.factoryItems([{ id: 'o1', objective: 'Ship it', projectId: 'p1', sessions: [{ ...waits, note: `Delivery review. ${why}` }] }], new Map())
+  assert.deepEqual([off.section, off.chip, off.why, off.nodes[2].state], ['working', 'Remote sessions off', why, 'waiting'])
   // It waits for the person from when it became theirs, not from when the verify stage's goal closed.
   const [theirs] = f.factoryItems([{ id: 'o1', objective: 'Ship it', projectId: 'p1', sessions: [{ ...waits, gafferUntil: undefined, conversationId: 'c', updatedAt: 9000 }] }], new Map([['c', { goal: { state: 'completed', updatedAt: 1000 }, attention: false }]]))
   assert.deepEqual([theirs.section, theirs.kind, theirs.chip, theirs.since], ['waiting', 'delivery', 'Delivery review', 9000])

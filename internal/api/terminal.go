@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"slices"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/coder/websocket"
@@ -346,6 +347,16 @@ func (s *server) terminalSessions(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, 200, map[string]any{"sessions": sessions, "starts": s.startsListed(uid, asked)})
 }
+
+// baseMissingSentence is why a start from base was refused on host. origin/<name> is GitHub's own branch, as a start from
+// GitHub's latest names it (isolatedBase): the machine may well have a branch of that name, and is not started from it unasked.
+func baseMissingSentence(base, host string) string {
+	if name, ok := strings.CutPrefix(base, "origin/"); ok {
+		return "“" + name + "” could not be read from GitHub on " + host + ", so nothing was started. Push that branch if GitHub does not have it yet, or start from this machine's copy."
+	}
+	return "That branch isn't in the repository on " + host + "."
+}
+
 func (s *server) terminalCreate(w http.ResponseWriter, r *http.Request) {
 	var in terminalLaunch
 	if !terminalJSON(w, r, &in) {
@@ -502,7 +513,7 @@ func (s *server) terminalCreateError(w http.ResponseWriter, err error, uid int64
 	case errors.Is(err, terminalbroker.ErrWorktreeRefused):
 		var refusal *terminalbroker.WorktreeError
 		if errors.As(err, &refusal) && refusal.Reason == terminalproto.WorktreeBaseMissing {
-			writeErrCode(w, http.StatusUnprocessableEntity, "base_missing", "base", "That branch isn't in the repository on "+s.machineHost(uid, agent)+".", "")
+			writeErrCode(w, http.StatusUnprocessableEntity, "base_missing", "base", baseMissingSentence(refusal.Base, s.machineHost(uid, agent)), "")
 			return
 		}
 		writeWorktreeRefusal(w, err, worktreeCreating)

@@ -298,7 +298,7 @@ var runMemberSentences = func() map[string]string {
 		"launch_tool_too_old":       "Update that agent on that machine to use that option.",
 		"tool_unavailable":          "reet doesn't start this agent yet.",
 		"project_moved":             "That project was removed, or moved to another machine or folder, since this start. Start it again from the rail.",
-		"base_missing":              "That branch isn't in the repository on that machine.",
+		"base_missing":              baseMissingSentence("", "that machine"),
 	}
 	for _, r := range worktreeRefusals {
 		out[r.code] = r.sentence
@@ -306,8 +306,11 @@ var runMemberSentences = func() map[string]string {
 	return out
 }()
 
-// memberSentence is runMemberSentence, naming the agent for a version refusal.
+// memberSentence is runMemberSentence, naming the agent for a version refusal and the branch GitHub does not have.
 func memberSentence(m store.RunMember) string {
+	if m.State == store.RunMemberFailed && m.Code == "base_missing" {
+		return baseMissingSentence(m.Base, "that machine")
+	}
 	if m.State == store.RunMemberFailed && m.Code == "launch_tool_too_old" {
 		return "Update " + terminalproto.ToolName(m.Tool) + " on that machine to use that option."
 	}

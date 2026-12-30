@@ -42,6 +42,15 @@ func TestCreateBaseMissingSentence(t *testing.T) {
 	if status != 422 || out["code"] != "base_missing" || !strings.Contains(out["error"].(string), "That branch isn't in the repository on ") {
 		t.Fatalf("%d %v", status, out)
 	}
+	// A start from GitHub's latest is refused for want of GitHub's branch: the machine may have one of that name, which it is not started from unasked.
+	// Asked again under the same request, it is told the same.
+	again := launchBody(f.agent.ID, terminalbroker.ID(), map[string]any{"tool": "claude", "dir": "/home/tester/reet", "worktree": "1123456789abcdef0123456789abcdef", "project": "reet", "base": "origin/release/2.0"})
+	for range 2 {
+		status, out, _ = f.create(t, again)
+		if says, _ := out["error"].(string); status != 422 || out["code"] != "base_missing" || out["field"] != "base" || !strings.HasPrefix(says, "“release/2.0” could not be read from GitHub on ") || !strings.HasSuffix(says, ", so nothing was started. Push that branch if GitHub does not have it yet, or start from this machine's copy.") {
+			t.Fatalf("%d %v", status, out)
+		}
+	}
 }
 func TestLaunchAuditCarriesEffortBaseYolo(t *testing.T) {
 	caps := launchCaps("cline")

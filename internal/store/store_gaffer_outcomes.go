@@ -317,6 +317,9 @@ type GafferOutcomeSession struct {
 	// waited for what GitHub says (a check still running, say). A read gives it
 	// only once that has taken so long that the person should look.
 	MergeHeldSince int64 `json:"mergeHeldSince,omitempty"`
+	// NoRoom is set while the pipeline waits for a microVM place, or for Gaffer
+	// to have room to follow another session: it starts nothing yet.
+	NoRoom bool `json:"noRoom,omitempty"`
 	// VerifyRounds counts the times the verify stage sent this delivery back
 	// by itself; past a limit it stops for the person instead.
 	VerifyRounds int `json:"verifyRounds,omitempty"`
@@ -804,9 +807,9 @@ func (s *Store) CreateGafferOutcomeFor(uid int64, o GafferOutcome) (GafferOutcom
 	}
 	defer tx.Rollback()
 	// An outcome whose pipelines only wait, for their turn on the machine, for
-	// another pipeline, for a plan to reset or for GitHub at their merge, starts nothing yet: it is one of the queue,
+	// another pipeline, for a plan to reset, for room or for GitHub at their merge, starts nothing yet: it is one of the queue,
 	// which has a limit of its own. One that moves on keeps its old mergeHeldSince for a moment, and counts.
-	const parked = `(COALESCE(json_extract(value,'$.place'),'') IN('waiting','after','plan') OR json_extract(value,'$.state') IN('starting','waiting') AND COALESCE(json_extract(value,'$.mergeHeldSince'),0)>0)`
+	const parked = `(COALESCE(json_extract(value,'$.place'),'') IN('waiting','after','plan') OR json_extract(value,'$.state') IN('starting','waiting') AND (COALESCE(json_extract(value,'$.mergeHeldSince'),0)>0 OR COALESCE(json_extract(value,'$.noRoom'),0)))`
 	var starting, open int
 	if err = tx.QueryRow(`SELECT COUNT(*),COALESCE(SUM(NOT EXISTS(SELECT 1 FROM json_each(gaffer_outcomes.data,'$.sessions') WHERE `+parked+`)
  OR EXISTS(SELECT 1 FROM json_each(gaffer_outcomes.data,'$.sessions') WHERE json_extract(value,'$.state') IN('starting','advancing','waiting') AND NOT `+parked+`)),0)

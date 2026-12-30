@@ -1,6 +1,6 @@
 // The Factory page's list: every pipeline of every outcome, sorted into what waits for the person, what is working and
 // what is finished. Pure, so the page only draws it.
-import { stageKey, stageOnYolo, track, waitingDecisions } from '../gafferOutcome'
+import { gafferOff, REMOTE_OFF, stageKey, stageOnYolo, track, waitingDecisions } from '../gafferOutcome'
 import type { Need, TrackNode } from '../gafferOutcome'
 
 export type FactorySection = 'waiting' | 'working' | 'finished'
@@ -151,7 +151,7 @@ export function factoryItems(records: ListRecord[], goals: ReadonlyMap<string, L
         : piece.note ?? ''
       items.push({
         id: `${record.id}.${piece.key}`, sessionId: piece.sessionId ?? '', outcomeId: record.id, key: piece.key, title: piece.title, objective: record.objective, projectId: record.projectId,
-        index: index + 1, of: record.sessions.length, section: SECTIONS[kind], kind, chip: decision?.kind === 'usage_limit' ? 'Usage limit' : decision?.need.problem ? 'Review failed' : forMachine ? `Waiting for ${host}` : kind === 'queued' && piece.place === 'plan' ? 'Waiting for its plan' : forChecks ? 'Waiting for checks' : CHIPS[kind],
+        index: index + 1, of: record.sessions.length, section: SECTIONS[kind], kind, chip: decision?.kind === 'usage_limit' ? 'Usage limit' : decision?.need.problem ? 'Review failed' : forMachine ? `Waiting for ${host}` : kind === 'queued' && piece.place === 'plan' ? 'Waiting for its plan' : forChecks ? gafferOff(piece.note) ? REMOTE_OFF : 'Waiting for checks' : CHIPS[kind],
         why,
         ...(decision ? { need: controller ? { why: decision.need.why, choices: QUIET_CHOICES } : decision.need } : kind === 'unwatched' ? { need: { ...UNWATCHED, why } } : kind === 'blocked' ? { need: { why, choices: BLOCKED } } : {}),
         ...(controller ? { controller } : {}),

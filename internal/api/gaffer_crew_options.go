@@ -233,7 +233,7 @@ func crewNotes(crew map[string]gaffer.WorkOrderMember, options []crewOption, lin
 			if at >= 0 {
 				levels, said = options[at].levels[one.Model]
 			}
-			if said && one.Effort != "" && !slices.Contains(levels, one.Effort) {
+			if said && terminalproto.CrewEffortWord(one.Effort) && !slices.Contains(levels, one.Effort) {
 				// An effort the agent does not offer either is a problem already (crewMemberProblems).
 				if !options[at].EffortsListed || slices.Contains(options[at].Efforts, one.Effort) {
 					note := "the machine's list gives " + one.Model + " these efforts: " + strings.Join(levels, ", ") + ". “" + one.Effort + "” is not one, so the stage starts on the nearest lower level, or on the agent's default."

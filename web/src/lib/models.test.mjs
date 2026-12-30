@@ -167,6 +167,15 @@ test('a list names its models, keeps to the source in force and gives each model
   assert.deepEqual(modelEfforts(levels, listed, 'cline-pass/flash'), [''])
   assert.deepEqual(modelEfforts(levels, listed, 'older'), levels)
   assert.deepEqual(modelEfforts(levels, null, 'any'), levels)
+  // A chat offers what the model lists, though the chat describes one shorter list for every model.
+  const deep = { ...listed, models: [{ id: 'deep', provider: '', efforts: ['low', 'max'] }, { id: 'plain', provider: '', efforts: [] }] }
+  assert.deepEqual(modelEfforts(['', 'low', 'medium', 'high'], deep, 'deep', true), ['', 'low', 'max'])
+  assert.deepEqual(modelEfforts(['low', 'medium', 'high'], deep, 'deep', true), ['low', 'max'])
+  assert.deepEqual(modelEfforts(['', 'low', 'medium', 'high'], deep, 'deep'), ['', 'low'])
+  assert.deepEqual(modelEfforts(['', 'low'], deep, 'plain', true), [''])
+  assert.deepEqual(modelEfforts(['', 'low'], deep, 'unlisted', true), ['', 'low'])
+  // A chat with no effort setting, or on a machine that cannot start on one, still has none.
+  assert.deepEqual(modelEfforts([''], deep, 'deep', true), [''])
 })
 
 test('providers, deduplication and recent models', () => {

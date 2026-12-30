@@ -154,7 +154,7 @@
     }
   })
   const onMachines = (tool: string): boolean | null => machines ? machines.some(m => !!structuredAgent(m.capabilities, tool)) : null
-  const offered = (tool: string, model = ''): string[] | null | undefined => machinesFailed ? null : !machines ? undefined : onMachines(tool) ? modelEfforts(effortUnion(machines.map(m => reportedEfforts(tool, m.capabilities))), models[tool], model.trim()) : null
+  const offered = (tool: string, model = ''): string[] | null | undefined => machinesFailed ? null : !machines ? undefined : onMachines(tool) ? modelEfforts(effortUnion(machines.map(m => reportedEfforts(tool, m.capabilities))), models[tool], model.trim(), true) : null
 
   // The edits. Each goes through pathways.ts; refusals are said in the live region and returned to the caller.
   // Cleared first, so the same sentence twice is still read out twice.

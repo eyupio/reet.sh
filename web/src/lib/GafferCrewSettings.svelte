@@ -84,7 +84,7 @@
   // The levels the machines report for the agent: undefined while they are being read, null when nothing is known for
   // it (the read failed, or no machine runs it, the account having none included), so the start levels are offered.
   // Narrowed to the levels the chosen model takes, where a machine says which.
-  const offeredEfforts = (id: string, model: string): string[] | null | undefined => machinesFailed ? null : !machines ? undefined : onMachines(id) ? modelEfforts(effortUnion(machines.map(one => reportedEfforts(id, one.capabilities))), models[id], model.trim()) : null
+  const offeredEfforts = (id: string, model: string): string[] | null | undefined => machinesFailed ? null : !machines ? undefined : onMachines(id) ? modelEfforts(effortUnion(machines.map(one => reportedEfforts(id, one.capabilities))), models[id], model.trim(), true) : null
   const failedLine = $derived(machinesFailed && used.some(id => modelsFailed[id])
     ? 'Your machines and their models could not be read: efforts are not checked against them, and Other… takes a model’s name. You can still save your crew.'
     : machinesFailed ? 'Your machines could not be read, so efforts are not checked against them. You can still save your crew.'

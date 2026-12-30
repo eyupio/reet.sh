@@ -32,7 +32,7 @@
   const tools = $derived(CATALOGUE.filter(agent =>
     agent.id === stoppedTool || structuredAgent(machine?.capabilities, agent.id) && (!record.yolo || agent.yolo) && (record.trust || agent.id !== 'antigravity')))
   // A chat's levels as this machine reports them, for the chosen model; one it does not report is never offered.
-  const efforts = $derived(modelEfforts(reportedEfforts(tool, machine?.capabilities), listOf(offered[tool]), model.trim()))
+  const efforts = $derived(modelEfforts(reportedEfforts(tool, machine?.capabilities), listOf(offered[tool]), model.trim(), true))
   $effect(() => { if (!efforts.includes(effort)) effort = '' })
   const ready = $derived(!!model.trim() && !validateModel(model) && !(tool === stoppedTool && model.trim() === stoppedModel))
 

@@ -605,6 +605,7 @@ func TestAStageAsksForTheLevelsItsModelTakes(t *testing.T) {
 	}{
 		"only the model lists it":                  {[]string{"low", "medium"}, []string{"low", "high"}, "high", nil, []string{"high"}},
 		"only the chat lists it":                   {[]string{"low", "high"}, []string{"low"}, "high", nil, []string{"low"}},
+		"a level the list never carries":           {[]string{"minimal", "low"}, []string{"low", "high"}, "minimal", nil, []string{"minimal"}},
 		"a model that takes none":                  {[]string{"low", "high"}, []string{}, "high", nil, []string{""}},
 		"a model the list says nothing of":         {[]string{"low", "medium"}, nil, "high", nil, []string{"medium"}},
 		"the live chat takes what its list says":   {[]string{"low", "medium"}, []string{"low", "medium", "high", "xhigh"}, "xhigh", []string{"high", "xhigh"}, []string{"xhigh", "medium"}},

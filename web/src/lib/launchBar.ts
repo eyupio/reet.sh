@@ -65,7 +65,7 @@ const takesEffort = (id: string): boolean => agentOf(id)?.effort === true
 export function effortsFor(choice: LaunchChoice, hosts: (string | undefined)[], machines: LaunchMachine[], list: MachineModels | null = null): string[] {
   const caps = (host: string | undefined) => machines.find(m => m.agentId === host)?.capabilities
   return modelEfforts(choice.chat === true ? launchEfforts(choice.agent, caps(hosts[0]), true)
-    : effortChoices(choice.agent, hosts.length > 0 && hosts.every(host => caps(host)?.effortLevels === true)), list, cleanModel(choice.model))
+    : effortChoices(choice.agent, hosts.length > 0 && hosts.every(host => caps(host)?.effortLevels === true)), list, cleanModel(choice.model), choice.chat === true)
 }
 /**
  * The effort a choice can carry. A chat sends one only when its own descriptor offers that value, so a project or

@@ -115,7 +115,10 @@ func (s *Service) effortNotReported(uid int64, agentID, tool, model, effort stri
 		if slices.Contains(levels, effort) {
 			return false, ""
 		}
-		return true, nearestEffort(effort, levels)
+		// The machine's list carries only the levels reet starts an agent on, so its silence on another ("minimal") says nothing.
+		if terminalproto.CrewEffortWord(effort) {
+			return true, nearestEffort(effort, levels)
+		}
 	}
 	return s.chatLacksEffort(uid, agentID, tool, effort)
 }

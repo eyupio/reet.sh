@@ -5,7 +5,7 @@
 import { onMount, tick } from 'svelte'
 import { addGafferPipelineStage, changeGafferPipelineStage, listModelFavourites, removeGafferPipelineStage, setGafferStageMode, type GafferOutcome } from '../api'
 import { allModels, chatControls, chatToolName, structuredAgent, terminalMachines, type TerminalMachine } from '../terminal/api'
-import { CHAT_AGENTS, effortLabel } from '../catalogue'
+import { CATALOGUE, CHAT_AGENTS, effortLabel } from '../catalogue'
 import { reportedEfforts } from '../terminal/launchOptions'
 import { agentOptionLabel, crewEffortChoices, crewModelNote, effortUnion, mergeMachineModels, offeredEfforts } from '../crewChoices'
 import { defaultTier, runMode, runModeLabel, stageChoice, stageName, tierLabel } from '../gafferOutcome'
@@ -77,10 +77,11 @@ const liveLevels = $derived(here && tool === (stage?.tool ?? '') ? effortUnion([
 // for it is then unknown rather than none, so the start levels are offered; the controller starts the stage on the nearest level offered.
 // What the machines say of the chosen model narrows both, except the session's own levels on the model it is running.
 const offered = (tool: string, model: string): readonly string[] | null | undefined => {
-  const of = (levels: readonly string[]) => modelEfforts(levels, models[tool], model.trim())
+  if (CATALOGUE.find(agent => agent.id === tool)?.chatEffort === false) return []
+  const of = (levels: readonly string[], chat = false) => modelEfforts(levels, models[tool], model.trim(), chat)
   const reported = machineEfforts(tool)
   if (reported && !reported.length && !liveLevels.length && !here) return null
-  return offeredEfforts(reported && of(reported), model === (stage?.model ?? '') ? liveLevels : of(liveLevels))
+  return offeredEfforts(reported && of(reported, true), model === (stage?.model ?? '') ? liveLevels : of(liveLevels))
 }
 
 let busy = $state(false), notice = $state(''), bad = $state(false)

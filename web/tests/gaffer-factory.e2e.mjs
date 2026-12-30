@@ -584,6 +584,38 @@ try {
       expect(box.added).toEqual([{revision:9,confirmed:true,sessions:[{title:'Changelog entry',prompt:'Add a changelog entry. Do not merge.',stages:[{kind:'code',tool:'codex',model:'',tier:'standard'},{kind:'pr',tool:'codex',model:'',tier:'light',backup:{tool:'codex',model:'gpt-small'}}]}]}])
     } finally { await w.context.close() }
   }
+  // A backup on an agent no tier starts on has that agent's models, and the levels the chosen model takes, though the
+  // agent's chat describes a shorter list.
+  {
+    const box={writes:[],merges:[],reviews:[],added:[],retries:[],moved:[],modes:[],told:[],back:[],who:[]}
+    const lone={...structuredClone(outcomes[0]),revision:9,report:{text:'Nothing covers the changelog.',at:now,model:'gaffer-model',inputTokens:1,outputTokens:1,usageReported:true,proposals:[{title:'Changelog entry',prompt:'Add a changelog entry. Do not merge.',why:'No pipeline covers it.',stages:['code','pr']}]}}
+    lone.sessions.length=3
+    const chat=(tool,adapter,values)=>({tool,adapter,state:'available',options:[{id:'effort',category:'thought_level',values}]})
+    const two=[{agentId:'a1',host:'workshop',ready:true,capabilities:{...machines[0].capabilities,acpAgents:[chat('claude','claude-agent-acp',['low','high']),chat('antigravity','agy',['low','medium','high'])]}}]
+    const listed={claude:[{id:'sonnet',provider:''}],antigravity:[{id:'gemini-deep',provider:'',name:'Gemini Deep',efforts:['low','max']},{id:'gemini-plain',provider:'',name:'Gemini Plain',efforts:[]}]}
+    const routes={...routesFor(box),'/api/v2/gaffer/outcomes':{outcomes:[lone]},'/api/v2/terminal/machines':{machines:two},'/api/v2/gaffer/crew':{...savedCrew,crew:{heavy:{},standard:{},light:{}}},
+      '/api/v2/machines/a1/models':request=>({state:'listed',models:listed[new URL(request.url()).searchParams.get('tool')],more:false,source:'list',version:'1',fetchedAt:now,checkedAt:now,reason:'',sentence:''})}
+    const w=await openWorkspace(browser,{width:1280,height:1000,terminalMachines:machines,routes})
+    watch(w,box)
+    try {
+      const page=w.page
+      await page.goto(base+'/factory')
+      const detail=page.getByRole('region',{name:'Export button',exact:true})
+      await expect(detail.getByRole('heading',{name:'Export button',level:2,exact:true})).toBeVisible()
+      const report=detail.locator('details.row').filter({has:page.locator('summary .label').getByText('Gaffer’s report',{exact:true})})
+      if(await report.getAttribute('open')===null)await report.locator('summary').click()
+      await report.getByRole('button',{name:'Add 1 pipeline',exact:true}).click()
+      const add=page.getByRole('dialog',{name:'Add “Changelog entry”?',exact:true})
+      await add.locator('details.crew > summary').click()
+      await add.getByRole('combobox',{name:'Standard backup agent for Changelog entry',exact:true}).selectOption('antigravity')
+      const model=add.getByRole('combobox',{name:'Standard backup model for Changelog entry',exact:true}),effort=add.getByRole('combobox',{name:'Standard backup effort for Changelog entry',exact:true})
+      await expect(model.locator('option',{hasText:'Gemini Deep'})).toHaveCount(1)
+      await model.selectOption('gemini-deep')
+      await expect(effort.locator('option')).toHaveText(['Default effort','Low','Max'])
+      await model.selectOption('gemini-plain')
+      await expect(effort.locator('option')).toHaveText(['No effort setting'])
+    } finally { await w.context.close() }
+  }
   // From the list itself, on a phone: a running pipeline's card links to its session, a finished outcome's card puts it
   // away, and several finished outcomes go in one press.
   {

@@ -79,7 +79,7 @@
   const modelTargetKey = $derived(agentId && tool ? `${agentId}\u0000${tool}` : '')
   const modelMachine = $derived(modelKey === modelTargetKey ? modelRead : null)
   const modelShown = $derived(cleanModel(model) ? modelNamed(modelMachine, cleanModel(model)) : { name: 'Agent default', id: '' })
-  const efforts = $derived.by(() => modelEfforts(launchEfforts(tool, machine?.capabilities, rules.chat), modelMachine, cleanModel(model)))
+  const efforts = $derived.by(() => modelEfforts(launchEfforts(tool, machine?.capabilities, rules.chat), modelMachine, cleanModel(model), rules.chat))
   const takesEffort = $derived(efforts.length > 1)
   // The default effort fills only where this start and model take it, and comes back when they do again. An untouched
   // form stays untouched.

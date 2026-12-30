@@ -310,7 +310,7 @@
  // Any model value the picker gives is sent as chosen; a project/account default needs no static hint.
  const model = $derived(modelChoice === OTHER ? cleanModel(modelOther) : cleanModel(modelChoice))
  const signInHint = $derived(machine && signIns?.agentId === machine.agentId && chosenTool ? startHint(accountFor(signIns.answer, chosenTool), toolName(chosenTool), machine.host, model) : '')
- const effortOptions = $derived.by(() => modelEfforts(launchEfforts(chosenTool, machine?.capabilities, structured), modelMachine, model))
+ const effortOptions = $derived.by(() => modelEfforts(launchEfforts(chosenTool, machine?.capabilities, structured), modelMachine, model, structured))
  const effortError = $derived(effort && !effortOptions.includes(effort) ? `Choose an effort ${launchEfforts(chosenTool, machine?.capabilities, structured).includes(effort) ? 'this model takes' : 'offered by this machine'}, or Agent default.` : '')
  // Said when there is something to say: an effort was chosen, or none can be.
  const effortWhy = $derived(structured && (effort || effortOptions.length === 1) ? effortHelp(chosenTool, machine?.capabilities, true, effortOptions) : '')

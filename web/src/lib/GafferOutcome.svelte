@@ -491,7 +491,7 @@
   })
   // Every session here is a chat, so the efforts are the agent's own thinking levels as this machine reports them.
   // A level this machine does not report is never carried: the controller starts the stage on the agent's default effort.
-  const efforts = (id: string, model = '') => modelEfforts(reportedEfforts(id, machine?.capabilities), listOf(modelsFor(id)), model.trim())
+  const efforts = (id: string, model = '') => modelEfforts(reportedEfforts(id, machine?.capabilities), listOf(modelsFor(id)), model.trim(), true)
   // The billing source a role's model is chosen for: only where the machine carries one.
   const sourceOf = (one: { source?: string }) => machine?.capabilities?.acpProvider ? one.source ?? '' : ''
   // The effort a crew role asked for (saved, or typed) and the machine does not report: it is cleared above, and kept here so the plan can say so.

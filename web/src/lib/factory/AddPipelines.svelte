@@ -106,7 +106,7 @@
   // What this machine offers is known once it has been read with its capabilities. Until then (or when the read failed,
   // or the outcome's machine is gone) the start levels are offered and every effort is sent as chosen: the controller
   // starts a stage on the agent's default effort by itself when its effort is not offered.
-  const efforts = (id: string, model = '') => modelEfforts(known ? reportedEfforts(id, machine?.capabilities) : ['', ...START_EFFORTS], listOf(offered[id]), model.trim())
+  const efforts = (id: string, model = '') => modelEfforts(known ? reportedEfforts(id, machine?.capabilities) : ['', ...START_EFFORTS], listOf(offered[id]), model.trim(), true)
   // The levels a select shows: a chosen level is kept in view while nothing is known about it.
   const shown = (id: string, model: string, chosen: string | undefined) => !known && chosen && !efforts(id, model).includes(chosen) ? [...efforts(id, model), chosen] : efforts(id, model)
   const effortChoice = (id: string, model: string, level: string) => effortLabel(level) || ( efforts(id, model).length < 2 ? 'No effort setting' : 'Default effort')
@@ -156,8 +156,9 @@
     for (const [key, one] of Object.entries(picked)) if (one.effort && !efforts(one.tool, one.model).includes(one.effort)) picked[key] = { ...one, effort: '' }
   })
   $effect(() => {
-    for (const id of new Set(proposals.flatMap(item => usedTools(item.title)))) {
-      if (!id || id in offered) continue
+    // The pipeline's own agent and the backups chosen here have pickers too, whether or not a tier starts on them.
+    for (const id of new Set([...proposals.flatMap(item => [choice(item.title).tool, ...usedTools(item.title)]), ...Object.values(picked).map(one => one.tool)])) {
+      if (!id || id === 'crew' || id in offered) continue
       offered[id] = 'reading'
       void machineModels(record.agentId, id, life.signal).then(found => { offered[id] = found }).catch(() => { offered[id] = null /* suggestions and Other still work */ })
     }

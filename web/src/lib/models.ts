@@ -309,9 +309,12 @@ export function effortChoices(tool: string, more = false): string[] {
 }
 
 /** The levels a chosen model takes, narrowed from what the surface could offer (`levels`, with '' for the agent's own).
- *  A model the machine says nothing about keeps them all; one that takes none keeps only ''. */
-export function modelEfforts(levels: readonly string[], machine: Pick<MachineModels, 'models'> | null | undefined, model: string): string[] {
+ *  A model the machine says nothing about keeps them all; one that takes none keeps only ''. In a `chat` that takes an
+ *  effort the model's own list wins, as it does on the controller: the chat's description is one list for every model, so
+ *  it can lack a level this one has (OpenCode describes none, Antigravity stops at high). */
+export function modelEfforts(levels: readonly string[], machine: Pick<MachineModels, 'models'> | null | undefined, model: string, chat = false): string[] {
   const efforts = machine?.models?.find(entry => entry.id === model)?.efforts
+  if (chat && efforts && levels.some(Boolean)) return [...levels.filter(level => !level), ...efforts]
   return efforts ? levels.filter(level => !level || efforts.includes(level)) : [...levels]
 }
 

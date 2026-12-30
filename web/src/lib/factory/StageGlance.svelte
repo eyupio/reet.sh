@@ -57,7 +57,7 @@
     if (!machines) return crewEffortChoices({ offered: undefined, saved })
     const supporting = machines.filter(machine => structuredAgent(machine.capabilities, tool))
     const agent = supporting.length ? effortUnion(supporting.map(machine => reportedEfforts(tool, machine.capabilities))) : null
-    return crewEffortChoices({ offered: agent && modelEfforts(agent, list, model), agent, saved })
+    return crewEffortChoices({ offered: agent && modelEfforts(agent, list, model, true), agent, saved })
   })
 
   let busy = $state(''), yoloAsked = $state(false)

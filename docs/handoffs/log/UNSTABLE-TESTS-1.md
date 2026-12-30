@@ -20,9 +20,9 @@ the continuing time limit (#1442), the figures of a delivery (#1445 and #1455), 
 log and dates only, `TestTerminalRolloutFlagAndSecureOriginFailClosed` (#1439).
 
 **Not solved.** A pane that is still opening after 5 s: the pages were slow, not stuck, but what stalled them is not known. No
-wait was lengthened. `navigation` and `terminal-compose` could not be made to fail and are past their dates: the owner decides
-whether they stay. The rows about the browser itself stalling (`home`, `phone-zoom`, `compact-work-items`, `start-agent`)
-were not looked at.
+wait was lengthened. `navigation` and `terminal-compose` could not be made to fail and are in no CI log since 10 December, so
+the owner had their rows removed on 30 December: add them back if either fails again. The rows about the browser itself
+stalling (`home`, `phone-zoom`, `compact-work-items`, `start-agent`) were not looked at.
 
 **Known, not changed.** Several steps of the `desks` panes suite wait 0.7 s and then read the last save, so a save answered 0.3 s
 late or more fails them. None has failed in CI.

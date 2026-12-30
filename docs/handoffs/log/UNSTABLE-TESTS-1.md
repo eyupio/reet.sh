@@ -1,4 +1,4 @@
-## UNSTABLE-TESTS-1: Six unstable tests are fixed or explained, and CI keeps enough to explain the rest (30 December 2026)
+## UNSTABLE-TESTS-1: Seven unstable tests are fixed or explained, and CI keeps enough to explain the rest (30 December 2026)
 
 The list was checked against the log of every job that failed since 10 December. Some rows that said "once" had failed two
 or three times. Each fix was made to fail on demand first, and somebody else then undid it, saw it fail and put it back.
@@ -13,6 +13,9 @@ or three times. Each fix was made to fail on demand first, and somebody else the
 - **`TestDeskPaneRestoredAfterTmuxServerEnds`.** A tmux server asked to end leaves a child that holds its socket for a moment,
   and the next server met it and gave up. The test now kills it outright, as a reboot does. The service starts tmux again
   by itself, so reet was not affected.
+- **`terminal-palette`, Enter straight after typing.** Not on the list: it failed once, on this pull request. A fault in the
+  page. Enter pressed before the saved commands and sessions were read found nothing to open and was dropped, and the right
+  row then appeared, chosen. It is now kept until they are read; typing on takes it back. The suite holds the read to show it.
 - **`scripts/run-browser-suites.sh`** prints the last 200 browser calls of a failed suite, not 25.
 
 **Fixed before this, now confirmed:** the stale reopen (#1316), the command bar's suggestions (#1403), the shell's sizes (#1404),

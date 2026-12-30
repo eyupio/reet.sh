@@ -68,18 +68,27 @@ func (s *server) crewOptions(uid int64, projectID string) (options []crewOption,
 			savedTiers = append(savedTiers, tier)
 		}
 	}
-	options = []crewOption{}
-	reported, err := s.st.RemoteCapabilitiesFor(uid, project.Host)
-	if errors.Is(err, store.ErrRemoteNotFound) || err == nil && !reported.Capabilities.ACP {
-		return options, savedTiers, "This project's machine has not said which agents it can run, so leave crew out of the work order.", nil
-	}
+	options, note, err = s.crewOptionsOn(uid, project.Host)
 	if err != nil {
 		return nil, nil, "", err
 	}
+	return options, savedTiers, note, nil
+}
+
+// crewOptionsOn is crewOptions for one machine, or one microVM.
+func (s *server) crewOptionsOn(uid int64, agentID string) (options []crewOption, note string, err error) {
+	options = []crewOption{}
+	reported, err := s.st.RemoteCapabilitiesFor(uid, agentID)
+	if errors.Is(err, store.ErrRemoteNotFound) || err == nil && !reported.Capabilities.ACP {
+		return options, "This project's machine has not said which agents it can run, so leave crew out of the work order.", nil
+	}
+	if err != nil {
+		return nil, "", err
+	}
 	caps := reported.Capabilities
 	noSignIn := map[string]bool{}
-	if kept, ok, err := s.st.MachineAccountsFor(uid, project.Host); err != nil {
-		return nil, nil, "", err
+	if kept, ok, err := s.st.MachineAccountsFor(uid, agentID); err != nil {
+		return nil, "", err
 	} else if ok {
 		for _, a := range kept.Accounts {
 			noSignIn[a.Tool] = a.State == terminalproto.AccountNone
@@ -87,7 +96,7 @@ func (s *server) crewOptions(uid int64, projectID string) (options []crewOption,
 	}
 	favourites, err := s.st.ModelFavouritesFor(uid)
 	if err != nil {
-		return nil, nil, "", err
+		return nil, "", err
 	}
 	unlisted := false
 	for _, tool := range terminalproto.LaunchTools() {
@@ -107,9 +116,9 @@ func (s *server) crewOptions(uid int64, projectID string) (options []crewOption,
 				}
 			}
 		}
-		row, found, err := s.st.MachineModelsFor(uid, project.Host, tool)
+		row, found, err := s.st.MachineModelsFor(uid, agentID, tool)
 		if err != nil {
-			return nil, nil, "", err
+			return nil, "", err
 		}
 		if found && row.State == store.MachineModelsListed {
 			opt.ModelsListed, opt.ModelsPartial = true, row.More
@@ -140,7 +149,7 @@ func (s *server) crewOptions(uid int64, projectID string) (options []crewOption,
 	if unlisted {
 		note = "Where an agent's models or efforts are not listed, or its model list is partial, the machine has not listed them all: one named for that agent that is not listed is checked only when the stage starts."
 	}
-	return options, savedTiers, note, nil
+	return options, note, nil
 }
 
 // crewProblems checks every first choice and backup of a work order's crew

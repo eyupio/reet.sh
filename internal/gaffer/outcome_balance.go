@@ -273,10 +273,12 @@ func (s *Service) balanceStage(o store.GafferOutcome, item store.GafferOutcomeSe
 	out := stage
 	out.Tool, out.Model, out.Effort, out.Provider = first.Tool, first.Model, first.Effort, first.Provider
 	out.First, out.Balanced = nil, ""
-	kept, ok, err := s.store.MachineAccountsFor(o.OwnerID, o.AgentID)
+	// A pipeline in a microVM runs on that microVM's sign-ins, which need not be its host's.
+	machine, _, _ := o.MachineFor(item)
+	kept, ok, err := s.store.MachineAccountsFor(o.OwnerID, machine)
 	if err == nil {
-		if s.refreshStale(o.OwnerID, o.AgentID, kept.CheckedAt) {
-			if again, ok2, err2 := s.store.MachineAccountsFor(o.OwnerID, o.AgentID); err2 == nil {
+		if s.refreshStale(o.OwnerID, machine, kept.CheckedAt) {
+			if again, ok2, err2 := s.store.MachineAccountsFor(o.OwnerID, machine); err2 == nil {
 				kept, ok = again, ok2
 			}
 		}
@@ -335,6 +337,21 @@ func laterSpares(stage store.GafferOutcomeStage) []store.GafferStageAgent {
 	return spares
 }
 
+// offeredBackup is the backup the usage-limit card names: the next one the stage's machine does not say it lacks, else the
+// next one of all. lacks names those passed over.
+func (s *Service) offeredBackup(uid int64, agentID string, stage store.GafferOutcomeStage) (offered *store.GafferStageAgent, state string, lacks []string) {
+	for _, spare := range laterSpares(stage) {
+		if !differentWorker(stage, spare) {
+			continue
+		}
+		if state = s.backupState(uid, agentID, spare); state != "unavailable" {
+			return &spare, state, lacks
+		}
+		lacks = append(lacks, agentWords(spare))
+	}
+	return nextUsageBackup(stage, laterSpares(stage)), state, nil
+}
+
 // backupState says whether the stage's machine can start the agent a backup names, from the capabilities it last
 // reported: "available" for an agent it lists, "unavailable" for one it does not, and "" when the machine is not ready
 // or its record cannot be read, so nothing is claimed. It speaks of the agent being set up there, never of what its
@@ -363,6 +380,14 @@ func (s *Service) machineAgents(o store.GafferOutcome, item store.GafferOutcomeS
 		return caps, false
 	}
 	return machine.Capabilities, true
+}
+
+// StageMachine is the machine that says what a stage of item's pipeline can run, and whether it is to be judged on that
+// now, as the page's own change of a stage is.
+func (s *Service) StageMachine(o store.GafferOutcome, item store.GafferOutcomeSession) (agentID string, judged bool) {
+	agentID, _, _ = o.MachineFor(item)
+	_, judged = s.machineAgents(o, item)
+	return agentID, judged
 }
 
 // runnable is agents without those the pipeline's machine says it cannot run.
@@ -435,7 +460,13 @@ func (s *Service) agentsOnMachine(o store.GafferOutcome, sessions []store.Gaffer
 }
 
 func (s *Service) RecoverPipelineWorker(uid int64, id, key, session string, revision int64, worker *WorkerReplacement) (store.GafferOutcome, error) {
-	return s.recoverPipelineWorker(uid, id, key, session, revision, worker, false)
+	return s.recoverPipelineWorker(uid, id, key, session, revision, worker, "", false)
+}
+
+// ContinueOnBackup is RecoverPipelineWorker on the backup the person's card named (its NextUsageBackup). That one is
+// started or nothing is, whatever the machine can run by now.
+func (s *Service) ContinueOnBackup(uid int64, id, key, session string, revision int64, named string) (store.GafferOutcome, error) {
+	return s.recoverPipelineWorker(uid, id, key, session, revision, nil, named, false)
 }
 
 // WorkerReplacement is a one-off choice for the stopped stage.
@@ -446,7 +477,7 @@ type WorkerReplacement struct {
 	Effort string `json:"effort,omitempty"`
 }
 
-func (s *Service) recoverPipelineWorker(uid int64, id, key, session string, revision int64, worker *WorkerReplacement, automatic bool) (store.GafferOutcome, error) {
+func (s *Service) recoverPipelineWorker(uid int64, id, key, session string, revision int64, worker *WorkerReplacement, named string, automatic bool) (store.GafferOutcome, error) {
 	if _, err := s.chatPrincipal(uid); err != nil {
 		return store.GafferOutcome{}, err
 	}
@@ -483,6 +514,8 @@ func (s *Service) recoverPipelineWorker(uid int64, id, key, session string, revi
 		spares := laterSpares(stage)
 		if automatic {
 			spares = s.runnable(o, piece, spares)
+		} else if named != "" {
+			spares = slices.DeleteFunc(slices.Clone(spares), func(a store.GafferStageAgent) bool { return agentWords(a) != named })
 		}
 		replacement := nextUsageBackup(stage, spares)
 		if worker != nil {
@@ -566,7 +599,7 @@ func (s *Service) recoverPipelineWorker(uid int64, id, key, session string, revi
 		s.wakeOutcomes()
 		return s.outcomeView(updated), nil
 	}
-	if moved || worker != nil {
+	if moved || worker != nil || named != "" {
 		return o, invalid("backup", "This stage has moved on since that card was drawn, so nothing was started. Look at the stage again before choosing.")
 	}
 	return o, invalid("backup", "There is no further configured backup for this stopped stage.")
@@ -614,7 +647,7 @@ func (s *Service) rebalanceStopped(ctx context.Context) {
 				}
 				if status.UsageLimited() {
 					if stageAutomation(o, stage) && !stage.UsageFailover {
-						_, _ = s.recoverPipelineWorker(o.OwnerID, o.ID, piece.Key, piece.SessionID, o.Revision, nil, true)
+						_, _ = s.recoverPipelineWorker(o.OwnerID, o.ID, piece.Key, piece.SessionID, o.Revision, nil, "", true)
 					}
 					continue
 				}

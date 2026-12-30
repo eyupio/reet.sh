@@ -116,7 +116,7 @@ try{
    await page.getByRole('button',{name:/^Continue with the backup/}).first().dblclick()
    await expect.poll(()=>f.box.backup.length).toBe(1)
    await page.waitForTimeout(400)
-   expect(f.box.backup).toEqual([{revision:5,stoppedSession:sid}])
+   expect(f.box.backup).toEqual([{revision:5,stoppedSession:sid,backup:'OpenCode (paid/backup)'}])
    // Nothing but the one retry was written: no message to the worker, no approval, no model switch.
    expect(f.writes).toEqual([`POST /api/v2/gaffer/outcomes/${oid}/sessions/a/retry`])
   }finally{await w.context.close()}
@@ -127,6 +127,14 @@ try{
    await expect(waiting(w.page)).toContainText('The saved backup is OpenCode (paid/backup).')
    await expect(waiting(w.page)).toContainText('Backup availability not verified.')
    await expect(waiting(w.page)).not.toContainText('The backup is OpenCode')
+  }finally{await w.context.close()}}
+ // A first backup the machine lacks is named, and the next it can run is what the card offers and sends.
+ {const f=limitFixture();f.outcome.sessions[0].stages[0].nextUsageBackupLacks=['Codex (gpt-backup)']
+  const w=await openWorkspace(browser,{width:1280,height:900,routes:f.routes})
+  try{await open(w,'/factory')
+   await expect(waiting(w.page)).toContainText('Codex (gpt-backup) is not set up on this stage’s machine, so the next backup is OpenCode (paid/backup).')
+   await w.page.getByRole('button',{name:/^Continue with the backup/}).first().click()
+   await expect.poll(()=>f.box.backup).toEqual([{revision:5,stoppedSession:sid,backup:'OpenCode (paid/backup)'}])
   }finally{await w.context.close()}}
  {const f=limitFixture('Codex (gpt-backup)','unavailable'),w=await openWorkspace(browser,{width:1280,height:900,routes:f.routes})
   try{await open(w,'/factory')

@@ -31,6 +31,19 @@ test('a plan the machine reports on is ready', () => {
   assert.equal(s.checkedAtStart, false)
 })
 
+test('an agent only the host lacks is something to look at in a microVM, and holds nothing', () => {
+  const over = { tools: ['claude'], member: { tool: 'codex', model: 'gpt', effort: '' }, saved: { tool: 'codex', model: 'gpt' }, models: () => null }
+  assert.equal(r.launchReadiness(input(over)).level, 'blocked')
+  const s = r.launchReadiness(input({ ...over, inVM: true }))
+  assert.equal(s.level, 'look'); assert.equal(s.issue, r.vmAgentLine('Codex', 'workshop'))
+  // What the host has of that agent is beside the point: this is the one thing said.
+  assert.deepEqual(r.readinessItems(s), [{ level: 'look', text: r.vmAgentLine('Codex', 'workshop') }])
+  assert.equal(r.launchSummary([{ stage: 'Verify', crew: 'Heavy', readiness: s }]).blocker, '')
+  // No agent at all, or a host that is away, still holds it.
+  assert.equal(r.launchReadiness(input({ inVM: true, member: { tool: '', model: '' } })).level, 'blocked')
+  assert.equal(r.launchReadiness(input({ ...over, inVM: true, machine: machine({ ready: false }) })).level, 'blocked')
+})
+
 test('leaving model and effort to the agent is a choice, not something missing', () => {
   const s = r.launchReadiness(input({ member: { tool: 'claude', model: '', effort: '' }, saved: { tool: 'claude' } }))
   assert.equal(s.model.state, 'default'); assert.equal(s.model.label, 'Agent’s default model')

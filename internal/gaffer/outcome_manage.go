@@ -1126,6 +1126,7 @@ func (s *Service) sendPipelineBack(uid int64, id, key, kind, by string, why func
 	// A stage sent back for its work may move up a tier; with the crew unread it stays where it is.
 	crew, crewErr := s.store.GafferCrewFor(uid)
 	agentID, _, _ := o.MachineFor(*piece)
+	lacks := "" // The next tier's agent, when the machine says it cannot run it.
 	if crewErr != nil {
 		crew = store.GafferCrew{}
 	} else if d, err := s.launchDefaultsFor(uid, agentID); err == nil {
@@ -1133,8 +1134,11 @@ func (s *Service) sendPipelineBack(uid int64, id, key, kind, by string, why func
 		crew = d.crew(crew)
 		// Nor does it move to a tier whose agent the machine says it cannot run.
 		stage := piece.Stages[target]
-		if at := slices.Index(StageTiers, stage.Tier); at >= 0 && at < len(StageTiers)-1 && len(s.runnable(o, *piece, []store.GafferStageAgent{{Tool: crew.Tier(StageTiers[at+1]).Tool}})) == 0 {
-			crew = store.GafferCrew{}
+		if at := slices.Index(StageTiers, stage.Tier); at >= 0 && at < len(StageTiers)-1 {
+			next := store.GafferStageAgent{Tool: crew.Tier(StageTiers[at+1]).Tool}
+			if len(s.runnable(o, *piece, []store.GafferStageAgent{next})) == 0 {
+				lacks = agentWords(next)
+			}
 		}
 	}
 	found := false
@@ -1197,7 +1201,7 @@ func (s *Service) sendPipelineBack(uid int64, id, key, kind, by string, why func
 				if j == row.Stage && prev.SessionID == held.SessionID {
 					prev = held
 				}
-				row.Stages[j] = store.GafferOutcomeStage{Kind: row.Stages[j].Kind, Name: row.Stages[j].Name, Prompt: row.Stages[j].Prompt, Tool: row.Stages[j].Tool, Model: row.Stages[j].Model, Effort: askedEffort(row.Stages[j]), Provider: row.Stages[j].Provider, Tier: row.Stages[j].Tier, TierWhy: row.Stages[j].TierWhy, TierWhyFrom: row.Stages[j].TierWhyFrom, TierFrom: row.Stages[j].TierFrom, FromCrew: row.Stages[j].FromCrew, Part: row.Stages[j].Part, Brief: row.Stages[j].Brief, SkillGuidance: row.Stages[j].SkillGuidance, Backup: row.Stages[j].Backup, More: row.Stages[j].More, First: row.Stages[j].First, Balanced: row.Stages[j].Balanced, Mode: row.Stages[j].Mode, State: "pending", RequestID: fresh[j]}
+				row.Stages[j] = store.GafferOutcomeStage{Kind: row.Stages[j].Kind, Name: row.Stages[j].Name, Prompt: row.Stages[j].Prompt, Tool: row.Stages[j].Tool, Model: row.Stages[j].Model, Effort: askedEffort(row.Stages[j]), Provider: row.Stages[j].Provider, Tier: row.Stages[j].Tier, TierWhy: row.Stages[j].TierWhy, TierWhyFrom: row.Stages[j].TierWhyFrom, TierFrom: row.Stages[j].TierFrom, TierHeld: row.Stages[j].TierHeld, FromCrew: row.Stages[j].FromCrew, Part: row.Stages[j].Part, Brief: row.Stages[j].Brief, SkillGuidance: row.Stages[j].SkillGuidance, Backup: row.Stages[j].Backup, More: row.Stages[j].More, First: row.Stages[j].First, Balanced: row.Stages[j].Balanced, Mode: row.Stages[j].Mode, State: "pending", RequestID: fresh[j]}
 				carryUsage(&row.Stages[j], prev)
 			}
 			row.Stages[target].SentBack = why(from)
@@ -1206,7 +1210,14 @@ func (s *Service) sendPipelineBack(uid int64, id, key, kind, by string, why func
 			if extra := len(row.SendBackLog) - store.MaxGafferSendBackLog; extra > 0 {
 				row.SendBackLog = append([]store.GafferSendBack(nil), row.SendBackLog[extra:]...)
 			}
-			raiseTier(&row.Stages[target], crew, o.Trust, stageYolo(*o, row.Stages[target]))
+			row.Stages[target].TierHeld = ""
+			raised := row.Stages[target]
+			raiseTier(&raised, crew, o.Trust, stageYolo(*o, raised))
+			if lacks == "" {
+				row.Stages[target] = raised
+			} else if raised.Tier != row.Stages[target].Tier {
+				row.Stages[target].TierHeld = "Not moved up to " + raised.Tier + " when it was sent back, because its machine could not run " + lacks + ", that tier’s agent."
+			}
 			// Work that is done again is delivered again: an earlier acceptance
 			// was of what is now being changed.
 			row.Stage, row.MergeApproved, row.DeliveryAccepted = target, false, false

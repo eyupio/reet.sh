@@ -41,10 +41,12 @@ const BASELINE_ADD={"revision":3,"confirmed":true,"sessions":[{"title":"Changelo
 // first pipeline as started from that pathway. `refuse` is a sentence the next start is refused with.
 // `tools` are the agents the machine offers, `crew` the saved crew's tiers and `accounts` the machine's sign-ins. `yolo` lets the
 // account and the machine use YOLO. `box.pathways` can be changed to answer the next read differently.
-function fixture({pathways=PATHWAYS,pathwayId,tools,crew,accounts,yolo=false}={}){
+// `vms` has the machine make a microVM for each pipeline, of the new outcome and of the one that is there.
+function fixture({pathways=PATHWAYS,pathwayId,tools,crew,accounts,yolo=false,vms=false}={}){
  const box={starts:[],adds:[],refuse:'',machines:[machineWith(tools,true,yolo)],pathways}
+ if(vms)Object.assign(box.machines[0].capabilities,{repoClone:true,worktree:true,vmMake:true,vmEnd:true,vmHost:{maxVMs:4,cpus:2,memoryMiB:4096,diskGiB:20,signIns:['GH_TOKEN']}})
  const session={key:'a',title:'Export API',prompt:'p',state:'done',note:'Finished.',sessionId:'s-a',conversationId:'a'.repeat(32),sessionState:'ended',updatedAt:now-3600000,stage:1,stages:[{kind:'code',tool:'claude',model:'',state:'done',requestId:'r'}],...(pathwayId?{pathwayId,pathwayName:'Quick fix'}:{})}
- const outcome={id:oid,revision:3,objective:'Ship CSV export for billing.',state:'settled',note:'',agentId:'a1',projectId:'p1',projectName:'billing',dir:'/work/billing',tool:'claude',providerId:pid,maxReviews:12,hours:24,createdAt:now-7200000,updatedAt:now-3600000,sessions:[session],
+ const outcome={id:oid,revision:3,objective:'Ship CSV export for billing.',state:'settled',note:'',agentId:'a1',projectId:'p1',projectName:'billing',dir:'/work/billing',tool:'claude',providerId:pid,maxReviews:12,hours:24,createdAt:now-7200000,updatedAt:now-3600000,...(vms?{eachInVm:true}:{}),sessions:[session],
   report:{text:'Nothing covers the changelog.',at:now,model:'gaffer-model',inputTokens:1,outputTokens:1,usageReported:true,proposals:[{title:'Changelog entry',prompt:'Add a changelog entry. Do not merge.',why:'No pipeline covers it.',stages:['code','pr']}]}}
  const refused=()=>{const error=box.refuse;box.refuse='';return{status:400,json:{error,code:'invalid',field:'pathway'}}}
  const routes={
@@ -53,7 +55,7 @@ function fixture({pathways=PATHWAYS,pathwayId,tools,crew,accounts,yolo=false}={}
   '/api/v2/terminal/status':{configured:true,available:true,reason:''},
   '/api/v2/terminal/sessions':{sessions:[]},
   '/api/v2/terminal/machines':()=>({machines:box.machines}),
-  '/api/v2/folder-projects':{projects:[project],savedWaiting:0},
+  '/api/v2/folder-projects':{projects:[vms?{...project,origin:'acme/billing'}:project],savedWaiting:0},
   '/api/v2/settings/yolo':{allowed:yolo},
   '/api/v2/gaffer/outcomes':r=>{
    if(r.method()!=='POST')return{outcomes:[outcome]}
@@ -389,6 +391,78 @@ try{
     expect(w.errors).toEqual([])
    } finally { await w.context.close() }
   }
+ }
+ // The Verify stage a pipeline's criteria add is among its stages before Approve or Add, with who does it, and holds both
+ // while its agent is not on the machine. It is not the pathway's own, so it is not customised and nothing is sent for it.
+ for(const [width,theme] of [[1280,'light'],[390,'dark']]){
+  const {w,page}=await open(width,theme,{crew:{heavy:{tool:'codex'}}})
+  try{
+   const outcome=await toPlan(page)
+   await outcome.getByRole('radiogroup',{name:'Pathway',exact:true}).getByRole('radio',{name:/^Quick fix/}).check()
+   const approve=outcome.getByRole('button',{name:'Review 2 pipelines',exact:true})
+   await expect(approve).toBeEnabled()
+   await outcome.getByRole('button',{name:'Add a criterion',exact:true}).first().click()
+   await outcome.getByRole('textbox',{name:'Criterion 1 for pipeline 1',exact:true}).fill('The file opens in a spreadsheet')
+   await expect(outcome.getByRole('list',{name:'Stages of Quick fix',exact:true}).nth(1)).toHaveText(/Code.*PR.*Verify.*Merge/)
+   const rows=outcome.getByRole('list',{name:'What each stage of pipeline 1 runs on',exact:true}).locator(':scope > li')
+   await expect(rows).toHaveCount(4)
+   await expect(rows.nth(2)).toContainText('Added by your criteria')
+   await expect(rows.nth(2).getByRole('button',{name:/^Customise/})).toHaveCount(0)
+   await expect(outcome.locator('p.status')).toHaveText(/^Your Heavy crew is Codex, which is not on workshop\. This pathway’s Verify stage runs on it\./)
+   await expect(approve).toBeDisabled()
+   await dialogFits(page)
+   await bringUp(rows.nth(0));await shot(page,'criteria-verify',width,theme)
+   const add=await toAdd(page)
+   await add.getByRole('radiogroup',{name:'Pathway',exact:true}).getByRole('radio',{name:/^Quick fix/}).check()
+   const button=add.getByRole('button',{name:'Add pipeline',exact:true})
+   await expect(button).toBeEnabled()
+   await add.getByRole('button',{name:'Add a criterion',exact:true}).click()
+   await add.getByRole('textbox',{name:'Criterion 1 for Changelog entry',exact:true}).fill('It names CSV export')
+   await expect(add.locator('.what')).toHaveText(/Code.*PR.*Verify.*Merge/)
+   await expect(add.getByText(/Your criteria add the Verify stage\.$/)).toBeVisible()
+   await expect(add.getByRole('alert')).toContainText('Your Heavy crew is Codex, which is not on workshop. This pathway’s Verify stage runs on it.')
+   await expect(button).toBeDisabled()
+   await dialogFits(page)
+   await bringUp(add.locator('.what'));await shot(page,'add-criteria-verify',width,theme)
+   expect(w.errors).toEqual([])
+  } finally { await w.context.close() }
+ }
+ // In microVMs the machine's own agents decide nothing: one only the machine lacks is said, and holds neither Approve nor Add.
+ for(const [width,theme] of [[1280,'light'],[390,'dark']]){
+  const {f,w,page}=await open(width,theme,{crew:{heavy:{tool:'codex'}},vms:true,pathways:[...PATHWAYS,AUDIT]})
+  const unchecked='Codex is not on workshop itself, and reet has not checked the microVM. If the microVM does not have it, the stage stops when it starts.'
+  try{
+   const outcome=await toPlan(page)
+   // Nor is a pathway's own stage on such an agent counted as one to change.
+   await outcome.getByRole('radiogroup',{name:'Pathway',exact:true}).getByRole('radio',{name:/^Audit/}).check()
+   await expect(outcome.getByText(unchecked).first()).toBeVisible()
+   await outcome.getByRole('button',{name:'Edit multiple stages'}).click()
+   const batch=outcome.getByRole('group',{name:'Change assignments'})
+   await expect(batch.getByRole('button',{name:'Clear',exact:true})).toBeVisible()
+   await expect(batch.getByRole('button',{name:/Select incompatible stages/})).toHaveCount(0)
+   await batch.getByRole('button',{name:'Cancel changes',exact:true}).click()
+   await outcome.getByRole('radiogroup',{name:'Pathway',exact:true}).getByRole('radio',{name:/^Quick fix/}).check()
+   await outcome.getByRole('button',{name:'Add a criterion',exact:true}).first().click()
+   await outcome.getByRole('textbox',{name:'Criterion 1 for pipeline 1',exact:true}).fill('The file opens in a spreadsheet')
+   const rows=outcome.getByRole('list',{name:'What each stage of pipeline 1 runs on',exact:true}).locator(':scope > li')
+   await expect(rows.nth(2)).toContainText('Look at')
+   await expect(outcome.getByText(unchecked)).toBeVisible()
+   await dialogFits(page)
+   await bringUp(rows.nth(0));await shot(page,'vm-criteria-verify',width,theme)
+   const sent=await startOutcome(page,f,outcome)
+   expect(sent.eachInVm).toBe(true)
+   expect(sent.sessions[0].criteria).toEqual(['The file opens in a spreadsheet'])
+   const add=await toAdd(page)
+   await add.getByRole('radiogroup',{name:'Pathway',exact:true}).getByRole('radio',{name:/^Quick fix/}).check()
+   await add.getByRole('button',{name:'Add a criterion',exact:true}).click()
+   await add.getByRole('textbox',{name:'Criterion 1 for Changelog entry',exact:true}).fill('It names CSV export')
+   await expect(add.getByText(unchecked)).toBeVisible()
+   await expect(add.getByRole('alert')).toHaveCount(0)
+   await dialogFits(page)
+   await bringUp(add.locator('.what'));await shot(page,'vm-add-criteria-verify',width,theme)
+   expect((await addOne(page,f,add)).sessions[0].criteria).toEqual(['It names CSV export'])
+   expect(w.errors).toEqual([])
+  } finally { await w.context.close() }
  }
  // 9. Many pathways: the first six, then Standard stages; the rest behind "Show all", with a search once there are more
  //    than twelve rows. A chosen pathway further down stays in sight when the list is folded again.

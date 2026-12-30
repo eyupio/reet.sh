@@ -839,6 +839,8 @@ func (s *server) gafferOutcomeRetry(w http.ResponseWriter, r *http.Request) {
 		Revision       int64                     `json:"revision"`
 		StoppedSession string                    `json:"stoppedSession,omitempty"`
 		Worker         *gaffer.WorkerReplacement `json:"worker,omitempty"`
+		// Backup is the backup the person's card named, in its words.
+		Backup string `json:"backup,omitempty"`
 		// EndSession is the session in hand, still open, that the person is
 		// leaving to run its stage again in a new one.
 		EndSession string `json:"endSession,omitempty"`
@@ -856,7 +858,9 @@ func (s *server) gafferOutcomeRetry(w http.ResponseWriter, r *http.Request) {
 	}
 	var o store.GafferOutcome
 	var err error
-	if in.StoppedSession != "" {
+	if in.StoppedSession != "" && in.Worker == nil && in.Backup != "" {
+		o, err = s.gafferProviders.ContinueOnBackup(s.uid(r), r.PathValue("id"), r.PathValue("key"), in.StoppedSession, in.Revision, in.Backup)
+	} else if in.StoppedSession != "" {
 		o, err = s.gafferProviders.RecoverPipelineWorker(s.uid(r), r.PathValue("id"), r.PathValue("key"), in.StoppedSession, in.Revision, in.Worker)
 	} else if in.Worker != nil {
 		writeErr(w, 400, "Name the stopped session before choosing a replacement model.")

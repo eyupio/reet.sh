@@ -5,8 +5,9 @@
   import GafferModelSelect from '../GafferModelSelect.svelte'
   import { stageInSentence } from '../gafferOutcome'
   import type { MachineModels, ModelFavourite } from '../models'
-  import { chatToolName, machineModels, structuredAgent, terminalMachines, type TerminalMachine } from '../terminal/api'
+  import { chatToolName, machineModels, structuredAgent, terminalFleet, type TerminalMachine } from '../terminal/api'
   import { reportedEfforts } from '../terminal/launchOptions'
+  import { machineOf } from './factoryList'
   import WorkspaceDialog from '../terminal/WorkspaceDialog.svelte'
 
   let { record, piece, oncancel, onstarted }: {
@@ -16,6 +17,8 @@
     onstarted: () => void | Promise<void>
   } = $props()
 
+  // A pipeline in a microVM is judged on what that microVM can run, as the controller judges it.
+  const where = $derived(machineOf(record, piece))
   const stage = $derived(piece.stages?.[piece.stage ?? 0])
   const stoppedTool = $derived(stage?.tool ?? record.tool)
   const stoppedModel = $derived(stage?.appliedModel || stage?.model || '')
@@ -32,7 +35,7 @@
   const ready = $derived(!!model.trim() && !(tool === stoppedTool && model.trim() === stoppedModel))
 
   onMount(() => {
-    void terminalMachines(life.signal).then(found => { machine = found.find(host => host.agentId === record.agentId) }).catch(() => {})
+    void terminalFleet(life.signal).then(found => { machine = [...found.machines, ...found.vms].find(host => host.agentId === where) }).catch(() => {})
     void listModelFavourites(life.signal).then(found => { favourites = found.favourites }).catch(() => {})
     return () => life.abort()
   })
@@ -40,7 +43,7 @@
     const agent = tool
     if (agent in offered) return
     offered[agent] = null
-    void machineModels(record.agentId, agent, life.signal).then(found => { offered[agent] = found }).catch(() => {})
+    void machineModels(where, agent, life.signal).then(found => { offered[agent] = found }).catch(() => {})
   })
 
   async function recover(event: SubmitEvent) {
@@ -50,7 +53,7 @@
     error = ''
     try {
       const current = await getGafferOutcome(record.id, life.signal)
-      await recoverGafferPipeline(current, piece.key, piece.sessionId, { tool, model: model.trim(), ...(effort ? { effort } : {}) }, life.signal)
+      await recoverGafferPipeline(current, piece.key, piece.sessionId, { worker: { tool, model: model.trim(), ...(effort ? { effort } : {}) } }, life.signal)
       await onstarted()
     } catch (err) {
       error = err instanceof Error ? err.message : 'Gaffer could not start the replacement worker.'

@@ -144,7 +144,8 @@ is read every ten seconds, so Approve clears when the machine comes back.
 The server judges the same thing before it saves a start, added pipelines or a template launch, whoever asks: a stage
 whose first-choice agent the project's machine says it cannot run is refused, with the stage, the pipeline, the agent and
 what to change, and nothing is started or added. That covers the stages your saved crew does and the Verify stage your
-criteria add. A missing backup holds nothing, a pipeline in a microVM is not judged on the machine's agents, and work for a
+criteria add, which the plan and **Add pipelines** show before you approve, on a pathway too. A missing backup holds nothing, a pipeline in a microVM is not judged on the machine's agents
+(the plan and **Add pipelines** say when the machine itself lacks one, and that the microVM is not checked), and work for a
 machine that is not connected waits for it. An agent the start itself names is judged on the machine's last report even
 then. After installing an agent on a connected machine, run `reet agent restart`
 there so that the machine reports it.
@@ -566,7 +567,8 @@ Each tier can have a **Backup**: a second agent, model and effort.
 - A working agent is never interrupted. If a stage's agent stops, or its session ends, with its plan below your
   figure, the stage is run again on its backup in a new session in the same folder and branch, once for a stage.
 - The stage's facts in the detail say **Balanced** with the reason. A finished stage keeps it, and so does History.
-- Threshold-based balancing uses the machine's [plan figures](agent-accounts.md) from the past six hours.
+- Threshold-based balancing uses the machine's [plan figures](agent-accounts.md) from the past six hours, or those of
+  the pipeline's own microVM once it is made.
 - When the working model reports that its usage or credits are exhausted, Factory offers the next configured backup
   and continues the same stage in its existing folder and branch. With **Gaffer decides**, Factory makes that switch
   once automatically. **Choose another model** on the card lets you select a different worker for this stage when you want to use a different model or have no backup.
@@ -645,7 +647,8 @@ label, and one project can show issues at a time.
   you approve the plan, as with any outcome. Text too long for an outcome is shortened, and the form says so.
 - **Not this one** puts an issue out of sight in reet. The section keeps it under **Show hidden**, where you can bring it back.
 - An issue you started leaves the list. One issue has one outcome: delete that outcome to start the issue again. When an
-  old outcome is dropped to make room (an account keeps its thirty newest), its issue goes to **Show hidden** if it is still open.
+  old outcome is dropped to make room (an account keeps its thirty newest), its issue goes to **Show hidden** if it is still open. If its
+  label was off then, it goes there when it has the label again.
 - An issue that is closed, or loses its label, leaves the list at the next read. Work already started carries on.
 - The pull request names the issue. With one pipeline it says "Closes", so merging it into the default branch closes the
   issue. With several pipelines each says "For", and you close the issue when they are all in.
@@ -723,8 +726,10 @@ Under that sentence an **Evidence** line says where the stop was read from and h
 report, with its time, or "not verified" when the report carries none. It also says whether the backup is known to
 exist: "The backup is …" only when the stage's machine lists the backup's agent as set up there (this says nothing
 about what its plan has left), "The saved backup is …" with "Backup availability not verified" when the machine could
-not be asked, and, when the machine lacks the agent, that it cannot be used now, with **Choose another model** as the
-only action. Your **Continue with the backup** never starts another in place of a backup that cannot run.
+not be asked, and, when the machine lacks the agent, that it cannot be used now. When a later backup can run there,
+the card names the ones it passed over and offers that one ("… is not set up on this stage's machine, so the next backup
+is …"); when none can, **Choose another model** is the only action. Your **Continue with the backup** starts the backup
+the card named, never another in its place.
 
 Where **Gaffer decides**, it carries on by itself once, with the first backup the machine can run. When it can run none,
 nothing is started, the stopped session stays open and the stage waits for you. If the machine reports one of them while
@@ -1194,7 +1199,7 @@ reads need a writer account; the rest also need a management connection.
 - `reet_check_pipeline_launch` is **Check the machine** for a pipeline that is not sure it started: it reads what the machine reported and changes nothing there.
 - `reet_stop_pipeline_worker` is **Stop the worker** for a pipeline that is **Not followed**: it ends that session on the machine, history kept, and changes nothing else. It needs a `request_id`, `confirm` and your permission; see below.
 - `reet_set_pipeline_merge` makes a pipeline wait for your approval before merging. It cannot do the opposite. It does not withdraw an approval already given or stop a merge that has started, and says so. Sending the pipeline back before the merge starts does.
-- `reet_set_pipeline_stage` changes the agent, model and effort of one stage that has not started, or of the stage in hand for its next start, as the stage panel does. It needs your permission to choose the crew (see below), `seen_updated_at` from the read it is made on, and an agent, model and effort the project's machine can run. A stage that is done, one of a pathway, and an outcome on YOLO (unless this connection controls it) are refused. At one part of a split stage, pass `part`: only that part changes.
+- `reet_set_pipeline_stage` changes the agent, model and effort of one stage that has not started, or of the stage in hand for its next start, as the stage panel does. It needs your permission to choose the crew (see below), `seen_updated_at` from the read it is made on, and an agent, model and effort that the project's machine, or the pipeline's own microVM, can run. As on the page, a machine that is away is not judged. A stage that is done, one of a pathway, and an outcome on YOLO (unless this connection controls it) are refused. At one part of a split stage, pass `part`: only that part changes.
 - `reet_choose_stage_skill` gives one stage that is not done a skill from `reet_recommend_skills`, or takes one off, as **Use for this stage** and remove do on the Factory page; the stage in hand takes it for its next start, and `part` names the part of a split stage. It needs your permission to choose the crew (see above), `seen_updated_at` from the read it is made on, at most two skills a stage, and a skill that can be loaded. A stage that is done, an archived outcome or pipeline and an outcome on YOLO (unless this connection controls it) are refused.
 - `reet_approve_pipeline_merge` records your approval for a pipeline that is Ready to merge. The connection needs your permission to approve merges; see below.
 - `reet_report_outcome` asks Gaffer's model for one report.

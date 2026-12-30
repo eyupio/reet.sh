@@ -649,6 +649,10 @@ test('a usage limit says which agent ran out and what happened before, and leave
   const goals = new Map([['c', { goal: { state: 'needs_user', note: 'n' }, attention: true, workerUsageLimited: true }]])
   const why = () => o.waitingDecisions({ sessions: [piece] }, goals)[0].need.why
   assert.equal(why(), 'Claude Code (opus) reached its usage limit on the code stage. The backup is OpenCode (paid/backup). Either choice carries on in the same folder and branch.')
+  // Backups the machine lacks are named, so the one offered in their place is chosen knowingly.
+  stage.nextUsageBackupLacks = ['Codex (gpt)', 'Cline']
+  assert.equal(why(), 'Claude Code (opus) reached its usage limit on the code stage. Codex (gpt) and Cline are not set up on this stage’s machine, so the next backup is OpenCode (paid/backup). Either choice carries on in the same folder and branch.')
+  delete stage.nextUsageBackupLacks
   // A backup whose machine was not asked is only the saved one: it is not called the backup.
   delete stage.nextUsageBackupState
   assert.equal(why(), 'Claude Code (opus) reached its usage limit on the code stage. The saved backup is OpenCode (paid/backup). Either choice carries on in the same folder and branch.')

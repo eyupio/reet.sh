@@ -132,7 +132,7 @@ try{
   await expect(decision).toContainText('OpenCode reached its usage limit on the code stage. The backup is OpenCode (paid/backup). Either choice carries on in the same folder and branch.')
   await expect(decision.getByRole('button',{name:'Have Gaffer look again',exact:true})).toHaveCount(0)
   await decision.getByRole('button',{name:/^Continue with the backup/}).click()
-  await expect.poll(()=>quota.box.backup).toEqual([{revision:5,stoppedSession:sid}])
+  await expect.poll(()=>quota.box.backup).toEqual([{revision:5,stoppedSession:sid,backup:'OpenCode (paid/backup)'}])
   await expect(decision).toHaveCount(0)
  } finally {await qw.context.close()}
  // Without a saved backup, the Factory card can start a different model directly, with an effort the machine reports.
@@ -188,7 +188,7 @@ try{
   await expect(page.getByRole('dialog',{name:'Continue with another model',exact:true})).toBeVisible()
   await page.getByRole('dialog',{name:'Continue with another model',exact:true}).getByRole('button',{name:'Cancel',exact:true}).click()
   await item.getByRole('button',{name:/^Continue with the backup/}).click()
-  await expect.poll(()=>small.box.backup).toEqual([{revision:5,stoppedSession:sid}])
+  await expect.poll(()=>small.box.backup).toEqual([{revision:5,stoppedSession:sid,backup:'OpenCode (paid/backup)'}])
   expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true)
  } finally {await sw.context.close()}
  // The three choices of the launch stay in view on the pipeline's page. YOLO, after one confirmation, sets all three, so

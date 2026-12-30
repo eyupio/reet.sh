@@ -111,7 +111,7 @@ func (s *Service) SetPipelineStage(uid int64, id, key string, index int, worker 
 			// balance record made for the old one; otherwise the next start
 			// would restore it instead of what was chosen here.
 			stage.First, stage.Balanced = nil, ""
-			stage.FromCrew, stage.TierFrom, stage.TierWhy, stage.TierWhyFrom = false, "", "", ""
+			stage.FromCrew, stage.TierFrom, stage.TierHeld, stage.TierWhy, stage.TierWhyFrom = false, "", "", "", ""
 			row.UpdatedAt = time.Now().UnixMilli()
 			return true
 		}

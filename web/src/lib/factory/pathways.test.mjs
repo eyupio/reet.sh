@@ -192,3 +192,13 @@ test('a per-stage override replaces a pathway stage’s agent with no tier backu
   assert.equal(runsB[0].origin, 'saved-crew')
   assert.equal(runsB[0].member.tool, 'codex')
 })
+
+test('acceptance criteria add a verify stage before a closing merge, as the server does', () => {
+  const p1 = freeze(pathway('code', 'pr', 'merge'))
+  assert.deepEqual(kinds(p.withPathwayVerify(p1, true).stages), ['code', 'pr', 'verify', 'merge'])
+  assert.deepEqual(kinds(p.withPathwayVerify(pathway('code', 'pr'), true).stages), ['code', 'pr', 'verify'])
+  assert.equal(p.withPathwayVerify(p1, false), p1)
+  const own = freeze(pathway('code', 'verify'))
+  assert.equal(p.withPathwayVerify(own, true), own)
+  assert.equal(p.resolvePathwayRuns(p.withPathwayVerify(p1, true), { heavy: { tool: 'codex' } }, { tool: 'claude', model: '' })[2].member.tool, 'codex')
+})

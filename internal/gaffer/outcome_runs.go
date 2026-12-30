@@ -740,12 +740,17 @@ func (s *Service) planOutcome(uid int64, in OutcomeInput) (o store.GafferOutcome
 	if project.Isolation == store.IsolationVM {
 		in.EachInVM = true // never on the machine itself, whoever asked
 	}
+	noRoom := "" // why a plan that takes microVMs where they fit is judged on the machine
 	if in.EachInVM {
 		if err = s.vmRoom(uid, project, sessions); err != nil {
 			return o, false, err
 		}
-	} else if in.VMIfRoom && s.vmRoom(uid, project, sessions) == nil {
-		in.EachInVM = true
+	} else if in.VMIfRoom {
+		if full := s.vmRoom(uid, project, sessions); full != nil {
+			noRoom = " These pipelines would run on the machine, not in reet microVMs: " + full.Error()
+		} else {
+			in.EachInVM = true
+		}
 	}
 	for i := range sessions {
 		sessions[i].Note = turnNote(in.EachInVM)
@@ -777,6 +782,10 @@ func (s *Service) planOutcome(uid int64, in OutcomeInput) (o store.GafferOutcome
 	}
 	if !in.EachInVM {
 		if err = s.agentsOnMachine(store.GafferOutcome{OwnerID: uid, AgentID: project.Host, Tool: in.Tool}, sessions, "Nothing was started."); err != nil {
+			var refused *Invalid
+			if noRoom != "" && errors.As(err, &refused) {
+				err = invalid(refused.Field, refused.Message+noRoom)
+			}
 			return o, false, err
 		}
 	}

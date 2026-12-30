@@ -1350,6 +1350,26 @@ try{
       expect(w.errors).toEqual([])
     }finally{await w.context.close()}
   }
+  // The plan check of pipelines added to an outcome in microVMs is of that outcome's place, not the machine's own agents.
+  {
+    const {f,w,page,dialog}=await open(1440,'light',{machines:noCodex,crew:{...savedCrew,heavy:{tool:'codex'}}})
+    try{
+      const checked=[],{crew:_,...uncrewed}=order
+      f.routes['/api/v2/gaffer/work-orders/check']={order:{...uncrewed,objective:'',project:undefined,continues:oid,pathway:'Careful review'},problems:[],projectId:'',pathwayId:'pw1',notes:[]}
+      f.routes[`/api/v2/gaffer/outcomes/${oid}`]={...running,eachInVm:true}
+      await page.route('**/api/v2/gaffer/outcomes/check',route=>{checked.push(route.request().postDataJSON());return route.fulfill({json:{pipelines:[]}})})
+      await paste(dialog,continuing)
+      await dialog.getByRole('button',{name:'Read the work order',exact:true}).click()
+      await expect.poll(()=>checked.length).toBeGreaterThan(0)
+      expect(checked.every(body=>body.eachInVm===true)).toBe(true)
+      // Nor does an agent only the machine lacks hold the add.
+      const form=page.getByRole('region',{name:'Add to an outcome',exact:true})
+      await expect(form.locator('.assignment').last()).toContainText('Check · Codex is not on workshop itself, and reet has not checked the microVM.')
+      await form.getByRole('button',{name:'Approve and add',exact:true}).click()
+      await expect.poll(()=>f.box.added.length).toBe(1)
+      expect(w.errors).toEqual([])
+    }finally{await w.context.close()}
+  }
   // Adding, it may wait for a pipeline that is running. The plan check knows none of those, so it is not told; the add is.
   {
     const {f,w,page,dialog}=await open(1440,'light')
@@ -1387,8 +1407,10 @@ try{
       await panel.getByLabel('Agent',{exact:true}).selectOption('claude')
       await expect(dialog.getByRole('button',{name:'Review 1 pipeline',exact:true})).toBeDisabled()
       await panel.getByRole('button',{name:'Apply to 2 stages'}).click()
-      await expect(dialog.locator('.assignment')).toHaveText([/Claude Code/,/Claude Code/])
+      await expect(dialog.locator('.assignment')).toHaveText([/Claude Code/,/Claude Code/,/Verify/]) // its criteria add the third, which is not the pathway's to assign
       await dialog.getByRole('button',{name:'Undo',exact:true}).click()
+      await dialog.locator('.assignment').last().getByRole('button').click()
+      await expect(dialog.getByText('Your criteria add this stage. It runs on your saved crew for its tier, or on this outcome’s agent where none is saved.',{exact:true})).toBeVisible()
       await dialog.getByRole('button',{name:'Review 1 pipeline',exact:true}).click()
       await dialog.getByRole('button',{name:/^Approve and start/}).click()
       await expect.poll(()=>f.box.approved.length).toBe(1)

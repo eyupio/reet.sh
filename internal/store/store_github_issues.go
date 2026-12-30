@@ -10,7 +10,8 @@ import (
 // GitHub issues that wait on the Factory page: the open issues with a
 // project's label, as its machine last listed them, one row for a repository
 // and issue number. A row stays after its issue leaves the listing only while
-// that issue is out of sight. Which issues were started is
+// that issue is out of sight; one whose outcome was dropped while it was not
+// listed has a row only for that. Which issues were started is
 // read from the outcomes themselves, so the two can never disagree.
 
 // ErrIssueIntakeTaken refuses a second project with an issue label.

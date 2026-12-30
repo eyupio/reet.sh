@@ -66,6 +66,9 @@ type GafferOutcomeStage struct {
 	// TierFrom is the tier the stage had before it was sent back and moved up
 	// one, which it is only once; empty when it was not moved.
 	TierFrom string `json:"tierFrom,omitempty"`
+	// TierHeld says why the stage did not move up a tier when it was last sent back: its machine could not run the next
+	// tier's agent. Empty when it moved, or would not have.
+	TierHeld string `json:"tierHeld,omitempty"`
 	// FromCrew is whether the account's saved crew chose the stage's worker
 	// for its tier, not the person nor an outcome's own crew: only such a
 	// stage moves up a tier when it is sent back.
@@ -149,6 +152,8 @@ type GafferOutcomeStage struct {
 	// NextUsageBackupState says whether the stage's machine lists the backup's agent: "available" or "unavailable", and
 	// empty when the machine could not be read. It speaks of the agent being set up, not of what its plan has left.
 	NextUsageBackupState string `json:"nextUsageBackupState,omitempty"`
+	// NextUsageBackupLacks names the backups before that one, passed over because the machine says it cannot run them.
+	NextUsageBackupLacks []string `json:"nextUsageBackupLacks,omitempty"`
 	// Mode is the person's own choice for this stage: "yolo" (no approvals,
 	// Gaffer decides when it stops) or "ask". Empty follows the outcome.
 	Mode string `json:"stageMode,omitempty"`
@@ -857,7 +862,10 @@ func (s *Store) CreateGafferOutcomeFor(uid int64, o GafferOutcome) (GafferOutcom
  AND NOT EXISTS(SELECT 1 FROM json_each(gaffer_outcomes.data,'$.sessions') WHERE json_extract(value,'$.state') IN('following','starting','advancing','waiting','delivery_review','ready_to_merge'))
  AND id NOT IN(SELECT id FROM gaffer_outcomes WHERE user_id=? ORDER BY created_at DESC,id DESC LIMIT ?)`
 	// Its GitHub issue was started, so it does not come back as a new one: it is hidden, and the person can bring it back.
-	if _, err = tx.Exec(`UPDATE github_issues SET hidden=1 WHERE user_id=? AND (lower(repo),number) IN(SELECT lower(json_extract(data,'$.issue.repo')),json_extract(data,'$.issue.number') FROM `+dropped+`)`, uid, uid, uid, MaxGafferOutcomes); err != nil {
+	// One that is not listed now, its label off, is kept hidden too, for when it is listed again.
+	if _, err = tx.Exec(`INSERT INTO github_issues(user_id,repo,number,label,title,author,issue_updated_at,listed,hidden)
+ SELECT ?,json_extract(data,'$.issue.repo'),json_extract(data,'$.issue.number'),'','','',0,0,1 FROM `+dropped+` AND json_extract(data,'$.issue.number')>0
+ ON CONFLICT(user_id,repo,number) DO UPDATE SET hidden=1`, uid, uid, uid, MaxGafferOutcomes); err != nil {
 		return o, err
 	}
 	if _, err = tx.Exec(`DELETE FROM `+dropped, uid, uid, MaxGafferOutcomes); err != nil {

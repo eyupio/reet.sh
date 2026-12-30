@@ -1,6 +1,7 @@
 package gaffer
 
 import (
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -92,19 +93,32 @@ func TestAWorkerThatIsWorkingAgainIsNotReplacedByAStaleCard(t *testing.T) {
 	l.untouched(t)
 }
 
-func TestABackupTheMachineCannotRunIsDeclinedAndNothingElseIsTried(t *testing.T) {
-	// Codex is the saved backup, but the machine lists no Codex: the stage must not fall through to the next backup or any other model.
+// The card names the first backup the machine can run and what it passed over. Only the backup the person's card named is
+// started: a card that named none, or one the machine lacks, starts nothing.
+func TestTheCardOffersTheNextBackupTheMachineCanRunByName(t *testing.T) {
+	// Codex is the saved backup, but the machine lists no Codex.
 	l := limitedStageOn(t, store.GafferCrewTier{Backup: &store.GafferStageAgent{Tool: "codex", Model: "gpt-backup"}, More: []store.GafferStageAgent{{Tool: "opencode", Model: "paid/second"}}})
 	o := l.outcome(t)
 	stage := o.Sessions[0].Stages[0]
-	if stage.NextUsageBackup == "" || stage.NextUsageBackupState != "unavailable" {
-		t.Fatalf("the card would claim a backup the machine cannot run: %q, %q", stage.NextUsageBackup, stage.NextUsageBackupState)
+	if stage.NextUsageBackup != "OpenCode (paid/second)" || stage.NextUsageBackupState != "available" || !slices.Equal(stage.NextUsageBackupLacks, []string{"Codex (gpt-backup)"}) {
+		t.Fatalf("the card would offer %q, %q, passing over %q", stage.NextUsageBackup, stage.NextUsageBackupState, stage.NextUsageBackupLacks)
 	}
 	_, err := l.r.s.RecoverPipelineWorker(l.r.p.UserID, o.ID, l.first.Key, l.first.SessionID, o.Revision, nil)
 	if err == nil || !strings.Contains(err.Error(), "not available") {
 		t.Fatalf("an unavailable backup was started or its refusal was not said: %v", err)
 	}
+	for named, want := range map[string]string{"Codex (gpt-backup)": "Codex (gpt-backup) is not available", "OpenCode (never/saved)": "moved on since that card was drawn"} {
+		if _, err = l.r.s.ContinueOnBackup(l.r.p.UserID, o.ID, l.first.Key, l.first.SessionID, o.Revision, named); err == nil || !strings.Contains(err.Error(), want) {
+			t.Fatalf("%s: %v", named, err)
+		}
+	}
 	l.untouched(t)
+	if _, err = l.r.s.ContinueOnBackup(l.r.p.UserID, o.ID, l.first.Key, l.first.SessionID, o.Revision, stage.NextUsageBackup); err != nil {
+		t.Fatal(err)
+	}
+	l.r.piece(t, l.id, func(p store.GafferOutcomeSession) bool {
+		return p.State == "following" && p.Stages[0].Model == "paid/second"
+	})
 }
 
 func TestABackupTheMachineCanRunIsSaidToBeAvailable(t *testing.T) {

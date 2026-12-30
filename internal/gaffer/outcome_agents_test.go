@@ -198,6 +198,7 @@ func TestPipelinesInMicroVMsAreNotJudgedOnTheMachinesAgents(t *testing.T) {
 	vms.mu.Unlock()
 	_, err = r.s.DryRunOutcome(r.p.UserID, ifRoom)
 	refusedWith(t, err, "runs on Codex")
+	refusedWith(t, err, "These pipelines would run on the machine, not in reet microVMs: The machine has 0 free microVM places and this plan has 1 pipelines.")
 	vms.mu.Lock()
 	vms.free = 2
 	vms.mu.Unlock()
@@ -376,6 +377,8 @@ func TestAStageSentBackStaysOffATierTheMachineLacks(t *testing.T) {
 		}
 		if stage := o.Sessions[0].Stages[0]; (stage.Tool == "codex") != away || (stage.Tier == "heavy") != away {
 			t.Fatalf("away %v: %+v", away, stage)
+		} else if held := "Not moved up to heavy when it was sent back, because its machine could not run Codex, that tier’s agent."; !away && stage.TierHeld != held || away && stage.TierHeld != "" {
+			t.Fatalf("away %v: the page is told %q", away, stage.TierHeld)
 		}
 	}
 }
@@ -425,6 +428,35 @@ func TestAPipelineInAMicroVMIsJudgedOnTheVMsOwnAgents(t *testing.T) {
 	o.Sessions = []store.GafferOutcomeSession{item}
 	if got := r.s.withAgentUsage(r.p.UserID, o).Sessions[0].Stages[0].NextUsageBackupState; got != "unavailable" {
 		t.Fatalf("the card was judged on the host: %q", got)
+	}
+}
+
+// A pipeline in a microVM is balanced on the plans of that microVM's own sign-ins, whatever its host's have left.
+func TestAStageInAMicroVMIsBalancedOnTheVMsOwnPlans(t *testing.T) {
+	r := outcomeFixture(t)
+	now, uid := time.Now(), r.p.UserID
+	host, _, err := r.st.EnrollSyncAgent(uid, "vm host", "linux")
+	if err != nil {
+		t.Fatal(err)
+	}
+	o := store.GafferOutcome{OwnerID: uid, AgentID: host.ID, EachInVM: true}
+	item := store.GafferOutcomeSession{VM: &store.GafferPipelineVM{State: "ready", AgentID: r.project.Host}}
+	stage := store.GafferOutcomeStage{Kind: "code", Tool: "opencode", Model: "a/one", Backup: &store.GafferStageAgent{Tool: "claude"}}
+	r.alsoRuns(t, effortCaps(true), "claude")
+	low := []terminalproto.AgentAccount{planAccount("opencode", now, window("week", 95, "")), planAccount("claude", now, window("week", 5, ""))}
+	full := []terminalproto.AgentAccount{planAccount("opencode", now, window("week", 5, "")), planAccount("claude", now, window("week", 5, ""))}
+	for _, c := range []struct {
+		vm, host []terminalproto.AgentAccount
+		want     string
+	}{{full, low, "opencode"}, {low, full, "claude"}} {
+		for id, accounts := range map[string][]terminalproto.AgentAccount{r.project.Host: c.vm, host.ID: c.host} {
+			if err = r.st.SaveMachineAccountsFor(uid, id, accounts, now.UnixMilli()); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if to, _ := r.s.balanceStage(o, item, stage); to.Tool != c.want {
+			t.Fatalf("on %s, want %s", to.Tool, c.want)
+		}
 	}
 }
 

@@ -831,3 +831,120 @@ func TestCrewNotesAnEffortForAnAgentThatListsNone(t *testing.T) {
 		t.Fatalf("a listed effort was noted: %q", got)
 	}
 }
+
+// listClaudeEfforts gives Claude Code's models levels of their own: one takes more than the agent's chat describes,
+// one fewer, one none and one the same as the agent. The rest say nothing.
+func listClaudeEfforts(t *testing.T, m crewMachine) {
+	t.Helper()
+	models := []terminalproto.ModelEntry{
+		{ID: "more", Provider: "anthropic", Efforts: []string{"low", "medium", "high", "xhigh"}},
+		{ID: "fewer", Provider: "anthropic", Efforts: []string{"low"}},
+		{ID: "none", Provider: "anthropic", Efforts: []string{}},
+		{ID: "same", Provider: "anthropic", Efforts: []string{"low", "medium", "high"}},
+	}
+	for i := 1; i <= 15; i++ {
+		models = append(models, terminalproto.ModelEntry{ID: fmt.Sprintf("model-%02d", i), Provider: "anthropic"})
+	}
+	if err := m.s.st.UpsertMachineModelsFor(m.user.ID, store.MachineModels{AgentID: m.agent, Tool: "claude", State: store.MachineModelsListed, Models: models, FetchedAt: 1, CheckedAt: 1}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A model's own levels are given where they differ from the agent's, to a client and to the page's prompt alike.
+func TestCrewOptionsGiveEachModelsOwnEfforts(t *testing.T) {
+	t.Parallel()
+	m := newCrewMachine(t)
+	listClaudeEfforts(t, m)
+	options, _, _, err := m.s.crewOptions(m.user.ID, m.project)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string][]string{"more": {"low", "medium", "high", "xhigh"}, "fewer": {"low"}, "none": {}}
+	if !reflect.DeepEqual(options[0].ModelEfforts, want) {
+		t.Fatalf("model efforts: %+v", options[0].ModelEfforts)
+	}
+	out, err := m.s.executeMCPFactory(context.Background(), m.off, "reet_list_crew_options", map[string]any{"project_id": m.project})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rows := out["agents"].([]map[string]any)
+	if !reflect.DeepEqual(rows[0]["model_efforts"], want) {
+		t.Fatalf("over MCP: %+v", rows[0])
+	}
+	if _, ok := rows[1]["model_efforts"]; ok {
+		t.Fatalf("an agent whose models say nothing: %+v", rows[1])
+	}
+}
+
+// With agent, a client pages through every model the list holds, each with its own levels where they differ.
+func TestCrewOptionsPageThroughOneAgentsModels(t *testing.T) {
+	t.Parallel()
+	m := newCrewMachine(t)
+	listClaudeEfforts(t, m)
+	seen := map[string]any{}
+	for offset := 0.0; ; {
+		out, err := m.s.executeMCPFactory(context.Background(), m.off, "reet_list_crew_options", map[string]any{"project_id": m.project, "agent": "claude", "limit": 8.0, "offset": offset})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if out["tool"] != "claude" || !reflect.DeepEqual(out["efforts"], []string{"low", "medium", "high"}) || out["total_count"] != 19 || out["models"] != nil || out["agents"] != nil {
+			t.Fatalf("page: %+v", out)
+		}
+		for _, item := range out["items"].([]any) {
+			row := item.(map[string]any)
+			seen[row["model"].(string)] = row["efforts"]
+		}
+		if out["has_more"] != true {
+			break
+		}
+		offset = float64(out["next_offset"].(int))
+	}
+	if len(seen) != 19 || !reflect.DeepEqual(seen["fewer"], []string{"low"}) || !reflect.DeepEqual(seen["none"], []string{}) || seen["same"] != nil || seen["model-01"] != nil {
+		t.Fatalf("models: %+v", seen)
+	}
+	if _, err := m.s.executeMCPFactory(context.Background(), m.off, "reet_list_crew_options", map[string]any{"project_id": m.project, "agent": "cline"}); err == nil || !strings.Contains(err.Error(), "claude, codex, opencode") {
+		t.Fatalf("an agent the machine cannot run: %v", err)
+	}
+}
+
+// A level the chosen model takes is not refused for being missing from the agent's one list. One it does not take is
+// noted, not refused, where the agent offers it.
+func TestCrewEffortsAreJudgedByTheModelChosen(t *testing.T) {
+	t.Parallel()
+	m := newCrewMachine(t)
+	listClaudeEfforts(t, m)
+	options, _, _, err := m.s.crewOptions(m.user.ID, m.project)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, c := range map[string]struct {
+		model, effort, problem, note string
+	}{
+		"the model takes more":       {"more", "xhigh", "", ""},
+		"the model takes fewer":      {"fewer", "high", "", "Line 4, heavy: the machine's list gives fewer these efforts: low. “high” is not one, so the stage starts on the nearest lower level, or on the agent's default."},
+		"the model takes none":       {"none", "high", "", "Line 4, heavy: the machine's list says none takes no effort, so the stage starts on the agent's default, not “high”."},
+		"neither offers it":          {"fewer", "max", "Claude Code does not offer max effort for fewer on this machine, for the heavy tier. Choose one of: low, or leave the effort out.", ""},
+		"the list does not say":      {"model-01", "xhigh", "Claude Code does not offer xhigh effort on this machine, for the heavy tier. Choose one of: low, medium, high, or leave the effort out.", ""},
+		"no model named":             {"", "xhigh", "Claude Code does not offer xhigh effort on this machine, for the heavy tier. Choose one of: low, medium, high, or leave the effort out.", ""},
+		"the model takes no effort":  {"none", "max", "Claude Code does not offer max effort for none on this machine, for the heavy tier. Leave the effort out.", ""},
+		"the same as the agent list": {"same", "high", "", ""},
+	} {
+		crew := map[string]gaffer.WorkOrderMember{"heavy": {Tool: "claude", Model: c.model, Effort: c.effort}}
+		if got := strings.Join(crewProblems(crew, options), "|"); got != c.problem {
+			t.Errorf("%s: problems %q, want %q", name, got, c.problem)
+		}
+		if got := strings.Join(crewNotes(crew, options, 4), "|"); got != c.note {
+			t.Errorf("%s: notes %q, want %q", name, got, c.note)
+		}
+	}
+	// OpenCode's chat lists no level before its model is chosen: the model's own are what a level is checked by.
+	if err := m.s.st.UpsertMachineModelsFor(m.user.ID, store.MachineModels{AgentID: m.agent, Tool: "opencode", State: store.MachineModelsListed, Models: []terminalproto.ModelEntry{{ID: "a/b", Provider: "a", Efforts: []string{"high", "max"}}}, FetchedAt: 1, CheckedAt: 1}); err != nil {
+		t.Fatal(err)
+	}
+	if options, _, _, err = m.s.crewOptions(m.user.ID, m.project); err != nil {
+		t.Fatal(err)
+	}
+	if got := crewNotes(map[string]gaffer.WorkOrderMember{"heavy": {Tool: "opencode", Model: "a/b", Effort: "max"}}, options, 4); len(got) != 0 {
+		t.Errorf("a level the model takes was noted: %q", got)
+	}
+}

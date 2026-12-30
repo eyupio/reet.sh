@@ -6,7 +6,8 @@
   import { SvelteMap } from 'svelte/reactivity'
   import { shell } from '../dialogShell'
   import { UnauthorizedError, getYoloSetting, type YoloSetting } from '../api'
-  import { CATALOGUE, agentChoices } from '../catalogue'
+  import { CATALOGUE, agentChoices, effortLabel } from '../catalogue'
+  import ClineMismatch from '../ClineMismatch.svelte'
   import { sourceLabel } from '../clineSource'
   import { launchSource } from '../terminal/launchOptions'
   import { createFavouriteModels } from '../favouriteModels'
@@ -633,7 +634,7 @@
       const held = keepsToWorktree(picked)
       return [{ value: 'yes', label: 'a fresh worktree' }, { value: 'no', label: 'the checkout', disabled: !!held, reason: held && isolationRule(held) }]
     }
-    if (slot === 'effort') return effortsFor(choice, picked.length > 1 ? picked.map(p => p.host) : [targetId], machines ?? [], modelMachine).map(value => ({ value, label: value || 'Agent default' }))
+    if (slot === 'effort') return effortsFor(choice, picked.length > 1 ? picked.map(p => p.host) : [targetId], machines ?? [], modelMachine).map(value => ({ value, label: effortLabel(value) || 'Agent default' }))
     return []
   }
   function valueOf(slot: string): string {
@@ -1314,6 +1315,10 @@
   })
 </script>
 
+{#snippet mismatch()}
+  {#if choice && !multiMachine}<ClineMismatch list={modelMachine} source={modelSource} model={cleanModel(choice.model)} disabled={locked} onuse={model => set('model', model)} />{/if}
+{/snippet}
+
 <!-- YOLO's reason: a tooltip in the bar, where the line has no room, and a visible line in the Change sheet. -->
 {#snippet approvals(name: string, shown = false)}
   <div class="approvals" role="radiogroup" aria-label="Approvals">
@@ -1374,7 +1379,7 @@
       <p class="sentence">
         {#each words as part, i (i)}
           {#if slotButton(part)}
-            <button use:gafferTooltip={part.slot === 'chat' && part.text === 'Chat'} type="button" class="part slot" class:tablet-hide={tabletHidden.has(i)} aria-label={`${LABELS[part.slot]}: ${part.text}`} aria-haspopup="listbox" aria-expanded={open?.slot === part.slot}
+            <button use:gafferTooltip={part.slot === 'chat' && part.text === 'Chat'} type="button" class="part slot" class:tablet-hide={tabletHidden.has(i)} aria-label={`${LABELS[part.slot]}: ${part.text}${part.id ? `, ${part.id}` : ''}`} aria-haspopup="listbox" aria-expanded={open?.slot === part.slot} title={part.id}
               use:hit onclick={(e) => openSlot(part.slot, e.currentTarget)}><span>{part.text}</span></button>
           {:else if part.slot}
             <b class="part fixed" class:tablet-hide={tabletHidden.has(i)}>{part.text}</b>
@@ -1387,6 +1392,7 @@
       {@render approvals(`${id}-approvals`)}
     </div>
     {#if checkout}<p class="checkout">{checkout}</p>{/if}
+    <div class="mismatched">{@render mismatch()}</div>
     <div class="summary">
       <p class="summary-text">{#if summaryParts.bold}{summaryParts.before}<b>{summaryParts.bold}</b>{summaryParts.after}{:else}{summaryParts.before}{/if}</p>
       <button type="button" class="change" aria-haspopup="dialog" onclick={(e) => openChange(e.currentTarget)}>Change</button>
@@ -1449,13 +1455,14 @@
       <div class="rows" data-shell-body>
         {#each words.filter(p => p.slot) as part (part.slot)}
           {#if slotButton(part)}
-            <button use:gafferTooltip={part.slot === 'chat' && part.text === 'Chat'} type="button" class="row" aria-label={`${LABELS[part.slot]}: ${part.text}`} aria-haspopup="listbox" onclick={(e) => openSlot(part.slot, e.currentTarget)}>
-              <span class="row-label">{LABELS[part.slot]}</span><span class="row-value">{part.text}</span><span class="chev" aria-hidden="true">›</span>
+            <button use:gafferTooltip={part.slot === 'chat' && part.text === 'Chat'} type="button" class="row" aria-label={`${LABELS[part.slot]}: ${part.text}${part.id ? `, ${part.id}` : ''}`} aria-haspopup="listbox" onclick={(e) => openSlot(part.slot, e.currentTarget)}>
+              <span class="row-label">{LABELS[part.slot]}</span><span class="row-value">{part.text}{#if part.id}<small>{part.id}</small>{/if}</span><span class="chev" aria-hidden="true">›</span>
             </button>
           {:else}
             <p class="row fixed"><span class="row-label">{LABELS[part.slot]}</span><span class="row-value">{part.text}</span></p>
           {/if}
         {/each}
+        <div class="mismatched">{@render mismatch()}</div>
         {#if checkout}<p class="checkout">{checkout}</p>{/if}
         {@render approvals(`${id}-sheet-approvals`, true)}
       </div>
@@ -1536,6 +1543,7 @@
   .under { grid-column: 1 / -1; grid-row: 2; display: flex; align-items: center; flex-wrap: wrap; gap: 6px 12px; padding: 0 18px 8px; }
   .line { grid-column: 1 / -1; grid-row: 3; display: flex; align-items: center; gap: 8px 16px; flex-wrap: wrap; padding: 8px 18px 14px; border-top: 1px solid var(--line-soft); }
   .checkout { grid-column: 1 / -1; grid-row: 4; margin: -8px 0 0; padding: 0 18px 12px; font-size: 14px; color: var(--muted); }
+  .mismatched:not(:empty) { grid-column: 1 / -1; grid-row: 6; padding: 0 18px 12px; }
   .summary, .tablet-change { display: none; }
   .trust { display: flex; align-items: flex-start; gap: 8px; margin: 8px 0 0; font-size: 0.875rem; line-height: 1.4; color: var(--ink-soft); }
   .trust input { margin-top: 2px; }
@@ -1652,6 +1660,7 @@
   .row.fixed { cursor: default; }
   .row-label { flex: none; width: 84px; color: var(--muted); font-size: 14px; }
   .row-value { flex: 1; min-width: 0; font-weight: 600; overflow-wrap: anywhere; }
+  .row-value small { display: block; color: var(--muted); font-size: 14px; font-weight: 400; }
   .chev { color: var(--muted); font-size: 20px; }
   /* Shown in the sheet on a phone too, where the bar's own copy is hidden. */
   .rows .checkout { display: block; margin: 0; padding: 4px 12px; }

@@ -4,7 +4,7 @@
   import { onMount } from 'svelte'
   import { getGafferCrew, listGafferPathways, listModelFavourites, type GafferCrew, type GafferOutcome, type Pathway } from '../api'
   import { chatToolName, machineModels, structuredAgent, terminalMachines, type TerminalMachine } from '../terminal/api'
-  import { CHAT_AGENTS } from '../catalogue'
+  import { CHAT_AGENTS, effortLabel, effortWord } from '../catalogue'
   import WorkspaceDialog from '../terminal/WorkspaceDialog.svelte'
   import GafferModelSelect from '../GafferModelSelect.svelte'
   import { CREW_TIERS, DEFAULT_STAGES, STAGES, cleanCriteria, criteriaBlocker, defaultTier, partsBlocker, stagePlan, tierLabel, stageParts, stageTakesParts, orderStages, withVerify, withNewPart, withPart, withoutParts, withReportedEfforts, type Crew, type CrewSpare, type StagePart } from '../gafferOutcome'
@@ -82,8 +82,8 @@
   // A stage of an added pipeline can be split into parts, as in a new outcome.
   let splits = $state<Record<string, Record<string, StagePart[]>>>({})
   const ratingsOf = (title: string) => ({ parts: splits[title] ?? {} })
-  const spareWords = (one: CrewSpare) => `${chatToolName(one.tool)}${one.model.trim() ? ` · ${one.model.trim()}` : ''}${one.effort ? ` · ${one.effort} effort` : ''}`
-  const whoWords = (title: string, tier: keyof Crew) => { const one = crewOf(title)[tier]; return `${chatToolName(one.tool)}${one.model.trim() ? ` · ${one.model.trim()}` : ''}${one.effort ? ` · ${one.effort} effort` : ''}` }
+  const spareWords = (one: CrewSpare) => `${chatToolName(one.tool)}${one.model.trim() ? ` · ${one.model.trim()}` : ''}${one.effort ? ` · ${effortWord(one.effort)} effort` : ''}`
+  const whoWords = (title: string, tier: keyof Crew) => { const one = crewOf(title)[tier]; return `${chatToolName(one.tool)}${one.model.trim() ? ` · ${one.model.trim()}` : ''}${one.effort ? ` · ${effortWord(one.effort)} effort` : ''}` }
   // The acceptance criteria the person agrees for each added pipeline, as for a new outcome's.
   let criteria = $state<Record<number, string[]>>({})
   const blocked = $derived(yoloWhy || (pathway ? proposals.map((item, at) => criteriaBlocker(criteria[at], `“${item.title}”`)).find(Boolean) || '' : partsBlocker(proposals.map((item, at) => ({ title: item.title, stages: kinds(item, at), parts: splits[item.title] }))) || proposals.map((item, at) => criteriaBlocker(criteria[at], `“${item.title}”`)).find(Boolean) || ''))
@@ -109,7 +109,7 @@
   const efforts = (id: string, model = '') => modelEfforts(known ? reportedEfforts(id, machine?.capabilities) : ['', ...START_EFFORTS], listOf(offered[id]), model.trim())
   // The levels a select shows: a chosen level is kept in view while nothing is known about it.
   const shown = (id: string, model: string, chosen: string | undefined) => !known && chosen && !efforts(id, model).includes(chosen) ? [...efforts(id, model), chosen] : efforts(id, model)
-  const effortLabel = (id: string, model: string, level: string) => level ? `${level[0].toUpperCase()}${level.slice(1)}` : efforts(id, model).length < 2 ? 'No effort setting' : 'Default effort'
+  const effortChoice = (id: string, model: string, level: string) => effortLabel(level) || ( efforts(id, model).length < 2 ? 'No effort setting' : 'Default effort')
   // The plan each added pipeline would send, and every agent in it this machine reports it does not offer. Approving is
   // refused while one is missing: its stage could only fail at its start. In microVMs it is only said, as they have their own.
   const plans = $derived(proposals.map((item, at) => ({
@@ -194,7 +194,7 @@
           </select></label>
           <label>Model<GafferModelSelect label={`Model for ${item.title}`} tool={who.tool} value={who.model} machine={offered[who.tool] ?? 'reading'} source={who.tool === record.tool ? sourceOf(record.provider) : ''} {favourites} host={machine?.host ?? ''} disabled={busy} onchange={next => setMain(item.title, { ...choice(item.title), model: next })}/></label>
           <label>Effort<select aria-label={`Effort for ${item.title}`} value={who.effort} disabled={busy || efforts(who.tool, who.model).length < 2} onchange={event => setMain(item.title, { ...choice(item.title), effort: event.currentTarget.value })}>
-            {#each shown(who.tool, who.model, who.effort) as level (level)}<option value={level}>{effortLabel(who.tool, who.model, level)}</option>{/each}
+            {#each shown(who.tool, who.model, who.effort) as level (level)}<option value={level}>{effortChoice(who.tool, who.model, level)}</option>{/each}
           </select></label>
         </div>
         <details class="crew"><summary>{split(item.title) ? 'A crew does the stages' : 'One agent does every stage'} <span>Choose who does what</span></summary>
@@ -203,7 +203,7 @@
               <div class="crew-role"><strong>{part.label}</strong><span>{part.does}</span>{#if moved(item.title, part.tier)}<button class="crew-reset" type="button" disabled={busy} aria-label={`Put the ${part.label} crew for ${item.title} back to ${savedHere(part.tier) ? 'your saved crew' : 'the pipeline’s agent'}`} onclick={() => crews[item.title] = { ...crewOf(item.title), [part.tier]: savedRole(item.title, part.tier) }}>{savedHere(part.tier) ? 'Back to your saved crew' : 'Back to the pipeline’s agent'}</button>{/if}</div>
               <select aria-label={`${part.label} agent for ${item.title}`} value={role.tool} disabled={busy} onchange={event => setRole(item.title, part.tier, { tool: event.currentTarget.value, model: '', effort: '' })}>{#each tools as id (id)}<option value={id}>{chatToolName(id)}</option>{/each}</select>
               <GafferModelSelect label={`${part.label} model for ${item.title}`} tool={role.tool} value={role.model} machine={offered[role.tool] ?? 'reading'} source={sourceOf(role.source)} {favourites} host={machine?.host ?? ''} disabled={busy} onchange={next => setRole(item.title, part.tier, { model: next })}/>
-              <select aria-label={`${part.label} effort for ${item.title}`} value={role.effort ?? ''} disabled={busy || efforts(role.tool, role.model).length < 2} onchange={event => setRole(item.title, part.tier, { effort: event.currentTarget.value })}>{#each shown(role.tool, role.model, role.effort) as level (level)}<option value={level}>{effortLabel(role.tool, role.model, level)}</option>{/each}</select>
+              <select aria-label={`${part.label} effort for ${item.title}`} value={role.effort ?? ''} disabled={busy || efforts(role.tool, role.model).length < 2} onchange={event => setRole(item.title, part.tier, { effort: event.currentTarget.value })}>{#each shown(role.tool, role.model, role.effort) as level (level)}<option value={level}>{effortChoice(role.tool, role.model, level)}</option>{/each}</select>
               {#if true}{@const chosen = spareChoice(item.title, part.tier)}{@const own = picked[spareKey(item.title, part.tier)]}
               <div class="crew-spare" role="group" aria-label={`${part.label} backup for ${item.title}`}>
                 <span class="spare-name">Backup</span>
@@ -214,7 +214,7 @@
                 </select>
                 {#if own && chosen && chosen !== 'crew'}
                   <GafferModelSelect label={`${part.label} backup model for ${item.title}`} tool={chosen} value={own.model} machine={offered[chosen] ?? 'reading'} {favourites} host={machine?.host ?? ''} disabled={busy} onchange={next => pickSpare(item.title, part.tier, { model: next })}/>
-                  <select aria-label={`${part.label} backup effort for ${item.title}`} value={own.effort} disabled={busy || efforts(chosen, own.model).length < 2} onchange={event => pickSpare(item.title, part.tier, { effort: event.currentTarget.value })}>{#each shown(chosen, own.model, own.effort) as level (level)}<option value={level}>{effortLabel(chosen, own.model, level)}</option>{/each}</select>
+                  <select aria-label={`${part.label} backup effort for ${item.title}`} value={own.effort} disabled={busy || efforts(chosen, own.model).length < 2} onchange={event => pickSpare(item.title, part.tier, { effort: event.currentTarget.value })}>{#each shown(chosen, own.model, own.effort) as level (level)}<option value={level}>{effortChoice(chosen, own.model, level)}</option>{/each}</select>
                 {/if}
               </div>{/if}
             </div>{/each}

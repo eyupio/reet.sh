@@ -4,7 +4,7 @@
   // Reading the page starts nothing; the only things that act are the buttons, and each says what it does.
   import { onMount, tick } from 'svelte'
   import { addGafferPipelines, pauseGafferQueue, readGafferFactory, readGafferIssue, hideGafferIssue, type FactoryIssue, type FactoryIssues, getWorkReport, listGafferOutcomeHistory, type Event as ActivityEvent, sendGafferPipelineBack, setGafferPipelineAutoMerge, getGafferSettings, getProfile, getYoloSetting, archiveGafferOutcome, restoreGafferOutcome, deleteGafferOutcome, archiveGafferPipeline, restoreGafferPipeline, deleteGafferPipeline, listGafferGoals, reviewGafferOutcome, setGafferOutcomeAutomation, setGafferOutcomeYolo, answerGafferApproval, stopGafferOutcome, type GafferGoalOverview, type GafferOutcome as Outcome, type GafferOutcomeSession, type YoloSetting } from '../api'
-  import { CATALOGUE } from '../catalogue'
+  import { CATALOGUE, effortWord } from '../catalogue'
   import { chatAnswer, chatToolName, folderProjectList, listFolderProjects, listProjectGroups, machineHealth, terminalFleet, terminalMachines, terminalSessions, TerminalError, type FolderProject, type ProjectGroup, type SessionStart, type TerminalSession } from '../terminal/api'
   import { UnauthorizedError } from '../api'
   import { approvalOf, projectRunning, projectWorktrees } from '../home'
@@ -589,7 +589,7 @@
     const tool = stage?.tool ?? record.tool, model = stage?.model ?? record.model ?? ''
     // A stage's own empty source is Cline's own choice; the outcome's source is only the fallback when a piece has no stage.
     const source = stage ? stage.provider ?? '' : record.provider ?? ''
-    return `${chatToolName(tool)}${model ? ` · ${model}` : ''}${source ? ` · ${sourceLabel(source)}` : ''}${stage?.effort ? ` · ${stage.effort} effort` : ''}${stage?.effortNotOffered ? `${stage.effort ? '' : " · agent's default effort"} (${stage.effortNotOffered} is not offered)` : ''}`
+    return `${chatToolName(tool)}${model ? ` · ${model}` : ''}${source ? ` · ${sourceLabel(source)}` : ''}${stage?.effort ? ` · ${effortWord(stage.effort)} effort` : ''}${stage?.effortNotOffered ? `${stage.effort ? '' : " · agent's default effort"} (${effortWord(stage.effortNotOffered)} is not offered)` : ''}`
   }
 
   // The list: one item per pipeline. A session holding a tool approval makes its pipeline an Approval item, answered

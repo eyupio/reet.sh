@@ -147,7 +147,7 @@ try {
     await expect(clineModel).toHaveAccessibleName('Cline model: DeepSeek V4.1 Flash, deepseek/deepseek-v4.1-flash-1017')
     await expect(cline).toContainText('ClinePass does not offer deepseek/deepseek-v4.1-flash-1017.')
     // The effort offers what the model takes and keeps a saved level it does not.
-    expect(await page.locator('#agents-effort-cline option').allTextContents()).toEqual(['The agent decides', 'High', 'Xhigh (not offered by this model)'])
+    expect(await page.locator('#agents-effort-cline option').allTextContents()).toEqual(['The agent decides', 'High', 'Extra high (not offered by this model)'])
     await cline.getByRole('button', { name: 'Use cline-pass/deepseek-v4.1-flash-1017' }).click()
     await expect(clineModel).toContainText('cline-pass/deepseek-v4.1-flash-1017')
     await expect(cline).not.toContainText('does not offer')
@@ -196,6 +196,45 @@ try {
     expect(refreshed).toEqual(['codex'])
     expect(errors).toEqual([])
     await context.close()
+  }
+  if (run('finding a model')) {
+    const entry = (id, name, efforts) => ({ id, provider: '', name, efforts })
+    const row = (agentId, host, models) => ({ ...modelList({ tool: 'codex', models }), agentId, host })
+    const names = [entry('gpt-5-codex', 'GPT-5 Codex', ['low']), entry('gpt-5-mini', 'GPT-5 Mini', ['low']), entry('gpt-5', 'GPT-5', ['low', 'high']), entry('zed', 'Zed', ['low']), ...Array.from({ length: 20 }, (_, i) => entry(`gpt-4-${i}`, `GPT-4 number ${i}`, ['low']))]
+    for (const [width, height] of [[1440, 900], [390, 844], [1440, 420]]) {
+      const { context, page, errors } = await open({ width, height, touch: width < 600, routes: { '/api/v2/models': { machines: [row('a1', 'studio', names), row('a2', 'den', [entry('gpt-5', 'GPT-5', ['low', 'max'])])] } } })
+      await page.goto(`${base}/account/agents`)
+      const button = page.locator('#agents-model-codex'), filter = page.getByLabel('Filter models'), list = page.getByRole('listbox', { name: 'Codex model' })
+      await button.click()
+      // A machine's whole list leaves no room for reet's own guesses.
+      await expect(list).not.toContainText('Suggestions')
+      // Several rows show, however short the window.
+      if (width > 600) {
+        const seen = await list.evaluate(el => [...el.querySelectorAll('[role=option]')].filter(o => { const r = o.getBoundingClientRect(), l = el.getBoundingClientRect(); return r.top >= l.top - 1 && r.bottom <= l.bottom + 1 }).length)
+        expect(seen, `${height} px`).toBeGreaterThanOrEqual(3)
+      }
+      // The first letter typed can leave one model (and the row that takes the text as it is): the field stays where it was.
+      const at = (await filter.boundingBox()).y
+      await filter.pressSequentially('z')
+      await expect(list.getByRole('option')).toHaveCount(2)
+      expect((await filter.boundingBox()).y, `${width} x ${height}`).toBeCloseTo(at, 0)
+      // A name typed in full is the one Enter takes, though others contain it.
+      await filter.fill('gpt-5')
+      await expect(list.getByRole('option').first()).toHaveAccessibleName(/^GPT-5(?! )/)
+      if (width > 600) {
+        // The keyboard reaches Refresh, and Shift+Tab comes back.
+        await page.keyboard.press('Tab')
+        await expect(page.locator('.pop').getByRole('button', { name: 'Refresh' })).toBeFocused()
+        await page.keyboard.press('Shift+Tab')
+        await expect(filter).toBeFocused()
+      }
+      await filter.press('Enter')
+      await expect(button).toHaveAccessibleName('Codex model: GPT-5')
+      // What either machine says the model takes is offered.
+      expect(await page.locator('#agents-effort-codex option').allTextContents()).toEqual(['The agent decides', 'Low', 'High', 'Max'])
+      expect(errors).toEqual([])
+      await context.close()
+    }
   }
   if (run('panel and save')) {
     const { context, page, errors, patches } = await open({})

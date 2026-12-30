@@ -502,11 +502,10 @@ func normalizeFolderWith(p FolderProject, checkPrompt, checkDefaults bool) (Fold
 		return p, folderInvalid("default effort must be blank or a thinking level reet knows")
 	}
 	checkEffort := checkDefaults && p.DefaultEffort != ""
-	unsupported := p.DefaultTool == "" || !terminalproto.ToolTakesEffort(p.DefaultTool)
-	if checkEffort && unsupported {
-		return p, folderInvalid("default effort needs a default agent that takes an effort level")
+	if checkEffort && p.DefaultTool == "" {
+		return p, folderInvalid("default effort needs a default agent")
 	}
-	if checkEffort && !terminalproto.ToolTakesEffortLevel(p.DefaultTool, p.DefaultEffort) {
+	if checkEffort && !terminalproto.ToolTakesEffortLevel(p.DefaultTool, p.DefaultEffort) && !terminalproto.ChatTakesEffort(p.DefaultTool) {
 		return p, folderInvalid("default effort must be a thinking level the default agent offers")
 	}
 	hasPrompt := p.StarterPrompt != ""

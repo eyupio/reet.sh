@@ -82,7 +82,7 @@
 {/snippet}
 
 {#snippet named(agent: PathwayAgent)}
-  {@const effort = crewEffortChoices({ offered: offered(agent.tool, agent.model), saved: agent.effort ?? '' })}
+  {@const effort = crewEffortChoices({ offered: offered(agent.tool, agent.model), agent: offered(agent.tool, ''), saved: agent.effort ?? '' })}
   <div class="named" data-inspector-model>
     <label class="field"><span class="label">Agent</span>
       <select value={agent.tool} onchange={e => onpatch({ agent: { tool: (e.currentTarget as HTMLSelectElement).value } })}>

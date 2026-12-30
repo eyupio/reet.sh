@@ -385,11 +385,11 @@ func (s *server) checkFolderProject(uid int64, names map[string]string, p *store
 		return &projectRefusal{422, "invalid_effort", "defaultEffort", sentenceFolderEffort, ""}
 	}
 	checkEffort := defaultsChanged && p.DefaultEffort != ""
-	unsupported := p.DefaultTool == "" || !terminalproto.ToolTakesEffort(p.DefaultTool)
-	if checkEffort && unsupported {
+	if checkEffort && p.DefaultTool == "" {
 		return &projectRefusal{422, "invalid_effort", "defaultEffort", "A default effort needs a default agent that takes one.", ""}
 	}
-	if checkEffort && !terminalproto.ToolTakesEffortLevel(p.DefaultTool, p.DefaultEffort) {
+	// An effort only the agent's chat takes (OpenCode) is kept, as the agent's own default effort is; a terminal is not sent it.
+	if checkEffort && !terminalproto.ToolTakesEffortLevel(p.DefaultTool, p.DefaultEffort) && !terminalproto.ChatTakesEffort(p.DefaultTool) {
 		return &projectRefusal{422, "invalid_effort", "defaultEffort", sentenceFolderEffort, ""}
 	}
 	// A saved prompt's shape is checked again only when it changes, so one

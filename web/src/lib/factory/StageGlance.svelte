@@ -1,12 +1,12 @@
 <script lang="ts">
   import { changeGafferPipelineStage, setGafferStageMode, type GafferOutcome, type GafferOutcomeSession } from '../api'
   import { agentActivity, pipelineAgentUsage, stageChoice, stageOnYolo } from '../gafferOutcome'
-  import { crewEffortChoices, effortUnion } from '../crewChoices'
+  import { crewEffortChoices, effortUnion, mergeMachineModels } from '../crewChoices'
   import { shortAge } from '../home'
   import { toolName } from '../agentLaunch'
-  import { modelLabel } from '../models'
+  import { modelEfforts, modelLabel, type MachineModels } from '../models'
   import { reportedEfforts } from '../terminal/launchOptions'
-  import { sessionHref, structuredAgent, type TerminalMachine } from '../terminal/api'
+  import { allModels, sessionHref, structuredAgent, type TerminalMachine } from '../terminal/api'
   import type { FactoryItem } from './factoryList'
   import AgentControl from '../AgentControl.svelte'
   import StagePipeline from './StagePipeline.svelte'
@@ -43,13 +43,21 @@
   const tokens = $derived(usage.reported ? usage.tokens.toLocaleString('en-GB') : 'Not reported')
   const current = $derived(item.at >= 0 ? item.nodes[item.at]?.label ?? '' : '')
 
+  // What the machines say each model takes. A failed read leaves the agent's own levels.
+  let list = $state<MachineModels | null>(null)
+  $effect(() => {
+    const id = tool, life = new AbortController()
+    list = null
+    void allModels(id, life.signal).then(answer => { if (!life.signal.aborted) list = mergeMachineModels(id, answer.machines) }).catch(() => { /* a helper only */ })
+    return () => life.abort()
+  })
   // The effort levels the stage's agent offers on this account, as the stage panel asks them.
   const efforts = $derived.by(() => {
     const saved = stage?.effort ?? ''
     if (!machines) return crewEffortChoices({ offered: undefined, saved })
     const supporting = machines.filter(machine => structuredAgent(machine.capabilities, tool))
-    const offered = supporting.length ? effortUnion(supporting.map(machine => reportedEfforts(tool, machine.capabilities))) : null
-    return crewEffortChoices({ offered, saved })
+    const agent = supporting.length ? effortUnion(supporting.map(machine => reportedEfforts(tool, machine.capabilities))) : null
+    return crewEffortChoices({ offered: agent && modelEfforts(agent, list, model), agent, saved })
   })
 
   let busy = $state(''), yoloAsked = $state(false)

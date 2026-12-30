@@ -6,15 +6,14 @@
   import Toast from './Toast.svelte'
   import { shell } from './dialogShell'
   import SkillPromptPicker from './home/SkillPromptPicker.svelte'
-  import { CATALOGUE, CHAT_AGENTS } from './catalogue'
+  import { CATALOGUE, effortLabel, effortWord } from './catalogue'
   import { elapsed } from './time'
   import { toolName } from './agentLaunch'
   import GafferModelSelect from './GafferModelSelect.svelte'
   import { mergeMachineModels } from './crewChoices'
   import { listOf, type ModelsRead } from './factory/launchReadiness'
-  import { effortChoices, modelEfforts, type ModelFavourite } from './models'
-  import { START_EFFORTS } from './terminal/launchOptions'
-  import { listModelFavourites, type Skill } from './api'
+  import { defaultEfforts, type ModelFavourite } from './models'
+  import { getProfile, listModelFavourites, type Skill } from './api'
   import { readPromptLibrary, type PromptLibrary } from './prompts/library'
   import { allModels, removePrompt, savePrompt, TerminalError, type TerminalPrompt, type TerminalPromptWrite } from './terminal/api'
   import { MAX_PROMPT_BODY_BYTES, resolvePrompt, searchPrompts, suggestionLine, validatePrompt, type PromptErrors } from './terminal/prompts'
@@ -43,6 +42,8 @@
   let confirmDelete = $state<TerminalPrompt | null>(null), deleting = $state(false)
   // Each agent's models across the account's machines, read once when it is first chosen.
   let models = $state<Record<string, ModelsRead>>({}), favourites = $state<ModelFavourite[]>([])
+  // The billing source new Cline sessions start on: the models offered are the ones it has.
+  let clineSource = $state('')
   let importing = $state(false), editorOpener: HTMLElement | null = null
   let toast = $state<{ id: number; text: string; bad: boolean } | null>(null), toastSeq = 0
 
@@ -50,14 +51,11 @@
   const filtered = $derived(searchPrompts(prompts, search).filter(prompt => !category || prompt.category === category))
   const previewContext = { project: 'Your project', branch: 'main', folder: '/home/you/project', sessionTitle: 'New session' }
   const preview = $derived(resolvePrompt(form.body, previewContext, skillTexts))
-  const suggestion = $derived(suggestionLine(form, toolName))
+  const suggestion = $derived(suggestionLine({ ...form, effort: effortWord(form.effort) }, toolName))
   const bodyBytes = $derived(new TextEncoder().encode(form.body).length)
   const modelsRead = $derived(form.tool ? models[form.tool] ?? 'reading' : null)
   // The agent's terminal levels, or its chat's where only the chat takes one, narrowed to what the chosen model takes.
-  const effortsFor = (tool: string, model: string) => {
-    const own = effortChoices(tool, true), chat = CHAT_AGENTS.includes(tool) && CATALOGUE.find(agent => agent.id === tool)?.chatEffort !== false
-    return modelEfforts(own.length > 1 || !chat ? own : ['', ...START_EFFORTS], listOf(models[tool]), model.trim())
-  }
+  const effortsFor = (tool: string, model: string) => defaultEfforts(tool, listOf(models[tool]), model.trim())
   const levels = $derived(effortsFor(form.tool, form.model))
   const status = $derived(loading ? 'Reading your prompts…' : error ? 'Prompts unavailable' : `${filtered.length} ${filtered.length === 1 ? 'prompt' : 'prompts'}${category ? ` in ${category}` : ''}`)
 
@@ -235,6 +233,7 @@
   onMount(() => {
     void load()
     void listModelFavourites().then(found => { favourites = found.favourites }).catch(() => { /* a helper only */ })
+    void getProfile().then(found => { clineSource = found.profile.defaultClineSource ?? '' }).catch(() => { /* a helper only */ })
     return () => { life?.abort() }
   })
 </script>
@@ -302,7 +301,7 @@
               {#if prompt.description}<p class="description">{prompt.description}</p>{/if}
               <p class="meta">
                 <span>{prompt.body.length.toLocaleString('en-GB')} characters</span>
-                {#if suggestionLine(prompt, toolName)}<span>{suggestionLine(prompt, toolName)}</span>{/if}
+                {#if prompt.tool || prompt.model || prompt.effort}<span>{suggestionLine({ ...prompt, effort: effortWord(prompt.effort) }, toolName)}</span>{/if}
                 <span>{updatedLabel(prompt.updatedAt)}</span>
               </p>
             </div>
@@ -387,15 +386,15 @@
                 </label>
                 <div class="field">
                   <span>Model</span>
-                  <GafferModelSelect label="Model" tool={form.tool} value={form.model} machine={modelsRead} {favourites} everywhere disabled={!form.tool && !form.model}
+                  <GafferModelSelect label="Model" tool={form.tool} value={form.model} machine={modelsRead} {favourites} everywhere source={form.tool === 'cline' ? clineSource : ''} disabled={!form.tool && !form.model}
                     note={listOf(modelsRead)?.models.length ? 'None of your machines lists this model.' : null} onchange={pickModel} />
                   {#if formErrors.model}<small class="reason" role="alert">{formErrors.model}</small>{/if}
                 </div>
                 <label class="field">
                   <span>Effort</span>
                   <select bind:value={form.effort} aria-invalid={formErrors.effort ? 'true' : undefined}>
-                    {#each levels as value (value || 'default')}<option value={value}>{value || 'Agent default'}</option>{/each}
-                    {#if !levels.includes(form.effort)}<option value={form.effort}>{form.effort} (not offered)</option>{/if}
+                    {#each levels as value (value || 'default')}<option value={value}>{effortLabel(value) || 'Agent default'}</option>{/each}
+                    {#if !levels.includes(form.effort)}<option value={form.effort}>{effortLabel(form.effort)} (not offered)</option>{/if}
                   </select>
                   {#if formErrors.effort}<small class="reason" role="alert">{formErrors.effort}</small>{/if}
                 </label>

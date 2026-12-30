@@ -11,8 +11,9 @@
  import { chatToolName, TerminalError, setAgentMode, chatAnswer, chatCancel, chatQuestionAnswer, chatModel, machineModels, chatPrompt, chatURL, getSessionSkills, skillUsed, chatCommands, launchUpload, terminalClosed, type TerminalSession } from './api'
  import { addModelFavourite, ApiError, getProfile, listModelFavourites, saveProfile, setModelFavouriteDefault, setModelFavouriteDefaultEffort } from '../api'
  import { creditGuidance, sourceChoices, sourceLabel } from '../clineSource'
- import { CATALOGUE } from '../catalogue'
- import { defaultLabel, effortChoices, modelLabel, modelOptions, modelStatus, providerOf, type MachineModels, type ModelFavourite } from '../models'
+ import { CATALOGUE, effortLabel, effortWord } from '../catalogue'
+ import ModelValue from '../ModelValue.svelte'
+ import { defaultLabel, effortChoices, modelLabel, modelNamed, modelOptions, modelSaid, modelStatus, providerOf, type MachineModels, type ModelFavourite } from '../models'
  import { modelSuggestions, validateModel } from '../agentLaunch'
  import SlotPicker, { type SlotOption } from '../launch/SlotPicker.svelte'
  import { codexModesPredate2x } from '../launch/yoloWording'
@@ -195,6 +196,10 @@ import { offersContinueAfterReattach, offersTrustedReattach, reattachDetail, rea
    suggestions: liveList ? [] : modelSuggestions(tool),
    selectedModel, agentName: toolName, ...(liveList ? {} : { source: currentSource, sourceName: sourceLabel(currentSource) }),
   }).filter(option => option.value !== '' || !selectedModel.trim()))
+  const modelShown = $derived.by(() => {
+   const { name, id } = modelNamed(liveList ?? modelMachine, selectedModel.trim())
+   return { name: modelLabel(name) || 'Agent default', id }
+  })
   const modelStatusLine = $derived.by(() => {
    if (liveList) return liveList.sentence
    if (modelNote) return modelNote
@@ -257,8 +262,8 @@ import { offersContinueAfterReattach, offersTrustedReattach, reattachDetail, rea
    }
    if (answer?.favourites) favourites = answer.favourites
    const kept = answer?.favourites?.find(f => f.tool === tool && f.agentDefault)?.effort ?? ''
-   if (!wasDefault && effort && (refused || kept !== effort)) flash(`Saved the model as the default. reet could not keep ${effort} as a default for ${toolName}.`)
-   else flash(wasDefault ? `Cleared the default for ${tool}.` : `New ${tool} sessions use ${model}${effort ? ` at ${effort} effort` : ''}.`)
+   if (!wasDefault && effort && (refused || kept !== effort)) flash(`Saved the model as the default. reet could not keep ${effortWord(effort)} as a default for ${toolName}.`)
+   else flash(wasDefault ? `Cleared the default for ${tool}.` : `New ${tool} sessions use ${model}${effort ? ` at ${effortWord(effort)} effort` : ''}.`)
   } catch (e) {
    flash(e instanceof ApiError ? e.message : 'Couldn’t update the agent default just now. Try again.', true)
   } finally { favouriteBusy = false }
@@ -1137,13 +1142,13 @@ const promptBlocked = $derived(!!locked || reattaching || sending || uploading |
        <label for={`${session.id}-effort`}>Effort</label>
        <select id={`${session.id}-effort`} value={liveEffort.current} disabled={changingModel || runtime?.configuring || chat.connection !== 'open'} onchange={event => void changeSetting(liveEffort!.id, event.currentTarget.value)}>
         {#if !liveEffort.current}<option value="" disabled>Unconfirmed</option>{/if}
-        {#each liveEffort.values as value}<option {value}>{value}</option>{/each}
+        {#each liveEffort.values as value}<option {value}>{effortLabel(value)}</option>{/each}
        </select>
       </div>{/if}
        {#if modelAvailable}<div class="model-controls" data-keeps-focus>
         <label for={`${session.id}-model`}>Chat model</label>
-        <button id={`${session.id}-model`} type="button" class="model-picker" title="Model for messages sent from Chat. Terminal has its own native model controls." bind:this={modelButton} aria-label={`Model: ${modelLabel(selectedModel.trim()) || 'Agent default'}`} aria-haspopup="listbox" aria-expanded={modelOpen} disabled={modelBlocked} onclick={() => modelOpen = !modelOpen}>
-         <span class="value">{modelLabel(selectedModel.trim()) || 'Agent default'}</span>
+        <button id={`${session.id}-model`} type="button" class="model-picker" title="Model for messages sent from Chat. Terminal has its own native model controls." bind:this={modelButton} aria-label={`Model: ${modelSaid(modelShown)}`} aria-haspopup="listbox" aria-expanded={modelOpen} disabled={modelBlocked} onclick={() => modelOpen = !modelOpen}>
+         <ModelValue {...modelShown} />
          {#if changingModel}<span class="chev" aria-hidden="true">…</span>{:else}<span class="chev" aria-hidden="true">▾</span>{/if}
         </button>
         <button type="button" class="star" class:on={selectedIsDefault} disabled={!selectedModel.trim() || favouriteBusy || chat.connection !== 'open'} aria-pressed={selectedIsDefault} aria-label={defaultLabel(tool, selectedModel.trim(), selectedIsDefault)} title={selectedIsDefault ? `Default for new ${tool} sessions${savedEffort ? ` (${savedEffort} effort)` : ''}. Click to clear.` : `Make this the default for new ${tool} sessions${savableEffort ? `, at ${savableEffort} effort` : ''}`} onclick={() => void toggleDefault()}>
@@ -1193,8 +1198,7 @@ const promptBlocked = $derived(!!locked || reattaching || sending || uploading |
  /* The model is a labelled dropdown in the composer's toolbar, with a star for the default. */
  .model-controls { display: flex; align-items: center; gap: 6px; min-width: 0; flex: 1 1 18rem; max-width: 44rem; }
  .model-controls label { flex: none; font: 600 14px var(--sans); letter-spacing: 0.01em; color: var(--faint); }
- .model-picker { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex: 1 1 auto; min-width: 0; height: 32px; padding: 0 8px 0 10px; border: 1px solid var(--line-soft); border-radius: 8px; background: var(--bg-sunk); color: var(--ink-soft); font: 14px var(--mono); text-align: left; cursor: pointer; transition: border-color .15s, background .15s; }
- .model-picker .value { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+ .model-picker { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex: 1 1 auto; min-width: 0; height: 32px; padding: 0 8px 0 10px; border: 1px solid var(--line-soft); border-radius: 8px; background: var(--bg-sunk); color: var(--ink-soft); font: 14px var(--mono); text-align: left; white-space: nowrap; cursor: pointer; transition: border-color .15s, background .15s; }
  .model-picker .chev { flex: none; color: var(--muted); font-size: 14px; }
  .model-picker:hover:not(:disabled) { border-color: var(--line); }
  .model-picker[aria-expanded='true'] { border-color: var(--accent-text); background: var(--card); color: var(--ink); }

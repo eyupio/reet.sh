@@ -31,7 +31,7 @@ try {
   page.setDefaultTimeout(10000)
   await page.addInitScript(()=>{class Stream{constructor(){this.listeners={};setTimeout(()=>this.onopen?.({}),0)}addEventListener(type,fn){(this.listeners[type]??=[]).push(fn)}close(){}}window.EventSource=Stream})
   async function pickModel(dialog){await dialog.getByRole('button',{name:/^Model:/}).click();await page.getByRole('listbox',{name:'Model',exact:true}).getByRole('option',{name:'provider/two',exact:true}).click()}
-  async function pickEffort(dialog){await dialog.getByRole('button',{name:/^Effort:/}).click();const list=page.getByRole('listbox',{name:'Effort',exact:true});await expect(list.getByRole('option',{name:'ultra',exact:true})).toBeVisible();await list.getByRole('option',{name:'ultra',exact:true}).click()}
+  async function pickEffort(dialog){await dialog.getByRole('button',{name:/^Effort:/}).click();const list=page.getByRole('listbox',{name:'Effort',exact:true});await expect(list.getByRole('option',{name:'Ultra',exact:true})).toBeVisible();await list.getByRole('option',{name:'Ultra',exact:true}).click()}
   try {
    // Machine/workspace Start an agent modal.
    await page.goto(`${base}/sessions?agent=${A}`)
@@ -88,7 +88,7 @@ try {
     await thinking.click()
    }
    const effortList=page.getByRole('listbox',{name:'Thinking',exact:true})
-   await effortList.getByRole('option',{name:'ultra',exact:true}).click()
+   await effortList.getByRole('option',{name:'Ultra',exact:true}).click()
    if (wide) await expect(bar.getByRole('button',{name:/^Thinking:/})).toHaveAccessibleName(/ultra$/)
    else {
     await expect(bar.getByRole('dialog',{name:'Change the launch'}).getByRole('button',{name:/^Thinking:/})).toHaveAccessibleName(/ultra$/)
@@ -117,8 +117,8 @@ try {
    await page.getByRole('button',{name:'Edit Saved native options',exact:true}).click()
    const edit=page.getByRole('dialog',{name:'Edit session',exact:true})
    await expect(edit.getByRole('button',{name:'Model: provider/two',exact:true})).toBeVisible()
-   await expect(edit.getByRole('button',{name:'Effort: ultra',exact:true})).toBeVisible()
-   await edit.getByRole('button',{name:'Effort: ultra',exact:true}).scrollIntoViewIfNeeded()
+   await expect(edit.getByRole('button',{name:'Effort: Ultra',exact:true})).toBeVisible()
+   await edit.getByRole('button',{name:'Effort: Ultra',exact:true}).scrollIntoViewIfNeeded()
    if(process.env.REET_UI_SCREENSHOTS) await page.screenshot({path:`${process.env.REET_UI_SCREENSHOTS}/backlog-options-${width}.png`,fullPage:true})
    await edit.getByRole('button',{name:'Cancel',exact:true}).click()
    await expect(edit).toHaveCount(0)
@@ -129,7 +129,7 @@ try {
    await page.getByRole('button',{name:'Edit Saved native options',exact:true}).click()
    const offline=page.getByRole('dialog',{name:'Edit session',exact:true})
    await expect(offline.getByRole('button',{name:'Chat',exact:true})).toHaveAttribute('aria-pressed','true')
-   await expect(offline.getByRole('button',{name:'Effort: ultra',exact:true})).toBeVisible()
+   await expect(offline.getByRole('button',{name:'Effort: Ultra',exact:true})).toBeVisible()
    await offline.getByRole('textbox',{name:'Prompt',exact:true}).fill('Keep the native settings while offline')
    await offline.getByRole('button',{name:'Save changes',exact:true}).click()
    await expect(offline).toHaveCount(0)
@@ -167,7 +167,7 @@ try {
    const heldBar=page.getByRole('dialog',{name:'Start a session',exact:true})
    await changing(heldBar,async where=>{
     await chooseIn(where,'TUI','Codex TUI')
-    await chooseIn(where,'Thinking','medium')
+    await chooseIn(where,'Thinking','Medium')
     await expect(where.getByRole('button',{name:/^Thinking: /})).toHaveAccessibleName('Thinking: medium')
     await chooseIn(where,'TUI','Chat')
     await expect(where.getByRole('button',{name:/^Thinking: /})).toHaveAccessibleName('Thinking: default')
@@ -175,7 +175,7 @@ try {
     await expect(where.getByRole('button',{name:/^Thinking: /})).toHaveAccessibleName('Thinking: medium')
     // A level chosen in the chat is not overwritten by the one set aside.
     await chooseIn(where,'TUI','Chat')
-    await chooseIn(where,'Thinking','high')
+    await chooseIn(where,'Thinking','High')
     await chooseIn(where,'TUI','Codex TUI')
     await expect(where.getByRole('button',{name:/^Thinking: /})).toHaveAccessibleName('Thinking: high')
     await chooseIn(where,'TUI','Chat')
@@ -187,7 +187,7 @@ try {
    const staleBar=page.getByRole('dialog',{name:'Start a session',exact:true})
    await changing(staleBar,async where=>{
     await chooseIn(where,'TUI','Codex TUI')
-    await chooseIn(where,'Thinking','medium')
+    await chooseIn(where,'Thinking','Medium')
     await chooseIn(where,'TUI','Chat')
     await expect(where.getByRole('button',{name:/^Thinking: /})).toHaveAccessibleName('Thinking: default')
    })
@@ -205,7 +205,7 @@ try {
    async function startFromPrompt(picks){
     await page.goto(`${base}/#launch`)
     const bar=page.getByRole('dialog',{name:'Start a session',exact:true})
-    if(picks)await changing(bar,async where=>{await chooseIn(where,'Model','provider/one');await chooseIn(where,'Thinking','ultra')})
+    if(picks)await changing(bar,async where=>{await chooseIn(where,'Model','provider/one');await chooseIn(where,'Thinking','Ultra')})
     const field=bar.getByPlaceholder(/Describe the job/)
     await field.pressSequentially('\\Care')
     await expect(page.getByRole('dialog',{name:'Saved prompts'}).getByRole('option',{name:/Careful review/})).toBeVisible()
@@ -257,7 +257,7 @@ try {
     await typed.pressSequentially('\\Care')
     await expect(page.getByRole('dialog',{name:'Saved prompts'}).getByRole('option',{name:/Careful review/})).toBeVisible()
     await typed.press('Enter')
-    const model=picks?'provider/one':'provider/two',effort=picks?'ultra':'high'
+    const model=picks?'provider/one':'provider/two',effort=picks?'Ultra':'High'
     await expect(composer.getByRole('button',{name:`Model: ${model}`,exact:true})).toBeVisible()
     await expect(composer.getByRole('button',{name:`Effort: ${effort}`,exact:true})).toBeVisible()
     const saved=drafts.length

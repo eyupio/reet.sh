@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onMount, untrack } from 'svelte'
   import { getGafferOutcome, listModelFavourites, recoverGafferPipeline, type GafferOutcome, type GafferOutcomeSession } from '../api'
-  import { CATALOGUE } from '../catalogue'
+  import { CATALOGUE, effortLabel } from '../catalogue'
   import GafferModelSelect from '../GafferModelSelect.svelte'
   import { stageInSentence } from '../gafferOutcome'
   import { modelEfforts, type ModelFavourite } from '../models'
@@ -76,7 +76,7 @@
     <label>Model<GafferModelSelect label="Replacement model" {tool} bind:value={model} machine={offered[tool] ?? null}
       {favourites} host={machine?.host ?? ''} disabled={busy} onchange={() => error = ''}/></label>
     <label>Effort<select bind:value={effort} disabled={busy || efforts.length < 2}>
-      {#each efforts as level (level)}<option value={level}>{level ? level[0].toUpperCase() + level.slice(1) : efforts.length < 2 ? `Not offered by this ${model.trim() && reportedEfforts(tool, machine?.capabilities).length > 1 ? 'model' : 'agent'}` : 'Agent’s default effort'}</option>{/each}
+      {#each efforts as level (level)}<option value={level}>{level ? effortLabel(level) : efforts.length < 2 ? `Not offered by this ${model.trim() && reportedEfforts(tool, machine?.capabilities).length > 1 ? 'model' : 'agent'}` : 'Agent’s default effort'}</option>{/each}
     </select></label>
     {#if tool === stoppedTool && model && !ready}<p role="status">Choose a different model.</p>{/if}
     {#if error}<p class="error" role="alert">{error}</p>{/if}

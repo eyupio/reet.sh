@@ -721,7 +721,7 @@ func (s *server) runMCPFactory(ctx context.Context, access mcpAccess, name strin
 		return s.mcpCheckWorkOrder(uid, access, args)
 	}
 	if name == "reet_list_crew_options" {
-		return s.mcpCrewOptions(uid, str("project_id"))
+		return s.mcpCrewOptions(uid, str("project_id"), str("agent"), args)
 	}
 	id, key := str("outcome_id"), str("pipeline")
 	if id != "" {

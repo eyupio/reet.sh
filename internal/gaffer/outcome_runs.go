@@ -2287,7 +2287,7 @@ func (s *Service) runOutcomeSession(ctx context.Context, o store.GafferOutcome, 
 			// is not asked for: the stage starts on the nearest lower level the
 			// agent lists, or on its default.
 			if item.SessionID == "" && item.UnsureRequest == "" {
-				if notOffered, instead := s.effortNotReported(uid, agentID, launch.Tool, launch.Effort); notOffered && s.dropStageEffort(o, item.Key, item.Stage, stage.Label(), launch, instead, "", "reported") {
+				if notOffered, instead := s.effortNotReported(uid, agentID, launch.Tool, launch.Model, launch.Effort); notOffered && s.dropStageEffort(o, item.Key, item.Stage, stage.Label(), launch, instead, "", "reported") {
 					if stage.EffortNotOffered == "" {
 						stage.EffortNotOffered = launch.Effort
 					}
@@ -2462,19 +2462,24 @@ func (s *Service) runOutcomeSession(ctx context.Context, o store.GafferOutcome, 
 		if unsure == "" {
 			started, workDir, err, unknown = ask(launch.RequestID)
 			// A start refused because the agent did not confirm the chosen
-			// effort started nothing and sent no prompt. It is asked for once
-			// more without the effort, on the agent's default, under a request
-			// of its own: the refused one stays refused on the machine, and is
+			// effort started nothing and sent no prompt. It is asked for again
+			// on the nearest lower level of the agent's chat, when the chat
+			// does not list the refused one, and then without an effort, on
+			// the agent's default, each time under a request of its own: the refused one stays refused on the machine, and is
 			// replaced on the stage before it is sent, so a restart sends the
 			// new request again and takes up what it started. A launch that
 			// asked for no effort is never asked for twice, unless its stage's
 			// effort was dropped already: the refusal is then the one recorded
 			// for its old request, answered again.
-			if err != nil && !unknown && staged && (launch.Effort != "" || droppedEffort) && errors.Is(err, ErrEffortNotOffered) && ctx.Err() == nil {
-				if fresh, idErr := newChatID(); idErr == nil && s.dropStageEffort(o, item.Key, item.Stage, item.Stages[item.Stage].Label(), launch, "", fresh, "refused") {
-					launch.RequestID, launch.Effort = fresh, ""
-					started, workDir, err, unknown = ask(launch.RequestID)
+			for err != nil && !unknown && staged && (launch.Effort != "" || droppedEffort) && errors.Is(err, ErrEffortNotOffered) && ctx.Err() == nil {
+				droppedEffort = false
+				_, instead := s.chatLacksEffort(uid, agentID, launch.Tool, launch.Effort)
+				fresh, idErr := newChatID()
+				if idErr != nil || !s.dropStageEffort(o, item.Key, item.Stage, item.Stages[item.Stage].Label(), launch, instead, fresh, "refused") {
+					break
 				}
+				launch.RequestID, launch.Effort = fresh, instead
+				started, workDir, err, unknown = ask(launch.RequestID)
 			}
 			if err != nil && !unknown {
 				// An error can come after the session started: reet's own, or a refusal of a request asked again.

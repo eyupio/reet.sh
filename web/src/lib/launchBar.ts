@@ -1,9 +1,9 @@
 import type { Profile, YoloSetting } from './api'
 import type { BranchesResult, Capabilities, FolderProject, LaunchRequest, TerminalMachine, TerminalSession } from './terminal/api'
 import { chatNeedsTrust, isChatTool, startReadiness, structuredAgent } from './terminal/api'
-import { CATALOGUE, agentChoices } from './catalogue'
+import { CATALOGUE, agentChoices, effortWord } from './catalogue'
 import { launchEfforts, launchSource } from './terminal/launchOptions'
-import { effortChoices, modelEfforts, resolveLaunchDefaults, type MachineModels, type ModelFavourite } from './models'
+import { effortChoices, modelEfforts, modelNamed, resolveLaunchDefaults, type MachineModels, type ModelFavourite } from './models'
 import { MAX_PROMPT_BYTES, cleanModel, codeSentence, promptTitle, refusalText, titleFor, titleOriginFor, toolName, validateModel, validatePrompt } from './agentLaunch'
 import { hostLabel } from './projects'
 import { isolationRule, vmChoice, yoloRule, type RunsSource } from './vmHost'
@@ -43,7 +43,7 @@ export type LaunchDefaults = Partial<Pick<Profile, 'defaultBaseBranch' | 'worktr
 export type LaunchProject = Pick<FolderProject, 'id' | 'name' | 'host' | 'machine' | 'dir' | 'isRepo' | 'baseBranch' | 'worktreeDefault' | 'pullLatest' | 'defaultTool' | 'defaultModel' | 'defaultEffort' | 'defaultYolo' | 'origin' | 'remote' | 'copiedFrom' | 'isolation' | 'noYolo'>
 export type LaunchMachine = Pick<TerminalMachine, 'agentId' | 'host' | 'ready' | 'kept' | 'capabilities'>
 /** One piece of the sentence: a named slot is a button; slot '' is a plain word between them. */
-export type SentencePart = { slot: '' | 'agent' | 'chat' | 'model' | 'project' | 'machine' | 'runs' | 'from' | 'branch' | 'worktree' | 'checkout' | 'effort'; text: string }
+export type SentencePart = { slot: '' | 'agent' | 'chat' | 'model' | 'project' | 'machine' | 'runs' | 'from' | 'branch' | 'worktree' | 'checkout' | 'effort'; text: string; /** A model shown by its name: its id. */ id?: string }
 /** What `createTerminal(agentId, requestId, title, cols, rows, signal, launch)` takes for one session. */
 export type LaunchCreate = { agentId: string; requestId: string; title: string; launch: LaunchRequest }
 /** How a launch choice is resolved from the project, account and favourite defaults. */
@@ -331,7 +331,8 @@ export function sentence(choice: LaunchChoice, projects: LaunchProject[], machin
   const chat = supports && choice.chat === true
   const opening: SentencePart[] = []
   if (supports) opening.push(word('in'), { slot: 'chat', text: chat ? 'Chat' : `${toolName(choice.agent)} TUI` })
-  opening.push(word('with'), { slot: 'model', text: cleanModel(choice.model) || 'default' })
+  const model = modelNamed(list, cleanModel(choice.model))
+  opening.push(word('with'), { slot: 'model', text: model.name || 'default', ...(model.id ? { id: model.id } : {}) })
   const parts: SentencePart[] = [
     word('Run'), { slot: 'agent', text: toolName(choice.agent || undefined) },
     ...opening,
@@ -360,7 +361,7 @@ export function sentence(choice: LaunchChoice, projects: LaunchProject[], machin
       if (picked.length === 1) parts.push({ slot: 'checkout', text: current ? `Works in the checkout on ${current}.` : 'Works in the checkout.' })
     }
   }
-  if (effortsFor(choice, picked.length > 1 ? picked.map(p => p.host) : [chatHost], machines, list).length > 1) parts.push(word('·'), word('thinking'), { slot: 'effort', text: choice.effort || 'default' })
+  if (effortsFor(choice, picked.length > 1 ? picked.map(p => p.host) : [chatHost], machines, list).length > 1) parts.push(word('·'), word('thinking'), { slot: 'effort', text: effortWord(choice.effort) || 'default' })
   return parts
 }
 

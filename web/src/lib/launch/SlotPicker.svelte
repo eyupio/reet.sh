@@ -8,12 +8,12 @@ export type SlotOption = { value: string; label: string; description?: string; d
   import { gafferTooltip } from '../gafferTooltip'
   import { onMount, tick, untrack } from 'svelte'
   import { shell } from '../dialogShell'
-  import { filterOptions } from '../models'
+  import { exactFirst, filterOptions } from '../models'
 
   // One slot of the launch sentence: a listbox in a popover beside its button with a mouse, or in a bottom sheet on touch.
   // Arrow keys, Home and End move through the options, Enter or Space chooses, Right goes to a row's own buttons and Left
-  // back, Escape (or Close) closes and gives focus back to the slot's button; Tab from the popover closes it and moves on
-  // from the slot. A filter, when there is one, narrows the list as it is typed (or asks the page to, for a list read from a
+  // back, Escape (or Close) closes and gives focus back to the slot's button; Tab from the popover goes to the action under
+  // the list (Refresh) when there is one, and then closes it and moves on from the slot. A filter, when there is one, narrows the list as it is typed (or asks the page to, for a list read from a
   // machine), and typing on a row goes on filtering. `other` adds a typed value (the model's Other…).
   let { label, options, value, sheet, opener, filter, onfilter, other, status = '', statusAction, onpick, onclose }: {
     label: string
@@ -40,7 +40,7 @@ export type SlotOption = { value: string; label: string; description?: string; d
   const from = untrack(() => opener)
   const OTHER = '\u0000other'
   let text = $state(''), typed = $state(''), typing = $state(false), tried = $state(false), announcement = $state('')
-  let dialog = $state<HTMLDialogElement>(), pop = $state<HTMLDivElement>(), list = $state<HTMLDivElement>(), filterInput = $state<HTMLInputElement>(), otherInput = $state<HTMLInputElement>()
+  let dialog = $state<HTMLDialogElement>(), pop = $state<HTMLDivElement>(), list = $state<HTMLDivElement>(), filterInput = $state<HTMLInputElement>(), otherInput = $state<HTMLInputElement>(), actionButton = $state<HTMLButtonElement>()
   let place = $state({ top: 'auto', bottom: 'auto', left: 0, width: 0, max: 320 })
   // The height held while a filter narrows a list anchored at its foot, so the field being typed in stays where it is.
   let held = $state(0)
@@ -48,7 +48,12 @@ export type SlotOption = { value: string; label: string; description?: string; d
   let moved = false
 
   const words = $derived(text.trim())
-  const shown = $derived(onfilter ? options : filterOptions(options, words))
+  // Read before the rows change, while the list is still as tall as it was.
+  $effect.pre(() => {
+    if (!words) held = 0
+    else untrack(() => { held ||= (pop ?? list?.parentElement)?.offsetHeight ?? 0 })
+  })
+  const shown = $derived(onfilter ? exactFirst(options, words) : filterOptions(options, words))
   const listed = $derived(shown.some(o => [o.label, o.value].some(name => name.toLowerCase() === words.toLowerCase())))
   // Words that could not be a name are a search while something matches them; only then does the row say what is wrong.
   const refused = $derived(other && words ? other.validate(words) ?? '' : '')
@@ -125,7 +130,7 @@ export type SlotOption = { value: string; label: string; description?: string; d
       const to = event.key === 'ArrowRight' ? own.nextElementSibling : event.key === 'ArrowLeft' ? own.previousElementSibling : null
       if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); close() }
       else if (to) { event.preventDefault(); (to as HTMLElement).focus() }
-      else if (event.key === 'Tab' && !sheet) tabOut()
+      else if (event.key === 'Tab' && !sheet) tabOut(event)
       return
     }
     const all = items(), at = all.indexOf(document.activeElement as HTMLElement)
@@ -146,14 +151,30 @@ export type SlotOption = { value: string; label: string; description?: string; d
     }
     // Any other character goes on filtering: the field takes focus before the key is typed.
     else if (event.key.length === 1 && !event.ctrlKey && !event.metaKey && !event.altKey) filterInput?.focus()
-    else if (event.key === 'Tab' && !sheet) tabOut()
+    else if (event.key === 'Tab' && !sheet) tabOut(event)
   }
   // Tab from the popover (drawn at the end of the page) gives focus back to the slot first, so the browser's own Tab move
-  // goes on from there: to the next slot, or the one before with Shift.
-  function tabOut() { close(true) }
+  // goes on from there: to the next slot, or the one before with Shift. The action under the list comes before that.
+  function tabOut(event: KeyboardEvent) {
+    if (!event.shiftKey && actionButton && !actionButton.disabled) { event.preventDefault(); actionButton.focus() }
+    else close(true)
+  }
+  function actionKeys(event: KeyboardEvent) {
+    if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); close() }
+    else if (event.key === 'Tab' && !sheet) {
+      if (!event.shiftKey) { close(true); return }
+      event.preventDefault()
+      ;(filterInput ?? list)?.focus()
+    }
+  }
+  // The action turns itself off while it works, which would drop the focus out of the popover.
+  function act() {
+    statusAction?.onclick()
+    if (!sheet) (filterInput ?? list)?.focus()
+  }
   function filterKeys(event: KeyboardEvent) {
     if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); close() }
-    else if (event.key === 'Tab' && !sheet) tabOut()
+    else if (event.key === 'Tab' && !sheet) tabOut(event)
     else if (event.key === 'ArrowDown') { event.preventDefault(); moved = true; (list?.querySelector<HTMLElement>('.target [role=option]') ?? items()[0])?.focus() }
     else if (event.key === 'Enter') {
       event.preventDefault()
@@ -163,8 +184,6 @@ export type SlotOption = { value: string; label: string; description?: string; d
   }
   let timer: ReturnType<typeof setTimeout> | undefined
   function filtered() {
-    if (!words) held = 0
-    else if (!held) held = (pop ?? list?.parentElement)?.offsetHeight ?? 0
     void tick().then(() => { if (words && list) list.scrollTop = 0 })
     if (!onfilter) return
     clearTimeout(timer)
@@ -172,13 +191,15 @@ export type SlotOption = { value: string; label: string; description?: string; d
     timer = setTimeout(() => ask(text.trim()), 250)
   }
 
-  // The popover opens below its button, or above it when there is more room there, and stays inside the window.
+  // The popover opens below its button, or above it when there is more room there, and stays inside the window. Where
+  // neither side has room for a few rows (a short window) it covers the button rather than show one row at a time.
   function measure() {
     if (sheet || !from) return
     const r = from.getBoundingClientRect(), vw = document.documentElement.clientWidth, vh = document.documentElement.clientHeight
     const width = Math.min(Math.max(420, r.width), vw - 16)
     const below = vh - r.bottom - 14, above = r.top - 14, down = below >= 360 || below >= above
-    const max = Math.min(440, Math.max(160, down ? below : above))
+    const tall = list ? list.scrollHeight + (pop?.offsetHeight ?? 0) - list.clientHeight : 0
+    const max = Math.min(440, vh - 16, Math.max(160, down ? below : above, Math.min(320, tall)))
     const edge = `${Math.max(8, Math.min((down ? r.bottom : vh - r.top) + 6, vh - max - 8))}px`
     place = { top: down ? edge : 'auto', bottom: down ? 'auto' : edge, left: Math.max(8, Math.min(r.left, vw - width - 8)), width, max }
   }
@@ -189,6 +210,7 @@ export type SlotOption = { value: string; label: string; description?: string; d
     const box = list.getBoundingClientRect(), at = row.getBoundingClientRect()
     list.scrollTop += at.top - box.top - (box.height - at.height) / 2
   }
+  $effect(() => { void options; measure() })
   // The rows can arrive after the list has opened, and the current choice with them.
   $effect(() => { void options; void place; void tick().then(showCurrent) })
   function outside(event: PointerEvent) {
@@ -199,7 +221,6 @@ export type SlotOption = { value: string; label: string; description?: string; d
   }
 
   onMount(() => {
-    measure()
     if (sheet) dialog?.showModal()
     void tick().then(() => {
       const selected = items().find(el => el.getAttribute('aria-selected') === 'true') ?? items().find(el => el.getAttribute('aria-disabled') !== 'true')
@@ -288,7 +309,7 @@ export type SlotOption = { value: string; label: string; description?: string; d
   {#if !typing && (status || statusAction)}
     <p class="status" role="status" aria-live="polite">
       {#if status}{status}{/if}
-      {#if statusAction}<button type="button" class="status-action" disabled={statusAction.disabled} onclick={statusAction.onclick}>{statusAction.label}</button>{/if}
+      {#if statusAction}<button type="button" class="status-action" bind:this={actionButton} disabled={statusAction.disabled} onclick={act} onkeydown={actionKeys}>{statusAction.label}</button>{/if}
     </p>
   {/if}
 {/snippet}
@@ -383,6 +404,7 @@ export type SlotOption = { value: string; label: string; description?: string; d
   [aria-invalid='true'] { border-color: var(--bad); }
   .status, .empty { flex: none; margin: 0; padding: 4px 10px; font-size: 14px; color: var(--muted); }
   .status { max-height: 6.5em; padding-top: 8px; overflow: auto; border-top: 1px solid var(--line); }
+  @media (max-height: 500px) { .status { max-height: 3.4em; } }
 
   dialog { width: min(420px, calc(100vw - 32px)); max-height: calc(100dvh - 32px); padding: 0; border: 0; overflow: hidden; background: transparent; color: var(--ink); }
   dialog::backdrop { background: var(--scrim); }

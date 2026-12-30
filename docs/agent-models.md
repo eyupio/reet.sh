@@ -42,7 +42,12 @@ agent on (`none`, `minimal`) and names that fail the model-name rule are dropped
 names first, then its efforts, and only then its last models, with `more` set.
 
 A listed name is a suggestion: the launch path still validates the explicit `Create.Model` and never reads the
-cache, and an effort a model does not list is never a refusal. Only OpenCode's list is every name the agent takes.
+cache, and an effort a model does not list is never a refusal. Before a Factory stage starts, the controller reads the
+cache for the efforts of the chosen model: a level the model takes is asked for even where the agent's chat describes
+fewer (Antigravity's says low to high), and one it does not take steps down to the nearest lower level it takes, with
+a note. A model whose efforts are not listed goes by the agent's chat, as before. The live session has the last word: it
+takes only a level it lists for that model itself, and a refused stage is asked for again on the nearest lower level
+the chat describes, then on the agent's default. Only OpenCode's list is every name the agent takes.
 The others also take names that they do not list (Claude Code takes `opus` and full ids alike), so a work order's
 crew treats their lists as partial and refuses no model for not being in one.
 
@@ -69,6 +74,7 @@ more, version, reason}`. The reason set is `not_installed`, `unsupported`, `time
 listing per agent runs at a time on a connection (a second answers `conflict`), and at
 most six in the connector's process; the connector answers its last result for 60 s per
 agent instead of running again, unless a person asked for a refresh (`models-refresh-v1`).
+`signed_out` and `not_installed` are not held, because a person puts them right between two reads.
 
 `models-detail-v1` covers everything past OpenCode's ids: the other agents, `name`,
 `efforts`, `sources`, `signed_out` and an answer over 12 KiB. Both ends decode strictly,
@@ -147,7 +153,8 @@ reason, sentence}`; the browser adds the relative age.
   unrelated profile edit is not blocked by that legacy pairing.
 - A folder project gains `defaultEffort`, and its `defaultTool` now accepts
   Cline (`ValidToolV2`), which fixes the old four-agent check. A project model
-  needs its project agent; an effort needs an agent that takes one.
+  needs its project agent; an effort needs an agent that takes that level in a terminal or
+  has a chat with an effort setting. A level only the chat takes (OpenCode) is not sent to a terminal.
 - The **browser** resolves the precedence, nearest first: an explicit choice,
   then the project's default for that agent, then the person's default for the
   agent (Settings › Agents), then the older account default, then whatever the
@@ -159,7 +166,8 @@ reason, sentence}`; the browser adds the relative age.
   Factory page, a work order or MCP, an added pipeline, a stage changed later)
   that names no model or effort: the server gives it the favourite marked as its
   agent's default, and the agent's default effort only where the machine's last
-  report lists that effort for the agent's chat. What a stage names wins. A Cline
+  report lists that effort for the model or, where it does not say what the model
+  takes, for the agent's chat. What a stage names wins. A Cline
   model belongs to a billing source, so with a source saved the starred model is
   filled only for a stage that runs on that source (an MCP start names none). A
   stage that already has a recorded model is not rewritten; a stage changed later

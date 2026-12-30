@@ -227,8 +227,8 @@ test('a backup is compared with the first choice when both have fresh figures', 
 test('an effort the machine does not offer, asked by the saved crew, is not the person’s choice and is not hidden', () => {
   // The dialog clears the effort it cannot send and passes the one that was asked.
   const s = r.launchReadiness(input({ member: { tool: 'claude', model: 'claude-big', effort: 'xhigh' }, saved: { tool: 'claude', model: 'claude-big', effort: 'xhigh' } }))
-  assert.equal(s.source, 'saved'); assert.equal(s.effort.state, 'unavailable'); assert.match(s.effort.text, /Xhigh effort is not offered by Claude Code here, so the stage starts on the nearest lower level the agent offers, or on its default effort\./)
-  assert.equal(s.level, 'look'); assert.match(s.issue, /Xhigh effort is not offered/)
+  assert.equal(s.source, 'saved'); assert.equal(s.effort.state, 'unavailable'); assert.match(s.effort.text, /Extra high effort is not offered by Claude Code here, so the stage starts on the nearest lower level the agent offers, or on its default effort\./)
+  assert.equal(s.level, 'look'); assert.match(s.issue, /Extra high effort is not offered/)
   // An agent with no effort setting has no choice to repeat back.
   const none = r.launchReadiness(input({ member: { tool: 'opencode', model: '', effort: '' }, saved: null, edited: false }))
   assert.equal(none.effort.state, 'default'); assert.equal(none.effort.quiet, true)

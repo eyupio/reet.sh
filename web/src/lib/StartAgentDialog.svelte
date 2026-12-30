@@ -11,7 +11,7 @@
  import { PromptMenu } from './prompts/promptMenu.svelte'
  import type { TerminalPrompt } from './terminal/api'
  import { suggestedAgent, suggestedOptions } from './terminal/prompts'
- import { CATALOGUE } from './catalogue'
+ import { CATALOGUE, effortLabel } from './catalogue'
  import { launchEfforts, effortHelp, launchSource, terminalSource } from './terminal/launchOptions'
  import { chatAdapterHint, chatAdapterInstall, HINTED_TOOLS } from './chatAdapter'
  import { accountFor, startHint, type MachineAccounts } from './agentAccounts'
@@ -20,8 +20,10 @@
  import { resolveStartSource, sourceLabel, sourceOptions } from './clineSource'
  import Sentence from './Sentence.svelte'
  import ClineSourceSelect from './ClineSourceSelect.svelte'
+ import ClineMismatch from './ClineMismatch.svelte'
+ import ModelValue from './ModelValue.svelte'
  import { createFavouriteModels } from './favouriteModels'
- import { agentDefaults, defaultLabel, modelEfforts, modelOptions, modelStatus, resolveLaunchDefaults, starLabel, type MachineModels, type ModelFavourite } from './models'
+ import { agentDefaults, defaultLabel, modelEfforts, modelNamed, modelOptions, modelSaid, modelStatus, resolveLaunchDefaults, starLabel, type MachineModels, type ModelFavourite } from './models'
  import { dismissStart, getFolderProject, listFolderProjects, machineModels, messageStart, newStartId, postStart, putStartImage, readiness, refreshMachineModels, TerminalError, type FolderProject, type LaunchRequest, type SessionStart, type StartAsk, type TerminalMachine } from './terminal/api'
  import { addedTo, definite, keptGone, startRefusal, VM_GONE, type StartForm } from './terminal/starts'
  import { keepDraft } from './terminal/drafts'
@@ -341,9 +343,9 @@
   if (!chatCapable) { if (untrack(() => structured)) { sessionTouched = false; structured = false } return }
   if (!sessionTouched) structured = !terminalFirst
  })
- const modelLabel = $derived(modelChoice === OTHER ? cleanModel(modelOther) || 'Other…' : modelChoice || (structured ? `${chatToolName(chosenTool)}’s configured model` : 'Agent default'))
  const modelKey = $derived(machine && chosenTool ? `${machine.agentId}\u0000${chosenTool}` : '')
  const modelMachine = $derived(modelList.key === modelKey ? modelList.machine : null)
+ const modelShown = $derived(modelChoice === OTHER ? { name: cleanModel(modelOther) || 'Other…', id: '' } : modelChoice ? modelNamed(modelMachine, modelChoice) : { name: structured ? `${chatToolName(chosenTool)}’s configured model` : 'Agent default', id: '' })
  const modelLoading = $derived(!!modelKey && modelList.key === modelKey && modelList.loading)
  const modelReadError = $derived(modelList.key === modelKey ? modelList.error : '')
  const modelCapable = $derived(!!machine?.ready && !!machine?.capabilities?.models && !machine?.capabilities?.modelsOff)
@@ -1297,18 +1299,19 @@
    <div class="field">
     <label for={`${id}-model`}>Model</label>
     <button id={`${id}-model`} type="button" class="picker" bind:this={modelButton} disabled={!chosenTool}
-      aria-haspopup="dialog" aria-label={`Model: ${modelLabel}`} onclick={openPicker}>
-     <span class="value">{modelLabel}</span><svg class="chev" aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6" /></svg>
+      aria-haspopup="dialog" aria-label={`Model: ${modelSaid(modelShown)}`} onclick={openPicker}>
+     <ModelValue {...modelShown} /><svg class="chev" aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6" /></svg>
     </button>
     {#if modelChoice === OTHER && modelError}<p class="reason" id={`${id}-model-error`}>{modelError}</p>{/if}
+    {#if sourceShown}<ClineMismatch list={modelMachine} source={chosenSource} {model} disabled={locked} onuse={pickModel} />{/if}
    </div>
 
    {#if structured || effortOptions.length > 1 || effort}
     <div class="field">
      <label for={`${id}-effort`}>{structured ? 'Effort' : 'Thinking'}</label>
      <select id={`${id}-effort`} aria-describedby={effortWhy ? `${id}-effort-why` : undefined} bind:this={effortSelect} bind:value={effort} onchange={() => { explicitEffort = true; heldEffort = ''; edited() }} disabled={!chosenTool || effortOptions.length < 2 && !effort}>
-      {#if effortError}<option value={effort} disabled>{effort} (unavailable)</option>{/if}
-      {#each effortOptions as value (value || 'default')}<option value={value}>{value || 'Agent default'}</option>{/each}
+      {#if effortError}<option value={effort} disabled>{effortLabel(effort)} (unavailable)</option>{/if}
+      {#each effortOptions as value (value || 'default')}<option value={value}>{effortLabel(value) || 'Agent default'}</option>{/each}
      </select>
      {#if effortError}<p class="reason" role="alert">{effortError}</p>{/if}
     </div>
@@ -1466,7 +1469,6 @@
  select, input:not([type=radio],[type=checkbox]), textarea { min-width: 0; width: 100%; min-height: 42px; padding: 8px 12px; font: inherit; color: var(--ink); background: var(--bg); border: 1px solid var(--line); border-radius: 8px; }
  .picker { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-width: 0; width: 100%; min-height: 42px; padding: 8px 12px; font: inherit; color: var(--ink); text-align: left; background: var(--bg); border: 1px solid var(--line); border-radius: 8px; cursor: pointer; }
  .picker:disabled { opacity: .55; cursor: default; }
- .picker .value { min-width: 0; overflow-wrap: anywhere; }
  .picker .chev { flex: none; color: var(--muted); }
  /* A phone zooms into a field under 16 px when it is focused; `font: inherit` above would otherwise beat app.css's rule. */
  @media (max-width: 560px) { select, input:not([type=radio],[type=checkbox]), textarea, .picker { font-size: 16px; } }

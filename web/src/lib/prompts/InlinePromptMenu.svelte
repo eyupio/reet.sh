@@ -2,6 +2,7 @@
   import { resolvePrompt, searchPrompts, type PromptContext } from '../terminal/prompts'
   import type { TerminalPrompt } from '../terminal/api'
   import { toolName } from '../agentLaunch'
+  import { effortWord } from '../catalogue'
 
   // The palette above a live composer. It never takes focus: the person keeps typing in the box while
   // the list narrows. The parent forwards arrow keys, Enter and Escape through move(), choose() and dismiss().
@@ -65,7 +66,7 @@
           onmousedown={(event) => event.preventDefault()} onmouseenter={() => (active = i)} onclick={() => pick(prompt)}>
           <span class="option-title">{prompt.title}</span>
           {#if prompt.description}<span class="option-description">{prompt.description}</span>{/if}
-          <span class="option-meta">{#if prompt.category}<span class="chip">{prompt.category}</span>{/if}{#if prompt.tool || prompt.model || prompt.effort}<span>{[prompt.tool ? toolName(prompt.tool) : '', prompt.model, prompt.effort].filter(Boolean).join(' · ')}</span>{/if}</span>
+          <span class="option-meta">{#if prompt.category}<span class="chip">{prompt.category}</span>{/if}{#if prompt.tool || prompt.model || prompt.effort}<span>{[prompt.tool ? toolName(prompt.tool) : '', prompt.model, effortWord(prompt.effort)].filter(Boolean).join(' · ')}</span>{/if}</span>
         </button>
       {/each}
     </div>

@@ -11,6 +11,7 @@
   import type { GafferCrew } from '../../api'
   import type { ModelFavourite } from '../../models'
   import type { TerminalPrompt } from '../../terminal/api'
+  import { effortWord } from '../../catalogue'
   import { chatToolName } from '../../terminal/api'
   import { MAX_PATHWAY_STAGES, stageTitle, type PathwaySkill, type PathwayStage } from '../pathways'
   import { draggable, type DragHooks, type DragItem } from './drag'
@@ -110,7 +111,7 @@
         <button type="button" class="item two" data-palette-item={`model:${f.tool}/${f.model}`} aria-disabled={!stage} aria-describedby={!stage ? `${uid}-aim` : undefined}
           onclick={unless(!stage, () => onmodel(agentOf(f)))} use:draggable={grab(() => ({ type: 'model', choice: agentOf(f) }))}>
           <span class="grip" aria-hidden="true">⠿</span><span class="name mono">{f.model || 'Agent’s default model'}</span>{#if on}<span class="aside tick">✓</span>{/if}
-          <span class="sub">{[chatToolName(f.tool), f.effort].filter(Boolean).join(" · ")}</span>
+          <span class="sub">{[chatToolName(f.tool), effortWord(f.effort ?? '')].filter(Boolean).join(" · ")}</span>
         </button>
       {/each}
       <button type="button" class="item" data-palette-item="model:other" aria-disabled={!stage} aria-describedby={!stage ? `${uid}-aim` : undefined} onclick={unless(!stage, () => onmodel('other'))} use:draggable={grab(() => ({ type: 'model', choice: 'other' }))}><span class="grip" aria-hidden="true">⠿</span><span class="name">Other…</span></button>

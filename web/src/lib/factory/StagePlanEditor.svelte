@@ -5,6 +5,7 @@
   import type { PlanStageWorker } from '../gafferOutcome'
   import type { ModelFavourite } from '../models'
   import type { ModelsRead } from './launchReadiness'
+  import { effortLabel } from '../catalogue'
   import { chatToolName } from '../terminal/api'
   import GafferModelSelect from '../GafferModelSelect.svelte'
   import ClineSourceSelect from '../ClineSourceSelect.svelte'
@@ -161,7 +162,7 @@
           <span class="ed-field-label">Effort</span>
           <select aria-label={`${stageName} effort in ${where}`} value={worker.effort ?? ''} disabled={busy || effortLevels.length < 2} onchange={e => updateWorker({ effort: e.currentTarget.value })}>
             {#each effortLevels as level (level)}
-              <option value={level}>{level ? `${level[0].toUpperCase()}${level.slice(1)} effort${efforts(worker.tool, worker.model).includes(level) ? '' : ' (not offered)'}` : effortLevels.length < 2 ? 'No effort setting' : 'Default effort'}</option>
+              <option value={level}>{level ? `${effortLabel(level)} effort${efforts(worker.tool, worker.model).includes(level) ? '' : ' (not offered)'}` : effortLevels.length < 2 ? 'No effort setting' : 'Default effort'}</option>
             {/each}
           </select>
         </label>

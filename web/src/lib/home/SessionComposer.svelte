@@ -4,13 +4,15 @@
   import type { Skill } from '../api'
   import { launchEfforts, effortHelp, launchSource } from '../terminal/launchOptions'
   import { MAX_PROMPT_BYTES, cleanModel, modelSuggestions, toolName, validateDir, validateModel, validatePrompt } from '../agentLaunch'
-  import { CATALOGUE } from '../catalogue'
+  import { CATALOGUE, effortLabel } from '../catalogue'
+  import ClineMismatch from '../ClineMismatch.svelte'
+  import ModelValue from '../ModelValue.svelte'
   import { sourceLabel } from '../clineSource'
   import { shell } from '../dialogShell'
   import { useSkillPrompt } from '../install'
   import { defaultTitle } from '../launchBar'
   import { createFavouriteModels } from '../favouriteModels'
-  import { agentDefaults, modelEfforts, modelOptions, modelStatus, resolveLaunchDefaults, starLabel, type MachineModels, type ModelFavourite } from '../models'
+  import { agentDefaults, modelEfforts, modelNamed, modelOptions, modelSaid, modelStatus, resolveLaunchDefaults, starLabel, type MachineModels, type ModelFavourite } from '../models'
   import { saveDraft } from '../sessionBacklog'
   import { insertSkillPrompt } from '../skillPrompt'
   import { chatTrustText, machineModels, machineSkills, refreshMachineModels, structuredAgent, TerminalError, type FolderProject, type TerminalMachine } from '../terminal/api'
@@ -76,6 +78,7 @@
   const bytes = $derived(new TextEncoder().encode(prompt).length)
   const modelTargetKey = $derived(agentId && tool ? `${agentId}\u0000${tool}` : '')
   const modelMachine = $derived(modelKey === modelTargetKey ? modelRead : null)
+  const modelShown = $derived(cleanModel(model) ? modelNamed(modelMachine, cleanModel(model)) : { name: 'Agent default', id: '' })
   const efforts = $derived.by(() => modelEfforts(launchEfforts(tool, machine?.capabilities, rules.chat), modelMachine, cleanModel(model)))
   const takesEffort = $derived(efforts.length > 1)
   // The default effort fills only where this start and model take it, and comes back when they do again. An untouched
@@ -259,8 +262,12 @@
       ...option, starLabel: starLabel(tool, option.value, !!option.starred), onstar: () => { void favs.star(tool, option.value, !!option.starred) },
     })
   }
+  function pickModel(value: string) {
+    model = value; chosen.model = true
+    if (!efforts.includes(effort)) { effort = ''; chosen.effort = false }
+  }
   function effortOptionsFor(): SlotOption[] {
-    return efforts.map(value => ({ value, label: value || 'Agent default' }))
+    return efforts.map(value => ({ value, label: effortLabel(value) || 'Agent default' }))
   }
   function useSkill(skill: Skill) {
     const text = useSkillPrompt(skill)
@@ -396,8 +403,9 @@
         {/if}
         <div class="section-title">Who’s on the job?</div>
         <div class="settings"><label class="field"><span>Agent</span><select aria-label="Agent" bind:value={tool} onchange={() => defaults(project, tool)}>{#each enabled as agent}<option value={agent.id}>{agent.name}</option>{/each}</select></label>
-        <div class="field"><span>Model</span><button type="button" class="picker" bind:this={modelButton} aria-label={`Model: ${model || 'Agent default'}`} aria-haspopup="listbox" aria-expanded={modelOpen} disabled={busy || reading || !tool} onclick={() => modelOpen = !modelOpen}><span class="value">{model || 'Agent default'}</span><span class="chev" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 9l6 6 6-6" /></svg></span></button></div>
-        <div class="field"><span>Effort</span><button type="button" class="picker" bind:this={effortButton} aria-label={`Effort: ${effort || 'Agent default'}`} aria-haspopup="listbox" aria-expanded={effortOpen} disabled={busy || reading || !takesEffort && !effort} title={effortHelp(tool, machine?.capabilities, rules.chat, efforts)} onclick={() => effortOpen = !effortOpen}><span class="value">{effort || 'Agent default'}</span>{#if takesEffort}<span class="chev" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 9l6 6 6-6" /></svg></span>{/if}</button></div></div>
+        <div class="field"><span>Model</span><button type="button" class="picker" bind:this={modelButton} aria-label={`Model: ${modelSaid(modelShown)}`} aria-haspopup="listbox" aria-expanded={modelOpen} disabled={busy || reading || !tool} onclick={() => modelOpen = !modelOpen}><ModelValue {...modelShown} /><span class="chev" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 9l6 6 6-6" /></svg></span></button>
+          <ClineMismatch list={modelMachine} source={modelSource} model={cleanModel(model)} disabled={busy} onuse={pickModel} /></div>
+        <div class="field"><span>Effort</span><button type="button" class="picker" bind:this={effortButton} aria-label={`Effort: ${effortLabel(effort) || 'Agent default'}`} aria-haspopup="listbox" aria-expanded={effortOpen} disabled={busy || reading || !takesEffort && !effort} title={effortHelp(tool, machine?.capabilities, rules.chat, efforts)} onclick={() => effortOpen = !effortOpen}><span class="value">{effortLabel(effort) || 'Agent default'}</span>{#if takesEffort}<span class="chev" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 9l6 6 6-6" /></svg></span>{/if}</button></div></div>
         <p class="hint effort-hint">{effortHelp(tool, machine?.capabilities, rules.chat, efforts)}</p>
         <div class="section-title">How should it run?</div>
         <div class="options">
@@ -421,7 +429,7 @@
     <SlotPicker label="Model" options={modelOptionsFor()} value={model} sheet={touch} opener={modelButton ?? null}
       filter="Filter models" status={modelStatusLine} statusAction={modelStatusAction}
       other={{ label: 'Other…', field: 'Model name', validate: validateModel }}
-      onpick={value => { model = value; chosen.model = true; modelOpen = false; if (!efforts.includes(effort)) { effort = ''; chosen.effort = false } }} onclose={() => modelOpen = false} />
+      onpick={value => { modelOpen = false; pickModel(value) }} onclose={() => modelOpen = false} />
   {/if}
   {#if effortOpen}
     <SlotPicker label="Effort" options={effortOptionsFor()} value={effort} sheet={touch} opener={effortButton ?? null}
@@ -479,7 +487,7 @@
   .folder { display: flex; gap: 8px; }
   .folder input { flex: 1; min-width: 0; }
   .settings { display: grid; grid-template-columns: 1fr 1.2fr 1fr; gap: 12px; }
-  .picker { display: flex; align-items: center; justify-content: space-between; gap: 8px; width: 100%; min-height: 42px; padding: 8px 12px; border: 1px solid var(--line-strong); border-radius: 8px; background: var(--card); color: var(--ink); font: 400 14px var(--sans); text-align: left; cursor: pointer; }
+  .picker { display: flex; align-items: center; justify-content: space-between; gap: 8px; width: 100%; min-height: 42px; padding: 8px 12px; border: 1px solid var(--line-strong); border-radius: 8px; background: var(--card); color: var(--ink); font: 400 14px var(--sans); text-align: left; white-space: nowrap; cursor: pointer; }
   .picker:disabled { opacity: .55; cursor: default; }
   .picker .value { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .picker .chev { flex: none; display: inline-flex; align-items: center; color: var(--muted); }

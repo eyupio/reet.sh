@@ -20,7 +20,7 @@
   import YoloDialog from './launch/YoloDialog.svelte'
   import { startsFromLatest, yoloCanStart, type YoloGate } from './launchBar'
   import LatestCodeChoice, { type LatestChoice } from './launch/LatestCodeChoice.svelte'
-  import { CATALOGUE, CHAT_AGENTS } from './catalogue'
+  import { CATALOGUE, CHAT_AGENTS, effortLabel, effortWord } from './catalogue'
   import { modelEfforts, type ModelFavourite } from './models'
   import { reportedEfforts } from './terminal/launchOptions'
   import LaunchPage from './LaunchPage.svelte'
@@ -1179,10 +1179,10 @@
   }
   const tierSummary = (tier: CrewTier) => {
     const m = crew[tier]
-    return `${tierLabel(tier)} tier · ${m.tool ? chatToolName(m.tool) : 'No agent'}${m.model.trim() ? ` · ${m.model.trim()}` : ''}${m.effort ? ` · ${m.effort} effort` : ''}`
+    return `${tierLabel(tier)} tier · ${m.tool ? chatToolName(m.tool) : 'No agent'}${m.model.trim() ? ` · ${m.model.trim()}` : ''}${m.effort ? ` · ${effortWord(m.effort)} effort` : ''}`
   }
   const pathwayDefaultSummary = (run: { tier: CrewTier | null; member: { tool: string; model: string; effort: string } }) =>
-    `${run.tier ? `${tierLabel(run.tier)} tier` : 'Pathway agent'} · ${run.member.tool ? chatToolName(run.member.tool) : 'No agent'}${run.member.model ? ` · ${run.member.model}` : ''}${run.member.effort ? ` · ${run.member.effort} effort` : ''}`
+    `${run.tier ? `${tierLabel(run.tier)} tier` : 'Pathway agent'} · ${run.member.tool ? chatToolName(run.member.tool) : 'No agent'}${run.member.model ? ` · ${run.member.model}` : ''}${run.member.effort ? ` · ${effortWord(run.member.effort)} effort` : ''}`
   async function approve() {
     if (busy || approveBlocker || !limitsOk || !provider || !project || !tool) return
     busy = true; startError = ''; imageError = ''
@@ -1673,7 +1673,7 @@
               skillsOf={(_at, part) => stageSkillsView(index, kind, part.skills, part.title.trim())}
               editorOpen={at => !!openEditors[`${item.key}:${kind}:${at}`]}
               ontoggleeditor={at => toggleEditor(`${item.key}:${kind}:${at}`)}
-              who={tier => { const one = crew[tier]; return `${one.tool ? chatToolName(one.tool) : 'No agent'}${one.model.trim() ? ` · ${one.model.trim()}` : ' · Agent’s default model'}${one.effort ? ` · ${one.effort} effort` : ''}` }}
+              who={tier => { const one = crew[tier]; return `${one.tool ? chatToolName(one.tool) : 'No agent'}${one.model.trim() ? ` · ${one.model.trim()}` : ' · Agent’s default model'}${one.effort ? ` · ${effortWord(one.effort)} effort` : ''}` }}
               onchange={(at, next) => item.parts = withPart(item, kind, at, next)} onadd={() => item.parts = withNewPart(item, kind)} onjoin={() => item.parts = withoutParts(item, kind)}>
               {#snippet editor(partAt)}
                 {@render partEditor(item, index, kind, partAt)}
@@ -1957,7 +1957,7 @@
           <span class="stage"><span class="number">{at+1}</span><span><strong>{label}</strong><small>{entry.tier ? tierLabel(entry.tier) + ' · ' : ''}{ready.sourceFact.label}</small></span></span>
           <span><span class="sr-only">Agent </span>{run?.origin === 'unknown-crew' ? 'Unknown' : shown.tool ? chatToolName(shown.tool) : 'Choose agent'}</span>
           <span><span class="sr-only">Model </span>{shown.model ? shown.model + (shown.filled.model ? ' (your default)' : '') : 'Default'}</span>
-          <span><span class="sr-only">Effort </span>{shown.filled.effort ? `${shown.effort} (your default)` : shown.effort || (efforts(shown.tool, shown.model).includes(agentEfforts[shown.tool] ?? '-') ? `${agentEfforts[shown.tool]} (your default)` : efforts(shown.tool, shown.model).length > 1 ? 'Default' : 'Not offered')}</span>
+          <span><span class="sr-only">Effort </span>{shown.filled.effort ? `${effortLabel(shown.effort)} (your default)` : effortLabel(shown.effort) || (efforts(shown.tool, shown.model).includes(agentEfforts[shown.tool] ?? '-') ? `${effortLabel(agentEfforts[shown.tool])} (your default)` : efforts(shown.tool, shown.model).length > 1 ? 'Default' : 'Not offered')}</span>
           {#if !readonly}<span class="edit">{open ? 'Done' : 'Edit'}</span>{/if}
         </button>
         {#if shown.changed}<p class="issue">Check · {shown.changed}</p>{/if}
@@ -2136,7 +2136,7 @@
             </select></label>
             <label>Model<GafferModelSelect label="Model" {tool} bind:value={model} machine={modelsFor(tool)} source={sourceShown ? chosenSource : ''} {favourites} host={machine?.host ?? ''} disabled={planning || !tool}/></label>
             <label>Effort<select aria-label="Effort" bind:value={effort} disabled={planning || efforts(tool, model).length < 2}>
-              {#each efforts(tool, model) as level (level)}<option value={level}>{level ? level[0].toUpperCase() + level.slice(1) : efforts(tool, model).length < 2 ? `Not offered by this ${efforts(tool).length > 1 ? 'model' : 'agent'}` : 'Agent’s default effort'}</option>{/each}
+              {#each efforts(tool, model) as level (level)}<option value={level}>{level ? effortLabel(level) : efforts(tool, model).length < 2 ? `Not offered by this ${efforts(tool).length > 1 ? 'model' : 'agent'}` : 'Agent’s default effort'}</option>{/each}
             </select></label>
             {#if part === 'rest'}{@render sessionsField()}{/if}
             {#if sourceShown}<div class="source-field"><ClineSourceSelect label="Source" value={chosenSource} saved={savedSource} offered={sourceOffered} note={startSource.note} disabled={planning} onchange={pickSource} onsaved={next => savedSource = next} /></div>{/if}{/if}
@@ -2239,20 +2239,20 @@
                 <span class="crew-slot">First choice</span>
                 <select aria-label={`${item.label} agent`} bind:value={crew[item.tier].tool} disabled={planning || busy || !tools.length} onchange={() => { edit(item.tier); const same = crew[item.tier].tool === tool; crew[item.tier].model = same ? model : ''; crew[item.tier].effort = same ? effort : ''; crew[item.tier].source = same ? chosenSource : ''; crewSourceExplicit[item.tier] = false }}>{@render awayAgent(crew[item.tier].tool)}{#each tools as id (id)}<option value={id}>{chatToolName(id)}</option>{/each}</select>
                 <GafferModelSelect label={`${item.label} model`} tool={crew[item.tier].tool} bind:value={crew[item.tier].model} machine={modelsFor(crew[item.tier].tool)} source={sourceOf(crew[item.tier])} {favourites} host={machine?.host ?? ''} disabled={planning || busy} onchange={() => edit(item.tier)}/>
-                <select aria-label={`${item.label} effort`} bind:value={crew[item.tier].effort} onchange={() => edit(item.tier)} disabled={planning || busy || efforts(crew[item.tier].tool, crew[item.tier].model).length < 2}>{#each efforts(crew[item.tier].tool, crew[item.tier].model) as level (level)}<option value={level}>{level ? `${level[0].toUpperCase()}${level.slice(1)} effort` : efforts(crew[item.tier].tool, crew[item.tier].model).length < 2 ? 'No effort setting' : 'Default effort'}</option>{/each}</select>
+                <select aria-label={`${item.label} effort`} bind:value={crew[item.tier].effort} onchange={() => edit(item.tier)} disabled={planning || busy || efforts(crew[item.tier].tool, crew[item.tier].model).length < 2}>{#each efforts(crew[item.tier].tool, crew[item.tier].model) as level (level)}<option value={level}>{level ? `${effortLabel(level)} effort` : efforts(crew[item.tier].tool, crew[item.tier].model).length < 2 ? 'No effort setting' : 'Default effort'}</option>{/each}</select>
                 {#if crew[item.tier].tool === 'cline' && machine?.capabilities?.acpProvider}<div class="crew-source"><ClineSourceSelect label={`${item.label} source`} value={crew[item.tier].source ?? ''} saved={crew[item.tier].source || savedSource} offered={sourceOffered} disabled={planning || busy} onchange={next => pickCrewSource(item.tier, next)} onsaved={next => savedSource = next} /></div>{/if}
                 <div class="crew-backup" role="group" aria-label={`${item.label} backup`}>
                   <span class="crew-slot">Backup</span>
                   <select aria-label={`${item.label} backup agent`} bind:value={backups[item.tier].tool} disabled={planning || busy || !tools.length} onchange={() => { orderSpares[item.tier] = ''; backups[item.tier].model = ''; backups[item.tier].effort = ''; backups[item.tier].source = ''; if (!backups[item.tier].tool) more[item.tier] = [] }}><option value="">No backup</option>{@render awayAgent(backups[item.tier].tool)}{#each tools as id (id)}<option value={id}>{chatToolName(id)}</option>{/each}</select>
                   {#if backups[item.tier].tool}
                     <GafferModelSelect label={`${item.label} backup model`} tool={backups[item.tier].tool} bind:value={backups[item.tier].model} machine={modelsFor(backups[item.tier].tool)} source={sourceOf(backups[item.tier])} {favourites} host={machine?.host ?? ''} disabled={planning || busy}/>
-                    <select aria-label={`${item.label} backup effort`} bind:value={backups[item.tier].effort} disabled={planning || busy || efforts(backups[item.tier].tool, backups[item.tier].model).length < 2}>{#each efforts(backups[item.tier].tool, backups[item.tier].model) as level (level)}<option value={level}>{level ? `${level[0].toUpperCase()}${level.slice(1)} effort` : efforts(backups[item.tier].tool, backups[item.tier].model).length < 2 ? 'No effort setting' : 'Default effort'}</option>{/each}</select>
+                    <select aria-label={`${item.label} backup effort`} bind:value={backups[item.tier].effort} disabled={planning || busy || efforts(backups[item.tier].tool, backups[item.tier].model).length < 2}>{#each efforts(backups[item.tier].tool, backups[item.tier].model) as level (level)}<option value={level}>{level ? `${effortLabel(level)} effort` : efforts(backups[item.tier].tool, backups[item.tier].model).length < 2 ? 'No effort setting' : 'Default effort'}</option>{/each}</select>
                     {#if backups[item.tier].tool === 'cline' && machine?.capabilities?.acpProvider}<div class="crew-source"><ClineSourceSelect label={`${item.label} backup source`} value={backups[item.tier].source ?? ''} saved={backups[item.tier].source || savedSource} offered={sourceOffered} disabled={planning || busy} onchange={next => backups[item.tier].source = next} onsaved={next => savedSource = next} /></div>{/if}
                     {#each more[item.tier] as extra, n (n)}
                       <span class="crew-slot">Then</span>
                       <select aria-label={`${item.label} backup ${n + 2} agent`} bind:value={extra.tool} disabled={planning || busy} onchange={() => { orderSpares[item.tier] = ''; if (!extra.tool) more[item.tier] = more[item.tier].filter((_, at) => at !== n); else { extra.model = ''; extra.effort = ''; extra.source = '' } }}><option value="">Remove this backup</option>{@render awayAgent(extra.tool)}{#each tools as id (id)}<option value={id}>{chatToolName(id)}</option>{/each}</select>
                       <GafferModelSelect label={`${item.label} backup ${n + 2} model`} tool={extra.tool} bind:value={extra.model} machine={modelsFor(extra.tool)} source={sourceOf(extra)} {favourites} host={machine?.host ?? ''} disabled={planning || busy}/>
-                      <select aria-label={`${item.label} backup ${n + 2} effort`} bind:value={extra.effort} disabled={planning || busy || efforts(extra.tool, extra.model).length < 2}>{#each efforts(extra.tool, extra.model) as level (level)}<option value={level}>{level ? `${level[0].toUpperCase()}${level.slice(1)} effort` : efforts(extra.tool, extra.model).length < 2 ? 'No effort setting' : 'Default effort'}</option>{/each}</select>
+                      <select aria-label={`${item.label} backup ${n + 2} effort`} bind:value={extra.effort} disabled={planning || busy || efforts(extra.tool, extra.model).length < 2}>{#each efforts(extra.tool, extra.model) as level (level)}<option value={level}>{level ? `${effortLabel(level)} effort` : efforts(extra.tool, extra.model).length < 2 ? 'No effort setting' : 'Default effort'}</option>{/each}</select>
                       {#if extra.tool === 'cline' && machine?.capabilities?.acpProvider}<div class="crew-source"><ClineSourceSelect label={`${item.label} backup ${n + 2} source`} value={extra.source ?? ''} saved={extra.source || savedSource} offered={sourceOffered} disabled={planning || busy} onchange={next => extra.source = next} onsaved={next => savedSource = next} /></div>{/if}
                     {/each}
                     {#if orderSpares[item.tier]}<span class="crew-spares-from">{orderSpares[item.tier] === 'order' ? 'Backups named by the work order, for this outcome only.' : 'Your saved backups for this tier are kept.'}</span>{/if}

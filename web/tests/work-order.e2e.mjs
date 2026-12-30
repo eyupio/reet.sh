@@ -902,7 +902,7 @@ try{
       await expect(rows.nth(1)).toContainText('Streaming writer')
       await expect(rows.nth(1)).toContainText('Claude Code')
       await expect(rows.nth(1)).toContainText('opus')
-      await expect(rows.nth(1)).toContainText('high')
+      await expect(rows.nth(1)).toContainText('High')
       await expect(rows.nth(3)).toContainText('Codex')
       const criteria=pipes.locator('details.sheet-criteria')
       await expect(criteria.locator('summary')).toHaveText('2 acceptance criteria')
@@ -957,7 +957,7 @@ try{
       await expect(rows.nth(0).locator('.row')).toContainText('sonnet')
       await expect(rows.nth(0).locator('.issue')).toHaveText('Check · Starts on sonnet instead of opus.')
       await expect(rows.nth(3).locator('.row')).toContainText('gpt-5.3-codex (your default)')
-      await expect(rows.nth(3).locator('.row')).toContainText('medium (your default)')
+      await expect(rows.nth(3).locator('.row')).toContainText('Medium (your default)')
       await expect(rows.nth(1).locator('.issue')).toHaveCount(0)
       expect(f.box.approved).toHaveLength(0)
       await page.evaluate(()=>document.documentElement.scrollWidth).then(sw=>expect(sw).toBeLessThanOrEqual(width))
@@ -1127,7 +1127,7 @@ try{
         continue
       }
       await model.selectOption('opus')
-      await expect(effort.locator('option')).toHaveText(['Agent’s default effort','high'])
+      await expect(effort.locator('option')).toHaveText(['Agent’s default effort','High'])
       await effort.selectOption('high')
       await model.selectOption('haiku')
       await expect(effort).toHaveValue('')

@@ -3,6 +3,7 @@
   import type { PlanStageWorker } from '../gafferOutcome'
   import type { ModelFavourite } from '../models'
   import { validateModel } from '../agentLaunch'
+  import { effortLabel, effortWord } from '../catalogue'
   import GafferModelSelect from '../GafferModelSelect.svelte'
   import { chatToolName } from '../terminal/api'
   import type { ModelsRead, StageReadiness } from './launchReadiness'
@@ -78,7 +79,7 @@
       <div class="field">Model<GafferModelSelect label="Model" tool={candidate} bind:value={model} machine={modelsFor(candidate)} {favourites} {host} disabled={!candidate}/></div>
       <label>Effort<select aria-label="Effort" bind:value={effort} disabled={!levels.length}>
         <option value="">{candidate && !levels.length ? 'Not offered' : 'Agent’s default effort'}</option>
-        {#each levels as level}<option value={level}>{level}</option>{/each}
+        {#each levels as level}<option value={level}>{effortLabel(level)}</option>{/each}
       </select></label>
     </div>
     {#if result}
@@ -93,7 +94,7 @@
         <span><strong>{row.name}</strong>{#if row.tier}<small>{row.tier}</small>{/if}<br/>{row.ready.line}
           {#if row.ready.issue}<span class="loss">{row.ready.level === 'blocked' ? 'Cannot start' : 'Check'} · {row.ready.issue}</span>{/if}
           {#if ids.includes(row.id) && row.ready.backups.length}
-            <span class="loss">Removes backups · {row.ready.backups.map(b => [b.agent,b.model,b.effort].filter(Boolean).join(' / ')).join(', then ')}</span>
+            <span class="loss">Removes backups · {row.ready.backups.map(b => [b.agent,b.model,effortWord(b.effort)].filter(Boolean).join(' / ')).join(', then ')}</span>
           {/if}
         </span>
       </label>

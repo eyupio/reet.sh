@@ -204,6 +204,22 @@ func TestMachineModelsRejectsBadInput(t *testing.T) {
 	}
 }
 
+// A row a newer reet saved with a reason this one does not know keeps its
+// list: the reason is left out, and the machine's options still read.
+func TestMachineModelsReadARowWithAReasonOfANewerReet(t *testing.T) {
+	s, uid, a, _ := terminalFixture(t)
+	if err := s.UpsertMachineModelsFor(uid, listedModelsRow(a.ID, "opencode")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.db.Exec(`UPDATE machine_agent_models SET state='failed',reason='from_a_newer_reet'`); err != nil {
+		t.Fatal(err)
+	}
+	got, ok, err := s.MachineModelsFor(uid, a.ID, "opencode")
+	if err != nil || !ok || got.State != MachineModelsFailed || got.Reason != "" || len(got.Models) == 0 {
+		t.Fatalf("%+v %v %v", got, ok, err)
+	}
+}
+
 func TestForgetMachineDeletesItsModelListsOnly(t *testing.T) {
 	s, uid, a, _ := terminalFixture(t)
 	b, _ := terminalAgent(t, s, uid, "desktop")

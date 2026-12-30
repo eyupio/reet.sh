@@ -127,8 +127,32 @@ func TestADefaultEffortTheAgentCannotTakeIsNotApplied(t *testing.T) {
 				t.Fatalf("model %q effort %q, want some/model %q", st.Model, st.Effort, c.want)
 			}
 			// What the plan shows is what the start keeps.
-			if dropped, _ := r.s.effortNotReported(r.p.UserID, r.project.Host, c.tool, st.Effort); dropped {
+			if dropped, _ := r.s.effortNotReported(r.p.UserID, r.project.Host, c.tool, st.Model, st.Effort); dropped {
 				t.Fatalf("the plan shows effort %q, which the start would drop", st.Effort)
+			}
+		})
+	}
+}
+
+// A starred effort is filled by the starred model's own levels where the
+// machine lists them, whatever the one list of the agent's chat says.
+func TestADefaultEffortFollowsWhatItsModelTakes(t *testing.T) {
+	for name, c := range map[string]struct {
+		model []string
+		want  string
+	}{
+		"the model takes it":        {[]string{"high", "xhigh"}, "xhigh"},
+		"the model does not":        {[]string{"high"}, ""},
+		"the list does not say":     {nil, ""},
+		"the model takes no effort": {[]string{}, ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := outcomeFixture(t)
+			r.reconnect(t, effortCaps(true, levels("low", "medium", "high")...))
+			r.listEfforts(t, c.model...)
+			markDefault(t, r, "opencode", "cheap/coder", "xhigh")
+			if st := planned(t, r, "opencode", OutcomeStageInput{Kind: "code"})[0]; st.Model != "cheap/coder" || st.Effort != c.want {
+				t.Fatalf("model %q effort %q, want cheap/coder %q", st.Model, st.Effort, c.want)
 			}
 		})
 	}

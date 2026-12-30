@@ -5,7 +5,7 @@
 import { onMount, tick } from 'svelte'
 import { addGafferPipelineStage, changeGafferPipelineStage, listModelFavourites, removeGafferPipelineStage, setGafferStageMode, type GafferOutcome } from '../api'
 import { allModels, chatControls, chatToolName, structuredAgent, terminalMachines, type TerminalMachine } from '../terminal/api'
-import { CHAT_AGENTS } from '../catalogue'
+import { CHAT_AGENTS, effortLabel } from '../catalogue'
 import { reportedEfforts } from '../terminal/launchOptions'
 import { agentOptionLabel, crewEffortChoices, crewModelNote, effortUnion, mergeMachineModels, offeredEfforts } from '../crewChoices'
 import { defaultTier, runMode, runModeLabel, stageChoice, stageName, tierLabel } from '../gafferOutcome'
@@ -105,7 +105,7 @@ $effect(() => {
   provider = row.provider ?? ''
 })
 
-const efforts = $derived(crewEffortChoices({ offered: offered(tool, model), saved: effort }))
+const efforts = $derived(crewEffortChoices({ offered: offered(tool, model), agent: offered(tool, ''), saved: effort }))
 const changeBlocked = $derived(piece ? stageChangeBlocker(piece, selected, !!outcome.archivedAt) : 'That pipeline is not part of this outcome.')
 const removeBlocked = $derived(piece ? stageRemoveBlocker(piece, selected, !!outcome.archivedAt) : 'That pipeline is not part of this outcome.')
 const addable = $derived(piece ? addableStages(piece, !!outcome.archivedAt) : [])
@@ -219,12 +219,12 @@ function close() { onclose() }
       {:else}
         <dl class="facts">
           <div><dt>Agent</dt><dd>{chatToolName(stage.tool)}{model ? ` · ${model}` : ''}</dd></div>
-          <div><dt>Effort</dt><dd>{stage.effort || 'The agent’s default'}</dd></div>
+          <div><dt>Effort</dt><dd>{effortLabel(stage.effort ?? '') || 'The agent’s default'}</dd></div>
           <div><dt>Tier</dt><dd>{tier}</dd></div>
           {#if stage.tierWhy}<div><dt>{stage.tierWhyFrom === 'work-order' ? 'The work order’s reason' : 'Why this tier'}</dt><dd>{stage.tierWhy}</dd></div>{/if}
           {#if stage.tierHeld}<div><dt>When sent back</dt><dd>{stage.tierHeld}</dd></div>{/if}
           {#if applied}<div><dt>Applied</dt><dd class:low={applied.tone === 'bad'}><strong>{applied.label}.</strong> {applied.text}</dd></div>{/if}
-          {#if stage.effortNotOffered}<div><dt>Effort asked</dt><dd>{stage.effortNotOffered} was not offered, so the stage starts on {stage.effort || 'the agent’s default effort'}.</dd></div>{/if}
+          {#if stage.effortNotOffered}<div><dt>Effort asked</dt><dd>{effortLabel(stage.effortNotOffered)} was not offered, so the stage starts on {effortLabel(stage.effort ?? '') || 'the agent’s default effort'}.</dd></div>{/if}
         </dl>
 
         <section class="mode" aria-labelledby={`${uid}-mode`}>

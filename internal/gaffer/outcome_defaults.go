@@ -17,8 +17,8 @@ import (
 // names always wins.
 //
 // The server's rule is the browser's, with two differences. An effort is
-// filled only where the machine's last report lists it as a thinking level for
-// the agent's chat, so the launch rule (effortNotReported) never drops it and
+// filled only where the machine's last report lists it for the model or, where
+// it does not say what the model takes, for the agent's chat, so the launch rule (effortNotReported) never drops it and
 // a machine that describes no agent options is not sent one it may refuse. And
 // the browser leaves the effort empty for an agent whose catalogue says it
 // takes none in a terminal (OpenCode), where a chat of that agent can take one
@@ -31,6 +31,8 @@ type launchDefaults struct {
 	efforts     map[string]string
 	caps        terminalproto.Capabilities
 	clineSource string
+	// modelEfforts is the levels the machine's model list gives a model. Nil says nothing of any.
+	modelEfforts func(tool, model string) (levels []string, said bool)
 }
 
 func (s *Service) launchDefaultsFor(uid int64, agentID string) (launchDefaults, error) {
@@ -42,7 +44,8 @@ func (s *Service) launchDefaultsFor(uid int64, agentID string) (launchDefaults, 
 	if err != nil {
 		return launchDefaults{}, err
 	}
-	d := launchDefaults{favourites: favourites.Favourites, efforts: favourites.Efforts, clineSource: profile.DefaultClineSource}
+	d := launchDefaults{favourites: favourites.Favourites, efforts: favourites.Efforts, clineSource: profile.DefaultClineSource,
+		modelEfforts: func(tool, model string) ([]string, bool) { return s.modelEfforts(uid, agentID, tool, model) }}
 	// A machine that has not reported offers no effort.
 	if reported, err := s.store.RemoteCapabilitiesFor(uid, agentID); err == nil {
 		d.caps = reported.Capabilities
@@ -101,18 +104,22 @@ func (d launchDefaults) fill(tool, model, effort, provider string) (string, stri
 	if model == "" && !otherSource {
 		model = favourite.Model
 	}
-	if effort == "" && d.offersEffort(tool, favourite.Effort) {
+	if effort == "" && d.offersEffort(tool, model, favourite.Effort) {
 		effort = favourite.Effort
 	}
 	return model, effort
 }
 
-// offersEffort reports whether the machine's last report lists effort as a
-// thinking level of tool's chat: the one gate the launch rule uses, read the
-// same way, so what is filled is never dropped when the stage starts.
-func (d launchDefaults) offersEffort(tool, effort string) bool {
+// offersEffort reports whether the machine's last report lists effort for a
+// chat of tool on model: the one gate the launch rule uses, read the same way, so what is filled is never dropped when the stage starts.
+func (d launchDefaults) offersEffort(tool, model, effort string) bool {
 	if effort == "" || effort == "default" || !terminalproto.ChatTakesEffort(tool) {
 		return false
+	}
+	if d.modelEfforts != nil && d.caps.ACP && d.caps.ACPStartOptions {
+		if levels, said := d.modelEfforts(tool, model); said {
+			return slices.Contains(levels, effort)
+		}
 	}
 	said, _ := reportedEffort(d.caps, tool, effort)
 	// OpenCode lists its levels only once a model is chosen; a refusal at start is retried on the default (outcome_effort.go).

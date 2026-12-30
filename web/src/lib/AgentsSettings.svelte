@@ -6,7 +6,8 @@
     reorderModelFavourites, saveProfile, setModelFavouriteDefault, setModelFavouriteDefaultEffort, UnauthorizedError,
     type ModelFavourites,
   } from './api'
-  import { CATALOGUE } from './catalogue'
+  import { CATALOGUE, effortLabel, effortWord } from './catalogue'
+  import ClineMismatch from './ClineMismatch.svelte'
   import ClineSourceSelect from './ClineSourceSelect.svelte'
   import { CHAT_GATE_HELP, chatToggles, chatTogglePatch } from './chatAgents'
   import { PLAN_LIMITS_HELP } from './agentAccounts'
@@ -15,7 +16,7 @@
   import { createFavouriteModels } from './favouriteModels'
   import { sourceLabel } from './clineSource'
   import { mergeMachineModels } from './crewChoices'
-  import { effortChoices, favouriteKey, modelEfforts, modelOptions, modelStatus, onSource, starLabel, type ModelFavourite } from './models'
+  import { defaultEfforts, effortReach, favouriteKey, modelNamed, modelOptions, modelSaid, modelStatus, starLabel, type ModelFavourite } from './models'
   import SlotPicker, { type SlotOption } from './launch/SlotPicker.svelte'
   import { allModels, refreshMachineModels, TerminalError, type AllModels } from './terminal/api'
 
@@ -57,24 +58,9 @@
   type Lists = { rows: AllModels['machines']; reading: boolean; error: string }
   let lists = $state<Record<string, Lists>>({})
   const merged = $derived(Object.fromEntries(Object.entries(lists).map(([tool, one]) => [tool, mergeMachineModels(tool, one.rows)])))
-  const entryOf = (tool: string, model: string) => merged[tool]?.models.find(entry => entry.id === model)
 
   const defaultModelOf = (tool: string) => favourites.find(f => f.tool === tool && f.agentDefault)?.model ?? ''
-  // The levels an agent's default can name: its terminal's, or low to high for an agent whose chat alone takes one. A model
-  // whose machine says what it takes narrows them, and for such an agent can name the levels beyond high too.
-  function levelsFor(tool: string, model = ''): string[] {
-    const own = effortChoices(tool, true)
-    const all = own.length > 1 ? own : ['', 'low', 'medium', 'high', ...(entryOf(tool, model)?.efforts ? ['xhigh', 'max'] : [])]
-    return modelEfforts(all, merged[tool], model)
-  }
-  /** Where an agent's effort does not reach, said under its name. */
-  function effortReach(tool: string): string {
-    const agent = CATALOGUE.find(entry => entry.id === tool)
-    if (agent?.chatEffort === false) return 'Effort reaches terminals only.'
-    if (!agent?.effort) return 'Effort reaches chats only.'
-    return ''
-  }
-  const word = (level: string) => level[0].toUpperCase() + level.slice(1)
+  const levelsFor = (tool: string, model = ''): string[] => defaultEfforts(tool, merged[tool], model)
 
   const pickerStatus = $derived.by(() => {
     const read = lists[picker?.tool ?? '']
@@ -96,15 +82,6 @@
   const pickerAction = $derived.by(() => {
     const read = lists[picker?.tool ?? '']
     return read?.error || read?.rows.some(canAsk) ? { label: 'Refresh', onclick: () => void refreshModels(), disabled: read.reading } : undefined
-  })
-
-  // Cline's saved model on a source that does not offer it, with that source's own id for the same model when it has one.
-  const mismatch = $derived.by(() => {
-    const model = defaultModelOf('cline'), entry = entryOf('cline', model)
-    const offered = saved.source ? merged.cline?.models.filter(one => one.sources?.includes(saved.source)) ?? [] : []
-    if (!model || !offered.length || (entry && onSource(entry, saved.source))) return null
-    const tail = (id: string) => id.slice(id.indexOf('/') + 1)
-    return { model, same: offered.find(one => tail(one.id) === tail(model))?.id ?? '' }
   })
 
   type Group = { tool: string; name: string; items: { fav: ModelFavourite; inGroup: number; count: number }[] }
@@ -284,7 +261,7 @@
     return change('defaults', 'effort',
       () => { efforts = { ...efforts, [tool]: effort } },
       () => setModelFavouriteDefaultEffort(tool, effort),
-      effort ? `${name} starts on ${effort} effort. A model that does not offer it starts on the nearest level it has.` : `${name} chooses its own effort.`)
+      effort ? `${name} starts on ${effortWord(effort)} effort. A model that does not offer it starts on the nearest level it has.` : `${name} chooses its own effort.`)
   }
 
   function star(tool: string, value: string) {
@@ -446,7 +423,7 @@
   {#if legacy}
     <div class="legacy" data-legacy>
       <div>
-        <strong>An older default is still saved: {legacy.name}{saved.model ? ` on ${saved.model}` : ''}{saved.effort ? `, ${saved.effort} effort` : ''}</strong>
+        <strong>An older default is still saved: {legacy.name}{saved.model ? ` on ${saved.model}` : ''}{saved.effort ? `, ${effortWord(saved.effort)} effort` : ''}</strong>
         <p>It was set before each agent had its own default, and only reaches sessions without a project. {legacy.movable ? `Move it to ${legacy.name}’s default so it applies everywhere, or discard it.` : `${legacy.name}’s default below already comes first, so it can go.`}</p>
       </div>
       <div class="legacyacts">
@@ -463,7 +440,7 @@
     {#each agents as agent (agent.id)}
       {@const model = defaultModelOf(agent.id)}
       {@const levels = levelsFor(agent.id, model)}
-      {@const named = entryOf(agent.id, model)?.name}
+      {@const named = modelNamed(merged[agent.id], model)}
       {@const effort = efforts[agent.id] ?? ''}
       <div class="row" role="row" data-agent={agent.id}>
         <div class="who" role="rowheader">
@@ -474,8 +451,8 @@
           <span class="mini" aria-hidden="true">Model</span>
           <button id={`agents-model-${agent.id}`} type="button" class="picker" class:unset={!model} bind:this={modelButtons[agent.id]}
             disabled={!canWrite || favouritesLoading || !!favBusy} aria-haspopup="dialog"
-            aria-label={`${agent.name} model: ${named && named !== model ? `${named}, ${model}` : model || 'the agent decides'}`} onclick={() => openPicker(agent.id, false)}>
-            <span class="value">{named || model || 'The agent decides'}{#if named && named !== model}<small>{model}</small>{/if}</span><span class="chev" aria-hidden="true">⌄</span>
+            aria-label={`${agent.name} model: ${modelSaid(named) || 'the agent decides'}`} onclick={() => openPicker(agent.id, false)}>
+            <span class="value">{named.name || 'The agent decides'}{#if named.id}<small>{named.id}</small>{/if}</span><span class="chev" aria-hidden="true">⌄</span>
           </button>
         </div>
         <div class="cell" role="cell">
@@ -485,8 +462,8 @@
               <select id={`agents-effort-${agent.id}`} class:unset={!effort} aria-label={`${agent.name} effort`} value={effort}
                 disabled={!canWrite || favouritesLoading || !!favBusy} onchange={event => void setAgentEffort(agent.id, event.currentTarget.value)}>
                 <option value="">The agent decides</option>
-                {#each levels.filter(Boolean) as level (level)}<option value={level}>{word(level)}</option>{/each}
-                {#if effort && !levels.includes(effort)}<option value={effort}>{word(effort)} (not offered by this {model ? 'model' : 'agent'})</option>{/if}
+                {#each levels.filter(Boolean) as level (level)}<option value={level}>{effortLabel(level)}</option>{/each}
+                {#if effort && !levels.includes(effort)}<option value={effort}>{effortLabel(effort)} (not offered by this {model ? 'model' : 'agent'})</option>{/if}
               </select>
             {/key}
           {:else}
@@ -495,10 +472,7 @@
         </div>
         {#if agent.id === 'cline'}
           <div class="extra" role="cell" aria-colspan="3">
-            {#if mismatch}
-              <p class="mismatch" role="status">{sourceLabel(saved.source)} does not offer {mismatch.model}.
-                {#if mismatch.same}<button type="button" disabled={!canWrite || !!favBusy} onclick={() => void setAgentModel('cline', mismatch.same)}>Use {mismatch.same}</button>{:else}Choose another model or source.{/if}</p>
-            {/if}
+            <div class="mismatched"><ClineMismatch list={merged.cline} source={saved.source} {model} disabled={!canWrite || !!favBusy} onuse={same => void setAgentModel('cline', same)} /></div>
             {#key redraw}
               <ClineSourceSelect label="Cline billing source" value={saved.source} saved={saved.source} disabled={!canWrite || loading || busy} star={false}
                 note="The source new Cline sessions bill to. A default model is only used on this source."
@@ -655,8 +629,7 @@
   .cell { min-width: 0; }
   .mini { display: none; color: var(--muted); font-size: 0.875rem; }
   .extra { grid-column: 2 / -1; min-width: 0; }
-  .mismatch { margin: 0 0 10px; color: var(--warn); font-size: .875rem; line-height: 1.5; overflow-wrap: anywhere; }
-  .mismatch button { padding: 0; border: 0; background: none; color: var(--accent-text); font: inherit; text-align: left; text-decoration: underline; cursor: pointer; }
+  .mismatched:not(:empty) { margin-bottom: 10px; }
   /* A value left to the agent reads quieter than one you set, so the rows you changed stand out. */
   .unset, .unset .value { color: var(--muted); }
 

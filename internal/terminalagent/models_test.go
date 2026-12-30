@@ -276,6 +276,36 @@ func TestModelsFloorReturnsTheLastResult(t *testing.T) {
 	}
 }
 
+// A person who signs in or installs the agent asks again at once, so those two
+// answers are not held under the floor, whatever the controller is told of them.
+func TestModelsFloorDoesNotHoldSignedOutOrNotInstalled(t *testing.T) {
+	requireTmux(t)
+	for _, reason := range []terminalproto.ModelsReason{terminalproto.ModelsSignedOut, terminalproto.ModelsNotInstalled} {
+		for name, features := range map[string]string{"with detail": modelsFeatures + "," + terminalproto.ModelsDetailFeature, "without": modelsFeatures} {
+			t.Run(string(reason)+" "+name, func(t *testing.T) {
+				var calls atomic.Int32
+				replaceListModels(t, func(_ *terminalhost.Manager, _ context.Context, tool string) terminalproto.ModelsResult {
+					if calls.Add(1) == 1 {
+						return terminalproto.ModelsResult{Tool: tool, Reason: reason}
+					}
+					return terminalproto.ModelsResult{Tool: tool, Models: []terminalproto.ModelEntry{{ID: "a/b", Provider: "a"}}}
+				})
+				handle, got := modelsConnector(t, features, nil)
+				for _, id := range []string{"models-fixed-000001", "models-fixed-000002"} {
+					if err := handle(t.Context(), message(id, &terminalproto.Models{Tool: "opencode"})); err != nil {
+						t.Fatal(err)
+					}
+					res := next(t, got, id).Body.(terminalproto.ModelsResult)
+					if second := id == "models-fixed-000002"; second != (len(res.Models) == 1) {
+						t.Fatalf("%s answered %+v after %d listings", id, res, calls.Load())
+					}
+					waitModelsIdle(t)
+				}
+			})
+		}
+	}
+}
+
 func TestModelsReplyShapeAndOperation(t *testing.T) {
 	requireTmux(t)
 	var gotTool atomic.Value

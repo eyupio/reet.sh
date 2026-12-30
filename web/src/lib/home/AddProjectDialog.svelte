@@ -6,7 +6,12 @@
   import { canAutoFocus } from '../focus'
   import { MAX_PROMPT_BYTES, cleanModel, modelSuggestions, toolChoices, toolName, validateModel, validatePrompt } from '../agentLaunch'
   import { createFavouriteModels } from '../favouriteModels'
-  import { defaultLabel, effortChoices, modelEfforts, modelOptions, modelStatus, starLabel, type MachineModels, type ModelFavourite } from '../models'
+  import { defaultEfforts, defaultLabel, effortReach, modelNamed, modelOptions, modelSaid, modelStatus, starLabel, type MachineModels, type ModelFavourite } from '../models'
+  import { effortLabel } from '../catalogue'
+  import { getProfile } from '../api'
+  import { sourceLabel } from '../clineSource'
+  import ClineMismatch from '../ClineMismatch.svelte'
+  import ModelValue from '../ModelValue.svelte'
   import SlotPicker, { type SlotOption } from '../launch/SlotPicker.svelte'
   import { repoMessage, topFolder, validateFolderInput } from '../folderBrowser'
   import { browseFolder, createFolderProject, getFolderProject, listBranches, machineModels, readiness, refreshMachineModels, refusalSentence, updateFolderProject, TerminalError,
@@ -91,9 +96,9 @@
     }
     return available
   })
-  const takesEffort = $derived(effortChoices(defaultTool, true).length > 1)
+  const takesEffort = $derived(defaultEfforts(defaultTool, null, '').length > 1)
   // The levels the default model takes, where the machine says which.
-  const effortOptions = $derived.by(() => modelEfforts(effortChoices(defaultTool, true), modelMachine, defaultModel.trim()))
+  const effortOptions = $derived.by(() => defaultEfforts(defaultTool, modelMachine, defaultModel.trim()))
   // A project read without its prompt (only the single read carries it) keeps its saved prompt as it is.
   const promptKnown = $derived(!editing || editing.starterPrompt !== undefined || !editing.hasStarterPrompt)
   const machine = $derived(machineFor(host))
@@ -144,7 +149,16 @@
   const modelLoading = $derived(!!modelKey && modelList.key === modelKey && modelList.loading)
   const modelReadError = $derived(modelList.key === modelKey ? modelList.error : '')
   const modelCapable = $derived(!!machine?.ready && !!machine.capabilities?.models && !machine.capabilities?.modelsOff)
-  const modelLabel = $derived(defaultModel || 'Agent default')
+  const modelShown = $derived(defaultModel ? modelNamed(modelMachine, defaultModel) : { name: 'Agent default', id: '' })
+  // The billing source new Cline sessions start on (Account, Agents): the models offered are the ones it has. Read once Cline
+  // is the default agent; a failed read marks nothing.
+  let savedSource = $state(''), sourceRead = false
+  const modelSource = $derived(defaultTool === 'cline' ? savedSource : '')
+  $effect(() => {
+    if (defaultTool !== 'cline' || sourceRead) return
+    sourceRead = true
+    void getProfile().then(answer => { savedSource = answer.profile.defaultClineSource ?? '' }).catch(() => { /* a helper only */ })
+  })
   const modelStatusLine = $derived.by(() => {
     if (!defaultTool) return ''
     const parts: string[] = []
@@ -293,7 +307,7 @@
     return modelOptions({
       tool: defaultTool, current: defaultModel, machine: modelMachine, favourites, recent: [],
       suggestions: modelSuggestions(defaultTool), selectedModel: defaultModel,
-      host: machine?.host ?? '', agentName: toolName(defaultTool),
+      host: machine?.host ?? '', agentName: toolName(defaultTool), source: modelSource, sourceName: sourceLabel(modelSource),
     }).map(o => o.value === '' ? o : {
       ...o, starLabel: starLabel(defaultTool, o.value, !!o.starred),
       onstar: () => { if (!busy) void favs.star(defaultTool, o.value, !!o.starred) },
@@ -513,7 +527,7 @@
     if (m.baseBranch !== undefined) out.push({ label: 'Default base branch', value: shown(m.baseBranch) })
     if (m.defaultTool !== undefined) out.push({ label: 'Default agent', value: m.defaultTool ? toolName(m.defaultTool) : "The launch bar's choice" })
     if (m.defaultModel !== undefined) out.push({ label: 'Default model', value: shown(m.defaultModel) })
-    if (m.defaultEffort !== undefined) out.push({ label: 'Default thinking', value: shown(m.defaultEffort) })
+    if (m.defaultEffort !== undefined) out.push({ label: 'Default thinking', value: shown(effortLabel(m.defaultEffort)) })
     if (m.defaultYolo !== undefined) out.push({ label: 'Approvals', value: m.defaultYolo ? 'YOLO' : 'Ask me' })
     if (m.deliveryPolicy !== undefined) out.push({ label: 'Delivery policy', value: policyWords(m.deliveryPolicy) })
     if (m.issueLabel !== undefined) out.push({ label: 'GitHub issues with the label', value: shown(m.issueLabel) })
@@ -750,10 +764,11 @@
             <div class="field">
               <span class="label">Default model</span>
               <button id={`${id}-model`} type="button" class="picker" bind:this={modelButton} disabled={!defaultTool}
-                aria-haspopup="dialog" aria-label={`Default model: ${modelLabel}`} onclick={openPicker}>
-                <span class="value">{modelLabel}</span><span class="chev" aria-hidden="true">⌄</span>
+                aria-haspopup="dialog" aria-label={`Default model: ${modelSaid(modelShown)}`} onclick={openPicker}>
+                <ModelValue {...modelShown} /><span class="chev" aria-hidden="true">⌄</span>
               </button>
               {#if !defaultTool}<p class="hint">Choose a default agent before setting a default model.</p>{/if}
+              <ClineMismatch list={modelMachine} source={modelSource} model={defaultModel} disabled={busy} onuse={pickModel} />
               {#if modelStatusLine}<p class="hint model-status">{modelStatusLine}</p>{/if}
             </div>
             {#if takesEffort}
@@ -761,11 +776,12 @@
                 <label class="label" for={`${id}-effort`}>Default thinking</label>
                 <div class="select-wrap">
                   <select id={`${id}-effort`} bind:value={defaultEffort}>
-                    {#each effortOptions as value (value || 'default')}<option value={value}>{value || 'default'}</option>{/each}
-                    {#if !effortOptions.includes(defaultEffort)}<option value={defaultEffort}>{defaultEffort} (not taken by this model)</option>{/if}
+                    {#each effortOptions as value (value || 'default')}<option value={value}>{effortLabel(value) || 'Agent default'}</option>{/each}
+                    {#if !effortOptions.includes(defaultEffort)}<option value={defaultEffort}>{effortLabel(defaultEffort)} (not taken by this model)</option>{/if}
                   </select>
                   <svg class="chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M6 9l6 6 6-6" /></svg>
                 </div>
+                {#if effortReach(defaultTool)}<p class="hint">{effortReach(defaultTool)}</p>{/if}
               </div>
             {/if}
             <div class="field">
@@ -903,9 +919,8 @@
   .yolo-hint { color: var(--warn); }
   .check { display: flex; align-items: center; gap: 8px; color: var(--ink); font-size: 14px; line-height: 1.45; cursor: pointer; }
   .check input { flex: none; min-height: 0; margin: 0; }
-  .picker { display: flex; align-items: center; justify-content: space-between; gap: 10px; width: 100%; min-width: 0; height: 42px; padding: 0 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); color: var(--ink); font: 14px var(--sans); text-align: left; cursor: pointer; }
+  .picker { display: flex; align-items: center; justify-content: space-between; gap: 10px; width: 100%; min-width: 0; height: 42px; padding: 0 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); color: var(--ink); font: 14px var(--sans); text-align: left; white-space: nowrap; cursor: pointer; }
   .picker:disabled { opacity: .55; cursor: default; }
-  .picker .value { min-width: 0; overflow-wrap: anywhere; }
   .picker .chev { flex: none; color: var(--muted); }
   .model-status { overflow-wrap: anywhere; }
   .over { color: var(--bad); }

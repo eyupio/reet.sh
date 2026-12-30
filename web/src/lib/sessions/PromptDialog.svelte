@@ -5,6 +5,7 @@
   import type { TerminalSession } from '../terminal/api'
   import PromptMessage from './PromptMessage.svelte'
   import { startLabel } from './runClock'
+  import { effortWord } from '../catalogue'
   import { modelLabel } from '../models'
 
   // The parent decides what the text is and whether it is the whole prompt: `ready` means it is, `loading` and `failed`
@@ -31,7 +32,7 @@
   <div class="chips" role="group" aria-label="How the session was started">
     {#if session.tool}<span class="chip">{session.tool}</span>{/if}
     {#if session.model}<span class="chip">{modelLabel(session.model)}</span>{/if}
-    {#if session.effort}<span class="chip">{session.effort}</span>{/if}
+    {#if session.effort}<span class="chip">{effortWord(session.effort)}</span>{/if}
     <span class="chip">Started {startLabel(session.createdAt, now)}</span>
     {#if session.yolo}<span class="chip warn">YOLO</span>{/if}
   </div>

@@ -19,6 +19,9 @@ export type MachineModels = {
 /** The words for a model shown as a label: the adapter's own placeholder reads "Agent default". What is sent is unchanged. */
 export const modelLabel = (model: string | undefined): string => (model === 'default' ? 'Agent default' : model ?? '')
 
+/** What a model button is called for a screen reader: the name, then the id when it shows one. */
+export const modelSaid = ({ name, id }: { name: string; id: string }): string => id ? `${name}, ${id}` : name
+
 export type ModelFavourite = { tool: string; model: string; agentDefault: boolean; effort?: string }
 export type ModelOption = {
   value: string
@@ -85,7 +88,7 @@ export function dedupeModels(entries: readonly ModelEntry[]): ModelEntry[] {
 
 /** The options that hold every word typed, in any order, by name or detail (a model's id). When none does, a word may also be
  *  short for one that starts with the same letter: "ds" finds "deepseek". The empty choice is known by its name alone. */
-export function filterOptions<T extends { value: string; label: string; detail?: string }>(options: readonly T[], text: string): T[] {
+export function filterOptions<T extends { value: string; label: string; detail?: string; group?: string }>(options: readonly T[], text: string): T[] {
   const typed = text.toLowerCase().split(/\s+/).filter(Boolean)
   const said = (o: T) => (o.value ? `${o.label} ${o.detail ?? ''}` : o.label).toLowerCase()
   const short = (word: string, all: string) => all.split(/[^a-z0-9.]+/).some(one => {
@@ -93,12 +96,37 @@ export function filterOptions<T extends { value: string; label: string; detail?:
     if (one[0] === word[0]) for (const letter of one) if (letter === word[at]) at++
     return at === word.length
   })
-  const found = options.filter(o => typed.every(word => said(o).includes(word)))
-  return found.length ? found : options.filter(o => typed.every(word => said(o).includes(word) || short(word, said(o))))
+  const found = options.filter(o => named(o, text) || typed.every(word => said(o).includes(word)))
+  return found.length ? exactFirst(found, text) : options.filter(o => typed.every(word => said(o).includes(word) || short(word, said(o))))
+}
+
+const named = (o: { value: string; label: string }, text: string): boolean => !!text.trim() && [o.label, o.value].some(name => name.toLowerCase() === text.trim().toLowerCase())
+
+/** The options in their own order, except that one named exactly what was typed comes first and brings its group with it. */
+export function exactFirst<T extends { value: string; label: string; group?: string }>(options: readonly T[], text: string): T[] {
+  const exact = options.filter(o => named(o, text))
+  const rank = (o: T) => exact.includes(o) ? 0 : exact.some(one => one.group === o.group) ? 1 : 2
+  return exact.length ? [...options].sort((a, b) => rank(a) - rank(b)) : [...options]
 }
 
 /** Whether a billing source offers a model: every one does when the model names none, or no source is in force. */
 export const onSource = (entry: ModelEntry, source: string): boolean => !source || !entry.sources?.length || entry.sources.includes(source)
+
+/** A model the billing source in force does not offer, by the machine's own list, with that source's id for the same model
+ *  when it has one. Null when it does, or when the list cannot say. */
+export function clineMismatch(list: Pick<MachineModels, 'models' | 'more'> | null | undefined, source: string, model: string): { same: string } | null {
+  const offered = source ? list?.models?.filter(one => one.sources?.includes(source)) ?? [] : []
+  const entry = list?.models?.find(one => one.id === model)
+  if (!model || !offered.length || (entry ? onSource(entry, source) : list?.more)) return null
+  const tail = (id: string) => id.slice(id.indexOf('/') + 1)
+  return { same: offered.find(one => tail(one.id) === tail(model))?.id ?? '' }
+}
+
+/** A chosen model as a page shows it: its name from the machine's list, and its id where that says more than the name. */
+export function modelNamed(list: Pick<MachineModels, 'models'> | null | undefined, model: string): { name: string; id: string } {
+  const name = list?.models?.find(one => one.id === model)?.name
+  return name && name.toLowerCase() !== model.toLowerCase() ? { name, id: model } : { name: name || model, id: '' }
+}
 
 export function recentModels(sessions: readonly RecentSession[], tool: string, limit = 3): string[] {
   const count = Number.isFinite(limit) ? Math.max(0, Math.floor(limit)) : 0
@@ -136,8 +164,8 @@ export function modelOptions({
   const words = (id: string): { label: string; detail?: string } => {
     const entry = known.get(id)
     if (entry && !onSource(entry, source)) return { label: entry.name || id, detail: `${id} · not offered by ${sourceName || source}` }
-    if (entry?.name && entry.name.toLowerCase() !== id.toLowerCase()) return { label: entry.name, detail: id }
-    if (known.size && !entry) return { label: id, detail: everywhere ? 'not on your machines' : `not in ${machineName}’s list` }
+    if (entry) { const shown = modelNamed(machine, id); return { label: shown.name, ...(shown.id ? { detail: id } : {}) } }
+    if (known.size) return { label: id, detail: everywhere ? 'not on your machines' : `not in ${machineName}’s list` }
     return { label: id }
   }
   add({
@@ -170,7 +198,9 @@ export function modelOptions({
     }
   }
 
-  for (let i = 0; i < suggestions.length; i++) {
+  // A machine that has given its whole list has said what there is: reet's own guesses would only offer what it lacks.
+  const whole = machine?.state === 'listed' && !!machine.models?.length && !machine.more
+  for (let i = 0; !whole && i < suggestions.length; i++) {
     const value = String(suggestions[i] ?? '').trim()
     if (!value) continue
     add({ value, ...words(value), group: 'reet’s suggestions' })
@@ -283,6 +313,21 @@ export function effortChoices(tool: string, more = false): string[] {
 export function modelEfforts(levels: readonly string[], machine: Pick<MachineModels, 'models'> | null | undefined, model: string): string[] {
   const efforts = machine?.models?.find(entry => entry.id === model)?.efforts
   return efforts ? levels.filter(level => !level || efforts.includes(level)) : [...levels]
+}
+
+/** The levels a saved default for an agent can name: its terminal's, or its chat's where only the chat takes one (OpenCode),
+ *  which goes beyond high for a model whose machine says so. The chosen model narrows them. */
+export function defaultEfforts(tool: string, machine: Pick<MachineModels, 'models'> | null | undefined, model: string): string[] {
+  const own = effortChoices(tool, true)
+  if (own.length > 1 || !CHAT_AGENTS.includes(tool)) return modelEfforts(own, machine, model)
+  const said = machine?.models?.some(entry => entry.id === model && entry.efforts)
+  return modelEfforts(['', 'low', 'medium', 'high', ...(said ? ['xhigh', 'max'] : [])], machine, model)
+}
+
+/** Where an agent's saved effort does not reach, or '' when it reaches chats and terminals alike. */
+export function effortReach(tool: string): string {
+  const agent = CATALOGUE.find(entry => entry.id === tool)
+  return agent?.chatEffort === false ? 'Effort reaches terminals only.' : agent && !agent.effort ? 'Effort reaches chats only.' : ''
 }
 
 export function moveFavourite<T>(items: readonly T[], index: number, delta: number): T[] {

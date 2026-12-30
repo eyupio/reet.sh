@@ -4,7 +4,7 @@
 // and plan figures (planLeft, limitsNote) keep their sentences. The post-launch "Applied" line (stageChoice) is the
 // controller's read-back of the same choice; this says so, and does not replace it.
 import { accountFor, limitsNote, planLeft, readAgo, signInLine, startHint, type AgentAccount, type MachineAccounts } from '../agentAccounts'
-import { agentDisplayName } from '../catalogue'
+import { agentDisplayName, effortLabel, effortWord } from '../catalogue'
 import { modelStatus, formatAge, type MachineModels } from '../models'
 import { readiness, type TerminalMachine } from '../terminal/api'
 import type { PathwayRunOrigin } from './pathways'
@@ -96,7 +96,6 @@ export const vmAgentLine = (agent: string, host: string) => `${agent} is not on 
 
 const name = (tool: string) => tool ? agentDisplayName(tool) : 'No agent'
 const fact = (state: FactState, label: string, text = label, flags: Pick<Fact, 'pending' | 'later' | 'quiet'> = {}): Fact => ({ state, label, text, ...flags })
-const capital = (word: string) => word ? word[0].toUpperCase() + word.slice(1) : ''
 /** The accounts the controller holds for the machine, whether or not the latest read succeeded. */
 const kept = (accounts: MachineAccounts | null | undefined): AgentAccount[] => accounts?.accounts ?? []
 const usesPlan = (choice: Choice) => choice.tool !== 'cline' || ['cline-pass', 'clinepass'].includes(choice.provider || choice.model.split('/')[0])
@@ -173,8 +172,8 @@ function effortFact(input: ReadinessInput): Fact {
     return levels.length < 2 && machine?.capabilities ? fact('default', 'No effort setting', `The ${model && input.efforts(member.tool).length > 1 ? 'model' : 'agent'} has no effort setting here, so it uses its own.`, { quiet: true }) : fact('default', 'Agent’s default effort', 'The agent’s default effort, as you chose.')
   }
   if (!machine?.capabilities?.acpStartOptions) return fact('unavailable', 'Effort not checked', 'This machine has not reported effort levels.', { later: EFFORT_LATER })
-  if (!levels.includes(effort)) return fact('unavailable', 'Effort not offered', `${capital(effort)} effort is not offered by ${input.efforts(member.tool).includes(effort) ? model : name(member.tool)} here, so the stage starts on the nearest lower level the agent offers, or on its default effort.`)
-  return fact('ready', `${capital(effort)} effort`, `${capital(effort)} effort is one the machine reports for ${name(member.tool)}.`)
+  if (!levels.includes(effort)) return fact('unavailable', 'Effort not offered', `${effortLabel(effort)} effort is not offered by ${input.efforts(member.tool).includes(effort) ? model : name(member.tool)} here, so the stage starts on the nearest lower level the agent offers, or on its default effort.`)
+  return fact('ready', `${effortLabel(effort)} effort`, `${effortLabel(effort)} effort is one the machine reports for ${name(member.tool)}.`)
 }
 
 /** One backup, judged as the controller does (internal/gaffer/outcome_balance.go, outcome_runs.go). Balancing moves a stage
@@ -229,7 +228,7 @@ export function launchReadiness(input: ReadinessInput): StageReadiness {
   const spareNote = backups.find(item => !item.pending && !item.eligible)
   const issue = blocked?.text ?? notes[0]?.text ?? spareNote?.reason ?? ''
   const wholeDefault = !member.model.trim() && effort.state === 'default' && !effort.quiet
-  const asked = effort.label === 'Effort not offered' || !member.effort ? '' : `${member.effort} effort`
+  const asked = effort.label === 'Effort not offered' || !member.effort ? '' : `${effortWord(member.effort)} effort`
   const line = [name(member.tool), ...(wholeDefault ? ['Agent’s default model and effort'] : [member.model.trim() || 'Agent’s default model', ...(effort.state === 'default' && !effort.quiet ? ['Agent’s default effort'] : asked ? [asked] : [])])].join(' · ')
   return {
     machine: machine?.host ?? '', connected, agent, model, effort, signIn, source, sourceFact: sourceF, backups, line,

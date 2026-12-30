@@ -114,7 +114,7 @@
 
 {#snippet agents()}{#each CHAT_AGENTS as id (id)}<option value={id}>{agentOptionLabel(chatToolName(id), onMachines(id))}</option>{/each}{/snippet}
 {#snippet fields(row: Row, label: string)}
-  {@const effort = crewEffortChoices({ offered: offeredEfforts(row.tool, row.model), saved: row.effort })}
+  {@const effort = crewEffortChoices({ offered: offeredEfforts(row.tool, row.model), agent: offeredEfforts(row.tool, ''), saved: row.effort })}
   {@const why = effort.unoffered ? idOf(label, 'effort-hint') : effort.disabled ? idOf(label, 'effort-none') : undefined}
   <GafferModelSelect label={`${label} model`} tool={row.tool} value={row.model} onchange={next => { row.model = next; const levels = offeredEfforts(row.tool, next); if (row.effort && levels && !levels.includes(row.effort)) row.effort = '' }}
     machine={modelsFailed[row.tool] ? null : modelsRead[row.tool] ? models[row.tool] : 'reading'} source={row.source ?? ''} {favourites} everywhere disabled={busy}

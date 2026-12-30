@@ -1585,8 +1585,8 @@ func (b *Broker) SetChatYolo(ctx context.Context, uid int64, session string, yol
 		return err
 	}
 	if yolo {
-		if !b.yoloAllowed() {
-			return ErrYoloNotAllowed
+		if err := b.yoloAllowed("nothing was changed"); err != nil {
+			return err
 		}
 		if !terminalproto.ToolTakesYolo(s.Tool) {
 			return ErrYoloRefused

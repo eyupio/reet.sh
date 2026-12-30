@@ -139,10 +139,10 @@ func (b *Broker) reattachChat(ctx context.Context, uid int64, session string, tr
 		return ErrReattachNoConversation
 	}
 	// Reconnecting a YOLO chat is a YOLO launch the account must still allow.
-	if s.Yolo && !b.yoloAllowed() {
-		return ErrYoloNotAllowed
-	}
 	if s.Yolo {
+		if err := b.yoloAllowed("nothing was changed"); err != nil {
+			return err
+		}
 		if err := b.sessionYoloRefusal(uid, s, ", and this chat was on it. Continue it on Ask me as a new session."); err != nil {
 			return err
 		}
@@ -184,9 +184,10 @@ func (b *Broker) reattachChat(ctx context.Context, uid int64, session string, tr
 	if terminalproto.ValidTitle(s.Title) {
 		in.Title = s.Title
 	}
-	if s.YoloRecheck {
-		// Just asked above, so the chat need not be asked again at its next message.
-		_ = b.st.ClearYoloRecheckFor(uid, session)
+	if s.Yolo && s.YoloRecheck {
+		// Just asked above, so the chat need not be asked again at its next message. A chat off YOLO keeps the mark even once
+		// reconnected: a machine that fails keeps its own record, and one that runs the chat already takes it as it is.
+		_ = b.st.ClearYoloRecheckFor(uid, session, true)
 	}
 	// The machine streams the post-load status and interrupted-tool closes
 	// before it answers: the ring must exist first. It is never closed here,

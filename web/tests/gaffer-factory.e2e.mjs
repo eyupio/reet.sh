@@ -1423,8 +1423,13 @@ try {
   for(const [width,theme] of [[1440,'light'],[390,'dark']]){
     const wide=width>=1100,y='7'.repeat(32),n='6'.repeat(32),note='Not started: YOLO is turned off in Settings. Set this stage to Ask me, then try again.'
     const run=(id,yolo,row)=>({...outcomes[0],id,revision:1,objective:row.title,yolo,automation:yolo,decisions:[],sessions:[{key:'a',prompt:'p',updatedAt:now,stage:0,...row}]})
+    const c='5'.repeat(32),off='An owner or admin can allow YOLO for this account in Settings.'
     const box={allowed:false},records=[run(y,true,{title:'Ledger API',state:'failed',note,stages:[st('code','claude','','pending')]}),
+      run(c,false,{title:'Page copy',state:'waiting',note:'Waiting its turn.',stages:[st('code','claude','','pending')]}),
       run(n,false,{title:'Page tidy',state:'following',sessionId:'s2',conversationId:'2'.repeat(32),note:'The code stage is under way.',stages:[st('code','claude','','running',{sessionId:'s2'})]})]
+    records[0].sessions.push({...records[0].sessions[0],key:'b',title:'Ledger docs',state:'following',sessionId:'s1',conversationId:'1'.repeat(32),note:'The code stage is under way.',stages:[st('code','claude','','running',{sessionId:'s1'})]})
+    records[0].report={text:'Nothing covers the changelog.',at:now,model:'gaffer-model',usageReported:false,proposals:[{title:'Changelog entry',prompt:'Add it.',why:'Missing.',stages:['code','pr']}]}
+    Object.assign(records[1],{controllerId:4,controllerName:'Orchestrator',approvalAsk:{reason:'The checks are slow.',at:now}})
     const w=await openWorkspace(browser,{width,height:width<500?844:1100,theme,touch:width<500,terminalMachines:machines,routes:{...routesFor({}),
       '/api/v2/settings/yolo':{allowed:true},'/api/v2/gaffer/goals':{goals:[goals[1]],readAt:now},'/api/v2/gaffer/outcomes':()=>({outcomes:records,yoloAllowed:box.allowed})}})
     try {
@@ -1434,13 +1439,37 @@ try {
       const item=wide?page.getByRole('article').filter({has:page.getByRole('heading',{name:'Ledger API',exact:true})}):page.locator(`#pipeline-${y}-a`)
       await expect(button(item,'Continue on Ask me')).toBeVisible();await expect(button(item,'Try again')).toHaveCount(0);await fits()
       await page.screenshot({path:`${shots}/yolo-off-list-${width}-${theme}.png`,fullPage:true})
+      if(wide){
+        // Home's glance: a working stage that follows the run's YOLO can be put on Ask me, as in a project without YOLO.
+        await page.getByRole('region',{name:'Factory, working without you',exact:true}).getByRole('link',{name:/^Ledger docs, /}).focus()
+        const glance=page.getByRole('group',{name:'Details for Ledger docs',exact:true})
+        await expect(button(glance,'Ask me')).toBeEnabled();await expect(glance.getByText(off,{exact:true})).toBeVisible();await expect(button(glance,'YOLO')).toHaveCount(0)
+        await page.screenshot({path:`${shots}/yolo-off-glance-${width}-${theme}.png`,fullPage:true})
+      }
+      // The stage's own panel, more pipelines for the run and an agent's request each say so before they are pressed.
+      await page.goto(`${base}/factory?pipeline=${y}.b`)
+      await page.getByRole('list',{name:'Choose a stage of Ledger docs',exact:true}).getByRole('button').first().click()
+      const panel=page.getByRole('region',{name:'Mode for this stage',exact:true})
+      await expect(panel.getByText(off,{exact:true})).toBeVisible();await expect(button(panel,'Ask me')).toBeEnabled();await fits()
+      await page.goto(`${base}/factory?pipeline=${n}.a`)
+      await page.getByRole('list',{name:'Choose a stage of Page tidy',exact:true}).getByRole('button').first().click()
+      await expect(button(panel,'YOLO')).toBeDisabled();await expect(button(panel,'YOLO')).toHaveAccessibleDescription(off);await fits()
+      await page.goto(`${base}/factory?pipeline=${y}.b`)
+      await page.getByText('Gaffer’s report',{exact:true}).click();await button(page,'Add 1 pipeline').click()
+      const add=page.getByRole('dialog',{name:'Add “Changelog entry”?',exact:true})
+      await expect(add.getByRole('status')).toContainText(['YOLO is turned off in Settings, and this run is on it. Put the run on Ask me, then add them.']);await expect(button(add,'Add pipeline')).toBeDisabled();await fits()
+      await page.screenshot({path:`${shots}/yolo-off-add-${width}-${theme}.png`,fullPage:true});await button(add,'Cancel').click()
+      await page.goto(`${base}/factory?pipeline=${c}.a`)
+      const asks=page.getByRole('group',{name:'Orchestrator asks you to approve YOLO',exact:true})
+      await expect(button(asks,'Approve YOLO')).toBeDisabled();await expect(button(asks,'Approve YOLO')).toHaveAccessibleDescription(off);await expect(button(asks,'Decline')).toBeEnabled();await fits()
+      await page.screenshot({path:`${shots}/yolo-off-request-${width}-${theme}.png`,fullPage:true})
       await page.goto(`${base}/factory?pipeline=${y}.a`)
       await expect(button(bar,'Continue on Ask me')).toHaveClass(/primary/);await expect(page.getByText(note,{exact:true}).filter({visible:true}).first()).toBeVisible();await fits()
       await page.screenshot({path:`${shots}/yolo-off-refused-${width}-${theme}.png`,fullPage:true})
       // On a run that asks, YOLO cannot be chosen until Settings allows it, and then can without a reload.
       await page.goto(`${base}/factory?pipeline=${n}.a`)
       const approvals=page.getByRole('radiogroup',{name:'Approvals',exact:true}),yolo=approvals.getByRole('radio',{name:'YOLO',exact:true})
-      await expect(yolo).toBeDisabled();await expect(page.locator('.setting').filter({has:approvals})).toContainText('An owner or admin can allow YOLO for this account in Settings.')
+      await expect(yolo).toBeDisabled();await expect(page.locator('.setting').filter({has:approvals})).toContainText(off)
       box.allowed=true;await expect(yolo).toBeEnabled({timeout:15000})
       await page.goto(`${base}/factory?pipeline=${y}.a`)
       await expect(button(bar,'Try again')).toHaveClass(/primary/);await expect(button(bar,'Continue on Ask me')).toHaveCount(0)

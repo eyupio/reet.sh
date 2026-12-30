@@ -1168,8 +1168,8 @@ func (s *server) runMCPFactory(ctx context.Context, access mcpAccess, name strin
 			applied, unchanged = false, "this request_id already recorded this decision"
 		}
 	case "reet_request_approval":
-		if setting, serr := s.yoloSetting(); serr != nil || !setting.Allowed {
-			return nil, errors.New(sentenceYoloNotAllowed + " Nothing was asked.")
+		if refused := s.yoloRefusal(); refused != nil {
+			return nil, errors.New(refused.Error() + " Nothing was asked.")
 		}
 		o, err = s.gafferProviders.RequestOutcomeApproval(uid, id, access.Connection.ID, str("kind"), str("reason"))
 		if err == nil {

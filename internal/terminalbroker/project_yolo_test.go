@@ -815,8 +815,8 @@ func TestSettingsForbiddingYoloRefusesTheWayBackToTheChat(t *testing.T) {
 	refused(true, "reet could not read whether Settings allows YOLO, so nothing was changed. Try again.")
 }
 
-// A machine whose own switch is off brings the chat back asking and does not say so: the page stops saying YOLO from the
-// next thing the chat is told, with a notice.
+// A machine whose own switch is off brings the chat back asking and does not say so: the page stops saying YOLO as that
+// machine connects, and the next thing the chat is told has the machine confirm it, with a notice.
 func TestARestoredChatSaysAskMeOnceItsMachineForbidsYolo(t *testing.T) {
 	m, _ := yoloFixture(t)
 	m.each(func(name, _, sent string, do func(string) error) {
@@ -829,7 +829,7 @@ func TestARestoredChatSaysAskMeOnceItsMachineForbidsYolo(t *testing.T) {
 		if err := do(s.ID); err != nil {
 			t.Fatal(name, err)
 		}
-		got, want := m.row(s.ID), "reet restarted on this machine, and YOLO is turned off on this machine. This chat now asks you first."
+		got, want := m.row(s.ID), "reet restarted on this machine, and YOLO was turned off on this machine. This chat now asks you first."
 		if h := m.heard(); h != strings.TrimSuffix("ask, "+sent, ", ") || got.Yolo || got.YoloRecheck || !slices.Equal(m.notices(s.ID), []string{want}) {
 			t.Fatalf("%s told %q row %+v notices %q", name, h, got, m.notices(s.ID))
 		}
@@ -842,6 +842,196 @@ func TestARestoredChatSaysAskMeOnceItsMachineForbidsYolo(t *testing.T) {
 	m.heard()
 	m.exec(`UPDATE remote_agent_capabilities SET capabilities='x'`)
 	wantRefusal(t, m.b.PromptChat(t.Context(), m.uid, s.ID, "carry on", nil), true, "reet could not read whether this machine allows YOLO, so your message was not sent. Try again.")
+	if h := m.heard(); h != "" {
+		t.Fatalf("told %q", h)
+	}
+}
+
+// What counts is the machine's switch as it brought the chat back, not what it is by the next message.
+func TestARestoredChatStaysOnAskMeWhenItsMachineAllowsYoloAgain(t *testing.T) {
+	m, _ := yoloFixture(t)
+	for _, again := range []string{"the same process", "a restart"} {
+		m.each(func(name, _, sent string, do func(string) error) {
+			m.caps.Yolo = true
+			m.connect(ID())
+			s := m.chat("/srv/site")
+			m.caps.Yolo = false
+			back := ID()
+			m.connect(back)
+			if got := m.row(s.ID); got.Yolo || !got.YoloRecheck {
+				t.Fatalf("%s: idle, it says YOLO %v, marked %v", name, got.Yolo, got.YoloRecheck)
+			}
+			m.caps.Yolo = true
+			if again == "a restart" {
+				back = ID()
+			}
+			m.connect(back)
+			m.heard()
+			if err := do(s.ID); err != nil {
+				t.Fatal(name, err)
+			}
+			got, want := m.row(s.ID), "reet restarted on this machine, and YOLO was turned off on this machine. This chat now asks you first."
+			if h := m.heard(); h != strings.TrimSuffix("ask, "+sent, ", ") || got.Yolo || got.YoloRecheck || !slices.Equal(m.notices(s.ID), []string{want}) {
+				t.Fatalf("%s, %s: told %q row %+v notices %q", again, name, h, got, m.notices(s.ID))
+			}
+		})
+	}
+	// The person can still choose YOLO again, and that is the end of it.
+	s := m.chat("/srv/site")
+	m.caps.Yolo = false
+	m.connect(ID())
+	m.caps.Yolo = true
+	m.connect(ID())
+	m.heard()
+	if err := m.b.SetChatYolo(t.Context(), m.uid, s.ID, true); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.b.PromptChat(t.Context(), m.uid, s.ID, "carry on", nil); err != nil {
+		t.Fatal(err)
+	}
+	if h, got := m.heard(), m.row(s.ID); h != "yolo, prompt" || !got.Yolo || got.YoloRecheck {
+		t.Fatalf("told %q row %+v", h, got)
+	}
+}
+
+// Moved to the agent's own terminal, such a chat starts there asking. The mark goes only once it has.
+func TestARestoredChatThatAsksMovesToTheTerminalAsking(t *testing.T) {
+	m, _ := yoloFixture(t)
+	s := m.chat("/srv/site")
+	m.caps.Yolo = false
+	m.connect(ID())
+	m.caps.Yolo = true
+	m.connect(ID())
+	fail, asked := true, []bool{}
+	m.answers(func(msg terminalproto.Message) (terminalproto.Body, bool) {
+		if op, ok := msg.Body.(*terminalproto.SessionMode); ok {
+			asked = append(asked, op.Yolo)
+			if fail {
+				return terminalproto.Result{Code: terminalproto.Failed}, true
+			}
+		}
+		return nil, true
+	})
+	if err := m.b.SwitchSessionMode(t.Context(), m.uid, s.ID, terminalproto.SessionModeTerminal, false); err == nil || !m.row(s.ID).YoloRecheck {
+		t.Fatalf("a switch that failed: %v, marked %v", err, m.row(s.ID).YoloRecheck)
+	}
+	fail = false
+	if err := m.b.SwitchSessionMode(t.Context(), m.uid, s.ID, terminalproto.SessionModeTerminal, false); err != nil {
+		t.Fatal(err)
+	}
+	if got := m.row(s.ID); got.YoloRecheck || got.Yolo || !slices.Equal(asked, []bool{false, false}) {
+		t.Fatalf("started on YOLO %v, row %+v", asked, got)
+	}
+}
+
+// Reconnect tells the machine Ask me, but the machine may never apply it: one that cannot start the agent keeps its own
+// record on YOLO, and one that runs the chat already takes it as it is. So the next message still has it confirmed.
+func TestReconnectingARestoredChatThatAsksKeepsTheRecheck(t *testing.T) {
+	m, _ := yoloFixture(t)
+	for _, fails := range []bool{true, false} {
+		m.caps.Yolo = true
+		m.connect(ID())
+		s := m.chat("/srv/site")
+		m.caps.Yolo = false
+		m.connect(ID())
+		m.exec(`UPDATE terminal_sessions SET state='exited' WHERE id=?`, s.ID)
+		var asked []bool
+		m.answers(func(msg terminalproto.Message) (terminalproto.Body, bool) {
+			if op, ok := msg.Body.(*terminalproto.ChatReattach); ok {
+				asked = append(asked, op.Yolo)
+				if fails {
+					return terminalproto.Result{Code: terminalproto.Failed}, true
+				}
+			}
+			return nil, true
+		})
+		if err := m.b.ReattachChat(t.Context(), m.uid, s.ID, false); (err != nil) != fails || !slices.Equal(asked, []bool{false}) {
+			t.Fatalf("fails %v: %v, asked on YOLO %v", fails, err, asked)
+		}
+		if got := m.row(s.ID); got.Yolo || !got.YoloRecheck {
+			t.Fatalf("fails %v: reconnected, YOLO %v, marked %v", fails, got.Yolo, got.YoloRecheck)
+		}
+		if fails {
+			// With its switch on again, the machine's next restart brings the chat back from its own record.
+			m.caps.Yolo = true
+			m.connect(ID())
+			m.exec(`UPDATE terminal_sessions SET state='running' WHERE id=?`, s.ID)
+		}
+		m.heard()
+		if err := m.b.PromptChat(t.Context(), m.uid, s.ID, "carry on", nil); err != nil {
+			t.Fatal(err)
+		}
+		if h, got := m.heard(), m.row(s.ID); h != "ask, prompt" || got.Yolo || got.YoloRecheck {
+			t.Fatalf("fails %v: told %q, YOLO %v, marked %v", fails, h, got.Yolo, got.YoloRecheck)
+		}
+	}
+}
+
+// A machine that restarts with its switch off while Reconnect is under way marks the chat anew: that mark is not the one
+// Reconnect has just settled.
+func TestAMachineRestartingDuringReconnectKeepsTheRecheck(t *testing.T) {
+	m, _ := yoloFixture(t)
+	s := m.chat("/srv/site")
+	m.connect(ID())
+	m.exec(`UPDATE terminal_sessions SET state='lost' WHERE id=?`, s.ID)
+	m.b.OnChatReattach(func(int64, store.TerminalSession) error {
+		m.caps.Yolo = false
+		m.connect(ID())
+		return nil
+	})
+	if err := m.b.ReattachChat(t.Context(), m.uid, s.ID, false); err == nil {
+		t.Fatal("reconnected through a connection that was gone")
+	}
+	if got := m.row(s.ID); got.Yolo || !got.YoloRecheck {
+		t.Fatalf("YOLO %v, marked %v", got.Yolo, got.YoloRecheck)
+	}
+}
+
+// Codex decides for itself outside the two modes that ask the person, so there the notice does not promise a question.
+func TestTheRestartNoticeSaysWhatCodexDoesOffYolo(t *testing.T) {
+	m, site := yoloFixture(t)
+	m.caps.Tools = []string{"codex", "opencode"}
+	m.caps.ACPAgents = &[]terminalproto.ACPAgent{{Tool: "opencode", Adapter: "opencode", State: "available", MinimumVersion: "1.19.5", Model: true, Approval: true, History: true},
+		{Tool: "codex", Adapter: "codex-acp", State: "available", MinimumVersion: "2.6.0", Model: true, Approval: true, History: true}}
+	profile, err := m.b.st.ProfileFor(m.uid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	profile.ChatAgents = map[string]bool{"codex": true}
+	if err := m.b.st.SaveProfileFor(m.uid, profile); err != nil {
+		t.Fatal(err)
+	}
+	asks, decides := "This chat now asks you first.", "This chat is off YOLO. In “Let Codex decide”, Codex still decides what needs your approval."
+	for mode, want := range map[string]string{"read-only": asks, "workspace-write": asks, "agent": decides, "": decides} {
+		m.noYolo(site, false)
+		m.connect(ID())
+		s := m.chat("/srv/site")
+		m.exec(`UPDATE terminal_sessions SET tool='codex',agent_mode=? WHERE id=?`, mode, s.ID)
+		m.noYolo(site, true)
+		m.connect(ID())
+		if err := m.b.PromptChat(t.Context(), m.uid, s.ID, "carry on", nil); err != nil {
+			t.Fatal(mode, err)
+		}
+		if got := m.notices(s.ID); !slices.Equal(got, []string{"reet restarted on this machine, and Site does not allow YOLO. " + want}) {
+			t.Errorf("%q: %q", mode, got)
+		}
+	}
+}
+
+// A setting that could not be read is not one an owner has to turn on: nothing is done, and trying again can help.
+func TestAnUnreadYoloSettingIsNotTakenForOff(t *testing.T) {
+	m, _ := yoloFixture(t)
+	s := m.chat("/srv/site")
+	m.unreadSetting()
+	create := terminalproto.Create{Title: "Chat", Cols: 100, Rows: 30, Tool: "opencode", Structured: true, Trust: true, Dir: "/srv/site", Yolo: true}
+	started := "reet could not read whether Settings allows YOLO, so nothing was started. Try again."
+	wantRefusal(t, m.b.CheckLaunch(create), true, started)
+	wantRefusal(t, m.b.CheckCreate(m.uid, m.agent, ID(), create), true, started)
+	changed := "reet could not read whether Settings allows YOLO, so nothing was changed. Try again."
+	wantRefusal(t, m.b.SetChatYolo(t.Context(), m.uid, s.ID, true), true, changed)
+	wantRefusal(t, m.b.SwitchSessionMode(t.Context(), m.uid, s.ID, terminalproto.SessionModeTerminal, false), true, changed)
+	m.exec(`UPDATE terminal_sessions SET state='exited' WHERE id=?`, s.ID)
+	wantRefusal(t, m.b.ReattachChat(t.Context(), m.uid, s.ID, false), true, changed)
 	if h := m.heard(); h != "" {
 		t.Fatalf("told %q", h)
 	}

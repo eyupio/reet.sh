@@ -808,6 +808,8 @@ has done:
 - Later stages that follow the run stop the same way. Choose **Ask me** under **Approvals** to change them all at once.
 - Restarting a stage, sending it back or giving it another agent is refused while it would start again on YOLO.
 - Pipelines can be added once the run is on **Ask me**.
+- The stage panel, a stage's details on Home, **Add pipelines** and **Approve YOLO** say why YOLO cannot be chosen before
+  you press them.
 - When YOLO is allowed again, a stage that was refused waits for you to try it again. One whose agent ran out of its plan
   is switched to its backup by itself, where Gaffer decides.
 - An agent in control that already asked for YOLO can only be declined.

@@ -78,46 +78,62 @@ func (b *Broker) yoloSettingOff(undone string) (bool, error) {
 	return v != "1", nil
 }
 
+// yoloRecheckWhy is why a chat that its machine brought back may not stay on YOLO, or "": its project, Settings or that
+// machine does not allow it.
+func (b *Broker) yoloRecheckWhy(uid int64, s store.TerminalSession, undone string) (string, error) {
+	if !s.Yolo {
+		// Its machine's switch was off as it connected again, whatever it is now: see BeginRemoteConnectionFor.
+		return "YOLO was turned off on this machine", nil
+	}
+	p, err := b.sessionNoYolo(uid, s)
+	if err != nil {
+		return "", noYoloRefusal(nil, err, "", undone)
+	}
+	if p != nil {
+		return p.Name + " does not allow YOLO", nil
+	}
+	off, err := b.yoloSettingOff(undone)
+	if err != nil {
+		return "", err
+	}
+	if off {
+		return "YOLO is turned off in Settings", nil
+	}
+	// The machine's own switch, turned off since it connected: it may have brought the chat back asking, without saying so.
+	caps, err := b.st.RemoteCapabilitiesFor(uid, s.AgentID)
+	if err != nil {
+		return "", &ProjectNoYoloError{Sentence: "reet could not read whether this machine allows YOLO, so " + undone + ". Try again.", Unread: true}
+	}
+	if !caps.Capabilities.Yolo {
+		return "YOLO is turned off on this machine", nil
+	}
+	return "", nil
+}
+
 // settleYoloRecheck asks again whether Settings, a chat's project and its machine allow YOLO, once reet restarted on
 // that machine and brought the chat back on it, and puts the chat on Ask me when one does not. It is asked before anything that can
 // start the agent working; undone is what does not happen when it refuses. The caller has the machine's peer already, so
 // a restart after this read fails the caller's own request.
 func (b *Broker) settleYoloRecheck(ctx context.Context, uid int64, session, undone string) error {
 	s, err := b.st.TerminalSessionFor(uid, session)
-	if err != nil || !s.Yolo || !s.YoloRecheck {
+	if err != nil || !s.YoloRecheck {
 		return err
 	}
 	l := b.chatLog(uid, session)
 	l.settleMu.Lock()
 	defer l.settleMu.Unlock()
 	// Another message may have settled it while this one waited.
-	if s, err = b.st.TerminalSessionFor(uid, session); err != nil || !s.Yolo || !s.YoloRecheck {
+	if s, err = b.st.TerminalSessionFor(uid, session); err != nil || !s.YoloRecheck {
 		return err
 	}
-	p, err := b.sessionNoYolo(uid, s)
+	why, err := b.yoloRecheckWhy(uid, s, undone)
 	if err != nil {
-		return noYoloRefusal(nil, err, "", undone)
+		return err
 	}
-	why := "YOLO is turned off in Settings"
-	if p != nil {
-		why = p.Name + " does not allow YOLO"
-	} else {
-		off, err := b.yoloSettingOff(undone)
-		if err != nil {
-			return err
-		}
-		if !off {
-			// The machine's own switch: with it off the machine brought the chat back asking, without saying so.
-			caps, err := b.st.RemoteCapabilitiesFor(uid, s.AgentID)
-			if err != nil {
-				return &ProjectNoYoloError{Sentence: "reet could not read whether this machine allows YOLO, so " + undone + ". Try again.", Unread: true}
-			}
-			if off, why = !caps.Capabilities.Yolo, "YOLO is turned off on this machine"; !off {
-				// A mark that stays only means one more check.
-				_ = b.st.ClearYoloRecheckFor(uid, session)
-				return nil
-			}
-		}
+	if why == "" {
+		// A mark that stays only means one more check.
+		_ = b.st.ClearYoloRecheckFor(uid, session, true)
+		return nil
 	}
 	err = b.SetChatYolo(ctx, uid, session, false)
 	switch {
@@ -128,6 +144,11 @@ func (b *Broker) settleYoloRecheck(ctx context.Context, uid int64, session, undo
 	case err != nil:
 		return &ProjectNoYoloError{Sentence: why + ", and reet could not turn it off in this chat, so " + undone + ". Try again.", Unread: true}
 	}
-	l.publish(terminalproto.ACPEvent{Kind: "notice", Text: "reet restarted on this machine, and " + why + ". This chat now asks you first."})
+	now := "This chat now asks you first."
+	if s.Tool == "codex" && s.AgentMode != "read-only" && s.AgentMode != "workspace-write" {
+		// Off YOLO, Codex asks the person only in those two.
+		now = "This chat is off YOLO. In “Let Codex decide”, Codex still decides what needs your approval."
+	}
+	l.publish(terminalproto.ACPEvent{Kind: "notice", Text: "reet restarted on this machine, and " + why + ". " + now})
 	return nil
 }

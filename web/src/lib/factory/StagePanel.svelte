@@ -20,7 +20,7 @@ let { record, pipelineKey, at, noYolo = '', onchanged, onclose, onrestart, inlin
   record: GafferOutcome
   pipelineKey: string
   at: number
-  /** What its project's setting says of YOLO (`yoloRule`); empty when it allows it. */
+  /** Why YOLO cannot be chosen, from its project or Settings (`yoloRule`); empty when it can. */
   noYolo?: string
   onchanged?: (outcome: GafferOutcome) => void
   onclose: () => void

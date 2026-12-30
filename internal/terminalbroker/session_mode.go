@@ -196,9 +196,9 @@ func (b *Broker) SwitchSessionMode(ctx context.Context, uid int64, session, to s
 	if terminalproto.ValidTitle(s.Title) {
 		in.Title = s.Title
 	}
-	if s.YoloRecheck {
+	if s.Yolo && s.YoloRecheck {
 		// switchReady has just asked, so the chat need not be asked again at its next message.
-		_ = b.st.ClearYoloRecheckFor(uid, session)
+		_ = b.st.ClearYoloRecheckFor(uid, session, true)
 	}
 	if to == terminalproto.SessionModeChat {
 		// The session/load replay streams before the acknowledgement; the
@@ -250,6 +250,10 @@ func (b *Broker) SwitchSessionMode(ctx context.Context, uid int64, session, to s
 			return ErrSessionModeEnded
 		}
 		return ErrSessionModeFailed
+	}
+	if !s.Yolo && s.YoloRecheck {
+		// The agent was just started asking. Not cleared before that: had the switch failed, the old one would go on.
+		_ = b.st.ClearYoloRecheckFor(uid, session, false)
 	}
 	if to == terminalproto.SessionModeChat {
 		b.resetSwitchedAgentMode(uid, s)
@@ -303,9 +307,10 @@ func (b *Broker) switchReady(uid int64, s store.TerminalSession, to string, caps
 		(s.CompletedAt == 0 || s.ChatStatus == "failed" && !b.chatFinishedATurn(uid, s.ID)) {
 		return ErrSessionModeNoConversation
 	}
-	terminalYolo := to == terminalproto.SessionModeTerminal && s.Yolo
-	if terminalYolo && !b.yoloAllowed() {
-		return ErrYoloNotAllowed
+	if to == terminalproto.SessionModeTerminal && s.Yolo {
+		if err := b.yoloAllowed("nothing was changed"); err != nil {
+			return err
+		}
 	}
 	// Either way starts the agent again, on YOLO.
 	if s.Yolo {

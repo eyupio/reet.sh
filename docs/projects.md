@@ -119,7 +119,8 @@ microVMs](reet-microvms.md) made from it. It also covers a session in another pr
 - Switching such a session between its chat and the agent's own terminal is refused, because that starts the agent again.
 - In Factory the agent at work finishes, and the next stage is refused: see [YOLO](factory.md#yolo).
 
-When reet cannot read the setting, it starts or changes nothing on YOLO (409 `project_no_yolo_unread`): try again.
+When reet cannot read this setting, or **Allow YOLO** in Settings, it starts or changes nothing on YOLO (409
+`project_no_yolo_unread`): try again.
 
 **What it does not cover:**
 

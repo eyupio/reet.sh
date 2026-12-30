@@ -200,8 +200,7 @@ func (s *server) outcomePlan(w http.ResponseWriter, r *http.Request, replay bool
 	if in.Yolo {
 		// Refused here, before anything is saved, with the words a launch would
 		// give. The broker checks again, with the machine, at every start.
-		if setting, err := s.yoloSetting(); err != nil || !setting.Allowed {
-			writeErrCode(w, http.StatusForbidden, "yolo_not_allowed", "", sentenceYoloNotAllowed, "")
+		if s.yoloRefused(w) {
 			return in, false
 		}
 	}
@@ -419,8 +418,7 @@ func (s *server) gafferOutcomeYolo(w http.ResponseWriter, r *http.Request) {
 			writeErr(w, 400, "Confirm that this outcome's agents may act without asking you.")
 			return
 		}
-		if setting, err := s.yoloSetting(); err != nil || !setting.Allowed {
-			writeErrCode(w, http.StatusForbidden, "yolo_not_allowed", "", sentenceYoloNotAllowed, "")
+		if s.yoloRefused(w) {
 			return
 		}
 	}
@@ -453,8 +451,7 @@ func (s *server) gafferOutcomeApproval(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if *in.Approve {
-		if setting, err := s.yoloSetting(); err != nil || !setting.Allowed {
-			writeErrCode(w, http.StatusForbidden, "yolo_not_allowed", "", sentenceYoloNotAllowed, "")
+		if s.yoloRefused(w) {
 			return
 		}
 	}
@@ -493,8 +490,7 @@ func (s *server) gafferStageMode(w http.ResponseWriter, r *http.Request) {
 			writeErr(w, 400, "Confirm that this stage's agent may act without asking you.")
 			return
 		}
-		if setting, err := s.yoloSetting(); err != nil || !setting.Allowed {
-			writeErrCode(w, http.StatusForbidden, "yolo_not_allowed", "", sentenceYoloNotAllowed, "")
+		if s.yoloRefused(w) {
 			return
 		}
 	}

@@ -195,8 +195,7 @@ func (s *server) gafferTemplateLaunch(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if in.Yolo {
-		if setting, err := s.yoloSetting(); err != nil || !setting.Allowed {
-			writeErrCode(w, http.StatusForbidden, "yolo_not_allowed", "", sentenceYoloNotAllowed, "")
+		if s.yoloRefused(w) {
 			return
 		}
 	}

@@ -1019,7 +1019,7 @@
     let frame=0
     const coarse=matchMedia('(pointer:coarse)'),narrow=matchMedia(PHONE_SCREEN),tablet=matchMedia(TOUCH_TABLET)
     const editing=()=>{const focus=document.activeElement;return focus instanceof HTMLElement&&!!focus.closest('.pane,.chat-pane')&&focus.matches('textarea,input,[contenteditable]:not([contenteditable="false"])')}
-    const measure=()=>{cancelAnimationFrame(frame);frame=requestAnimationFrame(()=>{
+    const read=()=>{
       if(!workspace)return
       const usable=pageViewport.read(browserViewport())
       const typing=editing()
@@ -1031,7 +1031,8 @@
       // A form in the place of the page hides it, and it has no top then. The observer below measures it once it is shown again.
       if(workspace.getClientRects().length)workspaceHeight=Math.max(120,usable.height-Math.max(0,workspace.getBoundingClientRect().top-usable.top)-reserved-safeBottom-(innerWidth<=700?8:0))
       if(viewportDebug){const visual=window.visualViewport;debugReading=`visualViewport.height ${visual?Math.round(visual.height):'none'} · offsetTop ${visual?Math.round(visual.offsetTop):'none'}\ninnerHeight ${innerHeight} · screen.height ${screen.height}\nused height ${Math.round(usable.height)} · keyboard ${keyboard?'open':'closed'}\ninnerWidth ${innerWidth} · visualViewport.width ${visual?Math.round(visual.width):'none'} · scale ${visual?Math.round(visual.scale*100)/100:'none'} · offsetLeft ${visual?Math.round(visual.offsetLeft):'none'}\nclientWidth ${document.documentElement.clientWidth} · scrollWidth ${document.documentElement.scrollWidth} · screen.width ${screen.width} · dpr ${devicePixelRatio}\nmeta ${viewportMeta?.getAttribute('content')??'none'}`}
-    })}
+    }
+    const measure=()=>{cancelAnimationFrame(frame);frame=requestAnimationFrame(read)}
     const observer=new ResizeObserver(measure),header=document.querySelector('.site-header')
     if(header)observer.observe(header)
     observer.observe(workspace)
@@ -1041,7 +1042,8 @@
     chrome.observe(document.documentElement,{attributes:true,attributeFilter:['data-chrome-aside','data-bottom-tabs','data-session-focus','data-gaffer-anchor','data-gaffer-editing']})
     const viewportChanged=()=>sidePanel.measure()
     window.addEventListener('resize',viewportChanged)
-    measure();window.addEventListener('resize',measure);window.visualViewport?.addEventListener('resize',measure);window.visualViewport?.addEventListener('scroll',measure);document.addEventListener('focusin',measure);document.addEventListener('focusout',measure)
+    // At once, not a frame later: a terminal here may ask for its size before the next frame.
+    untrack(read);window.addEventListener('resize',measure);window.visualViewport?.addEventListener('resize',measure);window.visualViewport?.addEventListener('scroll',measure);document.addEventListener('focusin',measure);document.addEventListener('focusout',measure)
     return()=>{restoreViewport();cancelAnimationFrame(frame);observer.disconnect();chrome.disconnect();window.removeEventListener('resize',viewportChanged);window.removeEventListener('resize',measure);window.visualViewport?.removeEventListener('resize',measure);window.visualViewport?.removeEventListener('scroll',measure);document.removeEventListener('focusin',measure);document.removeEventListener('focusout',measure)}
   })
   onMount(()=>{

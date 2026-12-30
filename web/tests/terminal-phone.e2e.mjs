@@ -16,12 +16,14 @@ const app=(cols,rows)=>{let out='\x1b[?1049h\x1b[2J'
 
 // `focus` leaves the phone's focus mode as a first visit finds it (on); the sections about the full session chrome turn it off,
 // as Exit focus would.
-async function open({width,height,touch,query='',layout=null,motion='no-preference',screen=null,mouse=false,focus=false}){
+async function open({width,height,touch,query='',layout=null,motion='no-preference',screen=null,mouse=false,focus=false,slowFrames=0}){
  const context=await browser.newContext({viewport:{width,height},hasTouch:touch,isMobile:touch,reducedMotion:motion,...(screen?{screen}:{})})
  const page=await context.newPage(),errors=[],tickets=[],frames=[],inputs=[]
  // A saved sessions-panel layout, as a wider screen would have left it.
  if(layout)await page.addInitScript(value=>{if(!sessionStorage.getItem('seeded')){sessionStorage.setItem('seeded','1');localStorage.setItem('reet-terminal-layout:1',value)}},JSON.stringify(layout))
  if(!focus)await page.addInitScript(()=>{if(localStorage.getItem('reet-terminal-layout:1:context:focus')===null)localStorage.setItem('reet-terminal-layout:1:context:focus','0')})
+ // Every animation frame the page asks for comes this much later, as on a busy phone.
+ if(slowFrames)await page.addInitScript(ms=>{const frame=requestAnimationFrame.bind(window);window.requestAnimationFrame=run=>frame(()=>setTimeout(()=>frame(run),ms))},slowFrames)
  let sockets=0
  page.on('pageerror',error=>errors.push(error.message))
  await page.addInitScript(()=>{
@@ -178,6 +180,12 @@ try{
  expect(tickets[0].cols).toBeGreaterThanOrEqual(50)
  // The first attach is not nudged: tmux repaints its grid on attach.
  await settle(page,frames);expect(frames.filter(frame=>frame.rows<tickets[0].rows)).toEqual([])
+ // Nor is it sized before the layout has settled: with frames late, the ticket still has the settled size and nothing
+ // follows it. The height leaves the screen one pixel short of another row, so a layout read too early gains that row.
+ const spare=await page.evaluate(()=>{const grid=document.querySelector('.xterm-screen').getBoundingClientRect().height,row=grid/document.querySelectorAll('.xterm-rows>div').length;return document.querySelector('.screen').clientHeight%row})
+ const late=await open({width:390,height:844-Math.ceil(spare)-1,touch:true,slowFrames:100})
+ await settle(late.page,late.frames);expect(late.frames).toEqual([]);expect(late.tickets[0].rows).toBe(tickets[0].rows-1)
+ expect(late.errors).toEqual([]);await late.context.close()
  // In the light theme nothing under the last row is painted black: xterm's own sheet colours its viewport layer, which
  // showed as a dark band where the screen is not a whole number of rows tall.
  expect(await page.locator('.xterm-viewport').evaluate(el=>getComputedStyle(el).backgroundColor)).toBe('rgba(0, 0, 0, 0)')

@@ -62,6 +62,9 @@ let projectsFail, renameFail, projectReads, resourceMachines
 // fail (by session); a refusal for the next desk create and for each desk's document saves; and what the controller
 // does to a saved document (it keeps a folder a machine reported, say) before it answers.
 let profileRemove, deletes, deleteLeft, endFail, createDeskFail, docRefuse, adjustDoc
+// The desks read since the last reset. Versions start again at 1 there, which no controller does, so a save still on its
+// way from the page before would fit the fresh desk and write the old one over it: a desk nobody has read takes none.
+let desksRead
 function reset({ empty = false } = {}) {
   sessions = [running('sess-deploy', 'deploy'), running('sess-logs', 'logs'), running('sess-db', 'db'),
     ...['a', 'b', 'c', 'd1', 'd2', 'd3', 'd4'].map(x => running(`sess-${x}`, x))]
@@ -82,7 +85,7 @@ function reset({ empty = false } = {}) {
   posts = []; bracketed = new Set(); savedList = null; folders = null; histories = new Map(); historyReads = 0; delete machines[0].capabilities.commandHistory; delete machines[0].capabilities.resume
   renames = []; folderProjects = []; createFail = []; createClosed = false; patchFail = new Set(); deskReadFail = false
   projectsFail = false; renameFail = false; projectReads = 0; resourceMachines = []
-  profileRemove = false; deletes = []; deleteLeft = new Set(); endFail = new Set(); createDeskFail = null; docRefuse = new Map(); adjustDoc = null
+  profileRemove = false; deletes = []; deleteLeft = new Set(); endFail = new Set(); createDeskFail = null; docRefuse = new Map(); adjustDoc = null; desksRead = new Set()
   gafferBySession = new Map(); gafferReply = ''
   machines.splice(1)
   for (const k of ['launch', 'tools', 'agentsV2', 'paneLog', 'acp', 'acpAgents']) delete machines[0].capabilities[k]
@@ -243,9 +246,11 @@ const api = async route => {
     if (!d) return route.fulfill({ status: 404, json: { error: "That desk isn't on this account.", code: 'desk_missing' } })
     if (method === 'GET') {
       if (deskReadFail) return route.fulfill({ status: 500, json: { error: 'reet couldn\'t do that just now. Try again.' } })
+      desksRead.add(id)
       data = d
     } else if (method === 'PATCH') {
       const body = request.postDataJSON()
+      if (body.doc && !desksRead.has(id)) return route.abort()
       patches.push(body); patched.push(id)
       if (patchFail.has(id)) return route.fulfill({ status: 500, json: { error: "reet couldn't do that just now. Try again." } })
       // As the controller: a session is in one pane across the account's desks.
@@ -1867,7 +1872,10 @@ async function tabsPart() {
     await expect(pp.locator('.site-header')).toBeHidden()
     const ends = () => pp.evaluate(() => ({ desk: Math.round(document.querySelector('.desk-screen').getBoundingClientRect().bottom), area: Math.round(document.querySelector('.area').getBoundingClientRect().bottom) }))
     expect(await ends(), 'the desk reaches the keyboard, with no band above it').toEqual({ desk: 480, area: 480 })
+    // Forgotten, or /desks opens the last desk again once its list is read, and that asks for it once more.
+    await pp.evaluate(() => localStorage.removeItem('reet.desks.last.1'))
     await pp.goto(`${base}/desks`)
+    await expect(pp.getByRole('link', { name: 'prod deploy' })).toBeVisible()
     await expect(pp.locator('meta[name="viewport"]')).not.toHaveAttribute('content', /interactive-widget/)
     await phone.close()
   }

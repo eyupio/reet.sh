@@ -47,6 +47,8 @@
   })
   const optionId = (item: PaletteItem) => `${id}-${items.indexOf(item)}`
 
+  // Enter while nothing matches yet and the lists are still being read: what was typed is opened once they are.
+  let entered = false
   onMount(() => {
     const life = new AbortController()
     dialog?.showModal()
@@ -57,6 +59,7 @@
       if (jump.status === 'fulfilled') places = jump.value
       unread = saved.status === 'rejected' || jump.status === 'rejected'
       reading = false
+      if (entered) pick(chosen)
     })
     return () => life.abort()
   })
@@ -83,7 +86,7 @@
     if (shortcutFor(event, $shortcuts) === 'palette') close()
     else if (event.key === 'ArrowDown') move(found.indexOf(chosen) + 1)
     else if (event.key === 'ArrowUp') move(found.indexOf(chosen) - 1)
-    else if (event.key === 'Enter' && event.target instanceof HTMLInputElement) pick(chosen)
+    else if (event.key === 'Enter' && event.target instanceof HTMLInputElement) { if (chosen || !reading) pick(chosen); else entered = true }
     else return
     event.preventDefault()
   }
@@ -96,7 +99,7 @@
       <TerminalIcon name="search" />
       <input type="text" role="combobox" aria-label="Find a command, machine, desk, session, project or skill" placeholder="Jump or run anything" autocomplete="off" autocapitalize="off" spellcheck="false"
         aria-expanded={found.length > 0} aria-controls={`${id}-list`} aria-autocomplete="list" aria-activedescendant={chosen ? optionId(chosen) : undefined}
-        bind:value={query} oninput={() => (picked = '')} />
+        bind:value={query} oninput={() => { picked = ''; entered = false }} />
       <button type="button" class="shut" aria-label="Close" data-shell-close onclick={close}>✕</button>
     </div>
     <div class="list" id={`${id}-list`} role="listbox" aria-label="Commands" data-shell-body>

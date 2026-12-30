@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"slices"
 	"strconv"
 	"sync"
 	"time"
@@ -310,7 +311,18 @@ func (s *server) currentMachineModels(ctx context.Context, uid int64, agent, too
 	case !s.terminals.Ready(uid, agent):
 		return without("offline", ""), nil
 	}
-	row, err := s.readMachineModels(ctx, uid, agent, tool, detail, false)
+	// Shared: a page that opens while the machine's lists are filled waits for that read, and is not told it is busy.
+	// The read is the server's own, so one caller that goes away does not end it for the others.
+	read := s.modelReads.DoChan(modelsKey(uid, agent, tool), func() (any, error) {
+		return s.readMachineModels(s.baseContext(), uid, agent, tool, detail, false)
+	})
+	var row store.MachineModels
+	select {
+	case <-ctx.Done():
+		return store.MachineModels{}, ctx.Err()
+	case done := <-read:
+		row, err = done.Val.(store.MachineModels), done.Err
+	}
 	switch {
 	case errors.Is(err, errModelsUpdate):
 		return without("update", ""), nil
@@ -322,6 +334,62 @@ func (s *server) currentMachineModels(ctx context.Context, uid int64, agent, too
 		return without(row.State, row.Reason), nil
 	}
 	return row, nil
+}
+
+func modelsKey(uid int64, agent, tool string) string {
+	return strconv.FormatInt(uid, 10) + "/" + agent + "/" + tool
+}
+
+// kickModels reads, in the background, the lists of a connected machine's agents that are missing or old, one after
+// another. It runs when a machine connects and when an agent asks over MCP or the API what the machine can run: neither
+// opens a page, which is what else reads them. Unlike a page view it leaves any answer without a list alone for
+// modelsRetryAfter, so an agent that asks often does not start a signed-out agent each time.
+func (s *server) kickModels(uid int64, agent string) {
+	// The lock Close cancels under, so workers is never added to once it is waited for.
+	s.skillCopyMu.Lock()
+	defer s.skillCopyMu.Unlock()
+	if s.ctx == nil || s.ctx.Err() != nil || s.st.Fenced() || !s.terminals.Ready(uid, agent) {
+		return
+	}
+	s.workers.Add(1)
+	go func() {
+		defer s.workers.Done()
+		ran := false
+		fill := func() (any, error) {
+			ran = true
+			s.fillModels(uid, agent)
+			return nil, nil
+		}
+		key := modelsKey(uid, agent, "")
+		_, _, _ = s.modelReads.Do(key, fill)
+		if !ran {
+			// It joined a fill that began before this call, and what the machine has may have changed since.
+			_, _, _ = s.modelReads.Do(key, fill)
+		}
+	}()
+}
+
+func (s *server) fillModels(uid int64, agent string) {
+	caps, err := s.st.RemoteCapabilitiesFor(uid, agent)
+	if err != nil {
+		return
+	}
+	for _, tool := range terminalproto.LaunchTools() {
+		if s.ctx.Err() != nil {
+			return
+		}
+		if !slices.Contains(caps.Capabilities.Tools, tool) || !caps.Capabilities.ListsModels(tool) {
+			continue
+		}
+		row, found, err := s.st.MachineModelsFor(uid, agent, tool)
+		tried := found && row.State != store.MachineModelsListed && time.Since(time.UnixMilli(row.CheckedAt)) < modelsRetryAfter
+		if err != nil || tried {
+			continue
+		}
+		// What it could not read is stored as such, or is asked for again by the next page or connection.
+		// The read itself ends with the server; waiting for it here keeps its answer from being stored after Close.
+		_, _ = s.currentMachineModels(context.Background(), uid, agent, tool, row, found)
+	}
 }
 
 // machineModels serves the cache while it is current, and otherwise asks a
@@ -393,7 +461,7 @@ func (s *server) machineModelsRefresh(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, s.cachedModelsStatus(uid, agent, in.Tool, "offline", "", host))
 		return
 	}
-	if !s.modelLimitState().take(strconv.FormatInt(uid, 10) + "/" + agent + "/" + in.Tool) {
+	if !s.modelLimitState().take(modelsKey(uid, agent, in.Tool)) {
 		writeErrCode(w, http.StatusTooManyRequests, "models_rate_limited", "", sentenceSlowDown, "")
 		return
 	}

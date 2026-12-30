@@ -120,6 +120,13 @@ person-pressed refresh. A cache hit never contacts a machine. The response
 carries `{tool, state, models, more, source, version, fetchedAt, checkedAt,
 reason, sentence}`; the browser adds the relative age.
 
+No page has to be open for the lists to be there. When a machine connects (a microVM aside, which is made for one job), the controller reads the missing and old
+lists of the agents it has, one agent after another, and it does the same when an agent asks what a machine can run
+(`reet_list_crew_options` over MCP, `GET /api/v2/gaffer/crew-options`, a work order's check). That answer does not wait
+for the read, so the first one after a change can still be short. The background read leaves an answer without a list
+alone for 5 minutes, `signed_out` and `not_installed` included. Reads of one list at the same time are one read, so a
+page opened meanwhile waits for it.
+
 ## Favourites and defaults
 
 - Favourites are per account, at most 50, ordered, validated by the model-name

@@ -73,6 +73,8 @@ func modelsAPIFixture(t *testing.T, caps terminalproto.Capabilities) *modelsAPI 
 	}
 	srv := New(st, deadFetcher(t), "", WithAuthMode(AuthAccounts), WithRemoteTerminals(true), WithPublicURL("https://reet.example"))
 	t.Cleanup(func() { srv.Close() })
+	// These tests count what a page asks for; the fill on connecting has its own, below.
+	srv.s.terminals.OnPeerReady(nil)
 	f := &modelsAPI{srv: srv, st: st, uid: uid, cookie: terminalLogin(t, st, uid), peers: map[string]*terminalbroker.Peer{}}
 	f.agent = f.addMachine(t, "studio", caps)
 	f.answering(func(terminalproto.Body) terminalproto.Body { return modelsListed() })
@@ -85,6 +87,11 @@ func (f *modelsAPI) addMachine(t *testing.T, host string, caps terminalproto.Cap
 	if err != nil {
 		t.Fatal(err)
 	}
+	return f.connectMachine(t, agent, caps)
+}
+
+func (f *modelsAPI) connectMachine(t *testing.T, agent store.SyncAgent, caps terminalproto.Capabilities) string {
+	t.Helper()
 	record, err := f.st.BeginRemoteConnectionFor(f.uid, agent.ID, terminalbroker.ID(), caps)
 	if err != nil {
 		t.Fatal(err)
@@ -827,4 +834,193 @@ func TestShowingSuggestionsIsWordedOneWay(t *testing.T) {
 			t.Errorf("%s does not say %q", file, sentenceModelsUnsupported)
 		}
 	}
+}
+
+// waitForModels waits until the machine has a row for each of these agents.
+func (f *modelsAPI) waitForModels(t *testing.T, state string, tools ...string) {
+	t.Helper()
+	for end := time.Now().Add(10 * time.Second); ; time.Sleep(5 * time.Millisecond) {
+		missing := ""
+		for _, tool := range tools {
+			if row, ok, err := f.st.MachineModelsFor(f.uid, f.agent, tool); err != nil || !ok || row.State != state {
+				missing = tool
+			}
+		}
+		if missing == "" {
+			return
+		}
+		if time.Now().After(end) {
+			t.Fatalf("no %s row for %s", state, missing)
+		}
+	}
+}
+
+func modelsFillCaps() terminalproto.Capabilities {
+	caps := modelsDetailCaps()
+	caps.Tools = []string{"claude", "opencode"}
+	return caps
+}
+
+// reconnect synchronizes the machine's connection again, with the server's own hook in place.
+func (f *modelsAPI) reconnect(t *testing.T) {
+	t.Helper()
+	f.srv.s.terminals.OnPeerReady(f.srv.s.onPeerReady)
+	if err := f.peers[f.agent].Synchronize(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestAConnectedMachinesModelsAreReadWithNoPageOpen(t *testing.T) {
+	f := modelsAPIFixture(t, modelsFillCaps())
+	f.answering(answerNamed)
+	f.reconnect(t)
+	f.waitForModels(t, store.MachineModelsListed, "claude", "opencode")
+	// Only the agents it has, once each; a later connection finds the lists current.
+	f.reconnect(t)
+	time.Sleep(100 * time.Millisecond)
+	if sent := f.sentRequests(); len(sent) != 2 {
+		t.Fatal("asked for", sent)
+	}
+}
+
+func TestAnOlderMachineIsAskedForNoModelsItCannotList(t *testing.T) {
+	caps := modelsCaps()
+	caps.Tools = []string{"claude", "opencode"}
+	f := modelsAPIFixture(t, caps)
+	f.reconnect(t)
+	f.waitForModels(t, store.MachineModelsListed, "opencode")
+	time.Sleep(50 * time.Millisecond)
+	if sent := f.sentRequests(); len(sent) != 1 || sent[0] != (terminalproto.Models{Tool: "opencode"}) {
+		t.Fatal("asked for", sent)
+	}
+}
+
+func TestAskingForCrewOptionsFillsTheModels(t *testing.T) {
+	caps := modelsFillCaps()
+	caps.ACP = true
+	f := modelsAPIFixture(t, caps)
+	signedOut := func(body terminalproto.Body) terminalproto.Body {
+		return terminalproto.ModelsResult{Tool: body.(terminalproto.Models).Tool, Reason: terminalproto.ModelsSignedOut}
+	}
+	f.answering(signedOut)
+	ask := func() {
+		t.Helper()
+		if _, _, err := f.srv.s.crewOptionsOn(f.uid, f.agent); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ask()
+	f.waitForModels(t, store.MachineModelsFailed, "claude", "opencode")
+	// An agent that asks often does not start a signed-out one each time.
+	ask()
+	time.Sleep(100 * time.Millisecond)
+	if sent := f.sentRequests(); len(sent) != 2 {
+		t.Fatal("asked for", sent)
+	}
+	// After a while it is tried again, and the list is there with no page opened.
+	for _, tool := range []string{"claude", "opencode"} {
+		old := time.Now().Add(-modelsRetryAfter - time.Second).UnixMilli()
+		if err := f.st.UpsertMachineModelsFor(f.uid, store.MachineModels{AgentID: f.agent, Tool: tool, State: store.MachineModelsFailed, Reason: terminalproto.ModelsSignedOut, CheckedAt: old}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	f.answering(answerNamed)
+	ask()
+	f.waitForModels(t, store.MachineModelsListed, "claude", "opencode")
+}
+
+func TestAPageSharesTheReadThatIsFillingTheModels(t *testing.T) {
+	f := modelsAPIFixture(t, modelsFillCaps())
+	started, release := f.holdModels()
+	f.reconnect(t)
+	<-started
+	type answer struct {
+		out map[string]any
+		raw string
+	}
+	got := make(chan answer, 1)
+	go func() {
+		_, out, raw := f.get(t, f.cookie, modelsPath(f.agent, "claude"))
+		got <- answer{out, raw}
+	}()
+	time.Sleep(100 * time.Millisecond)
+	close(release)
+	if a := <-got; a.out["state"] != store.MachineModelsListed {
+		t.Fatal(a.raw)
+	}
+	f.waitForModels(t, store.MachineModelsListed, "claude", "opencode")
+	if sent := f.sentRequests(); len(sent) != 2 {
+		t.Fatal("a page asked for a list that was being read", sent)
+	}
+}
+
+// holdModels makes the machine hold each answer until release is closed, and says when it is asked.
+func (f *modelsAPI) holdModels() (started, release chan struct{}) {
+	started, release = make(chan struct{}, 8), make(chan struct{})
+	f.answering(func(body terminalproto.Body) terminalproto.Body {
+		started <- struct{}{}
+		<-release
+		return answerNamed(body)
+	})
+	return started, release
+}
+
+func TestAnAgentInstalledWhileTheModelsFillIsReadToo(t *testing.T) {
+	f := modelsAPIFixture(t, modelsFillCaps())
+	started, release := f.holdModels()
+	f.reconnect(t)
+	<-started
+	kept, err := f.st.RemoteCapabilitiesFor(f.uid, f.agent)
+	if err != nil {
+		t.Fatal(err)
+	}
+	caps := kept.Capabilities
+	caps.Tools = []string{"claude", "codex", "opencode"}
+	if err := f.st.UpdateRemoteCapabilitiesFor(f.uid, f.agent, kept.InstanceID, kept.Generation, caps); err != nil {
+		t.Fatal(err)
+	}
+	f.reconnect(t)
+	time.Sleep(100 * time.Millisecond) // the second call joins the fill
+	close(release)
+	f.waitForModels(t, store.MachineModelsListed, "claude", "codex", "opencode")
+}
+
+func TestCloseWaitsForTheModelsItIsReading(t *testing.T) {
+	f := modelsAPIFixture(t, modelsFillCaps())
+	started, release := f.holdModels()
+	f.reconnect(t)
+	<-started
+	closed := make(chan struct{})
+	go func() { f.srv.Close(); close(closed) }()
+	select {
+	case <-closed:
+		t.Error("closed with a read still running, which stores its answer later")
+	case <-time.After(200 * time.Millisecond):
+	}
+	close(release)
+	<-closed
+}
+
+func TestAMicroVMsModelsAreReadOnlyWhenAsked(t *testing.T) {
+	caps := modelsFillCaps()
+	caps.ACP = true
+	f := modelsAPIFixture(t, caps)
+	if err := f.st.CreateEnrolCode(f.uid, "host-code", time.Now().Add(time.Minute).UnixMilli(), 8); err != nil {
+		t.Fatal(err)
+	}
+	_, host, _, _, err := f.st.EnrolWithCode("host-code", "host", "test", "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.agent = f.connectMachine(t, vmOf(t, f.st, f.uid, host), caps)
+	f.answering(answerNamed)
+	f.reconnect(t)
+	time.Sleep(100 * time.Millisecond)
+	if sent := f.sentRequests(); len(sent) != 0 {
+		t.Fatal("a VM that connected was asked for", sent)
+	}
+	if _, _, err := f.srv.s.crewOptionsOn(f.uid, f.agent); err != nil {
+		t.Fatal(err)
+	}
+	f.waitForModels(t, store.MachineModelsListed, "claude", "opencode")
 }

@@ -133,9 +133,10 @@ func runModelList(ctx context.Context, binary string, argv []string, stdin strin
 	cmd.Stderr = modelOutput{&stderr}
 	// A process it left behind may hold stderr open; the list is complete without it.
 	cmd.WaitDelay = time.Second
+	limit := int64(modelListOutputLimit) // read once: the watcher below can outlive this call by a moment
 	tooLarge := func() bool {
 		info, err := out.Stat()
-		return err == nil && info.Size() > int64(modelListOutputLimit)
+		return err == nil && info.Size() > limit
 	}
 	if err := cmd.Start(); err != nil {
 		if ctx.Err() != nil {
@@ -176,7 +177,7 @@ func runModelList(ctx context.Context, binary string, argv []string, stdin strin
 	if _, err := out.Seek(0, io.SeekStart); err != nil {
 		return nil, terminalproto.ModelsUnreadable
 	}
-	data, err := io.ReadAll(io.LimitReader(out, int64(modelListOutputLimit)))
+	data, err := io.ReadAll(io.LimitReader(out, limit))
 	if err != nil {
 		return nil, terminalproto.ModelsUnreadable
 	}

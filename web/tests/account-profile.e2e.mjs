@@ -166,6 +166,7 @@ try {
     for (const [y, side] of [[70, 'below'], [820, 'above']]) {
       await button.evaluate((el, y) => { document.body.style.paddingBlock = '900px'; scrollBy(0, el.getBoundingClientRect().top - y) }, y)
       await button.click()
+      await expect(page.getByRole('listbox', { name: 'OpenCode model' }).getByRole('option', { name: 'Model 50' })).toHaveCount(1) // the list is read when it first opens
       const box = await pop.boundingBox(), at = await button.boundingBox()
       expect(box.height, side).toBeGreaterThan(400)
       expect(box.y, side).toBeGreaterThanOrEqual(0)

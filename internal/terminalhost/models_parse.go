@@ -123,7 +123,7 @@ func parseClaudeModels(out []byte) ([]terminalproto.ModelEntry, bool) {
 			if m.Value == "default" {
 				continue
 			}
-			// An alias ("Opus") says which version it is at the start of its description ("Opus 5.6 · ...").
+			// An alias ("Opus") says which version it is at the start of its description ("Opus 5.5 · ...").
 			name := m.Name
 			if full, _, ok := strings.Cut(m.Description, " · "); ok && strings.HasPrefix(full, name+" ") {
 				name = full

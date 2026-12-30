@@ -45,9 +45,9 @@ func wantModels(t *testing.T, r terminalproto.ModelsResult, want ...terminalprot
 
 const claudeAnswer = `{"type":"system","subtype":"ui_invalidate"}
 {"type":"control_response","response":{"subtype":"success","request_id":"reet-models","response":{"commands":[],"models":[` +
-	`{"value":"default","resolvedModel":"claude-opus-5-6","displayName":"Default (recommended)","description":"Use the default model (currently Opus 5.6) · $4/$20 per Mtok","supportsEffort":true,"supportedEffortLevels":["low","medium","high","xhigh","max"]},` +
-	`{"value":"opus","resolvedModel":"claude-opus-5-6","displayName":"Opus","description":"Opus 5.6 · For complex work and everyday tasks","supportsEffort":true,"supportedEffortLevels":["low","medium","high","xhigh","max"],"supportsAdaptiveThinking":true},` +
-	`{"value":"opus[1m]","resolvedModel":"claude-opus-5-6","displayName":"Opus (1M)","description":"x"},` +
+	`{"value":"default","resolvedModel":"claude-opus-5-5","displayName":"Default (recommended)","description":"Use the default model (currently Opus 5.5) · $4/$20 per Mtok","supportsEffort":true,"supportedEffortLevels":["low","medium","high","xhigh","max"]},` +
+	`{"value":"opus","resolvedModel":"claude-opus-5-5","displayName":"Opus","description":"Opus 5.5 · For complex work and everyday tasks","supportsEffort":true,"supportedEffortLevels":["low","medium","high","xhigh","max"],"supportsAdaptiveThinking":true},` +
+	`{"value":"opus[1m]","resolvedModel":"claude-opus-5-5","displayName":"Opus (1M)","description":"x"},` +
 	`{"value":"custom","resolvedModel":"claude-opus-4-6","displayName":"Mine","description":"x","supportsEffort":true,"supportedEffortLevels":["low","medium","high","max"]},` +
 	`{"value":"claude-haiku-4-5","resolvedModel":"claude-haiku-4-5","displayName":"claude-haiku-4-5","description":"x","supportsThinkingOff":true}` +
 	`],"account":{"subscriptionType":"Claude subscription"}}}}`
@@ -56,7 +56,7 @@ func TestListModelsClaude(t *testing.T) {
 	// It answers only when asked on stdin, as the real one does.
 	r := listAs(t, "claude", `grep -q '"subtype":"initialize"' || exit 0`+"\n"+says(claudeAnswer))
 	wantModels(t, r,
-		terminalproto.ModelEntry{ID: "opus", Name: "Opus 5.6", Efforts: []string{"low", "medium", "high", "xhigh", "max"}},
+		terminalproto.ModelEntry{ID: "opus", Name: "Opus 5.5", Efforts: []string{"low", "medium", "high", "xhigh", "max"}},
 		terminalproto.ModelEntry{ID: "custom", Name: "Mine (claude-opus-4-6)", Efforts: []string{"low", "medium", "high", "max"}},
 		terminalproto.ModelEntry{ID: "claude-haiku-4-5", Efforts: []string{}})
 

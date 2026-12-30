@@ -35,6 +35,7 @@ import (
 	"github.com/eyupio/reet.sh/internal/store"
 	"github.com/eyupio/reet.sh/internal/syncproof"
 	"github.com/eyupio/reet.sh/internal/terminalbroker"
+	"golang.org/x/sync/singleflight"
 )
 
 type server struct {
@@ -139,6 +140,7 @@ type server struct {
 	// Person-pressed model refreshes per account and machine (models.go).
 	modelsOnce   sync.Once
 	modelsLimits *modelLimits
+	modelReads   singleflight.Group // one read of a machine's list at a time, by modelsKey
 	// accountsLimits bounds person-pressed reads of a machine's agent sign-ins.
 	accountsOnce   sync.Once
 	accountsLimits *modelLimits

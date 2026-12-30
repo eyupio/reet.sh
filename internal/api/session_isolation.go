@@ -7,6 +7,7 @@ import (
 	"errors"
 	"net/http"
 	"path"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -363,8 +364,12 @@ func (s *server) onSessionClosed(uid int64, agentID, sessionID string) {
 // onPeerReady resumes cleanups that could not reach the machine before, such
 // as one observed while the connection was still synchronizing, or one
 // interrupted by a controller restart. It only looks at this machine's closed
-// remove-history sessions that still hold a worktree.
+// remove-history sessions that still hold a worktree. It also fills in the machine's model lists.
 func (s *server) onPeerReady(uid int64, agentID string) {
+	// SyncAgentsFor leaves VMs out: one is made for one job, which should not share its start with listing models.
+	if machines, err := s.st.SyncAgentsFor(uid); err == nil && slices.ContainsFunc(machines, func(a store.SyncAgent) bool { return a.ID == agentID }) {
+		s.kickModels(uid, agentID)
+	}
 	const maxCleanups = 50
 	sessions, err := s.st.TerminalCleanupCandidatesFor(uid, agentID, maxCleanups)
 	if err != nil {

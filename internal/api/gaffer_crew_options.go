@@ -93,6 +93,7 @@ func (s *server) crewOptionsOn(uid int64, agentID string) (options []crewOption,
 	if err != nil {
 		return nil, "", err
 	}
+	s.kickModels(uid, agentID)
 	caps := reported.Capabilities
 	noSignIn := map[string]bool{}
 	if kept, ok, err := s.st.MachineAccountsFor(uid, agentID); err != nil {

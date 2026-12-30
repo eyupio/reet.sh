@@ -693,6 +693,9 @@ test('a plan with a criterion over the limit cannot be approved, and one with cr
 test('a pipeline in delivery review waits for the person, with its own word, tone and stage mark', () => {
   assert.deepEqual(o.pipelineStatus({ state: 'delivery_review' }, false), { label: 'Delivery review', tone: 'you' })
   assert.deepEqual(o.pipelineStatus({ state: 'delivery_review', gafferUntil: 1 }, true), { label: 'Waiting for checks', tone: 'busy' })
+  // Remote sessions off: nobody decides it, within Gaffer's hour or after it. The words are the controller's own.
+  const off = readFileSync(new URL('../../../internal/gaffer/outcome_verify.go', import.meta.url), 'utf8').match(/const gafferOffNote = "(.+)"/)[1]
+  for (const gafferUntil of [1, undefined]) assert.deepEqual(o.pipelineStatus({ state: 'delivery_review', gafferUntil, note: off }, true), { label: 'Remote sessions off', tone: 'idle' })
   assert.deepEqual(o.pipelineStatus({ state: 'ready_to_merge' }, false), { label: 'Ready to merge', tone: 'you' })
   const piece = { key: 'a', title: 'A', state: 'delivery_review', stage: 1, stages: [{ kind: 'code', tool: 'claude', state: 'done' }, { kind: 'review', tool: 'claude', state: 'running' }] }
   assert.deepEqual(o.track(piece).map(node => node.state), ['done', 'waiting'])

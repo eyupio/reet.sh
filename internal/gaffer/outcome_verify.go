@@ -26,6 +26,10 @@ var checksEvery = time.Minute
 // Gaffer looks once more before it accepts.
 const checksDoneNote = "Delivery review. The checks GitHub lists have passed. Gaffer looks once more in about a minute, in case another check starts, and then decides. You can accept the delivery or send it back now."
 
+// gafferOffNote is what a delivery that was Gaffer's to decide says while remote sessions are off, which stops Gaffer.
+// The page matches its first words (gafferOff in web/src/lib/gafferOutcome.ts).
+const gafferOffNote = "Delivery review. Remote sessions are disabled on this controller, so neither you nor Gaffer can decide this delivery until they are on again. Nothing merges meanwhile."
+
 // youDecideNote is a delivery from a verify stage on an outcome Gaffer does not decide.
 const youDecideNote = "Delivery review. The verify stage has finished, but this outcome is set to You decide, so the delivery waits for you. Nothing merges until you accept it."
 
@@ -116,7 +120,7 @@ func (s *Service) verifyDecides(ctx context.Context, uid int64, id, key string, 
 	if item.State != "delivery_review" || item.GafferUntil == 0 {
 		return // Decided already, or left to the person.
 	}
-	check := func(row store.GafferOutcomeSession) error {
+	check := func(_ store.GafferOutcome, row store.GafferOutcomeSession) error {
 		if row.State != "delivery_review" || row.ReviewRevision != item.ReviewRevision || row.CriteriaRevision != item.CriteriaRevision || row.GafferUntil == 0 {
 			return errDeliveryReplay // Someone decided, or the review changed: theirs stands.
 		}
@@ -129,7 +133,7 @@ func (s *Service) verifyDecides(ctx context.Context, uid int64, id, key string, 
 			wrote = false
 			for i := range o.Sessions {
 				row := &o.Sessions[i]
-				if row.Key == key && check(*row) == nil && (row.Note != note || row.GafferUntil != until) {
+				if row.Key == key && check(*o, *row) == nil && (row.Note != note || row.GafferUntil != until) {
 					row.Note, row.GafferUntil = note, until
 					if until == 0 {
 						row.UpdatedAt = time.Now().UnixMilli() // The person's wait starts here.
@@ -251,7 +255,7 @@ func (s *Service) verifyDecides(ctx context.Context, uid int64, id, key string, 
 			accepted = false
 			for i := range o.Sessions {
 				row := &o.Sessions[i]
-				if row.Key != key || o.ArchivedAt > 0 || !gafferDecides(*o, *row) || check(*row) != nil {
+				if row.Key != key || o.ArchivedAt > 0 || !gafferDecides(*o, *row) || check(*o, *row) != nil {
 					continue
 				}
 				record(row)

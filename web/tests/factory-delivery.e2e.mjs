@@ -848,6 +848,17 @@ try{
         await expect(working).toContainText('Waiting for checks')
         await expect(working).toContainText('Export API')
         await page.screenshot({path:`${shots}/waiting-checks-list-${width}-${theme}.png`})
+        // With remote sessions switched off nobody waits for the check, in the list or on the card.
+        f.piece.note='Delivery review. Remote sessions are disabled on this controller, so neither you nor Gaffer can decide this delivery until they are on again. Nothing merges meanwhile.'
+        await page.goto(base+'/factory')
+        await expect(working).toContainText('Remote sessions off')
+        await expect(working).not.toContainText('Waiting for checks')
+        await page.goto(REVIEW)
+        await expect(card.getByText('Remote sessions off',{exact:true})).toBeVisible()
+        await expect(card.getByText('Waiting for checks',{exact:true})).toHaveCount(0)
+        await noOverflow(page,card)
+        await page.screenshot({path:`${shots}/remote-off-${width}-${theme}.png`})
+        f.piece.note=note
         await page.goto(REVIEW)
         await decideOf(page).getByRole('button',{name:'Accept delivery',exact:true}).click()
         await expect(card.getByRole('status').filter({hasText:'Delivery accepted'})).toBeVisible()

@@ -298,7 +298,7 @@ work order with only these shows no pipelines, and its button reads **Approve 2 
 
 **Approve** applies the ticked ones through the same calls as the Factory page's own buttons: send backs first, then
 tells, then any new pipelines. Each is tied to the stage you were shown. If the pipeline has moved on since, that one
-is not applied, and the others still are. A list then says what was done (✓) and what was not (!), with the reason.
+is not applied, and the others still are. A merge that has not started yet can be sent back too, until it starts. A list then says what was done (✓) and what was not (!), with the reason.
 A title two pipelines share, a stage the pipeline has not reached, a pipeline waiting for its delivery review (for a
 send back) and a YOLO outcome are problems, each with its line, and nothing opens. Moving on, retrying, stopping and
 merging stay on the Factory page.
@@ -434,7 +434,7 @@ until you close it, so answering the last one does not close it under you. A clo
 it: how long the oldest has waited, or the first titles.
 
 A pipeline's status is **Decision**, **Approval**, **Delivery review**, **Ready to merge**, **Merge waiting**, **Agent stopped** or **Failed** while it waits
-for you, **Starting**, **Running**, **Waiting for checks** or **Waiting its turn** while it works, and **Finished** or **Stopped** once it ends. Each item in
+for you, **Starting**, **Running**, **Waiting for checks**, **Remote sessions off** or **Waiting its turn** while it works, and **Finished** or **Stopped** once it ends. Each item in
 the list shows its status, its title, the outcome it is for and its stages.
 
 - On a wide screen, 1100 pixels and over, an item is one button with its stages as dots and a caption such as
@@ -877,8 +877,11 @@ waits for your approval then stops at **Ready to merge**, where **Approve the me
 set to merge by itself carries on to its merge stage. **Send back** asks for the stage to do again and your notes (the
 notes are required when no criterion is marked **Needs work**). That stage and the later ones are done again in a fresh
 session in the same folder and branch, and the agent is told which criteria failed or were not verified, and your notes. Unless you send it back to the plan or
-design stage, the agent is also told which checks fail and which review threads or change requests are open on GitHub at that commit. A
-conflict with the base branch is not named: say it in your notes.
+design stage, the agent is also told which checks fail, which review threads or change requests are open on GitHub at that commit,
+and of a conflict with the base branch, with how to resolve it. It is not told of the conflict while auto-merge is on for the
+pull request, or reet cannot read whether it is, because GitHub could merge the fix before you review it: turn auto-merge
+off first. The plain **Send back…** tells the agent the same after your reason, except from a merge you have approved, which it
+stops at once. reet asks GitHub for that when you send it back, so it can take a few seconds.
 
 A pipeline is sent back at most 3 times without you. Every send-back counts, yours, an MCP connection's and Gaffer's
 verify rounds and the merge gate's alike, and the pipeline keeps the latest of them. Past 3, Gaffer, MCP and the merge
@@ -967,7 +970,7 @@ Gaffer decides a delivery only on an outcome set to **Gaffer decides**, and only
   **Working** as **Waiting for checks**, and Home and the bell do not ask for you. You can still open it and accept it
   or send it back, and your decision stands; accepting is refused while something already holds the pull request back. Adding evidence or editing the criteria makes the decision yours. The wait
   carries on after a controller restart and holds no place on the machine. After the hour the delivery waits for you, and
-  its note names the checks that did not finish. Gaffer does not wait when it could neither accept nor send back
+  its note names the checks that did not finish. While remote sessions are disabled on the controller nobody can decide it: the pipeline then says **Remote sessions off** in place of **Waiting for checks**. Gaffer does not wait when it could neither accept nor send back
   afterwards. Where the project names no required checks, Gaffer accepts after a wait only when a second look, a minute
   later, finds no new check: name the required checks if yours start one after another.
 - **Anything else**: a criterion still needing work after two rounds, one the verify agent could not check, GitHub not
@@ -1001,8 +1004,9 @@ pipeline's page, says which.
   found before it starts sends the pipeline back to its code stage or to your review (see
   [Delivery review](#delivery-review)).
   If you merge the pull request on GitHub yourself while the pipeline waits there, reet notices, usually within about a
-  minute (longer with many pipelines at **Ready to merge**), and moves it on, as long as what merged is the commit in its
-  folder. If you had not accepted that commit, it goes to your delivery review instead.
+  minute (longer with more than six pipelines at **Ready to merge** on one machine), and moves it on. If you had not accepted
+  the commit that merged, because you used **Update branch** on GitHub first, say, it goes to your delivery review instead.
+  A pull request merged before the pipeline's last work was done does not count.
 - **By itself when green**, chosen under **Merge** when you approve the plan, lets the agent merge under the same three
   conditions without stopping. That choice starts from **Let new pipelines merge by themselves** in Gaffer settings, which is off by default.
   It takes the merge stage's own **Ask me** off. On a run on YOLO that would put the merge on YOLO, so it is refused while the project or Settings does not allow YOLO.
@@ -1256,8 +1260,8 @@ the outcome, the approval is withdrawn: **Try again** brings the pipeline back t
 - A tier has at most three backups.
 - Gaffer takes at most three decisions on a stage.
 - Gaffer follows at most ten sessions at once, so a plan with more pipelines than it has room for is not approved.
-- At most three outcomes may be starting at once. One that only waits, for its turn or for GitHub before a merge, does
-  not count, but at most thirty may be open with pipelines still to start.
+- At most three outcomes may be starting at once. One that only waits, for its turn, for a microVM place, for room for
+  Gaffer to follow it or for GitHub before a merge, does not count, but at most thirty may be open with pipelines still to start.
 - With **Have Gaffer report across this outcome by itself** ticked, Gaffer reports at most six times for an outcome
   and never within ten minutes of the last.
 - An account keeps its thirty newest outcomes. An older one is dropped only when nothing in it is still moving.

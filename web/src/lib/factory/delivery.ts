@@ -113,6 +113,7 @@ const CONFLICTS: Record<string, string> = {
   delivery_closed: 'This delivery was already decided, or is no longer waiting for a decision.',
   delivery_changed: 'The evidence or a GitHub check changed since you looked.',
   delivery_criteria_changed: 'The criteria were changed while you were looking at them.',
+  delivery_stopped: 'The outcome was stopped while your decision was being recorded, so nothing was recorded.',
   delivery_head_changed: 'A new commit arrived since you looked.',
   delivery_policy_changed: 'What the delivery policy holds against this delivery changed since you looked.',
   delivery_head_unverified: 'The commit could not be verified just now, so nothing was recorded.',

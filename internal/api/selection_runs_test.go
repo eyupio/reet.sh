@@ -294,6 +294,14 @@ func TestSelectionRunMemberSentences(t *testing.T) {
 			t.Fatal(code, got)
 		}
 	}
+	// One that was to start from GitHub's latest names the branch GitHub does not have.
+	m := store.RunMember{State: store.RunMemberFailed, Code: "base_missing", Base: "origin/main"}
+	if got := memberSentence(m); got != "“main” could not be read from GitHub on that machine, so nothing was started. Push that branch if GitHub does not have it yet, or start from this machine's copy." {
+		t.Fatal(got)
+	}
+	if m.Base = "main"; memberSentence(m) != "That branch isn't in the repository on that machine." {
+		t.Fatal(memberSentence(m))
+	}
 }
 
 // A lost reply sent again is never refused for speed: a replay of a start

@@ -114,7 +114,7 @@ func TestAMergeHeldForACheckCanBeSentBack(t *testing.T) {
 			}
 			p := r.piece(t, id, func(p store.GafferOutcomeSession) bool { return p.State == "following" })
 			asked := r.starter.asked()
-			if p.Stage != 0 || p.SendBacks != 1 || p.MergeApproved || p.DeliveryAccepted || p.MergeHeldSince != 0 || len(asked) != launches+1 || !strings.Contains(asked[launches].Prompt, "The check never ends.") {
+			if p.NoRoom || p.Stage != 0 || p.SendBacks != 1 || p.MergeApproved || p.DeliveryAccepted || p.MergeHeldSince != 0 || len(asked) != launches+1 || !strings.Contains(asked[launches].Prompt, "The check never ends.") {
 				t.Fatalf("sent back: %+v, launches %d", p, len(asked))
 			}
 		})
@@ -376,6 +376,51 @@ func TestAHeldMergeThatThenWaitsForRoomIsNotHeld(t *testing.T) {
 	r.setWork(prAt(func(*terminalproto.InspectPull) {}))
 	if p := r.piece(t, id, func(p store.GafferOutcomeSession) bool { return strings.HasPrefix(p.Note, "Waiting for room") }); p.MergeHeldSince != 0 || merges(r.starter.asked()[launches:]) != 0 {
 		t.Fatalf("%+v", p)
+	}
+}
+
+// Waiting for room or for a microVM place starts nothing, so three outcomes that do let a fourth be made. One that goes on
+// from there counts again.
+func TestAPipelineThatWaitsForRoomIsNotCountedAsStarting(t *testing.T) {
+	const room, place = "Waiting for room", "Waiting for a microVM place"
+	for _, wait := range []string{room, place} {
+		t.Run(wait, func(t *testing.T) {
+			r := outcomeFixture(t)
+			r.s.SetPipelineVMs(&vmsFake{known: true})
+			r.s.StartGoalSupervisor()
+			// Planned while there is room, which is then taken.
+			var plans []store.GafferOutcome
+			for range 4 {
+				planned, err := r.s.DryRunOutcome(r.p.UserID, r.in)
+				if err != nil {
+					t.Fatal(err)
+				}
+				planned.EachInVM = wait == place
+				if planned.ID, err = newChatID(); err != nil {
+					t.Fatal(err)
+				}
+				plans = append(plans, planned)
+			}
+			if wait == room {
+				r.follow(t, store.MaxActiveGafferGoals)
+			}
+			for i, planned := range plans {
+				if _, err := r.st.CreateGafferOutcomeFor(r.p.UserID, planned); err != nil {
+					t.Fatalf("outcome %d: %v", i+1, err)
+				}
+				r.s.wakeOutcomes()
+				// Its pipelines are looked at one at a time, so only the first is kept.
+				r.change(t, planned.ID, func(o *store.GafferOutcome) { o.Sessions = o.Sessions[:1] })
+				r.at(t, planned.ID, 0, func(p store.GafferOutcomeSession) bool { return strings.HasPrefix(p.Note, wait) && p.NoRoom })
+			}
+			// Anything else the controller writes of it ends the wait.
+			o := mustOutcome(t, r, plans[0].ID)
+			wrote := false
+			setOutcomeSession(o.Sessions[0], "starting", "Starting the session…", &wrote, nil)(&o)
+			if !wrote || o.Sessions[0].NoRoom {
+				t.Fatalf("still waits for room: %+v", o.Sessions[0])
+			}
+		})
 	}
 }
 

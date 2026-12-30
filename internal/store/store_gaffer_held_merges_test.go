@@ -6,12 +6,12 @@ import (
 	"testing"
 )
 
-// At most three outcomes may be starting. One whose merge only waits for GitHub is not, unless another of its pipelines is.
+// At most three outcomes may be starting. One whose merge only waits for GitHub, or that waits for room, is not, unless another of its pipelines is.
 func TestAMergeHeldByGitHubIsNotCountedAsStarting(t *testing.T) {
 	row := func(state, place string, held int64) GafferOutcomeSession {
 		return GafferOutcomeSession{State: state, Place: place, MergeHeldSince: held}
 	}
-	held := row("starting", "", 5)
+	held, noRoom := row("starting", "", 5), GafferOutcomeSession{State: "waiting", NoRoom: true}
 	for name, c := range map[string]struct {
 		rows   []GafferOutcomeSession
 		counts bool
@@ -21,6 +21,9 @@ func TestAMergeHeldByGitHubIsNotCountedAsStarting(t *testing.T) {
 		"beside one followed":                     {[]GafferOutcomeSession{held, row("following", "", 0)}, false},
 		"beside one in line":                      {[]GafferOutcomeSession{held, row("waiting", "waiting", 0)}, false},
 		"beside one waiting for another pipeline": {[]GafferOutcomeSession{held, row("waiting", "after", 0)}, false},
+		"waiting for room":                        {[]GafferOutcomeSession{noRoom}, false},
+		"waiting for room beside one starting":    {[]GafferOutcomeSession{noRoom, row("starting", "", 0)}, true},
+		"sent back while it waited for room":      {[]GafferOutcomeSession{{State: "advancing", NoRoom: true}}, true},
 		"beside one starting":                     {[]GafferOutcomeSession{held, row("starting", "", 0)}, true},
 		"beside one about to start":               {[]GafferOutcomeSession{held, row("waiting", "", 0)}, true},
 		"beside one moving on":                    {[]GafferOutcomeSession{held, row("advancing", "", 0)}, true},
@@ -48,7 +51,7 @@ func TestAMergeHeldByGitHubIsNotCountedAsStarting(t *testing.T) {
 				}
 				if _, err = s.UpdateGafferOutcomeFor(uid, o.ID, o.Revision, func(o *GafferOutcome) bool {
 					for i, want := range c.rows {
-						o.Sessions[i].State, o.Sessions[i].Place, o.Sessions[i].MergeHeldSince = want.State, want.Place, want.MergeHeldSince
+						o.Sessions[i].State, o.Sessions[i].Place, o.Sessions[i].MergeHeldSince, o.Sessions[i].NoRoom = want.State, want.Place, want.MergeHeldSince, want.NoRoom
 					}
 					return true
 				}); err != nil {

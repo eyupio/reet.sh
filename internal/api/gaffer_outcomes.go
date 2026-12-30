@@ -659,7 +659,7 @@ func (s *server) gafferOutcomeBack(w http.ResponseWriter, r *http.Request) {
 		// StageInHand and StageIndex, when given, are the stage the person was shown.
 		StageInHand *string `json:"stageInHand"`
 		StageIndex  *int    `json:"stageIndex"`
-		// HeldMerge says the person was shown a merge that had not started: it is not sent back once it has.
+		// HeldMerge says the person was shown a merge that had not started, with or without its stage: it is not sent back once it has.
 		HeldMerge bool `json:"heldMerge"`
 	}
 	if !decodeStrictJSON(w, r, 8<<10, &in, "That request is invalid.") {
@@ -675,7 +675,10 @@ func (s *server) gafferOutcomeBack(w http.ResponseWriter, r *http.Request) {
 	}
 	seen := stageSeen(in.StageInHand, in.StageIndex)
 	if in.HeldMerge {
-		seen = &gaffer.StageSeen{Held: true}
+		if seen == nil {
+			seen = &gaffer.StageSeen{Index: -1}
+		}
+		seen.Held = true
 	}
 	o, err := s.gafferProviders.SendPipelineBackAsSeen(s.uid(r), r.PathValue("id"), r.PathValue("key"), in.Stage, in.Reason, seen)
 	if err != nil {

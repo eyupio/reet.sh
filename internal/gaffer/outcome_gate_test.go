@@ -189,7 +189,7 @@ func TestAPullRequestMergedAtAnEarlierCommitDoesNotStopTheMerge(t *testing.T) {
 	r.starter.work = func(_ string, github bool) (terminalproto.InspectResult, error) {
 		got := terminalproto.InspectResult{Repo: true, Branch: "reet/export", Remote: "acme/billing", Head: fixedHead}
 		if github {
-			got.Pull = &terminalproto.InspectPull{Number: 7, URL: "https://github.com/acme/billing/pull/7", State: "MERGED", MergedAt: time.Now().UnixMilli(), HeadOID: strings.Repeat("b", 40)}
+			got.Pull = &terminalproto.InspectPull{Number: 7, URL: "https://github.com/acme/billing/pull/7", State: "MERGED", MergedAt: time.Now().Add(-time.Hour).UnixMilli(), HeadOID: strings.Repeat("b", 40)}
 		}
 		return got, nil
 	}

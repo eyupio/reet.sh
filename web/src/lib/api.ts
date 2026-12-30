@@ -410,7 +410,7 @@ const outcomePath = (id: string) => `/api/v2/gaffer/outcomes/${encodeURIComponen
 export async function moveGafferPipelineOn(o: Pick<GafferOutcome, 'id'>, key: string, stage = '', part = '', signal?: AbortSignal): Promise<GafferOutcome> { return (await req(`${outcomePath(o.id)}/sessions/${encodeURIComponent(key)}/advance`, { method: 'POST', body: json({ confirmed: true, ...(stage ? { stage } : {}), ...(part ? { part } : {}) }), signal })).json() }
 /** The person sending a pipeline back to the stage in hand or an earlier one, with their reason. That stage and the later ones are done again. */
 /** The stage in hand a pasted work order showed the person: the server refuses the action once the pipeline has moved on. */
-export type StageSeen = { stageInHand: string; stageIndex?: number }
+export type StageSeen = { stageInHand: string; stageIndex?: number; /** The stage in hand is a merge that has not started: it is refused once it has. */ heldMerge?: true }
 export async function sendGafferPipelineBack(o: Pick<GafferOutcome, 'id'>, key: string, stage: string, reason: string, signal?: AbortSignal, seen?: StageSeen | { heldMerge: true }): Promise<GafferOutcome> { return (await req(`${outcomePath(o.id)}/sessions/${encodeURIComponent(key)}/back`, { method: 'POST', body: json({ stage, reason, confirmed: true, ...seen }), signal })).json() }
 /** The person's own instruction for the working agent of a pipeline's stage in hand. Accepted is not completed. */
 export async function tellGafferPipelineAgent(o: Pick<GafferOutcome, 'id'>, key: string, requestId: string, text: string, signal?: AbortSignal, seen?: StageSeen): Promise<{ message: { id: string; state: string; note?: string } }> { return (await req(`${outcomePath(o.id)}/sessions/${encodeURIComponent(key)}/tell`, { method: 'POST', body: json({ requestId, text, ...seen }), signal })).json() }
@@ -479,7 +479,7 @@ export async function checkGafferOutcome(input: Omit<GafferOutcomeInput, 'reques
  *  It starts nothing and makes no model request. `order` is null whenever there are problems. */
 /** A Tell or Send back read from a continuation, resolved against the outcome as it stood: `stage` is '' for a tell,
  *  and `stageInHand` and `stageIndex` are sent back with the action so the server refuses it once the pipeline moves. */
-export type WorkOrderSteer = { kind: 'tell' | 'sendBack'; pipelineKey: string; pipelineTitle: string; stage: string; stageInHand: string; stageIndex?: number; text: string; line: number }
+export type WorkOrderSteer = { kind: 'tell' | 'sendBack'; pipelineKey: string; pipelineTitle: string; stage: string; stageInHand: string; stageIndex?: number; /** The stage in hand is a merge that has not started. */ heldMerge?: true; text: string; line: number }
 export type WorkOrderCheck = { order: WorkOrder | null; problems: { line: number; text: string }[]; projectId: string; pathwayId: string; notes: string[]; steering?: WorkOrderSteer[] }
 /** The agents, models and efforts a project's machine can run, as an outside agent may suggest them. Nothing about plans or sign-ins. */
 export async function getGafferCrewOptions(projectId: string, signal?: AbortSignal): Promise<CrewOptions> { return (await req(`/api/v2/gaffer/crew-options?project=${encodeURIComponent(projectId)}`, { signal, cache: 'no-store' })).json() }

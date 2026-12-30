@@ -108,8 +108,10 @@ type workOrderSteer struct {
 	Stage         string `json:"stage"` // the stage sent back to; empty for a tell
 	StageInHand   string `json:"stageInHand"`
 	StageIndex    int    `json:"stageIndex"`
-	Text          string `json:"text"`
-	Line          int    `json:"line"`
+	// HeldMerge says the stage in hand is a merge that has not started. It is sent back with the rest, so a merge that has started since is not ended.
+	HeldMerge bool   `json:"heldMerge,omitempty"`
+	Text      string `json:"text"`
+	Line      int    `json:"line"`
 }
 
 // workOrderSteering resolves a work order's tells and send-backs against the
@@ -171,9 +173,8 @@ func workOrderSteering(o store.GafferOutcome, order gaffer.WorkOrder) ([]workOrd
 			problem("“" + piece.Title + "” has finished or was stopped, so it cannot be " + done + ". Try it again on the Factory page first.")
 			continue
 		default:
-			if gaffer.HeldAtMerge(o, piece) {
-				problem("“" + piece.Title + "” is waiting to merge, so it cannot be " + done + " from a pasted work order. Send it back on the Factory page.")
-				continue
+			if row.HeldMerge = a.back && gaffer.HeldAtMerge(o, piece); row.HeldMerge {
+				break
 			}
 			problem("“" + piece.Title + "” has no stage at work right now, so it cannot be " + done + ". Paste this again once it has started.")
 			continue

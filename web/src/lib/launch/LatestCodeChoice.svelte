@@ -4,7 +4,7 @@
 
 <script lang="ts">
   import { onDestroy } from 'svelte'
-  import { checkBaseShared } from '../terminal/api'
+  import { checkBaseShared, TerminalError } from '../terminal/api'
   import type { BaseState } from '../baseNotice'
 
   // Where a fresh worktree's code comes from, chosen for one start. GitHub's latest is the commit the repository's base
@@ -13,7 +13,7 @@
   //
   // The machine is asked once, without starting anything, where a worktree would start from (the same read the base
   // confirmation uses). A machine too old to answer, a busy one, or one with GitHub out of reach says nothing and the
-  // choice still works: it is a courtesy, never a gate.
+  // choice still works: it is a courtesy, never a gate. One that says the folder or branch cannot be used is repeated.
   let { agentId, host, dir, base = '', value, onchange, onstate, disabled = false }: {
     agentId: string
     host: string
@@ -29,6 +29,8 @@
   let baseState = $state<BaseState | null>(null)
   let reading = $state(false)
   let unreachable = $state(false)
+  /** What the machine found wrong with the folder or the branch, which a start would be refused for too. */
+  let refused = $state('')
   const life = new AbortController()
   let key = $state('')
   let seq = 0
@@ -42,13 +44,20 @@
     key = next
     baseState = null
     unreachable = false
+    refused = ''
     reading = true
     const mine = ++seq
     try {
       const answer = await checkBaseShared(agentId, dir, base || undefined)
       if (mine === seq) { baseState = answer; onstate?.(answer, next) }
-    } catch {
-      if (mine === seq) { unreachable = true; onstate?.(null, next) }
+    } catch (e) {
+      if (mine === seq) {
+        unreachable = true
+        if (e instanceof TerminalError && e.status === 422) refused = e.code === 'base_missing'
+          ? `Couldn’t find ${name} on ${host || 'this machine'} or read it from GitHub, so a start is likely to be refused with either choice. Choose another base branch, or create this one on GitHub.`
+          : `${e.message} A start is likely to be refused with either choice.`
+        onstate?.(null, next)
+      }
     } finally {
       if (mine === seq) reading = false
     }
@@ -56,7 +65,7 @@
 
   // A change of machine, folder or base forgets the answer; the question is asked when the person asks, or when a start's
   // own check answers, so opening a dialog never fetches GitHub by itself.
-  $effect(() => { void [agentId, dir, base]; key = ''; baseState = null; unreachable = false; reading = false })
+  $effect(() => { void [agentId, dir, base]; key = ''; baseState = null; unreachable = false; refused = ''; reading = false })
 
   const name = $derived(baseState?.base || base || 'the base branch')
   const relation = $derived(String(baseState?.relation ?? ''))
@@ -64,18 +73,21 @@
   const behind = $derived(relation === 'behind')
   const same = $derived(relation === 'same')
   const failed = $derived(relation === 'fetch_failed')
+  const absent = $derived(relation === 'ahead' && !baseState?.remote)
 
   // One line of plain fact under the choice, in words a person can act on.
   const line = $derived.by(() => {
     if (!reading && !baseState && !unreachable) return `Not compared with ${name} on GitHub yet.`
     if (reading) return `Asking ${host || 'the machine'} where ${name} stands against GitHub…`
+    if (refused) return refused
     if (unreachable || !worth(relation)) return 'This machine can’t check GitHub just now. Either choice still starts.'
     if (failed) return `Couldn’t reach GitHub from ${host || 'this machine'}, so its copy of ${name} may be out of date.`
     if (same) return `${name} on ${host || 'this machine'} is in step with GitHub.`
     if (behind) return `${name} on ${host || 'this machine'} is behind GitHub. GitHub’s latest has more.`
+    if (absent) return `GitHub has no ${name} yet, so there is no latest to start from. Choose This machine’s copy, or push the branch.`
     if (ahead) return `${name} on ${host || 'this machine'} has commits GitHub doesn’t have. Starting from GitHub’s latest would leave them out.`
     if (relation === 'no_local') return `This machine has no local ${name}; either choice starts from GitHub.`
-    return `This machine has no GitHub remote for ${name}. Either choice starts from its own copy.`
+    return `${host || 'This machine'} can’t compare ${name} with GitHub: the folder may have no GitHub remote, or the machine no GitHub sign-in. GitHub’s latest is then only what was last fetched, if anything. This machine’s copy always starts.`
   })
   const tone = $derived(reading ? 'reading' : (unreachable || failed) ? 'warn' : ahead ? 'warn' : same ? 'good' : 'plain')
 </script>

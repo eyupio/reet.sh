@@ -73,6 +73,10 @@ func WorkReport(o store.GafferOutcome, opts WorkReportOptions) string {
 		}
 		switch piece.State {
 		case "delivery_review":
+			if piece.Note == gafferOffNote {
+				b.WriteString("\n### Waiting for remote sessions\n" + gafferOffNote + "\n")
+				break
+			}
 			if piece.GafferUntil > 0 {
 				b.WriteString("\n### Waiting for GitHub's checks\nDelivery review. Gaffer decides when they finish; the person can decide now.\n")
 				break

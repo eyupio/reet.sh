@@ -234,7 +234,7 @@ func (s *Service) retryPipeline(uid int64, id, key string, revision int64, only 
 					row.State = "waiting"
 				}
 			}
-			row.Note, row.UpdatedAt, row.MergeHeldSince = "Trying again…", time.Now().UnixMilli(), 0
+			row.Note, row.UpdatedAt, row.MergeHeldSince, row.NoRoom = "Trying again…", time.Now().UnixMilli(), 0, false
 			if gone && row.State == "waiting" {
 				row.VM = nil
 			}
@@ -885,7 +885,18 @@ func (s *Service) sendPipelineBackAs(uid int64, id, key, kind, reason string, se
 		return store.GafferOutcome{}, invalid("back", "Say why it is being sent back, in up to 2,000 UTF-8 bytes of plain text.")
 	}
 	return s.sendPipelineBack(uid, id, key, kind, by, func(from string) string {
-		return "Sent back from the " + from + " stage. " + clipBytes(reason, 1500)
+		words := "Sent back from the " + from + " stage. " + clipBytes(reason, 1500)
+		o, err := s.store.GafferOutcomeFor(uid, id)
+		at := slices.IndexFunc(o.Sessions, func(row store.GafferOutcomeSession) bool { return row.Key == key })
+		if err != nil || at < 0 {
+			return words
+		}
+		// A merge that starts by itself, or has, is stopped at once: GitHub is not read first.
+		piece := o.Sessions[at]
+		if stagePushesNothing(kind) || piece.State != "ready_to_merge" && piece.Stage < len(piece.Stages) && piece.Stages[piece.Stage].Kind == "merge" {
+			return words
+		}
+		return withHeld(words, s.heldForSendBack(o, s.readDeliveryHead(context.Background(), o, piece, true), kind))
 	}, nil, nil, seen)
 }
 
@@ -937,7 +948,7 @@ func sendBackHistory(row store.GafferOutcomeSession) string {
 // StageSeen is the stage in hand a person was shown for a pipeline: its name
 // as StageInHand gives it and its index, which tells the parts of a split
 // stage apart. Index is -1 when only the name is known. Held is a person
-// shown a merge that had not started: only that is checked, not the stage.
+// shown a merge that had not started; with no Name, only that is checked, not the stage.
 type StageSeen struct {
 	Name  string
 	Index int
@@ -969,11 +980,11 @@ func (seen *StageSeen) moved(o store.GafferOutcome, piece store.GafferOutcomeSes
 	if seen == nil {
 		return nil
 	}
-	if seen.Held {
-		if HeldAtMerge(o, piece) {
-			return nil
-		}
+	if seen.Held && !HeldAtMerge(o, piece) {
 		return &SteeringRefused{"The merge is no longer waiting: it has started, or something else changed. Nothing was " + done + ". Look at the pipeline again."}
+	}
+	if seen.Held && seen.Name == "" {
+		return nil
 	}
 	if pieceYolo(o, piece) {
 		return &SteeringRefused{SteerYoloRefusal}
@@ -1029,7 +1040,8 @@ func mergeWanted(o store.GafferOutcome, row store.GafferOutcomeSession) bool {
 }
 
 // sendPipelineBack does the sending back. why is given the stage the pipeline
-// was at and returns what the agent of the stage done again is told.
+// was at and returns what the agent of the stage done again is told. It may
+// ask GitHub, so it is asked once, before the write.
 //
 // A delivery review's send-back gives check and record. check says whether
 // the pipeline is still the review the decision was made on: it is asked
@@ -1042,7 +1054,7 @@ func mergeWanted(o store.GafferOutcome, row store.GafferOutcomeSession) bool {
 // by says who sends it back (sentByPerson and the others). Every send-back is
 // counted and logged on the pipeline; past maxSendBacks only the person's
 // goes through, and anyone else's is refused with errSendBackLimit's words.
-func (s *Service) sendPipelineBack(uid int64, id, key, kind, by string, why func(from string) string, check func(row store.GafferOutcomeSession) error, record func(row *store.GafferOutcomeSession), seen *StageSeen) (store.GafferOutcome, error) {
+func (s *Service) sendPipelineBack(uid int64, id, key, kind, by string, why func(from string) string, check func(o store.GafferOutcome, row store.GafferOutcomeSession) error, record func(row *store.GafferOutcomeSession), seen *StageSeen) (store.GafferOutcome, error) {
 	o, err := s.store.GafferOutcomeFor(uid, id)
 	if err != nil {
 		return o, err
@@ -1067,7 +1079,7 @@ func (s *Service) sendPipelineBack(uid int64, id, key, kind, by string, why func
 	}
 	if piece != nil && check != nil {
 		// Decided or moved on meanwhile: nothing of the pipeline as it is now is touched.
-		if err := check(*piece); err != nil {
+		if err := check(o, *piece); err != nil {
 			return s.outcomeView(o), err
 		}
 	} else if piece != nil && piece.State == "delivery_review" {
@@ -1144,6 +1156,8 @@ func (s *Service) sendPipelineBack(uid int64, id, key, kind, by string, why func
 	found := false
 	var refused error
 	abandoned, leftConversation := "", ""
+	stopped := o.State == "stopped"
+	words := why(from)
 	held := s.stageWithUsage(uid, *piece)
 	if s.beforeBackWrite != nil {
 		s.beforeBackWrite()
@@ -1169,12 +1183,16 @@ func (s *Service) sendPipelineBack(uid int64, id, key, kind, by string, why func
 				return false
 			}
 			if check != nil {
-				if refused = check(*row); refused != nil {
+				if refused = check(*o, *row); refused != nil {
 					return false
 				}
-			} else if !HeldAtMerge(*o, *row) && (waits || o.State == "starting" && controllerHolds(row.State)) {
-				// Its merge was asked for, or another stage is starting: that is not undone here.
+			} else if row.SendBacks != piece.SendBacks || row.Stage != piece.Stage || row.SessionID != piece.SessionID || !HeldAtMerge(*o, *row) && (waits || o.State == "starting" && controllerHolds(row.State)) {
+				// Its merge was asked for, another stage is starting, or it was sent back, moved on or got a new session while GitHub was read: that is not undone here.
 				refused = invalid("back", "That pipeline has just moved on. Nothing was sent back. Look at it again.")
+				return false
+			} else if o.State == "stopped" && !stopped {
+				// Stopped while GitHub was read: the stop stands until the person asks for more after it.
+				refused = invalid("back", "This outcome was stopped while the pipeline was being sent back, so nothing was sent back. Send it back again if you still want that.")
 				return false
 			}
 			// After check (a replay is its own decision), before any change.
@@ -1204,7 +1222,7 @@ func (s *Service) sendPipelineBack(uid int64, id, key, kind, by string, why func
 				row.Stages[j] = store.GafferOutcomeStage{Kind: row.Stages[j].Kind, Name: row.Stages[j].Name, Prompt: row.Stages[j].Prompt, Tool: row.Stages[j].Tool, Model: row.Stages[j].Model, Effort: askedEffort(row.Stages[j]), Provider: row.Stages[j].Provider, Tier: row.Stages[j].Tier, TierWhy: row.Stages[j].TierWhy, TierWhyFrom: row.Stages[j].TierWhyFrom, TierFrom: row.Stages[j].TierFrom, TierHeld: row.Stages[j].TierHeld, FromCrew: row.Stages[j].FromCrew, Part: row.Stages[j].Part, Brief: row.Stages[j].Brief, SkillGuidance: row.Stages[j].SkillGuidance, Backup: row.Stages[j].Backup, More: row.Stages[j].More, First: row.Stages[j].First, Balanced: row.Stages[j].Balanced, Mode: row.Stages[j].Mode, State: "pending", RequestID: fresh[j]}
 				carryUsage(&row.Stages[j], prev)
 			}
-			row.Stages[target].SentBack = why(from)
+			row.Stages[target].SentBack = words
 			row.SendBacks++
 			row.SendBackLog = append(row.SendBackLog, store.GafferSendBack{By: by, Stage: kind, Reason: sendBackReason(row.Stages[target].SentBack), At: time.Now().UnixMilli()})
 			if extra := len(row.SendBackLog) - store.MaxGafferSendBackLog; extra > 0 {

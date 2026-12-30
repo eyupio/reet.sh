@@ -4,6 +4,7 @@ import (
 	"context"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -275,6 +276,54 @@ func TestGaffersSendBackDoesNotOverruleAStopMadeMeanwhile(t *testing.T) {
 func (r *outcomeRig) hourOver(t *testing.T, id string) {
 	t.Helper()
 	r.change(t, id, func(o *store.GafferOutcome) { o.Sessions[0].GafferUntil = time.Now().UnixMilli() })
+}
+
+// While remote sessions are off nobody decides the delivery, so it does not say that Gaffer waits for a check. On again, it
+// says what it did.
+func TestADeliveryGafferWaitedOnSaysThatGafferIsOff(t *testing.T) {
+	r, id, _, _ := waitingForChecks(t, "PENDING", store.GafferCrew{})
+	var off atomic.Bool
+	r.s.workerEnabled = func() bool { return !off.Load() }
+	note := driveStages(t, r, id, isWaiting).Note
+	shown := func() store.GafferOutcomeSession {
+		o, err := r.s.Outcome(r.p.UserID, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return o.Sessions[0]
+	}
+	// The work report says it too, and not that the person can decide.
+	report := func() string {
+		o, err := r.s.WorkReportOutcome(r.p.UserID, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return WorkReport(o, WorkReportOptions{})
+	}
+	off.Store(true)
+	if p := shown(); p.Note != gafferOffNote {
+		t.Fatalf("off: %q", p.Note)
+	}
+	if got := report(); strings.Count(got, "\n### Waiting") != 1 || !strings.Contains(got, "\n### Waiting for remote sessions\n"+gafferOffNote+"\n") {
+		t.Fatalf("off:\n%s", got)
+	}
+	off.Store(false)
+	if p := shown(); p.Note != note || p.GafferUntil == 0 {
+		t.Fatalf("on again: %+v", p)
+	}
+	off.Store(true)
+	r.hourOver(t, id)
+	r.s.decideUndecided(t.Context())
+	if p := shown(); p.Note != gafferOffNote || p.GafferUntil != 0 {
+		t.Fatalf("off past the hour: %+v", p)
+	}
+	if got := report(); strings.Count(got, "\n### Waiting") != 1 || !strings.Contains(got, "\n### Waiting for remote sessions\n") {
+		t.Fatalf("off past the hour:\n%s", got)
+	}
+	off.Store(false)
+	if p := r.looks(t, id, func(p store.GafferOutcomeSession) bool { return !isWaiting(p) }); !strings.Contains(p.Note, "did not finish within an hour") {
+		t.Fatalf("on again past the hour: %q", p.Note)
+	}
 }
 
 // Gaffer waits only where the end of a check leaves it something to do, and

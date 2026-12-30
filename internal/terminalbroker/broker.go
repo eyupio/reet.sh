@@ -1442,7 +1442,7 @@ func (b *Broker) CreateSessionReserved(ctx context.Context, uid int64, agent, re
 					return s, false, ErrLaunchFailed
 				case terminalproto.WorktreeRefused:
 					if op.Reason != "" {
-						return s, false, &WorktreeError{Reason: op.Reason, Detail: op.Detail}
+						return s, false, &WorktreeError{Reason: op.Reason, Detail: op.Detail, Base: in.Base}
 					}
 					return s, false, ErrWorktreeRefused
 				case terminalproto.Capacity:
@@ -1538,7 +1538,7 @@ func (b *Broker) CreateSessionReserved(ctx context.Context, uid int64, agent, re
 				refusal = ErrFolderGone
 			}
 		case terminalproto.WorktreeRefused:
-			refusal = &WorktreeError{Reason: r.Reason, Detail: r.Detail}
+			refusal = &WorktreeError{Reason: r.Reason, Detail: r.Detail, Base: in.Base}
 		case terminalproto.Capacity:
 			// The machine is at its cap of live sessions, terminals and
 			// chats together: said as the limit, not as a start that failed.

@@ -444,6 +444,7 @@ func TestAMergeMadeByHandAtReadyToMerge(t *testing.T) {
 	for name, c := range map[string]struct {
 		criteria, known, reworded bool
 		folder, head, state, want string
+		early                     bool
 	}{
 		"no criteria":                         {folder: fixedHead, head: fixedHead, state: "MERGED", want: "done"},
 		"no criteria, pull request known":     {known: true, folder: fixedHead, head: fixedHead, state: "MERGED", want: "done"},
@@ -451,7 +452,10 @@ func TestAMergeMadeByHandAtReadyToMerge(t *testing.T) {
 		"accepted, pull request known":        {criteria: true, known: true, folder: fixedHead, head: fixedHead, state: "MERGED", want: "done"},
 		"at a commit nobody accepted":         {criteria: true, folder: later, head: later, state: "MERGED", want: "delivery_review"},
 		"criteria reworded since":             {criteria: true, reworded: true, folder: fixedHead, head: fixedHead, state: "MERGED", want: "delivery_review"},
-		"merged at a commit it does not have": {criteria: true, folder: fixedHead, head: later, state: "MERGED", want: "ready_to_merge"},
+		"branch updated, then merged":         {criteria: true, folder: fixedHead, head: later, state: "MERGED", want: "delivery_review"},
+		"updated, then merged, no criteria":   {folder: fixedHead, head: later, state: "MERGED", want: "done"},
+		"merged before the work was done":     {criteria: true, folder: fixedHead, head: later, state: "MERGED", want: "ready_to_merge", early: true},
+		"accepted, its folder moved on since": {criteria: true, folder: later, head: fixedHead, state: "MERGED", want: "done"},
 		"still open":                          {criteria: true, folder: fixedHead, head: fixedHead, state: "OPEN", want: "ready_to_merge"},
 		"closed without merging":              {criteria: true, folder: fixedHead, head: fixedHead, state: "CLOSED", want: "ready_to_merge"},
 	} {
@@ -473,6 +477,19 @@ func TestAMergeMadeByHandAtReadyToMerge(t *testing.T) {
 				}
 			})
 			r.setWork(githubHas(c.folder, c.head, c.state))
+			if c.early {
+				r.setWork(func(dir string, github bool) (terminalproto.InspectResult, error) {
+					got, err := githubHas(c.folder, c.head, c.state)(dir, github)
+					if got.Pull != nil {
+						got.Pull.MergedAt -= time.Hour.Milliseconds()
+					}
+					return got, err
+				})
+			}
+			at := ""
+			if c.folder != c.head {
+				at = " It merged at " + c.head[:12] + ", which this pipeline's folder is not at"
+			}
 			log := recordAudit(r.s)
 			r.s.reconcileMerged(t.Context())
 			p := r.piece(t, id, func(p store.GafferOutcomeSession) bool { return p.State == c.want })
@@ -486,13 +503,51 @@ func TestAMergeMadeByHandAtReadyToMerge(t *testing.T) {
 					t.Fatalf("%+v, logged %v", p, log.lines())
 				}
 			case "delivery_review":
-				if p.DeliveryAccepted || p.Note != deliveryMergedUnreviewedNote || log.count("gaffer-pipeline-waiting-delivery") != 1 {
+				if p.DeliveryAccepted || !strings.HasPrefix(p.Note, deliveryMergedUnreviewedNote+at) || log.count("gaffer-pipeline-waiting-delivery") != 1 {
 					t.Fatalf("%+v, logged %v", p, log.lines())
 				}
 			default:
 				if p.Note != mergeWaitNote(p) || p.DeliveryAccepted != c.criteria || len(log.lines()) != 0 {
 					t.Fatalf("%+v, logged %v", p, log.lines())
 				}
+			}
+		})
+	}
+}
+
+// An approval given before reet knows the pull request's number asks GitHub first too: one already merged, at the commit
+// of the folder or at one GitHub made of it since, starts no merge session.
+func TestAnApprovalOfAMergeReetHasNotSeenStartsNoMerge(t *testing.T) {
+	for name, c := range map[string]struct {
+		criteria bool
+		head     string
+		want     string
+	}{
+		"accepted":                  {true, fixedHead, "done"},
+		"no criteria":               {false, fixedHead, "done"},
+		"accepted, branch updated":  {true, strings.Repeat("b", 40), "delivery_review"},
+		"no criteria, then updated": {false, strings.Repeat("b", 40), "done"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := outcomeFixture(t)
+			r.s.StartGoalSupervisor()
+			in := pipelineInput(r, false)
+			if c.criteria {
+				in = deliveryInput(r, false)
+			}
+			id, launches := toReadyToMerge(t, r, in)
+			// Only the approval looks: reconcileMerged would notice the merge first.
+			r.s.reconciling.Lock()
+			defer r.s.reconciling.Unlock()
+			r.setWork(githubHas(fixedHead, c.head, "MERGED"))
+			if p := mustOutcome(t, r, id).Sessions[0]; p.PullNumber != 0 {
+				t.Fatalf("the number is known: %+v", p)
+			}
+			r.approveMerge(t, id)
+			p := r.piece(t, id, func(p store.GafferOutcomeSession) bool { return p.State == c.want || p.State == "following" })
+			r.startsNothingMore(t, launches)
+			if p.State != c.want || p.MergeApproved && c.want != "done" {
+				t.Fatalf("%+v", p)
 			}
 		})
 	}
@@ -562,19 +617,22 @@ func TestAnApprovalDuringAHandMergeStartsNoMerge(t *testing.T) {
 }
 
 // A machine reads one GitHub view at a time, and a merge just approved needs it too: one pipeline at Ready to merge is
-// read a pass, the one read longest ago, and none again within checksEvery.
+// read a pass on each machine, the one read longest ago, and none again within checksEvery.
 func TestReadyPipelinesAreReadOneAPass(t *testing.T) {
 	asksGitHubEvery(t, time.Minute)
 	r := outcomeFixture(t)
+	var mu sync.Mutex
 	var read []string
 	r.setWork(func(dir string, github bool) (terminalproto.InspectResult, error) {
-		if github {
+		if mu.Lock(); github {
 			read = append(read, dir)
 		}
+		mu.Unlock()
 		return githubHas(fixedHead, fixedHead, "OPEN")(dir, github)
 	})
+	machine := r.starter.agent
 	ready := func(n string, state string) {
-		o, err := r.st.CreateGafferOutcomeFor(r.p.UserID, store.GafferOutcome{ID: strings.Repeat(n, 32), AgentID: r.starter.agent, ProjectID: r.project.ID, Sessions: []store.GafferOutcomeSession{{Key: "a", Title: "Part", WorkDir: "/work/" + n, Stages: []store.GafferOutcomeStage{{Kind: "merge"}}}}})
+		o, err := r.st.CreateGafferOutcomeFor(r.p.UserID, store.GafferOutcome{ID: strings.Repeat(n, 32), AgentID: machine, ProjectID: r.project.ID, Sessions: []store.GafferOutcomeSession{{Key: "a", Title: "Part", WorkDir: "/work/" + n, Stages: []store.GafferOutcomeStage{{Kind: "merge"}}}}})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -605,5 +663,14 @@ func TestReadyPipelinesAreReadOneAPass(t *testing.T) {
 	r.s.reconcileMerged(t.Context())
 	if !slices.Equal(read, []string{"/work/2"}) {
 		t.Fatalf("read %v, want the one read longest ago", read)
+	}
+	// Another machine's are read beside them, not after them.
+	machine = "another"
+	ready("5", "settled")
+	ready("6", "settled")
+	read = nil
+	r.s.reconcileMerged(t.Context())
+	if slices.Sort(read); len(read) != 2 || read[0] >= "/work/5" || read[1] < "/work/5" {
+		t.Fatalf("read %v, want one of each machine", read)
 	}
 }

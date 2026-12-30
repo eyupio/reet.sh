@@ -115,9 +115,9 @@ func (s *Service) prepareVM(ctx context.Context, o store.GafferOutcome, item sto
 	if free, known := vms.Free(uid, o.AgentID); known && free < 1 && !placed {
 		s.vmMake.Unlock()
 		// Its turn on the machine is given back: the pipeline that frees a VM may be waiting for one.
-		if item.Note != noPlace || item.Place != "" {
+		if item.Note != noPlace || item.Place != "" || !item.NoRoom {
 			if _, err := s.outcomeStep(uid, o.ID, setUnlessStopped(item, item.State, noPlace, &wrote, func(row *store.GafferOutcomeSession) {
-				row.Place = ""
+				row.Place, row.NoRoom = "", true
 				if idle != nil {
 					row.VM = idle
 				}

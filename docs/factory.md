@@ -23,7 +23,8 @@ To carry an opening prompt across from an agent session, choose **deliver it as 
 Your words and project go with you. You can also start from a saved template.
 You can use **Back to pipeline** from Confirm to
 change the plan. If you return to the first step, **Resume pipeline edits** restores your work while the source
-and project are unchanged. The draft lives in the open page. Refreshing starts a fresh review and never starts work.
+and project are unchanged. The draft lives in the open page. Refreshing starts a fresh review and never starts work;
+the browser asks first, also when only the outcome, your task or a pasted work order is written or an image is attached.
 Adding to an existing outcome keeps its own decision and approval settings.
 
 

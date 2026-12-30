@@ -4,6 +4,8 @@
   import { MediaQuery } from 'svelte/reactivity'
   import { lockedStatus, runningLine, runningOnMachine } from './machineLock'
   import { vmsOf, vmUse, type VMLimits } from './vmHost'
+  import { takeForm } from './startBack.svelte'
+  import type { StartAgain } from './terminal/actOnStart.svelte'
   import { LOCKED_SENTENCE, cardReadiness, folderProjectList, terminalMachines, terminalSessions, startHref, type FolderProject, type HealthResponse, type SessionStart, type TerminalMachine, type TerminalSession } from './terminal/api'
   import { openTerminalHref } from './terminal/openTerminal'
   import StartAgentDialog from './StartAgentDialog.svelte'
@@ -327,14 +329,20 @@
   let terminalsFailed = $state(false)
   // The live sessions, read beside the machines: a lock does not stop them, so a locked card says how many are running.
   let liveSessions = $state<TerminalSession[]>()
-  let startAgent = $state<{ agent: string; opener: HTMLElement | null } | null>(null)
+  let startAgent = $state<{ agent: string; opener: HTMLElement | null; again?: StartAgain } | null>(null)
   // The folder projects the machine's Start an agent offers, so it asks for the same project choice as every other entry
   // point. Read when the dialog opens; a failed read leaves only the explicit "No project" folder path.
   let folderProjects = $state<FolderProject[]>([])
   async function beginStart(agent: string, opener: HTMLElement) {
     startAgent = { agent, opener }
-    try { folderProjects = (await folderProjectList()).projects } catch { /* the folder path is still available */ }
+    await readProjects()
   }
+  async function readProjects() { try { folderProjects = (await folderProjectList()).projects } catch { /* the folder path is still available */ } }
+  // Back from Factory opens the form as it was left. Its project is among those read first, so it opens with it chosen.
+  $effect(() => {
+    const form = terminalAccess && terminals ? takeForm() : undefined
+    if (form) void readProjects().then(() => { startAgent ??= { agent: form.again.form.agentId, opener: form.opener, again: form.again } })
+  })
   onMount(() => {
     if (!terminalAccess) return
     const abort = new AbortController()
@@ -748,7 +756,7 @@
 {/if}
 {#if cleanup}<DiskCleanupReview health={health.machines.find(item => item.agentId === cleanup?.agent)} now={health.serverNow + healthElapsed} agent={cleanup.agent} host={cleanup.host} {timeZone} {dateFormat} onclose={closeCleanup} />{/if}
 
-{#if startAgent && terminalAccess && terminals}<StartAgentDialog machines={terminals} snapshot={snapshot.machines ?? []} projects={folderProjects} initialAgent={startAgent.agent} opener={startAgent.opener} {onworkorder} onstarted={agentStarted} onleavefailed={agentLeaveFailed} onaddmachine={addFromStart(startAgent)} {onsignedout} onclose={() => void startClosed()} />{/if}
+{#if startAgent && terminalAccess && terminals}<StartAgentDialog machines={terminals} snapshot={snapshot.machines ?? []} projects={folderProjects} initialAgent={startAgent.agent} again={startAgent.again} opener={startAgent.opener} {onworkorder} onstarted={agentStarted} onleavefailed={agentLeaveFailed} onaddmachine={addFromStart(startAgent)} {onsignedout} onclose={() => void startClosed()} />{/if}
 
 {#if commandsFor}
   <MachineCommands

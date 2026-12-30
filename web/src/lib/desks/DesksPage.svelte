@@ -119,7 +119,8 @@
     const timer = setInterval(poll, POLL_MS), sampleTimer = setInterval(tickHealth, 1000)
     const foreground = () => { poll(); tickHealth(); void loadHealth() }
     document.addEventListener('visibilitychange', foreground)
-    const back = () => { route = parse(); deciding = false }
+    // Forward to Factory goes from a desk that stands as it is until the page changes, with a form open on it.
+    const back = () => { if (location.pathname === '/factory') return; route = parse(); deciding = false }
     addEventListener('popstate', back)
     return () => { clearInterval(timer); clearInterval(sampleTimer); document.removeEventListener('visibilitychange', foreground); removeEventListener('popstate', back); life.abort() }
   })

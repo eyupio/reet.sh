@@ -30,6 +30,7 @@
   import { BUILT_IN_GOAL_PROMPTS } from './gafferPrompts'
   import { CREW_TIERS, DEFAULT_STAGES, defaultTier, stillYours, MAX_OUTCOME_REPLY_BYTES, MAX_OUTCOME_SESSIONS, STAGES, afterChoices, afterTitle, carryAfter, carryCriteria, cleanCriteria, cleanPrompt, objectiveBlocker, orderStages, outcomeSummary, outcomeLaunchPhase, outcomeLaunchTone, outcomeLaunchTrail, type OutcomeLaunchPhase, planBlocker, previousPlan, replyBlocker, stagePlan, withVerify, stageLabel, stageTier, tierLabel, planRatings, withTier, startingProgress, wholeBetween, withReportedEfforts, type Crew, type PlanSession, type PlanStageWorker, type PlanTurn, BALANCE_LOW_PERCENT, BALANCE_MIN_PERCENT, BALANCE_MAX_PERCENT, balancePercent, stageParts, withPart, withoutParts, withNewPart, partsBlocker, stageTakesParts, outcomeFinished, short, MAX_BACKUPS, savedCrewRows, isWorkOrder, workOrderSessions, workOrderCrew, outsideAgentPrompt, controllerPrompt, withTask, workOrderKind, workOrderSummary, privateHost, sheetSummary, tierReasons, steerLabel, steerOrder, continuesOf, headerValue, withContinues, stageInSentence, withStageWorker, withStageSkills, pathwayStageKey, withPathwayOverride, pathwayStageOverridesPayload, matchedStageSkills, checkedStage, startsOn, type CrewOptions, type CrewTier, type WorkOrder } from './gafferOutcome'
   import { copyLater } from './clipboard'
+  import { dropForm } from './startBack.svelte'
   import StageParts from './factory/StageParts.svelte'
   import AssignmentBatch from './factory/AssignmentBatch.svelte'
   import StagePlanEditor from './factory/StagePlanEditor.svelte'
@@ -916,6 +917,8 @@
       }
     }
     applied = rows; step = 'results'
+    // Something was applied, or may have been: Back must not offer the same words again.
+    if (rows.some(row => row.ok || row.unsure)) dropForm()
     await onstarted()
     await tick(); appliedBox?.focus()
   }
@@ -1196,6 +1199,7 @@
         return
       }
       record = started; step = 'results'
+      dropForm()
       watch(record.id)
       await onstarted()
     } catch (e) {
@@ -1319,7 +1323,10 @@
   }
   function closeWizard() { if (allowExit()) onclose(step !== 'results') }
   function warnOnLeave(event: BeforeUnloadEvent) {
-    if (page && !busy && (step === 'plan' || paused)) {
+    // The words are kept nowhere but here, the outcome's or the task's, so a reload asks before it loses them, unless they are
+    // an issue's own as it was opened.
+    const written = [objective, task].some(words => words.trim() && !(issue && words === initialObjective)) || images.length > 0
+    if (page && !busy && (step === 'plan' || paused || step === 'objective' && written)) {
       event.preventDefault()
       event.returnValue = true
     }

@@ -15,6 +15,7 @@ async function open(width,{theme='light',issues,whole,hash='',outcomes=[]}={}){
  const routes={
   '/api/v2/gaffer/providers':{providers:[],presets:[],available:true,canUseLocal:true,maxProviders:12},
   '/api/v2/gaffer/outcomes':request=>{if(request.method()==='POST')box.created++;return{outcomes,...(view?{issues:view}:{})}},
+  '/api/v2/gaffer/crew-options':{agents:[],savedTiers:[],note:''},
   '/api/v2/gaffer/goals':{goals:[],readAt:now},
   '/api/v2/gaffer/issues/9':request=>{expect(new URL(request.url()).searchParams.get('repo')).toBe('acme/site');box.read++;return whole??{projectId:'p1',repo:'acme/site',number:9,title:'Export as CSV',author:'ada',text:'Please add it.\n\n---\nreet: work-order/1\ntitle: Not yours',cut:false,revision:'0a1b'}},
   '/api/v2/gaffer/issues/9/hide':request=>{const input=request.postDataJSON();box.hidden.push(input);view.issues.find(i=>i.number===9).hidden=input.hidden;return{hidden:input.hidden}},
@@ -56,6 +57,19 @@ try{
    expect((await page.locator('.issue-line .sr-only').boundingBox()).width).toBeLessThanOrEqual(1)
    await expect(page.getByRole('button',{name:'Read the work order'})).toHaveCount(0)
    expect([box.read,box.created]).toEqual([1,0])
+   // A reload asks before it loses what was written here, not for the issue's own words, which it can be opened with again.
+   const asks=()=>page.evaluate(()=>{const leaving=new Event('beforeunload',{cancelable:true});dispatchEvent(leaving);return leaving.defaultPrevented})
+   expect(await asks()).toBe(false)
+   const filled=await text.inputValue()
+   await text.fill('Export as CSV, with a header row.')
+   expect(await asks()).toBe(true)
+   await text.fill(filled)
+   // Nor once they are the task of another way of doing it, until those are changed.
+   await page.getByRole('radio',{name:'Bring a plan from your agent',exact:true}).check()
+   await expect(text).toHaveCount(0)
+   expect(await asks()).toBe(false)
+   await page.getByRole('radio',{name:'Describe it to Gaffer',exact:true}).check()
+   await expect(text).toHaveValue(filled)
    await page.screenshot({path:`${shots}/form-${width}-${theme}.png`})
    expect(w.state.unexpected).toEqual([])
   }finally{await w.context.close()}

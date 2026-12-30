@@ -30,6 +30,8 @@
  import { projectSlug } from './launchBar'
  import { isWorkOrder } from './gafferOutcome'
  import WorkOrderOffer from './WorkOrderOffer.svelte'
+ import SessionComposer from './home/SessionComposer.svelte'
+ import { leaveForm } from './startBack.svelte'
  import { chatNeedsTrust, chatToolName, chatTrustText, structuredAgent } from './terminal/api'
  import { approvalsLine } from './launch/yoloWording'
  import StartPlan from './StartPlan.svelte'
@@ -50,7 +52,12 @@
  // Start an agent on one machine or in a new reet microVM there. One screen, one press, which posts one start: the server
  // makes the microVM, clones and starts the session, and the start has a page of its own. The form names a tool id, a model, a
  // folder and a prompt; the machine decides the program and its flags. Nothing here is kept in browser storage or the URL, and
- // the prompt lives only in this component: it is cleared when the dialog closes.
+ // the prompt is cleared when the dialog closes: only a form left for Factory is held for Back, in the page's memory (startBack).
+ type AccountDefaults = { defaultTool?: string; defaultModel?: string; defaultEffort?: string; defaultClineSource?: string; defaultBaseBranch?: string; worktreesByDefault?: boolean; pullLatestByDefault?: boolean }
+ /** What a form left for Factory had that its start would not say: the Project and Folder fields as they stood, which may be on
+  *  nothing yet, what the person chose themselves (`tool` is '' for none), and the defaults that the rest came from. */
+ type Left = { project: string; folder: string; tool: string; model: boolean; effort: boolean; source: boolean; session: boolean; onMachine: boolean
+  projectData: FolderProject | null; accountDefaults: AccountDefaults | null; favourites: ModelFavourite[]; efforts: Record<string, string> }
  // opener is the element the person pressed to open this, which gets focus back on close.
  let { machines, snapshot, projects = [], initialAgent = '', projectId = '', initialPrompt = '', again, opener = null, vms = true, terminalFirst = false, delivery = false, onhandoff, onworkorder, onstarted, onleavefailed, onaddmachine, onsignedout, onclose }: {
   /** The machines from /api/v2/terminal/machines, with their readiness and launch capabilities. */
@@ -71,13 +78,14 @@
   /** A start that did not come to a session, to be set up again and started in its place: what it was asked with, its pictures
    *  and how many of them are gone, the messages that wait with it, and its id. `typed` is text for it that was not sent. Given
    *  once: what the form opens with is its. A start on a microVM needs that one among `machines`. */
-  again?: { form: StartForm; images: File[]; lost: number; messages: { id: string; text: string }[]; old: string; typed?: string }
+  again?: { form: StartForm; images: File[]; lost: number; messages: { id: string; text: string }[]; old: string; typed?: string; left?: Left }
   /** Whether this account can hand work to Factory, for Deliver it as a reviewed change and a pasted work order. */
   delivery?: boolean
   /** Takes the prompt and project elsewhere instead of starting: to Save for later, or to Factory. The dialog closes
-   *  first. Without it the dialog offers neither. */
+   *  first. */
   onhandoff?: (to: 'later' | 'factory', prompt: string, projectId: string) => void
-  /** Takes a pasted work order, and the project, to Factory's review, from a page that offers no other hand-off. */
+  /** Takes the prompt and project to Factory, from a page without the backlog's board: Save for later is then asked for
+   *  here. Without this or `onhandoff` the dialog offers neither. */
   onworkorder?: (prompt: string, projectId: string) => void
   opener?: HTMLElement | null
   /** Whether a start may be in a VM. A page that shows sessions on its machines only (a desk) says no. */
@@ -102,14 +110,15 @@
  const OTHER = '\u0000other', TYPED = '\u0000typed', NO_PROJECT = '\u0000folder', GITHUB = '\u0000github'
  let form = $state<HTMLFormElement>(), projectSelect = $state<HTMLSelectElement>(), machineSelect = $state<HTMLSelectElement>(), modelButton = $state<HTMLButtonElement>(), effortSelect = $state<HTMLSelectElement>()
  let startButton = $state<HTMLButtonElement>()
- // What a start was asked with counts as the person's own choices, so that nothing that is read later replaces one.
- const before = untrack(() => again), was = before?.form
+ // What a start was asked with counts as the person's own choices, so that nothing that is read later replaces one. A form that
+ // was only left has its own word of which are.
+ const before = untrack(() => again), was = before?.form, left = before?.left
  // The project is a required choice. An action that starts from a project opens with it already chosen; every other
  // opening starts on the placeholder, and "No project" is an explicit choice that reveals the folder fields.
  // svelte-ignore state_referenced_locally
  const openingProject = projects.find(p => p.id === (was?.projectId || projectId))
  // svelte-ignore state_referenced_locally
- let projectSel = $state(was ? was.projectId || (was.repo ? GITHUB : NO_PROJECT) : projectId)
+ let projectSel = $state(left ? left.project : was ? was.projectId || (was.repo ? GITHUB : NO_PROJECT) : projectId)
  // A repository picked From GitHub that turns out to be a project there, though the page did not know it: the start that
  // follows is an ordinary start on that project.
  let added = $state<FolderProject[]>([])
@@ -132,9 +141,9 @@
  const ghProblem = $derived(githubVisible && ghLeft && ghRepo.trim() !== '' && !ghParsed ? 'Write the repository as owner/name, or paste its github.com link.' : '')
  // A folder that its machine did not report was typed, and can be mended.
  // svelte-ignore state_referenced_locally
- const wasTyped = !!was?.dir && projectSel === NO_PROJECT && !folderChoices(machines.find(m => m.agentId === was.agentId), snapshot).some(f => f.path === was.dir)
+ const wasTyped = left ? left.folder === TYPED : !!was?.dir && projectSel === NO_PROJECT && !folderChoices(machines.find(m => m.agentId === was.agentId), snapshot).some(f => f.path === was.dir)
  // svelte-ignore state_referenced_locally
- let tool = $state(was?.tool ?? ''), modelChoice = $state(was?.model ?? ''), modelOther = $state(''), effort = $state(was?.effort ?? ''), folderChoice = $state(wasTyped ? TYPED : projectSel === NO_PROJECT && was?.dir || ''), typedDir = $state(wasTyped ? was.dir : ''), prompt = $state(was?.prompt ?? initialPrompt), structured = $state(!!was?.structured), sessionTouched = $state(!!was)
+ let tool = $state(was?.tool ?? ''), modelChoice = $state(was?.model ?? ''), modelOther = $state(''), effort = $state(was?.effort ?? ''), folderChoice = $state(wasTyped ? TYPED : projectSel === NO_PROJECT && was?.dir || ''), typedDir = $state(wasTyped ? was!.dir : ''), prompt = $state(was?.prompt ?? initialPrompt), structured = $state(!!was?.structured), sessionTouched = $state(left ? left.session : !!was)
  // The machine's live folder browser, opened from the Folder field. It is one browse session per dialog (the machine
  // answers a second request at once otherwise), and nothing about it is kept once the dialog closes.
  let browseOpen = $state(false)
@@ -146,12 +155,12 @@
  let attachments = $state<Attachment[]>((before?.images ?? []).map(attached)), lost = $state(before?.lost ?? 0)
  // An agent, model or thinking level the person chose survives a late project/profile/favourite read for the same agent.
  // svelte-ignore state_referenced_locally
- let explicitTool = $state(was?.tool || (CATALOGUE.some(agent => agent.id === initialAgent) ? initialAgent : ''))
- let explicitModel = $state(!!was), explicitEffort = $state(!!was)
+ let explicitTool = $state(left ? left.tool : was?.tool || (CATALOGUE.some(agent => agent.id === initialAgent) ? initialAgent : ''))
+ let explicitModel = $state(left ? left.model : !!was), explicitEffort = $state(left ? left.effort : !!was)
  // A thinking level the chat could not take, set aside so a switch back to the TUI can restore it.
  let heldEffort = ''
  // The Cline billing source: the person's own choice (an empty one is Cline's own), kept apart from the saved default.
- let sourceChoice = $state(was?.provider ?? ''), explicitSource = $state(!!was)
+ let sourceChoice = $state(was?.provider ?? ''), explicitSource = $state(left ? left.source : !!was)
  let attempted = $state(false), busy = $state(false), message = $state(''), failed = $state(false)
  // The status line holds an attempt's validation message only until the person edits a field: it never outlives the mistake it named.
  let invalidMessage = false
@@ -175,16 +184,16 @@
  const life = new AbortController()
 
  // The project's own defaults (read once) and the account's: resolved with the catalogue's agent gate, never as a list read.
- let projectData = $state<FolderProject | null>(null)
- let accountDefaults = $state<{ defaultTool?: string; defaultModel?: string; defaultEffort?: string; defaultClineSource?: string; defaultBaseBranch?: string; worktreesByDefault?: boolean; pullLatestByDefault?: boolean } | null>(null)
+ let projectData = $state<FolderProject | null>(left?.projectData ?? null)
+ let accountDefaults = $state<AccountDefaults | null>(left?.accountDefaults ?? null)
  // The person's answer for this one start, or null to use the project's setting, then the account's.
  let latestOverride = $state<boolean | null>(was?.pullLatest ?? null)
  // What the latest-code control last read, so the start's own question reuses it instead of fetching twice.
  let latestState = $state<BaseState | null>(null), latestStateKey = $state('')
  // Favourites and the chosen machine's list are helpers only: a failed read changes the status line and nothing else.
- let favourites = $state<ModelFavourite[]>([])
+ let favourites = $state<ModelFavourite[]>(left?.favourites ?? [])
  let favouriteNote = $state('')
- let efforts = $state<Record<string, string>>({})
+ let efforts = $state<Record<string, string>>(left?.efforts ?? {})
  const favs = createFavouriteModels({ signal: life.signal, list: () => favourites, setList: next => { favourites = next }, setNote: note => { favouriteNote = note }, onsignedout: e => onsignedout?.(e), apply: answer => { favourites = answer.favourites ?? []; efforts = answer.efforts ?? efforts } })
  type ModelRead = { key: string; loading: boolean; machine: MachineModels | null; error: string }
  let modelList = $state<ModelRead>({ key: '', loading: false, machine: null, error: '' })
@@ -192,7 +201,7 @@
 
  const machine = $derived(machines.find(m => m.agentId === agentId))
  // Where the session runs: in a fresh VM unless the person says otherwise, wherever the machine offers one.
- let onMachine = $state(!!was && !was.inVM)
+ let onMachine = $state(left ? left.onMachine : !!was && !was.inVM)
  // The repository on GitHub of a saved project, which a VM clones for itself: where reet cloned it from, or what its
  // machine reported of the folder.
  const projectRepo = $derived(pickedProject?.origin || pickedProject?.remote || '')
@@ -222,7 +231,7 @@
  const savedInVM = $derived(inVM && !githubVisible)
  const choices = $derived(toolChoices(machine))
  // The machine's first agent stands in for one that it does not have, but not for the one the form was filled in with.
- const standIn = $derived(was && explicitTool === was.tool ? '' : choices.find(c => c.available)?.id ?? '')
+ const standIn = $derived(was?.tool && explicitTool === was.tool ? '' : choices.find(c => c.available)?.id ?? '')
  // While a request is held or its outcome unknown, the tool is the one it asked for: a machine-list refresh can't change it.
  const chosenTool = $derived(operation ? operation.ask.tool : choices.find(c => c.id === tool && c.available)?.id ?? standIn)
  // What the chosen machine last said of its agents' sign-ins, so a start that the agent would refuse for want of one can
@@ -748,7 +757,8 @@
  async function loadProject(id: string) {
   // The newest selection owns projectData: an earlier read that finishes late, or after "No project", is ignored.
   const seq = ++projectReadSeq
-  projectData = null
+  // The same project's stands until it is read again: a form that came back would lose the choices that go with its agent.
+  if (projectData?.id !== id) projectData = null
   if (!id) return
   try {
    const next = await getFolderProject(id, life.signal)
@@ -756,7 +766,6 @@
   } catch (e) {
    if (seq !== projectReadSeq) return
    if (!life.signal.aborted && (e instanceof UnauthorizedError || e instanceof TerminalError && e.status === 401)) onsignedout?.(new UnauthorizedError())
-   else if (!life.signal.aborted) projectData = null
   }
  }
  async function loadAccount() {
@@ -766,7 +775,6 @@
    accountDefaults = { defaultTool: answer.profile.defaultTool, defaultModel: answer.profile.defaultModel, defaultEffort: answer.profile.defaultEffort, defaultClineSource: answer.profile.defaultClineSource, defaultBaseBranch: answer.profile.defaultBaseBranch, worktreesByDefault: answer.profile.worktreesByDefault, pullLatestByDefault: answer.profile.pullLatestByDefault }
   } catch (e) {
    if (!life.signal.aborted && e instanceof UnauthorizedError) onsignedout?.(e)
-   else if (!life.signal.aborted) accountDefaults = null
   }
  }
 
@@ -783,14 +791,43 @@
  // While a request is in flight the dialog stays: closing would forget a start that may still happen. The 15-second abort ends the wait.
  function close() { if (busy) return; shutdown(true); onclose() }
  // The person's words and project go on to another way of working; shutdown clears the prompt, so they are read first.
- function handoff(to: 'later' | 'factory') {
-  const hand = onhandoff ?? (onworkorder && ((_: string, prompt: string, projectId: string) => onworkorder(prompt, projectId)))
-  if (busy || !hand) return
-  const text = prompt, project = pickedProject?.id ?? ''
+ function handoff(to: 'later' | 'factory', text = prompt, project = pickedProject?.id ?? '', at = location.pathname) {
+  if (busy) return
+  if (to === 'later' && !onhandoff) { message = ''; saving = true; return }
+  const hand = onhandoff ?? ((_: string, prompt: string, projectId: string) => onworkorder?.(prompt, projectId))
+  if (to === 'factory') leaveForm(filledIn(), opener, at)
   shutdown(false); hand(to, text, project); onclose()
  }
+ // What the form has now, for Back from Factory. YOLO and trust are asked for again, as they are never remembered.
+ function filledIn(): NonNullable<typeof again> {
+  return { images: attachments.map(item => item.file), lost, messages: before?.messages ?? [], old: before?.old ?? '', typed: before?.typed,
+   left: { project: projectSel, folder: folderChoice, tool: explicitTool, model: explicitModel, effort: explicitEffort, source: explicitSource, session: sessionTouched, onMachine, projectData, accountDefaults, favourites, efforts }, form: {
+   title: was?.title ?? '', agentId, projectId: pickedProject?.id ?? '', repo: githubVisible ? ghRepo : projectRepo, dir, inVM, from, keptVM: kept,
+   tool: chosenTool, structured, model, effort, provider: sourceChoice, pullLatest: latestOverride ?? undefined, with: withChosen.map(p => ({ projectId: p.id, label: withPicks[p.id]! })), prompt, yolo: false, trust: false } }
+ }
+ // The browser's Forward to Factory leaves the form for Back too. One that came back from there goes on as pressing its button
+ // does, with the words and project it has now; any other leaves what was last sent there. One whose start may have begun is
+ // not opened again: it would start a second agent.
+ function movedOn() {
+  if (location.pathname !== '/factory' || busy) return
+  if (left && !operation && history.state?.fromHome && new URLSearchParams(location.search).get('outcome') === '1') { handoff('factory', undefined, undefined, openedAt); return }
+  if (!operation) leaveForm(filledIn(), opener, openedAt)
+  shutdown(false); onclose()
+ }
+ const openedAt = location.pathname
+ // Save for later on a page without the board: the backlog's own composer, over the form. Leaving it goes back to the form.
+ let saving = $state(false), saved = $state('')
+ async function backToPrompt() { saving = false; await tick(); promptInput?.focus() }
+ // A work order from there goes to Factory by way of the form, so Back has its words and project too.
+ async function orderFromLater(words: string, to: string) {
+  saving = false; prompt = words
+  if (to !== (pickedProject?.id ?? '')) { pickProject(to); await tick() }
+  handoff('factory', words, to)
+ }
+ function savedLater() { prompt = ''; failed = false; message = saved = 'Saved to your backlog, on the board on Home.'; invalidMessage = true; void backToPrompt() }
  // Another agent's work order pasted here would start as an ordinary prompt; Factory reads it and opens its plan instead.
- const workOrder = $derived((onhandoff ? delivery : !!onworkorder) && isWorkOrder(prompt))
+ const toFactory = $derived(onhandoff ? delivery : !!onworkorder)
+ const workOrder = $derived(toFactory && isWorkOrder(prompt))
  // Offered, the work order line stands in for the prompt's own error (a work order starts with a dash), saying where it goes instead.
  const offerOrder = $derived(workOrder && !attachments.length && !locked)
  // The hand-off is read before onclose: a parent may derive it from the state that onclose clears.
@@ -925,7 +962,7 @@
  /** Lets go of the start before, whose place the new one has. What its chat did not take for certain of what was held is
   *  returned, and is its draft. A terminal takes none, so what is held then stays where it is. */
  async function takeOver(begun: SessionStart): Promise<string> {
-  if (!before || !begun.structured && heldText.length) return ''
+  if (!before?.old || !begun.structured && heldText.length) return ''
   let given = 0
   try {
    for (const { id, text } of before.messages) {
@@ -1126,6 +1163,7 @@
 {#snippet newVM()}<button type="button" class="linklike new-vm" onclick={useNewVM}>Use a new microVM</button>{/snippet}
 {#snippet leftOut()}{#if withLeft}<p class="hint left-out" role="status"><span aria-hidden="true">!</span> {withLeft === 1 ? 'A linked project from before is not offered here, so it is left out.' : `${withLeft} linked projects from before are not offered here, so they are left out.`}</p>{/if}{/snippet}
 
+<svelte:window onpopstate={movedOn} />
 <LaunchPage title="Start an agent" onback={close} {busy}>
  <form class="sheet" bind:this={form} oninput={edited} onsubmit={(event) => { event.preventDefault(); void start() }}>
   <!-- While everything is locked there is nothing to tab to in here, so the scrolling part takes focus itself and can be read. -->
@@ -1315,9 +1353,9 @@
     {#if imageReason}<p class="reason" id={`${id}-image-error`}>{imageReason}</p>{/if}
     {#if promptError && !offerOrder}<p class="reason" id={`${id}-prompt-error`}>{promptError}</p>{/if}
     {#if lackingNamed.length && machine && chosenTool}<p class="hint missing-skills" role="status" data-missing-skills><span aria-hidden="true">!</span> {machine.host} does not have these skills for {toolName(chosenTool)} yet: {lackingNamed.join(', ')}. The agent will not find them.</p>{/if}
-    {#if (onhandoff || offerOrder) && !attachments.length && !locked}
+    {#if (onhandoff || onworkorder) && !attachments.length && !locked}
      {#if offerOrder}<WorkOrderOffer id={promptError ? `${id}-prompt-error` : undefined} onreview={() => handoff('factory')} />
-     {:else}<p class="hint handoff">Not ready to start? <button type="button" class="linklike" onclick={() => handoff('later')}>Save for later</button>{#if delivery}{' '}or <button type="button" class="linklike" onclick={() => handoff('factory')}>deliver it as a reviewed change</button>{/if}. Your prompt and project go with it.</p>{/if}
+     {:else}<p class="hint handoff">Not ready to start? <button type="button" class="linklike" onclick={() => handoff('later')}>Save for later</button>{#if toFactory}{' '}or <button type="button" class="linklike" onclick={() => handoff('factory')}>deliver it as a reviewed change</button>{/if}. Your prompt and project go with it.</p>{/if}
     {/if}
    </div>
 
@@ -1346,7 +1384,7 @@
   <footer class="launch-foot">
    <div class="launch-say"><StartPlan steps={plan} /></div>
    <div class="launch-actions">
-   <p class="status" class:bad={failed} role="status" aria-live="polite" aria-atomic="true">{#if message}<Sentence text={message} />{#if message === restarted}{' '}<a href="/sessions?view=terminal" target="_blank" rel="noopener">Open Sessions<span class="vh"> (opens in a new tab)</span></a>{/if}{/if}</p>
+   <p class="status" class:bad={failed} role="status" aria-live="polite" aria-atomic="true">{#if message}<Sentence text={message} />{#if message === restarted}{' '}<a href="/sessions?view=terminal" target="_blank" rel="noopener">Open Sessions<span class="vh"> (opens in a new tab)</span></a>{:else if message === saved}{' '}<a href="/">Open Home</a>{/if}{/if}</p>
    <button type="button" class="btn quiet" disabled={busy} onclick={close}>Cancel</button>
    <button class="btn primary" type="submit" disabled={busy || sending || (!operation && (!!projectBlocked || !!blocked || !!imageReason))} aria-busy={busy || sending} bind:this={startButton}>{busy || sending ? 'Starting…' : operation ? 'Try the same request again' : 'Start'}</button>
    </div>
@@ -1357,6 +1395,9 @@
  {/if}
  {#if yoloOpen && machine}
   <YoloDialog gates={yoloGateList} tool={chosenTool} {structured} machine={inVM ? `a ${kept ? '' : 'new '}reet microVM on ${machine.host}` : machine.host} oncancel={cancelYolo} onstart={startYolo} />
+ {/if}
+ {#if saving}
+  <SessionComposer {projects} {machines} profile={accountDefaults ?? {}} initialProject={pickedProject?.id ?? ''} initialPrompt={prompt} onworkorder={onworkorder && ((words, to) => void orderFromLater(words, to))} onsaved={savedLater} onclose={() => void backToPrompt()} onerror={(e) => { if (e instanceof TerminalError && e.status === 401) onsignedout?.(e) }} {onsignedout} />
  {/if}
  {#if skillOpen}
   <SkillPromptPicker opener={skillButton ?? null} sheet={touch} missing={lacking} where={lackingWhere} oninsert={useSkill} onclose={() => { skillOpen = false }} />

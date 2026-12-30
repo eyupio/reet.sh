@@ -209,6 +209,17 @@ try {
       expect(new URL(page.url()).search).toBe('?outcome=1&project=p1')
       await page.keyboard.press('Escape')
       await expect(outcome).toHaveCount(0)
+      // The form is there again as it was left, and closing it leaves nothing for the next visit to Factory to bring back.
+      await expect(agent.getByLabel('Opening prompt')).toHaveValue('Fix the failing retry test and run the suite.')
+      await expect(agent.getByLabel('Project', { exact: true })).toHaveValue('p1')
+      await expect(agent.locator(':focus')).toHaveCount(1)
+      await agent.getByRole('button', { name: 'Cancel', exact: true }).click()
+      await workbench(page).getByRole('button', { name: 'Deliver a change', exact: true }).click()
+      await expect(outcome).toBeVisible()
+      await page.keyboard.press('Escape')
+      await expect(outcome).toHaveCount(0)
+      await expect(workbench(page)).toBeVisible()
+      await expect(agent).toHaveCount(0)
 
       // A work order pasted as the prompt is offered to Factory's review, word for word, instead of starting as a prompt.
       const order = '---\nreet: work-order/1\ntitle: Retry test\n---\nFix the failing retry test.'
@@ -222,6 +233,7 @@ try {
       await expect(outcome.getByRole('textbox', { name: 'Outcome', exact: true })).toHaveValue(order)
       await expect(outcome.getByRole('button', { name: 'Read the work order', exact: true })).toBeVisible()
       await page.keyboard.press('Escape')
+      await expect(agent.getByLabel('Opening prompt')).toHaveValue(order)
       expect(w.writes).toEqual([])
       expect(await noSideways(page)).toBe(true)
       expect(w.errors).toEqual([])
@@ -281,8 +293,23 @@ try {
       await review(plan, order)
       await expect(add).toBeFocused()
 
-      // A saved item that holds one is offered the same way, and stays in the backlog.
+      // A saved item that holds one is offered the same way, and stays in the backlog. Its card says so before it is
+      // started, and can still start it.
       await page.getByRole('button', { name: 'Board', exact: true }).click()
+      const card = page.locator('.session-card').filter({ hasText: 'From another agent' })
+      await expect(card.getByText('The saved item stays in your backlog as it was.')).toBeVisible()
+      await expect(card.locator('button.start')).toBeEnabled()
+      const onCard = card.getByRole('button', { name: 'Review the work order', exact: true })
+      await onCard.scrollIntoViewIfNeeded()
+      if (width < 1000) expect((await onCard.boundingBox()).height).toBeGreaterThanOrEqual(44)
+      expect(await noSideways(page)).toBe(true)
+      await page.screenshot({ path: `${shots}/order-card-${width}-${theme}.png` })
+      await onCard.click()
+      await expect(outcome.getByRole('textbox', { name: 'Outcome', exact: true })).toHaveValue(saved.prompt)
+      await expect(outcome.getByRole('combobox', { name: 'Project', exact: true })).toHaveValue('p1')
+      await page.keyboard.press('Escape')
+      await expect(outcome).toHaveCount(0)
+      await expect(card).toBeVisible()
       const change = page.getByRole('button', { name: 'From another agent', exact: true })
       await change.click()
       const edit = page.getByRole('dialog', { name: 'Edit session', exact: true })
@@ -307,7 +334,8 @@ try {
     { path: '/desks/d1', tab: 'Desks', opens: async page => { await page.getByRole('button', { name: 'New tab', exact: true }).first().click(); await page.getByRole('menuitem', { name: 'Start an agent…' }).click() } },
   ]
   for (const [width, theme] of [[1440, 'light'], [390, 'dark']]) for (const place of places) {
-    const w = await open({ width, theme, routes: { ...deskRoutes, ...fleet } })
+    const two = { ...machine, capabilities: { ...capabilities, tools: ['claude', 'codex'] } }
+    const w = await open({ width, theme, routes: { ...deskRoutes, ...fleet, '/api/v2/terminal/machines': { machines: [two] } } })
     try {
       const { page } = w
       const agent = page.getByRole('region', { name: 'Start an agent', exact: true })
@@ -321,8 +349,12 @@ try {
       const from = page.url()
       const prompt = agent.getByLabel('Opening prompt')
       await prompt.fill('Fix the failing retry test.')
-      // Only a work order has somewhere to go from here; saving for later is Home's.
-      await expect(agent.getByText('Not ready to start?')).toHaveCount(0)
+      await expect(agent.getByText('Not ready to start?')).toBeVisible()
+      await agent.getByRole('combobox', { name: 'Agent', exact: true }).selectOption('codex')
+      await agent.getByRole('button', { name: /^Model:/ }).click()
+      await page.getByRole('listbox', { name: 'Model' }).getByRole('option', { name: 'Other…', exact: true }).click()
+      await page.getByRole('textbox', { name: 'Model name', exact: true }).fill('my-model')
+      await page.getByRole('button', { name: 'Use', exact: true }).click()
       await prompt.fill(order)
       await expect(agent.getByText('Start the prompt with a word, not a dash.')).toHaveCount(0)
       await expect(prompt).toHaveAccessibleDescription(/This is a work order from another agent/)
@@ -346,10 +378,25 @@ try {
       await expect(outcome).toHaveCount(0)
       expect(page.url()).toBe(from)
       if (width > 1000 && place.tab !== 'Desks') await expect(current.first()).toHaveText(place.tab)
-      await expect(page.locator('#main-content')).toBeFocused()
-      await place.opens(page)
-      await expect(agent).toBeVisible()
+      // The form is there as it was filled in, with the focus, and nothing of it was put in the address or in storage.
+      const filledIn = async () => {
+        await expect(prompt).toHaveValue(order)
+        await expect(project).toHaveValue('p1')
+        await expect(agent.getByLabel('Machine', { exact: true })).toHaveValue('m1')
+        await expect(agent.getByRole('combobox', { name: 'Agent', exact: true })).toHaveValue('codex')
+        await expect(agent.getByRole('button', { name: /^Model:/ })).toHaveAccessibleName('Model: my-model')
+        await expect(agent.locator(':focus')).toHaveCount(1)
+      }
+      await filledIn()
+      expect(await page.evaluate(() => JSON.stringify([location.href, history.state, { ...localStorage }, { ...sessionStorage }]))).not.toContain('retry test')
+      // Forward from the open form leaves it as its button does.
+      await page.goForward()
+      await expect(text).toHaveValue(order)
+      await expect(agent).toHaveCount(0)
+      await page.goBack()
+      await filledIn()
       await agent.getByRole('button', { name: 'Cancel', exact: true }).click()
+      await expect(agent).toHaveCount(0)
       // Forward has the words still; after a reload Back reads the page afresh instead of finding nothing there.
       await page.goForward()
       await expect(text).toHaveValue(order)
@@ -360,6 +407,236 @@ try {
       await place.opens(page)
       await expect(agent).toBeVisible()
       expect(w.writes).toEqual([])
+      expect(w.errors).toEqual([])
+    } finally { await w.context.close() }
+  }
+
+  // An ordinary prompt goes on from those pages too: to Factory as a reviewed change, or to the backlog that Home shows.
+  for (const [width, theme] of [[1440, 'dark'], [390, 'light']]) for (const place of places) {
+    const w = await open({ width, theme, routes: { ...deskRoutes, ...fleet, '/api/v2/session-backlog': request => request.method() === 'POST' ? { json: { ...request.postDataJSON(), id: 'd9', imageCount: 0, starting: false, version: 1, createdAt: now, updatedAt: now } } : { json: { drafts: [] } } } })
+    try {
+      const { page } = w
+      const agent = page.getByRole('region', { name: 'Start an agent', exact: true })
+      const plan = page.getByRole('dialog', { name: 'A little planning. Proper progress.', exact: true })
+      const outcome = page.getByRole('region', { name: 'New Factory outcome', exact: true })
+      const words = 'Fix the failing retry test and run the suite.'
+      await page.goto(base + place.path)
+      await place.opens(page)
+      const prompt = agent.getByLabel('Opening prompt')
+      await agent.getByLabel('Project', { exact: true }).selectOption('p1')
+      await prompt.fill(words)
+      const later = agent.getByRole('button', { name: 'Save for later', exact: true }), deliver = agent.getByRole('button', { name: 'deliver it as a reviewed change', exact: true })
+      if (width < 1000) for (const button of [later, deliver]) expect((await button.boundingBox()).height).toBeGreaterThanOrEqual(44)
+      await deliver.click()
+      await expect(outcome.getByRole('textbox', { name: 'Outcome', exact: true })).toHaveValue(words)
+      await expect(outcome.getByRole('combobox', { name: 'Project', exact: true })).toHaveValue('p1')
+      await page.goBack()
+      await expect(prompt).toHaveValue(words)
+
+      // Leaving the composer goes back to the form, with its words.
+      await later.click()
+      await expect(plan.getByRole('textbox', { name: 'Prompt', exact: true })).toHaveValue(words)
+      await expect(plan.getByRole('combobox', { name: 'Project', exact: true })).toHaveValue('p1')
+      await page.screenshot({ path: `${shots}/later-${place.tab}-${width}-${theme}.png` })
+      await plan.getByRole('button', { name: 'Close session composer', exact: true }).click()
+      await plan.getByRole('button', { name: 'Discard changes', exact: true }).click()
+      await expect(plan).toHaveCount(0)
+      await expect(prompt).toHaveValue(words)
+      await expect(prompt).toBeFocused()
+      expect(w.writes).toEqual([])
+
+      await later.click()
+      await plan.getByRole('button', { name: 'Add to backlog', exact: true }).click()
+      await expect(plan).toHaveCount(0)
+      expect(w.writes.map(write => write.path)).toEqual(['/api/v2/session-backlog'])
+      expect(w.writes[0].body).toMatchObject({ prompt: words, projectId: 'p1', agentId: 'm1' })
+      await expect(agent.getByRole('status').filter({ hasText: 'Saved to your backlog' })).toBeVisible()
+      await expect(agent.getByRole('link', { name: 'Open Home', exact: true })).toHaveAttribute('href', '/')
+      // Saved words are not left to be started as well.
+      await expect(prompt).toHaveValue('')
+      expect(await noSideways(page)).toBe(true)
+      await page.screenshot({ path: `${shots}/later-saved-${place.tab}-${width}-${theme}.png` })
+      expect(w.errors).toEqual([])
+    } finally { await w.context.close() }
+  }
+
+  // Nothing chosen yet comes back as nothing chosen, never as the home folder.
+  {
+    const w = await open({ routes: { ...deskRoutes, ...fleet } })
+    try {
+      const { page } = w
+      const agent = page.getByRole('region', { name: 'Start an agent', exact: true })
+      await page.goto(`${base}/machines`)
+      await places[1].opens(page)
+      await agent.getByLabel('Opening prompt').fill(order)
+      await agent.getByRole('button', { name: 'Review the work order', exact: true }).click()
+      await page.goBack()
+      await expect(agent.getByLabel('Opening prompt')).toHaveValue(order)
+      await expect(agent.getByLabel('Project', { exact: true })).toHaveValue('')
+      await expect(agent.getByRole('button', { name: 'Start', exact: true })).toBeDisabled()
+      expect(w.errors).toEqual([])
+    } finally { await w.context.close() }
+  }
+
+  // So does a folder path not typed yet: it is asked for again, and nothing starts in the home folder.
+  {
+    const w = await open({ routes: { ...deskRoutes, ...fleet } })
+    try {
+      const { page } = w
+      const agent = page.getByRole('region', { name: 'Start an agent', exact: true })
+      const folder = agent.getByRole('combobox', { name: 'Folder', exact: true })
+      await page.goto(`${base}/machines`)
+      await places[1].opens(page)
+      await agent.getByLabel('Project', { exact: true }).selectOption({ label: 'No project: start in a folder' })
+      await folder.selectOption({ label: 'Type a path…' })
+      await agent.getByLabel('Opening prompt').fill('Fix the failing retry test.')
+      await agent.getByRole('button', { name: 'deliver it as a reviewed change', exact: true }).click()
+      await page.goBack()
+      await expect(agent.getByLabel('Opening prompt')).toHaveValue('Fix the failing retry test.')
+      await expect(folder.locator('option:checked')).toHaveText('Type a path…')
+      await expect(agent.getByRole('textbox', { name: 'Folder path', exact: true })).toHaveValue('')
+      await agent.getByRole('button', { name: 'Start', exact: true }).click()
+      await expect(agent.getByText('Use a full path that starts with /.').first()).toBeVisible()
+      expect(w.writes).toEqual([])
+      expect(w.errors).toEqual([])
+    } finally { await w.context.close() }
+  }
+
+  // What the person did not choose is still a default after Back, so a project brings its own; what they chose stays.
+  {
+    const other = { ...project, id: 'p2', name: 'Other', dir: '/work/other', defaultTool: 'codex', defaultModel: 'gpt-x' }
+    const w = await open({ routes: { ...deskRoutes, ...fleet, '/api/v2/terminal/machines': { machines: [{ ...machine, capabilities: { ...capabilities, tools: ['claude', 'codex'] } }] },
+      '/api/v2/folder-projects': { projects: [project, other], savedWaiting: 0 }, '/api/v2/folder-projects/p1': project, '/api/v2/folder-projects/p2': other } })
+    try {
+      const { page } = w
+      const agent = page.getByRole('region', { name: 'Start an agent', exact: true })
+      const prompt = agent.getByLabel('Opening prompt'), tool = agent.getByRole('combobox', { name: 'Agent', exact: true }), model = agent.getByRole('button', { name: /^Model:/ })
+      const thereAndBack = async () => {
+        await agent.getByRole('button', { name: 'Review the work order', exact: true }).click()
+        await expect(agent).toHaveCount(0)
+        await page.goBack()
+        await expect(prompt).toHaveValue(order)
+      }
+      await page.goto(`${base}/machines`)
+      await places[1].opens(page)
+      await prompt.fill(order)
+      await expect(tool).toHaveValue('claude')
+      await thereAndBack()
+      await agent.getByLabel('Project', { exact: true }).selectOption('p2')
+      await expect(tool).toHaveValue('codex')
+      await expect(model).toHaveAccessibleName('Model: gpt-x')
+      // A model chosen for the project's own agent outlives the project being read again.
+      await model.click()
+      await page.getByRole('listbox', { name: 'Model' }).getByRole('option', { name: 'Other…', exact: true }).click()
+      await page.getByRole('textbox', { name: 'Model name', exact: true }).fill('my-model')
+      await page.getByRole('button', { name: 'Use', exact: true }).click()
+      const read = page.waitForResponse(r => new URL(r.url()).pathname === '/api/v2/folder-projects/p2')
+      await thereAndBack()
+      await read
+      await expect(tool).toHaveValue('codex')
+      await expect(model).toHaveAccessibleName('Model: my-model')
+      await agent.getByLabel('Project', { exact: true }).selectOption('p1')
+      await expect(tool).toHaveValue('claude')
+      await expect(model).not.toHaveAccessibleName(/my-model|gpt-x/)
+      expect(w.writes).toEqual([])
+      expect(w.errors).toEqual([])
+    } finally { await w.context.close() }
+  }
+
+  // Forward from the returned form takes the words and project it has now, on Home and elsewhere, in the same history entry.
+  for (const place of [{ path: '/', opens: page => workbench(page).getByRole('button', { name: 'Work with an agent', exact: true }).click() }, places[1]]) {
+    const w = await open({ routes: { ...deskRoutes, ...fleet } })
+    try {
+      const { page } = w
+      const agent = page.getByRole('region', { name: 'Start an agent', exact: true })
+      const outcome = page.getByRole('region', { name: 'New Factory outcome', exact: true })
+      const text = outcome.getByRole('textbox', { name: 'Outcome', exact: true }), prompt = agent.getByLabel('Opening prompt')
+      await page.goto(base + place.path)
+      await place.opens(page)
+      await prompt.fill('Old words.')
+      await agent.getByRole('button', { name: 'deliver it as a reviewed change', exact: true }).click()
+      await expect(text).toHaveValue('Old words.')
+      const entries = await page.evaluate(() => history.length)
+      await page.goBack()
+      await agent.getByLabel('Project', { exact: true }).selectOption('p1')
+      await prompt.fill('New words.')
+      await page.goForward()
+      await expect(text).toHaveValue('New words.')
+      await expect(outcome.getByRole('combobox', { name: 'Project', exact: true })).toHaveValue('p1')
+      expect(await page.evaluate(() => history.length)).toBe(entries)
+      await page.goBack()
+      await expect(prompt).toHaveValue('New words.')
+      // Another form, whose words were never sent, leaves the ones in Factory as they were.
+      await agent.getByRole('button', { name: 'Cancel', exact: true }).click()
+      await place.opens(page)
+      await prompt.fill('Something else.')
+      await page.goForward()
+      await expect(text).toHaveValue('New words.')
+      await page.goBack()
+      await expect(prompt).toHaveValue('Something else.')
+      expect(w.errors).toEqual([])
+    } finally { await w.context.close() }
+  }
+
+  // A work order pasted in Save for later goes from there, and Back has it, with the project chosen there, in the form.
+  {
+    const other = { ...project, id: 'p2', name: 'Other', dir: '/work/other' }
+    const w = await open({ routes: { ...deskRoutes, ...fleet, '/api/v2/folder-projects': { projects: [project, other], savedWaiting: 0 } } })
+    try {
+      const { page } = w
+      const agent = page.getByRole('region', { name: 'Start an agent', exact: true })
+      const plan = page.getByRole('dialog', { name: 'A little planning. Proper progress.', exact: true })
+      const outcome = page.getByRole('region', { name: 'New Factory outcome', exact: true })
+      await page.goto(`${base}/machines`)
+      await places[1].opens(page)
+      await agent.getByLabel('Project', { exact: true }).selectOption('p1')
+      await agent.getByLabel('Opening prompt').fill('Fix the failing retry test.')
+      await agent.getByRole('button', { name: 'Save for later', exact: true }).click()
+      await plan.getByRole('combobox', { name: 'Project', exact: true }).selectOption('p2')
+      await plan.getByRole('textbox', { name: 'Prompt', exact: true }).fill(order)
+      await plan.getByRole('button', { name: 'Review the work order', exact: true }).click()
+      await expect(outcome.getByRole('textbox', { name: 'Outcome', exact: true })).toHaveValue(order)
+      await expect(outcome.getByRole('combobox', { name: 'Project', exact: true })).toHaveValue('p2')
+      await page.goBack()
+      await expect(agent.getByLabel('Opening prompt')).toHaveValue(order)
+      await expect(agent.getByLabel('Project', { exact: true })).toHaveValue('p2')
+      expect(w.writes).toEqual([])
+      expect(w.errors).toEqual([])
+    } finally { await w.context.close() }
+  }
+
+  // Words in New Factory outcome are kept nowhere else, so a reload asks before it loses them; an empty form does not.
+  {
+    const w = await open()
+    try {
+      const { page } = w
+      const text = page.getByRole('region', { name: 'New Factory outcome', exact: true }).getByRole('textbox', { name: 'Outcome', exact: true })
+      const asked = []
+      page.on('dialog', d => { asked.push(d.type()); return d.accept() })
+      await page.goto(base)
+      await workbench(page).getByRole('button', { name: 'Deliver a change', exact: true }).click()
+      await text.click()
+      await page.reload()
+      expect(asked).toEqual([])
+      await text.fill(order)
+      await page.reload()
+      await expect(text).toHaveValue('')
+      expect(asked).toEqual(['beforeunload'])
+      // The other two ways take the same words as the task, which is no better kept.
+      for (const [n, way] of ['Bring a plan from your agent', 'Let your agent run it'].entries()) {
+        await text.fill('Fix the failing retry test.')
+        await page.getByRole('radio', { name: way, exact: true }).check()
+        await expect(text).toHaveCount(0)
+        await page.reload()
+        expect(asked.length).toBe(n + 2)
+        await page.getByRole('radio', { name: 'Describe it to Gaffer', exact: true }).check()
+        await expect(text).toHaveValue('')
+      }
+      // Nor is a picture attached there.
+      await page.locator('input[type=file]').first().setInputFiles({ name: 'shot.png', mimeType: 'image/png', buffer: Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64') })
+      await expect(page.getByText('shot.png').or(page.getByRole('img', { name: /shot\.png/ })).first()).toBeVisible()
+      await page.reload()
+      expect(asked.length).toBe(4)
       expect(w.errors).toEqual([])
     } finally { await w.context.close() }
   }
@@ -393,6 +670,45 @@ try {
       await expect.poll(() => asked.length).toBe(2)
       await expect(outcome).toHaveCount(0)
       expect(new URL(page.url()).pathname).toBe('/machines')
+      expect(w.errors).toEqual([])
+    } finally { await w.context.close() }
+  }
+
+  // Once an MCP connection has the outcome the form is done with, though New Factory outcome stays open on what is left to do.
+  {
+    const read = { objective: 'Retry test', project: 'Reet', crew: {}, sessions: [{ title: 'Retry test', prompt: 'Fix it.', criteria: ['It passes'], stages: [{ kind: 'code', tool: 'claude' }, { kind: 'pr', tool: 'claude' }] }] }
+    const started = []
+    const w = await open({ routes: { ...deskRoutes, ...fleet, '/api/v2/gaffer/work-orders/check': { order: read, projectId: 'p1', pathwayId: '', problems: [], notes: [] },
+      '/api/v2/mcp': { enabled: true, canWrite: true, factory: { controlFactory: true }, connections: [{ id: 9, name: 'Night shift', scope: 'write', enabled: true, controlFactory: true }] },
+      '/api/v2/gaffer/outcomes/check': { pipelines: [], reviewRevision: 'a'.repeat(64) },
+      '/api/v2/gaffer/outcomes': r => {
+        if (r.method() !== 'POST') return { outcomes: [] }
+        const input = r.postDataJSON(); started.push(input)
+        return { status: 201, json: { id: 'e'.repeat(32), controllerId: 9, controllerName: 'Night shift', revision: 1, objective: input.objective, state: 'settled', note: '', agentId: 'm1', projectId: 'p1', projectName: 'Reet', dir: '/work/reet', tool: input.tool, providerId: provider.id, maxReviews: 12, hours: 24, sessions: input.sessions.map((s, n) => ({ key: 'abcde'[n], title: s.title, prompt: s.prompt, state: 'following', note: 'Started and followed.', updatedAt: now, stage: 0, stages: [] })), createdAt: now, updatedAt: now } }
+      } } })
+    try {
+      const { page } = w
+      const outcome = page.getByRole('region', { name: 'New Factory outcome', exact: true })
+      const agent = page.getByRole('region', { name: 'Start an agent', exact: true })
+      await page.goto(`${base}/machines`)
+      await places[1].opens(page)
+      await agent.getByLabel('Project', { exact: true }).selectOption('p1')
+      await agent.getByLabel('Opening prompt').fill(order)
+      await agent.getByRole('button', { name: 'Review the work order', exact: true }).click()
+      await outcome.getByRole('button', { name: 'Read the work order', exact: true }).click()
+      await outcome.getByRole('button', { name: 'Review 1 pipeline', exact: true }).click()
+      await outcome.getByRole('combobox', { name: 'Who controls the outcome?' }).selectOption({ label: 'Night shift · MCP #9' })
+      await outcome.getByRole('button', { name: 'Approve and hand over to Night shift' }).click()
+      await expect(outcome.getByRole('textbox', { name: 'Controller prompt' })).toBeVisible()
+      expect(started.length).toBe(1)
+      page.on('dialog', d => d.accept())
+      await expect(async () => {
+        if (new URL(page.url()).pathname !== '/machines') await page.goBack()
+        expect(new URL(page.url()).pathname).toBe('/machines')
+      }).toPass({ timeout: 5000 })
+      await expect(outcome).toHaveCount(0)
+      await expect(page.getByRole('button', { name: 'Start an agent', exact: true }).first()).toBeVisible()
+      await expect(agent).toHaveCount(0)
       expect(w.errors).toEqual([])
     } finally { await w.context.close() }
   }

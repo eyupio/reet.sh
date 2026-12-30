@@ -71,6 +71,8 @@ type chatJob struct {
 	verdicts []stageVerdict
 	// noStep marks a goal review that answered in prose and chose no next step.
 	noStep bool
+	// refused marks one that chose none because the provider declined to answer.
+	refused bool
 	// advice is what a stage's review recommended when it asked the person.
 	advice *store.GafferGoalAdvice
 	// pipelineChat marks the person's own chat turn in a pipeline's session.
@@ -554,8 +556,12 @@ func (s *Service) runTurn(parent context.Context, job *chatJob, c store.GafferCo
 			if g, err := s.store.GafferGoalFor(job.uid, c.ID); err == nil && g.ID == job.goalID {
 				if job.noStep && turn.State == "completed" && g.State == "needs_user" {
 					// "Needs your decision" would send the person looking for a question Gaffer never asked.
-					if s.store.MarkGafferGoalNoStep(job.uid, c.ID, g.ID, goalNoStepNote) == nil {
-						g.Note, g.NoStep = goalNoStepNote, true
+					note := goalNoStepNote
+					if job.refused {
+						note = goalRefusedNote
+					}
+					if s.store.MarkGafferGoalNoStep(job.uid, c.ID, g.ID, note) == nil {
+						g.Note, g.NoStep = note, true
 					}
 				}
 				if job.advice != nil && turn.State == "completed" && g.State == "needs_user" {

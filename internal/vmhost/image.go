@@ -42,10 +42,17 @@ func (i Image) matches(path string) bool {
 	return err == nil && n == i.Size && hex.EncodeToString(sum.Sum(nil)) == i.SHA256
 }
 
+// ImageFetched is whether dir holds a stock image reet fetched: one stays there after every template made from one.
+func ImageFetched(dir string) bool {
+	found, _ := filepath.Glob(filepath.Join(dir, "image-*.img"))
+	return len(found) > 0
+}
+
 // FetchImage gives the image's file in dir, downloading it when it is not
 // there or is not the file its checksum names. Nothing that does not match
-// is left for a later run to trust.
-func FetchImage(ctx context.Context, dir string, image Image) (string, error) {
+// is left for a later run to trust. progress is written what arrives, as it
+// arrives, and nothing where the file is there already.
+func FetchImage(ctx context.Context, dir string, image Image, progress io.Writer) (string, error) {
 	path := filepath.Join(dir, "image-"+image.SHA256[:12]+".img")
 	if image.matches(path) {
 		return path, nil
@@ -83,7 +90,7 @@ func FetchImage(ctx context.Context, dir string, image Image) (string, error) {
 	part := f.Name()
 	defer os.Remove(part) // gone already once it has been moved into place
 	// One byte more than the image has, so that a longer answer is seen and not stored.
-	_, err = io.Copy(f, putsOff{io.LimitReader(response.Body, image.Size+1), silent})
+	_, err = io.Copy(io.MultiWriter(f, progress), putsOff{io.LimitReader(response.Body, image.Size+1), silent})
 	if closed := f.Close(); err == nil {
 		err = closed
 	}

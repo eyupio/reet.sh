@@ -7,19 +7,19 @@
   import { CHAT_AGENTS } from '../catalogue'
   import WorkspaceDialog from '../terminal/WorkspaceDialog.svelte'
   import GafferModelSelect from '../GafferModelSelect.svelte'
-  import { CREW_TIERS, DEFAULT_STAGES, STAGES, cleanCriteria, criteriaBlocker, defaultTier, partsBlocker, stagePlan, tierLabel, stageParts, stageTakesParts, withNewPart, withPart, withoutParts, withReportedEfforts, type Crew, type CrewSpare, type StagePart } from '../gafferOutcome'
+  import { CREW_TIERS, DEFAULT_STAGES, STAGES, cleanCriteria, criteriaBlocker, defaultTier, partsBlocker, stagePlan, tierLabel, stageParts, stageTakesParts, orderStages, withVerify, withNewPart, withPart, withoutParts, withReportedEfforts, type Crew, type CrewSpare, type StagePart } from '../gafferOutcome'
   import StageParts from './StageParts.svelte'
   import CriteriaEditor from './CriteriaEditor.svelte'
   import PathwayChoice, { stageLine } from './pathways/PathwayChoice.svelte'
-  import { stageTitle } from './pathways'
-  import { inWords, missingCrewLine } from './launchReadiness'
+  import { stageTitle, withPathwayVerify } from './pathways'
+  import { inWords, missingCrewLine, vmAgentLine } from './launchReadiness'
   import type { MachineModels, ModelFavourite } from '../models'
   import { START_EFFORTS, reportedEfforts } from '../terminal/launchOptions'
 
   type Proposal = { title: string; prompt: string; why?: string; stages?: string[] }
   export type AddedPipeline = { title: string; prompt: string; criteria?: string[]; stages?: ReturnType<typeof stagePlan> }
-  let { record, proposals, busy = false, error = '', oncancel, onconfirm }: {
-    record: GafferOutcome; proposals: Proposal[]; busy?: boolean; /** Why the last approval was refused. */ error?: string; oncancel: () => void; /** `pathway` is the pathway every added pipeline follows, or '' for the stages shown. */ onconfirm: (pipelines: AddedPipeline[], pathway: string) => void
+  let { record, proposals, yoloWhy = '', busy = false, error = '', oncancel, onconfirm }: {
+    record: GafferOutcome; proposals: Proposal[]; /** Why nothing can be added while the outcome is on YOLO; empty when it can. */ yoloWhy?: string; busy?: boolean; /** Why the last approval was refused. */ error?: string; oncancel: () => void; /** `pathway` is the pathway every added pipeline follows, or '' for the stages shown. */ onconfirm: (pipelines: AddedPipeline[], pathway: string) => void
   } = $props()
   const life = new AbortController()
   // The pathway the added pipelines follow, or '' for the stages and crew chosen here. It starts on the one the outcome's
@@ -45,7 +45,11 @@
     return [...new Set([...kept, ...found, ...saved])]
   })
   const stageLabel = (kind: string) => STAGES.find(item => item.kind === kind)?.label ?? kind
-  const kinds = (item: Proposal) => item.stages?.length ? item.stages : DEFAULT_STAGES
+  // The stages a pipeline is added with, the Verify stage its criteria add included, as the server gives them.
+  const kinds = (item: Proposal, at: number) => {
+    const chosen = item.stages?.length ? item.stages : DEFAULT_STAGES, sent = withVerify(chosen, cleanCriteria(criteria[at]).length > 0)
+    return sent.length > chosen.length ? orderStages(sent) : chosen
+  }
   // An added pipeline starts as the outcome runs: its agent and model, and the effort its own stages on that agent were given.
   const inherited = () => record.sessions.flatMap(piece => piece.stages ?? []).find(stage => stage.tool === record.tool && stage.effort)?.effort ?? ''
   // The outcome's own agent and model, unless this machine does not offer it: then the first it does offer, on its default
@@ -81,11 +85,13 @@
   const whoWords = (title: string, tier: keyof Crew) => { const one = crewOf(title)[tier]; return `${chatToolName(one.tool)}${one.model.trim() ? ` · ${one.model.trim()}` : ''}${one.effort ? ` · ${one.effort} effort` : ''}` }
   // The acceptance criteria the person agrees for each added pipeline, as for a new outcome's.
   let criteria = $state<Record<number, string[]>>({})
-  const blocked = $derived(pathway ? proposals.map((item, at) => criteriaBlocker(criteria[at], `“${item.title}”`)).find(Boolean) || '' : partsBlocker(proposals.map(item => ({ title: item.title, stages: kinds(item), parts: splits[item.title] }))) || proposals.map((item, at) => criteriaBlocker(criteria[at], `“${item.title}”`)).find(Boolean) || '')
+  const blocked = $derived(yoloWhy || (pathway ? proposals.map((item, at) => criteriaBlocker(criteria[at], `“${item.title}”`)).find(Boolean) || '' : partsBlocker(proposals.map((item, at) => ({ title: item.title, stages: kinds(item, at), parts: splits[item.title] }))) || proposals.map((item, at) => criteriaBlocker(criteria[at], `“${item.title}”`)).find(Boolean) || ''))
   // With a pathway, each stage runs as the controller resolves it (outcomePieces): on its own agent, else on its tier's
   // saved crew member and that member's backups whether or not this machine has them, else (a tier not saved) on the
   // outcome's own agent. Nothing chosen in this dialog is sent.
-  const pathwayRuns = $derived(!pathway ? [] : pathway.stages.map(stage => {
+  // The Verify stage a pipeline's criteria add is one of them; the runs are every pipeline's, each stage once.
+  const pathwayOf = (at: number) => withPathwayVerify(pathway!, cleanCriteria(criteria[at]).length > 0)
+  const pathwayRuns = $derived(!pathway ? [] : withPathwayVerify(pathway, proposals.some((_, at) => cleanCriteria(criteria[at]).length > 0)).stages.map(stage => {
     if (stage.agent) return { stage, tier: '', tool: stage.agent.tool, all: [stage.agent.tool] }
     const tier = stage.tier ?? defaultTier(stage.kind), member = savedCrew?.[tier as keyof Crew]
     if (!member?.tool) return { stage, tier: '', tool: record.tool, all: [record.tool] }
@@ -104,13 +110,14 @@
   const shown = (id: string, chosen: string | undefined) => !known && chosen && !efforts(id).includes(chosen) ? [...efforts(id), chosen] : efforts(id)
   const effortLabel = (id: string, level: string) => level ? `${level[0].toUpperCase()}${level.slice(1)}` : efforts(id).length < 2 ? 'No effort setting' : 'Default effort'
   // The plan each added pipeline would send, and every agent in it this machine reports it does not offer. Approving is
-  // refused while one is missing: its stage could only fail at its start.
+  // refused while one is missing: its stage could only fail at its start. In microVMs it is only said, as they have their own.
   const plans = $derived(proposals.map((item, at) => ({
     title: item.title, prompt: item.prompt,
     ...(cleanCriteria(criteria[at]).length ? { criteria: cleanCriteria(criteria[at]) } : {}),
-    ...(pathway ? {} : { stages: withReportedEfforts(stagePlan(kinds(item), crewSent(item.title), true, ratingsOf(item.title)), known ? efforts : null) }),
+    ...(pathway ? {} : { stages: withReportedEfforts(stagePlan(kinds(item, at), crewSent(item.title), true, ratingsOf(item.title)), known ? efforts : null) }),
   })))
-  const unoffered = $derived(known ? [...new Set(pathway ? pathwayRuns.map(run => run.tool) : plans.flatMap(({ stages }) => (stages ?? []).flatMap(stage => [stage.tool, stage.backup?.tool, ...(stage.moreBackups ?? []).map(one => one.tool)])))].filter((id): id is string => !!id && !tools.includes(id)) : [])
+  const notHere = $derived(known ? [...new Set(pathway ? pathwayRuns.map(run => run.tool) : plans.flatMap(({ stages }) => (stages ?? []).flatMap(stage => [stage.tool, stage.backup?.tool, ...(stage.moreBackups ?? []).map(one => one.tool)])))].filter((id): id is string => !!id && !tools.includes(id)) : [])
+  const unoffered = $derived(record.eachInVm ? [] : notHere)
   const needsTrust = $derived(!record.trust && proposals.some(item => usedTools(item.title).some(id => id === 'opencode')))
   // Antigravity never starts in a folder that was not trusted, and trust is given when an outcome is approved.
   const refused = $derived(!record.trust && proposals.some(item => usedTools(item.title).includes('antigravity')))
@@ -176,10 +183,10 @@
     <ul class="rows" aria-label="Pipelines to add">
       {#each proposals as item, at (item.title)}{@const who = choice(item.title)}<li role="group" aria-label={item.title}>
         {#if pathway}
-        <div class="what"><strong>{item.title}</strong>{@render stageLine(pathway.name, pathway.stages)}</div>
-        <p class="hint">Each pipeline follows this pathway. Its stages, models, skills and prompts come from it.</p>
+        <div class="what"><strong>{item.title}</strong>{@render stageLine(pathway.name, pathwayOf(at).stages)}</div>
+        <p class="hint">Each pipeline follows this pathway. Its stages, models, skills and prompts come from it.{pathwayOf(at) !== pathway ? ' Your criteria add the Verify stage.' : ''}</p>
         {:else}
-        <div class="what"><strong>{item.title}</strong><span>{kinds(item).map(stageLabel).join(' → ')}</span></div>
+        <div class="what"><strong>{item.title}</strong><span>{kinds(item, at).map(stageLabel).join(' → ')}</span></div>
         <div class="who">
           <label>Agent<select aria-label={`Agent for ${item.title}`} value={who.tool} disabled={busy} onchange={event => setMain(item.title, { tool: event.currentTarget.value, model: event.currentTarget.value === record.tool ? record.model ?? '' : '', effort: '' })}>
             {#each tools as id (id)}<option value={id}>{chatToolName(id)}</option>{/each}
@@ -211,13 +218,13 @@
               </div>{/if}
             </div>{/each}
           </div>
-          <p class="hint">{kinds(item).length} {kinds(item).length === 1 ? 'stage' : 'stages'}, each in an agent session of its own.</p>
+          <p class="hint">{kinds(item, at).length} {kinds(item, at).length === 1 ? 'stage' : 'stages'}, each in an agent session of its own.{kinds(item, at).length > (item.stages?.length || DEFAULT_STAGES.length) ? ' Your criteria add the Verify stage.' : ''}</p>
           <div class="splits" role="group" aria-label={`Split stages of ${item.title}`}>
-            {#each kinds(item).filter(stageTakesParts) as kind (kind)}{@const parts = stageParts(ratingsOf(item.title), kind)}
+            {#each kinds(item, at).filter(stageTakesParts) as kind (kind)}{@const parts = stageParts(ratingsOf(item.title), kind)}
               {#if parts.length > 1}<StageParts {kind} where={item.title} {parts} {busy} who={tier => whoWords(item.title, tier)}
-                onchange={(at, next) => splits[item.title] = withPart(ratingsOf(item.title), kind, at, next)} onadd={() => splits[item.title] = withNewPart({ parts: splits[item.title], tiers: { [kind]: defaultTier(kind) } }, kind)} onjoin={() => splits[item.title] = withoutParts(ratingsOf(item.title), kind)}/>{/if}
+                onchange={(part, next) => splits[item.title] = withPart(ratingsOf(item.title), kind, part, next)} onadd={() => splits[item.title] = withNewPart({ parts: splits[item.title], tiers: { [kind]: defaultTier(kind) } }, kind)} onjoin={() => splits[item.title] = withoutParts(ratingsOf(item.title), kind)}/>{/if}
             {/each}
-            {#if kinds(item).some(kind => stageTakesParts(kind) && stageParts(ratingsOf(item.title), kind).length < 2)}<p class="split-offer">Split a stage into parts of different work:{#each kinds(item).filter(kind => stageTakesParts(kind) && stageParts(ratingsOf(item.title), kind).length < 2) as kind (kind)}<button class="inline" type="button" disabled={busy} aria-label={`Split ${stageLabel(kind)} of ${item.title} into parts`} onclick={() => splits[item.title] = withNewPart({ parts: splits[item.title], tiers: { [kind]: defaultTier(kind) } }, kind)}>{stageLabel(kind)}</button>{/each}</p>{/if}
+            {#if kinds(item, at).some(kind => stageTakesParts(kind) && stageParts(ratingsOf(item.title), kind).length < 2)}<p class="split-offer">Split a stage into parts of different work:{#each kinds(item, at).filter(kind => stageTakesParts(kind) && stageParts(ratingsOf(item.title), kind).length < 2) as kind (kind)}<button class="inline" type="button" disabled={busy} aria-label={`Split ${stageLabel(kind)} of ${item.title} into parts`} onclick={() => splits[item.title] = withNewPart({ parts: splits[item.title], tiers: { [kind]: defaultTier(kind) } }, kind)}>{stageLabel(kind)}</button>{/each}</p>{/if}
           </div>
         </details>
         {/if}
@@ -228,7 +235,8 @@
     {#if refused}<p class="warning" role="alert">Google Antigravity starts only in a folder you have trusted, and this outcome was approved without folder trust. {pathway ? crewRunsOn('antigravity').length ? `This pathway’s ${inWords(runsOn('antigravity'))} ${runsOn('antigravity').length === 1 ? 'stage' : 'stages'} can run on it from your saved ${inWords(crewRunsOn('antigravity'))} ${crewRunsOn('antigravity').length === 1 ? 'crew' : 'crews'}: change that crew in Gaffer settings, change the stage in the pathway, or choose standard stages.` : `This pathway’s ${inWords(runsOn('antigravity'))} ${runsOn('antigravity').length === 1 ? 'stage runs' : 'stages run'} on it: change ${runsOn('antigravity').length === 1 ? 'that stage' : 'them'} in the pathway, or choose standard stages.` : 'Choose another agent here, or give Gaffer a new outcome with folder trust ticked.'}</p>
     {:else if needsTrust}<p class="warning" role="status">This outcome was approved without folder trust. OpenCode is refused in a folder that has plugins of its own.</p>{/if}
     {#if !pathway && proposals.some(item => usedTools(item.title).includes('cline'))}<p class="hint">{record.tool === 'cline' && record.provider ? 'Cline stages keep this outcome’s billing source.' : 'Cline stages run on the billing source Cline has saved on that machine. To choose another, give Gaffer a new outcome.'}</p>{/if}
-    {#if known && !tools.length}<p class="warning" role="alert">This machine reports no agent that can run as a chat. Update reet on the machine, or choose another project for a new outcome.</p>
+    {#if record.eachInVm}{#if notHere.length}<p class="hint" role="status">{notHere.map(id => vmAgentLine(chatToolName(id), machine?.host || 'this machine')).join(' ')}</p>{/if}
+    {:else if known && !tools.length}<p class="warning" role="alert">This machine reports no agent that can run as a chat. Update reet on the machine, or choose another project for a new outcome.</p>
     {:else if unoffered.length}<p class="warning" role="alert">{#if pathway}{#each unoffered as id (id)}{@const runs = firstOn(id)}{@const crew = runs.find(run => run.tier)}{#if crew}{missingCrewLine(tierLabel(crew.tier), chatToolName(id), runs.filter(run => run.tier === crew.tier).map(run => stageTitle(run.stage)), machine?.host || 'this machine')} {/if}{#if runs.some(run => !run.tier)}This pathway’s {inWords(runs.filter(run => !run.tier).map(run => stageTitle(run.stage)))} {runs.filter(run => !run.tier).length === 1 ? 'stage runs' : 'stages run'} on {chatToolName(id)}, which is not on {machine?.host || 'this machine'} now. Install it there, or change the stage in the pathway. {/if}{/each}{:else}{unoffered.map(chatToolName).join(' and ')} {unoffered.length === 1 ? 'is' : 'are'} not on this machine now. Choose another agent for the pipeline.{/if}</p>{/if}
     {#if blocked}<p class="warning" role="status">{blocked}</p>{/if}
     {#if error}<p class="warning" role="alert">{error}</p>{/if}
@@ -246,8 +254,8 @@
   .crew-spare{grid-column:1/-1;display:grid;grid-template-columns:subgrid;gap:6px 10px;align-items:start}.spare-name{grid-column:1/-1;font-size:0.875rem;font-weight:600;color:var(--muted)}.crew-spare select{min-width:0;width:100%}.crew-spare>select:last-child{grid-column:1/-1}
   .splits{display:grid;gap:8px;margin:8px 0 0}.split-offer{display:flex;flex-wrap:wrap;gap:4px 14px;align-items:center;font-size:0.875rem;color:var(--muted)}.split-offer button,.crew-reset{min-height:44px;border:0;background:none;padding:0 2px;font:inherit;font-weight:600;color:var(--accent-text);cursor:pointer}.split-offer button:hover,.crew-reset:hover{text-decoration:underline}.crew-reset{margin-left:auto;font-size:0.875rem}
   .crew-rows{display:grid;gap:10px;padding:6px 0 8px}.crew-row{display:grid;grid-template-columns:1fr 1.3fr .9fr;gap:6px 10px;align-items:start}.crew-role{grid-column:1/-1;display:flex;flex-wrap:wrap;align-items:baseline;gap:2px 8px;min-width:0}.crew-role span{font-size:0.875rem;color:var(--muted)}
-  summary:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+  summary:focus-visible{outline:2px solid var(--focus);outline-offset:2px}
   .actions{display:flex;flex-wrap:wrap;gap:8px}.btn{min-height:44px}
-  button:focus-visible,select:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+  button:focus-visible,select:focus-visible{outline:2px solid var(--focus);outline-offset:2px}
   @media(max-width:559px){.who,.crew-row{grid-template-columns:1fr}}
 </style>

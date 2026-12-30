@@ -9,9 +9,11 @@
   import { CATALOGUE, agentChoices } from '../catalogue'
   import { createFavouriteModels } from '../favouriteModels'
   import { agentDefaults, defaultLabel, modelOptions, modelStatus, recentModels, starLabel, type MachineModels, type ModelFavourite } from '../models'
-  import { MAX_PROMPT_BYTES, cleanModel, holdEffort, modelSuggestions, notStartedText, refusalText, toolName, validateModel } from '../agentLaunch'
+  import { MAX_PROMPT_BYTES, cleanModel, holdEffort, modelSuggestions, notStartedText, refusalText, toolName, validateModel, validatePrompt } from '../agentLaunch'
+  import { isWorkOrder } from '../gafferOutcome'
+  import WorkOrderOffer from '../WorkOrderOffer.svelte'
   import { baseKey, baseQuestion, type BaseLaunch } from '../baseGate'
-  import { afterLaunch, withoutStarted, vmFor, baseFor, inMicroVM, vmFrom, vmOnly, chatEffort, defaultTitle, effortsFor, initialChoice, runRefusalText, sentence, startable, startedLine, summary, toCreate, toSelectionRun, withAgent, withHome, withProject, withSelection, sendKey, yoloCanStart, yoloGates,
+  import { afterLaunch, withoutStarted, vmFor, baseFor, inMicroVM, vmFrom, vmOnly, chatEffort, defaultTitle, effortsFor, initialChoice, keepsToWorktree, runRefusalText, sentence, startable, startedLine, summary, toCreate, toSelectionRun, withAgent, withHome, withProject, withSelection, sendKey, yoloCanStart, yoloGates,
     type LaunchChoice, type LaunchCreate, type LaunchDefaults, type SelectionRunRequest, type SentencePart } from '../launchBar'
   import { createTerminal, getFolderProject, getSelectionRun, launchProgress, KEPT_START_MS, launchUpload, listBranches, machineModels, readiness, startReadiness, refreshMachineModels, refusalSentence, retrySelectionMember, sessionHref, startSelectionRun, TerminalError,
     type BranchesResult, type FolderProject, type TerminalMachine, type TerminalPrompt, type TerminalSession } from '../terminal/api'
@@ -21,7 +23,7 @@
   import { keyboardLikelyOpen, PHONE_SCREEN, ViewportTracker, browserViewport } from '../terminal/sizing'
   import { chromeFocus } from '../shell/chrome.svelte'
   import { cloneForStart, vmGone } from '../cloneForStart'
-  import { vmChoice, type RunsSource } from '../vmHost'
+  import { isolationRule, vmChoice, vmFullLine, yoloRule, type RunsSource } from '../vmHost'
   import SlotPicker, { type SlotOption } from './SlotPicker.svelte'
  import InlinePromptMenu from '../prompts/InlinePromptMenu.svelte'
  import PromptPicker from '../prompts/PromptPicker.svelte'
@@ -37,7 +39,7 @@
   // create through the idempotent create path and opens the new session. While the request is out the bar is locked; a reply
   // that never came keeps the same request for Retry. On a phone the sentence folds into one summary line with Change, and the
   // tab bar steps aside while the prompt has the keyboard up. The prompt lives only here.
-  let { projects, projectsFailed = false, machines, sessions, profile, ready, initialProject = '', selection = [], onproject, onstarted, onleavefailed, onsignedout, onaddproject, onprojectadded, onrun, onrundone, onworkchange }: {
+  let { projects, projectsFailed = false, machines, sessions, profile, ready, initialProject = '', selection = [], onproject, onstarted, onleavefailed, onsignedout, onaddproject, onprojectadded, onrun, onrundone, onworkchange, onworkorder }: {
     projects: FolderProject[] | undefined
     /** The projects could not be read (and none were read before): the bar says so instead of waiting silently. */
     projectsFailed?: boolean
@@ -69,6 +71,8 @@
     onrundone?: () => void
     /** Whether a start is under way, so a modal holding the bar can refuse to close and forget it. */
     onworkchange?: (working: boolean) => void
+    /** A pasted work order goes to Factory's review, with the one project chosen; without this it is not offered. */
+    onworkorder?: (prompt: string, projectId: string) => void
   } = $props()
 
   const id = $props.id()
@@ -506,6 +510,11 @@
   // Whether Start makes a reet microVM for the one saved project chosen, and starts the session there.
   const vm = $derived(!!choice && !!shownProjects && inMicroVM(choice, shownProjects, machines ?? []))
   const vmOf = (p: FolderProject | null | undefined) => p ? vmFor(p, machines ?? []) : undefined
+  // Said without opening anything: a start the machine will refuse is known before Start is pressed.
+  const vmsFull = $derived(vm ? [...new Set(picked.map(p => p.host))].map(id => {
+    const m = machines?.find(x => x.agentId === id)
+    return m ? vmFullLine(m.host, m.capabilities?.vmHost, picked.filter(p => p.host === id).length) : ''
+  }).filter(Boolean).join(' ') : '')
   const checkout = $derived(parts.find(p => p.slot === 'checkout')?.text ?? '')
   // The phone's summary line, with the project in bold as the mock-up draws it.
   const summaryParts = $derived.by(() => {
@@ -524,6 +533,8 @@
   const yoloWhy = $derived.by(() => {
     if (!yoloSetting) return yoloFailed ? 'Couldn’t read the account setting. Choose YOLO to try again.' : 'Reading the account setting…'
     if (!yoloSetting.allowed) return 'An owner or admin can allow YOLO for this account in Settings.'
+    const rule = yoloRule(picked.find(p => p.noYolo))
+    if (rule) return rule
     const agent = choice?.agent ?? ''
     if (!agent || !CATALOGUE.find(a => a.id === agent)?.yolo) return 'This agent has no option reet can use for that.'
     return ''
@@ -552,7 +563,10 @@
   // A microVM just made that does not have the agent chosen: a whole sentence in place of "Not installed on …".
   const lacking = $derived(made && choice && target?.parentId && agentChoices(target).some(o => o.agent.id === choice!.agent && o.agent.enabled && !o.available)
     ? `The microVM is ready, but it has no ${toolName(choice.agent)}. Choose another agent to start there.` : '')
-  const shownStatus = $derived([imagesReason, message || (!choice && projectsFailed ? UNREAD : '') || (!locked ? (unread ? VM_UNREAD : lacking || (reason ?? '')) : ''), hint, !locked && !unread && made?.note].filter(Boolean).join(' '))
+  // Images would not go with it, so none may be attached. The offer stands in for what is wrong with it as a prompt.
+  const offerOrder = $derived(!!onworkorder && !!choice && !locked && !attachments.length && isWorkOrder(choice.prompt))
+  const promptReason = $derived(offerOrder && choice && reason === validatePrompt(choice.agent, choice.prompt) ? '' : reason ?? '')
+  const shownStatus = $derived([imagesReason, message || (!choice && projectsFailed ? UNREAD : '') || (!locked ? (unread ? VM_UNREAD : lacking || promptReason || (choice?.approvals === 'yolo' && yoloSetting ? yoloWhy : '')) : ''), !locked && !reason && vmsFull, hint, !locked && !unread && made?.note].filter(Boolean).join(' '))
   // The session's title, shown before sending (the prompt's first line).
   const titled = $derived(choice?.prompt ? defaultTitle(choice.prompt) : '')
   const promptContext = $derived({ project: one?.name, branch: choice?.branch || one?.baseBranch || '', folder: one?.dir || '', sessionTitle: titled })
@@ -592,7 +606,7 @@
     if (slot === 'runs') {
       // A machine set to VM only starts no agent on itself: the choice is shown, and why it cannot be made.
       const only = !!choice && vmOnly(choice, shownProjects ?? [], machines ?? [])
-      return [{ value: 'vm', label: 'a reet microVM' }, { value: 'machine', label: 'the machine itself', disabled: only, reason: only ? 'This machine is set to VM only.' : undefined }]
+      return [{ value: 'vm', label: 'a reet microVM' }, { value: 'machine', label: 'the machine itself', disabled: only, reason: only ? isolationRule(picked.find(p => p.isolation === 'vm')) || 'This machine is set to VM only.' : undefined }]
     }
     if (slot === 'from') return vmOf(one)?.sources.map(x => ({ value: x.id, label: x.label, disabled: !!x.off, reason: x.off })) ?? []
     if (slot === 'branch') {
@@ -601,7 +615,10 @@
       const listed = choice.branch && !names.includes(choice.branch) ? [choice.branch, ...names] : names
       return [{ value: '', label: vm ? 'the default branch' : current ? `the current branch (${current})` : 'the current branch' }, ...listed.map(b => ({ value: b, label: b }))]
     }
-    if (slot === 'worktree') return [{ value: 'yes', label: 'a fresh worktree' }, { value: 'no', label: 'the checkout' }]
+    if (slot === 'worktree') {
+      const held = keepsToWorktree(picked)
+      return [{ value: 'yes', label: 'a fresh worktree' }, { value: 'no', label: 'the checkout', disabled: !!held, reason: held && isolationRule(held) }]
+    }
     if (slot === 'effort') return effortsFor(choice, picked.length > 1 ? picked.map(p => p.host) : [targetId], machines ?? []).map(value => ({ value, label: value || 'Agent default' }))
     return []
   }
@@ -1305,7 +1322,7 @@
       <textarea id={`${id}-prompt`} bind:this={field} rows="1" placeholder={phone ? 'Describe the job…' : 'Describe the job. Say what done looks like.'}
         value={choice?.prompt ?? ''} oninput={typedPrompt}
         onkeydown={keydown} onpaste={pasted} onfocus={() => { focused = true }} onblur={() => { focused = false; promptMenu.close(false) }}
-        aria-describedby={[choice?.prompt ? `${id}-secrets` : '', shownStatus ? `${id}-status` : ''].filter(Boolean).join(' ') || undefined}
+        aria-describedby={[offerOrder ? `${id}-order` : '', choice?.prompt ? `${id}-secrets` : '', shownStatus ? `${id}-status` : ''].filter(Boolean).join(' ') || undefined}
         autocomplete="off" spellcheck="true"></textarea>
       {#if promptMenu.trigger}
         <InlinePromptMenu bind:this={promptMenu.el} prompts={promptMenu.library?.prompts ?? []} skills={promptMenu.library?.skills ?? {}} query={promptMenu.trigger.query} context={promptContext} loading={promptMenu.loading} error={promptMenu.error} oninsert={pickPrompt} onclose={() => promptMenu.close(false)} />
@@ -1335,7 +1352,7 @@
             {/each}
           </ul>
         {/if}
-        {#if titled}<p class="titled">Titled “{titled}”</p>{/if}
+        {#if offerOrder && choice}<WorkOrderOffer id={`${id}-order`} onreview={() => onworkorder?.(choice!.prompt, choice!.projectIds.length === 1 ? choice!.projectIds[0] : '')} />{:else if titled}<p class="titled">Titled “{titled}”</p>{/if}
         {#if choice?.prompt}<p class="secrets" id={`${id}-secrets`}>Secrets don't belong here. The prompt is visible in the machine's process list.</p>{/if}
       </div>
     {/if}
@@ -1381,7 +1398,7 @@
     <button type="button" class="prompts" bind:this={promptButton} disabled={locked || !choice} aria-haspopup="dialog" title="Use one of your saved prompts · or type \ in the prompt" onclick={() => (promptPickerOpen = true)}><span class="prompts-word">Prompts</span><span class="prompts-mark" aria-hidden="true">\</span></button>
     {#if operation && !busy}<button type="button" class="discard" onclick={discard}>Discard this request</button>{/if}
     <button type="submit" class="start" bind:this={startButton} disabled={busy || leaving || !choice || (!operation && (reason !== null || !!imagesReason || (choice?.approvals === 'yolo' && !!yoloWhy)))} aria-busy={busy || leaving}
-      aria-label={operation ? 'Try the same request again' : 'Start the session'} aria-describedby={shownStatus ? `${id}-status` : undefined}>
+      aria-label={operation ? 'Try the same request again' : 'Start the session'} aria-describedby={[offerOrder ? `${id}-order` : '', shownStatus ? `${id}-status` : ''].filter(Boolean).join(' ') || undefined}>
       {#if working}<span class="word working-word">{leaving ? 'Opening…' : 'Starting…'}</span>{:else}
       <svg class="arrow" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"><path d="M12 19V5M5 12l7-7 7 7" /></svg>
       <span class="word">{operation ? 'Try the same request again' : 'Start'}</span>{/if}{#if !operation && !working}<kbd aria-hidden="true">{mac ? '↵' : 'Enter'}</kbd>{/if}
@@ -1602,7 +1619,7 @@
   .segments label { position: relative; display: flex; align-items: center; padding: 6px 12px; color: var(--muted); cursor: pointer; }
   .segments label.on { background: var(--line-soft); color: var(--ink); font-weight: 600; }
   .segments label.off { cursor: default; }
-  .segments label:has(:focus-visible) { outline: 2px solid var(--accent); outline-offset: -2px; }
+  .segments label:has(:focus-visible) { outline: 2px solid var(--focus); outline-offset: -2px; }
   .segments input { position: absolute; inset: 0; opacity: 0; margin: 0; cursor: inherit; }
 
   .vh { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }

@@ -18,7 +18,7 @@
   import { openTerminalHref } from './terminal/openTerminal'
   import { bytes, fresh as healthFresh } from './terminal/health'
   import { agoLabel, formatWhen } from './time'
-  import { vmAgentsLine, vmCount, vmHostDetail, vmHostLine, vmHostMissing, vmHostOff, type vmsOf } from './vmHost'
+  import { vmAgentsLine, vmCount, vmHostDetail, vmHostLine, vmHostMissing, vmHostOff, vmLimitsChanged, vmLimitsForm, vmUse, type VMLimits, type vmsOf } from './vmHost'
 
   type VM = ReturnType<typeof vmsOf>[number]
 
@@ -27,7 +27,7 @@
   let {
     machine, agent, status, report, reading, now, vms, releases, job, locked = false, running = '', reason = '', legacyCount = 0,
     canWrite, accounts, terminalAccess, busy, timeZone, dateFormat, tab = $bindable(),
-    onstart, onsettings, oncommands, oncleanup, onrebuild, onstartvm, ondestroyvm, onreview, oncancel, onjoin, onpolicy, oncopy,
+    onstart, onsettings, oncommands, oncleanup, onrebuild, onlimits, onstartvm, ondestroyvm, onreview, oncancel, onjoin, onpolicy, oncopy,
   }: {
     machine: Machine
     /** Its enrolment; absent for a machine that only reports what it has. */
@@ -61,6 +61,8 @@
     oncommands: () => void
     oncleanup: (opener: HTMLElement) => void
     onrebuild: () => void
+    /** Changes the machine's VM limits; whether it took them. */
+    onlimits: (limits: VMLimits) => Promise<boolean>
     onstartvm: (vm: VM) => void
     ondestroyvm: (vm: VM) => void
     onreview: () => void
@@ -84,6 +86,14 @@
   })
   const vm = $derived(reading?.connection?.connected ? reading.capabilities?.vmHost : undefined)
   const missing = $derived(vm ? vmHostMissing(vm) : [])
+  const use = $derived(vmUse(vm))
+  // The limits as the form opened with them and as they are typed; nothing while it is closed.
+  let form = $state<{ was: ReturnType<typeof vmLimitsForm>; now: ReturnType<typeof vmLimitsForm> }>()
+  const changed = $derived(form ? vmLimitsChanged(form.was, form.now) : {})
+  async function saveLimits(event: SubmitEvent) {
+    event.preventDefault()
+    if (await onlimits(changed)) form = undefined
+  }
   const noVMs = $derived(reading?.connection?.connected && !vm ? vmHostOff(reading.capabilities) : '')
   const fresh = (group: SyncEnvironment) => group.scannedAt > Date.now() - 14 * 86400000
   const when = (at: number) => formatWhen(at, timeZone, dateFormat)
@@ -185,13 +195,31 @@
               <ul>{#each missing as why}<li>{why}</li>{/each}</ul>
               <p>Run <code>reet agent vm setup</code> on the machine to go through these a step at a time.</p>
             {:else}
+              {#if use}<p class="vm-line" class:vm-full={use.full}><span class="dot {use.full ? 'paused' : 'current'}" aria-hidden="true"></span><span>{use.running} of {use.max} microVMs running{use.full ? '. Another cannot start until one ends or the limit is raised.' : ''}</span></p>{/if}
               <p>{vmHostDetail(vm)}</p>
+              {#if canWrite && !locked && reading.capabilities?.vmLimits}
+                {#if form}
+                  <form class="vm-limits" aria-label={`VM limits on ${agent.host}`} onsubmit={saveLimits}>
+                    <label>VMs at once<input type="number" min="1" max="16" required bind:value={form.now.maxVMs} /></label>
+                    <label>CPUs each<input type="number" min="1" max="32" required bind:value={form.now.cpus} /></label>
+                    <label>Memory each, GiB<input type="number" min="0.5" max="64" step="any" required bind:value={form.now.memoryGiB} /></label>
+                    <label>Disk each, GiB<input type="number" min="5" max="500" required bind:value={form.now.diskGiB} /></label>
+                    <p>VMs that are running keep the CPUs, memory and disk they have.</p>
+                    <div class="vm-limits-acts">
+                      <button type="submit" class="btn primary" disabled={!!busy || !Object.keys(changed).length}>{busy === `limits-${agent.id}` ? 'Saving…' : 'Save limits'}</button>
+                      <button type="button" class="btn" onclick={() => (form = undefined)}>Cancel</button>
+                    </div>
+                  </form>
+                {:else}
+                  <button type="button" class="btn vm-act" onclick={() => (form = { was: vmLimitsForm(vm), now: vmLimitsForm(vm) })}>Change limits</button>
+                {/if}
+              {/if}
               {#if vmAgentsLine(vm)}
-                <!-- The machine puts its agents in the template by itself; this says what is missing, and offers it now. -->
+                <!-- The machine keeps its reet and its agents in the template by itself; this says what is missing, or why that failed, and offers it now. -->
                 <p class="vm-line"><span class="dot {vm.rebuilding ? 'current' : 'paused'}" aria-hidden="true"></span><span>{vmAgentsLine(vm)}</span></p>
                 {#if vm.rebuildFailed}<p class="vm-why">{vm.rebuildFailed}</p>{/if}
-                {#if vm.lacks?.length && !vm.rebuilding}
-                  {#if canWrite && reading.capabilities?.vmTemplate}<button type="button" class="btn" disabled={!!busy} onclick={onrebuild}>{busy === `template-${agent.id}` ? 'Asking…' : `Add ${vm.lacks.length === 1 ? 'it' : 'them'} now`}</button>{/if}
+                {#if (vm.lacks?.length || vm.rebuildFailed) && !vm.rebuilding}
+                  {#if canWrite && reading.capabilities?.vmTemplate}<button type="button" class="btn" disabled={!!busy} onclick={onrebuild}>{busy === `template-${agent.id}` ? 'Asking…' : !vm.lacks?.length ? 'Make it again now' : `Add ${vm.lacks.length === 1 ? 'it' : 'them'} now`}</button>{/if}
                   <p>Or on {agent.host}: <code>reet agent vm prepare</code></p>
                 {/if}
               {/if}
@@ -295,6 +323,13 @@
   .vm-list li { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; }
   /* A kept VM's reason sits under its row, the width of the list. */
   .vm-list .vm-why { flex-basis: 100%; padding-left: 0; }
+  .vm-host .vm-full { color: var(--warn); font-weight: 500; }
+  .vm-host > .vm-act { margin: 8px 0 8px 17px; }
+  .vm-limits { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 10px 12px; margin: 10px 0; padding-left: 17px; }
+  .vm-limits label { display: grid; gap: 4px; align-content: end; }
+  .vm-limits input { width: 100%; }
+  .vm-limits p, .vm-limits-acts { grid-column: 1 / -1; padding-left: 0; }
+  .vm-limits-acts { display: flex; flex-wrap: wrap; gap: 8px; }
   .vm-act { min-height: 36px; padding: 4px 10px; font-size: 0.875rem; }
 
   .legacy { display: grid; gap: 6px; font-size: 0.875rem; line-height: 1.5; }
@@ -320,7 +355,7 @@
   /* The panel's own foot is where the Ask Gaffer button rests, so the last line scrolls clear of it. */
   @media (min-width: 1200px) { .detail { padding: 4px 20px 84px; } }
   @media (pointer: coarse) {
-    .acts .btn, .tabs button, .vm-act, .legacy .btn, .body :global(.updater .btn) { min-height: 44px; }
+    .acts .btn, .tabs button, .vm-act, .vm-limits input, .vm-limits .btn, .legacy .btn, .body :global(.updater .btn) { min-height: 44px; }
     .legacy-how > summary { padding: 12px 0; }
     .part a { display: inline-block; padding: 12px 0; }
   }

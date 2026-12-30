@@ -11,13 +11,13 @@ func writeJSON(w http.ResponseWriter, code int, v any) {
 	// Marshal first: encoding/json escapes <, > and & in strings, and a
 	// failure never leaves half an object on the wire.
 	data, err := json.Marshal(v)
-	if err == nil {
-		data = gzipJSON(w, code, data)
+	if err != nil {
+		log.Printf("could not encode an answer: %v", err)
+		code, data = http.StatusInternalServerError, []byte(`{"error":"could not encode the answer"}`)
 	}
+	data = gzipJSON(w, code, data)
 	w.WriteHeader(code)
-	if err == nil {
-		_, _ = w.Write(data)
-	}
+	_, _ = w.Write(data)
 }
 
 func writeErr(w http.ResponseWriter, code int, msg string) {
@@ -62,11 +62,8 @@ const (
 	errUsernameTaken        = "username-taken"
 )
 
+// decode reads exactly one JSON value of at most 16 MiB. It ignores a field it does not know, which an older web bundle
+// or client may still send; a new route that has no such callers uses decodeStrictJSON.
 func decode(w http.ResponseWriter, r *http.Request, v any) bool {
-	r.Body = http.MaxBytesReader(w, r.Body, 16<<20)
-	if err := json.NewDecoder(r.Body).Decode(v); err != nil {
-		writeErr(w, http.StatusBadRequest, "invalid JSON body")
-		return false
-	}
-	return true
+	return decodeJSONBody(w, r, 16<<20, v, "invalid JSON body", false)
 }

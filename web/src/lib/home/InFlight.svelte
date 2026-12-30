@@ -5,7 +5,8 @@
   import { toolName } from '../agentLaunch'
   import { modelLabel } from '../models'
   import { hostLabel } from '../projects'
-  import { sessionHref, type MachineHealth, type TerminalMachine } from '../terminal/api'
+  import { yoloRule } from '../vmHost'
+  import { sessionHref, type FolderProject, type MachineHealth, type TerminalMachine } from '../terminal/api'
   import { GROUP_CHOICES, shortAge, stateWord, type GroupBy, type Group, type HomeSession, type SessionOwner } from '../home'
   import { HELD_SENTENCE, STOPPED_LINE, heldWork, resultLine, sessionStatus, statusLabel, stoppedWaiting } from '../sessionStatus'
   import SessionActions from '../sessions/SessionActions.svelte'
@@ -17,7 +18,7 @@
   // In flight: live sessions, and finished ones for a day, grouped by Project, Machine or State. Each row says the state word
   // and where it came from (R10): a terminal session reports no steps, so there is no progress bar. A row opens the session;
   // its actions menu (a right-click, Shift+F10 or the menu key) offers the same actions as on the Sessions page.
-  let { heading = 'In flight', factory = new Map(), groups, owners, machines, names = machines, offline, now, loaded, failed = false, groupBy, onchoose, projectColours = new Map<string, string>(),
+  let { heading = 'In flight', factory = new Map(), groups, owners, machines, names = machines, offline, now, loaded, failed = false, groupBy, onchoose, projectColours = new Map<string, string>(), projects = [],
     terminals = [], removeDefault = false, factorySessionEndDefault = FACTORY_SESSION_END_DEFAULT, onDesks = 0, onchanged, onnotice, onsignedout }: {
     heading?: string
     /** Shells running on desks, which are not listed here: with any, nothing running is not said. */
@@ -39,6 +40,8 @@
     onchoose: (groupBy: GroupBy) => void
     /** Folder project id → its rail colour id, ""/absent for none. */
     projectColours?: Map<string, string>
+    /** The folder projects, for what a session's project says of YOLO. */
+    projects?: FolderProject[]
     /** The machines' terminal records, for a session whose machine has the server turned off. */
     terminals?: TerminalMachine[]
     /** The profile's choice for a session that ends: remove it from history too. */
@@ -152,7 +155,7 @@
                 </div>
                 {#if card && card.item.id === s.id}
                   <Glance anchor={card.anchor} onkeep={keep} onclose={() => (card = null)}>
-                    <SessionHoverCard session={s} host={hostOf(s.agentId)} project={owners.get(s.id)?.name} colour={s.projectId ? projectColours.get(s.projectId) ?? '' : ''} health={machines.find(m => m.agentId === s.agentId)} caps={terminals.find(m => m.agentId === s.agentId)?.capabilities} serverNow={now} href={sessionHref(s)}
+                    <SessionHoverCard session={s} host={hostOf(s.agentId)} project={owners.get(s.id)?.name} colour={s.projectId ? projectColours.get(s.projectId) ?? '' : ''} health={machines.find(m => m.agentId === s.agentId)} caps={terminals.find(m => m.agentId === s.agentId)?.capabilities} yoloOff={yoloRule(projects.find(p => p.id === s.projectId))} serverNow={now} href={sessionHref(s)}
                       onactions={event => void actions?.openMenu(event, s)} onchanged={onchanged}/>
                   </Glance>
                 {/if}
@@ -181,7 +184,7 @@
   .segments { display: flex; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
   .segments label { position: relative; display: flex; align-items: center; padding: 5px 10px; color: var(--muted); cursor: pointer; }
   .segments label.on { background: var(--line-soft); color: var(--ink); }
-  .segments label:has(:focus-visible) { outline: 2px solid var(--accent); outline-offset: -2px; }
+  .segments label:has(:focus-visible) { outline: 2px solid var(--focus); outline-offset: -2px; }
   .segments input { position: absolute; inset: 0; opacity: 0; margin: 0; cursor: pointer; }
   .offline { margin: 0; font-size: 14px; color: var(--muted); }
   .none { margin: 0; padding: 16px; border: 1px solid var(--line); border-radius: 13px; background: var(--card); color: var(--muted); }
@@ -204,7 +207,7 @@
   .item-details a { display: inline-flex; align-items: center; min-height: 44px; color: var(--ink); }
   .list-window { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 16px; font-size: 14px; color: var(--muted); }
   .list-window button, .list-window a { min-height: 44px; align-content: center; border: 0; padding: 4px 0; background: transparent; color: var(--ink); font: inherit; cursor: pointer; text-decoration: underline; }
-  .list-window button:focus-visible, .item-details a:focus-visible { outline: 2px solid var(--accent); }
+  .list-window button:focus-visible, .item-details a:focus-visible { outline: 2px solid var(--focus); }
   .row { flex: 1; min-width: 0; display: flex; align-items: center; gap: 14px; min-height: 44px; padding: 10px 16px; color: var(--ink); text-decoration: none; }
   .dot { width: 9px; height: 9px; border-radius: 50%; flex: none; background: var(--status); }
   .status-ring { --ring: 9px; }

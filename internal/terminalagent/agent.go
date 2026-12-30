@@ -40,6 +40,8 @@ var (
 	removeClone = terminalhost.RemoveClone
 	// listRepos is terminalhost.ListRepos; tests replace it so no gh runs.
 	listRepos = terminalhost.ListRepos
+	// readIssues reads a repository's labelled issues; tests fake it.
+	readIssues = terminalhost.RepoIssues
 	// repoListAnswerAfter bounds a repository listing that has not returned.
 	// Its own deadline is 30 s, which is under this answer, and this answer
 	// is under the controller's 40 s (terminalbroker.RepoListCallTimeout).
@@ -123,7 +125,9 @@ var (
 	cloneStatusesRunning atomic.Int32
 	// repoListsRunning counts repository listings, as browsesRunning does.
 	repoListsRunning atomic.Int32
-	accountsRunning  atomic.Int32
+	// repoIssuesRunning counts reads of issues, as browsesRunning does.
+	repoIssuesRunning atomic.Int32
+	accountsRunning   atomic.Int32
 )
 
 // accountsSlot allows one sign-in read at a time on this connector process,
@@ -272,8 +276,12 @@ func (c *agentConn) dispatch(callCtx context.Context, msg terminalproto.Message)
 		return r.handleVMEnd(op)
 	case *terminalproto.VMTemplate:
 		return r.handleVMTemplate()
+	case *terminalproto.VMLimits:
+		return r.handleVMLimits(op)
 	case *terminalproto.RepoList:
 		return r.handleRepoList()
+	case *terminalproto.RepoIssues:
+		return r.handleRepoIssues(op)
 	case *terminalproto.Accounts:
 		return r.handleAccounts(op)
 	case *terminalproto.Models:
@@ -505,7 +513,7 @@ func bodyFeatureError(body terminalproto.Body, features terminalproto.FeatureSet
 			return terminalproto.ErrInvalid
 		}
 	case *terminalproto.Inspect:
-		if !has(terminalproto.InspectFeature) || (len(b.Required) > 0 && !has(terminalproto.InspectRequiredFeature)) {
+		if !has(terminalproto.InspectFeature) || (len(b.Required) > 0 && !has(terminalproto.InspectRequiredFeature)) || (b.Pull > 0 && !has(terminalproto.InspectPullFeature)) || (b.Session != "" && !has(terminalproto.InspectFollowFeature)) {
 			return terminalproto.ErrInvalid
 		}
 	case *terminalproto.Browse:
@@ -551,12 +559,20 @@ func bodyFeatureError(body terminalproto.Body, features terminalproto.FeatureSet
 		if !has(terminalproto.VMAgentsFeature) {
 			return terminalproto.ErrInvalid
 		}
+	case *terminalproto.VMLimits:
+		if !has(terminalproto.VMLimitsFeature) {
+			return terminalproto.ErrInvalid
+		}
 	case *terminalproto.ProjectWork:
 		if !has(terminalproto.ProjectWorkFeature) {
 			return terminalproto.ErrInvalid
 		}
 	case *terminalproto.RepoList:
 		if !has(terminalproto.RepoListFeature) {
+			return terminalproto.ErrInvalid
+		}
+	case *terminalproto.RepoIssues:
+		if !has(terminalproto.RepoIssuesFeature) {
 			return terminalproto.ErrInvalid
 		}
 	case *terminalproto.Models:

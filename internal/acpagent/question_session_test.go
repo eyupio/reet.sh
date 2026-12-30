@@ -165,6 +165,9 @@ func TestQuestionTimesOut(t *testing.T) {
 	defer session.Close()
 	go func() { _ = session.Prompt(context.Background(), "ask me") }()
 	event := waitFor(t, got, kindIs("question"))
+	if age := time.Since(event.Asked); age < 0 || age > time.Minute {
+		t.Fatalf("the question says it was asked at %v", event.Asked)
+	}
 	cancelled := waitFor(t, got, kindIs("question_cancelled"))
 	if cancelled.QuestionID != event.QuestionID || cancelled.Reason != "timeout" {
 		t.Fatalf("cancelled %+v", cancelled)

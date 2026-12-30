@@ -80,5 +80,5 @@
   textarea{flex:1 1 auto;min-width:0;font:inherit;font-weight:400;line-height:22px;color:var(--ink);background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:10px 12px;min-height:44px;box-sizing:border-box;resize:none;overflow:hidden;field-sizing:content;overflow-wrap:anywhere}
   .link{flex:none;border:0;background:none;color:var(--accent-text);font:600 14px var(--sans);cursor:pointer;min-height:44px;padding:0 4px}
   .add{justify-self:start;min-height:44px}
-  textarea:focus-visible,button:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+  textarea:focus-visible,button:focus-visible{outline:2px solid var(--focus);outline-offset:2px}
 </style>

@@ -195,6 +195,20 @@ type Service struct {
 	auditor         atomic.Pointer[AuditFunc]
 	toolHost        atomic.Pointer[ToolHost]
 	outcomeWake     chan struct{}
+	// outcomeReconcileWake wakes the merge reconciler for one pass.
+	outcomeReconcileWake chan struct{}
+	// reconciling serialises passes of merge reconciliation, so a slow pass
+	// and a direct one do not read every pipeline twice.
+	reconciling sync.Mutex
+	// checksDue is when GitHub is next asked about each delivery Gaffer waits
+	// on, by outcome and pipeline. reconciling guards it.
+	checksDue map[string]time.Time
+	// readyAsked is when GitHub was last asked about each pipeline at Ready to
+	// merge, by outcome and pipeline. reconciling guards it.
+	readyAsked map[string]time.Time
+	// accepting is held from an acceptance's write until it is logged: the
+	// controller can move the pipeline on at once, and logs that after it.
+	accepting sync.Mutex
 	// outcomeRuns holds the outcomes being carried on right now, by ID.
 	outcomeRuns sync.Map
 	// endTried holds when ending a session last failed, by session ID.
@@ -202,7 +216,9 @@ type Service struct {
 	// refresher and refreshed: see refreshStale.
 	refresher atomic.Pointer[AccountRefresher]
 	refreshMu sync.Mutex
-	refreshed map[string]time.Time
+	refreshed map[string]accountRefresh
+	// limitStops is when an agent on a machine last stopped at its usage limit, in epoch ms.
+	limitStops map[string]int64
 	// rebalancing is held for a pass of rebalanceStopped.
 	rebalancing   sync.Mutex
 	workerEnabled func() bool

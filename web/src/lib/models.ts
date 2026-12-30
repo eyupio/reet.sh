@@ -270,5 +270,5 @@ export function starLabel(tool: string, model: string, starred: boolean): string
 }
 
 export function defaultLabel(tool: string, model: string, isDefault: boolean): string {
-  return isDefault ? `Clear ${model} as the default for ${agentNameOf(tool)}` : `Make ${model} the default for ${agentNameOf(tool)}`
+  return isDefault ? `Clear ${model} as the default for ${agentNameOf(tool)}` : `Make default: ${model} for ${agentNameOf(tool)}`
 }

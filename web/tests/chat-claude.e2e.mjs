@@ -55,7 +55,7 @@ try {
   await expect(dialog.getByText('Only your own Claude settings apply', { exact: false })).toBeVisible()
   await expect(dialog.getByText('.opencode', { exact: false })).toHaveCount(0)
   await dialog.getByRole('textbox', { name: /Opening prompt/ }).fill('fix the failing build')
-  await dialog.getByRole('combobox', { name: 'Project', exact: true }).selectOption({ label: 'No project — start in a folder' })
+  await dialog.getByRole('combobox', { name: 'Project', exact: true }).selectOption({ label: 'No project: start in a folder' })
   await dialog.getByRole('button', { name: 'Start', exact: true }).click()
   await page.waitForURL(new RegExp(`session=${S}`))
   expect(server.seen.posts.at(-1)).toMatchObject({ where: 'machine', structured: true, tool: 'claude', prompt: 'fix the failing build' })
@@ -73,7 +73,8 @@ try {
   await expect(page.getByRole('textbox', { name: 'Message Claude Code' })).toBeVisible()
   await expect(page.getByText('Ask OpenCode', { exact: false })).toHaveCount(0)
   await expect(page.locator('.approval .command').filter({ hasText: 'go test ./...' })).toBeVisible()
-  await expect(page.locator('.approval')).toContainText(/Closes in \d+ minutes\. If nobody answers, the agent stops\./, { timeout: 20_000 })
+  // Named by its role: the closed bell holds a hidden card for the same request, on a poll of its own.
+  await expect(page.getByRole('group', { name: 'Approval needed', exact: true })).toContainText(/Closes in \d+ minutes\. If nobody answers, the agent stops\./, { timeout: 20_000 })
   delete session.pendingPermission
   await page.getByRole('button', { name: 'Allow once' }).click()
   await expect.poll(() => state.answer).toMatchObject({ allow: true })

@@ -27,7 +27,7 @@ const source = compile('./launchBar.ts')
   .replace("from './projects'", `from '${projectsModule}'`)
   .replace("from './vmHost'", `from '${asURL(compile('./vmHost.ts'))}'`)
 const { microVMProjects, inMicroVM, vmFrom, vmFor, withoutStarted } = await import(asURL(source))
-const { initialChoice, afterLaunch, baseBranchFor, baseFor, sentence, startable, toCreate, defaultTitle, sendKey, projectSlug, startsFromLatest, lastChoice, withProject, withAgent, withHome, summary, toSelectionRun, startedLine, withSelection, runRefusalText, yoloGates, yoloCanStart, chatEffort, effortsFor } = await import(asURL(source))
+const { keepsToWorktree, initialChoice, afterLaunch, baseBranchFor, baseFor, sentence, startable, toCreate, defaultTitle, sendKey, projectSlug, startsFromLatest, lastChoice, withProject, withAgent, withHome, summary, toSelectionRun, startedLine, withSelection, runRefusalText, yoloGates, yoloCanStart, chatEffort, effortsFor } = await import(asURL(source))
 const { refusalText } = await import(agentLaunch)
 const { launchSource, terminalSource, launchEfforts } = await import(launchOptions)
 const { CATALOGUE } = await import(catalogue)
@@ -131,6 +131,11 @@ test('approvals open on the project default, else ask', () => {
   assert.equal(withSelection(choice(), ['p-reet', 'p-site'], [{ ...reet, defaultYolo: true }, { ...site, defaultYolo: true }], profile).approvals, 'yolo')
   assert.equal(withSelection(choice(), ['p-reet', 'p-site'], [{ ...reet, defaultYolo: true }, { ...site, defaultYolo: false }], profile).approvals, 'ask')
   assert.equal(withHome(choice({ approvals: 'yolo' }), 'm-studio', profile).approvals, 'ask')
+  // A project that does not allow YOLO never opens on it, alone or beside one that asks for it.
+  const refuses = { ...reet, defaultYolo: true, noYolo: true }
+  assert.equal(initialChoice([refuses], profile).approvals, 'ask')
+  assert.equal(withProject(choice(), refuses, profile).approvals, 'ask')
+  assert.equal(withSelection(choice(), ['p-reet', 'p-site'], [refuses, { ...site, defaultYolo: true }], profile).approvals, 'ask')
 })
 
 test('approvals reset to ask', () => {
@@ -277,6 +282,13 @@ test('yolo gates read the account, each machine, the agent and the worktree', ()
   const checkout = yoloGates(choice({ agent: 'cline', worktree: false }), setting, projects, [machine('m-studio', 'studio', { yolo: true })])
   assert.equal(yoloCanStart(checkout), true)
   assert.equal(checkout.at(-1).warning, true)
+  // One project that does not allow YOLO stops the start, and is named; one that is not in the launch does not.
+  const able = [machine('m-studio', 'studio', { yolo: true }), machine('m-server', 'server', { yolo: true })]
+  const strict = [reet, { ...site, noYolo: true }]
+  const refused = yoloGates(choice({ agent: 'cline', projectIds: ['p-reet', 'p-site'] }), setting, strict, able)
+  assert.deepEqual(refused.filter(g => !g.ok), [{ label: `${site.name} allows YOLO`, ok: false, detail: `${site.name} does not allow YOLO.` }])
+  assert.equal(yoloCanStart(refused), false)
+  assert.equal(yoloCanStart(yoloGates(choice({ agent: 'cline' }), setting, strict, able)), true)
 })
 
 test('toCreate adds base, effort and yolo only when set', () => {
@@ -482,6 +494,8 @@ test('a start in several projects words its own refusals', () => {
     [409, 'launch_option_unsupported', "That agent doesn't take that option."],
   ]
   for (const [status, code, want] of cases) assert.equal(runRefusalText(status, code, 'server words'), want, code)
+  // One that names the project keeps the server's sentence.
+  assert.equal(runRefusalText(409, 'project_no_yolo', 'Site does not allow YOLO, so nothing was started.'), 'Site does not allow YOLO, so nothing was started.')
   // A refusal it doesn't know keeps the server's own sentence rather than a vague one.
   assert.equal(runRefusalText(422, 'something_new', 'Choose fewer projects.'), 'Choose fewer projects.')
   assert.equal(runRefusalText(401, 'x', 'no'), "You've been signed out. Sign in again to continue.")
@@ -699,6 +713,20 @@ test('a project on GitHub at a machine that runs reet microVMs starts in one, un
   // A machine set to VM only starts agents nowhere else, whatever was chosen before.
   const insists = [machine('m-studio', 'studio', { ...able, vmHost: { ...able.vmHost, only: true } }), ...machines.slice(1)]
   assert.equal(inMicroVM(choice({ onMachine: true }), list, insists), true)
+  // Nor does a project that keeps its agents to microVMs. With no microVM to be had, Start says why; beside another
+  // project, both would need one.
+  const held = [{ ...list[0], isolation: 'vm' }, ...list.slice(1)]
+  assert.equal(inMicroVM(choice({ onMachine: true }), held, all), true)
+  assert.equal(startable(choice({ onMachine: true }), held, all), startable(choice(), list, all))
+  assert.match(startable(choice(), held, machines), /^reet only lets agents work in a microVM\. studio cannot run a reet microVM from here\./)
+  // What keeps its machine from starting anything is said first.
+  assert.equal(startable(choice({ projectIds: [held[0].id] }), held, []), 'Choose an enrolled machine.')
+  // Without that setting a mixed start goes ahead as it always has, a VM-only machine among them.
+  const free = [list[0], { ...site, host: 'm-laptop' }]
+  const mixed = [insists[0], machine('m-laptop', 'laptop')]
+  assert.equal(startable(choice({ projectIds: free.map(p => p.id) }), free, mixed), null)
+  const pair = [held[0], { ...notes, host: 'm-studio', remote: '' }]
+  assert.match(startable(choice({ projectIds: pair.map(p => p.id) }), pair, all), /^reet only lets agents work in a microVM\. ./)
 
   // The microVM always works in a fresh clone, so there is no worktree to choose: the branch, and what is cloned.
   const parts = sentence(choice(), list, all, 'feature')
@@ -786,4 +814,20 @@ test('a session can start in a kept microVM, which it starts again', () => {
   // Offline without being kept is still only waited for.
   assert.match(startable(choice(), projects, [{ ...kept, kept: false }], profile), /reconnecting/)
   assert.match(startable(choice(), projects, [{ ...kept, capabilities: caps({ terminalEnabled: false }) }], profile), /Enable terminal access/)
+})
+
+test('a project that keeps agents to a worktree is never started in its checkout', () => {
+  const held = { ...reet, isolation: 'worktree', worktreeDefault: 'no' }
+  const off = { ...profile, worktreesByDefault: false }
+  assert.equal(initialChoice([held], off).worktree, true)
+  assert.equal(withProject(initialChoice([site], off), held, off).worktree, true)
+  const ran = [{ agentId: held.host, createdAt: 1, tool: 'claude', model: '', effort: '', projectId: held.id }]
+  assert.equal(lastChoice(ran, [held], off).worktree, true)
+  assert.equal(lastChoice(ran, [{ ...held, isolation: '' }], off).worktree, false)
+  // One of several is enough: the run has one answer for them all.
+  const checkout = { ...initialChoice([site], off), worktree: false }
+  assert.equal(withSelection(checkout, [site.id, held.id], [site, held], off).worktree, true)
+  assert.equal(withSelection(checkout, [site.id, held.id], [site, reet], off).worktree, false)
+  assert.equal(keepsToWorktree([site, held]).name, held.name)
+  assert.equal(keepsToWorktree([site, null]), undefined)
 })

@@ -213,7 +213,7 @@ func newOpenAIDecoder() Decoder {
 	var calls []*partial
 	// cut is set when a choice finishes with length: the provider's ceiling,
 	// not the model's choice, ended the answer.
-	var cut bool
+	var cut, refused bool
 	flush := func() []elicore.Event {
 		var out []elicore.Event
 		for _, c := range calls {
@@ -228,12 +228,13 @@ func newOpenAIDecoder() Decoder {
 	}
 	return func(e ServerEvent) ([]elicore.Event, error) {
 		if strings.TrimSpace(e.Data) == "[DONE]" {
-			return append(flush(), elicore.Event{Done: true, Cut: cut}), nil
+			return append(flush(), elicore.Event{Done: true, Cut: cut, Refused: refused}), nil
 		}
 		var chunk struct {
 			Choices []struct {
 				Delta struct {
 					Content   string       `json:"content"`
+					Refusal   string       `json:"refusal"`
 					ToolCalls []oaToolCall `json:"tool_calls"`
 				} `json:"delta"`
 				FinishReason *string `json:"finish_reason"`
@@ -256,6 +257,11 @@ func newOpenAIDecoder() Decoder {
 		for _, ch := range chunk.Choices {
 			if ch.Delta.Content != "" {
 				out = append(out, elicore.Event{Delta: ch.Delta.Content})
+			}
+			if ch.Delta.Refusal != "" {
+				// The model's own refusal comes in place of content and ends as any answer does.
+				refused = true
+				out = append(out, elicore.Event{Delta: ch.Delta.Refusal})
 			}
 			for _, tc := range ch.Delta.ToolCalls {
 				idx := len(calls)
@@ -284,6 +290,7 @@ func newOpenAIDecoder() Decoder {
 				if *ch.FinishReason == "length" {
 					cut = true
 				}
+				refused = refused || *ch.FinishReason == "content_filter"
 				out = append(out, flush()...)
 			}
 		}

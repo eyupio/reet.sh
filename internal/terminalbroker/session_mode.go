@@ -196,6 +196,10 @@ func (b *Broker) SwitchSessionMode(ctx context.Context, uid int64, session, to s
 	if terminalproto.ValidTitle(s.Title) {
 		in.Title = s.Title
 	}
+	if s.Yolo && s.YoloRecheck {
+		// switchReady has just asked, so the chat need not be asked again at its next message.
+		_ = b.st.ClearYoloRecheckFor(uid, session, true)
+	}
 	if to == terminalproto.SessionModeChat {
 		// The session/load replay streams before the acknowledgement; the
 		// ring must be new and exist before the request is sent.
@@ -247,6 +251,10 @@ func (b *Broker) SwitchSessionMode(ctx context.Context, uid int64, session, to s
 		}
 		return ErrSessionModeFailed
 	}
+	if !s.Yolo && s.YoloRecheck {
+		// The agent was just started asking. Not cleared before that: had the switch failed, the old one would go on.
+		_ = b.st.ClearYoloRecheckFor(uid, session, false)
+	}
 	if to == terminalproto.SessionModeChat {
 		b.resetSwitchedAgentMode(uid, s)
 		b.restoreSwitchedChat(uid, s)
@@ -281,8 +289,9 @@ func switchable(s store.TerminalSession, to string) (done bool, err error) {
 
 // switchReady refuses a switch the row cannot make: either mode needs the
 // agent session id, and a YOLO session moving to the agent's TUI is a
-// YOLO launch the account must still allow, and a YOLO session needs the
-// machine's YOLO switch on.
+// YOLO launch the account must still allow, and a YOLO session needs its
+// project to allow YOLO and the machine's YOLO switch on. Moving to the chat
+// starts the agent on YOLO too, so Settings is asked there as well.
 func (b *Broker) switchReady(uid int64, s store.TerminalSession, to string, caps terminalproto.Capabilities) error {
 	if !terminalproto.ValidACPSessionIDFor(s.Tool, s.ACPSessionID) {
 		if to == terminalproto.SessionModeChat {
@@ -298,9 +307,29 @@ func (b *Broker) switchReady(uid int64, s store.TerminalSession, to string, caps
 		(s.CompletedAt == 0 || s.ChatStatus == "failed" && !b.chatFinishedATurn(uid, s.ID)) {
 		return ErrSessionModeNoConversation
 	}
-	terminalYolo := to == terminalproto.SessionModeTerminal && s.Yolo
-	if terminalYolo && !b.yoloAllowed() {
-		return ErrYoloNotAllowed
+	if to == terminalproto.SessionModeTerminal && s.Yolo {
+		if err := b.yoloAllowed("nothing was changed"); err != nil {
+			return err
+		}
+	}
+	// Either way starts the agent again, on YOLO.
+	if s.Yolo {
+		then := ". Choose Ask me for this chat, then switch."
+		if to == terminalproto.SessionModeChat {
+			then = ". End this session, then continue it on Ask me."
+		}
+		if err := b.sessionYoloRefusal(uid, s, then); err != nil {
+			return err
+		}
+		if to == terminalproto.SessionModeChat {
+			off, err := b.yoloSettingOff("nothing was changed")
+			if err != nil {
+				return err
+			}
+			if off {
+				return &ProjectNoYoloError{Sentence: "YOLO is turned off in Settings" + then}
+			}
+		}
 	}
 	// The machine's own YOLO switch decides in either direction.
 	if s.Yolo && !caps.Yolo {

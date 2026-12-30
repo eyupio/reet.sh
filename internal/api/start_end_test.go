@@ -37,6 +37,14 @@ func (f *launchAPI) stopBegins(t *testing.T, id string) {
 	}
 }
 
+// stopTaken stops a start whose VM is gone already: with nothing to remove, it can have stopped by the time it answers.
+func (f *launchAPI) stopTaken(t *testing.T, id string) {
+	t.Helper()
+	if status, view, raw := f.stop(t, id); status != http.StatusOK || view.State != "stopping" && view.State != "stopped" || view.CanStop {
+		t.Fatalf("the stop: %d %s", status, raw)
+	}
+}
+
 // stopEnds reads a start until its stop has ended.
 func (f *launchAPI) stopEnds(t *testing.T, id string) startView {
 	t.Helper()
@@ -440,7 +448,7 @@ func TestAStopWhoseVMIsAlreadyGoneAsksNothing(t *testing.T) {
 	if err := f.st.MarkVMGone(f.uid, vms[0].ID); err != nil {
 		t.Fatal(err)
 	}
-	b.stopBegins(t, id)
+	b.stopTaken(t, id)
 	if got := b.stopEnds(t, id); got.State != "stopped" || got.Sentence != "" || len(f.ended()) != 0 {
 		t.Fatalf("the start: %+v, ended %+v", got, f.ended())
 	}
@@ -533,7 +541,7 @@ func TestNobodyTakesUpAVMAStopRemoves(t *testing.T) {
 		}
 		for range 50 { // the first few may come while studio is still being asked
 			began := false
-			if err := f.srv.s.startUnlessRemoving(f.uid, vm.ID, terminalproto.Create{}, func() { began = true }); err != errProjectRemoving || began {
+			if err := f.srv.s.startUnlessRemoving(f.uid, vm.ID, "", terminalproto.Create{}, func() { began = true }); err != errProjectRemoving || began {
 				t.Fatalf("a session began in it: %v %v", began, err)
 			}
 			time.Sleep(2 * time.Millisecond)
@@ -959,6 +967,12 @@ func (f *browseAPI) deletesAccount(t *testing.T) {
 // disablesAccount has another owner disable f's account, as deletesAccount deletes it.
 func (f *browseAPI) disablesAccount(t *testing.T) {
 	t.Helper()
+	f.changesAccount(t, map[string]any{"id": f.uid, "disabled": true})
+}
+
+// changesAccount has another owner make a change to f's account.
+func (f *browseAPI) changesAccount(t *testing.T, change map[string]any) {
+	t.Helper()
 	owner, err := f.st.CreateUser("starts-owner@example.test", "Owner", "owner", "hash")
 	if err != nil {
 		t.Fatal(err)
@@ -966,7 +980,7 @@ func (f *browseAPI) disablesAccount(t *testing.T) {
 	if err := f.st.UpdateUserRole(f.uid, "member"); err != nil {
 		t.Fatal(err)
 	}
-	if code, _, raw := f.browser().do(t, terminalLogin(t, f.st, owner.ID), "PATCH", "/api/v2/admin/users", map[string]any{"id": f.uid, "disabled": true}); code != http.StatusOK {
+	if code, _, raw := f.browser().do(t, terminalLogin(t, f.st, owner.ID), "PATCH", "/api/v2/admin/users", change); code != http.StatusOK {
 		t.Fatal(code, raw)
 	}
 }
@@ -998,6 +1012,21 @@ func TestDisablingAnAccountStopsItsStarts(t *testing.T) {
 			t.Errorf("the start is %s: %+v", h.phase, h.failure)
 		}
 	})
+}
+
+// A viewer may start nothing, so what an account was starting when it became one stops, and its new VM goes.
+func TestMakingAnAccountAViewerStopsItsStarts(t *testing.T) {
+	f := skillsVMFixture(t)
+	b := f.browser()
+	id := b.startBegins(t, f.agent, inVM())
+	b.startAt(t, id, stageSkills)
+	f.changesAccount(t, map[string]any{"id": f.uid, "role": "viewer"})
+	if ended := f.ended(); !reflect.DeepEqual(ended, []terminalproto.VMEnd{{Name: f.vmAsked(t)}}) {
+		t.Errorf("ended %+v", ended)
+	}
+	if h, _ := f.srv.s.sessionStarts.get(startKey(f.uid, id)); h.phase != startStopped {
+		t.Errorf("the start is %s: %+v", h.phase, h.failure)
+	}
 }
 
 // Everything that a start holds goes with its account: nobody can read it, stop it or dismiss it any more.

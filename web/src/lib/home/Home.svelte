@@ -6,7 +6,7 @@
   import { onDestroy, onMount, tick } from 'svelte'
   import { signalAttentionChanged } from '../attentionSignal'
   import { agentOnline } from '../machines'
-  import { ApiError, getProfile, loadMachineState, listGafferGoals, listGafferOutcomes, loadNewSkills, UnauthorizedError, type NewSkill, type SyncState, type GafferGoalOverviewView } from '../api'
+  import { ApiError, getProfile, loadMachineState, listGafferGoals, readGafferFactory, loadNewSkills, UnauthorizedError, type NewSkill, type SyncState, type GafferGoalOverviewView } from '../api'
   import { FACTORY_SESSION_END_DEFAULT, factoryMembers, factorySessionEndModeOf, offFinishedFactory, type FactoryMember, type FactorySessionEndMode } from '../gafferOutcome'
   import { gafferChatEntry, GAFFER_GOALS_CHANGED } from '../gafferContext'
   import { folderProjectList, listProjectGroups, machineHealth, markSessionSeen, readiness, terminalFleet, folderProjectForLegacy, sessionHref, terminalInventory, TerminalError,
@@ -14,7 +14,7 @@
   import { titleFor } from '../agentLaunch'
   import { terminalAsk, terminalFailure } from '../terminal/starts'
   import { hasPending } from '../attention'
-  import { sessionMachines, vmChoice, type RunsSource } from '../vmHost'
+  import { sessionMachines, vmChoice, yoloRule, type RunsSource } from '../vmHost'
   import TerminalRuns from '../TerminalRuns.svelte'
   import { announceWaiting, fleetCards, handedProjects, reporting, inFlight, projectRunning, projectWorktrees, sessionOwners, type FleetCard, type GroupBy, type HomeSession } from '../home'
   import { clampRailWidth, RAIL_DEFAULT, readWidth } from '../shell/workspaceLayout'
@@ -32,7 +32,7 @@
   import Glance from './Glance.svelte'
   import ProjectPicker from '../factory/ProjectPicker.svelte'
   import PipelineChoices, { usable } from '../factory/PipelineChoices.svelte'
-  import { inSection, stageCaption, type FactoryItem } from '../factory/factoryList'
+  import { askMeInstead, askMeNote, inSection, stageCaption, type FactoryItem } from '../factory/factoryList'
   import { readSections, writeSections } from '../factory/sectionMemory'
   import { waitingSummary, workingSummary, type WaitingEntry } from './homeWaiting'
   import { whatWaits } from './whatWaits'
@@ -156,6 +156,8 @@
   // The Factory's pipelines that are not archived: the ones waiting for the person join Home's list, the working ones
   // have a section of their own.
   let factoryRecords = $state<Outcome[]>([])
+  // Whether Settings allows YOLO, as read with the outcomes; undefined when not known.
+  let yoloAllowed = $state<boolean | undefined>()
   // The skills New on a machine: one Waiting for you entry opens their review on the Skills page.
   let newSkills = $state<NewSkill[]>([])
   // What reet microVMs brought back beside a folder: one Waiting for you entry each, merged, kept or discarded there.
@@ -374,7 +376,7 @@
         writer && accounts ? listGafferGoals(bounded()) : Promise.resolve(undefined),
         // The Factory's pipelines, read with the sessions so a pipeline's session is never shown twice while one is late.
         // A failed read keeps the last pipelines and says so; 403 and 404 are an account without Gaffer, and stay quiet.
-        writer && accounts ? listGafferOutcomes(bounded()) : Promise.resolve(undefined),
+        writer && accounts ? readGafferFactory(bounded()) : Promise.resolve(undefined),
         writer ? listDesks(bounded()) : Promise.resolve(undefined),
         // Never a problem line: a failed read keeps the new skills as last read.
         writer ? loadNewSkills(bounded()) : Promise.resolve(undefined),
@@ -399,7 +401,7 @@
           if (f.status === 'fulfilled' && f.value) followups = f.value
           // Every outcome names its sessions, archived ones too, so a stage the Factory has finished with leaves the lists
           // even after its pipeline is put away. Only the unarchived ones draw on Home.
-          if (o.status === 'fulfilled' && o.value) { const floor = o.value.filter(record => !record.archivedAt); factory = factoryMembers(o.value); factoryRecords = floor; onoutcomes?.(o.value) }
+          if (o.status === 'fulfilled' && o.value) { const { outcomes } = o.value; factory = factoryMembers(outcomes); factoryRecords = outcomes.filter(record => !record.archivedAt); yoloAllowed = o.value.yoloAllowed; onoutcomes?.(outcomes) }
           factoryFailed = missed(f) || missed(o)
         }
         if (s.status === 'fulfilled' && s.value) { sessions = s.value.sessions; starts = s.value.starts; sessionsFailed = false } else { failed = true; sessionsFailed = sessions === undefined }
@@ -471,6 +473,9 @@
     if (to === 'factory') { onstartoutcome(projectId, prompt); return }
     void planFromWorkbench({ prompt, projectId })
   }
+
+  // A work order pasted as a prompt, where the account has Factory.
+  const reviewOrder = $derived(accounts ? (prompt: string, projectId: string) => onstartoutcome(projectId, prompt) : undefined)
 
   let notice = $state<{ text: string; href?: string; bad?: boolean } | null>(null)
   // The board's scope: a project shows its sessions, a group its projects' sessions.
@@ -696,7 +701,7 @@
 {:else}
 {#snippet waitingEntry(entry: WaitingEntry)}
   {#if entry.source === 'factory'}{@const pair = pairs.get(entry.id)}{#if pair}
-    <WaitingItem item={entry.item} layout={narrow ? 'card' : 'row'} pipeline={narrow ? (phone ? 'circles' : 'labelled') : 'dots'} {busy}
+    <WaitingItem item={entry.item} layout={narrow ? 'card' : 'row'} pipeline={narrow ? (phone ? 'circles' : 'labelled') : 'dots'} {busy} askMe={askMeInstead(pair.record, pair.piece, projects?.find(p => p.id === pair.record.projectId), yoloAllowed)} askMeNote={askMeNote(pair.piece)}
       permission={entry.approval} sessionId={pair.piece.sessionId ?? ''} sessionHref={pair.piece.sessionId ? sessionHref({ agentId: pair.record.agentId, id: pair.piece.sessionId }) : ''} usable={choice => usable(choice, pair.piece)}
       onchoose={choice => choice.id === 'review' ? location.assign(deliveryHref(pair.record.id, pair.piece.key)) : choices?.choose(choice, pair.record, pair.piece)} detailsHref={pipelineHref(entry.item)} ondetails={() => location.assign(pipelineHref(entry.item))} onanswered={answered}/>
   {/if}
@@ -732,7 +737,7 @@
               </a>
               {#if pair && workingGlance?.id === item.id}
                 <Glance anchor={workingGlance.anchor} onkeep={keepGlance} onclose={() => (workingGlance = null)}>
-                  <StageGlance item={item} record={pair.record} piece={pair.piece} machines={terminals} now={now} onchanged={outcomeChanged}/>
+                  <StageGlance item={item} record={pair.record} piece={pair.piece} machines={terminals} now={now} noYolo={yoloRule(projects?.find(p => p.id === pair.record.projectId), yoloAllowed)} onchanged={outcomeChanged}/>
                 </Glance>
               {/if}
             </li>
@@ -817,13 +822,13 @@
       {#if homeView === 'continue'}<div class="work-list">
         {#if scope}<p class="continue-scope">{scopeName} <button type="button" class="btn" onclick={() => (scope = null)}>Show all projects</button></p>{/if}
         {#if showWorkbench}<StartWorkbench factory={accounts} onDesks={deskShells} machines={health === undefined ? undefined : { total: cards.length, connected: connected.length }} {canAdd} quiet={guideShowing} onguide={guideBack ? () => void firstRun?.restore() : undefined}
-          machinesHref="/machines" addHref={machinesAt(accounts ? 'add-machine' : 'connect-machine')} onchoose={startFromWorkbench} onplan={() => void planFromWorkbench()} />{:else}<InFlight heading="Continue working" onDesks={deskShells} {factory} groups={continueGroups} {owners} machines={health ?? []} names={named} offline={continueOffline} {now} loaded={sessions !== undefined} failed={sessionsFailed}
+          machinesHref="/machines" addHref={machinesAt(accounts ? 'add-machine' : 'connect-machine')} onchoose={startFromWorkbench} onplan={() => void planFromWorkbench()} />{:else}<InFlight heading="Continue working" onDesks={deskShells} {factory} groups={continueGroups} {owners} projects={projects ?? []} machines={health ?? []} names={named} offline={continueOffline} {now} loaded={sessions !== undefined} failed={sessionsFailed}
           groupBy={continueGroup} onchoose={value => (continueGroup = value)} {projectColours} terminals={known} {removeDefault} {factorySessionEndDefault}
           onchanged={() => load(true)} onnotice={value => (notice = value)} onsignedout={() => { life.abort(); onsignedout(new UnauthorizedError()) }} />{/if}
       </div>
       {/if}
       <div hidden={homeView !== 'board'}>
-      <SessionBoard bind:this={board} embedded {factory} {userId} sessions={listed} {sessionsFailed} projects={projects ?? []} machines={terminals ?? []} {known} health={health ?? []} {profile} {now} initialProject={launchProject ?? chosen} {removeDefault} {factorySessionEndDefault} onbacklog={count => (backlogCount = count)}
+      <SessionBoard bind:this={board} embedded {factory} {userId} sessions={listed} {sessionsFailed} projects={projects ?? []} machines={terminals ?? []} {known} health={health ?? []} {profile} {now} initialProject={launchProject ?? chosen} {removeDefault} {factorySessionEndDefault} onbacklog={count => (backlogCount = count)} onworkorder={reviewOrder}
         scopeIds={scopedIds} scopeKind={scope?.kind} scopeName={scopeName} onclearscope={() => (scope = null)}
         onchanged={() => load(true)} onstart={(opener) => startNewSession(opener)} onsignedout={() => { life.abort(); onsignedout(new UnauthorizedError()) }} />
       </div>
@@ -832,7 +837,7 @@
         {#each panels as id (id)}{@render sidePanel(id)}{/each}
       </aside>
       </div>
-      <PipelineChoices bind:this={choices} bind:busy {userId} {timeZone} {dateFormat} goals={byConversation} {latest} onchanged={async () => { await load(true); await keepWaitingFocus() }} onnotice={(text, bad = false) => { notice = text ? { text, bad } : null }} onsignedout={() => { life.abort(); onsignedout(new UnauthorizedError()) }}/>
+      <PipelineChoices bind:this={choices} bind:busy {userId} {timeZone} {dateFormat} goals={byConversation} {latest} notice={notice?.text} onchanged={async () => { await load(true); await keepWaitingFocus() }} onnotice={(text, bad = false) => { notice = text ? { text, bad } : null }} onsignedout={() => { life.abort(); onsignedout(new UnauthorizedError()) }}/>
       {#if projectStart}
         <NewSessionChoice project={projectStart.project?.name ?? ''} machine={projectStart.project ? projectStart.project.machine || terminals?.find(m => m.agentId === projectStart?.project?.host)?.host || '' : projectStart.machine ?? ''} factory={accounts}
           onchoose={chooseProjectStart} onclose={() => { const opener = projectStart?.opener; projectStart = null; void tick().then(() => opener?.focus()) }} />
@@ -888,7 +893,7 @@
           ready={projects !== undefined && (sessions !== undefined || sessionsFailed) && profileRead}
           onproject={(id) => (launchProject = id)} onstarted={started} onrun={() => void load(true)} onrundone={() => { if (selecting) setSelecting(false) }} onleavefailed={leaveFailed} onaddproject={openAdd}
           onprojectadded={(p) => { if (projects && !projects.some(x => x.id === p.id)) settle([...projects, p]); return readNewVM(p.host) }}
-          onsignedout={() => { life.abort(); onsignedout(new UnauthorizedError()) }} onclose={() => (launchOpen = false)} />
+          onsignedout={() => { life.abort(); onsignedout(new UnauthorizedError()) }} onworkorder={reviewOrder} onclose={() => (launchOpen = false)} />
       {/if}
     {:else}
       <FleetStrip {cards} sessions={false} addHref={canAdd ? machinesAt(accounts ? 'add-machine' : 'connect-machine') : null} loaded={health !== undefined} />
@@ -904,7 +909,7 @@
   /* Skills New on a machine: one row opening their review on the Skills page. */
   .new-skills { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; min-height: 44px; box-sizing: border-box; padding: 14px 16px; color: var(--ink); text-decoration: none; overflow-wrap: anywhere; }
   .new-skills:hover .new-skills-text { text-decoration: underline; text-underline-offset: 2px; }
-  .new-skills:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; border-radius: 10px; }
+  .new-skills:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; border-radius: 10px; }
   .new-skills-kind { flex: none; padding: 2px 10px; border-radius: 999px; border: 1px solid var(--accent); color: var(--accent-text); font-size: 0.875rem; font-weight: 600; white-space: nowrap; }
   .new-skills-text { min-width: 0; font-weight: 700; }
   .new-skills-ask { min-width: 0; color: var(--muted); font-size: 0.875rem; }
@@ -946,7 +951,7 @@
   @media (pointer: coarse) { .desk-list a { min-height: 44px; } }
   .attention-window { display: flex; flex-wrap: wrap; gap: 4px 16px; align-items: center; font-size: 14px; color: var(--muted); }
   .attention-window button { min-height: 44px; padding: 4px 0; background: transparent; border: 0; color: var(--ink); font: inherit; text-decoration: underline; cursor: pointer; }
-  .attention-window button:focus-visible { outline: 2px solid var(--accent); }
+  .attention-window button:focus-visible { outline: 2px solid var(--focus); }
   .workspace-summary { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 6px 18px; color: var(--muted); font-size: 14px; font-variant-numeric: tabular-nums; }
   /* The header is 61 px on a desktop, 65 px on a tablet and 57 px on a phone (measured at each breakpoint). These only set the
      column's minimum height; if the header changes, the cost is a small gap or a little extra scroll, never an overlap. */
@@ -1011,7 +1016,7 @@
   .none { margin: 0; padding: 4px 4px 8px; color: var(--muted); }
   .working-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px 12px; align-items: start; padding: 12px 4px; color: var(--ink); text-decoration: none; border-radius: 8px; line-height: 1.4; }
   .working-row:hover .title { text-decoration: underline; }
-  .working-row:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+  .working-row:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
   .working-row .title { min-width: 0; overflow-wrap: anywhere; }
   .working-row .where, .working-row .orch, .working-row .stagecell { grid-column: 1 / -1; min-width: 0; }
   .working-row .where { color: var(--muted); font-size: 0.875rem; overflow-wrap: anywhere; }

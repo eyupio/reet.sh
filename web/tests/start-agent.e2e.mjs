@@ -1,4 +1,5 @@
 import { chromium, expect } from '@playwright/test'
+import { setTimeout as wait } from 'node:timers/promises'
 import { modelList, modelFavourites } from './helpers/workspace.mjs'
 import { serveStarts } from './helpers/starts.mjs'
 // Start an agent: the dialog from the Terminals workspace and from a machine card, against synthetic API responses. Every
@@ -183,7 +184,7 @@ const locked=async p=>{
 }
 // The project is a required choice. A start that is not opened from a project must choose No project before the folder
 // fields appear; this helper does that, leaving the machine selection as the entry point supplied it.
-const useFolder=async d=>{const p=parts(d);if(await p.folder.count()===0){await p.project.selectOption({label:'No project — start in a folder'});await expect(p.folder).toBeVisible()}}
+const useFolder=async d=>{const p=parts(d);if(await p.folder.count()===0){await p.project.selectOption({label:'No project: start in a folder'});await expect(p.folder).toBeVisible()}}
 const openFromSidebar=async(folder=true)=>{await sidebarEntry().click();await page.getByRole('region',{name:'New session',exact:true}).getByRole('button',{name:'Agent session',exact:true}).click();const d=dialog();await expect(d).toBeVisible();if(folder)await useFolder(d);return d}
 const openFromCard=async(host,folder=true)=>{await cardEntry(host).click();const d=dialog();await expect(d).toBeVisible();if(folder)await useFolder(d);return d}
 
@@ -225,6 +226,28 @@ try{
   await expect(menu).toHaveCount(0)
   await expect(field).toHaveValue('Review the current change.')
   await parts(inline).close.click()
+ }
+ // Use a prompt and Use a skill work before a project or machine is chosen: both only put text into the prompt.
+ {
+  await page.goto(`${base}/sessions`)
+  await expect(sidebarEntry()).toBeEnabled()
+  const bare=await openFromSidebar(false),bp=parts(bare)
+  await expect(bp.project).toHaveValue('')
+  await expect(bp.machine).toHaveValue('')
+  await expect(bp.agent).toHaveValue('')
+  await bare.getByRole('button',{name:'Use a prompt',exact:true}).click()
+  const quick=page.getByRole('dialog',{name:'Use a prompt',exact:true})
+  await expect(quick).toBeVisible()
+  await quick.getByRole('button',{name:'Insert prompt',exact:true}).click()
+  await expect(quick).toHaveCount(0)
+  await expect(bp.prompt).toHaveValue('Review the current change.')
+  await bare.getByRole('button',{name:'Use a skill',exact:true}).click()
+  const skills=page.getByRole('listbox',{name:'Skill',exact:true})
+  await expect(skills.getByRole('option').filter({hasText:'pdf'})).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(skills).toHaveCount(0)
+  await bp.prompt.fill('')
+  await bp.close.click()
  }
  // ── From the Terminals workspace: the machine you came from is preselected, the project is still a deliberate choice. ──
  await page.goto(`${base}/sessions?agent=${A}`)
@@ -841,8 +864,19 @@ try{
  // past its edges, and each primary action scrolled into view with a hit test at its centre landing on it. A machine with a long
  // unbroken name and a long project folder is added, so wrapping and truncation are tested with values that cannot break at a space.
  const COMBOS=[];for(const scheme of ['light','dark'])for(const [width,height] of [[1360,900],[768,900],[390,800],[320,640]])COMBOS.push({scheme,width,height,label:`${scheme} ${width}px`})
+ // Chrome sometimes stops drawing frames here while the page goes on running (docs/handoffs/flaky-tests.md). A wait for a frame,
+ // and a resize, then never end and have no limit of their own. These fail after 10 s and say what the browser was doing.
+ const drew=ms=>page.evaluate(ms=>new Promise(r=>{const t=setTimeout(()=>r(false),ms);requestAnimationFrame(()=>requestAnimationFrame(()=>{clearTimeout(t);r(true)}))}),ms)
+ const resized=(size,ms)=>Promise.race([page.setViewportSize(size).then(()=>true),wait(ms,false,{ref:false})])
+ const hung=async what=>{
+  const was=await page.evaluate(()=>`${innerWidth}x${innerHeight}, ${document.visibilityState}, ${document.hasFocus()?'focused':'not focused'}, ${matchMedia('(prefers-color-scheme:dark)').matches?'dark':'light'}, scrolled ${Math.round(scrollY)}, at ${location.pathname}`)
+  const {width,height}=page.viewportSize()
+  const woke=await drew(5000)?'by itself':!await resized({width:width+1,height},5000)?'no, and a resize did not return':await drew(5000)?'after a resize':'no, not even after a resize'
+  throw new Error(`Chrome ${browser.version()} ${what} for 10 s while the page still ran (${was}). Drawing again: ${woke}.`)
+ }
+ const frames=async()=>{if(!await drew(10000))await hung('drew no frame')}
  // Two frames after the change, so the page's own media-query listeners (the workspace shuts its list below 960px) have run.
- const setCombo=async c=>{await page.emulateMedia({colorScheme:c.scheme});await page.setViewportSize({width:c.width,height:c.height});await page.evaluate(()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r))))}
+ const setCombo=async c=>{await page.emulateMedia({colorScheme:c.scheme});if(!await resized({width:c.width,height:c.height},10000))await hung('did not resize');await frames()}
  // Scrolling lands on whole pixels while layout is fractional, so an element scrolled to an edge can sit a fraction of a pixel
  // outside it; one pixel of slack keeps that from failing a button that is fully visible and the topmost thing at its centre.
  const reachable=async locator=>{
@@ -852,7 +886,8 @@ try{
    return locator.evaluate(el=>el.scrollHeight<=el.clientHeight+1 && document.elementFromPoint(el.getBoundingClientRect().left+20,innerHeight/2)===el)
   }
   // Two frames after the scroll: the floating launcher moves off a row's buttons in the frame that follows it.
-  await locator.evaluate(el=>{el.scrollIntoView({block:'center'});return new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(()=>r())))})
+  await locator.evaluate(el=>el.scrollIntoView({block:'center'}))
+  await frames()
   return locator.evaluate(el=>{const r=el.getBoundingClientRect(),top=document.elementFromPoint(r.left+r.width/2,r.top+r.height/2);return r.width>0&&r.left>=-1&&r.right<=innerWidth+1&&r.top>=-1&&r.bottom<=innerHeight+1&&(top===el||el.contains(top))||`${el.tagName}#${el.id} at ${Math.round(r.left)},${Math.round(r.top)}-${Math.round(r.right)},${Math.round(r.bottom)} in ${innerWidth}x${innerHeight}, under ${top?.tagName}.${top?.className}`})
  }
  const surfaces={}
@@ -872,8 +907,12 @@ try{
     })
     expect({...fit,surface:undefined},`${where}: the dialog does not fit`).toEqual({inside:true,dialog:true,body:true,spill:[],surface:undefined})
     surfaces[c.scheme]=fit.surface
-    // Start is in view at the top of the page and at its end, without scrolling to it.
-    for(const y of [0,1e6]){await page.evaluate(y=>scrollTo(0,y),y);await expect(dialog().locator('.launch-actions .btn.primary'),`${where}: the main button is out of view`).toBeInViewport({ratio:1})}
+    // Start is in view at the top of the page and at its end, without scrolling to it. Measured, as toBeInViewport's first look
+    // waits for a frame with no limit.
+    for(const y of [0,1e6]){
+     await page.evaluate(y=>scrollTo(0,y),y);await frames()
+     expect(await dialog().locator('.launch-actions .btn.primary').evaluate(el=>{const r=el.getBoundingClientRect();return r.width>0&&r.left>=-1&&r.right<=innerWidth+1&&r.top>=-1&&r.bottom<=innerHeight+1}),`${where}: the main button is out of view`).toBe(true)
+    }
    }
    for(const locator of primary)expect(await reachable(locator),`${where}: an action is out of reach or covered`).toBe(true)
   }
@@ -1258,7 +1297,7 @@ try{
  // Not confirmed yet, so nothing says the agent will not ask.
  await expect(d.getByText('Starts only after a confirmation.',{exact:true})).toBeVisible()
  await expect(d.getByText(/without asking you/)).toHaveCount(0)
- await p.project.selectOption({label:'No project — start in a folder'})
+ await p.project.selectOption({label:'No project: start in a folder'})
  await p.machine.selectOption(A)
  await expect(page.getByRole('alertdialog')).toContainText('Start this session on YOLO?')
  await page.getByRole('alertdialog').getByRole('button',{name:'Start with YOLO'}).click()
@@ -1443,6 +1482,52 @@ try{
  await landed()
  expect(posts.length).toBe(withPosts+1)
  expect(JSON.parse(posts.at(-1))).toMatchObject({projectId:PROJECT_ID,with:[{projectId:'fp2',label:'reference'}]})
+ // Another project that does not allow YOLO takes back a yes that was given, as this session could write there too. Left
+ // out, YOLO can be chosen again, and asks again.
+ tmachines[0].capabilities.yolo=true
+ saveProjects(projectFixture(),{...projectFixture(),id:'fp2',name:'Docs',dir:'/home/dev/work/docs',noYolo:true})
+ d=await openAt(A);p=parts(d)
+ const onYolo=()=>d.getByRole('radio',{name:'YOLO',exact:true}),onAsk=()=>d.getByRole('radio',{name:'Ask me',exact:true})
+ const whyNot=name=>d.getByText(`${name} does not allow YOLO.`,{exact:true})
+ await p.project.selectOption(PROJECT_ID)
+ await onYolo().click()
+ await page.getByRole('alertdialog').getByRole('button',{name:'Start with YOLO'}).click()
+ await expect(onYolo()).toBeChecked()
+ await expect(whyNot('Docs')).toHaveCount(0)
+ await d.getByText('Also in this session (optional)').click()
+ await d.getByRole('checkbox',{name:'Docs'}).check()
+ await expect(whyNot('Docs')).toBeVisible()
+ await expect(onYolo()).toBeDisabled()
+ await expect(onAsk()).toBeChecked()
+ await expect(d.getByRole('radiogroup',{name:'Approvals'})).toHaveAccessibleDescription(/Docs does not allow YOLO\./)
+ await d.getByRole('checkbox',{name:'Docs'}).uncheck()
+ await expect(whyNot('Docs')).toHaveCount(0)
+ await expect(onYolo()).toBeEnabled()
+ await expect(onAsk()).toBeChecked()
+ // The project itself, chosen or named by its folder: Ask me stays, and starts there.
+ saveProjects({...projectFixture(),noYolo:true})
+ for(const how of ['folder','project']){
+  d=await (async()=>{await page.keyboard.press('Escape');await expect(dialog()).toHaveCount(0);return openAt(A)})();p=parts(d)
+  await p.pick('Cline')
+  if(how==='folder')await p.folder.selectOption(SITE)
+  else await p.project.selectOption(PROJECT_ID)
+  await expect(whyNot('Site')).toBeVisible()
+  await expect(onYolo()).toBeDisabled()
+  await expect(onAsk()).toBeEnabled()
+ }
+ if(process.env.REET_SHOTS)for(const [width,scheme] of [[1360,'light'],[1360,'dark'],[390,'light'],[390,'dark']]){
+  await page.setViewportSize({width,height:900});await page.evaluate(t=>{document.documentElement.dataset.theme=t},scheme)
+  await whyNot('Site').scrollIntoViewIfNeeded()
+  await page.screenshot({path:`${process.env.REET_SHOTS}/no-yolo-start-${width}-${scheme}.png`})
+ }
+ await page.setViewportSize({width:1360,height:900});await page.evaluate(t=>{document.documentElement.dataset.theme=t},theme)
+ await p.prompt.fill('ask me first')
+ const askPosts=posts.length
+ await p.start.click()
+ await landed()
+ expect(posts.length).toBe(askPosts+1)
+ expect(body(-1)).toMatchObject({projectId:PROJECT_ID,prompt:'ask me first'})
+ expect(body(-1)).not.toHaveProperty('yolo')
  saveProjects()
 
  // A repository From GitHub, chosen from the machine's list: the start says which, and the machine clones it as the start goes on.
@@ -1483,6 +1568,39 @@ try{
  expect(posts.length).toBe(reusePosts+1)
  expect(body(-1)).toEqual({agentId:A,requestId:body(-1).requestId,title:'Tidy the readme again',cols:100,rows:30,tool:'codex',dir:GH_PROJECT.dir,prompt:'tidy the readme again',projectId:'fp-gh',base:'main',worktree:expect.stringMatching(/^[0-9a-f]{32}$/),project:'site',titleOrigin:'prompt',where:'machine'})
  GH_PROJECT.defaultTool=''
+ // It turns out at the press to be a project that does not allow YOLO, which the page had not read: nothing starts on Ask me
+ // that was pressed for on YOLO, until it is pressed for so.
+ saveProjects()
+ d=await openAt(A);p=parts(d)
+ await p.project.selectOption({label:'A repository from GitHub…'})
+ await d.getByRole('combobox',{name:'Repository',exact:true}).fill('acme/site')
+ await p.pick('Cline')
+ await p.prompt.fill('tidy the readme on yolo')
+ await onYolo().click()
+ await page.getByRole('alertdialog').getByRole('button',{name:'Start with YOLO'}).click()
+ await expect(onYolo()).toBeChecked()
+ GH_PROJECT.noYolo=true
+ saveProjects(GH_PROJECT)
+ const latePosts=posts.length
+ await p.start.click()
+ await expect(d.getByText('site does not allow YOLO. The session now starts on Ask me: press Start again if that is right.',{exact:true})).toBeVisible()
+ await expect(onYolo()).toBeDisabled()
+ expect(posts.length).toBe(latePosts)
+ await p.start.click()
+ await landed()
+ expect(posts.length).toBe(latePosts+1)
+ expect(body(-1)).not.toHaveProperty('yolo')
+ // Known already, its repository says so before a press.
+ d=await openAt(A);p=parts(d)
+ await p.pick('Cline')
+ await p.project.selectOption({label:'A repository from GitHub…'})
+ await d.getByRole('combobox',{name:'Repository',exact:true}).fill('acme/site')
+ await expect(whyNot('site')).toBeVisible()
+ await expect(onYolo()).toBeDisabled()
+ await p.close.click()
+ await expect(d).toHaveCount(0)
+ delete GH_PROJECT.noYolo
+ tmachines[0].capabilities.yolo=false
  saveProjects()
  delete tmachines[0].capabilities.repoClone;delete tmachines[0].capabilities.repoList
  // ── Skills the chosen machine and agent do not have: a warning under the prompt, and a disabled row in Use a skill. ──

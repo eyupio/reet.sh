@@ -30,7 +30,8 @@ It asks about each step in turn and does nothing you did not say yes to:
 
 1. **This machine.** It checks the list above and stops there, saying what to fix, if something is missing.
 2. **Turn VMs on.** The opt-in itself.
-3. **The template.** Every VM starts as a copy of it. Building it downloads a stock image and takes several minutes;
+3. **The template.** Every VM starts as a copy of it. Building it downloads a stock image, saying how
+   much has arrived, and takes several minutes;
    the set-up builds it with reet, tmux, git, gh and Claude Code in it.
 4. **Sign-ins handed to each VM.** An Anthropic API key, so Claude Code is signed in inside a VM, and a GitHub
    token, to clone private repositories and push. Each value is typed hidden.
@@ -40,8 +41,21 @@ It asks about each step in turn and does nothing you did not say yes to:
 
 A step that is done already says so and asks nothing, so the set-up is safe to run again.
 
-Copying a folder into a VM needs a template that can take the copy. A template prepared by an earlier reet cannot, so
-run `reet agent vm prepare` again after updating reet. Until then the choice **Copy my folder** says so, with
+A VM runs the reet that was in the template it was made from, and keeps it: updating the machine does not update its
+VMs. So once a machine that is on and can host VMs has been updated, it makes its template again by itself, in the
+background. That takes several minutes, and downloads its packages and agents again. A VM started before it is done is
+made from the old template; end that VM and start another to have the new reet. Machines says while it is being made,
+and why if it could not be, with a button to try again. A locked machine waits until it is unlocked. The same happens
+when the machine has an agent the template lacks.
+
+It leaves a template made with `--setup FILE` or `--image FILE` alone, since reet keeps no copy of yours: run
+`reet agent vm prepare` with the same options after updating reet. `reet agent vm status` says which reet a template
+holds. An update alone does not make a template again from before reet kept that (December 2026), though a missing agent
+does. A template made with `--image` by an earlier reet is known by there being no stock image on the machine; where
+both were used, reet makes it again from the stock one, so run `prepare --image FILE` again after that.
+
+Copying a folder into a VM needs a template that can take the copy, which one prepared by an earlier reet may not be.
+Until it is made again the choice **Copy my folder** says so, with
 `Run reet agent vm prepare on MACHINE again to copy folders into VMs.`, and a machine running a reet from before copies
 says `Update reet on MACHINE to copy folders into VMs.`
 
@@ -67,7 +81,8 @@ and neither is any command run with `REET_NON_INTERACTIVE=1`: each says in one l
 | Stop handing one | `reet agent vm signin remove GH_TOKEN` |
 | See what is missing, the limits and the VMs | `reet agent vm status` |
 
-Each command ends with what is left to do.
+Each command ends with what is left to do. They are also in reet's terminal home: run `reet` and choose **Virtual
+machines**.
 
 ## Sign-ins
 
@@ -82,6 +97,10 @@ Each VM's git also takes the name and email this machine's git commits with (`gi
 
 A session started with YOLO in a VM does not stop at Claude Code's own "Bypass Permissions" warning: you said yes in
 reet. On the machine itself Claude Code still shows it.
+
+A VM made from a project set to [No YOLO in this project](projects.md#no-yolo-in-this-project) follows that project: no
+agent in it starts on YOLO. A YOLO start that would need a new VM is refused before the VM is made. That section says
+what holds for a VM made by a repository's name, and for a repository cloned into a VM later.
 
 OpenCode in a VM is signed in with an API key for each provider: `OLLAMA_API_KEY`, `OPENCODE_API_KEY`,
 `OPENROUTER_API_KEY`, `GOOGLE_GENERATIVE_AI_API_KEY`, `GROQ_API_KEY`, `DEEPSEEK_API_KEY`, `XAI_API_KEY` or
@@ -104,7 +123,9 @@ pull request. Without a sign-in for its agent, the agent in a VM starts signed o
 - **Machines.** Each connected machine's card says **Can run VMs**, **Cannot run VMs yet** with the machine's own
   reasons, or **VMs off** with **How to turn on**. A machine that is not on Linux says **No VMs: they need Linux**.
   A machine with terminal access off, or running a reet from before VMs, says nothing. The card also lists the
-  machine's VMs, each with **Destroy…**, and one that is kept or not answering with **Start it again**.
+  machine's VMs, each with **Destroy…**, and one that is kept or not answering with **Start it again**. It says how
+  many microVMs run out of how many may, beside CPU, memory and disk on the machine's row as well, and
+  **Change limits** changes [the limits](#limits).
 - **Account → Maintenance** lists every VM on all your machines, with what uses it or why it is still there, and
   destroys the ones you pick ([machine maintenance](machine-maintenance.md#microvms)).
 - **Start an agent**, Home's launch bar, the planning board and its composer, and the desks. On a machine that can run
@@ -219,6 +240,8 @@ Claude can start an agent session in a VM the way the web does, over MCP and fro
 - **`reet_start_outcome`** takes `each_in_vm`: omitted, each pipeline gets a VM when the project has a GitHub remote,
   the machine can run VMs and there is room for all of them. `true` refuses when it cannot, and `false` is refused on a
   VM-only machine. Added pipelines follow their outcome. Factory outcomes always take the code from GitHub.
+  A project set to [Only in a microVM](projects.md#only-in-a-microvm) is treated as one on a VM-only machine is, by both
+  tools: `where: "machine"` and `each_in_vm: false` are refused, and so is a start that cannot have a VM.
 - **`reet agent session start`**, run on a machine:
 
   ```sh
@@ -344,8 +367,8 @@ share a disk or an installed tool. The Factory [shows each step](factory.md#whil
 reet makes one at a time, so other pipelines wait for their turn. A plan with more pipelines than the machine has free places is refused at approval,
 and so is one with a merge stage when the machine hands its VMs no `GH_TOKEN`. A pipeline's VM is kept while the
 pipeline is at work, then destroyed by [the rule above](#a-vm-ends-when-its-work-is-done), with anything in its clone that is not on GitHub.
-Outcomes started from a work order or a template on the web run on the machine. Over MCP `each_in_vm` decides, as [said
-above](#from-claude).
+Outcomes started from a work order or a template on the web run on the machine, unless the project is set to
+[Only in a microVM](projects.md#only-in-a-microvm). Over MCP `each_in_vm` decides, as [said above](#from-claude).
 
 ## Fenced VMs
 
@@ -414,6 +437,11 @@ has the open network and real keys it had before.
 A machine runs 2 VMs at once by default, each with 2 CPUs, 4 GiB of memory and a disk that can grow to 20 GiB.
 `reet agent vm limits --vms N --cpus N --memory-mib N --disk-gib N` changes them, for VMs started from then on, up to
 the CPUs and memory the machine has.
+
+**Change limits** on the machine's card under **Machines** does the same from the browser. reet sends what you changed
+to the machine, which checks it and saves it, or says why not. It needs terminal access and VMs on, and the machine
+unlocked. VMs that are running keep what they have. Every start in a VM says how many run there now, and warns when
+the machine has no place for another. A machine running a reet from before this shows neither.
 
 A machine makes and ends one VM at a time, so a start that finds it busy waits up to three minutes for its turn. No VM is
 started while the machine has less than about 5 % of its memory available or its programs are often held up waiting for

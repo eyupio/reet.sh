@@ -116,6 +116,10 @@ func TestAPipelinesMovesAreRecordedWithTheirReason(t *testing.T) {
 			t.Fatalf("session text reached the activity log: %+v", row)
 		}
 	}
+	// A start says which stage it is, so what the log lacks of an old pipeline can be told.
+	if first, last := log.all()[0], log.all()[5]; first.detail["index"] != 0 || last.detail["index"] != 2 {
+		t.Fatalf("starts without their stage's place: %+v %+v", first, last)
+	}
 	// Each done stage keeps who closed it, so the page can mark a stage nobody reviewed.
 	final := mustOutcome(t, r, created.ID).Sessions[0].Stages
 	if final[0].ClosedBy != "gaffer" || final[1].ClosedBy != "person" || final[2].ClosedBy != "gaffer" || final[3].ClosedBy != "" {
@@ -212,24 +216,34 @@ func TestAGoalsStopsAndReleasesAreRecordedOnce(t *testing.T) {
 }
 
 // A pipeline whose agent runs on YOLO does not also merge by itself unless
-// the person confirmed exactly that: set to auto-merge at approval, it still
-// stops at Ready to merge; the switch refuses without the confirmation and,
-// with it, lets the merge stage start.
+// the person confirmed exactly that: approved to wait, it stops at Ready to
+// merge; the switch refuses without the confirmation and, with it, lets the
+// merge stage start. Approved with both, it needs no second yes.
 func TestAYoloPipelineStopsAtTheMergeUnlessThePersonConfirmedIt(t *testing.T) {
 	r := outcomeFixture(t)
 	r.s.StartGoalSupervisor()
-	in := pipelineInput(r, true)
+	in := pipelineInput(r, false)
 	in.Yolo = true
 	created, err := r.s.CreateOutcome(r.p.UserID, in)
-	if err != nil || !created.Yolo || !created.Sessions[0].AutoMerge || MergesByItself(created, created.Sessions[0]) {
+	if err != nil || !created.Yolo || MergesByItself(created, created.Sessions[0]) {
 		t.Fatalf("outcome: %+v %v", created, err)
+	}
+	both := pipelineInput(r, true)
+	both.Yolo, both.Objective = true, "Launched from an older page."
+	// A page from before YOLO covered merging sends both and no more: it told the person the merge would wait.
+	if o, err := r.s.CreateOutcome(r.p.UserID, both); err != nil || MergesByItself(o, o.Sessions[0]) {
+		t.Fatalf("a launch that never said YOLO covers merging merges by itself: %+v %v", o, err)
+	}
+	both.YoloMerge, both.Objective = true, "Run to merged."
+	if o, err := r.s.CreateOutcome(r.p.UserID, both); err != nil || !MergesByItself(o, o.Sessions[0]) {
+		t.Fatalf("approved on YOLO to merge by itself, it waits: %+v %v", o, err)
 	}
 	for stage := 0; stage < 3; stage++ {
 		at := r.piece(t, created.ID, func(p store.GafferOutcomeSession) bool { return p.State == "following" && p.Stage == stage })
 		r.s.stageHandedOver(r.p.UserID, at.ConversationID, "Done.", "gaffer")
 	}
 	ready := r.piece(t, created.ID, func(p store.GafferOutcomeSession) bool { return p.State == "ready_to_merge" })
-	if !strings.Contains(ready.Note, "runs on YOLO") || ready.Stages[3].State != "pending" {
+	if !strings.Contains(ready.Note, "until you approve it") || ready.Stages[3].State != "pending" {
 		t.Fatalf("a YOLO pipeline went into its merge unconfirmed: %+v", ready)
 	}
 	if _, err = r.s.SetPipelineAutoMerge(r.p.UserID, created.ID, ready.Key, true, false); err == nil || !strings.Contains(err.Error(), "YOLO") {

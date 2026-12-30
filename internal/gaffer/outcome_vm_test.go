@@ -256,10 +256,17 @@ func (r *outcomeRig) atRest(t *testing.T, id string) {
 	}
 }
 
+// stop stops the outcome as read. A supervisor at work may write it in between, and then it is read again, as the page does.
 func (r *outcomeRig) stop(t *testing.T, id string) {
 	t.Helper()
-	if _, err := r.s.StopOutcome(r.p.UserID, id, mustOutcome(t, r, id).Revision); err != nil {
-		t.Fatal(err)
+	for {
+		_, err := r.s.StopOutcome(r.p.UserID, id, mustOutcome(t, r, id).Revision)
+		if err == nil {
+			return
+		}
+		if !errors.Is(err, store.ErrGafferOutcomeBusy) {
+			t.Fatal(err)
+		}
 	}
 }
 
@@ -352,9 +359,10 @@ func (r *outcomeRig) change(t *testing.T, id string, change func(*store.GafferOu
 }
 
 // waitsToMake waits until a pipeline is at the lock that has one microVM made at a time.
+// It must be parked there: prepareVM takes another lock on its way, before it has written anything.
 func waitsToMake(t *testing.T) {
 	t.Helper()
-	atLock, stacks := regexp.MustCompile(`\nsync\.\(\*Mutex\)\.Lock\(.*\n.*\n.*\.prepareVM\(`), make([]byte, 1<<20)
+	atLock, stacks := regexp.MustCompile(`\[sync\.Mutex\.Lock.*\n(?:.+\n)*?sync\.\(\*Mutex\)\.Lock\(.*\n.*\n.*\.prepareVM\(`), make([]byte, 1<<20)
 	for deadline := time.Now().Add(15 * time.Second); !atLock.Match(stacks[:runtime.Stack(stacks, true)]); time.Sleep(time.Millisecond) {
 		if time.Now().After(deadline) {
 			t.Fatal("no pipeline waits to make its microVM")
@@ -1036,5 +1044,88 @@ func TestPipelinesAddedToAVMOutcomeNeedRoomFirst(t *testing.T) {
 	vms.mu.Unlock()
 	if _, err := r.s.AddPipelines(r.p.UserID, created.ID, add); err != nil {
 		t.Fatalf("added with room: %v", err)
+	}
+}
+
+func TestAPipelineOfAnAccountMadeAViewerMakesNoVM(t *testing.T) {
+	r := outcomeFixture(t)
+	vms := &vmsFake{known: true, free: 5}
+	// Nothing runs while it is fenced, so the account is a viewer before the pipelines begin.
+	if _, err := r.st.SetFence(""); err != nil {
+		t.Fatal(err)
+	}
+	created := eachInVM(t, r, vms)
+	if err := r.st.UpdateUserRole(r.p.UserID, "viewer"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.st.LiftFence(); err != nil {
+		t.Fatal(err)
+	}
+	r.s.wakeOutcomes()
+	o := created
+	for end := time.Now().Add(15 * time.Second); o.State == "starting" && time.Now().Before(end); time.Sleep(5 * time.Millisecond) {
+		var err error
+		if o, err = r.st.GafferOutcomeFor(r.p.UserID, created.ID); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if vms.made != 0 || len(r.starter.asked()) != 0 {
+		t.Errorf("made %d VMs and started %d sessions", vms.made, len(r.starter.asked()))
+	}
+	for _, item := range o.Sessions {
+		if item.State != "failed" || item.SessionID != "" {
+			t.Errorf("%s is %s", item.Key, item.State)
+		}
+	}
+}
+
+// A project that keeps agents to microVMs has every outcome work in them, whoever asked and however, and saves none
+// that cannot. An outcome that already works on the machine takes no more pipelines there.
+func TestAProjectThatRequiresAMicroVMNeverPlansWorkOnTheMachine(t *testing.T) {
+	r := outcomeFixture(t)
+	vms := &vmsFake{known: true, free: 2}
+	r.s.SetPipelineVMs(vms)
+	r.s.StartGoalSupervisor()
+	hub, err := r.st.CreateFolderProjectFor(r.p.UserID, store.FolderProject{Host: r.project.Host, Dir: "/work/hub", Name: "hub", IsRepo: true, Origin: "acme/hub"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	in := r.in
+	in.ProjectID = hub.ID
+	onMachine, err := r.s.CreateOutcome(r.p.UserID, in)
+	if err != nil || onMachine.EachInVM {
+		t.Fatal(onMachine.EachInVM, err)
+	}
+	hub.Isolation = store.IsolationVM
+	if _, err := r.st.UpdateFolderProjectFor(r.p.UserID, hub, hub.Version); err != nil {
+		t.Fatal(err)
+	}
+	if planned, err := r.s.DryRunOutcome(r.p.UserID, in); err != nil || !planned.EachInVM {
+		t.Fatal(planned.EachInVM, err)
+	}
+	add := AddPipelinesInput{Confirmed: true, Sessions: []OutcomeSession{{Title: "Export history", Prompt: "Add an export history page. Do not merge."}}}
+	if _, err := r.s.AddPipelines(r.p.UserID, onMachine.ID, add); err == nil || !strings.Contains(err.Error(), "hub only lets agents work in a microVM") {
+		t.Fatal(err)
+	}
+	if o := mustOutcome(t, r, onMachine.ID); len(o.Sessions) != 2 {
+		t.Fatalf("%d pipelines", len(o.Sessions))
+	}
+	vms.mu.Lock()
+	vms.known = false // VMs are off there, or its reet is too old to say
+	vms.mu.Unlock()
+	if _, err := r.s.CreateOutcome(r.p.UserID, in); err == nil || !strings.Contains(err.Error(), "has not said that it can run any") {
+		t.Fatal(err)
+	}
+	vms.mu.Lock()
+	vms.free, vms.known = 1, true
+	vms.mu.Unlock()
+	for _, ifRoom := range []bool{false, true} {
+		in.VMIfRoom = ifRoom
+		if _, err := r.s.CreateOutcome(r.p.UserID, in); err == nil || !strings.Contains(err.Error(), "1 free microVM places") {
+			t.Fatal(ifRoom, err)
+		}
+	}
+	if rows, err := r.st.GafferOutcomesFor(r.p.UserID); err != nil || len(rows) != 1 {
+		t.Fatal(len(rows), err)
 	}
 }

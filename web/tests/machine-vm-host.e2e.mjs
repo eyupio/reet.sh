@@ -205,6 +205,27 @@ try {
       expect(errors).toEqual([])
     } finally { await context.close() }
   }
+  // With no agent missing, as after an update, a rebuild that failed is still said, and offered.
+  {
+    const asked=[], failed={...reports.can, agents:['claude'], rebuildFailed:lacking.rebuildFailed}
+    const {page,context,errors}=await openWorkspace(browser,{width:390,height:900,theme:'dark',touch:true,sync,routes:{
+      '/api/v2/machines/health':{serverNow:Date.now(),machines:[{agentId:'machine-studio',host:'studio',state:'connected',capabilities:{vmHost:failed,vmTemplate:true,os:'linux',vmEnd:true},
+        connection:{connected:true,reportFresh:true,reportAt:Date.now(),report:{scope:'host',memory:{},disk:{}}}}]},
+      '/api/v2/sync/agents':request=>{asked.push(request.postDataJSON());return sync},
+    }})
+    try {
+      await page.goto(`${base}/machines`)
+      await expect(page.getByText('New VMs are made from the template it already has.',{exact:true})).toBeVisible()
+      await expect(page.getByText(failed.rebuildFailed,{exact:true})).toBeVisible()
+      const again=page.getByRole('button',{name:'Make it again now'})
+      expect((await again.boundingBox()).height).toBeGreaterThanOrEqual(44)
+      if(shots) await page.screenshot({path:`${shots}/vm-rebuild-failed.png`,fullPage:true})
+      await again.click()
+      await expect(page.getByText(/^studio is making its template again\./)).toBeVisible()
+      expect(asked).toEqual([{id:'machine-studio',action:'template'}])
+      expect(errors).toEqual([])
+    } finally { await context.close() }
+  }
   // While the machine makes it again, that is said and nothing is offered; a reet from before this has no button.
   for (const [vmHost,vmTemplate,line] of [[{...reports.can, agents:['claude'], lacks:['codex'], rebuilding:true},true,'Adding Codex to the template now. A VM started before that is done does not have it.'],
     [{...reports.can, lacks:['codex']},false,'The template lacks Codex, which this machine has.']]) {
@@ -217,6 +238,35 @@ try {
       await expect(page.getByText(line,{exact:true})).toBeVisible()
       await expect(page.getByRole('button',{name:/now$/})).toHaveCount(0)
       await expect(page.getByText('reet agent vm prepare',{exact:true})).toHaveCount(vmTemplate?0:1)
+      expect(errors).toEqual([])
+    } finally { await context.close() }
+  }
+  // How many microVMs run is on the row and the card, and the limit is raised from there: only what was changed is sent.
+  for (const [width,theme] of [[390,'light'],[1440,'dark'],[1440,'light']]) {
+    const asked=[]
+    const {page,context,errors}=await openWorkspace(browser,{width,height:900,theme,touch:width<=800,sync,routes:{
+      '/api/v2/machines/health':{serverNow:Date.now(),machines:[{agentId:'machine-studio',host:'studio',state:'connected',capabilities:{vmHost:{...reports.can,running:2},vmLimits:true,os:'linux',vmEnd:true},
+        connection:{connected:true,reportFresh:true,reportAt:Date.now(),report:{scope:'host',cpuPercent:{value:25},memory:{totalBytes:{value:100},availableBytes:{value:50}},disk:{totalBytes:{value:100},availableBytes:{value:23}}}}}]},
+      '/api/v2/sync/agents':request=>{asked.push(request.postDataJSON());return sync},
+    }})
+    try {
+      await page.goto(`${base}/machines`)
+      await expect(page.locator('.meters .high').getByText('2 of 2',{exact:true})).toBeVisible()
+      await expect(page.getByText('All microVM places in use',{exact:true})).toBeVisible()
+      await expect(page.getByText('2 of 2 microVMs running. Another cannot start until one ends or the limit is raised.',{exact:true})).toBeVisible()
+      await page.getByRole('button',{name:'Change limits'}).click()
+      const save=page.getByRole('button',{name:'Save limits'})
+      await expect(save).toBeDisabled()
+      await page.getByLabel('VMs at once').fill('4')
+      if(width===390) expect((await save.boundingBox()).height).toBeGreaterThanOrEqual(44)
+      if(shots) await page.screenshot({path:`${shots}/vm-limits-${width}-${theme}.png`,fullPage:true})
+      await save.click()
+      await expect(page.getByText('Changed the VM limits on studio.',{exact:true})).toBeVisible()
+      expect(asked).toEqual([{id:'machine-studio',action:'limits',limits:{maxVMs:4}}])
+      await expect(save).toHaveCount(0)
+      await expect(page.getByText('2 of 4 microVMs running',{exact:true})).toBeVisible()
+      await expect(page.getByText('All microVM places in use')).toHaveCount(0)
+      expect(await page.evaluate(()=>document.documentElement.scrollWidth<=document.documentElement.clientWidth)).toBe(true)
       expect(errors).toEqual([])
     } finally { await context.close() }
   }

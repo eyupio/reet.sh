@@ -419,10 +419,12 @@ test('a pipeline that needs the person says why and offers what they can do, the
   assert.equal(o.needsYou({ state: 'needs_user', note: 'The Gaffer review was interrupted, cancelled or failed. It will not be repeated automatically.', reviewFailed: true }, undefined, false).why, 'The Gaffer review was interrupted, cancelled or failed. It will not be repeated automatically.')
   assert.deepEqual(ids(o.needsYou({ state: 'limit', note: 'The review budget is used.' }, undefined, false)), ['budget', 'move'])
   // An expired request's note names the button that is there, not "resume the goal", which no button says.
-  assert.equal(o.needsYou({ state: 'needs_user', note: 'The working model’s request waited for you until it expired, and its turn stopped. Read what it asked in its session, then resume the goal: Gaffer reviews where it stopped and can set it going again.' }, undefined, false).why,
-    'The working model’s request waited for you until it expired, and its turn stopped. Read what it asked in its session, then have Gaffer look again: Gaffer reviews where it stopped and can set it going again.')
+  assert.equal(o.needsYou({ state: 'needs_user', note: 'The working model’s request was closed before you answered it, and its turn stopped. Read what it asked in its session, then resume the goal: Gaffer reviews where it stopped and can set it going again.' }, undefined, false).why,
+    'The working model’s request was closed before you answered it, and its turn stopped. Read what it asked in its session, then have Gaffer look again: Gaffer reviews where it stopped and can set it going again.')
   const idle = o.needsYou({ state: 'needs_user', note: 'long note', noStep: true }, undefined, true)
   assert.deepEqual(ids(idle), ['again', 'tell', 'move', 'restart', 'open']); assert.equal(idle.choices[2].label, 'Finish this stage'); assert.match(idle.why, /chose no next step/)
+  const refused = o.needsYou({ state: 'needs_user', note: 'The provider declined to answer (a refusal, or its content filter), so Gaffer chose no next step and has stopped here. Tell the agent what to do next, resume the goal to have Gaffer look again, or choose another model in Gaffer settings.', noStep: true }, undefined, true)
+  assert.deepEqual(ids(refused), ids(idle)); assert.match(refused.why, /^The provider declined to answer .* do next, have Gaffer look again, or choose/)
   const asked = o.needsYou({ state: 'needs_user', note: 'Gaffer needs your decision. Read its latest review.' }, 'Gaffer brought a question back to you.', false)
   assert.equal(asked.why, 'Gaffer brought a question back to you.'); assert.equal(asked.choices[0].primary, true); assert.equal(asked.choices[2].label, 'Move to next stage')
 })
@@ -536,6 +538,9 @@ test('what Gaffer decided reads as a sentence, and a stage says when it has used
   // A stage Gaffer closed itself is told apart from one it handed over after a review and one the person moved on.
   const closed = o.track({ state: 'following', stage: 2, stages: [{ kind: 'code', tool: 'claude', state: 'done', closedBy: 'auto' }, { kind: 'review', tool: 'claude', state: 'done', closedBy: 'person' }, { kind: 'pr', tool: 'claude', state: 'running' }] })
   assert.deepEqual(closed.map(n => [n.auto, n.moved]), [[true, false], [false, true], [false, false]])
+  // A merge GitHub already had was nobody's move.
+  const [merged] = o.track({ state: 'done', stage: 0, stages: [{ kind: 'merge', tool: 'claude', state: 'done', closedBy: 'github' }] })
+  assert.deepEqual([merged.merged, merged.controller, merged.moved], [true, false, false])
 })
 
 test('a tier’s backup goes with each of its stages, and one that is the first choice again is left out', () => {
@@ -644,6 +649,10 @@ test('a usage limit says which agent ran out and what happened before, and leave
   const goals = new Map([['c', { goal: { state: 'needs_user', note: 'n' }, attention: true, workerUsageLimited: true }]])
   const why = () => o.waitingDecisions({ sessions: [piece] }, goals)[0].need.why
   assert.equal(why(), 'Claude Code (opus) reached its usage limit on the code stage. The backup is OpenCode (paid/backup). Either choice carries on in the same folder and branch.')
+  // Backups the machine lacks are named, so the one offered in their place is chosen knowingly.
+  stage.nextUsageBackupLacks = ['Codex (gpt)', 'Cline']
+  assert.equal(why(), 'Claude Code (opus) reached its usage limit on the code stage. Codex (gpt) and Cline are not set up on this stage’s machine, so the next backup is OpenCode (paid/backup). Either choice carries on in the same folder and branch.')
+  delete stage.nextUsageBackupLacks
   // A backup whose machine was not asked is only the saved one: it is not called the backup.
   delete stage.nextUsageBackupState
   assert.equal(why(), 'Claude Code (opus) reached its usage limit on the code stage. The saved backup is OpenCode (paid/backup). Either choice carries on in the same folder and branch.')
@@ -683,6 +692,7 @@ test('a plan with a criterion over the limit cannot be approved, and one with cr
 
 test('a pipeline in delivery review waits for the person, with its own word, tone and stage mark', () => {
   assert.deepEqual(o.pipelineStatus({ state: 'delivery_review' }, false), { label: 'Delivery review', tone: 'you' })
+  assert.deepEqual(o.pipelineStatus({ state: 'delivery_review', gafferUntil: 1 }, true), { label: 'Waiting for checks', tone: 'busy' })
   assert.deepEqual(o.pipelineStatus({ state: 'ready_to_merge' }, false), { label: 'Ready to merge', tone: 'you' })
   const piece = { key: 'a', title: 'A', state: 'delivery_review', stage: 1, stages: [{ kind: 'code', tool: 'claude', state: 'done' }, { kind: 'review', tool: 'claude', state: 'running' }] }
   assert.deepEqual(o.track(piece).map(node => node.state), ['done', 'waiting'])
@@ -802,6 +812,12 @@ test('matchedStageSkills matches standard, custom and split stage parts from che
   assert.deepEqual(o.matchedStageSkills(checked, 0, 'review'), [{ id: 'b', name: 'B' }])
 })
 
+test('what still comes to the person leaves out what the run does by itself', () => {
+  assert.equal(o.stillYours(false, false), 'Merges, approvals and questions that need your own words still come to you.')
+  assert.equal(o.stillYours(true, false), 'Merges and questions that need your own words still come to you.')
+  assert.equal(o.stillYours(true, true), 'Questions that need your own words still come to you.')
+})
+
 test('a run is on YOLO only with both switches, and a stage’s own mode wins', () => {
   assert.equal(o.runMode({ yolo: true, automation: true }), 'yolo')
   assert.equal(o.runMode({}), 'ask')
@@ -895,4 +911,13 @@ test('the launch trail marks the microVM step only when the outcome uses microVM
   assert.deepEqual(o.outcomeLaunchTrail([at('starting', 'Starting the session…', 'ready')], 'starting', true), { vm: 'done', start: 'active' })
   assert.deepEqual(o.outcomeLaunchTrail([at('failed', 'Not started.', 'failed')], 'settled', true), { vm: 'failed', start: 'failed' })
   assert.deepEqual(o.outcomeLaunchTrail([at('following', 'The code stage is under way.', 'ready')], 'settled', true), { vm: 'done', start: 'done' })
+})
+
+test('a merge is held only at its merge stage with nothing asked for', () => {
+  const piece = { state: 'waiting', stage: 1, stages: [{ kind: 'code' }, { kind: 'merge' }] }
+  assert.equal(o.mergeHeld({ state: 'starting' }, piece), true)
+  assert.equal(o.mergeHeld({ state: 'starting' }, { ...piece, state: 'starting' }), true)
+  assert.equal(o.mergeHeld({ state: 'stopped' }, piece), false)
+  for (const other of [{ stage: 0 }, { sessionId: 's' }, { unsureRequest: 'r' }, { state: 'following' }, { state: 'advancing' }]) assert.equal(o.mergeHeld({ state: 'starting' }, { ...piece, ...other }), false, JSON.stringify(other))
+  assert.deepEqual(o.pipelineStatus({ state: 'starting', mergeHeldSince: 1 }, false), { label: 'Merge waiting', tone: 'you' })
 })

@@ -64,7 +64,7 @@
   .thumb img { display: block; width: 100%; height: 100%; object-fit: cover; }
   .thumbs.single .thumb img { height: auto; max-height: 240px; object-fit: contain; }
   .thumb:hover { transform: scale(1.015); box-shadow: 0 4px 14px color-mix(in srgb, var(--ink) 18%, transparent); }
-  .thumb:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .thumb:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
   .thumb .zoom { position: absolute; right: 6px; bottom: 6px; display: grid; place-items: center; width: 24px; height: 24px; border-radius: 6px; background: color-mix(in srgb, var(--ink) 72%, transparent); color: var(--bg); opacity: 0; transition: opacity .15s; }
   .thumb:hover .zoom, .thumb:focus-visible .zoom { opacity: 1; }
   .thumb .zoom svg { width: 13px; height: 13px; }

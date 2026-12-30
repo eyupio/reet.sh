@@ -126,6 +126,9 @@ test('a delivery review is a waiting entry of its own, counted as one, with the 
   assert.deepEqual(entries.map(e => e.id), ['o.d', 'o.m'])
   assert.equal(entries[0].item.why, 'Delivery review · 3 criteria')
   assert.equal(w.waitingSummary(entries, HOUR), '1 delivery review, 1 merge · oldest 1 h')
+  const held = key => item(`o.${key}`, 'held', 'waiting', 0)
+  assert.equal(w.waitingSummary(w.homeWaiting([held('h')], []), HOUR), '1 merge waiting · oldest 1 h')
+  assert.equal(w.waitingSummary(w.homeWaiting([held('h'), held('i')], []), HOUR), '2 merges waiting · oldest 1 h')
 })
 
 test('seenable names the sessions a look clears, and no Factory item, goal or skills entry', () => {

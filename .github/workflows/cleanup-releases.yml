@@ -3,7 +3,8 @@ name: Cleanup Old Dev Release Assets
 # release.yml adds reet_dev_<sha>_<os>_<arch>.tar.gz and checksums-<sha>.txt to
 # the rolling `dev` release on every merge and never removes any. The release's
 # API listing grows with them, and an installed agent that reads it stops being
-# able to update once it passes the agent's size cap.
+# able to update once it passes the agent's size cap. GitHub also allows a
+# release 1000 assets, and publishing fails once it holds them.
 #
 # .github/scripts/release-prune-dev.sh deletes a commit's assets only when the
 # commit is old, outside the newest commits, and not the one the dev tag points
@@ -26,7 +27,7 @@ on:
       keep_days:
         description: "Never delete a commit's assets younger than this many days."
         type: string
-        default: "14"
+        default: "7"
       keep_commits:
         description: "Always keep the assets of this many newest commits."
         type: string
@@ -55,6 +56,6 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GITHUB_REPOSITORY: ${{ github.repository }}
           DRY_RUN: ${{ github.event_name == 'schedule' && 'false' || inputs.dry_run }}
-          KEEP_DAYS: ${{ inputs.keep_days || '14' }}
+          KEEP_DAYS: ${{ inputs.keep_days || '7' }}
           KEEP_COMMITS: ${{ inputs.keep_commits || '20' }}
         run: .github/scripts/release-prune-dev.sh

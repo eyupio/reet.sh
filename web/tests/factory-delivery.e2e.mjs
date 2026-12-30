@@ -551,8 +551,8 @@ try{
       }finally{await w.context.close()}
     }
 
-    // 8d. Gaffer left the decision to the person after its verify stage: the card says why, and a criterion with no
-    //     evidence at this commit keeps Accept off, saying what to add, until a note is added for it.
+    // 8d. Gaffer left the decision to the person after its verify stage: the card says why. A criterion with no
+    //     evidence at this commit does not keep Accept off: accepting asks first, naming it, and evidence can still be added.
     {
       const note='Delivery review. The verify stage could not check criterion 3. Nothing merges until you accept it.'
       const {f,w,page}=await open(width,theme,{note,bare:['c3']})
@@ -561,8 +561,11 @@ try{
         const card=cardOf(page)
         await expect(card.getByRole('note').filter({hasText:'Gaffer left this decision to you.'})).toContainText('The verify stage could not check criterion 3. Nothing merges until you accept it.')
         const accept=decideOf(page).getByRole('button',{name:'Accept delivery',exact:true})
-        await expect(accept).toBeDisabled()
-        await expect(accept).toHaveAccessibleDescription('Add evidence for criterion 3 before accepting: a note on what you checked is enough.')
+        await expect(accept).toBeEnabled()
+        await accept.click()
+        const ask=decideOf(page).getByRole('group',{name:'Accept with 2 not Passed?',exact:true})
+        await expect(ask.getByRole('button',{name:'Accept anyway',exact:true})).toBeEnabled()
+        await ask.getByRole('button',{name:'Cancel',exact:true}).click()
         await card.getByRole('button',{name:'Add evidence for criterion 3',exact:true}).click()
         const form=card.getByRole('form',{name:'Add evidence for criterion 3',exact:true})
         await form.getByRole('textbox',{name:'Note',exact:true}).fill('Ran the export against a second tenant.')
@@ -682,6 +685,19 @@ try{
         await expect(decideOf(page).getByRole('button',{name:'Accept delivery',exact:true})).toHaveCount(0,{timeout:20000})
         await expect(card).toContainText('The delivery was accepted on the current commit')
         expect(f.box.reads).toBe(2)
+      }finally{await w.context.close()}
+    }
+
+    // 8h. The project's delivery policy changes in Settings while the review is open: the review is read again, once.
+    {
+      const {f,w,page}=await open(width,theme)
+      try{
+        await page.goto(REVIEW)
+        await expect(cardOf(page).getByText('Waiting for your decision',{exact:true})).toBeVisible()
+        expect(f.box.reads).toBe(1)
+        f.routes['/api/v2/folder-projects'].projects[0].deliveryPolicy={requiredChecks:['test']}
+        await expect.poll(()=>f.box.reads,{timeout:25000}).toBe(2)
+        await page.waitForTimeout(500);expect(f.box.reads).toBe(2)
       }finally{await w.context.close()}
     }
 
@@ -808,6 +824,34 @@ try{
         await expect(decideOf(page)).toContainText('The project\'s delivery policy holds this delivery back: the check “lint” fails and 1 review thread is open. Put that right, or send the delivery back.')
         await expect(decideOf(page).getByRole('button',{name:'Send back',exact:true})).toBeEnabled()
         expect(f.box.decisions).toEqual([])
+        expect(w.errors).toEqual([])
+      }finally{await w.context.close()}
+    }
+    // While Gaffer waits for GitHub's checks the delivery asks nothing of the person, and they can still decide.
+    {
+      const note='Delivery review. Gaffer is waiting for the check “test” to finish on GitHub, and then decides. If that takes more than an hour from the verify stage, the delivery is yours to decide. You can accept the delivery or send it back now.'
+      const {f,w,page}=await open(width,theme,{allPassed:true,note})
+      f.piece.gafferUntil=Date.now()+50*60000
+      try{
+        await page.goto(REVIEW)
+        const card=cardOf(page)
+        await expect(card.getByText('Waiting for checks',{exact:true})).toBeVisible()
+        await expect(card.getByText('Waiting for your decision',{exact:true})).toHaveCount(0)
+        await expect(card.getByText('Gaffer left this decision to you.')).toHaveCount(0)
+        await expect(page.getByText('Gaffer is waiting for the check “test” to finish on GitHub',{exact:false}).first()).toBeVisible()
+        await expect(decideOf(page).getByRole('button',{name:'Send back',exact:true})).toBeEnabled()
+        await noOverflow(page,card)
+        await page.screenshot({path:`${shots}/waiting-checks-${width}-${theme}.png`})
+        await page.goto(base+'/factory')
+        await page.getByRole('button',{name:/^Working/}).click()
+        const working=page.getByRole('region',{name:'Working',exact:true})
+        await expect(working).toContainText('Waiting for checks')
+        await expect(working).toContainText('Export API')
+        await page.screenshot({path:`${shots}/waiting-checks-list-${width}-${theme}.png`})
+        await page.goto(REVIEW)
+        await decideOf(page).getByRole('button',{name:'Accept delivery',exact:true}).click()
+        await expect(card.getByRole('status').filter({hasText:'Delivery accepted'})).toBeVisible()
+        expect(f.box.decisions).toEqual([expect.objectContaining({decision:'accept'})])
         expect(w.errors).toEqual([])
       }finally{await w.context.close()}
     }

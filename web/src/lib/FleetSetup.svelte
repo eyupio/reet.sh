@@ -633,10 +633,10 @@
 </dialog>
 
 <style>
-  dialog { width: min(720px, calc(100vw - 32px)); max-height: min(88vh, 820px); padding: 0; border: 1px solid var(--line); border-radius: 16px; background: var(--card); color: var(--ink); box-shadow: 0 30px 90px color-mix(in srgb, var(--ink) 28%, transparent); }
-  dialog::backdrop { background: color-mix(in srgb, var(--ink) 45%, transparent); backdrop-filter: blur(2px); }
+  dialog { width: min(720px, calc(100vw - 32px)); max-height: min(88vh, 820px); padding: 0; border: 1px solid var(--line); border-radius: 16px; background: var(--card); color: var(--ink); box-shadow: 0 30px 90px var(--scrim); }
+  dialog::backdrop { background: var(--scrim); backdrop-filter: blur(2px); }
   .stack { display: grid; gap: 18px; }
-  .sheet { --pad: clamp(20px, 4vw, 30px); padding: var(--pad); overflow: auto; max-height: inherit; }
+  .sheet { --pad: clamp(20px, 4vw, 30px); padding: var(--pad); }
   header { display: flex; align-items: flex-start; justify-content: space-between; gap: 18px; }
   .eyebrow { margin: 0; color: var(--accent-text); font-size: 0.875rem; font-weight: 600; }
   h2 { margin: 5px 0 0; font: 500 clamp(1.5rem, 3vw, 2rem)/1.1 var(--serif); letter-spacing: -0.025em; }
@@ -728,7 +728,7 @@
   .overview-text span { color: var(--muted); font-size: 0.875rem; line-height: 1.5; }
   .overview .btn { flex: none; min-height: 40px; }
   .confirm { width: min(520px, calc(100vw - 32px)); border-radius: 16px; max-height: min(88vh, 820px); }
-  .confirm-body { display: grid; gap: 12px; padding: clamp(20px, 4vw, 28px); overflow: auto; max-height: inherit; }
+  .confirm-body { display: grid; gap: 12px; padding: clamp(20px, 4vw, 28px); }
   .confirm h2 { margin: 0; font: 500 clamp(1.3rem, 3vw, 1.7rem)/1.15 var(--serif); letter-spacing: -0.02em; }
   .confirm p { margin: 0; color: var(--ink); font-size: 0.88rem; line-height: 1.55; }
   .confirm .hint { color: var(--muted); font-size: 0.875rem; }

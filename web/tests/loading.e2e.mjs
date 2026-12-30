@@ -39,6 +39,8 @@ try {
       expect(after.y).toBe(before.y)
       expect(after.height).toBe(before.height)
       expect(requested.some(url => /\/assets\/Admin-.*\.js/.test(url))).toBe(false)
+      // Gaffer's chat is fetched for a signed-in person only.
+      expect(requested.some(url => /\/assets\/GafferChatWidget-.*\.js/.test(url))).toBe(signedIn)
       expect(errors).toEqual([])
       await context.close()
     }
@@ -49,5 +51,13 @@ try {
   await expect(page.getByRole('alert')).toContainText('This page could not load')
   await expect(page.getByRole('button', { name: 'Reload page' })).toBeVisible()
   await context.close()
+  // Gaffer's chat failing to load says so and leaves the page, and no room is kept for its button.
+  const without = await openWorkspace(browser, { width: 1440 })
+  await without.page.route('**/assets/GafferChatWidget-*.js', route => route.abort('failed'))
+  await without.page.goto(base + '/machines')
+  await expect(without.page.getByText('Gaffer chat could not load.')).toBeVisible()
+  await expect(without.page.getByRole('heading', { name: 'Machines', level: 1 })).toBeVisible()
+  await expect(without.page.locator('html[data-gaffer-anchor]')).toHaveCount(0)
+  await without.context.close()
   console.log('Loading: public and signed-in lazy chunks, stable header, phone widths, both themes, reduced motion and failed download recovery.')
 } finally { await browser.close() }

@@ -356,7 +356,7 @@
   code { font-family: var(--mono); font-size: 0.875rem; }
   .btn, :global(.page-head .software) { min-height: 44px; }
   .switch { display: inline-flex; align-items: center; gap: 10px; min-height: 44px; padding: 0 4px; border: 0; background: none; color: var(--ink-soft); font: inherit; font-size: 0.875rem; cursor: pointer; border-radius: 8px; }
-  .switch:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .switch:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
   .switch[aria-busy='true'] { cursor: progress; }
   .switch-text { font-size: 0.875rem; color: var(--ink-soft); min-height: 44px; display: inline-flex; align-items: center; }
   .track { width: 40px; height: 24px; border-radius: 999px; background: var(--line-strong); position: relative; flex: none; transition: background-color 0.15s; }

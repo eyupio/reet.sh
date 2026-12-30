@@ -49,7 +49,7 @@ func levels(values ...string) []terminalproto.ACPAgentOption {
 // no marked default is left alone.
 func TestAStageThatNamesNoModelOrEffortGetsTheFavouriteDefault(t *testing.T) {
 	r := outcomeFixture(t)
-	r.reconnect(t, effortCaps(true, levels("low", "medium", "high")...))
+	r.alsoRuns(t, effortCaps(true, levels("low", "medium", "high")...), "claude")
 	markDefault(t, r, "opencode", "cheap/coder", "medium")
 	stages := planned(t, r, "opencode",
 		OutcomeStageInput{Kind: "code"},
@@ -148,6 +148,7 @@ func TestAClineDefaultModelIsNotPutOnAnotherSource(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			r := outcomeFixture(t)
+			r.alsoRuns(t, effortCaps(true), "cline")
 			markDefault(t, r, "cline", "some/model", "")
 			profile, err := r.st.ProfileFor(r.p.UserID)
 			if err != nil {
@@ -227,6 +228,7 @@ func TestAStageStartsOnTheDefaultsItsPlanShowed(t *testing.T) {
 // back moves up a tier as it did before the default was filled.
 func TestASentBackCrewStageWithAFilledDefaultStillMovesUp(t *testing.T) {
 	r := outcomeFixture(t)
+	r.alsoRuns(t, effortCaps(true), "claude")
 	markDefault(t, r, "opencode", "cheap/coder", "")
 	markDefault(t, r, "claude", "big/claude", "")
 	if _, err := r.st.SetGafferCrewFor(r.p.UserID, store.GafferCrew{

@@ -344,6 +344,8 @@ nothing when they refuse:
 - **With no code to get**, as the create route does: 400 `desk_invalid`;
   403 `yolo_not_allowed`; 404 `project_not_found`, `acp_resume_not_found`; 409
   `vm_destroyed`, `machine_locked`, `yolo_refused` (not in a microVM, which asks),
+  `project_no_yolo`, `project_no_yolo_unread` (not in a sleeping microVM, which asks once
+  it is back),
   `launch_unsupported`, `launch_option_unsupported`, `launch_option_needs_update`,
   `resume_unsupported`, `worktree_unsupported`, `acp_worktree_unsupported`,
   `with_unsupported`, `shell_dir_unsupported`, `acp_unavailable`,
@@ -358,7 +360,8 @@ nothing when they refuse:
   `empty_needs_vm`, `from_unknown`, `copy_needs_project`, `like_needs_vm`, `no_github`,
   `invalid_repo`, `unknown_machine`. From the first list also `desk_invalid`,
   `yolo_not_allowed`, `launch_option_unsupported`, `chat_off`, `tool_unavailable`,
-  `no_chat_for_tool`, `prompt_unsupported` and `prompt_too_long`.
+  `no_chat_for_tool`, `prompt_unsupported` and `prompt_too_long`; and for a new microVM
+  409 `project_no_yolo` and `project_no_yolo_unread`.
 - **With images, when `where` is `machine`**: 409 `machine_locked`, `uploads_off`,
   `upload_unsupported`; 503 `machine_unavailable`.
 
@@ -383,8 +386,8 @@ given.
 read since it ended: Home and the bell show a failed start until then.
 
 A start asks `skills` when its microVM has reported none of the library's skills, and
-`yolo` when its microVM, or by now the account, does not take YOLO. It can ask both, one
-after the other.
+`yolo` when its microVM, or by now its project or the account, does not take YOLO. It
+can ask both, one after the other.
 
 `endedAt` is when it started, failed or was stopped, in Unix milliseconds. For one that
 started that is when its session was there: messages that waited are handed over after it,
@@ -602,8 +605,9 @@ ignores the choice. YOLO maps to a reviewed option only for Claude Code
 (`--dangerously-skip-permissions`), Codex (`--ask-for-approval never --sandbox danger-full-access`), OpenCode (`--auto`), Cline
 (`--yolo --tui`), Antigravity (`--dangerously-skip-permissions`) and GitHub Copilot (`--allow-all`); every other preset refuses it with
 `launch_option_unsupported`. A machine switch (`reet terminal yolo off`) refuses
-it with `yolo_refused`, and the account setting must allow it first. A Claude Code chat in Gaffer takes YOLO through the
-same three gates: the account setting, the machine switch and the confirmation.
+it with `yolo_refused`, and the account setting must allow it first. A project with `noYolo` refuses it with
+`project_no_yolo`, or `project_no_yolo_unread` when that cannot be read. A Claude Code chat in Gaffer takes YOLO through
+the same gates and the confirmation.
 
 Terminal resume exists for OpenCode (`--continue`, and `--session <id>`), Claude Code (`--continue`, and
 `--resume <id>`) and Codex (`resume --last`, and `resume <id>`, a subcommand rather than a flag). `--continue` and

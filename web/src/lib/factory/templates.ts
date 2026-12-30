@@ -58,6 +58,7 @@ export function diffLines(diff: TemplateDiff): { general: string[]; pipelines: {
     const lines: string[] = []
     if (p.promptChanged) lines.push('The prompt changed.')
     if (p.autoMergeChanged) lines.push('The merge setting changed.')
+    if (p.afterChanged) lines.push(p.after ? `It now starts after ${quoted(p.after)} is done.` : 'It now starts at once.')
     if (p.stagesChanged && list(p.stagesBefore) !== list(p.stagesAfter)) lines.push(`Stages were ${list(p.stagesBefore)}; now ${list(p.stagesAfter)}.`)
     lines.push(...p.stageEdits.map(editLine))
     for (const text of p.criteria.added) lines.push(`Criterion added: ${quoted(text)}`)
@@ -86,16 +87,16 @@ export const mergeWords = (autoMerge: boolean): string => (autoMerge ? 'Merges b
 /** The review limits every session of a run from the template gets. */
 export const limitsWords = (c: { maxReviews: number; hours: number }): string => `Up to ${c.maxReviews} ${c.maxReviews === 1 ? 'review' : 'reviews'} and ${c.hours} ${c.hours === 1 ? 'hour' : 'hours'} for each session.`
 /** The line beside Start naming the template's pipelines that merge by themselves; empty when none does. */
-export function mergeLine(auto: string[], yoloHolds: boolean): string {
+export function mergeLine(auto: string[]): string {
   if (!auto.length) return ''
   const names = auto.length === 1 ? quoted(auto[0]) : `${auto.slice(0, -1).map(quoted).join(', ')} and ${quoted(auto.at(-1)!)}`
-  return `${names} ${auto.length === 1 ? 'merges by itself' : 'merge by themselves'} once checks pass.${yoloHolds ? ' On YOLO they still stop at Ready to merge until you confirm on the Factory page that they may merge by themselves.' : ''}`
+  return `${names} ${auto.length === 1 ? 'merges by itself' : 'merge by themselves'} once checks pass.`
 }
 
-/** One line for a pipeline of a template: its title, stages, criteria and how it ends. */
-export function pipelineLine(p: { title: string; autoMerge: boolean; stages: { kind: string }[]; criteria: unknown[] }): string {
+/** One line for a pipeline of a template: its title, what it starts after, stages, criteria and how it ends. */
+export function pipelineLine(p: { title: string; autoMerge: boolean; stages: { kind: string }[]; criteria: unknown[]; after?: string }): string {
   const criteria = `${p.criteria.length} ${p.criteria.length === 1 ? 'criterion' : 'criteria'}`
-  return [p.title, list(p.stages.map(stage => stage.kind)), criteria, p.autoMerge ? 'merges by itself' : 'stops at Ready to merge'].join(' · ')
+  return [p.title, ...(p.after ? [`starts after ${quoted(p.after)}`] : []), list(p.stages.map(stage => stage.kind)), criteria, p.autoMerge ? 'merges by itself' : 'stops at Ready to merge'].join(' · ')
 }
 
 /** Whether the server would save this outcome as a template: it has started, and every pipeline finished, or had its delivery accepted and did not then fail. */

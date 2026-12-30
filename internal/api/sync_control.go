@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
@@ -144,12 +145,20 @@ var vmTemplateAccessWords = accessWords{
 	readOnly:  "This account is read-only, so it can't make a template again.",
 }
 
+var vmLimitsAccessWords = accessWords{
+	accounts:  "Changing a machine's VM limits needs an account signed in through the browser.",
+	signedOut: "Sign in to change a machine's VM limits.",
+	readOnly:  "This account is read-only, so it can't change a machine's VM limits.",
+}
+
 func (s *server) controlSyncAgent(w http.ResponseWriter, r *http.Request) {
 	var in struct {
 		ID, Action  string
 		DiscardWork bool `json:"discard_work"`
 		// Unused has a destroy leave a VM that something uses.
 		Unused bool `json:"unused"`
+		// Limits are the VM limits to change; one left out stays as it is.
+		Limits terminalproto.VMLimits `json:"limits"`
 	}
 	if !decode(w, r, &in) {
 		return
@@ -165,6 +174,10 @@ func (s *server) controlSyncAgent(w http.ResponseWriter, r *http.Request) {
 	}
 	if in.Action == "template" {
 		s.featureAccess(vmTemplateAccessWords, func(w http.ResponseWriter, r *http.Request) { s.rebuildVMTemplate(w, r, in.ID) })(w, r)
+		return
+	}
+	if in.Action == "limits" {
+		s.featureAccess(vmLimitsAccessWords, func(w http.ResponseWriter, r *http.Request) { s.setVMLimits(w, r, in.ID, in.Limits) })(w, r)
 		return
 	}
 	// The host is read before the change, as a revoke deletes the row. An id that is not one of this
@@ -471,6 +484,8 @@ func (s *server) startKeptVM(asked context.Context, uid int64, name string, host
 	switch {
 	case errors.Is(err, terminalbroker.ErrLocked):
 		return host.Host + " is locked. Unlock it on the machine first."
+	case errors.Is(err, terminalbroker.ErrReadOnly):
+		return sentenceReadOnlyNow
 	case errors.Is(err, terminalbroker.ErrVMMakeUnsupported):
 		return cannot
 	case terminalbroker.Unheard(err):
@@ -632,7 +647,7 @@ func (s *server) finishSyncJob(w http.ResponseWriter, r *http.Request) {
 		}
 		// A storage or transaction failure may clear up; keep the agent's
 		// durable result for another attempt instead of calling it a refusal.
-		writeErr(w, 500, err.Error())
+		writeFault(w, "could not save that result", err)
 		return
 	}
 	writeJSON(w, 200, map[string]bool{"ok": true})
@@ -733,5 +748,60 @@ func (s *server) rebuildVMTemplate(w http.ResponseWriter, r *http.Request, id st
 		return
 	}
 	s.eventRequest(r, "vm-template", "", map[string]string{"agent": id, "host": host.Host})
+	s.syncState(w, r)
+}
+
+// setVMLimits has a machine change its VM limits, as reet agent vm limits does on it. The machine decides what it can
+// take; its next report says what it has.
+func (s *server) setVMLimits(w http.ResponseWriter, r *http.Request, id string, limits terminalproto.VMLimits) {
+	uid := s.uid(r)
+	var host store.SyncAgent
+	agents, _ := s.st.SyncAgentsWithVMsFor(uid)
+	for _, a := range agents {
+		if a.ID == id && a.ParentID == "" && a.GoneAt == 0 {
+			host = a
+		}
+	}
+	if host.ID == "" {
+		writeErr(w, 400, "Only a machine that hosts VMs has VM limits to change.")
+		return
+	}
+	byHand := " Run reet agent vm limits on it."
+	if s.terminals == nil {
+		writeErr(w, 409, host.Host+" is not connected, so its VM limits cannot be changed from here."+byHand)
+		return
+	}
+	ctx, cancel := context.WithTimeout(s.baseContext(), terminalbroker.VMLimitsCallTimeout)
+	defer cancel()
+	result, err := s.terminals.SetVMLimits(ctx, uid, host.ID, limits)
+	sentence := ""
+	switch {
+	case errors.Is(err, terminalproto.ErrInvalid):
+		writeErr(w, 400, "Give at least one limit, each a whole number above 0.")
+		return
+	case errors.Is(err, terminalbroker.ErrLocked):
+		sentence = host.Host + " is locked. Unlock it on the machine first."
+	case errors.Is(err, terminalbroker.ErrVMLimitsUnsupported), err == nil && result.Reason == terminalproto.VMMakeDenied:
+		sentence = host.Host + " cannot change its VM limits from here: its reet is from before this, VMs are off on it, or terminal access is off." + byHand
+	case terminalbroker.Unheard(err):
+		sentence = host.Host + " did not answer in time. Its limits may have changed all the same: look again in a minute."
+	case err != nil:
+		sentence = host.Host + " is not connected, so its VM limits cannot be changed from here." + byHand
+	case result.Reason == terminalproto.VMMakeFailed:
+		sentence = host.Host + " kept its VM limits: " + strings.TrimSuffix(result.Detail, ".") + "."
+	case result.Reason != "":
+		sentence = host.Host + " is busy. Try again."
+	}
+	if sentence != "" {
+		writeErr(w, 409, sentence)
+		return
+	}
+	detail := map[string]string{"agent": id, "host": host.Host}
+	for name, value := range map[string]int{"vms": limits.MaxVMs, "cpus": limits.CPUs, "memory_mib": limits.MemoryMiB, "disk_gib": limits.DiskGiB} {
+		if value != 0 {
+			detail[name] = strconv.Itoa(value)
+		}
+	}
+	s.eventRequest(r, "vm-limits", "", detail)
 	s.syncState(w, r)
 }

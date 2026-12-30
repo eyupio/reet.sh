@@ -6,6 +6,7 @@ import (
 	"regexp"
 	"strings"
 
+	"github.com/eyupio/reet.sh/internal/quote"
 	"github.com/eyupio/reet.sh/internal/terminalproto"
 )
 
@@ -69,11 +70,5 @@ func ghCredentialArgs() []string {
 	if err != nil || !filepath.IsAbs(gh) {
 		return nil
 	}
-	return []string{"-c", "credential.https://github.com.helper=!" + shellQuoted(gh) + " auth git-credential"}
-}
-
-// shellQuoted is path as a single word for /bin/sh: single quotes protect
-// everything but a single quote, which is closed, escaped and reopened.
-func shellQuoted(path string) string {
-	return "'" + strings.ReplaceAll(path, "'", `'\''`) + "'"
+	return []string{"-c", "credential.https://github.com.helper=!" + quote.Shell(gh) + " auth git-credential"}
 }

@@ -84,7 +84,8 @@ type OutcomeSession struct {
 	// from: the pipeline keeps their order and may have custom stages.
 	Pathway *store.GafferPathwayRef `json:"-"`
 	// After is the title of an earlier pipeline of the same outcome that must
-	// be done before this one starts. It is the person's own, as Criteria are.
+	// be done before this one starts. Gaffer's plan has no field for it:
+	// it comes from the person, a template, a work order or an MCP client.
 	After string `json:"after,omitempty"`
 }
 
@@ -312,7 +313,7 @@ func (s *Service) executePlan(ctx context.Context, outer context.Context, p Prin
 	defer stream.Close()
 	step(PlanWriting)
 	var calls []elicore.ToolCall
-	cut := false
+	cut, refused := false, false
 	for {
 		event, ok := stream.Next(ctx)
 		if !ok {
@@ -327,7 +328,7 @@ func (s *Service) executePlan(ctx context.Context, outer context.Context, p Prin
 		if event.Usage != nil {
 			plan.UsageReported, plan.InputTokens, plan.OutputTokens = event.Usage.Reported, event.Usage.InputTokens, event.Usage.OutputTokens
 		}
-		cut = cut || event.Cut
+		cut, refused = cut || event.Cut, refused || event.Refused
 		if event.Done {
 			break
 		}
@@ -341,6 +342,9 @@ func (s *Service) executePlan(ctx context.Context, outer context.Context, p Prin
 	}
 	if cut {
 		return plan, &ProbeError{"The provider stopped before the plan was complete. Try fewer sessions or a shorter objective, or write the plan yourself."}
+	}
+	if refused {
+		return plan, &ProbeError{providerRefused + ", so there is no plan. Reword the objective, choose another model in Gaffer settings, or write the plan yourself."}
 	}
 	if len(calls) != 1 || calls[0].Name != planSessionsTool.Name {
 		return plan, &ProbeError{"This model did not return a plan. Choose a model that supports tools, or write the plan yourself."}
@@ -471,7 +475,7 @@ func planFailure(parent context.Context, err error) error {
 	if parent.Err() != nil {
 		return parent.Err()
 	}
-	message := "The provider could not plan this outcome: " + err.Error()
+	message := "The provider could not answer: " + err.Error()
 	if len(message) > 600 {
 		message = strings.ToValidUTF8(message[:600], "") + "…"
 	}
@@ -557,8 +561,8 @@ func outcomeSessions(raw json.RawMessage, max int, pathways []store.GafferPathwa
 		// words, shown to the person and never run.
 		rated := map[string]bool{}
 		for _, rating := range item.Ratings {
-			why := strings.TrimSpace(rating.Why)
-			if !validStageTier(rating.Tier) || rated[rating.Stage] || len(why) > 300 || why != "" && !store.ValidWorkerText(why) {
+			why := clipBytes(rating.Why, MaxTierWhyBytes)
+			if !validStageTier(rating.Tier) || rated[rating.Stage] || why != "" && !store.ValidWorkerText(why) {
 				return "", nil, nil, malformed
 			}
 			rated[rating.Stage] = true
@@ -579,9 +583,9 @@ func outcomeSessions(raw json.RawMessage, max int, pathways []store.GafferPathwa
 		for _, part := range item.Parts {
 			name := strings.TrimSpace(part.Title)
 			brief := strings.TrimSpace(pipelineText.Replace(part.Brief))
-			why := strings.TrimSpace(part.Why)
+			why := clipBytes(part.Why, MaxTierWhyBytes)
 			if !stageTakesParts(part.Stage) || !terminalproto.ValidTitle(name) || brief == "" || len(brief) > maxPartBriefBytes || !store.ValidWorkerText(brief) ||
-				part.Tier != "" && !validStageTier(part.Tier) || len(why) > 300 || why != "" && !store.ValidWorkerText(why) {
+				part.Tier != "" && !validStageTier(part.Tier) || why != "" && !store.ValidWorkerText(why) {
 				return "", nil, nil, malformed
 			}
 			for _, have := range split[part.Stage] {

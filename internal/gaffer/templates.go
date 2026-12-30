@@ -53,6 +53,11 @@ type TemplateLaunchInput struct {
 	AutoReport   bool   `json:"autoReport"`
 	Automation   bool   `json:"automation"`
 	BalanceBelow int    `json:"balanceBelow"`
+	// AutoMerge is the merge choice for every pipeline of this start. Absent
+	// keeps what each was saved with.
+	AutoMerge *bool `json:"autoMerge"`
+	// YoloMerge is as in OutcomeInput.
+	YoloMerge bool `json:"yoloMerge"`
 	// SkippedSkills are the gaps the person was shown and agreed to start
 	// without, each as TemplateSkillGap.Key.
 	SkippedSkills []string `json:"skippedSkills"`
@@ -147,7 +152,8 @@ func templateFromOutcome(o store.GafferOutcome) (store.GafferTemplateContent, er
 		return c, invalid("outcomeId", "A template starts at most "+strconv.Itoa(MaxOutcomeSessions)+" pipelines, and this outcome has "+strconv.Itoa(len(o.Sessions))+".")
 	}
 	for _, p := range o.Sessions {
-		pipeline := store.GafferTemplatePipeline{Title: p.Title, Prompt: p.Prompt, AutoMerge: p.AutoMerge}
+		// A merge that came with YOLO is not kept, as YOLO is not: a later start on Ask me would merge by itself.
+		pipeline := store.GafferTemplatePipeline{Title: p.Title, Prompt: p.Prompt, AutoMerge: p.AutoMerge && !p.YoloMergeOK}
 		for _, st := range p.Stages {
 			stage := store.GafferTemplateStage{Kind: st.Kind, Part: st.Part, Brief: st.Brief, Tier: st.Tier, TierWhy: st.TierWhy, TierWhyFrom: st.TierWhyFrom}
 			for _, sk := range st.SkillGuidance {
@@ -157,6 +163,11 @@ func templateFromOutcome(o store.GafferOutcome) (store.GafferTemplateContent, er
 		}
 		for _, cr := range p.Criteria {
 			pipeline.Criteria = append(pipeline.Criteria, store.GafferTemplateCriterion{ID: cr.ID, Text: cr.Text})
+		}
+		for _, row := range o.Sessions {
+			if p.After != "" && row.Key == p.After {
+				pipeline.After = row.Title
+			}
 		}
 		c.Pipelines = append(c.Pipelines, pipeline)
 	}
@@ -169,7 +180,7 @@ func templateSessions(c store.GafferTemplateContent) []OutcomeSession {
 	out := make([]OutcomeSession, 0, len(c.Pipelines))
 	for _, p := range c.Pipelines {
 		auto := p.AutoMerge
-		item := OutcomeSession{Title: p.Title, Prompt: p.Prompt, AutoMerge: &auto}
+		item := OutcomeSession{Title: p.Title, Prompt: p.Prompt, AutoMerge: &auto, After: p.After}
 		for _, st := range p.Stages {
 			item.Stages = append(item.Stages, OutcomeStageInput{Kind: st.Kind, Part: st.Part, Brief: st.Brief, Tier: st.Tier, TierWhy: st.TierWhy, TierWhyFrom: st.TierWhyFrom})
 		}
@@ -211,7 +222,7 @@ func normalTemplate(c *store.GafferTemplateContent, known []store.GafferTemplate
 	}
 	for i := range c.Pipelines {
 		p := &c.Pipelines[i]
-		p.Title, p.Prompt = strings.TrimSpace(p.Title), strings.TrimSpace(p.Prompt)
+		p.Title, p.Prompt, p.After = strings.TrimSpace(p.Title), strings.TrimSpace(p.Prompt), strings.TrimSpace(p.After)
 		if len(p.Stages) == 0 {
 			return invalid("pipelines", "Give each pipeline of a template its stages.")
 		}
@@ -254,8 +265,12 @@ func normalTemplate(c *store.GafferTemplateContent, known []store.GafferTemplate
 	}
 	// What a launch will be given must be a plan an approval accepts. Any
 	// reviewed agent stands in for the one chosen at launch.
-	_, err := outcomePieces(templateSessions(*c), "opencode", "", "", "", store.GafferCrew{}, false, map[string]bool{}, 0)
-	return err
+	sessions := templateSessions(*c)
+	pieces, err := outcomePieces(sessions, "opencode", "", "", "", store.GafferCrew{}, false, map[string]bool{}, 0)
+	if err != nil {
+		return err
+	}
+	return orderAfter(sessions, pieces, nil)
 }
 
 func templateCriteria(c store.GafferTemplateContent) []store.GafferTemplateCriterion {
@@ -558,6 +573,9 @@ func (s *Service) LaunchTemplate(uid int64, id string, in TemplateLaunchInput, l
 	}
 	sessions := templateSessions(t.Content)
 	for i := range sessions {
+		if in.AutoMerge != nil {
+			sessions[i].AutoMerge = in.AutoMerge
+		}
 		for j := range sessions[i].Stages {
 			size := 0
 			for _, ref := range t.Content.Pipelines[i].Stages[j].Skills {
@@ -572,7 +590,7 @@ func (s *Service) LaunchTemplate(uid int64, id string, in TemplateLaunchInput, l
 			}
 		}
 	}
-	o, err = s.CreateOutcome(uid, OutcomeInput{Objective: t.Content.Objective, ProjectID: in.ProjectID, Tool: in.Tool, Model: in.Model, Effort: in.Effort, Provider: in.Provider, Trust: in.Trust, Yolo: in.Yolo, PullLatest: in.PullLatest,
+	o, err = s.CreateOutcome(uid, OutcomeInput{Objective: t.Content.Objective, ProjectID: in.ProjectID, Tool: in.Tool, Model: in.Model, Effort: in.Effort, Provider: in.Provider, Trust: in.Trust, Yolo: in.Yolo, YoloMerge: in.YoloMerge, PullLatest: in.PullLatest,
 		Sessions: sessions, MaxReviews: t.Content.MaxReviews, Hours: t.Content.Hours, Confirmed: in.Confirmed, AutoReport: in.AutoReport, Automation: in.Automation, BalanceBelow: in.BalanceBelow,
 		RequestID: in.RequestID, Template: &store.GafferTemplateRef{ID: t.ID, Version: t.Version, Name: t.Content.Name}, Crew: in.Crew})
 	return o, err == nil, err
@@ -609,6 +627,9 @@ type TemplatePipelineDiff struct {
 	Criteria         TemplateCriteriaDiff `json:"criteria"`
 	Skills           []TemplateSkillDiff  `json:"skills"`
 	StageEdits       []TemplateStageEdit  `json:"stageEdits"`
+	// AfterChanged is set when it starts after another pipeline than before; After is that one, empty for at once.
+	AfterChanged bool   `json:"afterChanged"`
+	After        string `json:"after,omitempty"`
 }
 
 // TemplateStageEdit is a stage kept in its place whose part, brief or tier
@@ -692,7 +713,7 @@ func diffTemplates(a, b store.GafferTemplateContent) TemplateDiff {
 }
 
 func diffPipeline(a, b store.GafferTemplatePipeline) TemplatePipelineDiff {
-	d := TemplatePipelineDiff{Title: b.Title, PromptChanged: a.Prompt != b.Prompt, AutoMergeChanged: a.AutoMerge != b.AutoMerge, StagesBefore: []string{}, StagesAfter: []string{},
+	d := TemplatePipelineDiff{Title: b.Title, PromptChanged: a.Prompt != b.Prompt, AutoMergeChanged: a.AutoMerge != b.AutoMerge, AfterChanged: a.After != b.After, After: b.After, StagesBefore: []string{}, StagesAfter: []string{},
 		Criteria: TemplateCriteriaDiff{Added: []string{}, Removed: []string{}, Reworded: []TemplateCriterionRedo{}}, Skills: []TemplateSkillDiff{}, StageEdits: []TemplateStageEdit{}}
 	if len(a.Stages) != len(b.Stages) {
 		d.StagesChanged = true
@@ -765,7 +786,7 @@ func diffPipeline(a, b store.GafferTemplatePipeline) TemplatePipelineDiff {
 		}
 	}
 	d.Change = "same"
-	if d.PromptChanged || d.AutoMergeChanged || d.StagesChanged || len(d.Skills) > 0 || len(d.Criteria.Added)+len(d.Criteria.Removed)+len(d.Criteria.Reworded) > 0 {
+	if d.PromptChanged || d.AutoMergeChanged || d.AfterChanged || d.StagesChanged || len(d.Skills) > 0 || len(d.Criteria.Added)+len(d.Criteria.Removed)+len(d.Criteria.Reworded) > 0 {
 		d.Change = "changed"
 	}
 	return d

@@ -65,3 +65,8 @@ jobs:
           packages="./internal/acpagent ./internal/terminalhost ./internal/terminalproto ./internal/terminalbroker ./internal/api"
           go test -race -run '^$' $packages
           go test -race -p 1 -count=1 -timeout=3m -run '^TestNative' -v $packages
+      # The other test that needs the real agent. It had a workflow of its own, which compiled internal/api under the race
+      # detector once more for this one test.
+      - name: Verify real saved-project Chat launch and safe worktree removal
+        if: ${{ !cancelled() && matrix.version == '1.19.5' && env.REET_OPENCODE_NATIVE != '' }}
+        run: go test -race -count=1 -timeout=3m -run '^TestStructuredChatWorktreePrivateLifecycle$' -v ./internal/api

@@ -79,7 +79,7 @@ function fixture({planFails=false,settles=true,crew=null,crewFails=false,crewEmp
       return {status:202,json:{id:planId,state:'running'}}
     },
     // box.planStep holds the plan at a step, as a slow provider would; box.planBreaks fails it there.
-    [`/api/v2/gaffer/providers/${pid}/plan/${planId}`]:request=>{if(request.method()==='DELETE')return{status:204,json:{}};if(box.planBreaks)return{status:500,json:{error:'The provider could not plan this outcome: 503 from the provider.'}};return box.planStep?{state:'running',phase:box.planStep}:planAnswer},
+    [`/api/v2/gaffer/providers/${pid}/plan/${planId}`]:request=>{if(request.method()==='DELETE')return{status:204,json:{}};if(box.planBreaks)return{status:500,json:{error:'The provider could not answer: 503 from the provider.'}};return box.planStep?{state:'running',phase:box.planStep}:planAnswer},
     '/api/v2/gaffer/outcomes/check':request=>{
       expect(request.method()).toBe('POST')
       box.planChecks++
@@ -474,20 +474,28 @@ try {
       const decisions=outcome.getByRole('radiogroup',{name:'When a stage stops',exact:true})
       await expect(decisions.getByRole('radio',{name:'I decide',exact:true})).toBeChecked()
       await decisions.getByRole('radio',{name:'Gaffer decides',exact:true}).check()
-      await expect(outcome).toContainText('at most three times for a stage');await expect(outcome).toContainText('It also answers an agent’s multiple-choice question.');await expect(outcome).toContainText('Merges, approvals and questions that need your own words still come to you.')
+      await expect(outcome).toContainText('at most three times for a stage');await expect(outcome).toContainText('It also answers an agent’s multiple-choice question.');await expect(outcome).toContainText('Approvals and questions that need your own words still come to you.')
       await decisions.getByRole('radio',{name:'I decide',exact:true}).check()
       await expect(outcome).toContainText('shows you the choices with a recommendation first, and waits for you.')
       await expect(approvals.getByRole('radio',{name:'Ask me',exact:true})).toBeChecked()
       await approvals.getByRole('radio',{name:'YOLO',exact:true}).click()
       const confirm=w.page.getByRole('alertdialog',{name:'Turn on YOLO for this launch?',exact:true})
       await expect(confirm).toContainText('Your account allows YOLO');await expect(confirm).toContainText('workshop accepts YOLO sessions');await expect(confirm).toContainText('Every agent this start can use has a YOLO option')
+      await expect(confirm).toContainText('Gaffer also takes the decisions when a stage stops, and each pipeline merges once every check passes')
       await confirm.getByRole('button',{name:'Turn on YOLO',exact:true}).click()
       await expect(approvals.getByRole('radio',{name:'YOLO',exact:true})).toBeChecked()
+      // YOLO brings Gaffer's decisions with it, and Ask me puts back what was chosen before.
+      await expect(decisions.getByRole('radio',{name:'Gaffer decides',exact:true})).toBeChecked()
+      await approvals.getByRole('radio',{name:'Ask me',exact:true}).click()
+      await expect(decisions.getByRole('radio',{name:'I decide',exact:true})).toBeChecked()
+      await approvals.getByRole('radio',{name:'YOLO',exact:true}).click()
+      await confirm.getByRole('button',{name:'Turn on YOLO',exact:true}).click()
+      await expect(decisions.getByRole('radio',{name:'Gaffer decides',exact:true})).toBeChecked()
       await expect(outcome.getByText('On YOLO the agents do not wait for you',{exact:false})).toBeVisible()
       await outcome.screenshot({path:`${shots}/gaffer-outcome-yolo-1280-light.png`})
       await outcome.getByRole('button',{name:'Review 2 pipelines',exact:true}).click()
       await outcome.getByRole('button',{name:/^Approve and start/}).click()
-      expect(f.box.approved[0]).toMatchObject({tool:'opencode',trust:true,yolo:true,autoReport:true,model:'',autoMerge:true})
+      expect(f.box.approved[0]).toMatchObject({tool:'opencode',trust:true,yolo:true,autoReport:true,model:'',autoMerge:true,yoloMerge:true})
       expect(f.box.approved[0].sessions[0].stages.every(stage=>stage.tool==='opencode'&&!stage.effort)).toBe(true)
       // The first pipeline is open beside the list; its outcome's menu stops the starting.
       const page=w.page,detail=page.locator('.pane')
@@ -717,11 +725,12 @@ try {
     const f=fixture()
     const cloner={...machines[0],capabilities:{...machines[0].capabilities,repoClone:true,repoList:true,worktree:true}}
     const cloned={...folder('p-site','site','a1','workshop'),dir:'/home/dev/reet/repos/acme/site',baseBranch:'main',origin:'acme/site',cloned:true}
-    const list=[...projects],starts=[],reads=[]
+    const list=[...projects],starts=[]
+    let clone='cloning'
     f.routes['/api/v2/folder-projects']=()=>({projects:list,savedWaiting:0})
     f.routes['/api/v2/folder-projects/github-repos']=()=>({repos:[{name:'acme/site',private:true,pushedAt:Math.floor(now/1000)-3600},{name:'acme/docs',private:false,pushedAt:0}],more:false})
     f.routes['/api/v2/folder-projects/from-github']=request=>{starts.push(request.postDataJSON());return {status:202,json:{cloneId:'c1'.repeat(16),dir:'~/reet/repos/acme/site'}}}
-    f.routes[`/api/v2/folder-projects/clones/${'c1'.repeat(16)}`]=()=>{reads.push(Date.now());if(reads.length<2)return {state:'cloning'};if(!list.some(p=>p.id==='p-site'))list.push(cloned);return {state:'done',project:cloned}}
+    f.routes[`/api/v2/folder-projects/clones/${'c1'.repeat(16)}`]=()=>{if(clone==='cloning')return {state:'cloning'};if(clone==='failed')return {state:'failed',code:'network',sentence:'workshop could not reach GitHub.'};if(!list.some(p=>p.id==='p-site'))list.push(cloned);return {state:'done',project:cloned}}
     const w=await openWorkspace(browser,{width,height:1000,theme,touch:width<1000,terminalMachines:[cloner,machines[1]],routes:f.routes})
     try {
       const {outcome}=await openOutcome(w)
@@ -741,11 +750,30 @@ try {
       const ask=outcome.getByRole('button',{name:'Ask Gaffer for a plan',exact:true})
       await expect(ask).toBeEnabled()
       await ask.click()
-      await expect(outcome.getByText('Cloning acme/site on workshop… This can take a few minutes; Gaffer plans when it\'s done.',{exact:true})).toBeVisible()
+      // The clone is the first step of the plan's own list, in view beside the button wherever the page is scrolled.
+      const progress=outcome.getByRole('status',{name:'Gaffer’s progress on the plan',exact:true}),steps=progress.getByRole('listitem')
+      const later=['·Sending to Workshop Gaffer','·gaffer-model is writing the plan','·Checking the plan']
+      await expect(steps).toHaveText(['…Cloning acme/site on workshop',...later])
+      await expect(outcome.getByText(/^0:0\d · A large repository can take a few minutes$/)).toBeVisible()
       await expect(outcome.getByRole('button',{name:'Cloning…',exact:true})).toBeDisabled()
+      await expect(outcome.getByRole('radio',{name:'Bring a plan from your agent',exact:true})).toBeDisabled()
+      await expect(progress).toBeInViewport({ratio:1})
+      if(width>1000){await w.page.evaluate(()=>window.scrollTo(0,0));await expect(progress).toBeInViewport({ratio:1})}
+      expect(await outcome.evaluate(el=>el.scrollWidth<=el.clientWidth)).toBe(true)
+      await w.page.screenshot({path:`${shots}/gaffer-outcome-cloning-${width}-${theme}.png`})
+      // A clone that fails keeps its step and says why, and nothing was planned.
+      clone='failed'
+      await expect(steps).toHaveText(['✕Cloning acme/site on workshop, failed',...later],{timeout:10000})
+      await expect(outcome.getByRole('alert')).toHaveText('workshop could not reach GitHub.')
+      expect(f.box.plans).toEqual([])
+      await w.page.screenshot({path:`${shots}/gaffer-outcome-clone-failed-${width}-${theme}.png`})
+      clone='done';f.box.planStep='writing'
+      await ask.click()
+      await expect(steps).toHaveText(['✓acme/site is ready on workshop, done','✓Sent to Workshop Gaffer, done','…gaffer-model is writing the plan','·Checking the plan'],{timeout:10000})
+      f.box.planStep=''
       // Once cloned it is a project like any other: Gaffer plans in it, and the plan names it.
       await expect.poll(()=>f.box.plans.length,{timeout:15000}).toBe(1)
-      expect(starts).toEqual([{host:'a1',repo:'acme/site',name:'',temporary:true}])
+      expect(starts).toEqual(Array(2).fill({host:'a1',repo:'acme/site',name:'',temporary:true}))
       expect(f.box.plans[0].project).toBe('site');await fullPlan(outcome)
       await expect(outcome.getByText('site. Each row below is a pipeline',{exact:false})).toBeVisible()
       await expect(outcome.getByText('in its own worktree',{exact:false})).toBeVisible()
@@ -883,6 +911,56 @@ try {
       await expect(outcome.getByRole('radiogroup',{name:'Runs',exact:true})).toBeVisible()
       await outcome.getByRole('textbox',{name:'Outcome',exact:true}).fill('---\nreet: work-order/1\n---\n')
       await expect(outcome.getByRole('radiogroup',{name:'Runs',exact:true})).toHaveCount(0)
+    } finally { await w.context.close() }
+  }
+  // Nor has a machine for a project that keeps its agents to microVMs (a work order is covered in work-order.e2e.mjs and a template in factory-templates.e2e.mjs).
+  {
+    const f=fixture()
+    const able={...machines[0].capabilities,repoClone:true,worktree:true}
+    const host={...machines[0],capabilities:{...able,vmMake:true,vmEnd:true,vmHost:{maxVMs:2,cpus:2,memoryMiB:4096,diskGiB:20,signIns:['GH_TOKEN']}}}
+    f.routes['/api/v2/folder-projects']=()=>({projects:[{...folder('p-billing','billing','a1','workshop'),origin:'acme/billing',isolation:'vm'}],savedWaiting:0})
+    const w=await openWorkspace(browser,{width:1440,height:1000,theme:'light',terminalMachines:[host],routes:f.routes})
+    try {
+      const {outcome}=await openOutcome(w)
+      await outcome.locator('details.advanced > summary').click()
+      await outcome.getByRole('textbox',{name:'Outcome',exact:true}).fill(objective)
+      await outcome.getByRole('combobox',{name:'Project',exact:true}).selectOption({label:'billing · workshop'})
+      const runs=outcome.getByRole('radiogroup',{name:'Runs',exact:true})
+      await expect(runs.getByRole('radio',{name:'On the machine',exact:true})).toHaveCount(0)
+      await expect(runs.getByRole('radio',{name:'In a reet microVM',exact:true})).toBeChecked()
+      await expect(runs.getByText('billing only lets agents work in a microVM.')).toBeVisible()
+      await outcome.getByRole('button',{name:'Ask Gaffer for a plan',exact:true}).click()
+      await expect.poll(()=>f.box.plans.length,{timeout:15000}).toBe(1);await fullPlan(outcome)
+      await outcome.getByRole('button',{name:/^Review [0-9]+ pipeline/}).click()
+      await outcome.getByRole('button',{name:/^Approve and start/}).click()
+      await expect.poll(()=>f.box.approved.length,{timeout:15000}).toBe(1)
+      expect(f.box.approved[0]).toMatchObject({eachInVm:true})
+      expect(w.errors).toEqual([])
+    } finally { await w.context.close() }
+  }
+  // A project that does not allow YOLO: its choice says why it is off, one picked before goes back to Ask me, and so does what it brought with it.
+  for(const [width,theme] of [[1440,'light'],[390,'dark']]){
+    const f=fixture()
+    f.routes['/api/v2/folder-projects']=()=>({projects:[folder('p-notes','notes','a1','workshop',false),{...folder('p-billing','billing','a1','workshop'),noYolo:true}],savedWaiting:0})
+    const w=await openWorkspace(browser,{width,height:width<500?844:1000,theme,touch:width<500,terminalMachines:machines,routes:f.routes})
+    try {
+      const {outcome}=await openOutcome(w)
+      await outcome.locator('details.advanced > summary').click()
+      await outcome.getByRole('textbox',{name:'Outcome',exact:true}).fill(objective)
+      const project=outcome.getByRole('combobox',{name:'Project',exact:true}),approvals=outcome.getByRole('radiogroup',{name:'Approvals',exact:true}),yolo=approvals.getByRole('radio',{name:'YOLO',exact:true}),ask=approvals.getByRole('radio',{name:'Ask me',exact:true})
+      const plan=async()=>{await outcome.getByRole('button',{name:'Ask Gaffer for a plan',exact:true}).click();await fullPlan(outcome)}
+      await project.selectOption('p-notes');await plan()
+      await yolo.click();await w.page.getByRole('alertdialog',{name:'Turn on YOLO for this launch?',exact:true}).getByRole('button',{name:'Turn on YOLO',exact:true}).click()
+      await expect(yolo).toBeChecked()
+      await outcome.getByRole('button',{name:'Back',exact:true}).first().click();await project.selectOption('p-billing');await plan()
+      await expect(yolo).toBeDisabled();await expect(ask).toBeChecked();await expect(ask).toBeEnabled()
+      await expect(outcome.getByText('billing does not allow YOLO.',{exact:true})).toBeVisible()
+      await expect(outcome.getByRole('radiogroup',{name:'When a stage stops',exact:true}).getByRole('radio',{name:'I decide',exact:true})).toBeChecked()
+      expect(await outcome.evaluate(el=>el.scrollWidth<=el.clientWidth)).toBe(true)
+      await approvals.scrollIntoViewIfNeeded();await w.page.screenshot({path:`${shots}/no-yolo-outcome-${width}-${theme}.png`})
+      await outcome.getByRole('button',{name:/^Review [0-9]+ pipeline/}).click();await outcome.getByRole('button',{name:/^Approve and start/}).click()
+      await expect.poll(()=>f.box.approved.length,{timeout:15000}).toBe(1);expect(f.box.approved[0]).toMatchObject({projectId:'p-billing',yolo:false,automation:false})
+      expect(w.errors).toEqual([])
     } finally { await w.context.close() }
   }
   // A machine set to VM only has no On the machine choice: pipelines run in microVMs, and the plan is approved for them.
@@ -1379,7 +1457,7 @@ try {
         const {w,row,causes,summary,approve}=await planWith(width,theme,{crew:crewOf({light:{tool:'claude',model:'',effort:''}}),later:gone})
         try{
           await expect(causes).toHaveCount(1)
-          await expect(causes.first()).toContainText('Look at · Heavy crew, used by Review. Backup 1, OpenCode: OpenCode is not on workshop. It is still tried after a usage limit, and is likely to be refused there.')
+          await expect(causes.first()).toContainText('Look at · Heavy crew, used by Review. Backup 1, OpenCode: OpenCode is not on workshop. A stage moves to it only if its machine has it by then.')
           await expect(summary).toHaveText('Launch readiness on workshop. ! 5 of 6 stages ready, 1 to look at.')
           const review=row('review')
           await expect(backupsOf(review)).not.toHaveAttribute('open','')
@@ -1555,7 +1633,7 @@ try {
       await expect(progress).toHaveCount(0);await expect(ask).toBeEnabled();await expect(outcome.getByRole('alert')).toHaveCount(0)
       f.box.planBreaks=true;await ask.click()
       await expect(steps).toHaveText(['✕Sending to Workshop Gaffer, failed','·gaffer-model is writing the plan','·Checking the plan'])
-      await expect(outcome.getByRole('alert')).toHaveText('The provider could not plan this outcome: 503 from the provider.')
+      await expect(outcome.getByRole('alert')).toHaveText('The provider could not answer: 503 from the provider.')
       await expect(stop).toHaveCount(0);await expect(ask).toBeEnabled()
       await outcome.screenshot({path:`${shots}/gaffer-outcome-plan-failed-${width}-${theme}.png`})
       expect(w.errors).toEqual([])

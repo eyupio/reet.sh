@@ -69,7 +69,7 @@ func TestHomeNeverSuppliesApprovalAndHelpCannotTakeABackup(t *testing.T) {
 	visit = func(commands []Command) {
 		for _, c := range commands {
 			for _, arg := range c.Args {
-				if arg == "--yes" || arg == "--apply" {
+				if arg == "--yes" || arg == "--apply" || arg == "--confirm" {
 					t.Fatalf("%s supplies consent", c.Name)
 				}
 			}
@@ -243,6 +243,7 @@ func TestWideHomeShowsDetailBesideTheSelection(t *testing.T) {
 	m := newHome("dev")
 	m.colour = false
 	m.cursor = 4 // Branches
+	m.status = &Status{Good: true, Text: "agent running"}
 	next, _ := m.Update(tea.WindowSizeMsg{Width: 100, Height: 26})
 	view := next.(homeModel).View().Content
 	for _, want := range []string{"› Branches", "reet branches", "tidy them", "Ey up", "Reight then"} {
@@ -318,9 +319,148 @@ func TestNewCatalogueEntriesOnlyRead(t *testing.T) {
 			t.Fatal(line)
 		}
 	}
-	for _, bare := range []string{"`reet agent allow-apply`", "`reet agent lock`", "`reet agent unlock`", "`reet agent service`", "`reet setup remote`"} {
-		if strings.Contains(ref.String(), "- "+bare+" ") {
-			t.Fatalf("%s would run bare from home", bare)
+	// Whatever changes something is shown before it runs.
+	changes := []string{"on", "off", "lock", "unlock", "enable", "disable", "install", "uninstall", "end", "put", "delete",
+		"remove", "destroy", "fence", "stop", "restart", "apply", "report", "keygen", "push"}
+	var visit func([]Command)
+	visit = func(commands []Command) {
+		for _, c := range commands {
+			if len(c.Args) > 1 && slices.Contains(changes, c.Args[len(c.Args)-1]) && len(c.Children) == 0 && !c.Edit {
+				t.Errorf("%s would run bare from home", c.Name)
+			}
+			visit(c.Children)
+		}
+	}
+	visit(Commands())
+}
+
+func TestHomeSearchReachesTheVMCommandsAndEnterAsksForTheirArguments(t *testing.T) {
+	m := newHome("dev")
+	m.colour = false
+	m, _ = homeKey(m, "/")
+	for _, r := range "vm prepare" {
+		m, _ = homeKey(m, string(r))
+	}
+	if items := m.items(); len(items) != 1 || items[0].Name != "agent vm prepare" {
+		t.Fatal(items)
+	}
+	m, cmd := homeKey(m, "enter")
+	if !m.editing || m.choice != nil {
+		t.Fatal("Enter ran a command that changes the machine without showing its arguments")
+	}
+	if view := m.View().Content; !strings.Contains(view, "agent vm prepare") || !strings.Contains(view, "--setup FILE") {
+		t.Fatal(view)
+	}
+	// Escape goes back to the search, not to a search for the arguments.
+	m, _ = homeKey(m, "esc")
+	if m.editing || !m.searching || m.query != "vm prepare" || m.input.Value() != "vm prepare" {
+		t.Fatal(m.query, m.input.Value())
+	}
+	m, _ = homeKey(m, "enter")
+	for _, r := range "--agent claude" {
+		m, _ = homeKey(m, string(r))
+	}
+	m, cmd = homeKey(m, "enter")
+	if cmd == nil || !slices.Equal(m.choice, []string{"agent", "vm", "prepare", "--agent", "claude"}) {
+		t.Fatal(m.choice)
+	}
+}
+
+func TestVirtualMachinesIsAMenuWithItsOwnHelp(t *testing.T) {
+	m := newHome("dev")
+	m.cursor = slices.IndexFunc(m.entries, func(c Command) bool { return c.Name == "agent vm" })
+	m, cmd := homeKey(m, "enter")
+	if cmd != nil || m.title != "Virtual machines" || m.entries[0].Name != "agent vm setup" {
+		t.Fatal("Virtual machines did not open its commands")
+	}
+	for i, c := range m.entries {
+		at := m
+		at.cursor = i
+		if at, _ = homeKey(at, "?"); !slices.Equal(at.choice, []string{"agent", "vm", "--help"}) {
+			t.Fatal(c.Name, at.choice)
+		}
+	}
+	m, cmd = homeKey(m, "enter")
+	if cmd == nil || !slices.Equal(m.choice, []string{"agent", "vm", "setup"}) {
+		t.Fatal(m.choice)
+	}
+}
+
+func TestHomeHasOneHeadingForEachGroup(t *testing.T) {
+	seen, last := map[string]bool{}, ""
+	for _, c := range HomeCommands() {
+		if c.Group != last && (c.Group == "" || seen[c.Group]) {
+			t.Fatalf("%s starts a second or empty heading %q", c.Name, c.Group)
+		}
+		seen[c.Group], last = true, c.Group
+	}
+}
+
+func TestSearchResultsCanBeEditedAndReadAbout(t *testing.T) {
+	m := newHome("dev")
+	m, _ = homeKey(m, "/")
+	for _, r := range "upgrade" {
+		m, _ = homeKey(m, string(r))
+	}
+	if at, _ := homeKey(m, "?"); !slices.Equal(at.choice, []string{"upgrade", "--help"}) {
+		t.Fatal(at.choice)
+	}
+	next, _ := m.Update(tea.KeyPressMsg{Code: tea.KeyTab})
+	if m = next.(homeModel); !m.editing {
+		t.Fatal("Tab did not open the arguments")
+	}
+}
+
+func TestHomeKeepsItsPlaceAndTypedArgumentsButNeverConsent(t *testing.T) {
+	m := newHome("dev")
+	m.cursor = slices.IndexFunc(m.entries, func(c Command) bool { return c.Name == "agent vm" })
+	m, _ = homeKey(m, "enter")
+	m.cursor = slices.IndexFunc(m.entries, func(c Command) bool { return c.Name == "agent vm destroy" })
+	run := func(typed string) {
+		t.Helper()
+		m, _ = homeKey(m, "enter")
+		m.input.SetValue(typed)
+		if m, _ = homeKey(m, "enter"); m.choice == nil {
+			t.Fatal("did not run")
+		}
+		m = m.reopened()
+		if m.editing || m.choice != nil || m.title != "Virtual machines" || m.entries[m.cursor].Name != "agent vm destroy" {
+			t.Fatal("home lost its place")
+		}
+	}
+	run("vm destroy box")
+	if m, _ = homeKey(m, "enter"); m.input.Value() != "vm destroy box" {
+		t.Fatal("typed arguments were lost", m.input.Value())
+	}
+	m, _ = homeKey(m, "esc")
+	run("vm destroy box --confirm=true")
+	if m, _ = homeKey(m, "enter"); m.input.Value() != "vm destroy " {
+		t.Fatal("home supplied consent", m.input.Value())
+	}
+}
+
+func TestHomeSaysOnlyWhatItHasChecked(t *testing.T) {
+	m := newHome("dev")
+	m.colour = false
+	m.width, m.height = 100, 30
+	if strings.Contains(m.View().Content, "Reight then") {
+		t.Fatal("all is well, with nothing checked")
+	}
+	m.check = func() Status { return Status{Text: "box's agent is stopped", Next: "Start the agent"} }
+	if !strings.Contains(m.View().Content, "Checking this machine") {
+		t.Fatal(m.View().Content)
+	}
+	next, _ := m.Update(m.Init()())
+	m = next.(homeModel)
+	m.width = 40
+	if !strings.Contains(m.View().Content, "! Next: Start the agent") {
+		t.Fatal(m.View().Content)
+	}
+	for _, width := range []int{100, 60} {
+		m = next.(homeModel)
+		m.width = width
+		if view := m.View().Content; !strings.Contains(view, "! box's agent is stopped · Next: Start the agent") || strings.Contains(view, "Reight then") {
+			t.Fatal(view)
 		}
 	}
 }

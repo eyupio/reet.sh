@@ -2,6 +2,7 @@ package terminalproto
 
 import (
 	"encoding/json"
+	"regexp"
 	"strings"
 )
 
@@ -25,16 +26,25 @@ func SupportsBranchPrune(features string) bool {
 	return false
 }
 
+// longLived are branches people keep whether or not everything on them is in
+// main.
+var longLived = regexp.MustCompile(`^(main|master|trunk|dev|devel|develop|development|next|stable|stage|staging|test|testing|qa|uat|preprod|preview|prod|production|live|gh-pages|pages|release|releases)$|^(release|releases|support)/`)
+
+// LongLivedBranch reports whether a branch is one of those by its name. A
+// person can still prune one that is merged; nothing does so by itself, and a
+// plan puts them after the others that can go, so they never crowd them out.
+func LongLivedBranch(name string) bool { return longLived.MatchString(name) }
+
 // BranchPruneSkip says why a branch is not safe to delete. Empty means it is.
 type BranchPruneSkip string
 
 const (
-	// BranchPruneNotMerged: its commits are neither contained in nor
-	// patch-equivalent to the base, so deleting it would lose work.
+	// BranchPruneNotMerged: its work is not shown to be in the base, as its own
+	// commits, a squash or a rebase, so deleting it could lose some.
 	BranchPruneNotMerged BranchPruneSkip = "not_merged"
 	// BranchPruneUnpushed: it has commits its remote does not have.
 	BranchPruneUnpushed BranchPruneSkip = "unpushed"
-	// BranchPruneCheckedOut: a worktree has it checked out.
+	// BranchPruneCheckedOut: a worktree has it checked out, or is rebasing or bisecting it.
 	BranchPruneCheckedOut BranchPruneSkip = "checked_out"
 	// BranchPruneCurrent: it is the branch HEAD names.
 	BranchPruneCurrent BranchPruneSkip = "current"
@@ -104,7 +114,7 @@ func (b BranchPruneBranch) valid() bool {
 // else is. Current and Default are the checked-out and default branches, empty
 // when unknown; Base is the branch merged work was measured against (empty
 // when none could be found, in which case every branch skips as not_merged).
-// More says the list was cut.
+// The branches that can go come first. More says the list was cut.
 type BranchPrunePlanResult struct {
 	Reason   BranchesReason      `json:"reason,omitempty"`
 	Current  string              `json:"current,omitempty"`
@@ -168,7 +178,13 @@ func (p BranchPrune) valid() bool {
 		}
 		seen[b.Name] = true
 	}
-	return true
+	// A prune whose answer could not be sent would delete and never say so. The
+	// longest answer keeps every branch; one made from a plan always fits.
+	longest := BranchPruneResult{}
+	for _, b := range p.Branches {
+		longest.Skipped = append(longest.Skipped, BranchPruneSkipped{Name: b.Name, Skip: BranchPruneCheckedOut})
+	}
+	return longest.valid()
 }
 
 // BranchPruneSkipped is a branch a prune did not delete, and why.

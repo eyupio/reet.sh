@@ -139,7 +139,7 @@ try {
   await models.getByRole('option', { name: 'anthropic/claude-sonnet-4-5', exact: true }).click()
   await expect(dialog.getByRole('button', { name: /^Model:/ })).toHaveAccessibleName('Model: anthropic/claude-sonnet-4-5')
   await dialog.getByRole('textbox', { name: /Opening prompt/ }).fill('fix the failing build')
-  await dialog.getByRole('combobox', { name: 'Project', exact: true }).selectOption({ label: 'No project — start in a folder' })
+  await dialog.getByRole('combobox', { name: 'Project', exact: true }).selectOption({ label: 'No project: start in a folder' })
   await dialog.getByRole('checkbox', { name: 'I trust this folder; OpenCode plugins in .opencode may run.', exact: true }).check()
   await dialog.getByRole('button', { name: 'Start', exact: true }).click()
   await page.waitForURL(new RegExp(`session=${S}`))
@@ -391,14 +391,14 @@ try {
   const modelPicker = page.getByRole('button', { name: /^Model:/ })
   await modelPicker.click()
   await page.getByRole('listbox', { name: 'Model', exact: true }).getByRole('option', { name: 'anthropic/claude-sonnet-4-5', exact: true }).click()
-  await page.getByRole('button', { name: 'Make anthropic/claude-sonnet-4-5 the default for OpenCode', exact: true }).click()
+  await page.getByRole('button', { name: 'Make default: anthropic/claude-sonnet-4-5 for OpenCode', exact: true }).click()
   await expect.poll(() => state.favourite).toEqual({ tool: 'opencode', model: 'anthropic/claude-sonnet-4-5' })
   await expect.poll(() => state.modelDefault).toEqual({ tool: 'opencode', model: 'anthropic/claude-sonnet-4-5' })
   await expect(page.getByText('New opencode sessions use anthropic/claude-sonnet-4-5.')).toBeVisible()
   await page.getByRole('button', { name: 'Clear anthropic/claude-sonnet-4-5 as the default for OpenCode', exact: true }).click()
   await expect.poll(() => state.modelDefault).toEqual({ tool: 'opencode', model: '' })
   await expect(page.getByText('Cleared the default for opencode.')).toBeVisible()
-  await expect(page.getByRole('button', { name: 'Make anthropic/claude-sonnet-4-5 the default for OpenCode', exact: true })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Make default: anthropic/claude-sonnet-4-5 for OpenCode', exact: true })).toBeVisible()
   // A pane a little narrower than the toolbar's widest form must not squeeze the model's value to nothing: the keyboard
   // hint gives way first, so the chosen model stays readable.
   await page.setViewportSize({ width: 1300, height: 900 })
@@ -802,7 +802,7 @@ try {
   const textbox = await phoneQuestion.getByRole('textbox', { name: /Anything else/ }).boundingBox()
   expect(textbox.x + textbox.width).toBeLessThanOrEqual(390)
   await page.evaluate(() => window.__chatStream.emit('reset', { truncated: true }))
-  await expect(page.getByText('Earlier messages in this reet session are no longer available.')).toBeVisible()
+  await expect(page.getByText('Earlier messages in this reet session are no longer shown.')).toBeVisible()
 
   // A fast stream, or a continued chat replaying its history, is bounded in the browser: the newest items are kept, the
   // log says the earlier ones are gone, and the page stays responsive rather than stalling on a growing list.
@@ -811,7 +811,7 @@ try {
     for (let i = 1; i <= 1200; i++) window.__chatStream.emit('chat', { seq: i, kind: 'tool', toolCallId: `c${i}`, title: 'Run', toolKind: 'execute', status: 'completed', text: 'out' })
   })
   await expect(page.locator('.tool')).toHaveCount(400)
-  await expect(page.getByText('Earlier messages in this reet session are no longer available.')).toBeVisible()
+  await expect(page.getByText('Earlier messages in this reet session are no longer shown.')).toBeVisible()
   const settled = await page.evaluate(() => new Promise(resolve => { const at = performance.now(); setTimeout(() => resolve(performance.now() - at), 0) }))
   expect(settled).toBeLessThan(1000)
 

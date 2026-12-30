@@ -3,7 +3,7 @@
 // own are still there, under Machines, for the few who want them.
 import { chromium, expect } from '@playwright/test'
 import { mkdir } from 'node:fs/promises'
-import { openWorkspace } from './helpers/workspace.mjs'
+import { openWorkspace, scrollingParts } from './helpers/workspace.mjs'
 
 const base = process.env.REET_UI_URL || 'http://127.0.0.1:4173'
 const browser = await chromium.launch({ headless: true, executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH || '/usr/bin/chromium', args: ['--no-sandbox'] })
@@ -85,6 +85,13 @@ try {
       await expect(dialog.getByText("Machines that aren't connected are skipped")).toBeVisible()
       await expect(dialog.locator('details.machines')).not.toHaveAttribute('open', '')
       await capture(page, `fleet-software-ready-${width}-${theme}`)
+      if (width === 1280) {
+        await page.setViewportSize({ width, height: 560 })
+        await dialog.locator('details.machines > summary').click()
+        await expect.poll(() => scrollingParts(dialog)).toBe(1)
+        await dialog.locator('details.machines > summary').click()
+        await page.setViewportSize({ width, height: 900 })
+      }
       await dialog.getByRole('button', { name: 'Update 2 machines', exact: true }).click()
       // It asks once, naming the machines in the order they will be updated. Nothing has started.
       const confirm = page.getByRole('dialog', { name: 'Update 2 machines?', exact: true })

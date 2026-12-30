@@ -9,6 +9,7 @@ const (
 	// Names the versions in nativeOpenCodeVersions (internal/acpagent/native_view.go); change both together.
 	openCodeViewReason = "The shared terminal view needs OpenCode 1.19.5 or 1.19.6 on the machine."
 	updateViewReason   = "Update reet on the machine to use the shared terminal view."
+	viewNotOpened      = "the terminal view was not opened"
 	runningViewReason  = "The shared terminal view opens only while the session is running and its machine is connected."
 )
 

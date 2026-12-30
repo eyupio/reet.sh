@@ -50,7 +50,7 @@
       <option value="">Cline’s own choice</option>
       {#each options as choice (choice.id)}<option value={choice.id}>{choice.label}</option>{/each}
     </select>
-    {#if star}<button type="button" class="star" class:on={isDefault} disabled={disabled || !value || busy} aria-pressed={isDefault} aria-label={isDefault ? `${sourceLabel(value)} is the default source. Clear it` : value ? `Make ${sourceLabel(value)} the default source` : 'Make a source the default'} title={isDefault ? 'New Cline sessions start on this source. Click to clear.' : 'Make this the source new Cline sessions start on'} onclick={() => void toggleDefault()}>
+    {#if star}<button type="button" class="star" class:on={isDefault} disabled={disabled || !value || busy} aria-pressed={isDefault} aria-label={isDefault ? `${sourceLabel(value)} is the default source. Clear it` : value ? `Make default source: ${sourceLabel(value)}` : 'Make default source'} title={isDefault ? 'New Cline sessions start on this source. Click to clear.' : 'Make this the source new Cline sessions start on'} onclick={() => void toggleDefault()}>
       <svg viewBox="0 0 24 24" width="15" height="15" fill={isDefault ? 'currentColor' : 'none'} stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true"><path d="M12 3.5l2.6 5.4 5.9.8-4.3 4.1 1 5.9L12 16.9 6.8 19.7l1-5.9L3.5 9.7l5.9-.8z" /></svg>
       <span>{busy ? 'Saving…' : isDefault ? 'Default' : 'Make default'}</span>
     </button>{/if}
@@ -68,7 +68,7 @@
   .star:hover:not(:disabled) { color: var(--ink); background: var(--tint); }
   .star.on { color: var(--accent-text); border-color: color-mix(in srgb, var(--accent) 35%, transparent); background: color-mix(in srgb, var(--accent) 10%, transparent); }
   .star:disabled { opacity: .5; cursor: default; }
-  .star:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .star:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
   .hint { margin: 0; color: var(--muted); font-size: 0.875rem; line-height: 1.5; }
   .reason { margin: 0; color: var(--bad); font-size: 0.875rem; line-height: 1.5; }
   @media (max-width: 560px) { select { font-size: 16px; } }

@@ -19,8 +19,10 @@ import (
 )
 
 var (
-	ErrDenied   = errors.New("terminal access denied")
-	ErrOffline  = errors.New("terminal machine is reconnecting")
+	ErrDenied  = errors.New("terminal access denied")
+	ErrOffline = errors.New("terminal machine is reconnecting")
+	// ErrReadOnly means the account may not change its machines, or no longer may; nothing was sent.
+	ErrReadOnly = errors.New("this account is read-only")
 	ErrConflict = errors.New("terminal attachment conflicts with current writer")
 	ErrTicket   = errors.New("terminal ticket expired or already used")
 	// ErrLocked is a machine its owner locked there (reet agent lock). It is
@@ -41,7 +43,8 @@ type Broker struct {
 	tickets                map[string]ticket
 	bridges                map[string]*Bridge
 	chats                  map[chatKey]*chatLog
-	queueWorkers           map[chatKey]bool
+	queueWorkers           map[chatKey]chan struct{} // each worker's wake-up
+	queueEvery             time.Duration
 	workerMessagingEnabled func() bool
 	queueOwner             string
 	queueStop              chan struct{}
@@ -65,7 +68,9 @@ type Broker struct {
 	// release what the end asked to remove (a worktree that is no longer in use).
 	sessionClosed func(uid int64, agent, session string)
 	// startGate runs the reservation of a new session, or refuses it: see OnSessionStart.
-	startGate func(uid int64, agent string, in terminalproto.Create, reserve func()) error
+	// reattachGate refuses to start a stopped chat's agent again: see OnChatReattach.
+	reattachGate func(uid int64, s store.TerminalSession) error
+	startGate    func(uid int64, agent, request string, in terminalproto.Create, reserve func()) error
 	// chatChanged hears that a chat's state changed, and what it is now: a turn began or ended, or an approval or question
 	// was asked or answered.
 	chatChanged func(uid int64, session, state string)
@@ -293,7 +298,7 @@ func ID() string {
 	return hex.EncodeToString(b[:])
 }
 func New(st *store.Store) *Broker {
-	b := &Broker{st: st, peers: map[key]*Peer{}, tickets: map[string]ticket{}, bridges: map[string]*Bridge{}, chats: map[chatKey]*chatLog{}, approvals: map[chatKey]map[string]bool{}, queueWorkers: map[chatKey]bool{}, queueOwner: ID(), queueStop: make(chan struct{}), endRetries: map[endKey]struct{}{}, forgetDesk: map[endKey]struct{}{}}
+	b := &Broker{st: st, peers: map[key]*Peer{}, tickets: map[string]ticket{}, bridges: map[string]*Bridge{}, chats: map[chatKey]*chatLog{}, approvals: map[chatKey]map[string]bool{}, queueWorkers: map[chatKey]chan struct{}{}, queueEvery: time.Second, queueOwner: ID(), queueStop: make(chan struct{}), endRetries: map[endKey]struct{}{}, forgetDesk: map[endKey]struct{}{}}
 	b.wg.Add(1)
 	go b.sweepEnds()
 	return b
@@ -773,7 +778,7 @@ func (p *Peer) Receive(m terminalproto.Message) error {
 	switch m.Body.(type) {
 	case *terminalproto.ACPControlResult, *terminalproto.ACPPreviewResult, *terminalproto.Result, *terminalproto.Reconcile, *terminalproto.WorktreeState, *terminalproto.WorktreeResult:
 		return nil
-	case *terminalproto.BrowseResult, *terminalproto.BranchesResult, *terminalproto.ModelsResult, *terminalproto.InspectResult, *terminalproto.RepoListResult:
+	case *terminalproto.BrowseResult, *terminalproto.BranchesResult, *terminalproto.ModelsResult, *terminalproto.InspectResult, *terminalproto.RepoListResult, *terminalproto.RepoIssuesResult:
 		// The machine answers a browse by 4 s, a listing by 8 s and a model
 		// list or a repository list by its own deadline, which can be after
 		// the request gave up.
@@ -783,7 +788,7 @@ func (p *Peer) Receive(m terminalproto.Message) error {
 		return nil
 	case *terminalproto.BaseCheckResult, *terminalproto.BranchSyncResult, *terminalproto.BranchPrunePlanResult, *terminalproto.BranchPruneResult,
 		*terminalproto.SoftwareApplyResult, *terminalproto.DiskCleanupResult, *terminalproto.RepoCloneResult, *terminalproto.NativeViewResult, *terminalproto.PaneLogState, *terminalproto.AccountsResult,
-		*terminalproto.RepoCloneState, *terminalproto.RepoCloneRemoved, *terminalproto.SetupFleetResult, *terminalproto.VMMakeResult, *terminalproto.VMEndResult, *terminalproto.VMTemplateResult:
+		*terminalproto.RepoCloneState, *terminalproto.RepoCloneRemoved, *terminalproto.SetupFleetResult, *terminalproto.VMMakeResult, *terminalproto.VMEndResult, *terminalproto.VMTemplateResult, *terminalproto.VMLimitsResult:
 		// An answer whose call already gave up. Refusing it here would end the
 		// machine's connection over an answer that merely came late, so it is
 		// counted and dropped. For a check, a plan, a sync, a view or a clone
@@ -1107,10 +1112,14 @@ var (
 	ErrPromptUnsupported = errors.New("opening prompt must be at least two words for that agent")
 )
 
-// yoloAllowed reads the account-wide Allow YOLO setting; absent is off.
-func (b *Broker) yoloAllowed() bool {
-	v, err := b.st.GetSetting("terminal_allow_yolo")
-	return err == nil && v == "1"
+// yoloAllowed is why the Allow YOLO setting refuses YOLO, or nil; absent is off. undone is what did not happen when it
+// could not be read.
+func (b *Broker) yoloAllowed(undone string) error {
+	off, err := b.yoloSettingOff(undone)
+	if err == nil && off {
+		return ErrYoloNotAllowed
+	}
+	return err
 }
 
 // auditYoloLaunch records the one successful YOLO launch for a session,
@@ -1169,8 +1178,10 @@ func (b *Broker) CheckLaunch(in terminalproto.Create) error {
 	if err := checkLaunchShape(in); err != nil {
 		return err
 	}
-	if in.Yolo && !b.yoloAllowed() {
-		return ErrYoloNotAllowed
+	if in.Yolo {
+		if err := b.yoloAllowed("nothing was started"); err != nil {
+			return err
+		}
 	}
 	if in.Yolo && !terminalproto.ToolTakesYolo(in.Tool) {
 		return ErrLaunchOptionUnsupported
@@ -1199,8 +1210,12 @@ func (b *Broker) checkCreate(uid int64, agent, request string, in terminalproto.
 		_, lookupErr := b.st.TerminalOperationFor(uid, agent, "create", request)
 		switch {
 		case errors.Is(lookupErr, store.ErrRemoteNotFound):
-			if !b.yoloAllowed() {
-				return nil, in, ErrYoloNotAllowed
+			if err := b.yoloAllowed("nothing was started"); err != nil {
+				return nil, in, err
+			}
+			with, _ := terminalproto.ParseWith(in.With) // checked with the launch's shape above
+			if err := b.CheckProjectYolo(uid, agent, in.ProjectID, in.Dir, with); err != nil {
+				return nil, in, err
 			}
 		case lookupErr != nil:
 			return nil, in, lookupErr
@@ -1357,7 +1372,7 @@ func (b *Broker) CreateSessionReserved(ctx context.Context, uid int64, agent, re
 	b.mu.Unlock()
 	if gate == nil {
 		reserve()
-	} else if refused := gate(uid, agent, in, reserve); refused != nil {
+	} else if refused := gate(uid, agent, request, in, reserve); refused != nil {
 		return store.TerminalSession{}, false, refused
 	}
 	if err != nil {
@@ -1593,11 +1608,28 @@ func (b *Broker) dropForgetDesk(k endKey) {
 	b.mu.Unlock()
 }
 
+// IsolationRequiredError refuses an agent that would work in a project's own folder, where the project keeps agents to
+// a worktree or a microVM. Nothing was recorded or sent.
+// Unread says the rule could not be read, so an earlier start of the same request may exist.
+type IsolationRequiredError struct {
+	Sentence string
+	Unread   bool
+}
+
+func (e *IsolationRequiredError) Error() string { return e.Sentence }
+
 // OnSessionStart sets fn to run each reservation of a new session, which it may refuse with an error, so that a start
 // and the removal of what it would start in cannot pass each other. Nothing is recorded or sent when it refuses.
-func (b *Broker) OnSessionStart(fn func(uid int64, agent string, in terminalproto.Create, reserve func()) error) {
+func (b *Broker) OnSessionStart(fn func(uid int64, agent, request string, in terminalproto.Create, reserve func()) error) {
 	b.mu.Lock()
 	b.startGate = fn
+	b.mu.Unlock()
+}
+
+// OnChatReattach sets fn to be asked before a machine starts a stopped chat's agent again. Its error is the refusal.
+func (b *Broker) OnChatReattach(fn func(uid int64, s store.TerminalSession) error) {
+	b.mu.Lock()
+	b.reattachGate = fn
 	b.mu.Unlock()
 }
 
@@ -1642,11 +1674,29 @@ func (b *Broker) OnSessionBase(fn func(uid int64, agent, session string, base te
 	b.mu.Unlock()
 }
 
+// closedChat reports whether session is a chat recorded as closed. Machines
+// report every second, so the row is read only for a chat no queue worker runs for.
+func (b *Broker) closedChat(uid int64, session string) bool {
+	k := chatKey{uid, session}
+	b.mu.Lock()
+	idle := b.chats[k] != nil && b.queueWorkers[k] == nil
+	b.mu.Unlock()
+	if !idle {
+		return false
+	}
+	s, err := b.st.TerminalSessionFor(uid, session)
+	return err == nil && s.Structured && s.State.Closed()
+}
+
 // observe applies one authenticated state observation. Only a ready peer can
 // reach the machine to release a worktree, so a close seen while a connection
 // is still synchronizing is left to the peer-ready sweep.
 func (b *Broker) observe(p *Peer, uid int64, agent, session string, generation int64, state terminalproto.SessionState, code *int) error {
+	reopened := state == terminalproto.Running && b.closedChat(uid, session)
 	err := b.st.ObserveTerminalStateFor(uid, agent, session, generation, state, code)
+	if err == nil && reopened {
+		b.startChatQueue(uid, session)
+	}
 	if err == nil && state.Closed() {
 		// A session that closed has no pending end left to resend; an end
 		// in flight already carries what its mark said.
@@ -1830,6 +1880,10 @@ func (b *Broker) Ticket(uid int64, source, session string, opts Options) (string
 		caps, err := b.st.RemoteCapabilitiesFor(uid, s.AgentID)
 		if err != nil || caps.Generation != p.Generation || !caps.Capabilities.NativeView {
 			return "", ErrDenied
+		}
+		// What is typed in that view starts a turn that no message of reet's does.
+		if err := b.settleYoloRecheck(context.Background(), uid, session, viewNotOpened); err != nil {
+			return "", err
 		}
 	}
 	b.mu.Lock()

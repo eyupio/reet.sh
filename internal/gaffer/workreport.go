@@ -73,9 +73,16 @@ func WorkReport(o store.GafferOutcome, opts WorkReportOptions) string {
 		}
 		switch piece.State {
 		case "delivery_review":
+			if piece.GafferUntil > 0 {
+				b.WriteString("\n### Waiting for GitHub's checks\nDelivery review. Gaffer decides when they finish; the person can decide now.\n")
+				break
+			}
 			b.WriteString("\n### Waiting for the person\nDelivery review.\n")
 		case "ready_to_merge":
 			b.WriteString("\n### Waiting for the person\nReady to merge.\n")
+		}
+		if piece.MergeHeldSince > 0 {
+			b.WriteString("\n### Waiting for the person\nMerge waiting for more than an hour. " + oneLine(strings.TrimPrefix(piece.Note, "Ready to merge. ")) + "\n")
 		}
 	}
 	b.WriteString("\nTo add work to this outcome, answer with a work order whose header carries `continues: " + o.ID + "` and one `## Pipeline: <title>` section per new pipeline. Its objective is ignored.\n")

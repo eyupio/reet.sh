@@ -640,6 +640,20 @@ func (s *Store) ProfileFor(userID int64) (Profile, error) {
 }
 
 func (s *Store) SaveProfileFor(userID int64, p Profile) error {
+	return saveProfile(s.db, userID, p)
+}
+
+// SaveNameAndProfileFor saves the account's name and its profile together, or neither.
+func (s *Store) SaveNameAndProfileFor(userID int64, name string, p Profile) error {
+	return s.withTx(func(tx *sql.Tx) error {
+		if err := changeUserTx(tx, `UPDATE users SET name=? WHERE id=?`, strings.TrimSpace(name), userID); err != nil {
+			return err
+		}
+		return saveProfile(tx, userID, p)
+	})
+}
+
+func saveProfile(db execer, userID int64, p Profile) error {
 	if p.ShelfView == "" {
 		p.ShelfView = "list"
 	}
@@ -649,7 +663,7 @@ func (s *Store) SaveProfileFor(userID int64, p Profile) error {
 	if p.FactorySessionEndMode != "leave" && p.FactorySessionEndMode != "archive" && p.FactorySessionEndMode != "delete" {
 		p.FactorySessionEndMode = "delete"
 	}
-	_, err := s.db.Exec(`INSERT INTO user_profiles(user_id,theme,timezone,date_format,shelf_view,cards_expanded,terminal_remove_on_close,gaffer_animations,gaffer_compact,gaffer_standing,gaffer_auto_merge,factory_remove_mode,factory_session_end_mode,hosted_prefix,default_base_branch,worktrees_by_default,pull_latest_by_default,default_tool,default_model,default_effort,default_cline_source,chat_agents,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+	_, err := db.Exec(`INSERT INTO user_profiles(user_id,theme,timezone,date_format,shelf_view,cards_expanded,terminal_remove_on_close,gaffer_animations,gaffer_compact,gaffer_standing,gaffer_auto_merge,factory_remove_mode,factory_session_end_mode,hosted_prefix,default_base_branch,worktrees_by_default,pull_latest_by_default,default_tool,default_model,default_effort,default_cline_source,chat_agents,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
 		ON CONFLICT(user_id) DO UPDATE SET theme=excluded.theme, timezone=excluded.timezone,
 			date_format=excluded.date_format, shelf_view=excluded.shelf_view, cards_expanded=excluded.cards_expanded, terminal_remove_on_close=excluded.terminal_remove_on_close, gaffer_animations=excluded.gaffer_animations, gaffer_compact=excluded.gaffer_compact, gaffer_standing=excluded.gaffer_standing, gaffer_auto_merge=excluded.gaffer_auto_merge, factory_remove_mode=excluded.factory_remove_mode, factory_session_end_mode=excluded.factory_session_end_mode,
 			hosted_prefix=excluded.hosted_prefix, default_base_branch=excluded.default_base_branch, worktrees_by_default=excluded.worktrees_by_default, pull_latest_by_default=excluded.pull_latest_by_default,
@@ -676,17 +690,6 @@ func (s *Store) SetFactoryLimitsFor(userID int64, maxReviews, hours int) error {
 	}
 	_, err := s.db.Exec(`UPDATE user_profiles SET factory_max_reviews=?, factory_hours=? WHERE user_id=?`, maxReviews, hours, userID)
 	return err
-}
-
-func (s *Store) UpdateUserName(id int64, name string) error {
-	res, err := s.db.Exec(`UPDATE users SET name=? WHERE id=?`, strings.TrimSpace(name), id)
-	if err != nil {
-		return err
-	}
-	if n, _ := res.RowsAffected(); n == 0 {
-		return ErrNotFound
-	}
-	return nil
 }
 
 // SessionsFor lists the browsers signed in to one account, newest first.
@@ -720,26 +723,25 @@ func (s *Store) DeleteSessionFor(userID int64, id string) error {
 	return nil
 }
 
-// DeleteOtherSessions ends everything but the browser making the change.
-func (s *Store) DeleteOtherSessions(userID int64, keep string) (int64, error) {
-	res, err := s.db.Exec(`DELETE FROM sessions WHERE user_id=? AND id<>?`, userID, keep)
-	if err != nil {
-		return 0, err
-	}
-	return res.RowsAffected()
+// DeleteOtherSessions ends everything but the browser making the change, and returns the ids it ended.
+func (s *Store) DeleteOtherSessions(userID int64, keep string) (ended []string, err error) {
+	err = s.withTx(func(tx *sql.Tx) error {
+		ended, err = endSessionsTx(tx, userID, keep)
+		return err
+	})
+	return ended, err
 }
 
-// SetUserPasswordKeep changes the hash without ending sessions; the caller
-// ends the others once it has a fresh session for this browser.
-func (s *Store) SetUserPasswordKeep(id int64, hash string) error {
-	res, err := s.db.Exec(`UPDATE users SET password_hash=? WHERE id=?`, hash, id)
-	if err != nil {
+// SetUserPasswordKeep changes the password and ends every session but keep, whose ids it returns, in one transaction.
+func (s *Store) SetUserPasswordKeep(id int64, hash, keep string) (ended []string, err error) {
+	err = s.withTx(func(tx *sql.Tx) error {
+		if err := changeUserTx(tx, `UPDATE users SET password_hash=? WHERE id=?`, hash, id); err != nil {
+			return err
+		}
+		ended, err = endSessionsTx(tx, id, keep)
 		return err
-	}
-	if n, _ := res.RowsAffected(); n == 0 {
-		return ErrNotFound
-	}
-	return nil
+	})
+	return ended, err
 }
 
 // VacuumInto writes a consistent copy of the live database to dest. It uses

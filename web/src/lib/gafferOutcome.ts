@@ -616,6 +616,12 @@ export function sessionCount(plan: unknown[]): number {
   return plan.length
 }
 
+/** What still comes to the person where Gaffer decides: never a merge that goes by itself, nor an approval on YOLO. */
+export function stillYours(yolo: boolean, merges: boolean): string {
+  const parts = [...(merges ? [] : ['merges']), ...(yolo ? [] : ['approvals'])]
+  const said = `${parts.join(', ')}${parts.length ? ' and ' : ''}questions that need your own words still come to you.`
+  return said[0].toUpperCase() + said.slice(1)
+}
 /** A run's mode: YOLO when its agents ask for no approvals and Gaffer takes its decisions, Ask me when neither, else partly. */
 export function runMode(o: { yolo?: boolean; automation?: boolean }): 'yolo' | 'ask' | 'partly' {
   return o.yolo && o.automation ? 'yolo' : !o.yolo && !o.automation ? 'ask' : 'partly'
@@ -624,9 +630,9 @@ export const runModeLabel = (o: { yolo?: boolean; automation?: boolean }): strin
 /** Whether a stage's agent acts without asking: its own mode, else the run's approvals, as the controller starts it. */
 export const stageOnYolo = (o: { yolo?: boolean; automation?: boolean }, stage: { stageMode?: string } | undefined): boolean => stage?.stageMode ? stage.stageMode === 'yolo' : !!o.yolo
 
-export type TrackNode = { /** Unique in the pipeline: a split stage has one node for each part. */ key: string; kind: string; /** The part's name, for one part of a split stage. */ part: string; label: string; state: 'done' | 'running' | 'waiting' | 'pending' | 'failed'; tool: string; model: string; effort: string; source?: string; summary: string; /** Why the stage ran on its backup instead of its first choice; empty when it did not. */ balanced: string; /** Another model took over after a usage limit, rather than a backup for a low plan. */ usageFailover: boolean; /** The effort chosen for the stage when its agent did not offer it, so it started on `effort` (the nearest lower level offered) or, with that empty, on the agent's default; empty when nothing was dropped. */ effortNotOffered: string; moved: boolean; /** Gaffer closed the stage itself, on an outcome whose decisions it was given. */ auto: boolean; /** The agent that controls the outcome moved it on. */ controller: boolean; choice: StageChoice | null; /** The tier's name, empty for a stage with none, and the reason for it: Gaffer's assessment, or the work order's where `tierWhyFrom` says so. */ tier: string; tierWhy: string; tierWhyFrom: '' | 'work-order' }
-type ChosenStage = { tool: string; model?: string; effort?: string; effortNotOffered?: string; tier?: string; tierWhy?: string; tierWhyFrom?: string; balanced?: string; usageFailover?: boolean; appliedModel?: string; appliedEffort?: string; choiceCheck?: string; choiceNote?: string }
-type PipelinePiece = { state: string; unsureRequest?: string; sessionId?: string; sessionState?: string; stage?: number; stages?: (ChosenStage & { kind: string; part?: string; provider?: string; state: string; summary?: string; closedBy?: string })[] }
+export type TrackNode = { /** Unique in the pipeline: a split stage has one node for each part. */ key: string; kind: string; /** The part's name, for one part of a split stage. */ part: string; label: string; state: 'done' | 'running' | 'waiting' | 'pending' | 'failed'; tool: string; model: string; effort: string; source?: string; summary: string; /** Why the stage ran on its backup instead of its first choice; empty when it did not. */ balanced: string; /** Another model took over after a usage limit, rather than a backup for a low plan. */ usageFailover: boolean; /** The effort chosen for the stage when its agent did not offer it, so it started on `effort` (the nearest lower level offered) or, with that empty, on the agent's default; empty when nothing was dropped. */ effortNotOffered: string; moved: boolean; /** Gaffer closed the stage itself, on an outcome whose decisions it was given. */ auto: boolean; /** The agent that controls the outcome moved it on. */ controller: boolean; /** GitHub had already merged it, so the merge stage started nothing. */ merged: boolean; choice: StageChoice | null; /** The tier's name, empty for a stage with none, and the reason for it: Gaffer's assessment, or the work order's where `tierWhyFrom` says so. */ tier: string; tierWhy: string; tierWhyFrom: '' | 'work-order'; /** Why it did not move up a tier when it was sent back; empty when it moved, or would not have. */ tierHeld: string }
+type ChosenStage = { tool: string; model?: string; effort?: string; effortNotOffered?: string; tier?: string; tierWhy?: string; tierWhyFrom?: string; tierHeld?: string; balanced?: string; usageFailover?: boolean; appliedModel?: string; appliedEffort?: string; choiceCheck?: string; choiceNote?: string }
+type PipelinePiece = { state: string; gafferUntil?: number; mergeHeldSince?: number; unsureRequest?: string; sessionId?: string; sessionState?: string; stage?: number; stages?: (ChosenStage & { kind: string; part?: string; provider?: string; state: string; summary?: string; closedBy?: string })[] }
 
 /** Whether a stage's agent, model and effort were applied, as the controller read it back from the machine. */
 export type StageChoice = { tone: 'good' | 'bad' | 'idle'; label: string; text: string }
@@ -656,20 +662,23 @@ export function track(piece: PipelinePiece): TrackNode[] {
     let state: TrackNode['state'] = stage.state === 'done' ? 'done' : 'pending'
     if (index === at && stage.state !== 'done') {
       // A launch reet could not confirm waits on the person to check it, not as a failure.
-      if (piece.state === 'ready_to_merge' || piece.state === 'delivery_review' || piece.unsureRequest && (piece.state === 'failed' || piece.state === 'unfollowed') || piece.state === 'unfollowed' && !!piece.sessionId && piece.sessionState === 'running') state = 'waiting'
+      if (piece.state === 'delivery_review' && piece.gafferUntil) state = 'running'
+      else if (piece.mergeHeldSince || piece.state === 'ready_to_merge' || piece.state === 'delivery_review' || piece.unsureRequest && (piece.state === 'failed' || piece.state === 'unfollowed') || piece.state === 'unfollowed' && !!piece.sessionId && piece.sessionState === 'running') state = 'waiting'
       else if (['failed', 'unfollowed', 'cancelled'].includes(piece.state)) state = 'failed'
       else if (['following', 'starting', 'advancing'].includes(piece.state)) state = 'running'
     }
     // A stage the person moved on was closed on their word, not on Gaffer's review of it.
-    return { key: `${stage.kind}:${index}`, kind: stage.kind, part: stage.part ?? '', label: stage.part ? `${stageName(stage)}: ${stage.part}` : stageName(stage), state, tool: stage.tool, model: stage.model ?? '', effort: stage.effort ?? '', choice: stageChoice(stage), tier: stage.tier ? tierLabel(stage.tier) : '', tierWhy: stage.tierWhy ?? '', tierWhyFrom: stage.tierWhy && stage.tierWhyFrom === 'work-order' ? 'work-order' : '', source: stage.provider, summary: stage.summary ?? '', balanced: stage.balanced ?? '', usageFailover: !!stage.usageFailover, effortNotOffered: stage.effortNotOffered ?? '', moved: stage.state === 'done' && (stage.closedBy === 'person' || stage.closedBy === 'chat'), auto: stage.state === 'done' && stage.closedBy === 'auto', controller: stage.state === 'done' && stage.closedBy === 'controller' }
+    return { key: `${stage.kind}:${index}`, kind: stage.kind, part: stage.part ?? '', label: stage.part ? `${stageName(stage)}: ${stage.part}` : stageName(stage), state, tool: stage.tool, model: stage.model ?? '', effort: stage.effort ?? '', choice: stageChoice(stage), tier: stage.tier ? tierLabel(stage.tier) : '', tierWhy: stage.tierWhy ?? '', tierWhyFrom: stage.tierWhy && stage.tierWhyFrom === 'work-order' ? 'work-order' : '', tierHeld: stage.tierHeld ?? '', source: stage.provider, summary: stage.summary ?? '', balanced: stage.balanced ?? '', usageFailover: !!stage.usageFailover, effortNotOffered: stage.effortNotOffered ?? '', moved: stage.state === 'done' && (stage.closedBy === 'person' || stage.closedBy === 'chat'), auto: stage.state === 'done' && stage.closedBy === 'auto', controller: stage.state === 'done' && stage.closedBy === 'controller', merged: stage.state === 'done' && stage.closedBy === 'github' }
   })
 }
 
 /** One word for where a pipeline stands, for its badge. */
-export function pipelineStatus(piece: { state: string; sessionState?: string; unsureRequest?: string }, attention: boolean): { label: string; tone: 'good' | 'busy' | 'you' | 'bad' | 'idle' } {
+export function pipelineStatus(piece: { state: string; gafferUntil?: number; mergeHeldSince?: number; sessionState?: string; unsureRequest?: string }, attention: boolean): { label: string; tone: 'good' | 'busy' | 'you' | 'bad' | 'idle' } {
   if (sessionLost(piece)) return { label: 'Needs you', tone: 'you' }
+  if (piece.state === 'delivery_review' && piece.gafferUntil) return { label: 'Waiting for checks', tone: 'busy' }
   if (piece.state === 'delivery_review') return { label: 'Delivery review', tone: 'you' }
   if (piece.state === 'ready_to_merge') return { label: 'Ready to merge', tone: 'you' }
+  if (piece.mergeHeldSince) return { label: 'Merge waiting', tone: 'you' }
   if (piece.state === 'done') return { label: 'Done', tone: 'good' }
   if (piece.unsureRequest && (piece.state === 'failed' || piece.state === 'unfollowed')) return { label: 'Not sure it started', tone: 'you' }
   if (piece.state === 'failed' || piece.state === 'cancelled') return { label: 'Not started', tone: 'bad' }
@@ -679,6 +688,10 @@ export function pipelineStatus(piece: { state: string; sessionState?: string; un
   if (piece.state === 'waiting') return { label: 'Queued', tone: 'idle' }
   return { label: 'Running', tone: 'busy' }
 }
+
+/** Whether a pipeline is at its merge with nothing asked for yet, so it can still be sent back. As the controller's `HeldAtMerge`. */
+export const mergeHeld = (record: { state: string }, piece: { state: string; stage?: number; stages?: { kind: string }[]; sessionId?: string; unsureRequest?: string }) =>
+  record.state === 'starting' && (piece.state === 'starting' || piece.state === 'waiting') && piece.stages?.[piece.stage ?? 0]?.kind === 'merge' && !piece.sessionId && !piece.unsureRequest
 
 /** A pipeline that is still followed but whose session was ended or removed: nothing can move it but the person. */
 export const sessionLost = (piece: { state: string; sessionState?: string }) => piece.state === 'following' && (piece.sessionState === 'ended' || piece.sessionState === 'gone')
@@ -900,7 +913,7 @@ export const deliveryAnchor = (outcomeId: string, key: string): string => `deliv
 /** The Factory page opened on one pipeline with its delivery review in view and focused. */
 export const deliveryHref = (outcomeId: string, key: string): string => `/factory?pipeline=${encodeURIComponent(`${outcomeId}.${key}`)}&review=1`
 
-export type NeedChoice = { id: 'review' | 'answer' | 'retry' | 'again' | 'tell' | 'move' | 'budget' | 'open' | 'backup' | 'replace-worker' | 'restart' | 'stop' | 'merge' | 'control' | 'controller-prompt' | 'check-launch' | 'follow-again' | 'stop-worker' | 'start-anyway' | 'start-next' | 'stop-waiting'; label: string; primary?: boolean; /** The choice to take unless the person knows better: Gaffer's, when its review advised, else the usual one. */ recommended?: boolean }
+export type NeedChoice = { id: 'review' | 'answer' | 'retry' | 'again' | 'tell' | 'move' | 'budget' | 'open' | 'backup' | 'replace-worker' | 'restart' | 'ask-me' | 'stop' | 'merge' | 'control' | 'controller-prompt' | 'check-launch' | 'follow-again' | 'stop-worker' | 'start-anyway' | 'start-next' | 'stop-waiting'; label: string; primary?: boolean; /** The choice to take unless the person knows better: Gaffer's, when its review advised, else the usual one. */ recommended?: boolean }
 /** Who recommends the first choice and why. `text` is the instruction Gaffer would give the agent. */
 export type NeedRecommend = { by: 'gaffer' | 'default'; label: string; why: string; text?: string }
 /** `problem` is a need that came from something going wrong (a review that did not finish), so a card marks it as one. */
@@ -944,7 +957,8 @@ export function needsYou(goal: NeedGoal, reason: string | undefined, last: boole
   if (goal.waitingOnWorker) return { why: 'The agent is waiting for your answer or approval. Gaffer carries on by itself once you have answered.', choices: [{ id: 'answer', label: 'Open the session to answer', primary: true }] }
   if (goal.reviewFailed) return { ...recommend(reviewFailedWhy(goal.note), [{ id: 'retry', label: 'Try the review again', primary: true }, { id: 'tell', label: 'Tell the agent…' }, move, restart, { id: 'open', label: 'Open the session' }]), problem: true }
   if (goal.state === 'limit') return recommend(goal.note || 'This stage used its review budget or its time.', [{ id: 'budget', label: 'Give it a new budget', primary: true }, move])
-  if (goal.noStep) return recommend('Gaffer reviewed this and chose no next step, so it stopped. Nothing in particular is being asked of you.', [{ id: 'again', label: 'Have Gaffer look again', primary: true }, { id: 'tell', label: 'Tell the agent…' }, move, restart, { id: 'open', label: 'Open the session' }])
+  // A review the provider declined to answer chose nothing either, and its note says why.
+  if (goal.noStep) return recommend(goal.note.startsWith('The provider declined') ? goal.note.replace('resume the goal to have', 'have') : 'Gaffer reviewed this and chose no next step, so it stopped. Nothing in particular is being asked of you.', [{ id: 'again', label: 'Have Gaffer look again', primary: true }, { id: 'tell', label: 'Tell the agent…' }, move, restart, { id: 'open', label: 'Open the session' }])
   // The controller's notes say "resume the goal"; the button here is Have Gaffer look again.
   return recommend((reason || goal.note || 'Gaffer brought this back to you.').replace(/\bresume the goal\b/g, 'have Gaffer look again'), [{ id: 'again', label: 'Have Gaffer look again', primary: true }, { id: 'tell', label: 'Tell the agent…' }, move, restart, { id: 'open', label: 'Open the session' }], goal.advice)
 }
@@ -957,7 +971,7 @@ export function deliveryWhy(piece: { criteria?: readonly unknown[]; deliveries?:
   const count = piece.criteria?.length ?? 0, back = (piece.deliveries ?? []).filter(d => d.decision === 'send_back').length
   return ['Delivery review', changedAfterAccept(piece.note) ? 'changed after you accepted it' : '', `${count} ${count === 1 ? 'criterion' : 'criteria'}`, back ? `sent back ${back === 1 ? 'once' : back === 2 ? 'twice' : `${back} times`} before` : ''].filter(Boolean).join(' · ')
 }
-type WaitingPiece = { key: string; title: string; state: string; note?: string; criteria?: readonly unknown[]; deliveries?: readonly { decision: string }[]; conversationId?: string; sessionId?: string; sessionState?: string; stage?: number; stages?: { kind: string; name?: string; tool?: string; model?: string; first?: { tool: string; model?: string }; usageFailover?: boolean; backup?: { tool: string }; moreBackups?: { tool: string }[]; nextUsageBackup?: string; nextUsageBackupState?: string }[] }
+type WaitingPiece = { key: string; title: string; state: string; gafferUntil?: number; note?: string; criteria?: readonly unknown[]; deliveries?: readonly { decision: string }[]; conversationId?: string; sessionId?: string; sessionState?: string; stage?: number; stages?: { kind: string; name?: string; tool?: string; model?: string; first?: { tool: string; model?: string }; usageFailover?: boolean; backup?: { tool: string }; moreBackups?: { tool: string }[]; nextUsageBackup?: string; nextUsageBackupState?: string; nextUsageBackupLacks?: string[] }[] }
 const TOOL_WORDS: Record<string, string> = { claude: 'Claude Code', codex: 'Codex', opencode: 'OpenCode', cline: 'Cline', antigravity: 'Google Antigravity (AGY)', copilot: 'GitHub Copilot' }
 /** An agent and its model as the controller words a backup: "OpenCode (paid/backup)". */
 const agentWords = (agent: { tool?: string; model?: string } | undefined): string => agent?.tool ? `${TOOL_WORDS[agent.tool] ?? agent.tool}${agent.model ? ` (${agent.model})` : ''}` : ''
@@ -968,9 +982,10 @@ export function usageLimitWhy(stage: NonNullable<WaitingPiece['stages']>[number]
   const carry = 'Either choice carries on in the same folder and branch.'
   // The saved backup is only called "the backup" when its machine lists its agent; one that was not checked is "saved",
   // and one the machine lacks is not offered, because nothing else is tried in its place.
-  const spare = stage.nextUsageBackup
+  const spare = stage.nextUsageBackup, lacks = stage.nextUsageBackupLacks ?? []
   const backup = !spare ? none
-    : stage.nextUsageBackupState === 'unavailable' ? `${spare} is not set up on this stage’s machine, so it will not be tried; choose another model to carry on in the same folder and branch.`
+    : stage.nextUsageBackupState === 'unavailable' ? `${spare} is not set up on this stage’s machine, so it cannot be used now; choose another model to carry on in the same folder and branch.`
+    : lacks.length ? `${new Intl.ListFormat('en-GB').format(lacks)} ${lacks.length === 1 ? 'is' : 'are'} not set up on this stage’s machine, so the next backup is ${spare}. ${carry}`
     : stage.nextUsageBackupState === 'available' ? `The backup is ${spare}. ${carry}`
     : `The saved backup is ${spare}. ${carry}`
   // The buttons say what each choice does; this says what happened. usageFailover is also set when the person chose the
@@ -992,6 +1007,7 @@ export function waitingDecisions<P extends WaitingPiece>(record: { sessions: P[]
     const stage = stages.length ? stageName(stages[at]) : '', last = (piece.stage ?? 0) >= stages.length - 1
     const goal = piece.conversationId ? goals.get(piece.conversationId) : undefined
     if (sessionLost(piece)) out.push({ piece, stage, kind: 'ended', need: sessionEndedChoices(last, piece.sessionState === 'gone') })
+    else if (piece.state === 'delivery_review' && piece.gafferUntil) continue // Gaffer waits for GitHub's checks: nothing is asked of the person yet.
     else if (piece.state === 'delivery_review') out.push({ piece, stage, kind: 'delivery', need: recommend(deliveryWhy(piece), [{ id: 'review', label: 'Review delivery' }, { id: 'open', label: 'Open the session' }]) })
     else if (piece.state === 'ready_to_merge') out.push({ piece, stage, kind: 'merge', need: recommend(piece.note?.startsWith('Merge held.') ? piece.note : 'Ready to merge. Nothing merges until you approve it.', [{ id: 'merge', label: 'Approve the merge…' }, { id: 'open', label: 'Open the session' }]) })
     else if (goal && pipelineStatus(piece, goal.attention).label === 'Needs you') {
@@ -1025,7 +1041,7 @@ export function decisionText(d: { about: string; choice?: string; failed?: boole
 // its fields, and its crew is a suggestion for this outcome only.
 /** One crew suggestion: the first choice and the backups the work order names for its tier, in the order they are tried. */
 export type WorkOrderMember = { tool: string; model?: string; effort?: string; backups?: { tool: string; model?: string; effort?: string }[] }
-export type WorkOrder = { objective: string; project?: string; pathway?: string; continues?: string; crew?: Partial<Record<CrewTier, WorkOrderMember>>; sessions: { title: string; prompt: string; stages?: { kind: string; tier?: string; tierWhy?: string; part?: string; brief?: string }[]; criteria?: string[] }[] }
+export type WorkOrder = { objective: string; project?: string; pathway?: string; continues?: string; crew?: Partial<Record<CrewTier, WorkOrderMember>>; sessions: { title: string; prompt: string; stages?: { kind: string; tier?: string; tierWhy?: string; part?: string; brief?: string }[]; criteria?: string[]; /** The title of the pipeline it starts after. */ after?: string }[] }
 /** A paste's lines as gaffer.ParseWorkOrder counts them: a leading byte order mark dropped, and \r\n, a lone \r and \n
  *  each one line end. */
 const orderLines = (text: string): string[] => text.replace(/^\uFEFF/, '').split(/\r\n|\r|\n/)
@@ -1034,9 +1050,11 @@ export function isWorkOrder(text: string): boolean {
   const lines = orderLines(text)
   return lines.some((line, at) => line.trim() === '---' && (lines[at + 1] ?? '').trim().startsWith('reet: work-order/'))
 }
-/** A work order's pipelines as the plan review's rows: stages, tiers, parts and criteria. */
-export function workOrderSessions(order: WorkOrder): PlanSession[] {
-  return order.sessions.map((item, at) => ({ key: `order-${at + 1}`, title: item.title, prompt: item.prompt, from: 'order' as const, stages: item.stages?.length ? orderStages([...new Set(item.stages.map(stage => stage.kind))]) : [...DEFAULT_STAGES], ...planRatings(item.stages), ...(item.criteria?.length ? { criteria: [...item.criteria] } : {}) }))
+/** A work order's pipelines as the plan review's rows: stages, tiers, parts, criteria and what each starts after, one
+ *  above it or one of `running`, the pipelines of the outcome the order adds to. */
+export function workOrderSessions(order: WorkOrder, running: readonly { key: string; title: string }[] = []): PlanSession[] {
+  const rows: PlanSession[] = order.sessions.map((item, at) => ({ key: `order-${at + 1}`, title: item.title, prompt: item.prompt, from: 'order' as const, stages: item.stages?.length ? orderStages([...new Set(item.stages.map(stage => stage.kind))]) : [...DEFAULT_STAGES], ...planRatings(item.stages), ...(item.criteria?.length ? { criteria: [...item.criteria] } : {}) }))
+  return rows.map((row, at) => { const after = order.sessions[at].after && afterChoices(rows, at, running).find(choice => choice.title === order.sessions[at].after)?.id; return after ? { ...row, after } : row })
 }
 /** The crew with a work order's suggestions in place: each tier it names takes that agent, model and effort, and the
  *  backups the work order names for it, else the saved backups that tier had (one that is the suggested first choice

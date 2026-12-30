@@ -399,15 +399,15 @@
             </label>
             <label><span>Gaffer animation</span>
               <select aria-label="Gaffer animation" bind:value={profileForm.gafferAnimations}>
-                <option value={true}>On — occasional gestures and reactions</option>
-                <option value={false}>Off — keep Gaffer still</option>
+                <option value={true}>On: occasional gestures and reactions</option>
+                <option value={false}>Off: keep Gaffer still</option>
               </select>
               <small>Gaffer, quirky quotes, live updates and executive summaries stay visible. Your device’s reduced-motion setting is always respected.</small>
             </label>
             <label><span>Gaffer progress card</span>
               <select aria-label="Gaffer progress card" bind:value={profileForm.gafferCompact}>
-                <option value={true}>One line — status and Gaffer’s quip</option>
-                <option value={false}>Full card — portrait, handover and job sheet</option>
+                <option value={true}>One line: status and Gaffer’s quip</option>
+                <option value={false}>Full card: portrait, handover and job sheet</option>
               </select>
               <small>Sets how each card starts. Every card has its own button to switch, and Gaffer keeps his Yorkshire narrative either way.</small>
             </label>

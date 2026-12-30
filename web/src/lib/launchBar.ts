@@ -6,7 +6,7 @@ import { launchEfforts, launchSource } from './terminal/launchOptions'
 import { effortChoices, resolveLaunchDefaults, type ModelFavourite } from './models'
 import { MAX_PROMPT_BYTES, cleanModel, codeSentence, promptTitle, refusalText, titleFor, titleOriginFor, toolName, validateModel, validatePrompt } from './agentLaunch'
 import { hostLabel } from './projects'
-import { vmChoice, type RunsSource } from './vmHost'
+import { isolationRule, vmChoice, yoloRule, type RunsSource } from './vmHost'
 
 // The launch bar's logic: what the sentence says, what it starts from, whether Start may be pressed, and the one create
 // request per session. Pure: no DOM, no fetch, no storage. The controller and the machine check everything again.
@@ -40,7 +40,7 @@ export type LaunchChoice = {
 /** The person's launch defaults from the profile (`defaultBaseBranch`, `worktreesByDefault`, which is true when absent,
  *  and `pullLatestByDefault`, which is false when absent). */
 export type LaunchDefaults = Partial<Pick<Profile, 'defaultBaseBranch' | 'worktreesByDefault' | 'pullLatestByDefault' | 'defaultTool' | 'defaultModel' | 'defaultEffort' | 'defaultClineSource'>>
-export type LaunchProject = Pick<FolderProject, 'id' | 'name' | 'host' | 'machine' | 'dir' | 'isRepo' | 'baseBranch' | 'worktreeDefault' | 'pullLatest' | 'defaultTool' | 'defaultModel' | 'defaultEffort' | 'defaultYolo' | 'origin' | 'remote' | 'copiedFrom'>
+export type LaunchProject = Pick<FolderProject, 'id' | 'name' | 'host' | 'machine' | 'dir' | 'isRepo' | 'baseBranch' | 'worktreeDefault' | 'pullLatest' | 'defaultTool' | 'defaultModel' | 'defaultEffort' | 'defaultYolo' | 'origin' | 'remote' | 'copiedFrom' | 'isolation' | 'noYolo'>
 export type LaunchMachine = Pick<TerminalMachine, 'agentId' | 'host' | 'ready' | 'kept' | 'capabilities'>
 /** One piece of the sentence: a named slot is a button; slot '' is a plain word between them. */
 export type SentencePart = { slot: '' | 'agent' | 'chat' | 'model' | 'project' | 'machine' | 'runs' | 'from' | 'branch' | 'worktree' | 'checkout' | 'effort'; text: string }
@@ -78,9 +78,9 @@ export function chatEffort(choice: LaunchChoice, host: string | undefined, machi
 const chosen = (choice: LaunchChoice, projects: LaunchProject[]): LaunchProject[] =>
   choice.projectIds.map(id => projects.find(p => p.id === id)).filter((p): p is LaunchProject => !!p)
 
-/** The approvals a launch on these projects opens with: YOLO only when every one of them asks for it. */
+/** The approvals a launch on these projects opens with: YOLO only when every one of them asks for it and none refuses it. */
 function approvalsFor(projects: LaunchProject[]): LaunchChoice['approvals'] {
-  return projects.length > 0 && projects.every(p => p.defaultYolo) ? 'yolo' : 'ask'
+  return projects.length > 0 && projects.every(p => p.defaultYolo && !p.noYolo) ? 'yolo' : 'ask'
 }
 
 /** Whether a fresh worktree in this project starts from GitHub's latest commit for its base: the project's own answer,
@@ -92,7 +92,13 @@ export function startsFromLatest(project: Pick<FolderProject, 'pullLatest'> | nu
   return profile.pullLatestByDefault === true
 }
 
+/** The first of these projects that lets agents work only in a worktree or a microVM: the checkout is no choice for them. */
+export function keepsToWorktree<P extends Pick<FolderProject, 'isolation'>>(projects: (P | null | undefined)[]): P | undefined {
+  return projects.find(p => p?.isolation) ?? undefined
+}
+
 function worktreeFor(project: LaunchProject | undefined, profile: LaunchDefaults): boolean {
+  if (keepsToWorktree([project])) return true
   if (project?.worktreeDefault === 'yes') return true
   if (project?.worktreeDefault === 'no') return false
   return profile.worktreesByDefault !== false
@@ -164,7 +170,7 @@ export function lastChoice(sessions: Pick<TerminalSession, 'agentId' | 'createdA
   const effort = newest.effort && effortChoices(newest.tool, true).includes(newest.effort) ? newest.effort as Effort : ''
   const out: LaunchChoice = {
     agent: newest.tool, model: newest.model ?? '', projectIds: project ? [project.id] : [],
-    branch: project?.baseBranch || profile.defaultBaseBranch || '', worktree: project?.isRepo ? !!newest.worktreePath : worktreeFor(project, profile),
+    branch: project?.baseBranch || profile.defaultBaseBranch || '', worktree: project?.isRepo && !keepsToWorktree([project]) ? !!newest.worktreePath : worktreeFor(project, profile),
     effort, prompt: '', approvals: 'ask',
   }
   if (!newest.projectId) out.homeMachine = newest.agentId
@@ -214,7 +220,8 @@ export function withSelection(choice: LaunchChoice, ids: string[], projects: Lau
   const known = ids.filter(id => projects.some(p => p.id === id))
   if (known.length > 1) {
     const { homeMachine: _, ...rest } = choice
-    return { ...rest, projectIds: known, approvals: approvalsFor(projects.filter(p => known.includes(p.id))) }
+    const chosen = projects.filter(p => known.includes(p.id))
+    return { ...rest, projectIds: known, worktree: choice.worktree || !!keepsToWorktree(chosen), approvals: approvalsFor(chosen) }
   }
   const one = projects.find(p => p.id === (known[0] ?? choice.projectIds[0]))
   if (!one) return choice
@@ -238,7 +245,7 @@ export function withHome(choice: LaunchChoice, agentId: string, profile: LaunchD
 }
 
 const repoOf = (p: LaunchProject): string => p.origin || p.remote || ''
-export const vmFor = (p: LaunchProject, machines: LaunchMachine[]) => vmChoice(machines.find(m => m.agentId === p.host), { repo: repoOf(p), folder: true, project: p.name })
+export const vmFor = (p: LaunchProject, machines: LaunchMachine[]) => vmChoice(machines.find(m => m.agentId === p.host), { repo: repoOf(p), folder: true, project: p.name, agentIn: p })
 
 /**
  * The projects that would each start in a reet microVM of their own: the picked ones when every one of them is offered a
@@ -255,9 +262,9 @@ export function inMicroVM(choice: LaunchChoice, projects: LaunchProject[], machi
   return microVMProjects(choice, projects, machines).length > 0 && (!choice.onMachine || vmOnly(choice, projects, machines))
 }
 
-/** Whether a machine this launch is for is set to VM only: that machine itself is then not a choice. */
+/** Whether a machine this launch is for is set to VM only, or a project keeps its agents to microVMs: the machine itself is then not a choice. */
 export function vmOnly(choice: LaunchChoice, projects: LaunchProject[], machines: LaunchMachine[]): boolean {
-  return chosen(choice, projects).some(p => !!machines.find(m => m.agentId === p.host)?.capabilities?.vmHost?.only)
+  return chosen(choice, projects).some(p => !!vmFor(p, machines)?.only)
 }
 
 /** Where a project's microVM gets its code: the person's pick for one project while that source is on, else its own first choice. */
@@ -364,6 +371,14 @@ export function startable(choice: LaunchChoice, projects: LaunchProject[], machi
   if (!agent?.enabled) return agent?.disabledReason ?? "reet doesn't start this agent yet."
   const prompt = validatePrompt(choice.agent, choice.prompt)
   if (prompt) return prompt
+  const held = picked.find(p => p.isolation === 'vm')
+  if (held && !inMicroVM(choice, projects, machines)) {
+    const unready = picked.map(p => startReadiness(machines.find(m => m.agentId === p.host) as TerminalMachine | undefined)).find(Boolean)
+    if (unready) return unready
+    // One project that must have a microVM puts every project of this start in one.
+    const rule = isolationRule(held), why = picked.map(p => vmFor(p, machines)).find(v => v && !v.offer)?.why ?? ''
+    return why.startsWith(rule) ? why : `${rule} ${why}`.trim()
+  }
   if (choice.chat === true) {
     if (picked.length > 1) return 'Gaffer starts in one folder at a time. Choose one project, or switch to the agent TUI.'
     if (chatNeedsTrust(choice.agent) && choice.trust !== true) return 'Confirm you trust this folder before starting Gaffer.'
@@ -455,6 +470,8 @@ export function yoloGates(choice: LaunchChoice, setting: YoloSetting | null | un
     detail: account ? (setting?.changedBy ? `set by ${setting.changedBy}` : 'set by an owner') : setting ? 'An owner or admin can allow YOLO for this account in Settings.' : 'Reading the account setting…',
   })
   const picked = chosen(choice, projects)
+  const refuses = picked.find(p => p.noYolo)
+  if (refuses) gates.push({ label: `${refuses.name} allows YOLO`, ok: false, detail: yoloRule(refuses) })
   const hosts = picked.length > 0 ? [...new Set(picked.map(p => p.host))] : [choice.homeMachine ?? '']
   for (const host of hosts) {
     const machine = machines.find(m => m.agentId === host)

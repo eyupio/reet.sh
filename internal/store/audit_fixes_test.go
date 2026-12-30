@@ -88,7 +88,7 @@ func TestPasswordResetRevokesTokensAndMCPConnections(t *testing.T) {
 	if err := s.CreatePasswordReset("reset-hash", u.ID, far); err != nil {
 		t.Fatal(err)
 	}
-	if _, ok, err := s.ResetPasswordWithToken("reset-hash", "new-hash", at); err != nil || !ok {
+	if _, _, ok, err := s.ResetPasswordWithToken("reset-hash", "new-hash", at); err != nil || !ok {
 		t.Fatalf("reset: %v %v", ok, err)
 	}
 	if _, ok, _ := s.APITokenUser("token-hash", at); ok {

@@ -31,6 +31,8 @@ func (s *server) registerGafferOutcomeRoutes(mux *http.ServeMux) {
 	}
 	mux.HandleFunc("GET /api/v2/gaffer/outcomes", access(s.gafferOutcomes))
 	mux.HandleFunc("POST /api/v2/gaffer/outcomes", access(s.gafferOutcomeCreate))
+	mux.HandleFunc("GET /api/v2/gaffer/issues/{number}", access(s.gafferIssue))
+	mux.HandleFunc("POST /api/v2/gaffer/issues/{number}/hide", access(s.gafferIssueHide))
 	mux.HandleFunc("POST /api/v2/gaffer/outcomes/check", access(s.gafferOutcomeCheck))
 	mux.HandleFunc("GET /api/v2/gaffer/outcomes/{id}", access(s.gafferOutcome))
 	mux.HandleFunc("POST /api/v2/gaffer/work-orders/check", access(s.gafferWorkOrderCheck))
@@ -38,6 +40,7 @@ func (s *server) registerGafferOutcomeRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/v2/gaffer/crew-options", access(s.gafferCrewOptions))
 	mux.HandleFunc("GET /api/v2/gaffer/outcomes/{id}/work-report", access(s.gafferWorkReport))
 	mux.HandleFunc("GET /api/v2/gaffer/outcomes/{id}/history", access(s.gafferOutcomeHistory))
+	mux.HandleFunc("GET /api/v2/gaffer/outcomes/{id}/deliveries", access(s.gafferOutcomeDeliveries))
 	mux.HandleFunc("POST /api/v2/gaffer/outcomes/{id}/stop", access(s.gafferOutcomeStop))
 	mux.HandleFunc("POST /api/v2/gaffer/outcomes/{id}/stop-following", access(s.gafferOutcomeStopFollowing))
 	mux.HandleFunc("POST /api/v2/gaffer/outcomes/{id}/archive", access(s.gafferOutcomeArchive(true)))
@@ -74,7 +77,7 @@ func gafferOutcomeError(w http.ResponseWriter, err error) {
 	switch {
 	case errors.As(err, &moved):
 		writeErr(w, 409, moved.Message)
-	case errors.Is(err, store.ErrGafferOutcomeLimit), errors.Is(err, store.ErrGafferQueueFull), errors.Is(err, store.ErrGafferOutcomeBusy), errors.Is(err, store.ErrGafferOutcomeActive):
+	case errors.Is(err, store.ErrGafferOutcomeLimit), errors.Is(err, store.ErrGafferQueueFull), errors.Is(err, store.ErrGafferIssueStarted), errors.Is(err, store.ErrGafferOutcomeBusy), errors.Is(err, store.ErrGafferOutcomeActive):
 		writeErr(w, 409, err.Error())
 	case errors.Is(err, store.ErrNotFound):
 		writeErr(w, 404, "That outcome is not available.")
@@ -94,8 +97,21 @@ func (s *server) gafferOutcomes(w http.ResponseWriter, r *http.Request) {
 		gafferOutcomeError(w, err)
 		return
 	}
+	issues, err := s.issuesFor(s.uid(r))
+	if err != nil {
+		gafferOutcomeError(w, err)
+		return
+	}
+	out := map[string]any{"outcomes": rows, "queuePaused": paused}
+	if issues != nil {
+		out["issues"] = issues
+	}
+	// Left out when it cannot be read: unread is not off.
+	if setting, err := s.yoloSetting(); err == nil {
+		out["yoloAllowed"] = setting.Allowed
+	}
 	w.Header().Set("Cache-Control", "no-store")
-	writeJSON(w, 200, map[string]any{"outcomes": rows, "queuePaused": paused})
+	writeJSON(w, 200, out)
 }
 
 // gafferQueuePause pauses the account's Factory queue, or resumes it.
@@ -147,6 +163,18 @@ func (s *server) gafferOutcomeHistory(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, map[string]any{"events": events})
 }
 
+// gafferOutcomeDeliveries is what each finished pipeline of an outcome took:
+// its time, its waits for the person, what was sent back and the reported cost.
+func (s *server) gafferOutcomeDeliveries(w http.ResponseWriter, r *http.Request) {
+	deliveries, err := s.gafferProviders.OutcomeDeliveries(s.uid(r), r.PathValue("id"))
+	if err != nil {
+		gafferOutcomeError(w, err)
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	writeJSON(w, 200, map[string]any{"deliveries": deliveries})
+}
+
 // outcomeRequest is the body of the create route and of the plan check.
 type outcomeRequest struct {
 	Manager *managerReview `json:"managerReview,omitempty"`
@@ -172,8 +200,7 @@ func (s *server) outcomePlan(w http.ResponseWriter, r *http.Request, replay bool
 	if in.Yolo {
 		// Refused here, before anything is saved, with the words a launch would
 		// give. The broker checks again, with the machine, at every start.
-		if setting, err := s.yoloSetting(); err != nil || !setting.Allowed {
-			writeErrCode(w, http.StatusForbidden, "yolo_not_allowed", "", sentenceYoloNotAllowed, "")
+		if s.yoloRefused(w) {
 			return in, false
 		}
 	}
@@ -376,6 +403,8 @@ func (s *server) gafferOutcomeYolo(w http.ResponseWriter, r *http.Request) {
 		Revision  int64 `json:"revision"`
 		On        *bool `json:"on"`
 		Confirmed bool  `json:"confirmed"`
+		// Merge says the confirmation covered merging by itself too.
+		Merge bool `json:"merge"`
 	}
 	if !decodeStrictJSON(w, r, 1024, &in, "That outcome request is invalid.") {
 		return
@@ -389,12 +418,11 @@ func (s *server) gafferOutcomeYolo(w http.ResponseWriter, r *http.Request) {
 			writeErr(w, 400, "Confirm that this outcome's agents may act without asking you.")
 			return
 		}
-		if setting, err := s.yoloSetting(); err != nil || !setting.Allowed {
-			writeErrCode(w, http.StatusForbidden, "yolo_not_allowed", "", sentenceYoloNotAllowed, "")
+		if s.yoloRefused(w) {
 			return
 		}
 	}
-	o, left, err := s.gafferProviders.SetOutcomeYolo(r.Context(), s.uid(r), r.PathValue("id"), in.Revision, *in.On)
+	o, left, err := s.gafferProviders.SetOutcomeYolo(r.Context(), s.uid(r), r.PathValue("id"), in.Revision, *in.On, in.Merge)
 	if err != nil {
 		gafferOutcomeError(w, err)
 		return
@@ -402,7 +430,7 @@ func (s *server) gafferOutcomeYolo(w http.ResponseWriter, r *http.Request) {
 	if left == nil {
 		left = []string{}
 	}
-	s.eventRequest(r, "gaffer-outcome-yolo", "", map[string]any{"outcome": o.ID, "yolo": o.Yolo, "sessionsNotSwitched": len(left)})
+	s.eventRequest(r, "gaffer-outcome-yolo", "", map[string]any{"outcome": o.ID, "yolo": o.Yolo, "merge": *in.On && in.Merge, "sessionsNotSwitched": len(left)})
 	w.Header().Set("Cache-Control", "no-store")
 	writeJSON(w, 200, map[string]any{"outcome": o, "notSwitched": left})
 }
@@ -423,8 +451,7 @@ func (s *server) gafferOutcomeApproval(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if *in.Approve {
-		if setting, err := s.yoloSetting(); err != nil || !setting.Allowed {
-			writeErrCode(w, http.StatusForbidden, "yolo_not_allowed", "", sentenceYoloNotAllowed, "")
+		if s.yoloRefused(w) {
 			return
 		}
 	}
@@ -463,8 +490,7 @@ func (s *server) gafferStageMode(w http.ResponseWriter, r *http.Request) {
 			writeErr(w, 400, "Confirm that this stage's agent may act without asking you.")
 			return
 		}
-		if setting, err := s.yoloSetting(); err != nil || !setting.Allowed {
-			writeErrCode(w, http.StatusForbidden, "yolo_not_allowed", "", sentenceYoloNotAllowed, "")
+		if s.yoloRefused(w) {
 			return
 		}
 	}
@@ -633,6 +659,8 @@ func (s *server) gafferOutcomeBack(w http.ResponseWriter, r *http.Request) {
 		// StageInHand and StageIndex, when given, are the stage the person was shown.
 		StageInHand *string `json:"stageInHand"`
 		StageIndex  *int    `json:"stageIndex"`
+		// HeldMerge says the person was shown a merge that had not started: it is not sent back once it has.
+		HeldMerge bool `json:"heldMerge"`
 	}
 	if !decodeStrictJSON(w, r, 8<<10, &in, "That request is invalid.") {
 		return
@@ -645,7 +673,11 @@ func (s *server) gafferOutcomeBack(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 403, "Remote sessions are disabled on this controller, so Gaffer cannot start any.")
 		return
 	}
-	o, err := s.gafferProviders.SendPipelineBackAsSeen(s.uid(r), r.PathValue("id"), r.PathValue("key"), in.Stage, in.Reason, stageSeen(in.StageInHand, in.StageIndex))
+	seen := stageSeen(in.StageInHand, in.StageIndex)
+	if in.HeldMerge {
+		seen = &gaffer.StageSeen{Held: true}
+	}
+	o, err := s.gafferProviders.SendPipelineBackAsSeen(s.uid(r), r.PathValue("id"), r.PathValue("key"), in.Stage, in.Reason, seen)
 	if err != nil {
 		gafferOutcomeError(w, err)
 		return
@@ -807,6 +839,8 @@ func (s *server) gafferOutcomeRetry(w http.ResponseWriter, r *http.Request) {
 		Revision       int64                     `json:"revision"`
 		StoppedSession string                    `json:"stoppedSession,omitempty"`
 		Worker         *gaffer.WorkerReplacement `json:"worker,omitempty"`
+		// Backup is the backup the person's card named, in its words.
+		Backup string `json:"backup,omitempty"`
 		// EndSession is the session in hand, still open, that the person is
 		// leaving to run its stage again in a new one.
 		EndSession string `json:"endSession,omitempty"`
@@ -824,7 +858,9 @@ func (s *server) gafferOutcomeRetry(w http.ResponseWriter, r *http.Request) {
 	}
 	var o store.GafferOutcome
 	var err error
-	if in.StoppedSession != "" {
+	if in.StoppedSession != "" && in.Worker == nil && in.Backup != "" {
+		o, err = s.gafferProviders.ContinueOnBackup(s.uid(r), r.PathValue("id"), r.PathValue("key"), in.StoppedSession, in.Revision, in.Backup)
+	} else if in.StoppedSession != "" {
 		o, err = s.gafferProviders.RecoverPipelineWorker(s.uid(r), r.PathValue("id"), r.PathValue("key"), in.StoppedSession, in.Revision, in.Worker)
 	} else if in.Worker != nil {
 		writeErr(w, 400, "Name the stopped session before choosing a replacement model.")
@@ -1084,7 +1120,7 @@ var _ gaffer.DeliveryInspector = outcomeStarter{}
 // and checks. The folder is the controller's own record, on a machine the
 // account owns, and the read is the bounded, read-only one a session page uses.
 // required names the project's checks, which a newer machine reports first.
-func (o outcomeStarter) OutcomeWorkState(ctx context.Context, uid int64, agentID, dir string, github bool, required []string) (terminalproto.InspectResult, error) {
+func (o outcomeStarter) OutcomeWorkState(ctx context.Context, uid int64, agentID, dir string, github bool, required []string, pull int) (terminalproto.InspectResult, error) {
 	s := o.s
 	if !s.terminalEnabled() || s.terminals == nil {
 		return terminalproto.InspectResult{}, errors.New("Remote sessions are disabled on this controller.")
@@ -1093,7 +1129,7 @@ func (o outcomeStarter) OutcomeWorkState(ctx context.Context, uid int64, agentID
 	if github {
 		view = "github"
 	}
-	return s.terminals.InspectFolderView(ctx, uid, agentID, dir, view, required)
+	return s.terminals.InspectFolderView(ctx, uid, agentID, dir, view, required, pull)
 }
 
 func (o outcomeStarter) StartOutcomeSession(ctx context.Context, uid int64, in gaffer.OutcomeLaunch) (string, string, error) {

@@ -58,7 +58,7 @@ func (s *server) fenceAddress(w http.ResponseWriter, r *http.Request) {
 	}
 	before, err := s.st.Fence()
 	if err != nil {
-		writeErr(w, http.StatusInternalServerError, err.Error())
+		writeFault(w, "could not read the fence", err)
 		return
 	}
 	f, err := s.st.SetFenceAddress(to)
@@ -67,7 +67,7 @@ func (s *server) fenceAddress(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err != nil {
-		writeErr(w, http.StatusInternalServerError, err.Error())
+		writeFault(w, "could not change the fence", err)
 		return
 	}
 	if before.MovedTo != f.MovedTo {
@@ -79,12 +79,12 @@ func (s *server) fenceAddress(w http.ResponseWriter, r *http.Request) {
 func (s *server) fenceMachines(w http.ResponseWriter, r *http.Request) {
 	f, err := s.st.Fence()
 	if err != nil {
-		writeErr(w, http.StatusInternalServerError, err.Error())
+		writeFault(w, "could not read the fence", err)
 		return
 	}
 	machines, err := s.st.FenceMachines()
 	if err != nil {
-		writeErr(w, http.StatusInternalServerError, err.Error())
+		writeFault(w, "could not read the fence", err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"fenced": f.Fenced, "since": f.Since, "now": time.Now().UnixMilli(), "machines": machines})
@@ -119,7 +119,7 @@ func (s *server) fenceLeft(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err != nil {
-		writeErr(w, http.StatusInternalServerError, err.Error())
+		writeFault(w, "could not change the fence", err)
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
@@ -138,7 +138,7 @@ func viewOfFence(f store.Fence) fenceView {
 func (s *server) fenceGet(w http.ResponseWriter, r *http.Request) {
 	f, err := s.st.Fence()
 	if err != nil {
-		writeErr(w, http.StatusInternalServerError, err.Error())
+		writeFault(w, "could not read the fence", err)
 		return
 	}
 	writeJSON(w, http.StatusOK, viewOfFence(f))
@@ -161,12 +161,12 @@ func (s *server) fenceRaise(w http.ResponseWriter, r *http.Request) {
 	}
 	before, err := s.st.Fence()
 	if err != nil {
-		writeErr(w, http.StatusInternalServerError, err.Error())
+		writeFault(w, "could not read the fence", err)
 		return
 	}
 	f, err := s.st.SetFence(to)
 	if err != nil {
-		writeErr(w, http.StatusInternalServerError, err.Error())
+		writeFault(w, "could not change the fence", err)
 		return
 	}
 	if !before.Fenced {
@@ -178,7 +178,7 @@ func (s *server) fenceRaise(w http.ResponseWriter, r *http.Request) {
 func (s *server) fenceLift(w http.ResponseWriter, r *http.Request) {
 	before, err := s.st.Fence()
 	if err != nil {
-		writeErr(w, http.StatusInternalServerError, err.Error())
+		writeFault(w, "could not read the fence", err)
 		return
 	}
 	if !before.Fenced {
@@ -187,7 +187,7 @@ func (s *server) fenceLift(w http.ResponseWriter, r *http.Request) {
 	}
 	f, err := s.st.LiftFence()
 	if err != nil {
-		writeErr(w, http.StatusInternalServerError, err.Error())
+		writeFault(w, "could not change the fence", err)
 		return
 	}
 	s.event(s.uid(r), "backup", "fence-lifted", "", nil)

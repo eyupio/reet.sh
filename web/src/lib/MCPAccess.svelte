@@ -180,7 +180,8 @@
           {/each}
         </div>
         <p class="hint">{chosenClient.where}</p>
-        <div class="config-block"><pre><code>{clientConfig}</code></pre><CopyButton text={clientConfig} label={`Copy ${chosenClient.label} config`} /></div>
+        <!-- svelte-ignore a11y_no_noninteractive_tabindex (a block that scrolls sideways must be reachable by keyboard) -->
+        <div class="config-block"><pre role="region" aria-label={`${chosenClient.label} config`} tabindex="0"><code>{clientConfig}</code></pre><CopyButton text={clientConfig} label={`Copy ${chosenClient.label} config`} /></div>
       </div>
     </section>
 
@@ -345,5 +346,6 @@
   .good { border-color:var(--good); }
   @media(max-width:640px) { .fields,.edit-form { grid-template-columns:1fr; } .endpoint { align-items:flex-start; } .config-block { flex-direction:column; align-items:stretch; } .heading > button { width:100%; } .browser-options > label { width:100%; } }
   @media (pointer:coarse) { .scope, .connection-search input, .merges, .endpoint-actions .btn, .config-block .btn, .test-result .btn { min-height:44px; } }
+  @media (pointer: coarse) { .manual > summary { padding-block: 12px; } }
 </style>
 

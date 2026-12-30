@@ -28,7 +28,7 @@
   const valid = $derived(tools.includes(candidate) && (!model || models.some(m => m.id === model))
     && (!effort || levels.includes(effort)) && (!model || result?.model.state === 'ready') && result?.level !== 'blocked' && !result?.pending)
 
-  const affected = $derived(rows.filter(({ ready }) => ready.agent.state !== 'ready'
+  const affected = $derived(rows.filter(({ ready }) => ready.level === 'blocked' && ready.agent.state !== 'ready'
     || ready.model.state === 'missing' || (ready.effort.state === 'unavailable' && !ready.effort.later)))
   const alternative = $derived(affected.length ? tools.find(tool => {
     const ready = check({ tool, model: '' })

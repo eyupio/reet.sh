@@ -289,7 +289,7 @@ try {
   const inside = {...project, dir:'/home/ubuntu/reet/repos/acme/site'}
   const {page, context, dialog, posts, errors} = await open({width:1440, theme:'light', extra:able, known:[inside], more:[vm]})
   try {
-   await pick(dialog, {label:'No project — start in a folder'})
+   await pick(dialog, {label:'No project: start in a folder'})
    await dialog.getByRole('combobox', {name:'Folder', exact:true}).selectOption({label:'Type a path…'})
    await dialog.getByRole('textbox', {name:'Folder path', exact:true}).fill('/home/dev/scratch')
    await say(dialog)
@@ -304,6 +304,20 @@ try {
    await start(dialog).click()
    await onItsPage(page, dialog, posts)
    expect(posts[1]).toEqual(post({agentId:VM, where:'machine', dir:inside.dir, projectId:'fp-vm', ...own, base:'main'}))
+   expect(errors).toEqual([])
+  } finally { await context.close() }
+ }
+ // The folder of a project that keeps its agents to microVMs is not started in on the machine, however it was named.
+ {
+  const {context, dialog, posts, errors} = await open({width:1440, theme:'light', extra:able, known:[{...site, isolation:'vm'}]})
+  try {
+   await pick(dialog, {label:'No project: start in a folder'})
+   await dialog.getByRole('combobox', {name:'Folder', exact:true}).selectOption({label:'Type a path…'})
+   await dialog.getByRole('textbox', {name:'Folder path', exact:true}).fill(site.dir)
+   await say(dialog)
+   await start(dialog).click()
+   await expect(dialog.getByText(/^site only lets agents work in a microVM\./).first()).toBeVisible()
+   expect(posts).toEqual([])
    expect(errors).toEqual([])
   } finally { await context.close() }
  }
@@ -607,6 +621,15 @@ try {
  {
   const {context, dialog} = await open({width:1440, theme:'light', extra:{...able, vmHost:{...limits}}})
   try { await expect(runs(dialog).getByText(`${FRESH} Its microVMs are handed no GitHub sign-in, so only a public repository can be cloned and nothing can be pushed.`, {exact:true})).toBeVisible() } finally { await context.close() }
+ }
+ // How many microVMs run is said with the choice, and a full machine warns; on the machine itself it says neither.
+ for (const [running, line] of [[1, '1 of 2 reet microVMs running on studio.'], [2, 'studio is running 2 of 2 reet microVMs, so another cannot start. End one, or raise the limit on Machines.']]) {
+  const {context, dialog} = await open({width:1440, theme:'light', extra:{...able, vmHost:{...able.vmHost, running}}})
+  try {
+   await expect(runs(dialog).getByText(line)).toBeVisible()
+   await onMachine(dialog)
+   await expect(runs(dialog).getByText(line)).toHaveCount(0)
+  } finally { await context.close() }
  }
  // A machine set to VM only offers no start on itself, and says that it insists.
  for (const [width, theme] of [[1440,'light'],[390,'dark']]) {

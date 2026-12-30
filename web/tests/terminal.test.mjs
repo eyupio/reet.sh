@@ -44,6 +44,24 @@ function fixture() {
   return { connection, sockets, renders, states, requests, open, cleanup: () => { connection.dispose(); Object.assign(globalThis, original) } }
 }
 
+test('a terminal view refused because its project does not allow YOLO says so and offers no takeover', async () => {
+  const f = fixture(), told = []
+  try {
+    f.connection.options.onstate = (state, message) => told.push([state, message])
+    const listing = globalThis.fetch
+    const refuse = body => { globalThis.fetch = async (path, init) => path.endsWith('/attachments') ? new Response(JSON.stringify(body), { status: 409 }) : listing(path, init) }
+    for (const code of ['project_no_yolo', 'project_no_yolo_unread']) {
+      refuse({ error: `Site, ${code}.`, code, field: 'yolo' })
+      await f.connection.connect()
+      assert.deepEqual(told.at(-1), ['detached', `Site, ${code}.`])
+    }
+    refuse({ error: 'terminal operation conflicts with current state' })
+    await f.connection.connect()
+    assert.equal(told.at(-1)[0], 'taken_over')
+    assert.equal(f.sockets.length, 0)
+  } finally { f.cleanup() }
+})
+
 test('terminal input waits for redraw and disconnected keystrokes are never replayed', async () => {
   const f = fixture()
   try {

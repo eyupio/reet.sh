@@ -479,6 +479,35 @@ func (l *lostReply) StartOutcomeSession(ctx context.Context, uid int64, in Outco
 	return id, dir, err
 }
 
+// goneAfter is a machine whose connection goes with the reply.
+type goneAfter struct{ *lostReply }
+
+func (g goneAfter) OutcomeMachineAway(int64, string) string {
+	if g.lose.Load() < 0 || g.outcomeStarterFake.sessions() == 0 {
+		return ""
+	}
+	return "Workshop"
+}
+
+// The note names the machine that is away, rather than quote a refusal whose
+// own advice, to retry, is not what the person is offered.
+func TestAnUnansweredLaunchNamesTheMachineThatIsAway(t *testing.T) {
+	r := outcomeFixture(t)
+	machine := goneAfter{&lostReply{outcomeStarterFake: r.starter, say: LaunchUnknown("terminal machine is reconnecting; retry after it reconnects")}}
+	machine.lose.Store(1)
+	r.s.SetSessionStarter(machine)
+	r.in.Sessions = r.in.Sessions[:1]
+	r.s.StartGoalSupervisor()
+	created, err := r.s.CreateOutcome(r.p.UserID, r.in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	failed := r.piece(t, created.ID, func(p store.GafferOutcomeSession) bool { return p.State == "failed" })
+	if !strings.Contains(failed.Note, "whether it started: Workshop is not connected. Check the machine once it can be reached") {
+		t.Fatalf("note = %q", failed.Note)
+	}
+}
+
 // Launch, reply lost after the machine started the session: the pipeline
 // says it cannot tell, and Try again takes that session up. So it does where
 // the reply came and reet then met an error: the launch's record decides.
@@ -1079,7 +1108,7 @@ func TestALaunchWhoseReplyWasLostIsTakenUpAfterTheLaunchWasChanged(t *testing.T)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err = r.s.SetOutcomeYolo(context.Background(), r.p.UserID, created.ID, r.settle(t, created.ID).Revision, true); err != nil {
+	if _, _, err = r.s.SetOutcomeYolo(context.Background(), r.p.UserID, created.ID, r.settle(t, created.ID).Revision, true, false); err != nil {
 		t.Fatal(err)
 	}
 	r.retry(t, created.ID)
@@ -1110,7 +1139,7 @@ func TestASessionTakenUpAfterAChangeNeedsItsFolder(t *testing.T) {
 		t.Fatal(err)
 	}
 	failed := r.piece(t, created.ID, func(p store.GafferOutcomeSession) bool { return p.State == "failed" })
-	if _, _, err = r.s.SetOutcomeYolo(context.Background(), r.p.UserID, created.ID, r.settle(t, created.ID).Revision, true); err != nil {
+	if _, _, err = r.s.SetOutcomeYolo(context.Background(), r.p.UserID, created.ID, r.settle(t, created.ID).Revision, true, false); err != nil {
 		t.Fatal(err)
 	}
 	r.retry(t, created.ID)

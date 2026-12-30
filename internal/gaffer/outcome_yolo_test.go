@@ -67,9 +67,9 @@ func TestAStartedOutcomeCanBePutOnYoloAndTakenOff(t *testing.T) {
 	if on, ok := y.set(code.SessionID); !ok || !on {
 		t.Fatalf("the session in hand was not switched: %v", y.sets)
 	}
-	// A pipeline that merges by itself needs the person's separate yes on YOLO.
+	// Merging on YOLO needs a yes that covered it.
 	if MergesByItself(o, o.Sessions[0]) {
-		t.Fatal("a pipeline set to merge by itself kept doing so on YOLO without the separate confirmation")
+		t.Fatal("a pipeline set to merge by itself kept doing so on YOLO without a confirmation that covered it")
 	}
 	// The next stage starts on YOLO.
 	if _, err = r.s.MovePipelineOn(r.p.UserID, created.ID, code.Key, ""); err != nil {
@@ -196,6 +196,72 @@ func TestASessionWaitingAtTheMergeGateIsSwitchedToo(t *testing.T) {
 	}
 }
 
+// One confirmed switch takes a run to merged: a pipeline already at Ready to
+// merge goes into its merge. Taking YOLO off takes the merges back, and a merge
+// stage set to ask keeps asking.
+func TestYoloWithMergeRunsToMerged(t *testing.T) {
+	r := outcomeFixture(t)
+	r.s.SetSessionStarter(&yoloStarter{outcomeStarterFake: r.starter})
+	r.s.StartGoalSupervisor()
+	created, err := r.s.CreateOutcome(r.p.UserID, pipelineInput(r, false))
+	if err != nil {
+		t.Fatal(err)
+	}
+	turn := func(on bool) store.GafferOutcome {
+		t.Helper()
+		for attempt := 0; ; attempt++ {
+			o, _, err := r.s.SetOutcomeYolo(context.Background(), r.p.UserID, created.ID, mustOutcome(t, r, created.ID).Revision, on, true)
+			if err == nil {
+				return o
+			}
+			if attempt == 50 || !strings.Contains(err.Error(), "changed") {
+				t.Fatal(err)
+			}
+			time.Sleep(5 * time.Millisecond)
+		}
+	}
+	if o := turn(true); !MergesByItself(o, o.Sessions[0]) {
+		t.Fatalf("on YOLO the merge still waits: %+v", o.Sessions[0])
+	}
+	if o := turn(false); o.Sessions[0].AutoMerge || o.Sessions[0].YoloMergeOK {
+		t.Fatalf("off YOLO the pipeline still merges by itself: %+v", o.Sessions[0])
+	}
+	for stage := 0; stage < 3; stage++ {
+		at := r.piece(t, created.ID, func(p store.GafferOutcomeSession) bool { return p.State == "following" && p.Stage == stage })
+		r.s.stageHandedOver(r.p.UserID, at.ConversationID, "Done.", "gaffer")
+	}
+	ready := r.piece(t, created.ID, func(p store.GafferOutcomeSession) bool { return p.State == "ready_to_merge" })
+	if _, _, err = setStageMode(t, r, created.ID, ready.Key, 3, "ask"); err != nil {
+		t.Fatal(err)
+	}
+	if o := turn(true); o.Sessions[0].State != "ready_to_merge" || MergesByItself(o, o.Sessions[0]) {
+		t.Fatalf("a merge stage set to ask did not wait: %+v", o.Sessions[0])
+	}
+	if _, _, err = setStageMode(t, r, created.ID, ready.Key, 3, ""); err != nil {
+		t.Fatal(err)
+	}
+	turn(true)
+	r.piece(t, created.ID, func(p store.GafferOutcomeSession) bool { return p.State == "following" && p.Stage == 3 })
+}
+
+// Choosing By itself when green later wins over the merge stage's own Ask me.
+func TestMergingByItselfClearsTheMergeStagesAsk(t *testing.T) {
+	r := outcomeFixture(t)
+	r.s.StartGoalSupervisor()
+	created, err := r.s.CreateOutcome(r.p.UserID, pipelineInput(r, true))
+	if err != nil {
+		t.Fatal(err)
+	}
+	key := created.Sessions[0].Key
+	o, _, err := setStageMode(t, r, created.ID, key, 3, "ask")
+	if err != nil || MergesByItself(o, o.Sessions[0]) {
+		t.Fatalf("a merge stage set to ask merges by itself: %v %+v", err, o.Sessions[0])
+	}
+	if o, err = r.s.SetPipelineAutoMerge(r.p.UserID, created.ID, key, true, false); err != nil || !MergesByItself(o, o.Sessions[0]) {
+		t.Fatalf("by itself: %v %+v", err, o.Sessions[0])
+	}
+}
+
 // switchYolo is the card's switch. The controller keeps moving the outcome,
 // so, as the page does, a revision that has moved on is read again.
 func switchYolo(t *testing.T, r *outcomeRig, id string, on bool) (store.GafferOutcome, []string, error) {
@@ -204,7 +270,7 @@ func switchYolo(t *testing.T, r *outcomeRig, id string, on bool) (store.GafferOu
 	var left []string
 	var err error
 	for attempt := 0; attempt < 50; attempt++ {
-		o, left, err = r.s.SetOutcomeYolo(context.Background(), r.p.UserID, id, mustOutcome(t, r, id).Revision, on)
+		o, left, err = r.s.SetOutcomeYolo(context.Background(), r.p.UserID, id, mustOutcome(t, r, id).Revision, on, false)
 		if err == nil || !strings.Contains(err.Error(), "changed") {
 			break
 		}

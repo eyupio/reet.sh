@@ -30,7 +30,7 @@ PR #488 merged into main as `ac5938d` after its review findings were fixed and i
 ## Recovery and limits
 
 Check the conversation before retrying an uncertain message; the Retry button requires acknowledging possible duplication.
-Failures remain editable or removable. If Stop ends the session, reconnect first and retry the retained message. Expired images
+Failures remain editable or removable. If Stop ends the session, a **Stop and send** message goes when the chat is reconnected; retry any other retained message. Expired images
 must be uploaded again. Queue workers assume the existing single-controller ownership model; this adds no multi-controller lease.
 The connector must be upgraded to expose the new controls. Native steering is available only when its running adapter explicitly
 advertises support. These are user-directed settings; no autonomous model-routing policy is enabled.

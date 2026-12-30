@@ -11,16 +11,21 @@ tagline and burnt-orange selection. There is no separate dashboard.
 
 - Up/Down or `j`/`k` move; Enter opens the selected task.
 - `/` searches command names, descriptions and subcommands. Type normally,
-  including `j`, `k` and `q`; use arrows to select a result. Enter opens it and
-  Escape clears the search. An empty search cannot run a command.
+  including `j`, `k` and `q`; use arrows to select a result. Enter opens it, Tab
+  edits its arguments, `?` reads its help and Escape clears the search. An empty search cannot run a command.
 - `e` edits the selected command's arguments. Quoted words and escaped spaces
   are supported. There is no shell expansion, command substitution or shell execution.
   Prefer environment variables or the existing hidden prompts for tokens.
+  Home remembers what you last ran from the editor until you quit, unless it held
+  `--yes`, `--apply` or `--confirm`: those are typed each time.
 - `?` reads the selected command's help.
 - Escape returns from a submenu, then exits home; `q` or Ctrl+C quits.
 
-Backups, Setups and Terminal open menus of their existing CLI tasks. Other
-selections invoke the command directly. Home never adds `--yes`, `--apply` or
+Backups, Setups, Virtual machines, Sessions, Machine lock and others open menus of
+their existing CLI tasks; between them they hold every public command. Enter on a
+command that needs a name, or that changes the machine without asking, opens its
+arguments first; Enter again runs it. After a command, home is where you left it.
+Other selections invoke the command directly. Home never adds `--yes`, `--apply` or
 authentication flags. Upgrade and installation retain their plans and exact
 `yes` confirmation; empty input does not approve a deployment change.
 
@@ -32,18 +37,33 @@ home does not rerun a failed operation. At narrow widths, descriptions move belo
 the list and navigation scrolls to keep the selected command visible.
 
 Commands that may prompt, start a server or replace the running binary keep the
-real terminal instead: `configure`, `install`, `upgrade`, `serve`, and the
+real terminal instead: `configure`, `install`, `upgrade`, `serve`, `healthcheck`, and the
 interactive Terminal, Setups, Backups, Branches and Agent tasks. They run on
 reet's own full screen under a `reet.sh  reet COMMAND` heading, with the result
 and **Enter / Esc home** beneath, so choosing one does not drop you into the
 shell's scrollback. Passwords, confirmations and child processes work as before.
 That screen has no scrollback of its own: run the command directly when you need
-to keep long output. Escape or Ctrl+C cancels reporting work before it finishes.
+to keep long output. Help always opens in the output view, where it scrolls.
+
+**Scan** and **Doctor** run in the output view, unless this machine has no server or
+token to use and is not enrolled: then they open on that screen and ask. What they
+need is sometimes only known once the controller has answered, such as when it
+rejects a token, so their output offers `t`, which runs the command again where it
+can ask.
+
+While a command runs in the output view, Escape asks whether to cancel it, and `q`
+whether to cancel it and quit: `y` does, any other key keeps it running. Enter
+does nothing, and Ctrl+C cancels straight away.
 
 On a terminal at least 72 columns wide and 16 rows tall, home becomes two panes:
 the grouped list on the left with the selected row as a solid block, and on the
 right what that command does, the exact `reet …` it runs and how many actions
 it opens. Search, argument editing and help work the same in both layouts.
+
+The line above the keys says how this machine stands: whether it is connected, whether its
+agent is running, and whether VMs are on with a template to make them from. When
+something is missing it names the menu entry that comes next. It reads local state
+only; `reet agent status` and `reet agent vm status` say more.
 
 ![A narrow, light terminal](images/cli-home-light.png)
 
@@ -57,8 +77,9 @@ finished, failed or cancelled work; the command's full diagnostics remain intact
 
 ![Doctor inspecting a local test controller](images/cli-doctor-progress.png)
 
-The doctor capture uses a delayed local HTTP fixture, not a production controller.
-Also see the [completed report](images/cli-doctor-result.png),
+The captures use a throwaway local controller and a made-up machine; its answer to
+doctor is slowed down so that the progress shows.
+Also see the [completed report, opened from home](images/cli-doctor-result.png),
 [static monochrome progress](images/cli-doctor-static.png) and
 [short terminal recording](images/cli-session.cast) (asciicast v2).
 

@@ -21,6 +21,17 @@ async function live() { await expect(pane).toHaveAttribute('data-connection-stat
 // What is typed before the terminal is live is dropped, and a session just chosen is still connecting.
 async function focusTerminal() { await live(); await page.getByRole('region',{name:'Remote terminal screen',exact:true}).click() }
 async function command(text) { await focusTerminal(); await page.keyboard.type(text); await page.keyboard.press('Enter') }
+// The shell has the size the browser sent last. A change of layout sends sizes on the way to its last one (127, 118, 147, then
+// 143 columns when the pane is maximised), so a size that has been replaced meanwhile is read again.
+async function shellSize(name) {
+  await expect(async()=>{
+    const size={...lastSize},remote=await page.evaluate(async()=>(await fetch('/_test/size')).json())
+    expect(remote.grid).toBe(`${size.rows} ${size.cols}`)
+    await command(`set -- $(stty size); printf '__${name}_%s_%s__\\n' "$1" "$2"`)
+    await expect(screen).toContainText(`__${name}_${size.rows}_${size.cols}__`,{timeout:3000})
+    expect(lastSize).toEqual(size)
+  }).toPass({timeout:15000})
+}
 async function state() { return page.evaluate(async () => (await fetch('/_test/state')).json()) }
 const title=page.locator('.session-screen .title')
 // The session's menu: the terminal's tools that are not in the row, in words, and what is done to the session.
@@ -70,10 +81,7 @@ try {
   releaseStart()
   await live()
   await expect(screen).toContainText('stage6-ready>')
-  await expect.poll(async()=>{const remote=await page.evaluate(async()=>(await fetch('/_test/size')).json());return remote.grid===`${lastSize?.rows} ${lastSize?.cols}`},{timeout:10000}).toBe(true)
-  const initialSize={...lastSize}
-  await command("set -- $(stty size); printf '__initial_pty_%s_%s__\\n' \"$1\" \"$2\"")
-  await expect(screen).toContainText(`__initial_pty_${initialSize.rows}_${initialSize.cols}__`)
+  await shellSize('initial_pty')
   await menuTool('Help & shortcuts')
   await expect(page.getByLabel('Machine health')).toContainText('42.0')
   await page.getByRole('button',{name:'Close Machine & terminal details'}).click()
@@ -98,15 +106,13 @@ try {
   await page.goto(`${base}/sessions?view=list`)
   const listed=page.locator('main .session-row').filter({hasText:'Browser durability'})
   await expect(listed).toHaveCount(1)
-  const continuedAt=Date.now(),socketsBefore=sockets
+  const socketsBefore=sockets
   await listed.locator('a.open').click()
   await live()
-  // Continuing is one full page load and one attach. The time is CPU-bound (about 0.5 to 1 s locally, 1.4 s with the page's
-  // CPU throttled 3x, 3.3 s at 8x, 2.2 s once on the Zoomies pool), so it is only a guard against a hang. What a slow
-  // continue would really mean is a failed first attach retried after the client's one-second back-off, and that is
-  // counted exactly: one socket, no reconnect.
+  // Continuing is one full page load and one attach. How long it takes is the machine's own speed, and live() gives up on a
+  // hang. What a slow continue would really mean is a failed first attach retried after the client's one-second back-off,
+  // and that is counted exactly: one socket, no reconnect.
   expect(sockets-socketsBefore).toBe(1)
-  expect(Date.now()-continuedAt).toBeLessThan(6000)
   expect(await state()).toEqual(original)
   const bounds=await page.getByRole('region',{name:'Remote terminal screen',exact:true}).boundingBox()
   expect(bounds.height).toBeGreaterThan(600)
@@ -239,31 +245,36 @@ try {
   await page.keyboard.press('Enter')
   await expect(screen).toContainText('__library_ran__')
   await menuTool('Appearance')
+  const beforeFont=JSON.stringify(lastSize)
   await page.getByRole('button',{name:'Increase terminal font'}).click()
   await expect(page.getByLabel('Terminal font size')).toHaveText('15')
   await page.getByRole('button',{name:'Close Terminal appearance'}).click()
+  // The host is told each size a moment after the layout changes. Wait for every one of them here, or a late one from
+  // theatre view is taken for the maximised size below.
+  await expect.poll(()=>JSON.stringify(lastSize)).not.toBe(beforeFont)
+  const windowed=JSON.stringify(lastSize)
   const beforeTheatre=sockets,sidebar=page.getByRole('navigation',{name:'Terminal sessions'})
   await menuTool('Theatre view')
   await expect(page.locator('.workspace')).toHaveClass(/theatre/)
   await expect(sidebar).toBeHidden()
   await expect(page.locator('.site-header')).toBeVisible()
   await renderedScreenFits()
+  await expect.poll(()=>JSON.stringify(lastSize)).not.toBe(windowed)
   await menuTool('Exit theatre view')
+  await expect.poll(()=>JSON.stringify(lastSize)).toBe(windowed)
   expect(sockets).toBe(beforeTheatre);expect(await state()).toEqual(original)
-  const beforeMaximise=JSON.stringify(lastSize)
   await menuTool('Maximise')
   await expect(pane).toHaveClass(/maximised/)
-  await expect.poll(()=>JSON.stringify(lastSize)).not.toBe(beforeMaximise)
+  await expect.poll(()=>JSON.stringify(lastSize)).not.toBe(windowed)
   await expect.poll(()=>lastSize?.rows||0).toBeGreaterThan(35)
   // A browser resize frame precedes tmux's asynchronous SIGWINCH handling.
   // Wait for the actual host pane, then independently verify the shell PTY.
-  await expect.poll(async()=>{const remote=await page.evaluate(async()=>(await fetch('/_test/size')).json());return remote.grid===`${lastSize?.rows} ${lastSize?.cols}`},{timeout:10000}).toBe(true)
-  const size={...lastSize}
-  await command("set -- $(stty size); printf '__pty_size_%s_%s__\\n' \"$1\" \"$2\"")
-  await expect(screen).toContainText(`__pty_size_${size.rows}_${size.cols}__`)
+  await shellSize('pty_size')
   // A maximised terminal covers the session's row and has all its tools in a row of its own.
   // Fill the real shell beyond its viewport, then type across the bottom row.
   await command("i=0; while [ \"$i\" -lt 120 ]; do printf 'terminal row %s\\n' \"$i\"; i=$((i+1)); done")
+  // Earlier output is read once, when it opens: wait until the shell has printed it all.
+  await expect(screen).toContainText('terminal row 119')
   const scrollSockets=sockets
   await page.getByRole('button',{name:'Earlier output',exact:true}).click()
   const scrollOutput=page.getByRole('region',{name:'Scrollable terminal output',exact:true})
@@ -301,7 +312,7 @@ try {
   await expect(lastRow).toContainText('stage6-ready>')
   await focusTerminal()
   const bottomMarker='__bottom_input_visible__',prefix='# '+'wrapped input '.repeat(30)
-  const padding=(size.cols-(('stage6-ready> '.length+prefix.length+bottomMarker.length+4)%size.cols))%size.cols
+  const cols=lastSize.cols,padding=(cols-(('stage6-ready> '.length+prefix.length+bottomMarker.length+4)%cols))%cols
   await page.keyboard.type(prefix+' '.repeat(padding)+bottomMarker)
   await expect(lastRow).toContainText('__bottom_input_visible__')
   await page.getByRole('button',{name:'Interrupt shell',exact:true}).click()
@@ -329,10 +340,7 @@ try {
   await expect(page.getByRole('button',{name:'Send Ctrl+C'})).toBeVisible()
   // Resizes are sent once the layout settles; wait for the phone width to reach the wire.
   await expect.poll(()=>lastSize?.cols||0).toBeLessThan(80)
-  await expect.poll(async()=>{const remote=await page.evaluate(async()=>(await fetch('/_test/size')).json());return remote.grid===`${lastSize?.rows} ${lastSize?.cols}`},{timeout:10000}).toBe(true)
-  const phoneSize={...lastSize}
-  await command("set -- $(stty size); printf '__phone_pty_%s_%s__\\n' \"$1\" \"$2\"")
-  await expect(screen).toContainText(`__phone_pty_${phoneSize.rows}_${phoneSize.cols}__`)
+  await shellSize('phone_pty')
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
   if (process.env.REET_BROWSER_ARTIFACT_DIR) await page.screenshot({path:`${process.env.REET_BROWSER_ARTIFACT_DIR}/terminal-mobile-dark.png`,fullPage:true})
   await page.setViewportSize({width:1360,height:1000})

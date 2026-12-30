@@ -78,12 +78,15 @@ type Usage struct {
 // rather than because the model had finished: a thinking model can spend the
 // whole ceiling on reasoning the adapter never shows and send no words at all,
 // and an end that does not say so makes that silence look like an answer.
+// Refused, on the end, says the provider declined to answer or its content
+// filter stopped the answer, which no setting of the model's tools mends.
 type Event struct {
 	Delta    string
 	ToolCall *ToolCall
 	Usage    *Usage
 	Done     bool
 	Cut      bool
+	Refused  bool
 	Err      error
 }
 

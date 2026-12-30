@@ -136,7 +136,7 @@ import Sentence from './Sentence.svelte'
 <style>
  dialog { width: min(880px, calc(100vw - 28px)); max-height: calc(100dvh - 28px); padding: 0; color: var(--ink); background: var(--card); border: 1px solid var(--line); border-radius: 16px; box-shadow: var(--shadow); }
  dialog[open] { display: grid; grid-template-rows: auto minmax(0,1fr) auto; height: min(900px, calc(100dvh - 28px)); }
- dialog::backdrop { background: #0006; }
+ dialog::backdrop { background: var(--scrim); }
  header { position: sticky; top: 0; z-index: 1; background: var(--card); display: flex; gap: 20px; align-items: flex-start; justify-content: space-between; padding: 22px; border-bottom: 1px solid var(--line); }
  h2 { font: 500 1.65rem/1.2 var(--serif); margin: 4px 0 0; } h3 { margin: 0 0 8px; font-size: 1rem; }
  .eyebrow { color: var(--accent-text); font-size: 0.875rem; font-weight: 600; margin: 0; }

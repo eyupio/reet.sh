@@ -1,4 +1,4 @@
-import type { FolderProject, MachineHealth, TerminalMachine, TerminalSession, SessionState } from './terminal/api'
+import type { FolderProject, MachineHealth, TerminalMachine, TerminalSession, SessionState, VMHost } from './terminal/api'
 import type { GafferGoalOverview, SyncState } from './api'
 import { ATTENTION_WINDOW_MS, attentionRuleOf, hasPending, isApproval, isBlocked } from './attention'
 import { agoLabel } from './time'
@@ -22,6 +22,8 @@ export type FleetCard = {
   /** Memory in use and space left on the home filesystem, from the same fresh report as the CPU; "No reading" when stale. */
   memory: { label: 'Memory'; percent: number | null; text: string }
   disk: { label: 'Disk'; percent: number | null; availableBytes: number | null }
+  /** What the machine says of hosting microVMs, for how many places are taken; absent when it cannot host any. */
+  vmHost?: VMHost
   /** The distinct worktrees that live sessions on that machine are working in now ("in use"). The listing has no removal
    *  record, so a finished session's worktree is not counted: it may have been removed. */
   worktrees: number
@@ -113,6 +115,13 @@ function statusOf(m: MachineHealth, paused: boolean): FleetCard['status'] {
   return 'offline'
 }
 
+/** A machine with no health record of its own, as a reet microVM never has: what the list of machines says. Nothing when it
+ *  is not ready for a reason other than being away. */
+export function unreportedStatus(m: Pick<TerminalMachine, 'ready' | 'locked' | 'serverEnabled' | 'capabilities'> | undefined): FleetCard['status'] | undefined {
+  if (!m || m.ready) return m && 'online'
+  return m.locked || m.serverEnabled === false || m.capabilities?.terminalEnabled === false || m.capabilities?.readiness?.endsWith('_unavailable') ? undefined : 'offline'
+}
+
 // One fresh report feeds all three: a stale one would draw load the machine may no longer have.
 function freshReport(m: MachineHealth) { const c = m.connection; return c?.reportFresh ? c.report : undefined }
 
@@ -164,6 +173,7 @@ export function fleetCards(machines: MachineHealth[], sessions: TerminalSession[
     cpu: cpuOf(m),
     memory: memoryOf(m),
     disk: diskOf(m),
+    vmHost: m.capabilities?.vmHost,
     worktrees: inUse(sessions.filter(s => s.agentId === m.agentId)),
     skills: skillsOf(m.agentId, sync, now),
     installed: machineInstalled(m.agentId, m.host, sync, terminals, m.capabilities),
@@ -500,6 +510,14 @@ export function railState(running: number | null, reporting: boolean | undefined
   if (reporting === false) return { text: 'machine offline', tone: 'warn' }
   // `running` is null when the sessions were not read: nothing is known, so nothing is said (never a false "idle").
   return running === null ? null : { text: 'idle', tone: 'muted' }
+}
+
+/** Two letters that tell a project from its neighbours on the folded rail: the first of its first and last words
+ *  ("reet-cloud" RC, "reet.sh (2)" R2), or the first two of a one-word name. */
+export function monogram(name: string): string {
+  const words = name.match(/[\p{L}\p{N}]+/gu) ?? ['?']
+  const letters = words.length > 1 ? [words[0], words[words.length - 1]].map(word => Array.from(word)[0]) : Array.from(words[0]).slice(0, 2)
+  return letters.join('').toUpperCase()
 }
 
 /**

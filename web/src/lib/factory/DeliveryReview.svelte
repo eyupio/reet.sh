@@ -13,13 +13,15 @@
   import { mergesByItself } from './PipelineChoices.svelte'
   import { acceptAsks, acceptBlocker, acceptConfirm, attemptIds, byGaffer, commitBlocker, commitStateWord, conflictAdvice, conflictWords, decisionLine, earlierLabel, EDITABLE_STATES, policyLine, evidenceKinds, KIND_WORD, mayHaveArrived, nextNow, nextWords, noChecksWords, noCommitWords, notPassedThen, sendBackBlocker, shortCommit, STATUS_MARK, STATUS_WORD, statusCount, statusMap, summaryLine, verifyStopped } from './delivery'
 
-  let { record, piece, archived = false, reviewShown = false, when, onchanged, decision = $bindable() }: {
+  let { record, piece, archived = false, reviewShown = false, policy, when, onchanged, decision = $bindable() }: {
     record: GafferOutcome
     piece: GafferOutcomeSession
     /** An archived outcome is read, never changed. */
     archived?: boolean
     /** The address or a button asked for this review: it is read at once, whatever the pipeline's state. */
     reviewShown?: boolean
+    /** The project's delivery policy as the page last read it: the review is read again when it changes. */
+    policy?: string
     when: (at: number) => string
     /** Something was recorded: the page reads the outcomes again. */
     onchanged?: () => void | Promise<void>
@@ -39,7 +41,7 @@
   async function load() {
     controller?.abort()
     const mine = ++generation, mind = controller = new AbortController()
-    reading = true; readError = ''
+    reading = true; readError = ''; changed = false
     try {
       const next = await getGafferDelivery(record, piece.key, AbortSignal.any([mind.signal, AbortSignal.timeout(45_000)]))
       if (mine === generation) review = next
@@ -54,14 +56,17 @@
   // by itself after an acceptance); only entering or leaving delivery review does. A change that arrives while the card
   // is reading or writing is remembered and looked at when that ends.
   let stale = false
-  const behind = () => !!review && ((piece.reviewRevision !== undefined && piece.reviewRevision > review.reviewRevision) || (piece.state === 'delivery_review') !== (review.state === 'delivery_review'))
+  const behind = () => !!review && (changed || (piece.reviewRevision !== undefined && piece.reviewRevision > review.reviewRevision) || (piece.state === 'delivery_review') !== (review.state === 'delivery_review'))
   function sync() {
-    if (!review) return
+    if (!review && !reading) return
     if (reading || deciding || saving || addingBusy) { stale = true; return }
     if (behind()) void load()
   }
   function settle() { if (stale && !reading && !deciding && !saving && !addingBusy) { stale = false; sync() } }
   $effect(() => { void piece.reviewRevision; void piece.state; untrack(sync) })
+  // What the project holds a delivery to is weighed in the review, so a change of it reads the review again.
+  let weighed: string | undefined, changed = false
+  $effect(() => { const now = policy; untrack(() => { changed ||= weighed !== undefined && now !== undefined && now !== weighed; weighed = now ?? weighed; sync() }) })
 
   const decideIds = attemptIds(), evidenceIds = attemptIds()
   // What accepting leads to is worked out from the pipeline as it is now: the merge setting can change while the review is open.
@@ -243,7 +248,7 @@
 <section class="delivery" id={anchor} aria-labelledby={`${uid}-title`}>
   <header class="top">
     <h3 id={`${uid}-title`} tabindex="-1" bind:this={heading}>Delivery review</h3>
-    {#if review}<span class="state" data-open={review.open}>{review.open ? 'Waiting for your decision' : review.accepted ? 'Accepted' : 'No decision waiting'}</span>{/if}
+    {#if review}<span class="state" data-open={review.open}>{review.open ? piece.gafferUntil ? 'Waiting for checks' : 'Waiting for your decision' : review.accepted ? 'Accepted' : 'No decision waiting'}</span>{/if}
   </header>
 
   {#if !wanted}
@@ -369,7 +374,7 @@
   p{margin:0;overflow-wrap:anywhere}
   .hint{color:var(--muted);font-size:0.875rem}.warning{color:var(--bad)}.held{color:var(--warn)}
   .top{display:flex;flex-wrap:wrap;align-items:center;gap:4px 12px}
-  h3{margin:0;font:600 1.1rem var(--serif)}h3:focus{outline:none}h3:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+  h3{margin:0;font:600 1.1rem var(--serif)}h3:focus{outline:none}h3:focus-visible{outline:2px solid var(--focus);outline-offset:2px}
   h4{margin:0;font-size:0.95rem}
   .state{padding:2px 10px;border-radius:999px;border:1px solid var(--line-strong);font-size:0.875rem;font-weight:600}
   .state[data-open=true]{border-color:var(--accent);color:var(--accent-text)}
@@ -385,7 +390,7 @@
   .copied{margin-left:6px;font-size:0.875rem;color:var(--muted)}
   .inline{min-height:44px;padding:0 8px;border:0;background:none;color:var(--accent-text);font:600 14px var(--sans);cursor:pointer}
   a{color:var(--accent-text);font-weight:600}
-  .conflict{padding:8px 12px;border:1px solid var(--warn);border-radius:8px;color:var(--ink);background:var(--tint)}
+  .conflict{white-space:pre-line;padding:8px 12px;border:1px solid var(--warn);border-radius:8px;color:var(--ink);background:var(--tint)}
   .done{color:var(--good);font-weight:600}
   .listhead{display:flex;flex-wrap:wrap;align-items:baseline;gap:2px 12px}
   .criteria,.evidence,.decisions{list-style:none;margin:0;padding:0;display:grid;gap:10px;min-width:0}
@@ -400,7 +405,7 @@
   .text{flex:1 1 220px;min-width:0;font-weight:600}
   .evidence{padding-left:12px;border-left:2px solid var(--line-strong);gap:8px}
   .evidence li{display:grid;gap:2px;min-width:0}
-  .evidence li.historical{opacity:.7;border-left:2px dashed var(--line-strong);padding-left:8px;margin-left:-10px}
+  .evidence li.historical{border-left:2px dashed var(--line-strong);padding-left:8px;margin-left:-10px}
   .ev-head{display:flex;flex-wrap:wrap;align-items:baseline;gap:2px 8px}
   .verdict{font-weight:600}.verdict[data-verdict=passed]{color:var(--good)}.verdict[data-verdict=needs_work]{color:var(--bad)}
   .tone{font-weight:600;color:var(--muted)}.tone[data-tone=good]{color:var(--good)}.tone[data-tone=warn]{color:var(--warn)}.tone[data-tone=bad]{color:var(--bad)}
@@ -420,6 +425,6 @@
   .decisions li{padding:8px 12px;border-left:2px solid var(--line-strong);display:grid;gap:2px}
   .closed{display:grid;gap:4px}
   .sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
-  button:focus-visible,a:focus-visible,select:focus-visible,textarea:focus-visible,input:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+  button:focus-visible,a:focus-visible,select:focus-visible,textarea:focus-visible,input:focus-visible{outline:2px solid var(--focus);outline-offset:2px}
   @media (max-width:559px){.buttons .btn{flex:1 1 0}.delivery{padding:12px}}
 </style>

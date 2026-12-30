@@ -15,18 +15,19 @@ import (
 	"github.com/eyupio/reet.sh/internal/sealed"
 	"github.com/eyupio/reet.sh/internal/store"
 	"github.com/eyupio/reet.sh/internal/store/storetest"
+	"github.com/eyupio/reet.sh/internal/terminalproto"
 )
 
 // factoryMCPServer is a controller with remote sessions on and one owner,
 // signed in from a browser.
-func factoryMCPServer(t *testing.T) (*server, *httptest.Server, *http.Client, store.User) {
+func factoryMCPServer(t *testing.T, more ...Option) (*server, *httptest.Server, *http.Client, store.User) {
 	t.Helper()
 	st, err := storetest.Open(t)
 	if err != nil {
 		t.Fatal(err)
 	}
 	seal, _ := sealed.NewSealer(strings.Repeat("gaffer-test-", 8), "test")
-	h := New(st, meta.Fetcher{}, "bootstrap", WithAuthMode(AuthAccounts), WithPublicURL("http://localhost:8080"), WithRemoteTerminals(true), WithGafferProviders(seal))
+	h := New(st, meta.Fetcher{}, "bootstrap", append([]Option{WithAuthMode(AuthAccounts), WithPublicURL("http://localhost:8080"), WithRemoteTerminals(true), WithGafferProviders(seal)}, more...)...)
 	srv := httptest.NewServer(h)
 	t.Cleanup(func() { srv.Close(); h.Close(); st.Close() })
 	owner := &http.Client{Jar: mustJar(t)}
@@ -204,5 +205,105 @@ func TestMCPMergeApprovalIsAllowedOnlyFromASignedInBrowser(t *testing.T) {
 	mcpJSON(t, owner, srv, "POST", "/api/v2/mcp/browser/call", map[string]any{"name": "reet_approve_pipeline_merge", "arguments": args}, 200)
 	if !factoryMergeApproved(t, s, user.ID, page.ID) {
 		t.Fatal("the browser's approval was not recorded")
+	}
+}
+
+// Making a pipeline wait does not withdraw an approval already given, and the answer says so instead of claiming it.
+func TestMCPWaitDoesNotClaimToWithdrawAnApproval(t *testing.T) {
+	t.Parallel()
+	m := newCrewMachine(t)
+	s, user := m.s, m.user
+	bearer := mcpAccess{User: user, Connection: store.MCPConnection{ID: 2, Name: "manager", Scope: "write", Kind: "bearer"}}
+	const stands, off, runs = "this merge was already approved", "It no longer merges by itself", "its merge has started, or may have, and waiting does not stop it. Once it runs, sending the pipeline back does"
+	sessions := map[string]string{"stopped before it started": runningStageSession(t, m, strings.Repeat("c", 32)), "started, not followed yet": runningStageSession(t, m, strings.Repeat("d", 32)), "not followed, still running": runningStageSession(t, m, strings.Repeat("f", 32)), "not followed, ended": runningStageSession(t, m, strings.Repeat("e", 32))}
+	caps, err := s.st.RemoteCapabilitiesFor(user.ID, m.agent)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = s.st.ObserveTerminalStateFor(user.ID, m.agent, sessions["not followed, ended"], caps.Generation, terminalproto.Exited, nil); err != nil {
+		t.Fatal(err)
+	}
+	id := 0
+	for name, c := range map[string]struct {
+		state          string
+		approved, auto bool
+		applied        bool
+		says, not      []string
+	}{
+		"approved, launch not answered":  {"unfollowed", true, false, false, []string{"Nothing was changed: ", stands}, []string{off}},
+		"approved":                       {"starting", true, false, false, []string{"Nothing was changed: ", stands}, []string{off}},
+		"approved and merging by itself": {"starting", true, true, true, []string{off, stands}, []string{"Nothing was changed"}},
+		"merging by itself":              {"starting", false, true, true, nil, []string{off, stands}},
+		"approved, then stopped":         {"cancelled", true, false, true, nil, []string{off, stands}},
+		"started by itself":              {"following", false, true, true, []string{off, runs}, []string{"Nothing was changed", stands}},
+		"started by itself, asked again": {"following", false, false, false, []string{"Nothing was changed: ", runs}, []string{off, stands}},
+		"started, not followed yet":      {"starting", false, true, true, []string{off, runs}, []string{"Nothing was changed", stands}},
+		"asked for, not answered":        {"starting", false, true, true, []string{off, runs}, []string{"Nothing was changed", stands}},
+		"not answered, and given up":     {"failed", false, false, false, []string{"Nothing was changed: ", runs}, []string{off, stands}},
+		"not followed, still running":    {"unfollowed", false, false, false, []string{"Nothing was changed: ", runs}, []string{off, stands}},
+		"stopped before it started":      {"unfollowed", false, false, true, nil, []string{off, runs}},
+		"not followed, ended":            {"unfollowed", false, false, true, nil, []string{off, runs}},
+	} {
+		id++
+		o := factoryRecord(t, s, user.ID, fmt.Sprintf("%x", id), c.state, func(p *store.GafferOutcomeSession) {
+			p.Stage, p.UpdatedAt, p.MergeApproved, p.AutoMerge = 1, 5000, c.approved, c.auto
+			if strings.Contains(name, "not answered") {
+				p.UnsureRequest = strings.Repeat("7", 32)
+			}
+			p.SessionID = sessions[name]
+			if name != "stopped before it started" { // that one is the session of the stage before
+				p.Stages[1].SessionID = p.SessionID
+			}
+		})
+		// A pipeline is starting only in an outcome that is, and only three may be: each is settled again below.
+		becomes := func(state string) {
+			t.Helper()
+			now, err := s.st.GafferOutcomeFor(user.ID, o.ID)
+			if err == nil {
+				_, err = s.st.UpdateGafferOutcomeFor(user.ID, o.ID, now.Revision, func(o *store.GafferOutcome) bool { o.State = state; return true })
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+		}
+		if c.state == "starting" {
+			becomes("starting")
+		}
+		out, err := s.executeMCPFactory(context.Background(), bearer, "reet_set_pipeline_merge", map[string]any{"outcome_id": o.ID, "pipeline": "a"})
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		note := out["note"].(string)
+		for _, want := range c.says {
+			if !strings.Contains(note, want) {
+				t.Errorf("%s: %q does not say %q", name, note, want)
+			}
+		}
+		for _, not := range c.not {
+			if strings.Contains(note, not) {
+				t.Errorf("%s: %q says %q", name, note, not)
+			}
+		}
+		now, err := s.st.GafferOutcomeFor(user.ID, o.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if p := now.Sessions[0]; out["applied"] != c.applied || p.MergeApproved != c.approved || p.AutoMerge {
+			t.Errorf("%s: applied %v, pipeline %+v", name, out["applied"], p)
+		}
+		events, err := s.st.ListEvents(100, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		logged := 0
+		for _, e := range events {
+			if e.Action == "mcp-factory-control" && strings.Contains(e.Detail, o.ID) {
+				logged++
+			}
+		}
+		if logged != map[bool]int{true: 1}[c.applied] {
+			t.Errorf("%s: logged %d times", name, logged)
+		}
+		becomes("settled")
 	}
 }

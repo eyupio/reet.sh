@@ -154,13 +154,13 @@ try {
     const title = screen(page).locator('.title')
     const titleBox = await title.boundingBox(), headBox = await screen(page).locator('.head').boundingBox()
     expect(titleBox.width).toBeGreaterThan(headBox.width * 0.6)
-    // Each project's header in the panel is one line, its name shortened, its count and buttons level with it.
+    // Each project's header in the panel is one line, its name shortened, its buttons (and its count, while folded) level with it.
     const panel = page.locator('#terminal-sessions')
     await expect(panel).toBeVisible()
     for (const header of await panel.locator('.session-group.tree h2').all()) {
       const box = await header.boundingBox()
       expect(box.height, await header.innerText()).toBeLessThanOrEqual(48)
-      const marks = await header.locator(':scope > small, :scope > button').evaluateAll(nodes => nodes.map(n => { const r = n.getBoundingClientRect(); return Math.round(r.top + r.height / 2) }))
+      const marks = await header.locator(':scope > small:visible, :scope > button').evaluateAll(nodes => nodes.map(n => { const r = n.getBoundingClientRect(); return Math.round(r.top + r.height / 2) }))
       expect(Math.max(...marks) - Math.min(...marks)).toBeLessThanOrEqual(2)
     }
     expect(await panel.locator('.fold-title', { hasText: 'Storefront and checkout' }).evaluate(e => getComputedStyle(e).whiteSpace)).toBe('nowrap')

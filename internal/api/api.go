@@ -42,11 +42,17 @@ type server struct {
 	// vmWakes holds a one-place channel for each kept VM being started again, by its agent id: its lock, which a
 	// waiter can leave when its own context ends.
 	vmWakes sync.Map
-	st      *store.Store
-	f       meta.Fetcher
-	token   string
-	version string
-	commit  string
+	// folderRemoteNudge wakes the worker for a project just added or moved.
+	folderRemoteNudge chan struct{}
+	// autoPrunes holds, for each machine whose branches are being cleaned up after a worktree went, the repositories still
+	// to do. A machine answers one such request at a time.
+	autoPruneMu sync.Mutex
+	autoPrunes  map[string][]string
+	st          *store.Store
+	f           meta.Fetcher
+	token       string
+	version     string
+	commit      string
 	// mcpAPI is the API handler reet's own tools are run against, for Gaffer.
 	mcpAPI         http.Handler
 	debug          bool
@@ -145,6 +151,8 @@ type server struct {
 	clones repoClones
 	// The server's own starts of agent sessions (session_starts.go).
 	sessionStarts sessionStarts
+	// issues is how the last read of each project's GitHub issues went.
+	issues issueReads
 	// One lock per draft serializes start/recovery of one backlog request.
 	backlogStarts keyedLocks
 	// Session cleanup after a confirmed close (session_isolation.go).
@@ -286,6 +294,8 @@ func newServer(st *store.Store, f meta.Fetcher, token string, opts ...Option) *s
 		s.sso.UseStoredBehaviour(st, log.Printf)
 	}
 	s.gafferProviders = gaffer.New(st, s.gafferSealer)
+	s.folderRemoteNudge = make(chan struct{}, 1)
+	s.issues = issueReads{last: map[string]issueRead{}, nudge: make(chan struct{}, 1), ready: make(chan struct{})}
 	if s.authMode == AuthToken || s.authMode == AuthNone {
 		if id, err := st.DefaultOwner(); err == nil {
 			if u, ok, err := st.UserByID(id); err == nil && ok {
@@ -337,11 +347,15 @@ func newServer(st *store.Store, f meta.Fetcher, token string, opts ...Option) *s
 	// clone, once nothing uses them and nothing would be lost.
 	s.workers.Add(1)
 	go func() { defer s.workers.Done(); s.temporaryProjectWorker() }()
+	// GitHub issues that wait on the Factory page.
+	s.workers.Add(1)
+	go func() { defer s.workers.Done(); s.issueWorker() }()
 	// Devices that asked to hear when a session needs their person.
 	s.workers.Add(1)
 	go func() { defer s.workers.Done(); s.pushWorker() }()
 	s.terminals.OnSessionClosed(s.onSessionClosed)
 	s.terminals.OnSessionStart(s.startUnlessRemoving)
+	s.terminals.OnChatReattach(s.reattachIsolationRefusal)
 	s.terminals.OnPeerReady(s.onPeerReady)
 	s.terminals.OnSessionBase(s.recordSessionBase)
 	s.runs = s.newProjectRuns()

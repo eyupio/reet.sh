@@ -194,13 +194,13 @@ func TestUsePathwayRefusals(t *testing.T) {
 // Review Focus 3: work under way keeps the stages it was started with.
 func TestRunningWorkKeepsItsStages(t *testing.T) {
 	r, p := usePathwayRig(t, true)
+	r.alsoRuns(t, effortCaps(true), "claude")
 	r.s.StartGoalSupervisor()
 	in := r.in
 	in.Sessions = []OutcomeSession{{Title: "Logs", Prompt: "Tidy the logs."}}
 	if err := r.s.UsePathway(r.p.UserID, p.ID, in.Sessions, skillsAt(map[string]string{"a": "1", "b": "2"})); err != nil {
 		t.Fatal(err)
 	}
-	// The agent stage names claude, which this machine's fake does not run; the order is what is under test.
 	created, err := r.s.CreateOutcome(r.p.UserID, in)
 	if err != nil {
 		t.Fatal(err)

@@ -13,7 +13,7 @@ import (
 func (s *server) groups(w http.ResponseWriter, r *http.Request) {
 	groups, err := s.st.GroupsFor(s.uid(r), s.role(r))
 	if err != nil {
-		writeErr(w, 500, err.Error())
+		writeFault(w, "could not read the teams", err)
 		return
 	}
 	writeJSON(w, 200, map[string]any{"groups": groups})
@@ -96,7 +96,7 @@ func (s *server) community(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.Header().Set("Cache-Control", "no-store")
-	writeJSON(w, 200, map[string]any{"lists": lists, "skills": skills})
+	writeJSON(w, 200, map[string]any{"lists": lists, "skills": withBuiltins(skills, builtinCatalogue(r))})
 }
 
 func (s *server) updateGroup(w http.ResponseWriter, r *http.Request) {

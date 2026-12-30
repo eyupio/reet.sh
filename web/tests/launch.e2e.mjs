@@ -583,6 +583,44 @@ try {
   await context.close()
  }
 
+ // A project that does not allow YOLO: the reason is where the account's is, for one project or as one of several, and Ask me
+ // still starts there. YOLO chosen before the setting came on holds Start, says why, and gives way to Ask me.
+ if (run('a project that does not allow YOLO')) {
+  const why = 'Site does not allow YOLO.', site = {...fprojects()[2], noYolo:true}
+  const yolo = page => bar(page).getByRole('radiogroup',{name:'Approvals'}).getByRole('radio',{name:'YOLO'})
+  const desk = await launch({projects:[fprojects()[0], fprojects()[1], site]}), page = desk.page
+  await page.goto(`${base}/?project=fp3`); await openQuick(page)
+  await pick(page,'Agent','Cline')
+  await expect(yolo(page)).toBeDisabled()
+  await expect(yolo(page)).toHaveAccessibleDescription(why)
+  await expect(bar(page).locator('label', {hasText:'YOLO'})).toHaveAttribute('title', why)
+  await expect(startButton(page)).toBeEnabled()
+  if (process.env.REET_SHOTS) await page.screenshot({path:`${process.env.REET_SHOTS}/no-yolo-bar-1440-light.png`})
+  await pick(page,'Project',/^Store rewrite/)
+  await yolo(page).click()
+  await page.getByRole('alertdialog',{name:'Turn on YOLO for this launch?'}).getByRole('button',{name:'Turn on YOLO'}).click()
+  await expect(yolo(page)).toBeChecked()
+  desk.box.projects = [{...fprojects()[0], noYolo:true}, fprojects()[1], site]
+  await page.evaluate(() => window.dispatchEvent(new Event('online')))
+  await expect(bar(page).getByRole('status').filter({hasText:'Store rewrite does not allow YOLO.'})).toBeVisible({timeout:20000})
+  await expect(startButton(page)).toBeDisabled()
+  if (process.env.REET_SHOTS) await page.screenshot({path:`${process.env.REET_SHOTS}/no-yolo-bar-held-1440-light.png`})
+  await bar(page).getByRole('radio',{name:'Ask me'}).check()
+  await expect(bar(page).getByRole('status')).not.toContainText('YOLO')
+  await startButton(page).click()
+  await expect.poll(() => desk.box.posts.length).toBe(1)
+  expect(desk.box.posts[0]).not.toHaveProperty('yolo')
+  expect(desk.errors).toEqual([])
+  await desk.context.close()
+  const phone = await launch({width:390, height:844, touch:true, theme:'dark', projects:[fprojects()[0], fprojects()[1], site]})
+  await phone.page.goto(`${base}/?projects=fp1,fp3`); await openQuick(phone.page)
+  await bar(phone.page).getByRole('button',{name:'Change',exact:true}).click()
+  await expect(phone.page.getByRole('dialog',{name:'Change the launch'}).getByText(why,{exact:true})).toBeVisible()
+  if (process.env.REET_SHOTS) await phone.page.screenshot({path:`${process.env.REET_SHOTS}/no-yolo-bar-390-dark.png`})
+  expect(phone.errors).toEqual([])
+  await phone.context.close()
+ }
+
  // YOLO confirms before the control moves, sends the flag once, and is back on Ask me after the start.
  if (run('YOLO confirms and starts')) {
   const {context,page,errors,box} = await launch()
@@ -1673,6 +1711,20 @@ try {
   expect(box.posts[0].effort).toBeUndefined()
   expect(errors).toEqual([])
   await context.close()
+ }
+
+ if (run('a machine with no microVM place left is said before Start')) {
+  const at = running => ({'/api/v2/terminal/machines': () => ({machines:[{agentId:'a1',host:'studio',ready:true,serverEnabled:true,capabilities:caps({vmMake:true, vmEnd:true, vmHost:{maxVMs:2,cpus:2,memoryMiB:4096,diskGiB:20,signIns:['GH_TOKEN'],running}})}]})})
+  const projects = [fproject('fp1','Store rewrite','a1','/home/dev/store',{remote:'acme/store'}), fproject('fp3','Site','a1','/home/dev/site',{remote:'acme/site',position:2})]
+  for (const [running, chosen, line] of [[2,'fp1','so another cannot start'],[1,'fp1,fp3','so 2 more cannot start'],[1,'fp1','']]) {
+   const {context,page,errors} = await launch({projects, routes:at(running)})
+   await page.goto(`${base}/?projects=${chosen}`); await openQuick(page)
+   await expect.poll(() => sentenceText(page)).toContain('in a reet microVM')
+   if (line) await expect(bar(page).locator('.status')).toContainText(`studio is running ${running} of 2 reet microVMs, ${line}. End one, or raise the limit on Machines.`)
+   else await expect(bar(page).locator('.status')).not.toContainText('cannot start')
+   expect(errors).toEqual([])
+   await context.close()
+  }
  }
 
  if (run('two projects start in two microVMs')) {

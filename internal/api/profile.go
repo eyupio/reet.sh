@@ -31,12 +31,12 @@ func (s *server) profileGet(w http.ResponseWriter, r *http.Request) {
 	user := s.currentUser(r)
 	profile, err := s.st.ProfileFor(user.ID)
 	if err != nil {
-		writeErr(w, 500, err.Error())
+		writeFault(w, "could not read your profile", err)
 		return
 	}
 	sessions, err := s.st.SessionsFor(user.ID)
 	if err != nil {
-		writeErr(w, 500, err.Error())
+		writeFault(w, "could not read the sessions", err)
 		return
 	}
 	writeJSON(w, 200, map[string]any{
@@ -130,7 +130,7 @@ func (s *server) profileSave(w http.ResponseWriter, r *http.Request) {
 	}
 	profile, err := s.st.ProfileFor(user.ID)
 	if err != nil {
-		writeErr(w, 500, err.Error())
+		writeFault(w, "could not read your profile", err)
 		return
 	}
 	before := profile
@@ -317,18 +317,14 @@ func (s *server) profileSave(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	// Nothing is refused from here on, so the name and the profile are saved together.
-	if name != user.Name {
-		if err := s.st.UpdateUserName(user.ID, name); err != nil {
-			writeErr(w, 500, err.Error())
-			return
-		}
-		detail["name"] = name
-	}
 	// PlanLimits is accepted from an older web bundle and changes nothing:
 	// plan limits are read for every account.
-	if err := s.st.SaveProfileFor(user.ID, profile); err != nil {
-		writeErr(w, 500, err.Error())
+	if err := s.st.SaveNameAndProfileFor(user.ID, name, profile); err != nil {
+		writeFault(w, "could not save your profile", err)
 		return
+	}
+	if name != user.Name {
+		detail["name"] = name
 	}
 	if saved, err := s.st.ProfileFor(user.ID); err == nil {
 		profile = saved
@@ -394,18 +390,19 @@ func (s *server) profilePassword(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 500, "could not change the password")
 		return
 	}
-	if err := s.st.SetUserPasswordKeep(user.ID, hash); err != nil {
-		writeErr(w, 500, err.Error())
-		return
-	}
-	// This browser gets a fresh session and every other one ends, so a
-	// password change really does put a stranger out.
+	// This browser gets a fresh session and every other one ends with the
+	// change, so a password change really does put a stranger out.
 	token, err := s.newSessionFor(w, r, user)
 	if err != nil {
-		writeErr(w, 500, "the password changed but a new session could not be started")
+		writeFault(w, "could not change the password", err)
 		return
 	}
-	_, _ = s.st.DeleteOtherSessions(user.ID, auth.HashToken(token))
+	ended, err := s.st.SetUserPasswordKeep(user.ID, hash, auth.HashToken(token))
+	if err != nil {
+		writeFault(w, "could not change the password", err)
+		return
+	}
+	s.endSessions(ended)
 	// API tokens and MCP connections stay: machines sync with a token, and a
 	// routine change must not cut them off. A reset by email link revokes them.
 	s.event(user.ID, eventSource(r), "password-change", "", map[string]any{"name": user.Name})
@@ -444,7 +441,7 @@ func (s *server) profileSessions(w http.ResponseWriter, r *http.Request) {
 	user := s.currentUser(r)
 	sessions, err := s.st.SessionsFor(user.ID)
 	if err != nil {
-		writeErr(w, 500, err.Error())
+		writeFault(w, "could not read the sessions", err)
 		return
 	}
 	current := ""
@@ -474,9 +471,10 @@ func (s *server) profileEndSession(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err != nil {
-		writeErr(w, 500, err.Error())
+		writeFault(w, "could not change that session", err)
 		return
 	}
+	s.endSessions([]string{id})
 	s.event(user.ID, eventSource(r), "session-end", "", map[string]any{"session": id})
 	w.WriteHeader(http.StatusNoContent)
 }
@@ -488,13 +486,14 @@ func (s *server) profileEndOtherSessions(w http.ResponseWriter, r *http.Request)
 		writeErr(w, 400, "this request carries no session to keep")
 		return
 	}
-	n, err := s.st.DeleteOtherSessions(user.ID, auth.HashToken(c.Value))
+	ended, err := s.st.DeleteOtherSessions(user.ID, auth.HashToken(c.Value))
 	if err != nil {
-		writeErr(w, 500, err.Error())
+		writeFault(w, "could not change the sessions", err)
 		return
 	}
-	s.event(user.ID, eventSource(r), "session-end-others", "", map[string]any{"ended": n})
-	writeJSON(w, 200, map[string]any{"ended": n})
+	s.endSessions(ended)
+	s.event(user.ID, eventSource(r), "session-end-others", "", map[string]any{"ended": len(ended)})
+	writeJSON(w, 200, map[string]any{"ended": len(ended)})
 }
 
 func (s *server) profileActivity(w http.ResponseWriter, r *http.Request) {
@@ -508,7 +507,7 @@ func (s *server) profileActivity(w http.ResponseWriter, r *http.Request) {
 	}
 	events, err := s.st.ListEventsFor(s.uid(r), limit, "")
 	if err != nil {
-		writeErr(w, 500, err.Error())
+		writeFault(w, "could not read the activity", err)
 		return
 	}
 	writeJSON(w, 200, map[string]any{"events": events})

@@ -82,3 +82,17 @@ func (r *agentReq) handleRepoList() error {
 			return listRepos(ctx, terminalhost.ExecGH, terminalhost.ExecGHList)
 		})
 }
+
+func (r *agentReq) handleRepoIssues(op *terminalproto.RepoIssues) error {
+	callCtx, opts := r.callCtx, r.opts
+	if !allowed(opts.Consent) {
+		r.reply.Body = terminalproto.RepoIssuesResult{Reason: terminalproto.RepoListDenied}
+		return r.send(callCtx, r.reply)
+	}
+	req := *op
+	return r.aside(callCtx, r.reply, r.repoIssuesSlot, &repoIssuesRunning, repoListAnswerAfter,
+		terminalproto.RepoIssuesResult{Reason: terminalproto.RepoListBusy}, terminalproto.RepoIssuesResult{Reason: terminalproto.RepoListTimedOut},
+		func(ctx context.Context) terminalproto.Body {
+			return readIssues(ctx, req, terminalhost.ExecGH, terminalhost.ExecGHList)
+		})
+}

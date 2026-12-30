@@ -39,7 +39,7 @@ func TestALockedMachineDoesNotRestoreItsChats(t *testing.T) {
 		starts.Add(1)
 		return &fakeChat{done: make(chan struct{}, 1), closed: make(chan struct{})}, nil
 	}
-	sup.resumePersisted()
+	sup.resumePersisted(sup.queueChats())
 	if starts.Load() != 0 {
 		t.Fatalf("a locked machine started %d chats on restart", starts.Load())
 	}

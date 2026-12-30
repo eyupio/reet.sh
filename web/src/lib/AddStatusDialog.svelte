@@ -34,7 +34,7 @@
   legend { margin: 0 0 8px; padding: 0; color: var(--muted); font-size: 0.875rem; font-weight: 600; }
   .option { display: flex; align-items: center; gap: 12px; min-height: 44px; padding: 8px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--bg); color: var(--ink); cursor: pointer; box-sizing: border-box; }
   .option:has(input:checked) { border-color: var(--accent); background: var(--tint); }
-  .option:has(input:focus-visible) { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .option:has(input:focus-visible) { outline: 2px solid var(--focus); outline-offset: 2px; }
   input { flex: none; width: 18px; height: 18px; margin: 0; accent-color: var(--accent); }
   .words { display: grid; gap: 2px; min-width: 0; }
   .label { font-weight: 600; }

@@ -4,8 +4,8 @@
 
   /** Where a pipeline's session is opened. */
   export const sessionHref = (record: Outcome, id: string) => `/sessions?agent=${encodeURIComponent(record.agentId)}&session=${encodeURIComponent(id)}`
-  /** Whether a pipeline merges by itself: a YOLO pipeline only once that was confirmed for YOLO. */
-  export const mergesByItself = (record: Outcome, piece: GafferOutcomeSession) => !!piece.autoMerge && (!record.yolo || !!piece.yoloMergeOk)
+  /** Whether a pipeline merges by itself: on YOLO only where the yes to YOLO covered it, and never where its merge stage is set to ask. */
+  export const mergesByItself = (record: Outcome, piece: GafferOutcomeSession) => !!piece.autoMerge && (!record.yolo || !!piece.yoloMergeOk) && !piece.stages?.some(stage => stage.kind === 'merge' && stage.stageMode === 'ask')
   /** An objective can run to paragraphs; a title or a notice names it in a line. */
   export const short = shortObjective
   /** What running a stage again does while its session is still open, said before the person confirms it. */
@@ -27,8 +27,8 @@
   // what changed is said through `onchanged`, and what happened through `onnotice`. A choice that was carried out also
   // tells the app's attention read (the bell, the title), while `busy` is still set, so a page that listens and shares
   // `busy` can leave that signal to its own `onchanged`.
-  import { approveGafferMerge, checkGafferPipelineLaunch, queueGafferPipeline, controlGafferGoal, getGafferGoal, getGafferSettings, moveGafferPipelineOn, recoverGafferPipeline, restartGafferPipeline, retryGafferPipeline, setGafferOutcomeAutomation, setupGafferGoal, stopFollowingGafferOutcome, tellGafferPipelineAgent, type GafferGoalOverview, type GafferGoalView } from '../api'
-  import { controllerPrompt, heldStops, sessionLost, stageInSentence, stageKey, withTask } from '../gafferOutcome'
+  import { approveGafferMerge, checkGafferPipelineLaunch, queueGafferPipeline, controlGafferGoal, getGafferGoal, getGafferSettings, moveGafferPipelineOn, recoverGafferPipeline, restartGafferPipeline, retryGafferPipeline, setGafferOutcomeAutomation, setGafferOutcomeYolo, setGafferStageMode, setupGafferGoal, stopFollowingGafferOutcome, tellGafferPipelineAgent, type GafferGoalOverview, type GafferGoalView } from '../api'
+  import { controllerPrompt, heldStops, sessionLost, stageInSentence, stageKey, stageOnYolo, withTask } from '../gafferOutcome'
   import { copyText } from '../clipboard'
   import { toolName } from '../agentLaunch'
   import { signalAttentionChanged } from '../attentionSignal'
@@ -40,7 +40,7 @@
   import PipelineNote from './PipelineNote.svelte'
   import RecoverWorker from './RecoverWorker.svelte'
 
-  let { userId = 0, timeZone = '', dateFormat = 'locale', goals, busy = $bindable(false), latest = record => record, onchanged, onnotice }: {
+  let { userId = 0, timeZone = '', dateFormat = 'locale', goals, busy = $bindable(false), latest = record => record, notice = '', onchanged, onnotice }: {
     userId?: number
     timeZone?: string
     dateFormat?: string
@@ -50,6 +50,8 @@
     busy?: boolean
     /** The newest read of an outcome, so an action is sent against its current revision. */
     latest?: (record: Outcome) => Outcome
+    /** The notice the page shows now, so that one that no longer holds is cleared and no other is. */
+    notice?: string
     /** Something was done or a dialog closed: the page reads again. */
     onchanged: () => void | Promise<void>
     /** What an action did, or with `bad`, why it did not. An empty text clears the last one. */
@@ -90,6 +92,7 @@
     else if (choice.id === 'replace-worker') replacing = { record, piece }
     else if (choice.id === 'restart' && piece.state === 'following' && piece.sessionId && !sessionLost(piece)) restarting = { record, piece }
     else if (choice.id === 'restart' || choice.id === 'backup') void retry(record, piece, choice.id === 'backup')
+    else if (choice.id === 'ask-me') void askMe(record, piece)
     else if (choice.id === 'check-launch') void checkLaunch(record, piece)
     else if (choice.id === 'start-anyway' || choice.id === 'start-next' || choice.id === 'stop-waiting') void queue(record, piece, choice.id)
     else if (choice.id === 'follow-again') void retry(record, piece, false, false, true)
@@ -147,7 +150,7 @@
     try {
       const after = (await checkGafferPipelineLaunch(latest(record), piece.key)).sessions.find(p => p.key === piece.key)
       signalAttentionChanged()
-      onnotice(after && (after.state === 'failed' || after.state === 'unfollowed') ? `“${piece.title}”: ${after.note}` : `“${piece.title}” did start. Gaffer is following it.`)
+      onnotice(after && ['failed', 'unfollowed', 'cancelled'].includes(after.state) ? `“${piece.title}”: ${after.note}` : `“${piece.title}” did start. Gaffer is following it.`)
     } catch (e) { fail(e, 'The machine was not checked.') }
     busy = false
     await onchanged()
@@ -158,7 +161,7 @@
     if (busy) return
     busy = true; onnotice('')
     const [send, done, failed] = ({
-      'start-anyway': ['start', 'no longer waits for another pipeline.', 'The pipeline was not started.'],
+      'start-anyway': ['start', piece.place === 'plan' ? 'no longer waits for its plan to reset.' : 'no longer waits for another pipeline.', 'The pipeline was not started.'],
       'start-next': ['next', 'starts next, after work that has already begun.', 'The pipeline was not moved.'],
       'stop-waiting': ['stop', 'was stopped before it started.', 'The pipeline was not stopped.'],
     } as const)[choice]
@@ -194,13 +197,48 @@
     if (busy) return
     busy = true; onnotice('')
     try {
-      if (backup && piece.sessionId) await recoverGafferPipeline(latest(record), piece.key, piece.sessionId)
+      if (backup && piece.sessionId) await recoverGafferPipeline(latest(record), piece.key, piece.sessionId, { backup: piece.stages?.[piece.stage ?? 0]?.nextUsageBackup })
       else if (end && piece.sessionId) await restartGafferPipeline(latest(record), piece.key, piece.sessionId)
       else await retryGafferPipeline(latest(record), piece.key)
       signalAttentionChanged()
       onnotice(backup ? 'Gaffer is continuing this stage on its backup.' : end ? `Running “${piece.title}” again in a new session. The old one is ending.` : follow ? `Following “${piece.title}” again.` : `Trying “${piece.title}” again.`)
     }
     catch (e) { fail(e, 'That pipeline was not tried again.') }
+    busy = false
+    await onchanged()
+  }
+  // A stage refused on YOLO, by its project or Settings, goes on asking the person: it is put on Ask me, then tried again. What the first
+  // step answered is kept, so a second press after the second one failed only tries again.
+  let asking: Outcome | null = null
+  async function askMe(record: Outcome, piece: GafferOutcomeSession) {
+    if (busy) return
+    busy = true; onnotice('')
+    let now = latest(record), done = '', left = ''
+    if (asking?.id === now.id && asking.revision > now.revision) now = asking
+    try {
+      const row = now.sessions.find(item => item.key === piece.key) ?? piece, at = row.stage ?? 0, stage = row.stages?.[at]
+      if (stageOnYolo(now, stage)) {
+        if (stage) {
+          // Its own Ask me, also where the run asks: a merge stage that follows the run can still merge by itself.
+          const answer = await setGafferStageMode(now, piece.key, at, 'ask')
+          now = answer.outcome
+        } else {
+          const answer = await setGafferOutcomeYolo(now, false)
+          now = answer.outcome
+          if (answer.notSwitched.length) left = ` The session in hand for ${answer.notSwitched.map(title => `“${title}”`).join(', ')} could not be switched and keeps its own setting.`
+        }
+        asking = now
+      }
+      done = stage ? `“${piece.title}” now asks you at this stage.${stage.kind === 'merge' ? ' The merge waits for you.' : ''}` : `This whole run now asks you.${left}`
+      await retryGafferPipeline(now, piece.key)
+      signalAttentionChanged()
+      onnotice(`${done} Trying it again.`)
+    } catch (e) {
+      const why = e instanceof Error ? e.message : ''
+      onnotice(!done ? `Nothing was started. ${why || 'It could not be put on Ask me.'}`
+        : mayHaveArrived(e) ? `${done} reet did not hear whether it was tried again. If it still says it stopped, press Try again.`
+        : `${done} It was not tried again. ${why}`, true)
+    }
     busy = false
     await onchanged()
   }
@@ -229,15 +267,25 @@
   }
   // An approval whose answer was lost keeps its request ID, so approving the same pipeline again is recorded once.
   const mergeIds = attemptIds()
+  // What the approval's notice says holds until the merge is refused or done.
+  let approved = $state<{ text: string; record: Outcome; key: string } | null>(null) // `record` as the approval left it
+  $effect(() => {
+    if (!approved || notice !== approved.text) return
+    const now = latest(approved.record), piece = now.sessions.find(p => p.key === approved!.key)
+    // The page's record may still be the one from before the approval: a read can fail or be overtaken.
+    if (now.revision < approved.record.revision) return
+    if (!piece?.mergeApproved || ['done', 'failed', 'unfollowed', 'cancelled'].includes(piece.state)) { approved = null; onnotice('') }
+  })
   async function approve() {
     if (!merging || busy) return
     const { record, piece } = merging
     busy = true; onnotice('')
     try {
-      await approveGafferMerge(latest(record), piece.key, mergeIds.idFor(`${record.id}:${piece.key}`))
+      const after = await approveGafferMerge(latest(record), piece.key, mergeIds.idFor(`${record.id}:${piece.key}`))
       mergeIds.clear()
       signalAttentionChanged()
-      onnotice(`Merge approved for “${piece.title}”. Its agent merges once every check passes, no review thread is open and there are no conflicts.`)
+      const text = `Merge approved for “${piece.title}”. Its agent merges once every check passes, no review thread is open and there are no conflicts.`
+      onnotice(text); approved = { text, record: after, key: piece.key }
     } catch (e) {
       if (!mayHaveArrived(e)) { mergeIds.clear(); fail(e, 'The merge was not approved.') }
       else onnotice(`${e instanceof Error && e.message ? e.message : 'No answer came back.'} The merge approval for “${piece.title}” may not have arrived. Approving again is safe: it is recorded once.`, true)
@@ -296,7 +344,7 @@
 {#if releasing}<ConfirmDialog title={`Stop following “${short(releasing.objective)}”?`} body="Gaffer and the controller stop looking after every unfinished pipeline in this outcome and start nothing more for it. Sessions that still exist keep running, and nothing is merged or closed. Use this when a session was lost or removed, or the work is no longer wanted; you can then archive or delete the outcome." confirmLabel="Stop following" oncancel={() => releasing = null} onconfirm={() => releasing && void stopFollowing(releasing)}/>{/if}
 {#if moving}{@const inHand = moving.piece.stages?.[moving.piece.stage ?? 0]}{@const at = stageInSentence(inHand ?? { kind: '' })}{@const heldNow = inHand?.agentState === 'background'}{@const nextStage = moving.piece.stages?.[(moving.piece.stage ?? 0) + 1]}{@const next = nextStage?.kind ?? ''}{@const nextName = nextStage ? stageInSentence(nextStage) : ''}<ConfirmDialog title={next ? `Move “${moving.piece.title}” on to ${nextName}?` : `Finish the ${at} stage of “${moving.piece.title}”?`} body={`${heldNow ? `${heldStops(toolName(inHand?.tool ?? ''), inHand?.agentHeldSince, Date.now())} ` : ''}This is your call: the ${at} stage is closed as it stands, without waiting for Gaffer to find it done${next ? `, and the controller starts the ${nextName} stage with Gaffer’s last review as its handover` : ''}. ${next === 'merge' && !mergesByItself(moving.record, moving.piece) ? 'It then stops at Ready to merge and waits for you.' : next === 'merge' ? 'This pipeline merges by itself once every check passes.' : 'Nothing is merged by this.'}`} confirmLabel={next ? 'Move on' : 'Finish stage'} oncancel={() => moving = null} onconfirm={() => void moveOn()}/>{/if}
 {#if telling}<PipelineNote title={`Tell the agent of “${telling.piece.title}”`} intro="Your words go to this pipeline’s working agent for its next turn, exactly as you write them. It cannot interrupt the agent or answer an approval." label="Instruction" placeholder="Write the plan as text now: files, approach, risks. Change no code." initial={tellStart} confirmLabel="Send to the agent" {busy} error={dialogError} oncancel={() => telling = null} onconfirm={text => void tell(text)}/>{/if}
-{#if merging}<ConfirmDialog title={`Merge “${merging.piece.title}”?`} body="This tells the pipeline’s agent to merge its pull request once every check passes, no review thread is open and there are no conflicts. If any of those is not true it fixes that first or brings it back to you. A merge cannot be undone from here." confirmLabel="Approve merge" oncancel={() => merging = null} onconfirm={() => void approve()}/>{/if}
+{#if merging}<ConfirmDialog title={`Merge “${merging.piece.title}”?`} body="This tells the pipeline’s agent to merge its pull request once every check passes, no review thread is open and there are no conflicts. If any of those is not true, that is put right first or brought back to you. A merge cannot be undone from here." confirmLabel="Approve merge" oncancel={() => merging = null} onconfirm={() => void approve()}/>{/if}
 {#if managing}<WorkspaceDialog title="Look after this session" onclose={() => { managing = null; void onchanged() }}><GafferGoal id={managing.goal.conversationId} sessionId={managing.goal.sessionId} {userId} {timeZone} {dateFormat} {onchanged}/></WorkspaceDialog>{/if}
 
 <style>

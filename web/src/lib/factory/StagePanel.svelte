@@ -8,17 +8,20 @@ import { allModels, chatControls, chatToolName, structuredAgent, terminalMachine
 import { CHAT_AGENTS } from '../catalogue'
 import { reportedEfforts } from '../terminal/launchOptions'
 import { agentOptionLabel, crewEffortChoices, crewModelNote, effortUnion, mergeMachineModels, offeredEfforts } from '../crewChoices'
-import { defaultTier, runModeLabel, stageChoice, stageName, tierLabel } from '../gafferOutcome'
+import { defaultTier, runMode, runModeLabel, stageChoice, stageName, tierLabel } from '../gafferOutcome'
 import { shell } from '../dialogShell'
 import GafferModelSelect from '../GafferModelSelect.svelte'
 import ClineSourceSelect from '../ClineSourceSelect.svelte'
 import type { MachineModels, ModelFavourite } from '../models'
 import { addableStages, stageChangeBlocker, stageRemoveBlocker } from './stageEdit'
+import { mergesByItself } from './PipelineChoices.svelte'
 
-let { record, pipelineKey, at, onchanged, onclose, onrestart, inline = false }: {
+let { record, pipelineKey, at, noYolo = '', onchanged, onclose, onrestart, inline = false }: {
   record: GafferOutcome
   pipelineKey: string
   at: number
+  /** Why YOLO cannot be chosen, from its project or Settings (`yoloRule`); empty when it can. */
+  noYolo?: string
   onchanged?: (outcome: GafferOutcome) => void
   onclose: () => void
   /** Ends the stage in hand's session and runs it again, for a stage whose change waits for its next start. */
@@ -174,14 +177,20 @@ async function remove() {
 let yoloAsked = $state(false)
 $effect(() => { void selected; yoloAsked = false })
 const modeLocked = $derived(!!outcome.archivedAt || stage?.state === 'done')
-async function setMode(mode: '' | 'yolo' | 'ask') {
-  if (!stage || busy || (stage.stageMode ?? '') === mode) return
+// What the stage runs on, whether set here or taken from the run. Choosing what the run already is follows the run.
+// A merge that happens by itself on an Ask me run does not ask, so there Ask me stays a choice to make.
+const mergesAnyway = $derived(stage?.kind === 'merge' && runMode(outcome) === 'ask' && !!piece && mergesByItself(outcome, piece))
+const modeNow = $derived(stage?.stageMode || (mergesAnyway ? '' : runMode(outcome)))
+async function setMode(want: '' | 'yolo' | 'ask') {
+  // On a merge stage Ask me also holds the merge, which following the run does not.
+  const mode = want === runMode(outcome) && !(want === 'ask' && stage?.kind === 'merge') ? '' : want
+  if (!stage || busy || want === modeNow || (stage.stageMode ?? '') === mode) return
   if (mode === 'yolo' && !yoloAsked) { yoloAsked = true; return }
   busy = true; notice = ''; yoloAsked = false
   try {
     const answer = await setGafferStageMode(outcome, pipelineKey, selected, mode)
     outcome = answer.outcome; onchanged?.(answer.outcome)
-    const word = mode === 'yolo' ? 'This stage is on YOLO: its agent acts without asking you, and Gaffer decides when it stops.' : mode === 'ask' ? 'This stage asks you: its agent asks before it acts, and you decide when it stops.' : 'This stage follows the run’s mode again.'
+    const word = mode === 'yolo' ? 'This stage is on YOLO: its agent acts without asking you, and Gaffer decides when it stops.' : mode === 'ask' ? `This stage asks you: its agent asks before it acts, and you decide when it stops.${stage.kind === 'merge' ? ' The merge waits for you.' : ''}` : `This stage follows the run again (${runModeLabel(outcome)}).`
     say(word + (answer.notSwitched ? ' Its running session could not be switched and keeps its old approvals until it next starts.' : ''))
   } catch (e) {
     say(e instanceof Error ? e.message : 'That mode could not be changed.', true)
@@ -210,6 +219,7 @@ function close() { onclose() }
           <div><dt>Effort</dt><dd>{stage.effort || 'The agent’s default'}</dd></div>
           <div><dt>Tier</dt><dd>{tier}</dd></div>
           {#if stage.tierWhy}<div><dt>{stage.tierWhyFrom === 'work-order' ? 'The work order’s reason' : 'Why this tier'}</dt><dd>{stage.tierWhy}</dd></div>{/if}
+          {#if stage.tierHeld}<div><dt>When sent back</dt><dd>{stage.tierHeld}</dd></div>{/if}
           {#if applied}<div><dt>Applied</dt><dd class:low={applied.tone === 'bad'}><strong>{applied.label}.</strong> {applied.text}</dd></div>{/if}
           {#if stage.effortNotOffered}<div><dt>Effort asked</dt><dd>{stage.effortNotOffered} was not offered, so the stage starts on {stage.effort || 'the agent’s default effort'}.</dd></div>{/if}
         </dl>
@@ -219,12 +229,13 @@ function close() { onclose() }
           {#if modeLocked}<p class="note">{stage.stageMode === 'yolo' ? 'YOLO' : stage.stageMode === 'ask' ? 'Ask me' : `Followed the run (${runModeLabel(outcome)})`}</p>
           {:else}
             <div class="modes" role="group" aria-labelledby={`${uid}-mode`}>
-              <button type="button" class="btn quiet" aria-pressed={!stage.stageMode} disabled={busy} onclick={() => void setMode('')}>Follow the run ({runModeLabel(outcome)})</button>
-              <button type="button" class="btn quiet" aria-pressed={stage.stageMode === 'yolo'} disabled={busy} onclick={() => void setMode('yolo')}>YOLO</button>
-              <button type="button" class="btn quiet" aria-pressed={stage.stageMode === 'ask'} disabled={busy} onclick={() => void setMode('ask')}>Ask me</button>
+              <button type="button" class="btn quiet" aria-pressed={modeNow === 'yolo'} disabled={busy || !!noYolo && modeNow !== 'yolo'} aria-describedby={noYolo ? `${uid}-no-yolo` : undefined} onclick={() => void setMode('yolo')}>YOLO</button>
+              <button type="button" class="btn quiet" aria-pressed={modeNow === 'ask'} disabled={busy} onclick={() => void setMode('ask')}>Ask me</button>
             </div>
-            {#if yoloAsked}<div class="confirm" role="group" aria-label="Put this stage on YOLO?">
-              <p class="note">On YOLO this stage’s agent runs commands and changes files without asking you, and Gaffer decides what happens when the stage stops. Merges still wait for you.</p>
+            <p class="note">{#if stage.stageMode}Set for this stage only. <button type="button" class="btn quiet" disabled={busy || !!noYolo && !!outcome.yolo} aria-describedby={noYolo && outcome.yolo ? `${uid}-no-yolo` : undefined} onclick={() => void setMode('')}>Follow the run ({runModeLabel(outcome)})</button>{:else}Same as the run ({runModeLabel(outcome)}).{#if mergesAnyway} It merges by itself when green. Choose Ask me to have it wait for you.{/if}{/if}</p>
+            {#if noYolo}<p class="note" id={`${uid}-no-yolo`}>{noYolo}</p>{/if}
+            {#if yoloAsked && !noYolo}<div class="confirm" role="group" aria-label="Put this stage on YOLO?">
+              <p class="note">On YOLO this stage’s agent runs commands and changes files without asking you, and Gaffer decides what happens when the stage stops. It does not change who decides the merge.</p>
               <div class="actions">
                 <button type="button" class="btn primary" disabled={busy} onclick={() => void setMode('yolo')}>Put this stage on YOLO</button>
                 <button type="button" class="btn quiet" onclick={() => (yoloAsked = false)}>Cancel</button>
@@ -305,7 +316,7 @@ function close() { onclose() }
   .field { display: grid; gap: 6px; min-width: 0; }
   .label { color: var(--ink); font-size: 14px; font-weight: 600; }
   select:not([aria-label='Model']) { width: 100%; min-height: 44px; box-sizing: border-box; padding: 8px 12px; border: 1px solid var(--line-strong); border-radius: 8px; background: var(--bg); color: var(--ink); font: inherit; font-size: 15px; }
-  select:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; border-color: var(--accent); }
+  select:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; border-color: var(--focus); }
   .note { margin: 0; color: var(--muted); font-size: 14px; line-height: 1.5; }
   .note.bad { color: var(--bad); }
   .actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }

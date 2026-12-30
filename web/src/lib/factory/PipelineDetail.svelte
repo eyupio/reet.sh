@@ -57,7 +57,13 @@
     mergesByItself: (record: Outcome, piece: GafferOutcomeSession) => boolean
     /** Why the outcome cannot be put on YOLO; empty when it can. */
     yoloWhy: (record: Outcome) => string
+    /** What its project's setting says of YOLO; empty when it allows it. */
+    noYolo: (record: Outcome) => string
+    /** Whether a stopped pipeline would only be refused on YOLO again, and can go on asking the person instead. */
+    askMe: (record: Outcome, piece: GafferOutcomeSession) => boolean
     pipelineOf: (event: ActivityEvent) => string
+    /** The project's delivery policy as the page last read it, as one text to compare. */
+    policyOf: (record: Outcome) => string | undefined
   }
   /** An outcome's history as the page reads it when asked. */
   export type HistoryEntry = { events: ActivityEvent[]; error: string; loading: boolean }
@@ -67,7 +73,7 @@
   // One pipeline, all of it: where it stands, what waits on the person, the facts of the stage they pick, the rest in
   // rows that open, and one bar of what can be done. Every action is the page's own; this only draws and asks.
   import { tick, type Snippet } from 'svelte'
-  import { changedAfterAccept, DEFAULT_STAGES, GOAL_ACCESS_NOTE, MAX_STAGE_DECISIONS, agentActivity, agentTokensText, ago, contextLeft, decisionText, outcomeAgentUsage, outcomeFinished, outcomeUsage, pipelineAgentUsage, pipelineFinished, pipelineStatus, pipelineUsage, runMode, runModeLabel, sessionLost, stageChoice, stageOnYolo, stageKey, stageLabel, timeLeft, tokensText } from '../gafferOutcome'
+  import { changedAfterAccept, DEFAULT_STAGES, GOAL_ACCESS_NOTE, MAX_STAGE_DECISIONS, agentActivity, agentTokensText, ago, contextLeft, decisionText, mergeHeld, outcomeAgentUsage, outcomeFinished, outcomeUsage, pipelineAgentUsage, pipelineFinished, pipelineStatus, pipelineUsage, runMode, runModeLabel, sessionLost, stageChoice, stageOnYolo, stillYours, stageKey, stageLabel, timeLeft, tokensText } from '../gafferOutcome'
   import { chatToolName, type SessionStart } from '../terminal/api'
   import { sourceLabel } from '../clineSource'
   import { eventLabel } from '../events'
@@ -81,16 +87,21 @@
   import StagePanel from './StagePanel.svelte'
   import PipelineStart from './PipelineStart.svelte'
   import StartSaid from '../terminal/StartSaid.svelte'
+  import { cameBackWhy } from './delivery'
+  import { issueChanged, issueUrl } from './issues'
+  import DeliveryFigures from './DeliveryFigures.svelte'
   import DeliveryReview from './DeliveryReview.svelte'
   import TemplateLine from './TemplateLine.svelte'
   import { canSaveAsTemplate } from './templates'
-  import { ciRun, ciWord, gafferFixes } from './githubFacts'
-  import type { FactoryItem } from './factoryList'
+  import { ciRun, ciWord, gafferFixes, pullLink } from './githubFacts'
+  import { askMeNote as noteOf, type FactoryItem } from './factoryList'
 
-  let { record, piece, item, start, goal, goals, busy, reporting, copying = '', clock, planClock, timeline, ticked, expanded = $bindable(), narrow = false, reviewShown = false, removeMode = 'archive', position, permission, onanswered, actions, helpers, onback, onprev, onnext }: {
+  let { record, piece, item, issueWhat, start, goal, goals, busy, reporting, copying = '', clock, planClock, timeline, ticked, expanded = $bindable(), narrow = false, reviewShown = false, removeMode = 'archive', position, permission, onanswered, actions, helpers, onback, onprev, onnext }: {
     record: Outcome
     piece: GafferOutcomeSession
     item: FactoryItem
+    /** How the GitHub issue it was started from has changed since. */
+    issueWhat?: string[]
     /** How far its start is, for one that has steps to show. */
     start?: SessionStart
     goal: GafferGoalOverview | undefined
@@ -121,6 +132,8 @@
   } = $props()
 
   const uid = $props.id()
+  // What a finished pipeline took is read only once its section is open.
+  let usageOpen = $state(false)
   // The delivery's two decisions, given by its review while one is waited for.
   let decision = $state<Snippet>()
   // A pipeline that has just had its last criterion removed keeps its card for this visit, so the notice and the focus have somewhere to be.
@@ -137,7 +150,7 @@
   const pipelineArchived = $derived(!!piece.archivedAt)
   const locked = $derived(archived || pipelineArchived)
   // Allow once and Deny, when the item is an approval and the session holds one on record.
-  const asking = $derived(!locked && item.kind === 'approval' && !!permission && !!piece.sessionId)
+  const asking = $derived(!locked && (item.kind === 'approval' || item.kind === 'unwatched') && !!permission && !!piece.sessionId)
   const taken = $derived(record.decisions ?? [])
   // An agent outside reet runs this outcome in Gaffer's place: its name, and what it did here as the history records it.
   const controller = $derived(record.controllerId ? record.controllerName || 'Your agent' : '')
@@ -152,10 +165,13 @@
   const ownModes = $derived((piece.stages ?? []).filter(stage => stage.stageMode).length)
   const hasMerge = $derived(nodes.some(node => node.kind === 'merge'))
   const auto = $derived(helpers.mergesByItself(record, piece))
-  const mergeText = $derived(auto ? 'By itself when green' : piece.mergeApproved ? 'You approved it' : record.yolo && piece.autoMerge ? 'Waits for you (YOLO)' : 'Waits for you')
+  const mergeText = $derived(auto ? 'By itself when green' : piece.mergeApproved ? 'You approved it' : 'Waits for you')
   const mergeOpen = $derived(hasMerge && !piece.mergeApproved && !['done', 'ready_to_merge', 'unfollowed', 'cancelled', 'failed'].includes(piece.state))
   // Why YOLO cannot be chosen, where it cannot.
-  const yoloWhy = $derived(controller ? `Take control first: ${controller} decides on this run.` : helpers.yoloWhy(record))
+  const yoloWhy = $derived(helpers.noYolo(record) || (controller ? `Take control first: ${controller} decides on this run.` : helpers.yoloWhy(record)))
+  // Only what the page has read for certain holds back a yes to YOLO that was asked for: its project's rule, and the
+  // setting that came with the outcomes. Where that is not known the server answers.
+  const approveWhy = $derived(helpers.noYolo(record))
   const tone = $derived(item.section === 'waiting' ? 'you' : item.kind === 'starting' ? 'starting' : item.kind === 'running' || item.kind === 'controller' ? 'good' : 'plain')
 
   // A pipeline on its way to its first session has its start above everything else. It goes by itself once that is there,
@@ -174,6 +190,7 @@
   const github = $derived(piece.sessionId ? $sessionInsights[piece.sessionId]?.github : undefined)
   const pull = $derived(github?.pull)
   const pullURL = $derived(safeInsightURL(pull?.url))
+  const result = $derived(item.section === 'finished' || item.kind === 'failed' || item.kind === 'unavailable' || item.kind === 'held' ? pullLink(pull?.url ?? piece.pullUrl, (piece.stages ?? []).map(stage => stage.summary)) : undefined)
   const checks = $derived(pull?.checks ?? [])
   const checksWord = $derived(ciWord(checks))
   const ciClock = $derived(ciRun(checks, clock))
@@ -201,11 +218,15 @@
   // A decision Gaffer could not take, or chose to leave, keeps this stop with the person; saying it is deciding would be
   // a promise nothing is going to keep.
   const leftToYou = $derived(used > 0 && taken.some(d => d.failed && d.key === piece.key && !!inHand && d.stage === stageKey(inHand)))
-  const gafferNote = $derived(locked || !record.automation || item.kind === 'merge' || item.kind === 'delivery' || usageLimited ? '' : goal?.goal.note === GOAL_ACCESS_NOTE ? 'Only you can allow this again. Have Gaffer look again asks first.' : leftToYou ? 'Gaffer left this one to you. See what it decided, below.' : goal?.goal.waitingOnWorker ? (used >= MAX_STAGE_DECISIONS ? '' : 'If the agent is asking a multiple-choice question and nothing else, Gaffer answers it. You can still answer first.') : used >= MAX_STAGE_DECISIONS ? `Gaffer has taken its ${MAX_STAGE_DECISIONS} decisions on this stage, so this one is yours.` : 'Gaffer is deciding this. You can still choose first.')
+  const gafferNote = $derived(locked || !record.automation || item.kind === 'merge' || item.kind === 'held' || item.kind === 'delivery' || usageLimited ? '' : goal?.goal.note === GOAL_ACCESS_NOTE ? 'Only you can allow this again. Have Gaffer look again asks first.' : leftToYou ? 'Gaffer left this one to you. See what it decided, below.' : goal?.goal.waitingOnWorker ? (used >= MAX_STAGE_DECISIONS ? '' : 'If the agent is asking a multiple-choice question and nothing else, Gaffer answers it. You can still answer first.') : used >= MAX_STAGE_DECISIONS ? `Gaffer has taken its ${MAX_STAGE_DECISIONS} decisions on this stage, so this one is yours.` : 'Gaffer is deciding this. You can still choose first.')
+
+  // Its project or Settings does not allow the YOLO it would start on again. With no stages the mode to change is the whole run's.
+  const askMe = $derived(item.kind !== 'unavailable' && helpers.askMe(record, piece))
+  const askMeNote = $derived(askMe ? noteOf(piece) : '')
 
   // One bar: the choices of what waits, then the buttons a pipeline has today, each only once. A choice and a button
   // that do the same thing share a key. Opening the session is a link (`href`).
-  type Entry = { key: string; label: string; primary?: boolean; recommended?: boolean; href?: string; run: () => void }
+  type Entry = { key: string; label: string; primary?: boolean; recommended?: boolean; href?: string; note?: string; run: () => void }
   const bar = $derived.by(() => {
     const out: Entry[] = [], does = new Set<string>()
     if (archived) return out
@@ -229,27 +250,30 @@
     const add = (entry: Entry) => { if (!does.has(entry.key)) { does.add(entry.key); out.push(entry) } }
     if (piece.state === 'ready_to_merge') add({ key: 'merge', label: 'Approve merge', run: () => actions.merging({ record, piece }) })
     if (!usageLimited && piece.sessionId && piece.conversationId && alive && !goal?.goal.waitingOnWorker && ['following', 'unfollowed', 'ready_to_merge'].includes(piece.state)) add({ key: 'tell', label: 'Tell the agent…', run: () => actions.telling({ record, piece }) })
-    if (!usageLimited && nodes.length && !lost && ['following', 'ready_to_merge', 'done', 'unfollowed'].includes(piece.state)) add({ key: 'send', label: 'Send back…', run: () => actions.sending({ record, piece }) })
+    if (!usageLimited && nodes.length && !lost && (['following', 'ready_to_merge', 'done', 'unfollowed'].includes(piece.state) || mergeHeld(record, piece))) add({ key: 'send', label: 'Send back…', run: () => actions.sending({ record, piece }) })
     if (!usageLimited && piece.state === 'following' && nodes.length && piece.conversationId) add({ key: 'move', label: last ? 'Finish this stage' : 'Move to next stage', run: () => actions.moving({ record, piece }) })
     // A launch reet could not confirm is checked first: Try again is offered once the machine has said what became of it.
     if (item.kind === 'uncertain') add({ key: 'check-launch', label: 'Check the machine', primary: true, run: () => actions.choose({ id: 'check-launch', label: 'Check the machine' }, record, piece, goal) })
-    else if (item.kind !== 'unwatched' && item.kind !== 'unavailable' && ['failed', 'unfollowed', 'cancelled'].includes(piece.state)) add({ key: 'restart', label: 'Try again', primary: item.kind === 'failed', run: () => actions.retry(record, piece) })
-    // One that waits is the person's to settle: started without the pipeline it waits for, moved to the front of the line,
+    else if (item.kind !== 'unwatched' && item.kind !== 'unavailable' && ['failed', 'unfollowed', 'cancelled'].includes(piece.state)) {
+      if (askMe) add({ key: 'ask-me', label: 'Continue on Ask me', primary: true, note: askMeNote, run: () => actions.choose({ id: 'ask-me', label: 'Continue on Ask me' }, record, piece, goal) })
+      add({ key: 'restart', label: 'Try again', primary: item.kind === 'failed' && !askMe, run: () => actions.retry(record, piece) })
+    }
+    // One that waits is the person's to settle: started without the pipeline or the plan it waits for, moved to the front of the line,
     // or stopped, which is offered only while none of its work has begun.
     const queue = (id: 'start-anyway' | 'start-next' | 'stop-waiting', label: string) => add({ key: id, label, run: () => actions.choose({ id, label }, record, piece, goal) })
-    if (piece.state === 'waiting' && piece.place === 'after') queue('start-anyway', 'Start it anyway')
+    if (piece.state === 'waiting' && (piece.place === 'after' || piece.place === 'plan')) queue('start-anyway', 'Start it anyway')
     if (piece.state === 'waiting' && piece.place === 'waiting') queue('start-next', 'Start next')
-    if (piece.state === 'waiting' && (piece.place === 'after' || piece.place === 'waiting' && !piece.workDir && !piece.stage)) queue('stop-waiting', 'Stop it')
+    if (piece.state === 'waiting' && (piece.place === 'after' || (piece.place === 'waiting' || piece.place === 'plan') && !piece.workDir && !piece.stage)) queue('stop-waiting', 'Stop it')
     // A finished outcome needs nothing from the line, so the one thing to do next is to put it away. The account's
     // default comes first, and Delete asks first in its own dialog.
     if (finished) {
       if (canSaveAsTemplate(record)) add({ key: 'template', label: 'Save as template…', run: () => actions.savingTemplate(record) })
-      const archive = { key: 'putaway-archive', label: 'Archive outcome', primary: true, run: () => actions.putAway(record, 'archive') }
+      const archive = { key: 'putaway-archive', label: 'Archive outcome', primary: item.kind !== 'unwatched' && item.kind !== 'failed' && !askMe, run: () => actions.putAway(record, 'archive') }
       const remove = { key: 'putaway-delete', label: 'Delete outcome…', run: () => actions.deleting(record) }
       if (removeMode === 'delete') { add(remove); add(archive) } else { add(archive); add(remove) }
     } else if (pipelineFinished(piece)) {
       // Its outcome is still on the line, so this pipeline is put away on its own.
-      const archive = { key: 'pipeline-archive', label: 'Archive pipeline', primary: true, run: () => actions.putPipelineAway(record, piece, 'archive') }
+      const archive = { key: 'pipeline-archive', label: 'Archive pipeline', primary: item.kind !== 'unwatched' && item.kind !== 'failed' && !askMe, run: () => actions.putPipelineAway(record, piece, 'archive') }
       const remove = { key: 'pipeline-delete', label: 'Delete pipeline…', run: () => actions.deletingPipeline({ record, piece }) }
       if (removeMode === 'delete') { add(remove); add(archive) } else { add(archive); add(remove) }
     }
@@ -318,8 +342,9 @@
       <div class="name"><h2 id={`${uid}-title`} tabindex="-1" bind:this={heading}>{piece.title}</h2><span class="chip {tone}">{item.chip}</span></div>
       <p class="meta">{record.projectName || 'Project'} · started {helpers.when(record.createdAt)}{#if record.state === 'starting'}{' · '}<span class="live">the controller is starting sessions</span>{:else if record.state === 'stopped'}{' · '}stopped{/if}{#if record.archivedAt}{' · '}archived {helpers.when(record.archivedAt)}{:else if piece.archivedAt}{' · '}archived {helpers.when(piece.archivedAt)}{/if}</p>
       {#if controller}<p class="controller">Controlled by <strong>{controller}</strong>{record.controllerClient ? ` (${record.controllerClient})` : ''} · {record.controllerSeenAt ? `last acted ${ago(record.controllerSeenAt, clock)} ago` : 'has not acted yet'}{#if !locked}{' '}<button class="inline" type="button" disabled={busy} onclick={takeControl}>Take control</button>{/if}</p>{/if}
-      {#if controller && record.approvalAsk && !locked}<div class="ask" role="group" aria-label={`${controller} asks you to approve YOLO`}><p><strong>{controller}</strong> asks to put this run on YOLO: {record.approvalAsk.reason}</p><p class="hint">Its agents then act without asking you. {controller} keeps deciding when a stage stops.</p><div class="row"><button class="btn primary" type="button" disabled={busy} onclick={() => actions.answerApproval(record, true)}>Approve YOLO</button><button class="btn" type="button" disabled={busy} onclick={() => actions.answerApproval(record, false)}>Decline</button></div></div>{/if}
+      {#if controller && record.approvalAsk && !locked}<div class="ask" role="group" aria-label={`${controller} asks you to approve YOLO`}><p><strong>{controller}</strong> asks to put this run on YOLO: {record.approvalAsk.reason}</p><p class="hint">Its agents then act without asking you. {controller} keeps deciding when a stage stops.</p>{#if approveWhy}<p id={`${uid}-approve-why`}>{approveWhy}</p>{/if}<div class="row"><button class="btn primary" type="button" disabled={busy || !!approveWhy} aria-describedby={approveWhy ? `${uid}-approve-why` : undefined} onclick={() => actions.answerApproval(record, true)}>Approve YOLO</button><button class="btn" type="button" disabled={busy} onclick={() => actions.answerApproval(record, false)}>Decline</button></div></div>{/if}
       {#if record.templateId && record.templateVersion}{#key record.templateId + record.templateVersion}<TemplateLine id={record.templateId} version={record.templateVersion} name={record.templateName} onopen={actions.openTemplate}/>{/key}{/if}
+      {#if record.issue}<p class="issue">From GitHub issue <a href={issueUrl(record.issue.repo, record.issue.number)} target="_blank" rel="noopener">#{record.issue.number} {record.issue.title}<span class="sr-only"> (opens GitHub in a new tab)</span></a>.{#if issueWhat?.length}{' '}<strong>! It {issueChanged(issueWhat)}</strong>{/if}</p>{/if}
     </div>
     <div class="head-actions">
       {#if piece.sessionId && piece.sessionState !== 'gone'}<a class="btn quiet" href={helpers.sessionHref(record, piece.sessionId)}>{alive ? 'Open session' : 'Read the ended session'}</a>{/if}
@@ -370,11 +395,11 @@
     {:else}{@render setting('When a stage stops', [
       { label: 'I decide', on: !record.automation, run: () => actions.setDecisions(record, false) },
       { label: 'Gaffer decides', on: !!record.automation, run: () => actions.setDecisions(record, true) },
-    ], record.automation ? `Gaffer chooses what happens next, at most ${MAX_STAGE_DECISIONS} times for a stage, and records why. Where you agreed criteria, it also accepts a delivery or sends it back. Merges, approvals and questions that need your own words still come to you.` : 'You choose what happens next.')}{/if}
+    ], record.automation ? `Gaffer chooses what happens next, at most ${MAX_STAGE_DECISIONS} times for a stage, and records why. Where you agreed criteria, it also accepts a delivery or sends it back. ${stillYours(!!record.yolo, auto)}` : 'You choose what happens next.')}{/if}
     {#if mergeOpen}{@render setting('Merge', [
       { label: 'Wait for me', on: !auto, run: () => actions.mergeMode(record, piece, false) },
       { label: 'By itself when green', on: auto, run: () => actions.mergeMode(record, piece, true) },
-    ], auto ? 'It merges once every check passes, no review thread is open and there are no conflicts.' : record.yolo && piece.autoMerge ? 'It was set to merge by itself. On YOLO it waits until you confirm that.' : 'It stops at Ready to merge until you approve it.')}
+    ], auto ? 'It merges once every check passes, no review thread is open and there are no conflicts.' : 'It stops at Ready to merge until you approve it.')}
     {:else if hasMerge}<div class="setting"><p class="setting-name">Merge</p><p>{mergeText}</p></div>{/if}
     <p class="hint">{record.sessions.length > 1 ? `Approvals and decisions apply to all ${record.sessions.length} pipelines of this run, merge to this one. ` : ''}{ownModes ? `${ownModes} ${ownModes === 1 ? 'stage has its' : 'stages have their'} own mode. ` : ''}Choose a stage to give it its own mode.</p>
   </div>{/if}{/snippet}
@@ -383,11 +408,12 @@
 
   <!-- What waits for the person comes first: on a phone the skill suggestions would push it off the screen. -->
   {#snippet skills()}{#if node && selected >= 0}<SkillBuddy compact={item.section !== 'waiting'} context={{outcomeId: record.id, pipeline: piece.key, stage: selected}} disabled={locked} sessionHref={piece.stages?.[selected]?.sessionId ? helpers.sessionHref(record, piece.stages[selected].sessionId!) : ''}/>{/if}{/snippet}
-  {#if item.section !== 'waiting' && item.why && !begins}<p class="note">{#if item.section === 'working'}<strong>Nothing is needed from you.</strong>{' '}{/if}{item.why}</p>{/if}
+  {#snippet resultLink(pull: { url: string; label: string })}<a href={pull.url} target="_blank" rel="noopener noreferrer">Open pull request {pull.label}<span class="sr-only">{' '}(opens GitHub in a new tab)</span></a>{/snippet}
+  {#if item.section !== 'waiting' && item.why && !begins}<p class="note">{#if item.section === 'working'}<strong>Nothing is needed from you.</strong>{' '}{/if}{item.why}{#if result}{' '}{@render resultLink(result)}{/if}</p>{/if}
 
   {#if item.section === 'waiting'}<section class="waits" aria-label="What is waiting">
     <p class="waits-head">{usageLimited ? 'Worker usage limit reached' : 'Waiting for you'}</p>
-    <p>{item.need?.why ?? item.why}</p>
+    <p>{item.need?.why ?? item.why}{#if result}{' '}{@render resultLink(result)}{/if}</p>
     {#if item.need?.evidence}<p class="hint">{evidenceLine(item.need.evidence, Date.now())}</p>{/if}
     {#if usageLimited}{@const plan = helpers.planFor(record, piece)}{#if plan.length}<p class="hint">{plan.map(entry => `${chatToolName(entry.tool)} plan: ${entry.plan.detail}`).join(' ')}</p>{/if}{/if}
     {#if reviewWaits && goal?.goal.summary}{@render review(goal.goal.summary, piece.conversationId ?? '')}{/if}
@@ -396,17 +422,18 @@
     {#if gafferNote}<p class="hint">{gafferNote}</p>{/if}
     {#if !locked && item.need?.choices.some(choice => choice.id === 'controller-prompt')}<p class="hint">To wake {controller} instead, <button class="inline" type="button" onclick={() => actions.choose({ id: 'controller-prompt', label: 'Copy controller prompt' }, record, piece, goal)}>Copy controller prompt</button> and paste it to your agent.</p>{/if}
     {#if stuckRestart}<p class="hint">If its agent is stuck, <button class="inline" type="button" disabled={busy} onclick={() => actions.choose(stuckRestart, record, piece, goal)}>{stuckRestart.label}</button> ends its session and runs the stage again in a new one. It asks first.</p>{/if}
-    {#if item.kind === 'delivery'}<p class="hint">{changedAfterAccept(piece.note) ? 'The work changed after you accepted it, so your acceptance and any merge approval were withdrawn. Review what is there now.' : 'The pipeline’s work is ready to be checked against the criteria you agreed.'} The delivery review is below. Accepting the delivery is not approving the merge.</p>{/if}
+    {#if item.kind === 'delivery'}{@const back = cameBackWhy(piece.note)}{#if back}<p class="said">{back}</p>{/if}<p class="hint">{changedAfterAccept(piece.note) ? 'The work changed after you accepted it, so your acceptance and any merge approval were withdrawn. Review what is there now.' : back ? '' : 'The pipeline’s work is ready to be checked against the criteria you agreed.'} The delivery review is below. Accepting the delivery is not approving the merge.</p>{/if}
     {#if lost}<p class="hint">A new session works in the same folder and branch. Moving on starts the next stage in a session of its own.</p>{/if}
   </section>{@render firstSteps()}{#if narrow}{@render runSettings()}{/if}{@render skills()}{/if}
 
-  {#if piece.criteria?.length || hadCriteria}<DeliveryReview {record} {piece} archived={locked} {reviewShown} when={helpers.when} onchanged={actions.changed} bind:decision/>{/if}
+  {#if piece.criteria?.length || hadCriteria}<DeliveryReview {record} {piece} archived={locked} {reviewShown} policy={helpers.policyOf(record)} when={helpers.when} onchanged={actions.changed} bind:decision/>{/if}
 
   <section class="stage" aria-label={node ? `${node.label} stage` : 'This pipeline'}>
     <p class="stage-head"><strong>{node ? `${node.label} stage` : 'This pipeline'}</strong>{#if nodes.length > 1}<span class="hint">Pick another stage above to see that one.</span>{/if}</p>
     {#if here}
       <dl class="facts">
         <div><dt>Agent</dt><dd>{helpers.crew(piece, record)}</dd></div>
+        {#if piece.state !== 'done' && inHand?.tierHeld}<div><dt>Tier</dt><dd>{inHand.tierHeld}</dd></div>{/if}
         {#if piece.state !== 'done' && inHand?.balanced}<div><dt>{inHand.usageFailover ? 'Usage limit' : 'Balanced'}</dt><dd>{inHand.balanced}</dd></div>{/if}
         {#if piece.state !== 'done'}{@const plan = helpers.planFor(record, piece)}
           {#if plan.length}<div><dt>Plan left</dt><dd><PlanMeters entries={plan} now={planClock} wide /></dd></div>{/if}{/if}
@@ -421,15 +448,17 @@
     {:else if node && node.state === 'done'}
       <dl class="facts">
         <div><dt>Who did it</dt><dd>{node.tier ? `${node.tier} stage · ` : ''}{agentLine(node)}</dd></div>
-        <div><dt>How it ended</dt><dd>{node.moved ? 'Done: you moved it on' : node.controller ? `Done: ${record.controllerName || 'your agent'} moved it on` : node.auto ? 'Done: Gaffer decided to move on' : 'Done: Gaffer handed it over'}</dd></div>
+        <div><dt>How it ended</dt><dd>{node.merged ? 'Done: it was already merged on GitHub' : node.moved ? 'Done: you moved it on' : node.controller ? `Done: ${record.controllerName || 'your agent'} moved it on` : node.auto ? 'Done: Gaffer decided to move on' : 'Done: Gaffer handed it over'}</dd></div>
       </dl>
       {#if node.tierWhy}<p class="handover">{node.tierWhyFrom === 'work-order' ? 'The work order’s reason' : 'Gaffer’s assessment'}: {node.tierWhy}</p>{/if}
+      {#if node.tierHeld}<p class="handover">{node.tierHeld}</p>{/if}
       {#if node.balanced}<p class="handover"><strong>{node.usageFailover ? 'Another model took over after a usage limit.' : 'Balanced.'}</strong> {node.balanced}</p>{/if}
       {#if node.choice}<p class="handover" class:low={node.choice.tone === 'bad'}><strong>{node.choice.label}.</strong> {node.choice.text}</p>{/if}
       {#if node.summary}<div class="report"><p class="eyebrow">Handover</p><p>{node.summary}</p></div>{/if}
     {:else if node}
       <p>{node.tier ? `${node.tier} stage · ` : ''}{agentLine(node)} will do this stage.</p>
       {#if node.tierWhy}<p class="handover">{node.tierWhyFrom === 'work-order' ? 'The work order’s reason' : 'Gaffer’s assessment'}: {node.tierWhy}</p>{/if}
+      {#if node.tierHeld}<p class="handover">{node.tierHeld}</p>{/if}
     {/if}
   </section>
   {#if item.section !== 'waiting'}{@render skills()}{/if}
@@ -490,9 +519,10 @@
       </div>
     </details>
 
-    <details class="row">
+    <details class="row" ontoggle={event => usageOpen = event.currentTarget.open}>
       <summary><span class="label">Usage and budget</span><span class="headline">{usageLine}</span></summary>
       <div class="body">
+        {#if usageOpen && piece.state === 'done'}<DeliveryFigures outcome={record.id} pipeline={piece.key} updatedAt={piece.updatedAt}/>{/if}
         <dl class="facts" aria-label="This pipeline">
           {#if goal && goal.goal.state === 'active'}<div><dt>Reviews left</dt><dd>{Math.max(0, goal.goal.maxReviews - goal.goal.usedReviews)} of {goal.goal.maxReviews}</dd></div>
             <div><dt>Time left</dt><dd>{timeLeft(goal.goal.expiresAt, clock)}</dd></div>{/if}
@@ -565,16 +595,17 @@
   </div>
 
   {#if stagePanel && selected >= 0}
-    <StagePanel {record} pipelineKey={piece.key} at={selected} inline={!narrow} onchanged={next => actions.changed(next)} onclose={() => (stagePanel = false)} onrestart={() => { stagePanel = false; actions.retry(record, piece) }} />
+    <StagePanel {record} pipelineKey={piece.key} at={selected} noYolo={helpers.noYolo(record)} inline={!narrow} onchanged={next => actions.changed(next)} onclose={() => (stagePanel = false)} onrestart={() => { stagePanel = false; actions.retry(record, piece) }} />
   {/if}
 
   {#if bar.length || asking || decision}<div class="bar" role="group" data-floating-clearance="controls" aria-labelledby={`${uid}-ask`}>
     <p class="ask" id={`${uid}-ask`}>What do you want to do?</p>
-    {#if asking && permission && piece.sessionId}<Approval sessionId={piece.sessionId} approval={permission} {onanswered} onyolo={record.yolo || finished || inHand?.stageMode ? undefined : () => actions.setYolo(record, true, { sessionId: piece.sessionId!, permissionId: permission.permissionId })} />{/if}
+    {#if asking && permission && piece.sessionId}<Approval sessionId={piece.sessionId} approval={permission} {onanswered} standing onyolo={record.yolo || finished || approveWhy || item.kind === 'unwatched' || inHand?.stageMode ? undefined : () => actions.setYolo(record, true, { sessionId: piece.sessionId!, permissionId: permission.permissionId })} />{/if}
     {@render decision?.()}
+    {#if askMeNote}<p class="hint" id={`${uid}-ask-me`}>{askMeNote}</p>{/if}
     {#if bar.length}<div class="choices">{#each bar as entry (entry.key)}
       {#snippet choice()}{#if entry.href}<a class="btn" class:primary={entry.primary} href={entry.href}>{entry.label}{#if entry.recommended}<span class="sr-only">{' '}Recommended</span>{/if}</a>
-      {:else}<button class="btn" class:primary={entry.primary} type="button" disabled={busy} onclick={entry.run}>{entry.label}{#if entry.recommended}<span class="sr-only">{' '}Recommended</span>{/if}</button>{/if}{/snippet}
+      {:else}<button class="btn" class:primary={entry.primary} type="button" disabled={busy} aria-describedby={entry.note ? `${uid}-ask-me` : undefined} onclick={entry.run}>{entry.label}{#if entry.recommended}<span class="sr-only">{' '}Recommended</span>{/if}</button>{/if}{/snippet}
       <!-- The recommended choice is marked by a caption above it, which widens nothing, so the choices keep one line. -->
       {#if entry.recommended}<span class="lead"><span class="rec" aria-hidden="true">Recommended</span>{@render choice()}</span>{:else}{@render choice()}{/if}{/each}</div>{/if}
   </div>{/if}
@@ -588,6 +619,7 @@
   h2{font:500 1.35rem var(--serif);margin:0;overflow-wrap:anywhere;min-width:0}
   .eyebrow,.meta,.hint,.why{font-size:0.875rem;color:var(--muted)}
   .warning{color:var(--bad)}
+  .issue{color:var(--muted)}.issue a,.issue strong{color:var(--ink)}
   .back-bar{display:flex;align-items:center;gap:8px;padding:8px 0;border-bottom:1px solid var(--line)}
   .back-bar .place{margin-left:auto;color:var(--muted);font-size:0.875rem}
   .back-bar .btn{min-height:44px}.back-bar .step{min-width:44px;padding:0 12px}
@@ -615,9 +647,10 @@
   .waits{display:grid;gap:6px;padding:12px 16px;border-radius:10px;background:var(--tint);border:1px solid var(--accent)}
   .waits-head{font-weight:600}
   .advice{overflow-wrap:anywhere}.said{color:var(--muted);overflow-wrap:anywhere}
-  .note{color:var(--ink)}
+  .note{color:var(--ink)}.note a{color:var(--accent-text);font-weight:600;overflow-wrap:anywhere}
+  .said{white-space:pre-line}
   .first-steps{display:grid;gap:16px;min-width:0}
-  h2:focus{outline:none}h2:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+  h2:focus{outline:none}h2:focus-visible{outline:2px solid var(--focus);outline-offset:2px}
   .stage{display:grid;gap:10px;padding:12px 16px;border:1px solid var(--line);border-radius:10px;background:var(--card);min-width:0}
   .github{display:grid;gap:10px;padding:12px 16px;border:1px solid var(--line);border-radius:10px;background:var(--card);min-width:0}
   .github a{color:var(--accent-text);font-weight:600}
@@ -647,7 +680,7 @@
   .row[open] summary::before{transform:rotate(90deg)}
   .row summary::-webkit-details-marker{display:none}.row summary{list-style:none}
   .row .headline{margin-left:auto;color:var(--muted);font-size:0.875rem;overflow-wrap:anywhere}
-  .row summary:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
+  .row summary:focus-visible{outline:2px solid var(--focus);outline-offset:-2px}
   /* A row of its own, not a disclosure: the label where the others have theirs, the two actions where their headline is. */
   .agent{display:flex;align-items:center;flex-wrap:wrap;gap:6px 12px;min-height:44px;padding:6px 16px 6px 40px}
   .agent-actions{display:flex;flex-wrap:wrap;gap:8px;margin-left:auto}.agent-actions .btn{min-height:44px}
@@ -678,7 +711,7 @@
   .lead{display:grid;gap:2px;min-width:0}
   .rec{font-size:0.875rem;font-weight:600;color:var(--accent-text);line-height:1.3}
   .sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
-  a:focus-visible,button:focus-visible,summary:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+  a:focus-visible,button:focus-visible,summary:focus-visible{outline:2px solid var(--focus);outline-offset:2px}
   @media(max-width:560px){.choices .btn,.choices .lead{flex:1 1 auto}.history li{grid-template-columns:minmax(0,1fr);gap:0}.row .headline{margin-left:24px;flex-basis:100%}}
-  @media(pointer:coarse){.inline{min-height:44px}.menu ul button{min-height:44px}}
+  @media(pointer:coarse){.inline{min-height:44px}.note a{display:inline-flex;align-items:center;min-height:44px}.menu ul button{min-height:44px}}
 </style>

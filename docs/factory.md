@@ -38,8 +38,9 @@ Adding to an existing outcome keeps its own decision and approval settings.
    sentence naming it. Approving is refused when the machine has fewer free places than the plan has pipelines, or
    when a stage merges and the machine hands its VMs no `GH_TOKEN`. A pipeline waits, and says so, if the places are
    taken by the time it starts. YOLO keeps the same gates in a microVM, which follows its host's YOLO setting.
-   An outcome started here from a work order or a template runs on the machine itself. One started over MCP can
-   [ask for microVMs](reet-microvms.md#from-claude).
+   An outcome started here from a work order or a template runs on the machine itself, unless the project is set to
+   [Only in a microVM](projects.md#only-in-a-microvm). One started over MCP can [ask for
+   microVMs](reet-microvms.md#from-claude).
 2. Choose **Ask Gaffer for a plan**. Gaffer's default provider is sent what you typed and the project's name, nothing
    else, and proposes the pipelines. **Write the plan myself** skips this.
 3. Review the plan. It opens on a short sheet: the pipelines, whether they can start, and what they may do. If it is
@@ -84,8 +85,9 @@ ready for Code**, or whatever its first stage is.
   all of a longer one.
 - **Stop starting sessions** is there as well as in the outcome's menu.
 
-A pipeline that did not start is **Failed**, under **Waiting for you**, and says why; one in a microVM marks the step that
-failed. **Try again** is described under [Stopping, retrying and sending back](#stopping-retrying-and-sending-back).
+A pipeline whose first stage, or any later one, could not start is **Failed**, under **Waiting for you**, and says why; one
+whose microVM could not be made marks the step that failed. **Try again** is described under
+[Stopping, retrying and sending back](#stopping-retrying-and-sending-back).
 
 ### Before you approve
 
@@ -113,9 +115,10 @@ Under the line are the backups, folded until you open them:
   why. Balancing moves a stage to a backup only when the first choice's plan figures are less than six hours old and
   low, the backup is signed in, and, if it has figures, has more of its plan left. A backup on the same agent shares
   that agent's plan, so it is not balanced onto. A backup whose own figures are old or absent takes over without a
-  comparison, and is not something to look at. After a usage limit the next backup is tried whatever its sign-in, so one
-  whose agent is not on the machine or is not signed in is still tried and is likely to be refused there; that is
-  something to look at, and the folded line counts it. Backups that fail for the same reason are said together, and a
+  comparison, and is not something to look at. A backup whose agent is not on the machine is passed
+  over, both when a plan runs low and after a usage limit. After a usage limit the next backup is tried whatever its
+  sign-in, so one that is not signed in is likely to be refused there. Both are something to look at, and the folded
+  line counts them. Backups that fail for the same reason are said together, and a
   backup on the first choice's own agent is not said again when that agent's missing sign-in already is.
 
 Sign-ins are read from the machine's last answer even when the latest read could not be made; only that read is then
@@ -137,6 +140,15 @@ Warnings never stop you. **Approve and start** waits only when a stage's agent i
 is not connected, and the reason is beside the button, with the crews to change under **Choose who does what**. When
 the reason clears, the same place says **Nothing is holding the plan now.** While a stage cannot start the machine list
 is read every ten seconds, so Approve clears when the machine comes back.
+
+The server judges the same thing before it saves a start, added pipelines or a template launch, whoever asks: a stage
+whose first-choice agent the project's machine says it cannot run is refused, with the stage, the pipeline, the agent and
+what to change, and nothing is started or added. That covers the stages your saved crew does and the Verify stage your
+criteria add, which the plan and **Add pipelines** show before you approve, on a pathway too. A missing backup holds nothing, a pipeline in a microVM is not judged on the machine's agents
+(the plan and **Add pipelines** say when the machine itself lacks one, and that the microVM is not checked), and work for a
+machine that is not connected waits for it. An agent the start itself names is judged on the machine's last report even
+then. After installing an agent on a connected machine, run `reet agent restart`
+there so that the machine reports it.
 
 ## Work orders from another agent
 
@@ -301,7 +313,7 @@ work**, under **Account → MCP access**, beside **May approve Factory merges**.
 on, every agent, backup, model and effort in the crew must be one the project's machine can run, or the start is
 refused and nothing starts; the crew is for that outcome only, your saved crew is never changed, and Activity records
 that the connection chose the crew. With it off, the crew is not applied, the saved crew decides, and the answer says
-so. The same switch lets the connection change the agent, model and effort of a stage that has not started with
+so; a saved crew that puts a stage on an agent the machine cannot run is refused too. The same switch lets the connection change the agent, model and effort of a stage that has not started with
 `reet_set_pipeline_stage`, under the same limits, and choose or remove a skill on a stage that is not done with
 `reet_choose_stage_skill`; without it those tools are refused and nothing changes. A read only connection never has it.
 
@@ -407,9 +419,11 @@ sessions, each with the same buttons; **Details** there opens the pipeline here.
 The page is a list of pipelines from every outcome, and the detail of one pipeline. The line under the title counts
 what is **waiting for you**, **working** and **finished**. The list has four sections:
 
-- **Waiting for you**: every pipeline that needs you, the longest waiting first.
+- **Waiting for you**: every pipeline that needs you, one whose next stage could not start included, the longest waiting
+  first.
 - **Working**: pipelines that run by themselves or wait their turn.
-- **Finished or stopped**: pipelines that finished or were stopped.
+- **Finished or stopped**: pipelines that finished or were stopped. **Archive all … finished outcomes**, there when two or
+  more can go, leaves out an outcome with a pipeline that could not start: archive that one from its own page.
 - **Other sessions**: sessions you started yourself, the ones Gaffer looks after and the running chats it does not
   yet. A stage session's own goal is drawn with its pipeline, never here; the goals left when an outcome is deleted or
   older than this page reads stay hidden as markers and are not listed unless they need you.
@@ -419,8 +433,8 @@ open. **Other sessions** also opens by itself when a session in it needs you, an
 until you close it, so answering the last one does not close it under you. A closed section still says what is in
 it: how long the oldest has waited, or the first titles.
 
-A pipeline's status is **Decision**, **Approval**, **Delivery review**, **Ready to merge**, **Agent stopped** or **Failed** while it waits
-for you, **Starting**, **Running** or **Waiting its turn** while it works, and **Finished** or **Stopped** once it ends. Each item in
+A pipeline's status is **Decision**, **Approval**, **Delivery review**, **Ready to merge**, **Merge waiting**, **Agent stopped** or **Failed** while it waits
+for you, **Starting**, **Running**, **Waiting for checks** or **Waiting its turn** while it works, and **Finished** or **Stopped** once it ends. Each item in
 the list shows its status, its title, the outcome it is for and its stages.
 
 - On a wide screen, 1100 pixels and over, an item is one button with its stages as dots and a caption such as
@@ -444,7 +458,8 @@ Where the machine can read GitHub through its GitHub CLI sign-in, the detail als
 pipeline: the pull request's number, state and link, what its CI checks are doing, how long the run has taken, and how
 many of Gaffer's decisions put a stage right. **CI stages** opens the list of checks with each state and a link to it.
 The figures come from the session in hand, whose folder and branch the pipeline shares, and are silent when GitHub
-cannot be read. A finished outcome's bar offers **Archive outcome** and **Delete outcome…**; **Delete** still asks
+cannot be read. A finished pipeline links its pull request beside **Check the result**. When its machine cannot be asked,
+a microVM that was destroyed say, the link is the address its handovers name. A finished outcome's bar offers **Archive outcome** and **Delete outcome…**; **Delete** still asks
 first, and the outcome's menu keeps both choices. A finished pipeline whose outcome is still on the line offers
 **Archive pipeline** and **Delete pipeline…** instead, so it can be put away on its own.
 
@@ -465,6 +480,11 @@ The detail's rows hold the rest:
 - **Usage and budget**: what this pipeline and the whole outcome have used. Reviews and time left in the stage in
   hand, Gaffer tokens, agent tokens, context left, the number of pipelines and the budget per stage. **Review goal**
   (**Goal and limits** while the pipeline waits for you) opens the stage's goal and limits.
+  Once the pipeline is finished, it also says what the work took: the time from its first stage starting to its last one
+  done, how much of that it waited for you, how often it was sent back and by whom, and the cost its agents reported. The
+  figures come from the activity log. Where the log or an agent did not say, the page says so, and a cost names how many
+  sessions it leaves out. The cost is the agents' own figure, not a bill. The same figures over every pipeline that finished
+  in a period are under **Factory** on the [Usage page](usage.md#factory).
 - **What Gaffer decided**: the decisions Gaffer took for this outcome, described below.
 - **History**: what happened to the outcome's pipelines, newest first, including what was done over MCP. It is read
   again each time you open it.
@@ -472,8 +492,8 @@ The detail's rows hold the rest:
 
 **How the run works** is under the stages, always in view while the outcome is unfinished: **Approvals** (**Ask me** or
 **YOLO**), **When a stage stops** (**I decide** or **Gaffer decides**) and **Merge** (**Wait for me** or **By itself when
-green**), the three choices you made at the launch. Each is changed on its own, with one press. Turning YOLO on asks you
-to confirm first. The first two are for every pipeline of the outcome and Merge is for this one. On a phone they follow
+green**), the three choices you made at the launch. Turning YOLO on asks you to confirm first and sets all three, so the
+run goes to merged without you; each can then be changed on its own, with one press. The first two are for every pipeline of the outcome and Merge is for this one. On a phone they follow
 what waits for you.
 
 The outcome's menu holds **Stop starting sessions** while it is starting and **Stop following** while it is
@@ -547,7 +567,8 @@ Each tier can have a **Backup**: a second agent, model and effort.
 - A working agent is never interrupted. If a stage's agent stops, or its session ends, with its plan below your
   figure, the stage is run again on its backup in a new session in the same folder and branch, once for a stage.
 - The stage's facts in the detail say **Balanced** with the reason. A finished stage keeps it, and so does History.
-- Threshold-based balancing uses the machine's [plan figures](agent-accounts.md) from the past six hours.
+- Threshold-based balancing uses the machine's [plan figures](agent-accounts.md) from the past six hours, or those of
+  the pipeline's own microVM once it is made.
 - When the working model reports that its usage or credits are exhausted, Factory offers the next configured backup
   and continues the same stage in its existing folder and branch. With **Gaffer decides**, Factory makes that switch
   once automatically. **Choose another model** on the card lets you select a different worker for this stage when you want to use a different model or have no backup.
@@ -603,6 +624,46 @@ A pipeline whose machine is not connected waits for it, named on its card, and s
 however long that takes. **Stop it** in its Details if you no longer want it. A machine that is locked, was removed or has
 remote sessions off is not waited for: the pipeline fails and says why.
 
+### When a plan is used up
+
+A stage whose agent's plan has nothing left does not start only to stop. The pipeline is **Waiting for its plan**, says
+when the plan resets if the machine reports that, and starts by itself then. It holds no place meanwhile, so work on
+another agent goes on. **Start it anyway** in its Details starts that stage without waiting.
+
+reet waits only when it is sure: figures less than six hours old show 0% left for the stage's own model, and for each
+backup it has still to try that the machine can run. An agent without plan figures, such as one on an API key, starts as before, and so does an
+OpenCode model that is not on the Go plan. A pipeline in a microVM goes by the sign-ins in that microVM, so it is made
+first. When an agent stops at its usage limit, reet asks the machine for new figures before it starts the next stage
+there; if the machine does not answer, that stage starts as before. A stage that has already stopped is
+not taken up again for this: see [A worker reached its usage limit](#a-worker-reached-its-usage-limit).
+
+### Start from a GitHub issue
+
+A project can show the open issues of its GitHub repository that carry one label. Edit the project, open **GitHub issues**
+and name the label. The issues then wait in a **GitHub issues** section on the Factory page. It is off until you name a
+label, and one project can show issues at a time.
+
+- **Start** reads the issue again and opens the outcome form filled in with its title, author and text. Nothing runs until
+  you approve the plan, as with any outcome. Text too long for an outcome is shortened, and the form says so.
+- **Not this one** puts an issue out of sight in reet. The section keeps it under **Show hidden**, where you can bring it back.
+- An issue you started leaves the list. One issue has one outcome: delete that outcome to start the issue again. When an
+  old outcome is dropped to make room (an account keeps its thirty newest), its issue goes to **Show hidden** if it is still open. If its
+  label was off then, it goes there when it has the label again.
+- An issue that is closed, or loses its label, leaves the list at the next read. Work already started carries on.
+- The pull request names the issue. With one pipeline it says "Closes", so merging it into the default branch closes the
+  issue. With several pipelines each says "For", and you close the issue when they are all in.
+- When the issue is edited or closed, or loses its label, after you started it, the section and the pipeline say so. The
+  work goes on as it was started: tell the agent, send the work back or stop it if the change matters. A comment on the
+  issue does not count as a change.
+
+The project's machine reads the issues every couple of minutes with its own `gh` sign-in, so reet's server holds no GitHub
+credential, and reet writes nothing on an issue. When they cannot be read, for example because the machine is away or runs
+an older reet, the section says why and keeps the ones it last read. It lists the 50 most recently updated. Clear the label
+to stop: outcomes already started stay as they are.
+
+An issue's text is written by whoever opened it. Read it before you start it: it becomes part of what the agents are asked
+to do.
+
 ### Start a pipeline after another
 
 Pipelines of an outcome start together. To have one wait, set **Starts** on its row of the plan to **After** a pipeline above
@@ -615,6 +676,9 @@ it, or, when you add to a running outcome, after one it already has.
 - It works from the project's own code, so it has the other pipeline's work only once that is merged. Start from GitHub's
   latest code to have it.
 - A waiting pipeline takes no place under **Pipelines at once on a machine**. It joins the line when the other is done.
+- A work order says it with `after: <pipeline title>` under the pipeline's heading, and an agent connected over MCP with
+  `after` on a pipeline it starts or adds. You see it on the plan and can change it before you approve a work order. A
+  template keeps it, and says so on its plan and in what changed between two versions.
 
 ## Decisions that wait for you
 
@@ -629,7 +693,9 @@ item on a tablet or phone. Nothing happens until you choose.
 - **Open the session to answer** takes you to the agent while it waits for your answer or approval. When the session
   holds an approval, the pipeline is marked **Approval** and you can answer it on the page with **Allow once** or
   **Deny**: on the item on a tablet or phone, and in the detail at every width. A long command is shown whole, in a box
-  that scrolls; one the machine itself cut short can only be denied. Gaffer carries on by itself once you have answered.
+  that scrolls, and an edit with the change it makes; one the machine itself cut short can only be denied. When all of
+  it is shown, **Allow this command for this session** (or **this file**) also answers later requests for the same one,
+  until the session ends or the reet server restarts. A pipeline that is **Not followed** shows its agent's approval the same way. Gaffer carries on by itself once you have answered.
   A request closes after five minutes without an answer and the agent stops, so its card counts down. If it closes,
   press **Have Gaffer look again**: the agent carries on and may ask again.
 - **Try the review again** appears when Gaffer's own review failed.
@@ -660,8 +726,16 @@ Under that sentence an **Evidence** line says where the stop was read from and h
 report, with its time, or "not verified" when the report carries none. It also says whether the backup is known to
 exist: "The backup is …" only when the stage's machine lists the backup's agent as set up there (this says nothing
 about what its plan has left), "The saved backup is …" with "Backup availability not verified" when the machine could
-not be asked, and, when the machine lacks the agent, that it will not be tried, with **Choose another model** as the
-only action. Nothing is ever started in place of a backup that cannot run.
+not be asked, and, when the machine lacks the agent, that it cannot be used now. When a later backup can run there,
+the card names the ones it passed over and offers that one ("… is not set up on this stage's machine, so the next backup
+is …"); when none can, **Choose another model** is the only action. Your **Continue with the backup** starts the backup
+the card named, never another in its place.
+
+Where **Gaffer decides**, it carries on by itself once, with the first backup the machine can run. When it can run none,
+nothing is started, the stopped session stays open and the stage waits for you. If the machine reports one of them while
+the stage still waits, the stage moves to it then, without comparing plans. To stay on the same agent, open the stage and
+choose **Restart this stage**: it waits for the plan when the machine's figures show nothing left, and otherwise starts
+again at once. While the machine is away nothing is moved. One that never said what it can run is not judged.
 
 Both buttons check again when you press them. If the worker has been written to since and is working again, if the
 stage has moved on to another session, or if the backup cannot be started, the pipeline says so, nothing is started and
@@ -707,15 +781,43 @@ under the stages on each pipeline's page. It is yours unless you choose otherwis
   and carries on once you answer, on the page or in the session. Gaffer never answers an approval for you.
 - On **YOLO**, every session of the outcome starts without approvals, and the agents also act on what Gaffer asks them
   without waiting for you.
-- YOLO is offered only when your account allows it, the machine accepts it and every agent in the crew has a YOLO
+- Choosing YOLO means the run goes to merged without you. The one confirmation also sets **When a stage stops** to
+  **Gaffer decides** and **Merge** to **By itself when green**. Change either back if you want to be asked there.
+- A run on YOLO still comes to you when Gaffer has used its three decisions on a stage, when a question needs your own
+  words, and when a stage you set to **Ask me** needs you.
+- YOLO is offered only when your account and the project allow it, the machine accepts it and every agent in the crew has a YOLO
   option, and only after a confirmation. It is never remembered, and no plan and no model can ask for it. The
   controller checks again at every start and records each one.
-- A started outcome is switched under **Approvals** on a pipeline's page, which leaves who decides as it is. In the
-  Factory list, on the outcome's first waiting or working pipeline, **Switch run to YOLO…** and **Make it ask me** change
-  the approvals and who decides together; a run with only one of them on offers both. The session each pipeline has in hand is switched and every later stage starts that way. Where the account
+- If **Allow YOLO** is turned off in Settings, a run already on YOLO goes on as in a project with
+  No YOLO, described below. If reet then restarts on the machine, the agent at work asks you where it needs
+  approval, and the run waits for you there.
+- A started outcome is put on YOLO under **Approvals** on a pipeline's page, or with **Switch run to YOLO…** in the
+  Factory list, on the outcome's first waiting or working pipeline. Both set all three choices, and a pipeline already at
+  **Ready to merge** then merges. **Ask me** under **Approvals** takes back the approvals and the merges YOLO allowed, and
+  leaves who decides as it is; **Make it ask me** in the list takes back all three. The session each pipeline has in hand is switched and every later stage starts that way. Where the account
   does not allow YOLO, or one of the outcome's agents has no YOLO option, the list says why rather than hiding the
   control.
+- A stage runs as the run does unless you open it and give it **YOLO** or **Ask me** of its own. It then says it is set
+  for that stage only, and **Follow the run** undoes that. A **Merge** stage set to **Ask me** waits for you.
 - An outcome started over MCP never runs on YOLO.
+
+**In a project set to [No YOLO in this project](projects.md#no-yolo-in-this-project), or while Allow YOLO is off in
+Settings,** no outcome starts on YOLO, and no run or stage is put on it. A run that was on YOLO already keeps the work it
+has done:
+
+- The agent at work finishes. The next stage is not started, and the pipeline is **Failed**, under **Waiting for you** here
+  and on Home, with the reason. No microVM is made for it.
+- A pipeline still waiting for its turn, or for a microVM place, goes on waiting, and is asked about when it would start.
+- **Continue on Ask me**, on its card or in its detail, sets the stage to **Ask me** and tries it again. A **Merge**
+  stage then waits for you. For a pipeline without stages the button puts the whole run on **Ask me**.
+- Later stages that follow the run stop the same way. Choose **Ask me** under **Approvals** to change them all at once.
+- Restarting a stage, sending it back or giving it another agent is refused while it would start again on YOLO.
+- Pipelines can be added once the run is on **Ask me**.
+- The stage panel, a stage's details on Home, **Add pipelines** and **Approve YOLO** say why YOLO cannot be chosen before
+  you press them.
+- When YOLO is allowed again, a stage that was refused waits for you to try it again. One whose agent ran out of its plan
+  is switched to its backup by itself, where Gaffer decides.
+- An agent in control that already asked for YOLO can only be declined.
 
 ## Delivery review
 
@@ -761,7 +863,7 @@ pull request, and puts the named ones first, so a pull request with more checks 
 reet does not, so a named check past its first 40 reads as not reported and the merge waits, with a note saying so: update
 reet on that machine. A pull request GitHub gives no head commit for has no checks that can be read as the work's, so
 the merge waits for one. Each of the other three can be allowed for the
-project. Every change to the policy is recorded in Activity, and so is a project added with a policy of its own. If the
+project. A delivery review that is open is read again when the policy changes. Every change to the policy is recorded in Activity, and so is a project added with a policy of its own. If the
 project cannot be read (it was removed, say), its deliveries are held for you: accepting is refused and nothing merges,
 saying why, and you can still send the work back or stop the outcome. A project can also allow overriding the policy. The card then says what holds the delivery back, and
 **Accept delivery** asks why you are overriding it; the reason is recorded with the decision and in Activity. If GitHub holds
@@ -774,7 +876,9 @@ override: Gaffer and an MCP connection never do.
 waits for your approval then stops at **Ready to merge**, where **Approve the merge** is still its own action, and one
 set to merge by itself carries on to its merge stage. **Send back** asks for the stage to do again and your notes (the
 notes are required when no criterion is marked **Needs work**). That stage and the later ones are done again in a fresh
-session in the same folder and branch, and the agent is told which criteria failed or were not verified, and your notes.
+session in the same folder and branch, and the agent is told which criteria failed or were not verified, and your notes. Unless you send it back to the plan or
+design stage, the agent is also told which checks fail and which review threads or change requests are open on GitHub at that commit. A
+conflict with the base branch is not named: say it in your notes.
 
 A pipeline is sent back at most 3 times without you. Every send-back counts, yours, an MCP connection's and Gaffer's
 verify rounds and the merge gate's alike, and the pipeline keeps the latest of them. Past 3, Gaffer, MCP and the merge
@@ -795,20 +899,43 @@ After you accept, the pipeline moves on. If, when its merge is about to start, t
 the criteria were reworded, or the commit cannot be read, the pipeline comes back to **Delivery review**: its note
 starts "Delivery review. The work changed after you accepted it", your acceptance and any merge approval are withdrawn,
 and nothing merges until you accept what is there now. If the commit is the one you accepted but the pull request has a
-check failing, a review thread open or a change request that the project's delivery policy holds against it, the merge
-gate sends the pipeline back to its code stage with what it found, withdrawing your acceptance and the merge approval,
-and the delivery comes back to you for review once the work is done again. The review shows it as sent back by the
-**Merge gate**. It counts towards the limit of 3 send-backs: past it, the delivery comes back to your review instead,
-saying what was found and what was tried. **Send back** from **Ready to merge** also clears the
-acceptance. The merge itself is never a stage you can send back to, so a pipeline with no stage before its merge has no
+check failing, a review thread open or a change request that the project's delivery policy holds against it, or GitHub
+says it conflicts with its base branch, the merge gate sends the pipeline back to its code stage with what it found,
+withdrawing your acceptance and the merge approval, and the delivery comes back to you for review once the work is done
+again. The review shows it as sent back by the **Merge gate**. It counts towards the limit of 3 send-backs: past it,
+the delivery comes back to your review instead, saying what was found and what was tried.
+
+For a conflict, the agent is told to merge the base branch into the work's branch and push, never to rebase or
+force-push. No override excuses a conflict, and one does not stop you accepting: it is looked at just before the merge.
+If auto-merge is on for the pull request on GitHub, or reet cannot read whether it is, a conflict
+comes back to your review instead, because GitHub could merge the fix before you review it: turn auto-merge off there
+first. While GitHub is still working out whether there is a
+conflict, which it does for a while after the base branch moves, the merge waits and your acceptance stands.
+
+### When a merge keeps waiting
+
+An approved merge, or one that merges by itself, can wait for GitHub: a check that is still running or never reports, or
+a conflict GitHub has not worked out. While it waits, and until its merge has started, **Send back…** on the pipeline's
+page has the work done again. That withdraws your acceptance and the merge approval. A pipeline that
+merges by itself merges again once those stages are done: choose **Wait for me** under **Merge** first to approve it
+yourself. If auto-merge is on for the pull
+request on GitHub, turn it off there first, or GitHub can still merge what is there now.
+
+After an hour the pipeline moves to **Waiting for you** as **Merge waiting**, and says what it waits for. The merge still
+goes ahead by itself if the wait ends. After the first minute reet asks GitHub about once a minute, so the merge can
+start up to a minute later. A pipeline in line for its machine or its plan is not shown as **Merge waiting**:
+it says so itself.
+
+**Send back** from **Ready to merge** also clears the
+acceptance. The delivery review never offers the merge itself as a stage to do again, so a pipeline with no stage before its merge has no
 **Send back** in its review. The plain **Send back…** is not offered while a pipeline is in delivery review; the card's
 **Send back** is the way.
 
 A commit can also arrive after the merge stage has started. The merge agent is told the one commit you accepted and to merge
-with `--match-head-commit`, so GitHub refuses any other; if it has to push a change first, a conflict resolved say, it stops
-without merging. When the stage is done reet reads the pull request again. If it was not
+with `--match-head-commit`, so GitHub refuses any other; if it has to push a change first (the base branch moved
+after the merge started and now conflicts, say), it stops without merging. When the stage is done reet reads the pull request again. If it was not
 merged, or was merged at another commit, the delivery comes back to **Delivery review** and the note says which. Not merged, it
-waits for you to accept what is there now and approve its merge; already merged, nothing is merged again. If the pull request cannot be read then, the pipeline finishes and its note says that
+waits for you to accept what is there now and approve its merge; already merged, nothing is merged again, and running the stage again asks for no second approval. If the pull request cannot be read then, the pipeline finishes and its note says that
 reet could not check which commit was merged. A pipeline with no acceptance criteria has no accepted commit, so none of this
 applies to it.
 
@@ -817,7 +944,7 @@ to merge** (changing their words there withdraws your acceptance and the merge a
 the pipeline moves between stages, or once it has finished or failed, and a pipeline in delivery review cannot have
 every criterion removed.
 
-Gaffer decides a delivery only on an outcome set to **Gaffer decides**, and only as its pipeline arrives from a
+Gaffer decides a delivery only on an outcome set to **Gaffer decides**, and only when its pipeline has come from a
 [verify stage](#stages-and-what-runs-in-each), on that stage's evidence and GitHub's checks, read from the machine. On
 **You decide** every delivery waits for you, and its note says the outcome is set to You decide:
 
@@ -830,19 +957,32 @@ Gaffer decides a delivery only on an outcome set to **Gaffer decides**, and only
 - **A criterion needs work**: Gaffer sends it back to the work (the code stage, or the last stage of work), saying
   which criteria and what the verify agent found, recorded as **Sent back by Gaffer**. It does this at most twice for
   a delivery.
-- **Anything else**: a criterion still needing work after two rounds, one the verify agent could not check, checks
-  not yet green, GitHub not answering about the pull request (no `gh` on the machine, signed out, or offline), or a
-  commit that cannot be read. The delivery waits for you, and its note says why.
+- **Every criterion passed, but the pull request is held back** by something the merge gate would send back (a failing
+  check, an open review thread or a change request that the project's delivery policy counts): Gaffer sends it back to
+  the work with that, within the limit of 3 send-backs, also when your crew says **I accept**. The agent is also told to
+  answer and resolve the threads and to ask the reviewer to look again, since a push does neither. A conflict with the
+  base branch stays the merge gate's.
+- **Every criterion passed, but a required check is still running**: Gaffer waits for it, for up to an hour after the
+  verify stage, asking GitHub about once a minute, and then decides as above. Meanwhile the pipeline is under
+  **Working** as **Waiting for checks**, and Home and the bell do not ask for you. You can still open it and accept it
+  or send it back, and your decision stands; accepting is refused while something already holds the pull request back. Adding evidence or editing the criteria makes the decision yours. The wait
+  carries on after a controller restart and holds no place on the machine. After the hour the delivery waits for you, and
+  its note names the checks that did not finish. Gaffer does not wait when it could neither accept nor send back
+  afterwards. Where the project names no required checks, Gaffer accepts after a wait only when a second look, a minute
+  later, finds no new check: name the required checks if yours start one after another.
+- **Anything else**: a criterion still needing work after two rounds, one the verify agent could not check, GitHub not
+  answering about the pull request (no `gh` on the machine, signed out, or offline) when the verify stage ends, a
+  required check with no pull request to run on or with one that conflicts, or a commit that is not the one verified or
+  cannot be read. The delivery waits for you, and its note says why.
 
 When Gaffer accepts a delivery you are told, in the notification centre and by email unless you turned
 **Gaffer accepted a delivery** off in [Notifications](notifications.md); the review shows what the verify agent found
 for each criterion, and the decision **Accepted … by Gaffer** with its notes. When it leaves a delivery to you, the
 review opens with **Gaffer left this decision to you** and the reason.
 
-**Accept delivery** stays off while a criterion has no evidence for the reviewed commit, and says which: add a note on
-what you checked. Evidence of an earlier commit does not count. The verify stage records a verdict on every criterion,
-so after it has run this comes up only when the work has moved on since. An MCP connection, which cannot add evidence,
-is refused in the same case.
+You can accept a delivery whose criteria have no evidence for the reviewed commit: **Accept delivery** asks first, saying
+how many are not Passed, and the decision records them as Unverified. Evidence of an earlier commit does not count, so
+this also comes up when the work has moved on since the verify stage. An MCP connection is refused in that case.
 
 A decision you take first stands, and Gaffer moves nothing in a stopped outcome. You can still send back a delivery
 Gaffer accepted, until it merges. A read-only account and an API token cannot change a review. An MCP
@@ -857,12 +997,19 @@ pipeline's page, says which.
 - **Waits for you** is the default. The pipeline stops at **Ready to merge**. **Approve the merge** asks you to confirm,
   and **Approve merge** then tells its agent to merge the pull request once every check passes, no review thread is open
   and there are no conflicts. If any of those is not true the agent fixes that first or brings it back to you.
+  With acceptance criteria, the merge waits for a check still running, and a failing check, an open thread or a conflict
+  found before it starts sends the pipeline back to its code stage or to your review (see
+  [Delivery review](#delivery-review)).
+  If you merge the pull request on GitHub yourself while the pipeline waits there, reet notices, usually within about a
+  minute (longer with many pipelines at **Ready to merge**), and moves it on, as long as what merged is the commit in its
+  folder. If you had not accepted that commit, it goes to your delivery review instead.
 - **By itself when green**, chosen under **Merge** when you approve the plan, lets the agent merge under the same three
   conditions without stopping. That choice starts from **Let new pipelines merge by themselves** in Gaffer settings, which is off by default.
+  It takes the merge stage's own **Ask me** off. On a run on YOLO that would put the merge on YOLO, so it is refused while the project or Settings does not allow YOLO.
 - Choosing the other one there changes that pipeline, until it is ready to merge.
-- On a YOLO outcome, merging by itself takes a separate confirmation for each pipeline. Until you give it, Merge
-  stays on **Wait for me** and the pipeline stops at Ready to merge, whatever was chosen at approval.
-  With approvals set to YOLO, merging by itself removes the last human gate before code lands.
+- Choosing [YOLO](#yolo) sets **By itself when green** for every pipeline of the outcome, which removes the last human
+  gate before code lands. Choose **Wait for me** to keep that gate. An outcome that was already on YOLO before YOLO
+  covered merging, or was put on it because its controlling agent asked, waits until you choose **By itself when green**.
 - Added pipelines and pipelines started over MCP always stop at Ready to merge.
 - A pipeline in [delivery review](#delivery-review) reaches Ready to merge only after you accept its delivery, and
   accepting it does not approve the merge.
@@ -889,16 +1036,20 @@ pipeline's page, says which.
 - **Send back…** has the stage in hand, or an earlier one, done again. You choose the stage and say why (it starts on
   the stage in hand, or on the code when that is the verify or the merge, which do no work again); that stage
   and every later one start over in a fresh agent session in the same folder and branch, and the agent is told your
-  reason. Nothing already committed is undone.
+  reason. Nothing already committed is undone. It is also offered while a merge waits for GitHub and has not started (see
+  [When a merge keeps waiting](#when-a-merge-keeps-waiting)).
 - **Try again** is offered on a pipeline that did not start or has stopped, in its detail and, for one that did not
   start, on its item on a tablet or phone. A session that did start is followed again; otherwise the stage starts in a
   new session. A pipeline whose microVM was ready when its start failed or was stopped goes on in that one; if it was not
   ready, or has been destroyed since on **Machines** or by the [scheduled clean-up](machine-maintenance.md#microvms), reet
-  makes another. A pipeline that was waiting at Ready to merge waits there again. Nothing is retried on its own.
+  makes another. That holds only until an agent has worked in it: after that its folder went with the microVM, so Try again
+  cannot start there, and you archive or delete the pipeline instead. A pipeline that was waiting at Ready to merge waits
+  there again, and so does one whose merge you approved but which was stopped before the merge started. Nothing is retried on its own.
 - **Stop starting sessions**, in the outcome's menu while it is still starting, leaves what has not started unstarted.
   That goes for a pipeline whose microVM is being made too: no agent starts in it, and once it is made it is
   [kept for Try again](reet-microvms.md#a-vm-ends-when-its-work-is-done). An agent that the machine was already asked to
-  start may still start. Sessions already started keep running.
+  start may still start; if it is refused instead, the pipeline stays under **Finished or stopped** with the reason.
+  Sessions already started keep running.
 - **Stop following**, in the outcome's menu, ends every unfinished pipeline of an outcome: Gaffer and the controller
   stop looking after them and start nothing more. Sessions that still exist keep running, and nothing is merged or
   closed. A stopped pipeline can be tried again, one at a time.
@@ -928,7 +1079,7 @@ version of** one of them, saved on the version you were shown. An outcome starte
 starts on **A new version of** that template, and says which version it started from. If someone, or another tab, saved a newer version
 first, reet says which version that was and which one this now saves; what you typed stays, and choosing another template to follow fills only the fields you have not typed in.
 
-**What is kept.** The objective and review limits, and for each pipeline its title, prompt, merge setting, stages
+**What is kept.** The objective and review limits, and for each pipeline its title, prompt, what it starts after, merge setting, stages
 (with their tiers and the reason for them) and criteria, and the skills each stage was approved with, at their
 revisions. **What is not kept:** the machine, project or folder, agents, models and sign-ins, YOLO and folder trust,
 images, notes, decisions, reports and usage. You choose those when you use it.
@@ -951,10 +1102,10 @@ who does what** changes it for this start, as for any plan; each stage runs on i
 readiness is shown and holds the start as it does for any plan, and its **Choose who does what** opens the crew on the
 tier to change. Starting does not ask Gaffer to plan anything.
 
-**What a start will do.** Each pipeline shows as one line: its title, stages, how many criteria, and whether it merges by itself once checks pass or stops at Ready to merge (the setting it was saved with). Its full card opens from the line, and is open from the start for a pipeline that changed since the version you last used or has a skill that is no longer approved. The review limits are said once above the pipelines. One line beside the start button names the pipelines that merge by themselves; there is none when no pipeline does. On YOLO a pipeline still stops at Ready to merge until you confirm on the Factory page that it may merge by itself. No choice made in a start is remembered for the next one.
+**What a start will do.** Each pipeline shows as one line: its title, what it starts after, stages, how many criteria, and whether it merges by itself once checks pass or stops at Ready to merge (the setting it was saved with). Its full card opens from the line, and is open from the start for a pipeline that changed since the version you last used or has a skill that is no longer approved. The review limits are said once above the pipelines. One line beside the start button names the pipelines that merge by themselves; there is none when no pipeline does. On YOLO the start has a **Merge** choice of its own, for every pipeline: **By itself when green** unless you change it. A template saved from a YOLO run does not keep the merges YOLO allowed. No choice made in a start is remembered for the next one.
 
 **Changes since you last used it.** When the version you are about to use differs from the one you last used, the
-plan step shows what changed first, above the plan: pipelines added, removed or changed, a changed prompt, stages
+plan step shows what changed first, above the plan: pipelines added, removed or changed, a changed prompt, what it starts after, stages
 before and after, a stage's tier, brief or part, criteria added, removed or reworded, skills moved to another revision,
 and pipelines put in another order. A pipeline that changed in a way none of these describes says so, with a way to
 compare the versions. In the plan below, the criteria added or reworded and the skills on another revision are marked
@@ -1047,8 +1198,8 @@ reads need a writer account; the rest also need a management connection.
 - `reet_retry_pipeline` tries a pipeline that did not start, or stopped, again. One that is not sure it started is checked first.
 - `reet_check_pipeline_launch` is **Check the machine** for a pipeline that is not sure it started: it reads what the machine reported and changes nothing there.
 - `reet_stop_pipeline_worker` is **Stop the worker** for a pipeline that is **Not followed**: it ends that session on the machine, history kept, and changes nothing else. It needs a `request_id`, `confirm` and your permission; see below.
-- `reet_set_pipeline_merge` makes a pipeline wait for your approval before merging. It cannot do the opposite.
-- `reet_set_pipeline_stage` changes the agent, model and effort of one stage that has not started, or of the stage in hand for its next start, as the stage panel does. It needs your permission to choose the crew (see below), `seen_updated_at` from the read it is made on, and an agent, model and effort the project's machine can run. A stage that is done, one of a pathway, and an outcome on YOLO (unless this connection controls it) are refused. At one part of a split stage, pass `part`: only that part changes.
+- `reet_set_pipeline_merge` makes a pipeline wait for your approval before merging. It cannot do the opposite. It does not withdraw an approval already given or stop a merge that has started, and says so. Sending the pipeline back before the merge starts does.
+- `reet_set_pipeline_stage` changes the agent, model and effort of one stage that has not started, or of the stage in hand for its next start, as the stage panel does. It needs your permission to choose the crew (see below), `seen_updated_at` from the read it is made on, and an agent, model and effort that the project's machine, or the pipeline's own microVM, can run. As on the page, a machine that is away is not judged. A stage that is done, one of a pathway, and an outcome on YOLO (unless this connection controls it) are refused. At one part of a split stage, pass `part`: only that part changes.
 - `reet_choose_stage_skill` gives one stage that is not done a skill from `reet_recommend_skills`, or takes one off, as **Use for this stage** and remove do on the Factory page; the stage in hand takes it for its next start, and `part` names the part of a split stage. It needs your permission to choose the crew (see above), `seen_updated_at` from the read it is made on, at most two skills a stage, and a skill that can be loaded. A stage that is done, an archived outcome or pipeline and an outcome on YOLO (unless this connection controls it) are refused.
 - `reet_approve_pipeline_merge` records your approval for a pipeline that is Ready to merge. The connection needs your permission to approve merges; see below.
 - `reet_report_outcome` asks Gaffer's model for one report.
@@ -1105,8 +1256,8 @@ the outcome, the approval is withdrawn: **Try again** brings the pipeline back t
 - A tier has at most three backups.
 - Gaffer takes at most three decisions on a stage.
 - Gaffer follows at most ten sessions at once, so a plan with more pipelines than it has room for is not approved.
-- At most three outcomes may be starting at once, and thirty open with pipelines still to start, those that only wait
-  their turn included.
+- At most three outcomes may be starting at once. One that only waits, for its turn or for GitHub before a merge, does
+  not count, but at most thirty may be open with pipelines still to start.
 - With **Have Gaffer report across this outcome by itself** ticked, Gaffer reports at most six times for an outcome
   and never within ten minutes of the last.
 - An account keeps its thirty newest outcomes. An older one is dropped only when nothing in it is still moving.

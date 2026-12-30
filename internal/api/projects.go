@@ -277,6 +277,7 @@ var runMemberSentences = func() map[string]string {
 		"session_limit":        "That machine is at its limit of live terminals and chats. End one and try again.",
 		"machine_unavailable":  "That machine is reconnecting. Try again in a moment.",
 		"machine_locked":       terminalproto.LockedSentence,
+		"isolation_required":   sentenceIsolationRun,
 		"unknown_machine":      "That machine isn't enrolled on this account.",
 		// The codes only a run's orchestrator stores (internal/projectrun).
 		"unknown_outcome":    "We didn't hear back, so the agent may have started. Check your sessions before retrying.",
@@ -289,6 +290,8 @@ var runMemberSentences = func() map[string]string {
 		"internal_error":     "Something went wrong on our side. Check your sessions, then retry.",
 		// A selection run's own codes.
 		"yolo_not_allowed":          sentenceYoloNotAllowed,
+		"project_no_yolo":           "This project does not allow YOLO. Start a new session in it on Ask me.",
+		"project_no_yolo_unread":    "reet could not read whether this project allows YOLO, or whether Settings does, so nothing was started. Try again.",
 		"yolo_refused":              "That machine doesn't accept YOLO sessions.",
 		"launch_option_unsupported": sentenceNoOption,
 		"option_needs_update":       "Update reet on that machine to use that option.",

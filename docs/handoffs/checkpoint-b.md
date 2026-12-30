@@ -22,7 +22,7 @@ outcome (`/outcomes/check` and `POST /outcomes`, and the stage launches that fol
 
 | Failure | SA | G | NF | MCP | Test |
 | --- | --- | --- | --- | --- | --- |
-| Unavailable worker (an agent the machine does not offer) | Refused, nothing sent | Refused: "cannot start a claude chat" | 422 `agent_unavailable` before saving | Refused before saving | `TestCheckpointUnavailableWorker`, `TestStartMatrixUnavailableAgent` |
+| Unavailable worker (an agent the machine does not offer) | Refused, nothing sent | Refused: "cannot start a claude chat" | 422 `agent_unavailable` before saving | Refused before saving | `TestCheckpointUnavailableWorker`, `TestStartMatrixUnavailableAgent`, `TestStartMatrixCrewAgentUnavailable` |
 | Denied crew choice | n/a (no crew) | n/a | Applies the suggestion: the person chose it | Without the connection's switch: not applied, the check marks the stage `changed` and still says `would_start`. With the switch: a crew the machine cannot run is refused, "Nothing was started" | `TestCheckpointDeniedCrewChoice` |
 | Missing VM (destroyed) | 409 `vm_destroyed` | Refused: the VM was destroyed | Stage refused with the reason | Same as NF | `TestNothingStartsOnADestroyedVM`, `TestGafferCannotStartOnADestroyedVM`, `TestAFactoryStageCannotStartOnADestroyedVM` |
 | Missing VM (a microVM pipeline with none ready) | n/a | n/a | Pipeline fails "Not started", never on the host; an add is checked for VM room before saving | Same as NF | `TestAPipelineWithoutItsVMNeverStartsOnTheMachine`, `TestPipelinesAddedToAVMOutcomeNeedRoomFirst` |

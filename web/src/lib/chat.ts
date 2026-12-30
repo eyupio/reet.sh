@@ -426,7 +426,7 @@ export function endedReason(state: string, name: string, canContinue = false, ca
   // A missing process does not establish whether the agent still has its saved conversation.
   const reason = state === 'lost'
     ? `reet lost contact with this ${name} chat on the machine, for example when the connection closed or the reet service there restarted.`
-    : state === 'ended' ? `You ended this ${name} chat.` : `This ${name} chat has ended.`
+    : state === 'ended' ? `This ${name} chat was ended.` : `This ${name} chat has ended.`
   const next = canReattach
     ? 'Reconnect to carry on where you left off.'
     : canContinue
@@ -530,6 +530,15 @@ export function formatDuration(ms: number): string {
 }
 
 /** Added and removed lines in a unified diff, ignoring the file headers. */
+/** The class of one line of a unified diff. */
+export function diffClass(line: string): string {
+  if (line.startsWith('+++') || line.startsWith('---')) return 'line meta'
+  if (line.startsWith('@@')) return 'line hunk'
+  if (line.startsWith('+')) return 'line add'
+  if (line.startsWith('-')) return 'line del'
+  return 'line'
+}
+
 export function diffCounts(diff: string): { additions: number; deletions: number } {
   let additions = 0, deletions = 0
   for (const line of diff.split('\n')) {

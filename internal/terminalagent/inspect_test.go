@@ -121,3 +121,66 @@ func TestInspectNamingRequiredChecksNeedsItsFeature(t *testing.T) {
 		})
 	}
 }
+
+// Naming a pull request by number needs inspect-pull-v1 as well; an older
+// controller naming one is refused and one naming none is served as before.
+func TestInspectNamingAPullNumberNeedsItsFeature(t *testing.T) {
+	original := inspectWorkspace
+	var asked int
+	inspectWorkspace = func(_ context.Context, _ string, req terminalproto.Inspect) terminalproto.InspectResult {
+		asked = req.Pull
+		return terminalproto.InspectResult{CheckedAt: 1}
+	}
+	defer func() { inspectWorkspace = original }()
+	for _, tc := range []struct {
+		name, features string
+		pull           int
+		refused        bool
+	}{
+		{"older peer", terminalproto.InspectFeature, 7, true},
+		{"older peer, none named", terminalproto.InspectFeature, 0, false},
+		{"newer peer", terminalproto.InspectFeature + "," + terminalproto.InspectPullFeature, 7, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			asked = -1
+			handle, got, home := browseConnector(t, tc.features, nil)
+			err := handle(t.Context(), message("inspect-pull-00001", &terminalproto.Inspect{Dir: home, View: "github", Pull: tc.pull}))
+			if tc.refused {
+				if !errors.Is(err, terminalproto.ErrInvalid) {
+					t.Fatalf("not refused: %v", err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			next(t, got, "inspect-pull-00001")
+			if asked != tc.pull {
+				t.Fatalf("asked with %d, want %d", asked, tc.pull)
+			}
+		})
+	}
+}
+
+// A request naming a session needs its feature. One whose session is not
+// running here is read in the folder it began in.
+func TestInspectFollowingASessionNeedsItsFeature(t *testing.T) {
+	session := "0123456789abcdef0123456789abcdef"
+	for _, features := range []string{terminalproto.InspectFeature, terminalproto.InspectFeature + "," + terminalproto.InspectFollowFeature} {
+		handle, got, home := browseConnector(t, features, nil)
+		site := filepath.Join(home, "site")
+		err := handle(t.Context(), message("inspect-follow-0001", &terminalproto.Inspect{Dir: site, View: "files", Session: session}))
+		if features == terminalproto.InspectFeature {
+			if !errors.Is(err, terminalproto.ErrInvalid) {
+				t.Fatalf("not refused: %v", err)
+			}
+			continue
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		if r := next(t, got, "inspect-follow-0001").Body.(terminalproto.InspectResult); r.Reason != "" || r.Dir != site {
+			t.Fatalf("%+v", r)
+		}
+	}
+}

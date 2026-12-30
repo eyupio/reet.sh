@@ -16,6 +16,7 @@ import (
 func stageOutcome(t *testing.T, stages []store.GafferOutcomeStage, state string, at int) (*outcomeRig, store.GafferOutcome) {
 	t.Helper()
 	r := outcomeFixture(t)
+	r.alsoRuns(t, effortCaps(true), "claude", "codex")
 	o, err := r.st.CreateGafferOutcomeFor(r.p.UserID, store.GafferOutcome{
 		ID: strings.Repeat("a", 32), Objective: "Ship CSV export.", State: "following",
 		AgentID: r.project.Host, ProjectID: r.project.ID, Dir: r.project.Dir, Tool: "opencode", Trust: true,

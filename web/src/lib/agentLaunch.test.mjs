@@ -178,6 +178,12 @@ test('title origins agree with the controller', () => {
 test('refusal sentences', () => {
   assert.equal(refusalText(409, 'machine_locked'), 'Locked on the machine. Only someone there can unlock it, with `reet agent unlock`.')
   assert.equal(refusalText(409, 'machine_locked', 'anything'), 'Locked on the machine. Only someone there can unlock it, with `reet agent unlock`.')
+  assert.equal(refusalText(409, 'isolation_required', 'Site only lets agents work in a worktree. Leave it out.'), 'Site only lets agents work in a worktree. Leave it out.')
+  assert.match(refusalText(409, 'isolation_required'), /in a worktree, or in a microVM/)
+  assert.equal(refusalText(409, 'project_no_yolo', 'Site does not allow YOLO. Start on Ask me instead.'), 'Site does not allow YOLO. Start on Ask me instead.')
+  assert.equal(refusalText(409, 'project_no_yolo'), 'This project does not allow YOLO. Start a new session in it on Ask me.')
+  assert.equal(refusalText(409, 'project_no_yolo_unread', 'Server words.'), 'Server words.')
+  assert.equal(refusalText(409, 'project_no_yolo_unread'), 'reet could not read whether this project allows YOLO, so nothing was started. Try again.')
   assert.equal(refusalText(409, 'launch_unsupported'), 'Update reet on that machine to start agents.')
   assert.equal(refusalText(422, 'tool_not_installed'), "That agent isn't installed on that machine.")
   assert.equal(refusalText(422, 'folder_unavailable'), "That folder isn't available on that machine.")
@@ -317,6 +323,9 @@ test('refusalField names the field a refusal is about', () => {
   assert.equal(m.refusalField('launch_unsupported'), 'machine')
   assert.equal(m.refusalField('machine_locked'), 'machine')
   assert.equal(m.refusalField('yolo_not_allowed'), 'yolo')
+  assert.equal(m.refusalField('project_no_yolo'), 'yolo')
+  // Trying again is the way out of this one, not another choice.
+  assert.equal(m.refusalField('project_no_yolo_unread'), '')
   assert.equal(m.refusalField('clone_limit'), '')
   assert.equal(m.refusalField(undefined), '')
 })

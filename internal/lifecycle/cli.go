@@ -18,6 +18,7 @@ import (
 
 	"github.com/eyupio/reet.sh/internal/clientconfig"
 	"github.com/eyupio/reet.sh/internal/cliui"
+	"github.com/eyupio/reet.sh/internal/quote"
 )
 
 // App keeps host interaction replaceable so tests never install a real service.
@@ -320,7 +321,7 @@ func (a *App) install(args []string) error {
 		}
 	}
 	fmt.Fprintf(a.Out, "Reet, installed. Binary: %s\n", target)
-	fmt.Fprintf(a.Out, "Check this deployment: %s doctor --state-dir %s\n", shellQuote(target), shellQuote(state))
+	fmt.Fprintf(a.Out, "Check this deployment: %s doctor --state-dir %s\n", quote.Shell(target), quote.Shell(state))
 	if d.Mode == "binary" {
 		fmt.Fprintln(a.Out, "Connect to an existing site: open Account on that site, then Connect a machine.")
 	} else {
@@ -340,8 +341,6 @@ func (a *App) install(args []string) error {
 	a.offerTerminalSetup(d, state, !*noStart, *yes || *skipTerminalSetup || a.nonInteractive)
 	return nil
 }
-
-func shellQuote(value string) string { return "'" + strings.ReplaceAll(value, "'", "'\\''") + "'" }
 
 func (a *App) upgrade(args []string) error {
 	f := flags("upgrade", a.Out)

@@ -24,7 +24,7 @@ const stage=(kind,tier,skills=[],brief)=>({kind,tier,...(skills.length?{skills}:
 const contents={
   1:{name:'CSV export',description:'Billing export: the API, the button and the tests.',objective:'Ship CSV export for billing.',maxReviews:8,hours:24,pipelines:[
     {title:'Export API',prompt:'Build the CSV export endpoint. Raise a pull request. Do not merge.',autoMerge:false,criteria:[{id:'c1',text:'The export downloads as CSV.'}],stages:[stage('code','standard',[skill('rev1aaaa1111')]),stage('review','heavy')]},
-    {title:'Billing button',prompt:'Add the export button to the billing page.',autoMerge:true,criteria:[],stages:[stage('code','standard',[{id:'builtin:lint',name:'Lint',source:'built-in',revision:'rev9zzzz9999'}])]}]},
+    {title:'Billing button',prompt:'Add the export button to the billing page.',autoMerge:true,after:'Export API',criteria:[],stages:[stage('code','standard',[{id:'builtin:lint',name:'Lint',source:'built-in',revision:'rev9zzzz9999'}])]}]},
 }
 contents[2]={...contents[1],pipelines:[{...contents[1].pipelines[0],criteria:[{id:'c1',text:'The export downloads as a CSV file.'}]},contents[1].pipelines[1]]}
 contents[3]={...contents[2],pipelines:[{...contents[2].pipelines[0],criteria:[...contents[2].pipelines[0].criteria,{id:'c2',text:'Totals match the ledger.'}],stages:[stage('code','standard',[skill('rev2bbbb2222')]),stage('review','heavy',[],'Read every line of the export.'),stage('test','standard')]},contents[2].pipelines[1]]}
@@ -36,7 +36,8 @@ function fixture(over={}){
   // `older` is a template whose last used version, 1, is no longer kept; `crew` is the saved crew; `codex` puts Codex on the machine until `codexGone`;
   // `other` marks Billing button changed in a way the diff does not describe.
   const box={versions:over.versions??3,lastUsed:over.older?1:'lastUsed' in over?over.lastUsed:2,lastUsedAt:now-2*86400000,older:!!over.older,other:!!over.other,crew:over.crew??null,codex:!!over.codex,codexGone:false,gaps:over.gaps??[],none:!!over.none,saves:[],edits:[],deletes:[],launches:[],diffs:[],reads:[],saveFail:'',editFail:'',deleteFail:'',launchFail:'',gapsAfter:null,fail502:0,name:'CSV export',description:contents[1].description,listed:true}
-  const content=v=>({...contents[Math.min(v,3)],name:box.name,description:box.description})
+  // `yolo` allows YOLO, and gives Export API a merge stage it was saved to wait at.
+  const content=v=>{const c=contents[Math.min(v,3)];return{...c,name:box.name,description:box.description,...(over.yolo?{pipelines:c.pipelines.map((p,i)=>i?p:{...p,stages:[...p.stages,stage('merge','light')]})}:{})}}
   const view=(v=box.versions)=>({id:tid,version:v,latest:box.versions,versions:Array.from({length:box.versions},(_,n)=>n+1).filter(n=>!box.older||n>1),requestId:'r'.repeat(32),outcomeId:oid,createdAt:now-86400000*3,...(box.lastUsed?{lastUsedVersion:box.lastUsed,lastUsedAt:box.lastUsedAt}:{lastUsedAt:0}),content:content(v),skillGaps:box.gaps})
   const summary=()=>({id:tid,version:box.versions,name:box.name,description:box.description,pipelines:2,createdAt:now-86400000*3,updatedAt:now-3600000,...(box.lastUsed?{lastUsedVersion:box.lastUsed,lastUsedAt:box.lastUsedAt}:{lastUsedAt:0})})
   const done=(key,title)=>({key,title,prompt:'p',state:'done',note:'Finished.',sessionId:'s-'+key,conversationId:key.repeat(32).slice(0,32),sessionState:'ended',updatedAt:now-3600000,stage:1,stages:[st('code','done'),st('review','done')],criteria:[{id:'c1',text:'The export downloads as CSV.',revision:1}],criteriaRevision:1,reviewRevision:1,deliveryAccepted:true})
@@ -52,11 +53,11 @@ function fixture(over={}){
     '/api/v2/gaffer/outcomes':()=>({outcomes}),
     '/api/v2/terminal/status':{configured:true,available:true,reason:''},
     '/api/v2/terminal/sessions':{sessions:[]},
-    '/api/v2/terminal/machines':()=>({machines:box.codex&&!box.codexGone?withCodex:machines}),
+    '/api/v2/terminal/machines':()=>({machines:over.yolo?[{...machines[0],capabilities:{...machines[0].capabilities,yolo:true}}]:box.codex&&!box.codexGone?withCodex:machines}),
     ...(box.crew?{'/api/v2/gaffer/crew':{crew:box.crew,saved:true,tiers:['light','standard','heavy'],defaults:{}}}:{}),
     '/api/v2/projects':{projects:[]},
     '/api/v2/folder-projects':{projects:[project('p1','billing','/work/billing',0)],savedWaiting:0},
-    '/api/v2/settings/yolo':{allowed:false},
+    '/api/v2/settings/yolo':{allowed:!!over.yolo},
     '/api/v2/gaffer/templates':r=>{
       if(r.method()==='POST'){
         const b=body(r);box.saves.push(b)
@@ -229,6 +230,7 @@ try{
         await expect(dialog.getByText('Up to 8 reviews and 24 hours for each session.')).toBeVisible()
         await expect(dialog.getByRole('list',{name:'The plan'}).getByRole('listitem').filter({hasText:'Export API'}).first()).toContainText('Stops at Ready to merge.')
         await expect(dialog.getByRole('list',{name:'The plan'}).getByRole('listitem').filter({hasText:'Billing button'}).first()).toContainText('Merges by itself once checks pass.')
+        await expect(dialog.getByRole('list',{name:'The plan'}).getByText('Starts after “Export API” is done.',{exact:true})).toHaveCount(1)
         await expect(dialog.getByRole('list',{name:'Stages of Export API'})).toContainText('Code')
         await expect(dialog.getByRole('list',{name:'Stages of Export API'})).toContainText('Standard')
         await expect(dialog.getByRole('list',{name:'Stages of Export API'})).toContainText('Go tests · revision rev2bbbb')
@@ -361,7 +363,7 @@ try{
         // Each pipeline is one line; the card is open for the one that changed since the version last used.
         const pipelines=outcome.locator('details.pipeline')
         await expect(pipelines.nth(0).locator(':scope>summary')).toHaveText('Export API · Code, Review, Test · 2 criteria · stops at Ready to merge')
-        await expect(pipelines.nth(1).locator(':scope>summary')).toHaveText('Billing button · Code · 0 criteria · merges by itself')
+        await expect(pipelines.nth(1).locator(':scope>summary')).toHaveText('Billing button · starts after “Export API” · Code · 0 criteria · merges by itself')
         await expect(pipelines.nth(0)).toHaveAttribute('open','')
         await expect(pipelines.nth(1)).not.toHaveAttribute('open','')
         // What changed is marked where it is in the plan, and the panel above still sums it up.
@@ -699,7 +701,7 @@ try{
   // 11c. A template carries its own launch, so the outcome made from it has no Runs choice, even on a machine that can run microVMs.
   {
     const vm=[{...machines[0],capabilities:{...machines[0].capabilities,vmMake:true,vmEnd:true,vmHost:{maxVMs:2,cpus:2,memoryMiB:4096,diskGiB:20,signIns:['GH_TOKEN']}}}]
-    const {w,page}=await open(1280,'light',{},{terminalMachines:vm})
+    const {w,page}=await open(1280,'light',{},{routes:{...fixture({}).routes,'/api/v2/terminal/machines':{machines:vm}}})
     try{
       await page.goto(base+'/factory')
       await page.getByRole('button',{name:'New Factory outcome',exact:true}).first().click()
@@ -712,6 +714,23 @@ try{
       await expect(outcome.getByText('CSV export',{exact:true}).first()).toBeVisible()
       await expect(outcome.getByText(/microVM/)).toHaveCount(0)
       await expect(outcome.getByRole('radiogroup',{name:'Runs',exact:true})).toHaveCount(0)
+    }finally{await w.context.close()}
+  }
+  // 11d. Unless its project keeps agents to microVMs: then the launch says that it uses them, and leaves no other choice.
+  {
+    const vm=[{...machines[0],capabilities:{...machines[0].capabilities,vmMake:true,vmEnd:true,vmHost:{maxVMs:2,cpus:2,memoryMiB:4096,diskGiB:20,signIns:['GH_TOKEN']}}}]
+    const held={...project('p1','billing','/work/billing',0),origin:'acme/billing',isolation:'vm'}
+    const {w,page}=await open(1280,'light',{},{routes:{...fixture({}).routes,'/api/v2/terminal/machines':{machines:vm},'/api/v2/folder-projects':{projects:[held],savedWaiting:0}}})
+    try{
+      await page.goto(base+'/factory')
+      await page.getByRole('button',{name:'New Factory outcome',exact:true}).first().click()
+      const outcome=outcomeDialog(page)
+      await outcome.getByRole('combobox',{name:'Project',exact:true}).selectOption({label:'billing · workshop'})
+      await outcome.getByRole('button',{name:'Start from a template',exact:true}).click()
+      await page.getByRole('region',{name:'Templates',exact:true}).getByRole('button',{name:'Use CSV export',exact:true}).click()
+      const runs=outcome.getByRole('radiogroup',{name:'Runs',exact:true})
+      await expect(runs.getByRole('radio',{name:'In a reet microVM',exact:true})).toBeChecked()
+      await expect(runs.getByRole('radio',{name:'On the machine',exact:true})).toHaveCount(0)
     }finally{await w.context.close()}
   }
   // 12. A phone (390 and 360 wide): the templates, a template's page and the launch fit the width, with 44 px targets and no sideways scroll.
@@ -745,6 +764,30 @@ try{
       const page2=page.getByRole('region',{name:'Templates',exact:true})
       await expect(page2.getByRole('heading',{name:'CSV export',level:3})).toBeVisible()
       await expect(page2.getByRole('region',{name:'Compare versions'})).toBeVisible()
+    }finally{await w.context.close()}
+  }
+  // 14. On YOLO a start has its own merge choice, set to merge by itself, and the plan says what will happen. Ask me goes back to what was saved.
+  for(const [width,theme] of [[1280,'light'],[390,'dark']]){
+    const {f,w,page}=await open(width,theme,{yolo:true})
+    try{
+      const dialog=await openTemplates(page)
+      await dialog.getByRole('button',{name:'Use CSV export',exact:true}).click()
+      const outcome=outcomeDialog(page),line=outcome.locator('details.pipeline').nth(0).locator(':scope>summary'),merge=outcome.getByRole('radiogroup',{name:'Merge',exact:true})
+      const approvals=outcome.getByRole('radiogroup',{name:'Approvals',exact:true}),confirm=page.getByRole('alertdialog',{name:'Turn on YOLO for this launch?',exact:true})
+      const yolo=async()=>{await approvals.getByRole('radio',{name:'YOLO',exact:true}).click();await confirm.getByRole('button',{name:'Turn on YOLO',exact:true}).click()}
+      await expect(line).toContainText('stops at Ready to merge');await expect(merge).toHaveCount(0)
+      await approvals.getByRole('radio',{name:'YOLO',exact:true}).click()
+      await expect(confirm).toContainText('each pipeline merges once every check passes');await shot(page,'yolo-confirm',width,theme)
+      await confirm.getByRole('button',{name:'Turn on YOLO',exact:true}).click()
+      await expect(line).toContainText('merges by itself');await expect(merge.getByRole('radio',{name:'By itself when green',exact:true})).toBeChecked()
+      await noOverflow(page)
+      await approvals.getByRole('radio',{name:'Ask me',exact:true}).click()
+      await expect(line).toContainText('stops at Ready to merge');await expect(merge).toHaveCount(0)
+      await yolo()
+      await outcome.getByRole('button',{name:'Review 2 pipelines',exact:true}).click()
+      await outcome.getByRole('button',{name:'Start template',exact:true}).click()
+      await expect.poll(()=>f.box.launches.length).toBe(1)
+      expect(f.box.launches[0]).toMatchObject({yolo:true,automation:true,autoMerge:true,yoloMerge:true})
     }finally{await w.context.close()}
   }
   console.log('Factory templates: save from a finished outcome, the list and a template’s page, rename and delete, use with the changes since the last use, an older version, skill gaps, the launch request and its crew, and the run’s template line pass.')

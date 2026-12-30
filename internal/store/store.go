@@ -517,6 +517,10 @@ func Open(dir string) (*Store, error) {
 		db.Close()
 		return nil, err
 	}
+	if err := st.migrateGitHubIssues(); err != nil {
+		db.Close()
+		return nil, err
+	}
 	if err := st.migrateFolderProjects(); err != nil {
 		db.Close()
 		return nil, err
@@ -1598,11 +1602,6 @@ func (s *Store) SessionUser(id string, at int64) (User, bool, error) {
 
 func (s *Store) DeleteSession(id string) error {
 	_, err := s.db.Exec(`DELETE FROM sessions WHERE id=?`, id)
-	return err
-}
-
-func (s *Store) DeleteUserSessions(userID int64) error {
-	_, err := s.db.Exec(`DELETE FROM sessions WHERE user_id=?`, userID)
 	return err
 }
 

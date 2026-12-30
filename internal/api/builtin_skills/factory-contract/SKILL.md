@@ -77,16 +77,20 @@ A brief may ask the agent doing the work to use one of these skills by name. Eac
 
 - `reet-api-design`
 - `reet-architect`
+- `reet-askme`
 - `reet-babysit`
 - `reet-cost-optimisation`
+- `reet-faster-ci`
 - `reet-mcp-design`
 - `reet-observability-and-reliability`
 - `reet-performance`
 - `reet-product-design`
 - `reet-repo-maintenance`
 - `reet-security`
+- `reet-seo`
 - `reet-test-coverage`
 - `reet-ui-refresh`
+- `reet-unslop`
 - `reet-ux-ui`
 - `reet-web-ui-audit`
 - `ruthless-ux-ui-designer`

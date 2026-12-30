@@ -34,6 +34,11 @@ func (*fakePrivateTransport) Close() error { return nil }
 
 func privateFixture(t *testing.T, mode AuthMode, token string, existingSync ...bool) (*Server, *store.Store, store.SyncAgent, string, string) {
 	t.Helper()
+	return privateFixtureWith(t, mode, token, len(existingSync) > 0 && existingSync[0])
+}
+
+func privateFixtureWith(t *testing.T, mode AuthMode, token string, existingSync bool, more ...Option) (*Server, *store.Store, store.SyncAgent, string, string) {
+	t.Helper()
 	st, err := storetest.Open(t)
 	if err != nil {
 		t.Fatal(err)
@@ -45,7 +50,7 @@ func privateFixture(t *testing.T, mode AuthMode, token string, existingSync ...b
 	}
 	var agent store.SyncAgent
 	var secret string
-	if len(existingSync) > 0 && existingSync[0] {
+	if existingSync {
 		agent, secret, err = st.EnrollSyncAgent(uid, "laptop", "test")
 	} else {
 		agent, secret, err = st.EnrollSyncAgentVia(uid, "laptop", "test", "", store.EnrolledByCode)
@@ -53,7 +58,7 @@ func privateFixture(t *testing.T, mode AuthMode, token string, existingSync ...b
 	if err != nil {
 		t.Fatal(err)
 	}
-	srv := New(st, deadFetcher(t), token, WithAuthMode(mode), WithRemoteTerminals(true), WithPublicURL("https://reet.example"))
+	srv := New(st, deadFetcher(t), token, append([]Option{WithAuthMode(mode), WithRemoteTerminals(true), WithPublicURL("https://reet.example")}, more...)...)
 	t.Cleanup(func() { srv.Close() })
 	return srv, st, agent, secret, "fixture-owner"
 }
@@ -326,7 +331,7 @@ func TestPrivatePeerRepliesIncludeModelsAndChatEvents(t *testing.T) {
 		&terminalproto.LaunchProgress{}, &terminalproto.BaseCheckResult{},
 		&terminalproto.BranchSyncResult{}, &terminalproto.BranchPrunePlanResult{}, &terminalproto.BranchPruneResult{},
 		&terminalproto.SoftwareApplyResult{}, &terminalproto.RepoCloneResult{},
-		&terminalproto.RepoCloneState{}, &terminalproto.RepoCloneRemoved{}, &terminalproto.RepoListResult{},
+		&terminalproto.RepoCloneState{}, &terminalproto.RepoCloneRemoved{}, &terminalproto.RepoListResult{}, &terminalproto.RepoIssuesResult{},
 	} {
 		if !isPeerReply(body) {
 			t.Fatalf("%T is not forwarded", body)
@@ -336,7 +341,7 @@ func TestPrivatePeerRepliesIncludeModelsAndChatEvents(t *testing.T) {
 		t.Fatal("Hello should be handled before peer replies")
 	}
 	// Requests are what the controller sends, never what it receives.
-	for _, body := range []terminalproto.Body{&terminalproto.RepoClone{}, &terminalproto.RepoCloneStatus{}, &terminalproto.RepoCloneRemove{}, &terminalproto.RepoList{}, &terminalproto.VMMake{}, &terminalproto.VMEnd{}} {
+	for _, body := range []terminalproto.Body{&terminalproto.RepoClone{}, &terminalproto.RepoCloneStatus{}, &terminalproto.RepoCloneRemove{}, &terminalproto.RepoList{}, &terminalproto.RepoIssues{}, &terminalproto.VMMake{}, &terminalproto.VMEnd{}} {
 		if isPeerReply(body) {
 			t.Fatalf("%T is accepted from a machine", body)
 		}

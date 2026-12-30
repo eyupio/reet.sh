@@ -64,9 +64,9 @@ Any other key is refused. There is no key for YOLO, folder trust, merging, appro
 
 Start each with `## Pipeline: <title>`. Pipeline titles are unique within the order. Part titles are unique within their stage. Then, in this order:
 
-1. Optional setting lines directly under the heading: `stages:` and `tiers:`, each at most once, written exactly so
-   (lower case, with a colon). A line there that starts with `stage`, `stages`, `tier` or `tiers` and `:` or `=` in
-   any other way is refused, never read as the brief. Further down, the brief may start a line with these words.
+1. Optional setting lines directly under the heading: `stages:`, `tiers:` and `after:`, each at most once, written exactly
+   so (lower case, with a colon). A line there that starts with `stage`, `stages`, `tier`, `tiers` or `after` and `:` or
+   `=` in any other way is refused, never read as the brief. Further down, the brief may start a line with these words.
 2. The brief: self-contained prose. Say what to change, where, and how it will be checked.
 3. Optional `### Part: <stage> / <title>` sections.
 4. Optional `### Stage: <stage>` sections, to name who does a stage.
@@ -83,6 +83,13 @@ code block. Fenced code (``` or ~~~) is left alone, so a brief may quote a work 
 
 With no `stages:` line the pipeline runs `code, review, test, pr, babysit, merge`. Leave a stage out to skip it; you
 cannot reorder them. A pipeline on a pathway takes no `stages:`.
+
+### After
+
+Pipelines start together. To have one wait, write `after: <pipeline title>` under its heading, with the exact title of a
+pipeline above it. It starts by itself once that one is done; one that waits for a review or a merge is not done yet.
+If that one stops short, the person decides. It works from the project's own code, so it has the other pipeline's work only once that is
+merged. Use it only when the work depends on the other; the rest is quicker side by side. It may be given on a pathway.
 
 ### Parts
 
@@ -171,8 +178,10 @@ The ones you are most likely to meet:
 - `Put the stages in pipeline order, each once: plan, design, code, review, test, pr, babysit, merge.`
 - `tiers names “<stage>”, which is not one of this pipeline's stages.`
 - `tiers gives <stage> a tier twice. Keep one.`
-- `This line reads as a setting. Write it as stages: <stage>, <stage>, in lower case with a colon, or start the brief with other words.` (and the same for `tiers: <stage>=<tier>, <stage>=<tier>` under a pipeline, or `tier: light, standard or heavy` under a part)
+- `This line reads as a setting. Write it as stages: <stage>, <stage>, in lower case with a colon, or start the brief with other words.` (and the same for `tiers: <stage>=<tier>, <stage>=<tier>` or `after: <pipeline title>` under a pipeline, or `tier: light, standard or heavy` under a part)
 - `“<key>:” is given twice for this pipeline. Keep one.`
+- `Name the pipeline this one starts after, as after: <pipeline title>, or remove the line.`
+- `“<title>” is not a pipeline above this one. Write the title of one that is, or remove the line.`
 - `Split a stage into 2 to 4 parts, or give “<stage>” no parts.`
 - `The <stage> stage is not split into parts. Split plan, design, code, review or test.`
 - `Write a part as ### Part: <stage> / <title>.`

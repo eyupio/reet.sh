@@ -298,6 +298,9 @@ func gafferError(w http.ResponseWriter, err error) {
 		if invalid.Field == "context" {
 			code = "invalid_context"
 		}
+		if invalid.Field == "agent" {
+			code = "agent_unavailable"
+		}
 		writeErrCode(w, 422, code, invalid.Field, invalid.Message, "")
 	case errors.As(err, &probe):
 		// Not 502: a proxy in front of reet replaces a 502's body with its own page, and the sentence is lost.

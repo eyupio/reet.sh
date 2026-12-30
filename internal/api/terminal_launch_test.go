@@ -183,7 +183,7 @@ func (f *launchAPI) connect(t *testing.T, agent store.SyncAgent, caps terminalpr
 			if respond != nil {
 				reply.Body = respond(op.Action)
 			}
-		case terminalproto.WorktreeStatus, terminalproto.WorktreeRemove:
+		case terminalproto.WorktreeStatus, terminalproto.WorktreeRemove, terminalproto.BranchSync, terminalproto.BranchPrunePlan, terminalproto.BranchPrune:
 			f.mu.Lock()
 			f.worktrees = append(f.worktrees, op)
 			respond := f.worktree

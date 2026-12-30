@@ -25,19 +25,19 @@ export function continuationFailureInPane(args: { structured: boolean; selected:
 }
 
 /** Refusals of an in-place reconnect that trying again cannot fix: the account or the machine refuses YOLO, the machine
- *  is full, the folder has plugins (Continue with history is offered instead), the person ended the chat, the chat was archived
+ *  is full, the project does not allow YOLO or the folder has plugins (Continue with history is offered instead), the person ended the chat, the chat was archived
  *  (its history is gone), or the row cannot be reconnected at all. Anything else (no code, a failure, a chat still starting, another owner) may succeed. */
-const FINAL_REATTACH_REFUSALS = new Set(['chat_reattach_yolo_not_allowed', 'chat_reattach_yolo_refused', 'chat_reattach_capacity', 'chat_reattach_trust', 'chat_reattach_ended', 'chat_reattach_unsupported', 'chat_reattach_no_conversation', 'chat_reattach_archived'])
+const FINAL_REATTACH_REFUSALS = new Set(['chat_reattach_yolo_not_allowed', 'chat_reattach_yolo_refused', 'chat_reattach_capacity', 'chat_reattach_trust', 'chat_reattach_ended', 'chat_reattach_unsupported', 'chat_reattach_no_conversation', 'chat_reattach_archived', 'isolation_required', 'project_no_yolo'])
 
 /** Whether a failed reconnect offers Try again, from the server's refusal code. */
 export function reattachRetryable(code?: string): boolean {
   return !code || !FINAL_REATTACH_REFUSALS.has(code)
 }
 
-/** A reconnect refused because the folder has OpenCode plugins, or because the person ended the chat (a manual attempt
- *  is told so), offers the explicit Continue with history (a new row) again, in the pane and the header menu (ruling R10). */
+/** A reconnect refused because the folder has OpenCode plugins, because the person ended the chat (a manual attempt
+ *  is told so), or because its project does not allow the YOLO it was on (a new row is always on Ask me), offers the explicit Continue with history (a new row) again, in the pane and the header menu (ruling R10). */
 export function offersContinueAfterReattach(outcome: { phase: 'pending' | 'failed'; code?: string } | undefined): boolean {
-  return outcome?.phase === 'failed' && (outcome.code === 'chat_reattach_trust' || outcome.code === 'chat_reattach_ended')
+  return outcome?.phase === 'failed' && (outcome.code === 'chat_reattach_trust' || outcome.code === 'chat_reattach_ended' || outcome.code === 'project_no_yolo')
 }
 
 /** A refusal that is not a failure to show, for an AUTOMATIC attempt only: the person ended the chat ('ended': it is no

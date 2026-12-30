@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/eyupio/reet.sh/internal/elicore"
 	"github.com/eyupio/reet.sh/internal/store"
@@ -278,11 +279,14 @@ func decision(raw json.RawMessage, choices []string) (choice, why, text string, 
 	if in.Choice != "tell" {
 		text = ""
 	}
-	if !allowed || why == "" || len(why) > 300 || !store.ValidWorkerText(why) || in.Choice == "tell" && (text == "" || len(text) > 2000 || !store.ValidWorkerText(text)) {
+	if !allowed || why == "" || utf8.RuneCountInString(why) > 300 || !store.ValidWorkerText(why) || in.Choice == "tell" && (text == "" || utf8.RuneCountInString(text) > 2000 || !store.ValidWorkerText(text)) {
 		return "", "", "", bad
 	}
 	return in.Choice, why, text, nil
 }
+
+// decisionDeadline is how long the provider may take over one decision.
+var decisionDeadline = 90 * time.Second
 
 func (s *Service) askDecision(parent context.Context, p Principal, id string, piece store.GafferOutcomeSession, stop pipelineStop, d *store.GafferOutcomeDecision) (answers json.RawMessage, err error) {
 	o, err := s.store.GafferOutcomeFor(p.UserID, id)
@@ -302,7 +306,7 @@ func (s *Service) askDecision(parent context.Context, p Principal, id string, pi
 	if err != nil {
 		return nil, err
 	}
-	ctx, done, err := s.begin(parent, p, old.ID, 90*time.Second)
+	ctx, done, err := s.begin(parent, p, old.ID, decisionDeadline)
 	if err != nil {
 		return nil, err
 	}
@@ -331,21 +335,30 @@ func (s *Service) askDecision(parent context.Context, p Principal, id string, pi
 			b.WriteString("- " + name + ": " + decisionMeaning[name] + "\n")
 		}
 	}
-	stream, err := backend.Chat(ctx, elicore.Request{Model: cfg.Model, System: system, Messages: []elicore.Message{{Role: elicore.RoleUser, Content: b.String()}}, Tools: tools, MaxTokens: 1024})
+	failed := func(err error) error {
+		if parent.Err() == nil && errors.Is(ctx.Err(), context.DeadlineExceeded) {
+			return errors.New("The provider did not finish the decision within 90 seconds. If it happens again, lower the reasoning effort or choose a faster model in Gaffer settings.")
+		}
+		if parent.Err() == nil && errors.Is(ctx.Err(), context.Canceled) {
+			return errors.New("The Gaffer provider’s settings changed while it was deciding.")
+		}
+		return planFailure(parent, err)
+	}
+	stream, err := backend.Chat(ctx, elicore.Request{Model: cfg.Model, System: system, Messages: []elicore.Message{{Role: elicore.RoleUser, Content: b.String()}}, Tools: tools, MaxTokens: hostToolMaxTokens})
 	if err != nil {
-		return nil, planFailure(parent, err)
+		return nil, failed(err)
 	}
 	defer stream.Close()
 	d.Model = cfg.Model
 	var calls []elicore.ToolCall
-	cut := false
+	cut, words, refused := false, false, false
 	for {
 		event, ok := stream.Next(ctx)
 		if !ok {
 			break
 		}
 		if event.Err != nil {
-			return nil, planFailure(parent, event.Err)
+			return nil, failed(event.Err)
 		}
 		if event.ToolCall != nil {
 			calls = append(calls, *event.ToolCall)
@@ -353,7 +366,8 @@ func (s *Service) askDecision(parent context.Context, p Principal, id string, pi
 		if event.Usage != nil {
 			d.UsageReported, d.InputTokens, d.OutputTokens = event.Usage.Reported, event.Usage.InputTokens, event.Usage.OutputTokens
 		}
-		cut = cut || event.Cut
+		cut, words = cut || event.Cut, words || strings.TrimSpace(event.Delta) != ""
+		refused = refused || event.Refused
 		if event.Done {
 			break
 		}
@@ -364,8 +378,18 @@ func (s *Service) askDecision(parent context.Context, p Principal, id string, pi
 	if err = s.current(p, old); err != nil {
 		return nil, err
 	}
-	if cut || len(calls) != 1 {
-		return nil, errors.New("Gaffer’s model did not return a decision. Choose a model that supports tools in Gaffer settings.")
+	// A model that decided before can miss once, so each sentence says what came back.
+	switch {
+	case cut:
+		return nil, errors.New("The provider cut Gaffer’s answer off at its length limit, before the decision was complete. If it happens again, lower the reasoning effort or choose another model in Gaffer settings.")
+	case len(calls) > 1:
+		return nil, errors.New("Gaffer’s model gave " + strconv.Itoa(len(calls)) + " answers at once instead of one, so none was used.")
+	case refused:
+		return nil, errors.New(providerRefused + ", so nothing was decided. Decide this yourself, or choose another model in Gaffer settings.")
+	case len(calls) == 0 && words:
+		return nil, errors.New("Gaffer’s model wrote a reply but did not choose. If it happens again, choose a model that supports tools in Gaffer settings.")
+	case len(calls) == 0:
+		return nil, errors.New("Gaffer’s model ended without a decision or any text reet could read. If it happens again, choose another model in Gaffer settings.")
 	}
 	if stop.about == "agent_question" {
 		switch calls[0].Name {
@@ -381,10 +405,10 @@ func (s *Service) askDecision(parent context.Context, p Principal, id string, pi
 			d.Choice, d.Text = "answer", "Asked: "+clipBytes(stop.question.Question.Message, 400)+" Answered: "+clipBytes(chosen, 400)
 			return answers, nil
 		}
-		return nil, errors.New("Gaffer’s model did not return an answer. Choose a model that supports tools in Gaffer settings.")
+		return nil, errors.New("Gaffer’s model called a tool it was not offered, so nothing was answered.")
 	}
 	if calls[0].Name != "decide" {
-		return nil, errors.New("Gaffer’s model did not return a decision. Choose a model that supports tools in Gaffer settings.")
+		return nil, errors.New("Gaffer’s model called a tool it was not offered, so nothing was decided.")
 	}
 	d.Choice, d.Why, d.Text, err = decision(calls[0].Arguments, stop.choices)
 	return nil, err
@@ -531,17 +555,28 @@ type SessionYolo interface {
 // SetOutcomeYolo puts a started outcome on YOLO, or takes it off: the stages
 // still to start take the new choice, and the session each pipeline has in
 // hand is switched now. It is the person's own choice, as at approval; the
-// account's Allow YOLO setting is the caller's to check. A pipeline set to
-// merge by itself waits for the person again until they confirm that
-// separately for YOLO. It returns the titles of pipelines whose session in
-// hand could not be switched and so still asks.
-func (s *Service) SetOutcomeYolo(ctx context.Context, uid int64, id string, revision int64, on bool) (store.GafferOutcome, []string, error) {
+// project and Settings must allow YOLO to turn it on. merge says that their
+// confirmation covered merging too: every pipeline then merges by itself, one
+// already at Ready to merge included. Without it a pipeline set to merge by
+// itself waits for the person again. Taking YOLO off takes back the merges it
+// gave. It returns the titles of pipelines whose session in hand could not be
+// switched and so still asks.
+func (s *Service) SetOutcomeYolo(ctx context.Context, uid int64, id string, revision int64, on, merge bool) (store.GafferOutcome, []string, error) {
 	if _, err := s.chatPrincipal(uid); err != nil {
 		return store.GafferOutcome{}, nil, err
 	}
-	archived, refused, controlled := false, false, false
+	merge = merge && on
+	forbidden := ""
+	if on {
+		cur, err := s.store.GafferOutcomeFor(uid, id)
+		if err != nil {
+			return cur, nil, err
+		}
+		forbidden = s.yoloRefusal(cur, store.GafferOutcomeSession{}, ". Nothing was changed.", "nothing was changed")
+	}
+	archived, refused, controlled, noYolo, wake := false, false, false, false, false
 	o, err := s.store.UpdateGafferOutcomeFor(uid, id, revision, func(o *store.GafferOutcome) bool {
-		if archived = o.ArchivedAt > 0; archived || o.Yolo == on {
+		if archived = o.ArchivedAt > 0; archived || o.Yolo == on && !merge {
 			return false
 		}
 		// YOLO hands the decisions to Gaffer, which the agent controlling the outcome holds,
@@ -552,11 +587,28 @@ func (s *Service) SetOutcomeYolo(ctx context.Context, uid int64, id string, revi
 		if refused = on && !outcomeTakesYolo(o.Tool, o.Sessions); refused {
 			return false
 		}
+		// A run on YOLO already is not put on it here: its merges may still be confirmed.
+		if noYolo = on && !o.Yolo && forbidden != ""; noYolo {
+			return false
+		}
 		o.Yolo = on
 		o.ApprovalAsk = nil
 		for i := range o.Sessions {
-			// A yes given for an earlier spell on YOLO is not carried into this one.
-			o.Sessions[i].YoloMergeOK = false
+			row := &o.Sessions[i]
+			if merge {
+				if at := mergeStage(*row); at >= 0 && row.State != "done" {
+					row.AutoMerge, row.YoloMergeOK = true, true
+					if row.State == "ready_to_merge" && MergesByItself(*o, *row) {
+						settleStoppedOutcome(o)
+						row.State, row.Note, row.UpdatedAt = "advancing", "You put this run on YOLO. Starting the merge stage.", time.Now().UnixMilli()
+						o.State, wake = "starting", true
+					}
+				}
+				continue
+			}
+			// A yes given for an earlier spell on YOLO is not carried into this one, nor past its end.
+			row.AutoMerge = row.AutoMerge && (on || !row.YoloMergeOK)
+			row.YoloMergeOK = false
 		}
 		return true
 	})
@@ -572,7 +624,13 @@ func (s *Service) SetOutcomeYolo(ctx context.Context, uid int64, id string, revi
 	if refused {
 		return s.outcomeView(o), nil, invalid("yolo", "One of this outcome's agents has no YOLO option reet can use.")
 	}
-	s.audit(uid, "gaffer-outcome-yolo", map[string]any{"outcome": id, "on": on})
+	if noYolo {
+		return s.outcomeView(o), nil, invalid("yolo", forbidden)
+	}
+	s.audit(uid, "gaffer-outcome-yolo", map[string]any{"outcome": id, "on": on, "merge": merge})
+	if wake {
+		s.wakeOutcomes()
+	}
 	s.mu.Lock()
 	setter, _ := s.starter.(SessionYolo)
 	s.mu.Unlock()
@@ -639,8 +697,8 @@ func deliveryAutomation(o store.GafferOutcome, piece store.GafferOutcomeSession)
 // SetStageMode gives one stage of a pipeline its own mode: "yolo" (its agent
 // asks for no approvals and Gaffer takes its decisions), "ask" (both come to
 // the person), or "" to follow the outcome. Like SetOutcomeYolo it is the
-// person's own choice, and the account's Allow YOLO setting is the caller's to
-// check. A stage running now has its session switched; the answer says
+// person's own choice, and its project and Settings must allow the YOLO it would
+// put a stage on. A stage running now has its session switched; the answer says
 // whether that failed, so the session still asks.
 func (s *Service) SetStageMode(ctx context.Context, uid int64, id string, revision int64, key string, at int, mode string) (store.GafferOutcome, bool, error) {
 	if mode != "" && mode != "yolo" && mode != "ask" {
@@ -649,7 +707,20 @@ func (s *Service) SetStageMode(ctx context.Context, uid int64, id string, revisi
 	if _, err := s.chatPrincipal(uid); err != nil {
 		return store.GafferOutcome{}, false, err
 	}
-	archived, missing, refused, controlled := false, false, false, false
+	// Following the outcome can put a stage on YOLO too. What was read counts only if this change does.
+	forbidden := ""
+	if mode != "ask" {
+		cur, err := s.store.GafferOutcomeFor(uid, id)
+		if err != nil {
+			return cur, false, err
+		}
+		for _, row := range cur.Sessions {
+			if row.Key == key {
+				forbidden = s.yoloRefusal(cur, row, ". Nothing was changed.", "nothing was changed")
+			}
+		}
+	}
+	archived, missing, refused, controlled, noYolo := false, false, false, false, false
 	session, before, after := "", false, false
 	o, err := s.store.UpdateGafferOutcomeFor(uid, id, revision, func(o *store.GafferOutcome) bool {
 		if archived = o.ArchivedAt > 0; archived {
@@ -676,9 +747,13 @@ func (s *Service) SetStageMode(ctx context.Context, uid int64, id string, revisi
 					}
 				}
 			}
-			before = stageYolo(*o, *st)
+			next := *st
+			next.Mode = mode
+			before, after = stageYolo(*o, *st), stageYolo(*o, next)
+			if noYolo = forbidden != "" && !before && after; noYolo {
+				return false
+			}
 			st.Mode = mode
-			after = stageYolo(*o, *st)
 			if st.State == "running" {
 				session = st.SessionID
 			}
@@ -698,6 +773,8 @@ func (s *Service) SetStageMode(ctx context.Context, uid int64, id string, revisi
 		return s.outcomeView(o), false, store.ErrNotFound
 	case refused:
 		return s.outcomeView(o), false, invalid("yolo", "This stage's agent has no YOLO option reet can use.")
+	case noYolo:
+		return s.outcomeView(o), false, invalid("yolo", forbidden)
 	}
 	s.audit(uid, "gaffer-stage-mode", map[string]any{"outcome": id, "pipeline": key, "stage": at, "mode": mode})
 	notSwitched := false

@@ -29,6 +29,7 @@
  import { MAX_PROMPT_BYTES, cleanModel, holdEffort, folderChoices, keptLine, modelSuggestions, preselect, refusalField, refusalText, rekey, startPlan, type PlanStep, promptTitle, titleOriginFor, titleFor, toolChoices, toolName, validateDir, validateModel, validatePrompt } from './agentLaunch'
  import { projectSlug } from './launchBar'
  import { isWorkOrder } from './gafferOutcome'
+ import WorkOrderOffer from './WorkOrderOffer.svelte'
  import { chatNeedsTrust, chatToolName, chatTrustText, structuredAgent } from './terminal/api'
  import { approvalsLine } from './launch/yoloWording'
  import StartPlan from './StartPlan.svelte'
@@ -41,7 +42,7 @@
  import LatestCodeChoice, { type LatestChoice } from './launch/LatestCodeChoice.svelte'
  import { startsFromLatest } from './launchBar'
  import RepoField from './home/RepoField.svelte'
- import { vmChoice, withoutVMProjects, type RunsSource } from './vmHost'
+ import { vmChoice, withoutVMProjects, yoloRule, type RunsSource } from './vmHost'
  import RunsChoice from './RunsChoice.svelte'
  import { cloneFolder, parseGitHubRepo, repoProject } from './githubRepo'
  import { yoloCanStart, type YoloGate } from './launchBar'
@@ -51,7 +52,7 @@
  // folder and a prompt; the machine decides the program and its flags. Nothing here is kept in browser storage or the URL, and
  // the prompt lives only in this component: it is cleared when the dialog closes.
  // opener is the element the person pressed to open this, which gets focus back on close.
- let { machines, snapshot, projects = [], initialAgent = '', projectId = '', initialPrompt = '', again, opener = null, vms = true, terminalFirst = false, delivery = false, onhandoff, onstarted, onleavefailed, onaddmachine, onsignedout, onclose }: {
+ let { machines, snapshot, projects = [], initialAgent = '', projectId = '', initialPrompt = '', again, opener = null, vms = true, terminalFirst = false, delivery = false, onhandoff, onworkorder, onstarted, onleavefailed, onaddmachine, onsignedout, onclose }: {
   /** The machines from /api/v2/terminal/machines, with their readiness and launch capabilities. */
   machines: TerminalMachine[]
   /** The machines' reported folders (from the sync state), or undefined while they are unknown: the home folder and a typed path still work. */
@@ -76,6 +77,8 @@
   /** Takes the prompt and project elsewhere instead of starting: to Save for later, or to Factory. The dialog closes
    *  first. Without it the dialog offers neither. */
   onhandoff?: (to: 'later' | 'factory', prompt: string, projectId: string) => void
+  /** Takes a pasted work order, and the project, to Factory's review, from a page that offers no other hand-off. */
+  onworkorder?: (prompt: string, projectId: string) => void
   opener?: HTMLElement | null
   /** Whether a start may be in a VM. A page that shows sessions on its machines only (a desk) says no. */
   vms?: boolean
@@ -193,7 +196,7 @@
  // The repository on GitHub of a saved project, which a VM clones for itself: where reet cloned it from, or what its
  // machine reported of the folder.
  const projectRepo = $derived(pickedProject?.origin || pickedProject?.remote || '')
- const runs = $derived(vms ? vmChoice(machine, { repo: githubVisible ? 'github' : projectRepo, folder: !!pickedProject && !githubVisible, project: pickedProject?.name }) : undefined)
+ const runs = $derived.by(() => vms ? vmChoice(machine, { repo: githubVisible ? 'github' : projectRepo, folder: !!pickedProject && !githubVisible, project: pickedProject?.name, agentIn: pickedProject ?? (folderVisible ? repoProjectAt(allProjects, agentId, dir) ?? undefined : undefined) }) : undefined)
  // Where the VM's code comes from; it goes back to the choice's own pick when the machine or project changes.
  let from = $state<RunsSource>(was?.from ?? 'github')
  // The machine and project are those that the form was filled in with, and neither was ever changed.
@@ -428,6 +431,7 @@
  const yoloWhy = $derived.by(() => {
   if (!yoloSetting) return yoloFailed ? 'Couldn’t read the account setting. Choose YOLO to try again.' : 'Reading the account setting…'
   if (!yoloSetting.allowed) return 'An owner or admin can allow YOLO for this account in Settings.'
+  if (refusesYolo) return yoloRule(refusesYolo)
   if (!machine) return ''
   if (!chosenTool || !CATALOGUE.find(a => a.id === chosenTool)?.yolo) return 'This agent has no option reet can use for that.'
   if (!machine.capabilities?.yolo) return `${machine.host} doesn’t accept YOLO sessions.`
@@ -440,6 +444,7 @@
   const machineOk = !!machine?.capabilities?.yolo
   return [
    { label: 'Your account allows YOLO', ok: account, detail: account ? (yoloSetting?.changedBy ? `set by ${yoloSetting.changedBy}` : 'set by an owner') : yoloSetting ? 'An owner or admin can allow YOLO for this account in Settings.' : yoloFailed ? 'Couldn’t read the account setting.' : 'Reading the account setting…' },
+   ...(refusesYolo ? [{ label: `${refusesYolo.name} allows YOLO`, ok: false, detail: yoloRule(refusesYolo) }] : []),
    { label: `${name} accepts YOLO sessions`, ok: machineOk, detail: machineOk ? 'checked a moment ago' : `${name} doesn’t accept YOLO sessions.` },
    { label: 'This agent has an option reet can use', ok: agentOk, detail: agentOk ? 'the option is recorded with the launch' : 'This agent has no option reet can use for that.' },
    { label: 'Works in the folder you chose', ok: true, warning: true, detail: 'Secrets in that folder are readable to the agent. Use a throwaway worktree if unsure.' },
@@ -669,7 +674,7 @@
   void tick().then(() => { promptInput?.focus(); promptInput?.setSelectionRange(inserted.caret, inserted.caret) })
  }
  // Typing a backslash token in the opening prompt opens the same prompts inline.
- const promptMenu = new PromptMenu(() => locked || !chosenTool)
+ const promptMenu = new PromptMenu(() => locked)
  // A start that will get its own worktree in a saved repository: the only one a "latest code" choice means anything for.
  // The controller isolates every agent start whose folder is a saved repository, whatever the project's worktree
  // setting says, so the choice must be offered for any repository on a machine that can make a worktree.
@@ -707,8 +712,11 @@
  // A pick for a project that no longer fits (another machine, another main project) is simply not in withChosen, so nothing resets it.
  const MAX_WITH = 4
  let withPicks = $state<Record<string, 'change' | 'reference' | undefined>>(Object.fromEntries(was?.with.map(p => [p.projectId, p.label]) ?? []))
- const withOffered = $derived(usingProject && !savedInVM && !structured && machine?.capabilities?.with ? allProjects.filter(p => p.id !== pickedProject?.id && p.host === machine.agentId) : [])
+ const withOffered = $derived(usingProject && !savedInVM && !structured && machine?.capabilities?.with ? allProjects.filter(p => p.id !== pickedProject?.id && p.host === machine.agentId && p.isolation !== 'vm' && (launchesInWorktree || !p.isolation)) : [])
  const withChosen = $derived(withOffered.filter(p => withPicks[p.id]).slice(0, MAX_WITH))
+ // The project that keeps this start off YOLO: the one it is in, by its folder or repository too, or another it may work in.
+ const refusesYolo = $derived([pickedProject, folderVisible ? repoProjectAt(allProjects, agentId, dir) : undefined,
+  githubVisible && ghParsed ? repoProject(allProjects, { host: agentId, repo: `${ghParsed.owner}/${ghParsed.repo}` }) : undefined, ...withChosen].find(p => p?.noYolo) ?? undefined)
  // Those of the start before that are picked yet but cannot be, as one that is no project any more.
  const withLeft = $derived(blocked || projectBlocked ? 0 : was?.with.filter(p => withPicks[p.projectId] && p.projectId !== pickedProject?.id && !withChosen.some(c => c.id === p.projectId)).length ?? 0)
  function toggleWith(id: string, on: boolean) { withPicks = { ...withPicks, [id]: on ? 'change' : undefined } }
@@ -776,14 +784,15 @@
  function close() { if (busy) return; shutdown(true); onclose() }
  // The person's words and project go on to another way of working; shutdown clears the prompt, so they are read first.
  function handoff(to: 'later' | 'factory') {
-  if (busy || !onhandoff) return
-  const text = prompt, project = pickedProject?.id ?? '', hand = onhandoff
+  const hand = onhandoff ?? (onworkorder && ((_: string, prompt: string, projectId: string) => onworkorder(prompt, projectId)))
+  if (busy || !hand) return
+  const text = prompt, project = pickedProject?.id ?? ''
   shutdown(false); hand(to, text, project); onclose()
  }
  // Another agent's work order pasted here would start as an ordinary prompt; Factory reads it and opens its plan instead.
- const workOrder = $derived(delivery && isWorkOrder(prompt))
+ const workOrder = $derived((onhandoff ? delivery : !!onworkorder) && isWorkOrder(prompt))
  // Offered, the work order line stands in for the prompt's own error (a work order starts with a dash), saying where it goes instead.
- const offerOrder = $derived(workOrder && !!onhandoff && !attachments.length && !locked)
+ const offerOrder = $derived(workOrder && !attachments.length && !locked)
  // The hand-off is read before onclose: a parent may derive it from the state that onclose clears.
  function addMachine() { if (busy) return; const add = onaddmachine; shutdown(false); onclose(); add?.() }
 
@@ -809,7 +818,7 @@
   accountDefaults = { ...(accountDefaults ?? {}), defaultClineSource: saved }
  }
  // What a press is for. The page reads its machines again while the press waits for an answer, and that can move each of these.
- const shown = () => ({ machine: agentId, vm: inVM, tool: chosenTool, chat: structured })
+ const shown = () => ({ machine: agentId, vm: inVM, tool: chosenTool, chat: structured, yolo: yoloChosen })
  type Pressed = ReturnType<typeof shown>
  // The machine may no longer offer a microVM or a chat that the form was filled in with, or only a microVM. The first press then
  // says what it is now, as for anything that moved, and the next one is for that.
@@ -824,6 +833,8 @@
   if (inVM !== pressed.vm) return { is: `The session now runs ${inVM ? 'in a new reet microVM ' : ''}on ${machine?.host}`, at: form?.querySelector<HTMLElement>(`[name="${CSS.escape(`${id}-runs`)}"]:checked`) }
   if (chosenTool !== pressed.tool) return { is: `The agent is now ${toolName(chosenTool)}`, at: field('tool') }
   if (structured !== pressed.chat) return { is: `The session is now ${structured ? 'a chat' : `the ${toolName(chosenTool)} TUI`}`, at: field('session') ?? field('tool') }
+  // The repository turned out to be a project that does not allow it.
+  if (pressed.yolo && !yoloChosen && refusesYolo) return { is: `${yoloRule(refusesYolo)} The session now starts on Ask me`, at: startButton }
  }
  /** Whether what was `pressed` for cannot start, or not without another press. The form says why, with the keyboard there. It is
   *  asked at the press and again after everything the press waited for. */
@@ -836,6 +847,7 @@
  // A mistake the dialog already shows stops a start where it stands, with the field it is in.
  function mistaken(): boolean {
   if (githubVisible && !ghParsed) { ghLeft = true; failed = true; invalidMessage = true; message = ghRepo.trim() ? 'Write the repository as owner/name, or paste its github.com link.' : 'Choose a repository, or type owner/name.'; field('gh-repo')?.focus(); return true }
+  if (!kept && runs?.only && !runs.offer) { failed = true; invalidMessage = true; message = runs.why; return true }
   if (inVM && !kept && pickOff) { failed = true; invalidMessage = true; message = pickOff; form?.querySelector<HTMLElement>(`[name="${CSS.escape(`${id}-from`)}"]:enabled`)?.focus(); return true }
   const invalid = modelError ? ['model', modelError] : effortError ? ['effort', effortError] : dirError ? ['dir', dirError] : promptError ? ['prompt', promptError] : null
   if (invalid) { failed = true; message = invalid[1]!; invalidMessage = true; field(invalid[0]!)?.focus(); return true }
@@ -1129,7 +1141,7 @@
      <option value="" disabled>Choose a project</option>
      {#each allProjects as item (item.id)}<option value={item.id} disabled={item.id !== projectSel && !projectReady(item)}>{item.name}{item.machine ? ` · ${item.machine}` : ''}{projectReady(item) ? '' : ' · machine not ready'}</option>{/each}
      <option value={GITHUB}>A repository from GitHub…</option>
-     <option value={NO_PROJECT}>No project — start in a folder</option>
+     <option value={NO_PROJECT}>No project: start in a folder</option>
     </select>
     {#if projectBlocked}<p class="reason" class:hint={!projectSel} id={`${id}-project-error`}>{projectBlocked}</p>{/if}
     {#if !withOffered.length}{@render leftOut()}{/if}
@@ -1178,7 +1190,7 @@
      {/if}
     </div>
    {/if}
-   <RunsChoice {id} choice={blocked && !runs?.offer ? undefined : kept && runs ? { ...runs, line: `Starts in ${keptName}, which has the code.` } : runs} describedby={savedInVM && from === 'github' ? `${id}-clone-hint` : ''} host={machine?.host ?? ''} {onMachine} {from} disabled={locked} onchange={next => { onMachine = next.onMachine; from = next.from; edited() }} more={kept ? newVM : undefined} />
+   <RunsChoice {id} choice={blocked && !runs?.offer ? undefined : kept && runs ? { ...runs, line: `Starts in ${keptName}, which has the code.`, use: undefined } : runs} describedby={savedInVM && from === 'github' ? `${id}-clone-hint` : ''} host={machine?.host ?? ''} {onMachine} {from} disabled={locked} onchange={next => { onMachine = next.onMachine; from = next.from; edited() }} more={kept ? newVM : undefined} />
    {#if savedInVM && pickedProject && from === 'github'}<p class="hint" id={`${id}-clone-hint`}>{pickedProject.baseBranch ? `The agent works on a branch from ${pickedProject.baseBranch}. ` : ''}Work in {pickedProject.dir} that isn't on GitHub is not in the clone. reet destroys the microVM once its sessions are done, with anything in it that isn't on GitHub.</p>{/if}
    {#if launchesInWorktree && !savedInVM}
     <LatestCodeChoice agentId={machine!.agentId} host={machine!.host} dir={pickedProject!.dir} base={launchBranch}
@@ -1261,7 +1273,7 @@
     <div class="field">
      <label for={`${id}-effort`}>{structured ? 'Effort' : 'Thinking'}</label>
      <select id={`${id}-effort`} aria-describedby={effortWhy ? `${id}-effort-why` : undefined} bind:this={effortSelect} bind:value={effort} onchange={() => { explicitEffort = true; heldEffort = ''; edited() }} disabled={!chosenTool || effortOptions.length < 2 && !effort}>
-      {#if effortError}<option value={effort} disabled>{effort} — unavailable</option>{/if}
+      {#if effortError}<option value={effort} disabled>{effort} (unavailable)</option>{/if}
       {#each effortOptions as value (value || 'default')}<option value={value}>{value || 'Agent default'}</option>{/each}
      </select>
      {#if effortError}<p class="reason" role="alert">{effortError}</p>{/if}
@@ -1276,8 +1288,8 @@
     <div class="label-row">
      <label for={`${id}-prompt`}>Opening prompt <span class="optional">optional</span></label>
      <span class="prompt-links">
-      <button type="button" class="linklike skill-add" bind:this={promptButton} disabled={!chosenTool || locked} aria-haspopup="dialog" aria-expanded={promptOpen} onclick={() => { promptMenu.close(false); promptOpen = true }}>Use a prompt</button>
-      <button type="button" class="linklike skill-add" bind:this={skillButton} disabled={!chosenTool} aria-haspopup="listbox" aria-expanded={skillOpen} onclick={() => skillOpen = !skillOpen}>Use a skill</button>
+      <button type="button" class="linklike skill-add" bind:this={promptButton} disabled={locked} aria-haspopup="dialog" aria-expanded={promptOpen} onclick={() => { promptMenu.close(false); promptOpen = true }}>Use a prompt</button>
+      <button type="button" class="linklike skill-add" bind:this={skillButton} disabled={locked} aria-haspopup="listbox" aria-expanded={skillOpen} onclick={() => skillOpen = !skillOpen}>Use a skill</button>
      </span>
     </div>
     <textarea id={`${id}-prompt`} bind:this={promptInput} bind:value={prompt} rows="3" disabled={locked} oninput={typedPrompt} onkeydown={event => promptMenu.keys(event)} onpaste={pasted} onblur={() => promptMenu.close(false)} aria-invalid={promptError ? 'true' : undefined} aria-describedby={`${id}-prompt-count${promptError ? ` ${id}-prompt-error` : ''}`}></textarea>
@@ -1303,8 +1315,8 @@
     {#if imageReason}<p class="reason" id={`${id}-image-error`}>{imageReason}</p>{/if}
     {#if promptError && !offerOrder}<p class="reason" id={`${id}-prompt-error`}>{promptError}</p>{/if}
     {#if lackingNamed.length && machine && chosenTool}<p class="hint missing-skills" role="status" data-missing-skills><span aria-hidden="true">!</span> {machine.host} does not have these skills for {toolName(chosenTool)} yet: {lackingNamed.join(', ')}. The agent will not find them.</p>{/if}
-    {#if onhandoff && !attachments.length && !locked}
-     {#if offerOrder}<p class="hint handoff" role="status" id={promptError ? `${id}-prompt-error` : undefined}><span aria-hidden="true">!</span> This is a work order from another agent. Factory reads it as pasted and opens its plan for you to review. <button type="button" class="linklike" onclick={() => handoff('factory')}>Review the work order</button></p>
+    {#if (onhandoff || offerOrder) && !attachments.length && !locked}
+     {#if offerOrder}<WorkOrderOffer id={promptError ? `${id}-prompt-error` : undefined} onreview={() => handoff('factory')} />
      {:else}<p class="hint handoff">Not ready to start? <button type="button" class="linklike" onclick={() => handoff('later')}>Save for later</button>{#if delivery}{' '}or <button type="button" class="linklike" onclick={() => handoff('factory')}>deliver it as a reviewed change</button>{/if}. Your prompt and project go with it.</p>{/if}
     {/if}
    </div>
@@ -1440,14 +1452,14 @@
  .with-row.on { border-color: var(--accent); background: var(--tint); }
  .with-row label { display: inline-flex; align-items: center; gap: 8px; flex: 1 1 auto; min-width: 0; min-height: 36px; font-weight: 500; cursor: pointer; }
  .with-row select { flex: none; width: auto; min-height: 36px; padding: 4px 8px; }
- .with-row:has(input:focus-visible) { outline: 2px solid var(--accent); outline-offset: 2px; }
+ .with-row:has(input:focus-visible) { outline: 2px solid var(--focus); outline-offset: 2px; }
  @media (pointer: coarse) { .with summary, .with-row label, .with-row select, .trust, .agent-config :is(select, button.picker) { min-height: 44px; } .group .field > label { padding-top: 11px; } }
  @media (pointer: coarse) { .handoff .linklike, .linklike.new-vm { min-height: 44px; } }
  .hint { margin: 0; color: var(--muted); font-size: 0.875rem; line-height: 1.5; }
  .prompt-tools { display: flex; align-items: center; gap: 16px; flex-wrap: wrap; }
  .attach { position: relative; align-self: start; padding: 4px 0; color: var(--accent-text); font-size: 0.875rem; font-weight: 600; cursor: pointer; }
  .attach input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; }
- .attach:focus-within { outline: 2px solid var(--accent); outline-offset: 3px; }
+ .attach:focus-within { outline: 2px solid var(--focus); outline-offset: 3px; }
  .attach:has(input:disabled) { opacity: .55; cursor: default; }
  .attachments { display: flex; flex-wrap: wrap; gap: 6px; margin: 0; padding: 0; list-style: none; }
  .attachments li { display: flex; align-items: center; gap: 8px; max-width: 100%; padding: 4px 6px; border: 1px solid var(--line); border-radius: 8px; font-size: 0.875rem; }

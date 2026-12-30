@@ -121,10 +121,10 @@ func goalQuestion(call elicore.ToolCall) (string, *store.GafferGoalAdvice, error
 	if call.Name == handOverTool.Name {
 		limit, what = maxHandoverBytes, "The handover must be one summary of up to 4,000 UTF-8 bytes."
 	}
-	// A model that overshoots a handover would fail the whole review, which is
-	// not repeated, so the stage sat in "issue" until the person retried.
-	// Clip it at a character boundary instead.
-	if call.Name == handOverTool.Name && len(in.Summary) > limit {
+	// A model that overshoots would fail the whole review, which is not
+	// repeated, so the stage sat in "issue" until the person retried and a
+	// question never reached them. Clip it at a character boundary instead.
+	if len(in.Summary) > limit {
 		cut := limit - len("…")
 		for cut > 0 && !utf8.RuneStart(in.Summary[cut]) {
 			cut--
@@ -231,6 +231,20 @@ func (s *Service) answerRounds(ctx context.Context, job *chatJob, c store.Gaffer
 		turn.OutputTokens += usage.OutputTokens
 		allUsage = allUsage && usage.Reported
 		turn.UsageReported = allUsage
+		// The words that came and what the tools did are kept, and an
+		// instruction already sent stands.
+		if errors.Is(err, errAnswerRefused) && (turn.Answer != "" || len(turn.Tools) > 0 || round > 0) {
+			if job.goalID != "" && round == 0 {
+				job.noStep, job.refused, turn.GoalNeedsUser = true, true, true
+			}
+			if n := len(turn.Tools); turn.Answer == "" && n > 0 && turn.Tools[n-1].State == "pending" {
+				turn.Answer = toolWaitsAnswer
+			}
+			if kept := strings.TrimSpace(turn.Answer + "\n\n" + refusedNotice); len(kept) <= store.MaxGafferAnswerBytes {
+				turn.Answer = kept
+			}
+			return nil
+		}
 		if err != nil {
 			return err
 		}
@@ -243,7 +257,7 @@ func (s *Service) answerRounds(ctx context.Context, job *chatJob, c store.Gaffer
 				// The tools did their part; say so rather than fail the turn over a silent model.
 				turn.Answer = "I used the tools above and have nothing to add."
 				if turn.Tools[len(turn.Tools)-1].State == "pending" {
-					turn.Answer = "I’ve asked to use a tool. It waits for your approval above; nothing has run yet."
+					turn.Answer = toolWaitsAnswer
 				}
 			}
 			if turn.Answer == "" {
@@ -365,6 +379,17 @@ func (s *Service) answerRounds(ctx context.Context, job *chatJob, c store.Gaffer
 // errToolRequestCut ends a round whose answer stopped part-way through a tool request, whichever tool it was for.
 var errToolRequestCut = errors.New("The provider's answer was cut short before its tool request was complete. Nothing was run or queued.")
 
+// providerRefused opens each sentence about an answer the provider would not give.
+const providerRefused = "The provider declined to answer (a refusal, or its content filter)"
+
+const toolWaitsAnswer = "I’ve asked to use a tool. It waits for your approval above; nothing has run yet."
+
+// refusedNotice ends an answer that has something to keep: words, or what a tool did.
+const refusedNotice = "The provider declined to finish this answer (a refusal, or its content filter). Check what was done before you ask again."
+
+// errAnswerRefused ends a round the provider declined to answer.
+var errAnswerRefused = errors.New(providerRefused + ". Choose another model in Gaffer settings, or change what is asked.")
+
 func (s *Service) answerRound(ctx context.Context, backend elicore.Provider, request elicore.Request, uid int64, turn *store.GafferTurn) ([]elicore.ToolCall, elicore.Usage, error) {
 	stream, err := backend.Chat(ctx, request)
 	if err != nil {
@@ -424,6 +449,10 @@ func (s *Service) answerRound(ctx context.Context, backend elicore.Provider, req
 			turn.Cut = event.Cut
 			if len(calls) > 0 && event.Cut {
 				return nil, usage, errToolRequestCut
+			}
+			if event.Refused {
+				// A tool request that came with it may be only its start, as when an answer is cut.
+				return nil, usage, errAnswerRefused
 			}
 			return calls, usage, nil
 		}

@@ -37,6 +37,7 @@ const cells = [
   ['PR done: open', input(), 1, 'done'],
   ['PR current: draft', input({ pull: pull({ draft: true }) }), 1, 'current'],
   ['PR upcoming: no_pr', input({ pull: undefined, pullReason: 'no_pr' }), 1, 'upcoming'],
+  ['PR upcoming: the branch’s last one was finished before the session', input({ pull: undefined, pullReason: 'earlier_pull' }), 1, 'upcoming'],
   ['PR unknown: github_unavailable', input({ pull: undefined, pullReason: 'github_unavailable' }), 1, 'unknown'],
   ['Checks done: all passed or skipped', input({ pull: pull({ checks: [{ name: 'a', state: 'SUCCESS' }, { name: 'b', state: 'SKIPPED' }] }) }), 2, 'done'],
   ['Checks current: any running', input({ pull: pull({ checks: [run('a')] }) }), 2, 'current'],

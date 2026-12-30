@@ -192,8 +192,8 @@ export type SlotOption = { value: string; label: string; description?: string; d
     {/if}
     {#if o.ondefault}
       <button type="button" class="make-default" aria-pressed={o.isDefault ? 'true' : 'false'}
-        aria-label={o.defaultLabel ?? (o.isDefault ? `Clear ${o.label} as the default` : `Make ${o.label} the default`)}
-        title={o.defaultLabel ?? (o.isDefault ? `Clear ${o.label} as the default` : `Make ${o.label} the default`)}
+        aria-label={o.defaultLabel ?? (o.isDefault ? `Clear ${o.label} as the default` : `Make default: ${o.label}`)}
+        title={o.defaultLabel ?? (o.isDefault ? `Clear ${o.label} as the default` : `Make default: ${o.label}`)}
         onclick={(event) => { event.stopPropagation(); void makeDefault(o) }}>
         <span aria-hidden="true">{o.isDefault ? 'Default' : 'Make default'}</span>
       </button>
@@ -299,7 +299,7 @@ export type SlotOption = { value: string; label: string; description?: string; d
     border: 1px solid transparent; border-radius: 8px; background: transparent; color: var(--muted); font-size: 18px; line-height: 1; cursor: pointer;
   }
   .remove:hover { background: var(--tint); border-color: var(--line); color: var(--bad); }
-  .remove:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+  .remove:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
   .status-action {
     margin-left: 8px; padding: 2px 8px; border: 1px solid var(--line); border-radius: 6px;
     background: var(--card); color: var(--accent-text); font: inherit; font-size: 0.875rem; cursor: pointer;
@@ -312,7 +312,7 @@ export type SlotOption = { value: string; label: string; description?: string; d
     color: var(--ink); cursor: pointer;
   }
   .option:hover, .option:focus-visible { background: var(--line-soft); }
-  .option:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+  .option:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
   .option[aria-selected='true'] { box-shadow: inset 3px 0 0 var(--accent-text); font-weight: 600; }
   .option[aria-disabled='true'] { cursor: default; }
   .option[aria-disabled='true'] .name { color: var(--muted); }

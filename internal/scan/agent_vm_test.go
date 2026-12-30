@@ -341,7 +341,7 @@ func preparing(t *testing.T) (fetched *int, asked *[]vmhost.PrepareOptions) {
 	oldFetch, oldPrepare := vmFetchImage, vmPrepare
 	t.Cleanup(func() { vmFetchImage, vmPrepare = oldFetch, oldPrepare })
 	fetched, asked = new(int), &[]vmhost.PrepareOptions{}
-	vmFetchImage = func(_ context.Context, dir string, image vmhost.Image) (string, error) {
+	vmFetchImage = func(_ context.Context, dir string, image vmhost.Image, _ io.Writer) (string, error) {
 		*fetched++
 		if image != vmhost.StockImage {
 			t.Errorf("fetched %+v, not the stock image", image)
@@ -512,13 +512,15 @@ func TestAgentVMStatusSaysWhenTheTemplateWasMade(t *testing.T) {
 		// The reet in it, and that it is not this machine's: "dev" alone names no build, so the commit is said too.
 		{vmSettings{TemplateAgent: "claude", TemplateCopies: true, TemplateReet: "test (abc123)"}, "Template: made 2026-12-14 09:30, with reet test (abc123), Claude Code and no --setup script.\n"},
 		{vmSettings{TemplateAgent: "claude", TemplateReet: "test (0ld)"}, "Template: made 2026-12-14 09:30, with reet test (0ld), Claude Code and no --setup script. This machine runs reet test (abc123): reet agent vm prepare makes a template with it. A folder cannot be copied into its VMs: reet agent vm prepare makes a template that can.\n"},
+		// The command keeps what the owner put in it.
+		{vmSettings{TemplateAgent: "claude", TemplateCopies: true, TemplateSetup: true, TemplateImage: new(true), TemplateReet: "test (0ld)"}, "with reet test (0ld), Claude Code and a --setup script. This machine runs reet test (abc123): reet agent vm prepare --setup FILE --image FILE makes a template with it.\n"},
 	} {
 		if err := editAgentConfig(config, func(a *agentConfig) error {
 			if a.VMs == nil {
 				a.VMs = &vmSettings{}
 			}
 			a.VMs.TemplateAgent, a.VMs.TemplateSetup, a.VMs.TemplateCopies = c.vms.TemplateAgent, c.vms.TemplateSetup, c.vms.TemplateCopies
-			a.VMs.TemplateReet = c.vms.TemplateReet
+			a.VMs.TemplateReet, a.VMs.TemplateImage = c.vms.TemplateReet, c.vms.TemplateImage
 			return nil
 		}); err != nil {
 			t.Fatal(err)
@@ -534,7 +536,7 @@ func TestAgentVMStatusSaysWhenTheTemplateWasMade(t *testing.T) {
 func TestAgentVMPrepareSeesALockTakenWhileItFetched(t *testing.T) {
 	config, _ := vmMachine(t)
 	preparing(t)
-	vmFetchImage = func(context.Context, string, vmhost.Image) (string, error) {
+	vmFetchImage = func(context.Context, string, vmhost.Image, io.Writer) (string, error) {
 		return "fetched.img", editAgentConfig(config, func(c *agentConfig) error { c.Locked = true; return nil })
 	}
 	vmPrepare = func(_ context.Context, h *vmhost.Host, _ vmhost.PrepareOptions) error {
@@ -2529,20 +2531,16 @@ func keptCheck(t *testing.T, h *vmhost.Host, age time.Duration, skew int64, miss
 	}
 }
 
-// blockedCheck holds the background check until the test ends, then waits for it to keep its answer so that
+// blockedCheck holds the background checks until the test ends, then waits for each of them to keep its answer so that
 // it does not write into a directory that is being removed.
-func blockedCheck(t *testing.T, h *vmhost.Host) {
+func blockedCheck(t *testing.T, checks int) {
 	t.Helper()
-	release := make(chan struct{})
+	release, kept := make(chan struct{}), keptSignal(t)
 	vmCheck = func(*vmhost.Host, agentConfig, bool) []string { <-release; return nil }
 	t.Cleanup(func() {
 		close(release)
-		for range 400 {
-			var k vmKeptCheck
-			if b, err := os.ReadFile(vmCheckFile(h)); err == nil && json.Unmarshal(b, &k) == nil && time.Since(time.UnixMilli(k.CheckedAt)) < time.Minute {
-				return
-			}
-			time.Sleep(5 * time.Millisecond)
+		for range checks {
+			<-kept
 		}
 	})
 }
@@ -2551,7 +2549,7 @@ func TestTheVMReportSaysTheKeptAnswerAtOnce(t *testing.T) {
 	config, h := vmMachine(t)
 	vmOK(t, config, "on")
 	keptCheck(t, h, time.Hour, 0, "passt is not installed.")
-	blockedCheck(t, h)
+	blockedCheck(t, 1)
 	if r := vmHostReport(config)(); r == nil || len(r.Missing) != 1 || r.Missing[0] != "passt is not installed." {
 		t.Fatalf("the first report: %+v", r)
 	}
@@ -2561,7 +2559,7 @@ func TestTheVMReportIgnoresAKeptAnswerForAnotherTemplate(t *testing.T) {
 	config, h := vmMachine(t)
 	vmOK(t, config, "on")
 	keptCheck(t, h, time.Hour, 1, "passt is not installed.")
-	blockedCheck(t, h)
+	blockedCheck(t, 1)
 	if r := vmHostReport(config)(); r == nil || len(r.Missing) != 1 || r.Missing[0] != vmChecking {
 		t.Fatalf("the first report: %+v", r)
 	}
@@ -2571,7 +2569,7 @@ func TestTheVMReportIgnoresAKeptAnswerADayOld(t *testing.T) {
 	config, h := vmMachine(t)
 	vmOK(t, config, "on")
 	keptCheck(t, h, 25*time.Hour, 0, "passt is not installed.")
-	blockedCheck(t, h)
+	blockedCheck(t, 2)
 	if r := vmHostReport(config)(); r == nil || len(r.Missing) != 1 || r.Missing[0] != vmChecking {
 		t.Fatalf("a day-old answer: %+v", r)
 	}

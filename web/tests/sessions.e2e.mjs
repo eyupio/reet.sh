@@ -17,7 +17,7 @@ const report = cpu => ({cpuPercent:{value:cpu},memory:{totalBytes:{value:4},avai
 const caps = os => ({protocolVersion:1,os,osUser:'dev',terminalEnabled:true,terminalControl:true,healthEnabled:true,readiness:'ready',launch:true,tools:['claude','codex'],worktree:true,browse:true,branches:true,agentsV2:true})
 // studio and server report now; desk does not.
 const health = () => ({serverNow:Date.now(),machines:[
- {agentId:'a1',host:'studio',state:'connected',capabilities:caps('linux'),connection:{connected:true,reportFresh:true,reportAt:Date.now(),missedProbes:0,reconnects:0,path:'direct',report:report(38)}},
+ {agentId:'a1',host:'studio',state:'connected',capabilities:{...caps('linux'),vmHost:{maxVMs:3,cpus:2,memoryMiB:4096,diskGiB:20,running:2}},connection:{connected:true,reportFresh:true,reportAt:Date.now(),missedProbes:0,reconnects:0,path:'direct',report:report(38)}},
  {agentId:'a2',host:'server',state:'connected',capabilities:caps('linux'),connection:{connected:true,reportFresh:true,reportAt:Date.now(),missedProbes:0,reconnects:0,path:'direct',report:report(12)}},
  {agentId:'a3',host:'desk',state:'unreachable',capabilities:caps('darwin'),connection:{connected:false,reportFresh:false,missedProbes:4,reconnects:2,path:'direct'}},
 ]})
@@ -549,7 +549,7 @@ try {
   await page.goto(`${base}/sessions?view=list`)
   await expect(page.getByText('Add a project to start an agent in one of your folders.',{exact:true})).toBeVisible()
   await expect(page.getByRole('heading',{name:'No sessions yet',exact:true})).toBeVisible()
-  await expect(page.locator('main').getByRole('link',{name:'New session',exact:true})).toHaveAttribute('href','/#launch')
+  await expect(page.locator('main').getByRole('link',{name:'Start a session',exact:true})).toHaveAttribute('href','/#launch')
   await context.close()
   ;({context,page} = await open({projects:[],sessions:[],machines:[]}))
   await page.goto(`${base}/sessions?view=list`)
@@ -844,7 +844,7 @@ try {
   const {context,page,errors,box} = await open({sessions:[]})
   await page.goto(`${base}/sessions?view=list`)
   await expect(page.getByRole('heading',{name:'No sessions yet',exact:true})).toBeVisible()
-  await expect(page.locator('main').getByRole('link',{name:'New session',exact:true})).toHaveAttribute('href','/#launch')
+  await expect(page.locator('main').getByRole('link',{name:'Start a session',exact:true})).toHaveAttribute('href','/#launch')
   const button = page.getByRole('button',{name:'Saved commands',exact:true})
   await button.click()
   const library = page.getByRole('dialog',{name:'Saved commands'})
@@ -954,19 +954,19 @@ try {
  if (run('opening a row adds a tab; closing a tab never ends the session')) {
   const {context,page,errors,box} = await open()
   await page.goto(`${base}/sessions?agent=a1&session=s2`)
-  await expect(screen(page).getByRole('heading',{name:'Add browse-v1 protocol',level:2})).toBeVisible()
+  await expect(screen(page).getByRole('heading',{name:'Add browse-v1 protocol',level:1})).toBeVisible()
   expect(await tabTitles(page)).toEqual(['Add browse-v1 protocol'])
   await expect(tabs(page).getByRole('link',{name:/Add browse-v1 protocol/})).toHaveAttribute('aria-current','page')
   // Opening another session from the panel adds its tab and raises it; the page is not reloaded.
   await page.evaluate(() => { window.__same = true })
   await sidebarRow(page, 'Refactor the store layer').click()
-  await expect(screen(page).getByRole('heading',{name:'Refactor the store layer',level:2})).toBeVisible()
+  await expect(screen(page).getByRole('heading',{name:'Refactor the store layer',level:1})).toBeVisible()
   expect(await tabTitles(page)).toEqual(['Add browse-v1 protocol','Refactor the store layer'])
   await expect(tabs(page).getByRole('link',{name:/Refactor the store layer/})).toHaveAttribute('aria-current','page')
   // A tab is a link to its session; choosing it switches in place.
   await expect(tabs(page).getByRole('link',{name:/Add browse-v1 protocol/})).toHaveAttribute('href','/sessions?agent=a1&session=s2')
   await tabs(page).getByRole('link',{name:/Add browse-v1 protocol/}).click()
-  await expect(screen(page).getByRole('heading',{name:'Add browse-v1 protocol',level:2})).toBeVisible()
+  await expect(screen(page).getByRole('heading',{name:'Add browse-v1 protocol',level:1})).toBeVisible()
   expect(await page.evaluate(() => window.__same)).toBe(true)
   // Closing a tab closes the view only: the session keeps running and nothing is sent to the machine.
   await tabs(page).getByRole('button',{name:'Close Refactor the store layer'}).click()
@@ -974,10 +974,10 @@ try {
   await expect(sidebarRow(page, 'Refactor the store layer')).toBeVisible()
   // Middle-click closes the current tab too; the next tab is shown in its place.
   await sidebarRow(page, 'Speed up the runner pool').click()
-  await expect(screen(page).getByRole('heading',{name:'Speed up the runner pool',level:2})).toBeVisible()
+  await expect(screen(page).getByRole('heading',{name:'Speed up the runner pool',level:1})).toBeVisible()
   await tabs(page).getByRole('link',{name:/Speed up the runner pool/}).click({button:'middle'})
   expect(await tabTitles(page)).toEqual(['Add browse-v1 protocol'])
-  await expect(screen(page).getByRole('heading',{name:'Add browse-v1 protocol',level:2})).toBeVisible()
+  await expect(screen(page).getByRole('heading',{name:'Add browse-v1 protocol',level:1})).toBeVisible()
   expect(box.writes.filter(w => w.kind === 'end' || w.kind === 'archive')).toEqual([])
   expect(box.sessions.every(s => s.state !== 'end_requested')).toBe(true)
   // + asks what to start, the same choice as the New session button, rather than assuming an agent session.
@@ -1020,7 +1020,10 @@ try {
    // The status bar: where typing goes, that machine's readings, how approvals are answered, and the connection.
    await expect(bar(page).locator('.host')).toHaveText('studio')
    await expect(bar(page).locator('.folder')).toHaveText('~/.reet/worktrees/reet/reet/0f1e2d3c4b5a6978')
-   await expect(bar(page)).toContainText('CPU 38%')
+   for (const text of ['CPU 38%','Disk 50%','microVMs 2 of 3']) {
+    await expect(bar(page)).toContainText(text)
+    await expect(machinesOf(page)).toContainText(text)
+   }
    await expect(bar(page)).toContainText('Approvals: Ask me')
    await expect(bar(page)).toContainText('Live')
    const [panelBox,rowBox,barBox] = [await page.locator('#terminal-sessions').boundingBox(), await page.locator('.workspace-toolbar').boundingBox(), await bar(page).boundingBox()]
@@ -1145,6 +1148,8 @@ try {
   await expect.poll(async () => (await row.boundingBox()).width).toBeGreaterThan(0)
   await page.addStyleTag({content:'.session-row{max-width:150px}'})
   expect(await row.locator('small').evaluate(el => { const r = document.createRange(); r.selectNodeContents(el); return new Set([...r.getClientRects()].map(b => Math.round(b.top))).size }), 'the machine is on one line').toBe(1)
+  // A state is read whole there: the machine gives way to it.
+  expect(await sidebarRow(page,'Docs pass').locator('.word').evaluate(el => el.scrollWidth <= el.clientWidth), 'the state is not cut').toBe(true)
   // Its menu button waits for the pointer or the keyboard, and takes no room from the title.
   const menu = page.getByRole('button',{name:'Actions for Refactor the store layer'})
   await expect(menu).toHaveCSS('opacity','0')
@@ -1180,10 +1185,10 @@ try {
   const nine = Array.from({length:9}, (_, i) => session(`n${i+1}`,'a1',`Task ${i+1}`,(i+1)*MIN,{tool:'claude'}))
   const {context,page,errors} = await open({sessions:nine})
   await page.goto(`${base}/sessions?agent=a1&session=n1`)
-  await expect(screen(page).getByRole('heading',{name:'Task 1',level:2})).toBeVisible()
+  await expect(screen(page).getByRole('heading',{name:'Task 1',level:1})).toBeVisible()
   for (let i = 2; i <= 9; i++) {
    await sidebarRow(page, `Task ${i}`).click()
-   await expect(screen(page).getByRole('heading',{name:`Task ${i}`,level:2})).toBeVisible()
+   await expect(screen(page).getByRole('heading',{name:`Task ${i}`,level:1})).toBeVisible()
   }
   expect(await tabTitles(page)).toEqual(['Task 2','Task 3','Task 4','Task 5','Task 6','Task 7','Task 8','Task 9'])
   // Opening one that already has a tab raises it; it is not added twice.
@@ -1488,6 +1493,37 @@ try {
   await context.close()
  }
 
+ if (run('a project that does not allow YOLO keeps a live chat from turning it on, never from turning it off')) {
+  for (const [width, theme] of [[1536,'light'],[1536,'dark'],[390,'light'],[390,'dark']]) {
+   const chats = opencodeSessions().map(s => ({...s, projectId:'p1'}))
+   const {context,page,errors} = await open({width, theme, touch:width === 390, sessions:[...sessions(), ...chats], projects:projects().map(p => p.id === 'p1' ? {...p, noYolo:true} : p), chat:true,
+    machines:switchMachines().map(m => m.agentId === 'a1' ? {...m, capabilities:{...m.capabilities, yolo:true}} : m)})
+   const modes = []
+   await page.route('**/api/v2/settings/yolo', route => route.fulfill({json:{allowed:true}}))
+   await page.route('**/chat/approval-mode', route => { modes.push(route.request().postDataJSON().mode); return route.fulfill({status:204, body:''}) })
+   await page.goto(`${base}/sessions?agent=a1&session=s9`)
+   const approvals = screen(page).getByRole('group',{name:'Approvals'})
+   await openActions(page)
+   await approvals.getByRole('button',{name:'YOLO',exact:true}).click()
+   const dialog = page.getByRole('alertdialog',{name:'Turn on YOLO for this session?'})
+   await expect(dialog.locator('.gates li.bad')).toHaveText(/reet allows YOLO\s*reet does not allow YOLO\./)
+   await expect(dialog.getByRole('button',{name:'Turn on YOLO',exact:true})).toBeDisabled()
+   expect(await noSideScroll(page)).toBe(true)
+   if (shots) { await mkdir(shots,{recursive:true}); await page.screenshot({path:`${shots}/no-yolo-session-${width}-${theme}.png`, animations:'disabled'}) }
+   await dialog.getByRole('button',{name:'Keep asking me',exact:true}).click()
+   expect(modes).toEqual([])
+   // One already on YOLO when the project was changed can still be put on Ask me.
+   chats[2].yolo = true
+   await page.route('**/api/v2/terminal/sessions', route => route.fulfill({json:{sessions:chats}}))
+   await page.reload()
+   await openActions(page)
+   await approvals.getByRole('button',{name:'Ask me',exact:true}).click()
+   await expect.poll(() => modes).toEqual(['ask'])
+   expect(errors).toEqual([])
+   await context.close()
+  }
+ }
+
  if (run('a Codex chat on YOLO needs an explicit yes before its terminal runs without the sandbox')) {
   const codexChat = session('s10','a1','Codex chat on YOLO',6*MIN,{tool:'codex',dir:'/home/dev/reet',structured:true,yolo:true,acpSessionId:'0199a213-81c0-7800-8aa1-bbab2a035a53'})
   const machines = switchMachines().map(m => m.agentId === 'a1' ? {...m, capabilities:{...m.capabilities, sessionModeAgents:true, acpAgents:[{tool:'codex',adapter:'codex-acp',state:'available',history:true,approval:true,modes:['read-only','agent']}]}} : m)
@@ -1786,7 +1822,7 @@ try {
   await closeActions(page)
   await sidebarRow(page, 'Add browse-v1 protocol').click()
   await openActions(page)
-  await expect(screen(page).getByRole('heading',{name:'Add browse-v1 protocol',level:2})).toBeVisible()
+  await expect(screen(page).getByRole('heading',{name:'Add browse-v1 protocol',level:1})).toBeVisible()
   await page.waitForTimeout(300)
   lists = box.lists
   finish({status:409, json:{error:ENDED, code:'session_mode_ended'}})
@@ -1858,7 +1894,7 @@ try {
  if (run('YOLO session shows its decisions line')) {
   const {context,page,errors} = await open()
   await page.goto(`${base}/sessions?agent=a2&session=s4`)
-  await expect(screen(page).getByRole('heading',{name:'Speed up the runner pool',level:2})).toBeVisible()
+  await expect(screen(page).getByRole('heading',{name:'Speed up the runner pool',level:1})).toBeVisible()
   await openActions(page)
   await expect(screen(page).locator('.head .badge.yolo')).toHaveText('YOLO')
   await closeActions(page)
@@ -2025,7 +2061,7 @@ try {
   await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')))
   await expect.poll(() => tabTitles(page)).toEqual(['Refactor the store layer','Speed up the runner pool'])
   await tabs(page).getByRole('button',{name:'Close Speed up the runner pool'}).click()
-  await expect(screen(page).getByRole('heading',{name:'Refactor the store layer',level:2})).toBeVisible()
+  await expect(screen(page).getByRole('heading',{name:'Refactor the store layer',level:1})).toBeVisible()
   expect(new URL(page.url()).searchParams.get('session')).toBe('s1')
   expect(errors).toEqual([])
   await context.close()
@@ -2230,7 +2266,7 @@ try {
     for (const title of ['Add browse-v1 protocol','Review code','Speed up the runner pool']) await page.evaluate(t => [...document.querySelectorAll('nav[aria-label="Terminal sessions"] button')].find(b => b.textContent.trim().startsWith(t))?.click(), title)
     await page.locator('nav[aria-label="Open sessions"] a.tab').nth(1).click()
    }
-   await expect(page.locator('.session-screen h2')).toHaveText('Add browse-v1 protocol')
+   await expect(page.locator('.session-screen h1')).toHaveText('Add browse-v1 protocol')
    await page.waitForTimeout(300)
    await page.screenshot({path:`${shots}/session-${width}-${theme}.png`})
    // REET_AXE=<path to axe.min.js> (kept outside the repository) checks the screen, with Details open where it is collapsed

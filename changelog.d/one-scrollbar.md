@@ -1,0 +1,1 @@
+- **Machine settings, Machine commands, Software and Copy a setup to other machines** show one scrollbar where there were two side by side.

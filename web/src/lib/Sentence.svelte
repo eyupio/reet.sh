@@ -5,5 +5,5 @@
 </script>
 <span>{#each parts as part, i}{#if i % 2}<code>{part}</code>{:else}{part}{/if}{/each}</span>
 <style>
-  code { font: 0.875em var(--mono); color: var(--ink); overflow-wrap: anywhere; }
+  code { font: max(0.875rem, 0.875em) var(--mono); color: var(--ink); overflow-wrap: anywhere; }
 </style>

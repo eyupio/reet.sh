@@ -78,17 +78,17 @@ func WithHostedPages(api, fallback http.Handler) http.Handler {
 func (s *server) hostedList(w http.ResponseWriter, r *http.Request) {
 	username, err := s.st.PublishingUsername(s.uid(r))
 	if err != nil {
-		writeErr(w, 500, err.Error())
+		writeFault(w, "could not read your username", err)
 		return
 	}
 	skills, err := s.st.HostedSkillsFor(s.uid(r))
 	if err != nil {
-		writeErr(w, 500, err.Error())
+		writeFault(w, "could not read your published skills", err)
 		return
 	}
 	profile, err := s.st.ProfileFor(s.uid(r))
 	if err != nil {
-		writeErr(w, 500, err.Error())
+		writeFault(w, "could not read your published skills", err)
 		return
 	}
 	writeJSON(w, 200, map[string]any{"username": username, "prefix": profile.HostedPrefix, "skills": skills})
@@ -123,7 +123,7 @@ func (s *server) hostedUsername(w http.ResponseWriter, r *http.Request) {
 func (s *server) refuseNotWritten(w http.ResponseWriter, r *http.Request, slug string) bool {
 	other, err := s.st.HostedSkillNotWritten(s.uid(r), slug)
 	if err != nil {
-		writeErr(w, 500, err.Error())
+		writeFault(w, "could not read your published skills", err)
 		return true
 	}
 	if other {
@@ -164,7 +164,7 @@ func (s *server) hostedSave(w http.ResponseWriter, r *http.Request) {
 	}
 	username, err := s.st.PublishingUsername(s.uid(r))
 	if err != nil {
-		writeErr(w, 500, err.Error())
+		writeFault(w, "could not read your username", err)
 		return
 	}
 	if sk.Published && username == "" {
@@ -173,12 +173,12 @@ func (s *server) hostedSave(w http.ResponseWriter, r *http.Request) {
 	}
 	profile, err := s.st.ProfileFor(s.uid(r))
 	if err != nil {
-		writeErr(w, 500, err.Error())
+		writeFault(w, "could not read your published skills", err)
 		return
 	}
 	existed, err := s.st.HostedSkillExists(s.uid(r), sk.Slug)
 	if err != nil {
-		writeErr(w, 500, err.Error())
+		writeFault(w, "could not read your published skills", err)
 		return
 	}
 	// A save that names a version is of no new skill: the store refuses it when that skill has gone.
@@ -192,7 +192,7 @@ func (s *server) hostedSave(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err != nil {
-		writeErr(w, 500, err.Error())
+		writeFault(w, "could not change your published skills", err)
 		return
 	}
 	s.eventRequest(r, "hosted-save", "", map[string]any{"name": saved.Slug, "published": saved.Published})
@@ -306,7 +306,7 @@ func (s *server) hostedRename(w http.ResponseWriter, r *http.Request) {
 	}
 	profile, err := s.st.ProfileFor(s.uid(r))
 	if err != nil {
-		writeErr(w, 500, err.Error())
+		writeFault(w, "could not read your published skills", err)
 		return
 	}
 	if profile.HostedPrefix != "" && !strings.HasPrefix(name, profile.HostedPrefix) {
@@ -315,7 +315,7 @@ func (s *server) hostedRename(w http.ResponseWriter, r *http.Request) {
 	}
 	username, err := s.st.PublishingUsername(s.uid(r))
 	if err != nil {
-		writeErr(w, 500, err.Error())
+		writeFault(w, "could not read your username", err)
 		return
 	}
 	// Without a username the skill has no public address to move.
@@ -340,7 +340,7 @@ func (s *server) hostedRename(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err != nil {
-		writeErr(w, 500, err.Error())
+		writeFault(w, "could not change your published skills", err)
 		return
 	}
 	if renamed.Published {
@@ -367,7 +367,7 @@ func (s *server) hostedDelete(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err != nil {
-		writeErr(w, 500, err.Error())
+		writeFault(w, "could not change your published skills", err)
 		return
 	}
 	s.eventRequest(r, "hosted-delete", "", map[string]any{"name": r.PathValue("slug")})
@@ -533,10 +533,12 @@ func (s *server) hostedPublic(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// An imported skill's page credits the link it was imported from.
-	importedFrom, err := s.st.HostedSkillImportedFrom(r.PathValue("username"), sk.Slug)
-	if err != nil {
-		http.Error(w, "could not render skill", 500)
-		return
+	importedFrom := ""
+	if _, builtin := builtinSkill(r.PathValue("username"), sk.Slug); !builtin {
+		if importedFrom, err = s.st.HostedSkillImportedFrom(r.PathValue("username"), sk.Slug); err != nil {
+			http.Error(w, "could not render skill", 500)
+			return
+		}
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	// Its own stylesheet, fonts and one script, all from this origin; nothing inline runs.

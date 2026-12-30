@@ -97,6 +97,8 @@ export class TerminalConnection {
     } catch (error) {
       if (epoch !== this.epoch || request.signal.aborted || this.disposed) return
       if (error instanceof TerminalError && (error.status === 401 || error.status === 403)) this.set('access_denied', 'Access is no longer available. Sign in again or check machine permissions.')
+      // The project or Settings does not allow the YOLO its chat came back on: the server's own sentence, and no takeover to offer.
+      else if (error instanceof TerminalError && error.code?.startsWith('project_no_yolo')) this.set('detached', error.message)
       else if (error instanceof TerminalError && error.status === 409) this.set('taken_over', 'This shell is open elsewhere. Choose Continue here to transfer control.')
       else this.schedule(epoch, 'The machine is reconnecting. Your existing shell is preserved.')
     }

@@ -79,6 +79,7 @@ type AgentConfig struct {
 	repoCloneFetch     bool
 	repoCloneDetail    bool
 	repoList           bool
+	repoIssues         bool
 	agentAccounts      bool
 	accountIdentity    bool
 	ollamaAccount      bool
@@ -114,6 +115,7 @@ type AgentConfig struct {
 	acpModelCatalogue  bool
 	acpUsage           bool
 	acpBackground      bool
+	acpRequestAge      bool
 	acpAgentMode       bool
 	acpAgentOptions    bool
 	acpImages          bool
@@ -131,6 +133,8 @@ type AgentConfig struct {
 	acpQuestion        bool
 	inspect            bool
 	inspectRequired    bool
+	inspectPull        bool
+	inspectFollow      bool
 	terminalCommand    bool
 	shellDir           bool
 	with               bool
@@ -158,6 +162,8 @@ type AgentConfig struct {
 	vmCopy bool
 	// vmAgents is vm-agents-v1 negotiated.
 	vmAgents bool
+	// vmLimits is vm-limits-v1 negotiated.
+	vmLimits bool
 	// projectWork is project-work-v1 negotiated by a machine whose terminal control merges work (ProjectWork).
 	projectWork bool
 	// reconcilePartial is reconcile-partial-v1 negotiated.
@@ -695,6 +701,13 @@ func gateMachineRequests(cfg AgentConfig, control func(context.Context, terminal
 				m.Body = terminalproto.VMTemplateResult{Reason: terminalproto.VMMakeDenied}
 				return send(ctx, m)
 			}
+		case *terminalproto.VMLimits:
+			now := cfg
+			now.vmHostNow = readVMHost(cfg)
+			if cfg.vmLimits && !currentCapabilities(now).VMLimits {
+				m.Body = terminalproto.VMLimitsResult{Reason: terminalproto.VMMakeDenied}
+				return send(ctx, m)
+			}
 		case *terminalproto.VMEnd:
 			if cfg.vmEnd && !currentCapabilities(cfg).VMEnd {
 				m.Body = terminalproto.VMEndResult{Reason: terminalproto.VMMakeDenied}
@@ -708,6 +721,11 @@ func gateMachineRequests(cfg AgentConfig, control func(context.Context, terminal
 		case *terminalproto.RepoList:
 			if cfg.repoList && !currentCapabilities(cfg).RepoList {
 				m.Body = terminalproto.RepoListResult{Reason: terminalproto.RepoListDenied}
+				return send(ctx, m)
+			}
+		case *terminalproto.RepoIssues:
+			if cfg.repoIssues && !currentCapabilities(cfg).RepoIssues {
+				m.Body = terminalproto.RepoIssuesResult{Reason: terminalproto.RepoListDenied}
 				return send(ctx, m)
 			}
 		case *terminalproto.Accounts:
@@ -768,14 +786,17 @@ func vmHost(cfg AgentConfig) *terminalproto.VMHost {
 	if !cfg.vmHost || cfg.vmHostNow == nil || !cfg.vmHostNow.Valid() {
 		return nil
 	}
-	if (cfg.vmHostNow.Only && !cfg.vmOnly) || (cfg.vmHostNow.Copy && !cfg.vmCopy) || (cfg.vmHostNow.HasAgents() && !cfg.vmAgents) {
-		// A controller from before vm-only-v1, vm-copy-v1 or vm-agents-v1 refuses the word; the machine refuses all
+	if (cfg.vmHostNow.Only && !cfg.vmOnly) || (cfg.vmHostNow.Copy && !cfg.vmCopy) || (cfg.vmHostNow.HasAgents() && !cfg.vmAgents) || (cfg.vmHostNow.Running != nil && !cfg.vmLimits) {
+		// A controller from before vm-only-v1, vm-copy-v1, vm-agents-v1 or vm-limits-v1 refuses the word; the machine refuses all
 		// the same.
 		report := *cfg.vmHostNow
 		report.Only = report.Only && cfg.vmOnly
 		report.Copy = report.Copy && cfg.vmCopy
 		if !cfg.vmAgents {
 			report.Agents, report.Lacks, report.Rebuilding, report.RebuildFailed = nil, nil, false, ""
+		}
+		if !cfg.vmLimits {
+			report.Running = nil
 		}
 		return &report
 	}
@@ -937,6 +958,11 @@ func unavailable(m terminalproto.Message, features string) (terminalproto.Messag
 			return m, false
 		}
 		m.Body = terminalproto.VMTemplateResult{Reason: terminalproto.VMMakeBusy}
+	case *terminalproto.VMLimits:
+		if !terminalproto.SupportsVMLimits(features) {
+			return m, false
+		}
+		m.Body = terminalproto.VMLimitsResult{Reason: terminalproto.VMMakeBusy}
 	case *terminalproto.ProjectWork:
 		if !terminalproto.SupportsProjectWork(features) {
 			return m, false
@@ -957,6 +983,11 @@ func unavailable(m terminalproto.Message, features string) (terminalproto.Messag
 			return m, false
 		}
 		m.Body = terminalproto.RepoListResult{Reason: terminalproto.RepoListBusy}
+	case *terminalproto.RepoIssues:
+		if !terminalproto.SupportsRepoIssues(features) {
+			return m, false
+		}
+		m.Body = terminalproto.RepoIssuesResult{Reason: terminalproto.RepoListBusy}
 	case *terminalproto.Accounts:
 		if !terminalproto.SupportsAgentAccounts(features) {
 			return m, false
@@ -1278,6 +1309,7 @@ func negotiateFeatures(cfg *AgentConfig, advertised string) {
 	cfg.repoCloneFetch = terminalproto.SupportsRepoCloneFetch(advertised)
 	cfg.repoCloneDetail = terminalproto.ParseFeatures(advertised).Has(terminalproto.RepoCloneDetailFeature)
 	cfg.repoList = terminalproto.SupportsRepoList(advertised)
+	cfg.repoIssues = terminalproto.SupportsRepoIssues(advertised)
 	cfg.agentAccounts = terminalproto.SupportsAgentAccounts(advertised)
 	cfg.accountIdentity = cfg.agentAccounts && terminalproto.ParseFeatures(advertised).Has(terminalproto.AgentAccountIdentityFeature)
 	cfg.ollamaAccount = cfg.agentAccounts && terminalproto.ParseFeatures(advertised).Has(terminalproto.OllamaAccountFeature)
@@ -1310,6 +1342,7 @@ func negotiateFeatures(cfg *AgentConfig, advertised string) {
 	cfg.acpModelCatalogue = features.Has(terminalproto.ACPModelCatalogueFeature)
 	cfg.acpUsage = features.Has(terminalproto.ACPUsageFeature)
 	cfg.acpBackground = features.Has(terminalproto.ACPBackgroundFeature)
+	cfg.acpRequestAge = features.Has(terminalproto.ACPRequestAgeFeature)
 	cfg.acpAgentMode = terminalproto.SupportsACPAgentMode(advertised)
 	cfg.acpAgentOptions = terminalproto.SupportsACPAgentOptions(advertised)
 	cfg.acpAgentReattach = terminalproto.SupportsACPAgentReattach(advertised)
@@ -1333,6 +1366,8 @@ func negotiateFeatures(cfg *AgentConfig, advertised string) {
 	cfg.acpQuestion = terminalproto.SupportsACPQuestion(advertised)
 	cfg.inspect = terminalproto.SupportsInspect(advertised)
 	cfg.inspectRequired = cfg.inspect && terminalproto.SupportsInspectRequired(advertised)
+	cfg.inspectPull = cfg.inspect && terminalproto.SupportsInspectPull(advertised)
+	cfg.inspectFollow = cfg.inspect && terminalproto.SupportsInspectFollow(advertised)
 	cfg.terminalCommand = terminalproto.SupportsTerminalCommand(advertised)
 	cfg.shellDir = terminalproto.SupportsShellDir(advertised)
 	cfg.with = terminalproto.SupportsWith(advertised)
@@ -1349,6 +1384,7 @@ func negotiateFeatures(cfg *AgentConfig, advertised string) {
 	cfg.vmOnly = terminalproto.SupportsVMOnly(advertised)
 	cfg.vmCopy = terminalproto.SupportsVMCopy(advertised)
 	cfg.vmAgents = terminalproto.SupportsVMAgents(advertised)
+	cfg.vmLimits = terminalproto.SupportsVMLimits(advertised)
 	cfg.projectWork = cfg.ProjectWork && terminalproto.SupportsProjectWork(advertised)
 	cfg.reconcilePartial = terminalproto.ParseFeatures(advertised).Has(terminalproto.ReconcilePartialFeature)
 }
@@ -1442,6 +1478,9 @@ func terminalFeatures(cfg AgentConfig) string {
 	if cfg.repoList {
 		features = append(features, terminalproto.RepoListFeature)
 	}
+	if cfg.repoIssues {
+		features = append(features, terminalproto.RepoIssuesFeature)
+	}
 	if cfg.agentAccounts {
 		features = append(features, terminalproto.AgentAccountsFeature)
 	}
@@ -1483,6 +1522,9 @@ func terminalFeatures(cfg AgentConfig) string {
 	}
 	if cfg.acpBackground {
 		features = append(features, terminalproto.ACPBackgroundFeature)
+	}
+	if cfg.acpRequestAge {
+		features = append(features, terminalproto.ACPRequestAgeFeature)
 	}
 	if cfg.acpStartOptions {
 		features = append(features, terminalproto.ACPStartOptionsFeature)
@@ -1562,6 +1604,12 @@ func terminalFeatures(cfg AgentConfig) string {
 	if cfg.inspectRequired {
 		features = append(features, terminalproto.InspectRequiredFeature)
 	}
+	if cfg.inspectPull {
+		features = append(features, terminalproto.InspectPullFeature)
+	}
+	if cfg.inspectFollow {
+		features = append(features, terminalproto.InspectFollowFeature)
+	}
 	if cfg.terminalCommand {
 		features = append(features, terminalproto.TerminalCommandFeature)
 	}
@@ -1609,6 +1657,9 @@ func terminalFeatures(cfg AgentConfig) string {
 	}
 	if cfg.vmAgents {
 		features = append(features, terminalproto.VMAgentsFeature)
+	}
+	if cfg.vmLimits {
+		features = append(features, terminalproto.VMLimitsFeature)
 	}
 	if cfg.projectWork {
 		features = append(features, terminalproto.ProjectWorkFeature)
@@ -1857,6 +1908,8 @@ func capabilitiesFor(cfg AgentConfig, enabled bool, readiness terminalproto.Read
 		ACPQuestions:    acp && cfg.acpQuestion,
 		Inspect:         cfg.inspect && control && enabled,
 		InspectRequired: cfg.inspectRequired && control && enabled,
+		InspectPull:     cfg.inspectPull && control && enabled,
+		InspectFollow:   cfg.inspectFollow && control && enabled,
 		TerminalCommand: cfg.terminalCommand && control && enabled,
 		ShellDir:        cfg.shellDir && control && enabled,
 		With:            cfg.with && control && enabled && launch,
@@ -1893,6 +1946,8 @@ func capabilitiesFor(cfg AgentConfig, enabled bool, readiness terminalproto.Read
 		// Listing repositories reads what the machine's gh sign-in reaches, to
 		// offer them for a clone, so it is offered exactly where RepoClone is.
 		RepoList: cfg.repoList && worktree && enabled && cfg.GHAvailable != nil && cfg.GHAvailable(),
+		// Issues are read with the same sign-in, so they are offered there too.
+		RepoIssues: cfg.repoIssues && worktree && enabled && cfg.GHAvailable != nil && cfg.GHAvailable(),
 		// Reading a sign-in follows terminal access: a machine with access
 		// off is not asked, and says so if it is.
 		AgentAccounts: cfg.agentAccounts && control && enabled,
@@ -1919,6 +1974,8 @@ func capabilitiesFor(cfg AgentConfig, enabled bool, readiness terminalproto.Read
 		VMAgain: cfg.vmAgain && control && enabled && vmHost(cfg) != nil,
 		// Making the template again follows making a VM: only while VMs are on.
 		VMTemplate: cfg.vmAgents && control && enabled && vmHost(cfg) != nil,
+		// Limits are changed from the controller only where it may make a VM: a terminal there could change them too.
+		VMLimits: cfg.vmLimits && control && enabled && vmHost(cfg) != nil,
 		// A merge changes a folder as a terminal could, so it follows terminal access, not VMs being on.
 		ProjectWork:     cfg.projectWork && control && enabled,
 		TerminalControl: cfg.TerminalSession != nil,

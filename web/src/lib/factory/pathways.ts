@@ -139,6 +139,14 @@ export function stageWho(stage: PathwayStage): string {
   return `${(stage.tier ?? defaultTier(stage.kind)).toLowerCase()} · crew`
 }
 
+/** The stages a pipeline on this pathway runs, as the server gives them (`WithVerifyStage`): one with acceptance criteria
+ *  gets a verify stage after the work and before a closing merge, unless the pathway has one. That stage is not the
+ *  pathway's own, so it takes its tier's crew and a start cannot override it. */
+export function withPathwayVerify(p: Pathway, criteria: boolean): Pathway {
+  if (!criteria || !p.stages.length || p.stages.some(stage => stage.kind === 'verify')) return p
+  return insertStage(p, { kind: 'verify' }, p.stages.length - (p.stages.at(-1)!.kind === 'merge' ? 1 : 0))
+}
+
 /** Why a stage runs on the agent it does: named by the stage, a tier's saved crew, the outcome's agent, a per-stage override, or not known. */
 export type PathwayRunOrigin = 'pathway' | 'saved-crew' | 'outcome' | 'unknown-crew' | 'stage'
 export type PathwayRunMember = { tool: string; model: string; effort: string; provider?: string }

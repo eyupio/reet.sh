@@ -47,5 +47,5 @@
   label{font-weight:600;display:grid;gap:6px;min-width:0}
   textarea,select{font:inherit;font-weight:400;color:var(--ink);background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:10px 12px;min-width:0;width:100%;min-height:44px;box-sizing:border-box}textarea{resize:vertical}
   .actions{display:flex;flex-wrap:wrap;gap:8px}.btn{min-height:44px}
-  button:focus-visible,select:focus-visible,textarea:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+  button:focus-visible,select:focus-visible,textarea:focus-visible{outline:2px solid var(--focus);outline-offset:2px}
 </style>

@@ -161,6 +161,21 @@ type folderProjectInput struct {
 	// DeliveryPolicy replaces the project's delivery policy whole: what a
 	// Factory delivery here is held to before it is accepted or merged.
 	DeliveryPolicy *store.DeliveryPolicy `json:"deliveryPolicy"`
+	// IssueLabel is the GitHub label whose open issues wait on the Factory page ("" turns that off).
+	IssueLabel *string `json:"issueLabel"`
+	// Isolation is where an agent may work: anywhere (""), only in a worktree or a microVM ("worktree"), or only in a
+	// microVM ("vm").
+	Isolation *string `json:"isolation"`
+	// NoYolo keeps every agent in the project off reet's YOLO. Turning it on turns DefaultYolo off.
+	NoYolo *bool `json:"noYolo"`
+}
+
+// checkYolo refuses YOLO as the default of a project that does not allow it. p is the project with the body applied.
+func (in folderProjectInput) checkYolo(p store.FolderProject) *projectRefusal {
+	if p.NoYolo && in.DefaultYolo != nil && *in.DefaultYolo {
+		return &projectRefusal{422, "yolo_conflict", "defaultYolo", "This project does not allow YOLO, so its sessions cannot open with it. Choose Ask me under Approvals.", ""}
+	}
+	return nil
 }
 
 // checkNote refuses a note other than "": only the migration writes one.
@@ -189,11 +204,16 @@ func (in folderProjectInput) apply(p store.FolderProject) store.FolderProject {
 	set(&p.StarterPrompt, in.StarterPrompt)
 	set(&p.Colour, in.Colour)
 	set(&p.Note, in.Note)
+	set(&p.IssueLabel, in.IssueLabel)
+	set(&p.Isolation, in.Isolation)
 	if in.IsRepo != nil {
 		p.IsRepo = *in.IsRepo
 	}
 	if in.DefaultYolo != nil {
 		p.DefaultYolo = *in.DefaultYolo
+	}
+	if in.NoYolo != nil {
+		p.NoYolo = *in.NoYolo
 	}
 	if in.DeliveryPolicy != nil {
 		p.DeliveryPolicy = *in.DeliveryPolicy
@@ -230,6 +250,8 @@ func folderRefusal(err error, machine string) *projectRefusal {
 	case errors.Is(err, store.ErrFolderProjectName):
 		// The name's shape is checked before saving, so here it is a clash.
 		return &projectRefusal{409, "name_taken", "name", "Another project on this account already has that name.", ""}
+	case errors.Is(err, store.ErrIssueIntakeTaken):
+		return &projectRefusal{409, "issues_elsewhere", "issueLabel", "Another project already shows its GitHub issues, and one project can at a time. Clear its label first.", ""}
 	case errors.Is(err, store.ErrFolderProjectInvalid):
 		return &projectRefusal{422, "invalid_project", "", "Something in that project can't be saved. Check each field and try again.", ""}
 	}
@@ -310,7 +332,7 @@ func machineLabel(names map[string]string, host string) string {
 // enrollment id, matched exactly; p.Dir comes back cleaned. saved is the
 // project being updated (nil on create): its own machine and folder stay
 // acceptable after the machine is forgotten; anything else on it does not.
-func (s *server) checkFolderProject(names map[string]string, p *store.FolderProject, saved *store.FolderProject) *projectRefusal {
+func (s *server) checkFolderProject(uid int64, names map[string]string, p *store.FolderProject, saved *store.FolderProject) *projectRefusal {
 	dir, err := store.CleanProjectDir(p.Dir)
 	if err != nil {
 		return &projectRefusal{422, "invalid_dir", "dir", sentenceFolderDir, ""}
@@ -341,6 +363,20 @@ func (s *server) checkFolderProject(names map[string]string, p *store.FolderProj
 	}
 	if _, err := store.NormalizeDeliveryPolicy(p.DeliveryPolicy); err != nil {
 		return &projectRefusal{422, "invalid_delivery_policy", "deliveryPolicy", fmt.Sprintf("List at most %d required checks, one per line, each a name of up to 100 bytes of plain text.", store.MaxRequiredChecks), ""}
+	}
+	if !store.ValidIsolation(p.Isolation) {
+		return &projectRefusal{422, "invalid_isolation", "isolation", "Choose where agents may work: anywhere, only in a worktree or a microVM, or only in a microVM.", ""}
+	}
+	if p.Isolation != "" && !p.IsRepo {
+		return &projectRefusal{422, "isolation_needs_git", "isolation", "Only a git repository can keep agents to a worktree or a microVM. Let them work anywhere, or choose a repository's folder.", ""}
+	}
+	if p.Isolation == store.IsolationVM {
+		if _, _, onVM := s.vmHostOf(uid, p.Host); onVM {
+			return &projectRefusal{422, "isolation_in_vm", "isolation", "This project is already on a microVM, so its agents work in one.", ""}
+		}
+	}
+	if label := strings.TrimSpace(p.IssueLabel); label != "" && !terminalproto.ValidIssueLabel(label) {
+		return &projectRefusal{422, "invalid_issue_label", "issueLabel", "Name one GitHub label: up to 50 characters, without a comma.", ""}
 	}
 	if !validProjectColour(p.Colour) {
 		return &projectRefusal{422, "invalid_colour", "colour", "Choose a colour from the palette, or no colour.", ""}
@@ -434,6 +470,12 @@ type folderProjectView struct {
 	// DeliveryPolicy is what a Factory delivery here is held to; each field
 	// left out is the default.
 	DeliveryPolicy store.DeliveryPolicy `json:"deliveryPolicy"`
+	// IssueLabel is the GitHub label whose open issues wait on the Factory page, absent when off.
+	IssueLabel string `json:"issueLabel,omitempty"`
+	// Isolation is where an agent may work, absent when anywhere.
+	Isolation string `json:"isolation,omitempty"`
+	// NoYolo is whether the project keeps its agents off reet's YOLO, absent when it does not.
+	NoYolo bool `json:"noYolo,omitempty"`
 	// GroupID is the group that holds the project ("" for ungrouped).
 	GroupID string `json:"groupId,omitempty"`
 	// Note is the migration's one-time notice: the saved Projects (by name)
@@ -447,7 +489,7 @@ type folderProjectView struct {
 
 func viewFolderProject(p store.FolderProject, names map[string]string, vms map[string]bool) folderProjectView {
 	return folderProjectView{ID: p.ID, Host: p.Host, Machine: names[p.Host], OnVM: vms[p.Host], Dir: p.Dir, Name: p.Name, IsRepo: p.IsRepo, BaseBranch: p.BaseBranch, WorktreeDefault: p.WorktreeDefault, PullLatest: p.PullLatest,
-		DefaultTool: p.DefaultTool, DefaultModel: p.DefaultModel, DefaultEffort: p.DefaultEffort, DefaultYolo: p.DefaultYolo, HasStarterPrompt: p.StarterPrompt != "", DeliveryPolicy: p.DeliveryPolicy, Colour: p.Colour, Origin: p.Origin, Cloned: p.Cloned, CopiedFrom: p.CopiedFrom, Temporary: p.Temporary, KeptBecause: p.KeptBecause, Remote: p.Remote, Note: p.Note, Position: p.Position,
+		DefaultTool: p.DefaultTool, DefaultModel: p.DefaultModel, DefaultEffort: p.DefaultEffort, DefaultYolo: p.DefaultYolo, HasStarterPrompt: p.StarterPrompt != "", DeliveryPolicy: p.DeliveryPolicy, IssueLabel: p.IssueLabel, Isolation: p.Isolation, NoYolo: p.NoYolo, Colour: p.Colour, Origin: p.Origin, Cloned: p.Cloned, CopiedFrom: p.CopiedFrom, Temporary: p.Temporary, KeptBecause: p.KeptBecause, Remote: p.Remote, Note: p.Note, Position: p.Position,
 		CreatedAt: p.CreatedAt, UpdatedAt: p.UpdatedAt, Version: p.Version}
 }
 
@@ -643,7 +685,11 @@ func (s *server) folderProjectCreate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	p := in.apply(store.FolderProject{})
-	if refusal := s.checkFolderProject(names, &p, nil); refusal != nil {
+	if refusal := in.checkYolo(p); refusal != nil {
+		refusal.write(w)
+		return
+	}
+	if refusal := s.checkFolderProject(uid, names, &p, nil); refusal != nil {
 		refusal.write(w)
 		return
 	}
@@ -656,6 +702,16 @@ func (s *server) folderProjectCreate(w http.ResponseWriter, r *http.Request) {
 	// A project that starts with a policy other than the default records it, as an edit does.
 	if saved.DeliveryPolicy != (store.DeliveryPolicy{}) {
 		detail["deliveryPolicy"] = saved.DeliveryPolicy
+	}
+	if saved.Isolation != "" {
+		detail["isolation"] = saved.Isolation
+	}
+	if saved.NoYolo {
+		detail["noYolo"] = true
+	}
+	if saved.IssueLabel != "" {
+		detail["issueLabel"] = saved.IssueLabel
+		s.nudgeIssues()
 	}
 	s.event(uid, "ui", "project-add", "", detail)
 	s.nudgeFolderRemotes()
@@ -697,7 +753,11 @@ func (s *server) folderProjectUpdate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	p := in.apply(current)
-	if refusal := s.checkFolderProject(names, &p, &current); refusal != nil {
+	if refusal := in.checkYolo(p); refusal != nil {
+		refusal.write(w)
+		return
+	}
+	if refusal := s.checkFolderProject(uid, names, &p, &current); refusal != nil {
 		refusal.write(w)
 		return
 	}
@@ -710,7 +770,9 @@ func (s *server) folderProjectUpdate(w http.ResponseWriter, r *http.Request) {
 	var saved, before store.FolderProject
 	// Not while reet removes it as a temporary project: see temporaryGate.
 	// An edit that leaves the delivery policy out keeps the stored one.
-	if !unlessRemoving(uid, current.ID, func() { saved, before, err = s.st.PatchFolderProjectFor(uid, p, expect, in.DeliveryPolicy != nil) }) {
+	if !unlessRemoving(uid, current.ID, func() {
+		saved, before, err = s.st.PatchFolderProjectFor(uid, p, expect, in.DeliveryPolicy != nil, in.Isolation != nil, in.NoYolo != nil)
+	}) {
 		writeErrCode(w, http.StatusConflict, "project_removing", "", sentenceTemporaryRemoving, "")
 		return
 	}
@@ -724,6 +786,17 @@ func (s *server) folderProjectUpdate(w http.ResponseWriter, r *http.Request) {
 	// before it.
 	if saved.DeliveryPolicy != before.DeliveryPolicy {
 		detail["deliveryPolicy"] = saved.DeliveryPolicy
+	}
+	// Turning either off loosens what agents may do, so both ways are recorded.
+	if saved.Isolation != before.Isolation {
+		detail["isolation"] = saved.Isolation
+	}
+	if saved.NoYolo != before.NoYolo {
+		detail["noYolo"] = saved.NoYolo
+	}
+	if saved.IssueLabel != before.IssueLabel {
+		detail["issueLabel"] = saved.IssueLabel
+		s.nudgeIssues()
 	}
 	s.event(uid, "ui", "project-update", "", detail)
 	if saved.Dir != current.Dir || saved.Host != current.Host {

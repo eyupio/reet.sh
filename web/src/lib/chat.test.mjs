@@ -311,7 +311,7 @@ test('a closed chat says why it closed and what the person can do', () => {
   assert.match(lost, /service there restarted/)
   assert.match(lost, /Start a new chat/)
   assert.doesNotMatch(lost, /could not be restored|history.*gone/i)
-  assert.match(endedReason('ended', 'OpenCode'), /^You ended this OpenCode chat/)
+  assert.match(endedReason('ended', 'OpenCode'), /^This OpenCode chat was ended/)
   // An exited chat may have stopped on its own or been ended by the person; the wording must not blame either.
   assert.match(endedReason('exited', 'OpenCode'), /^This OpenCode chat has ended/)
   assert.doesNotMatch(endedReason('exited', 'OpenCode'), /You ended|OpenCode ended/)

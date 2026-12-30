@@ -29,6 +29,7 @@ import (
 
 	"github.com/eyupio/reet.sh/internal/agentaccounts"
 	"github.com/eyupio/reet.sh/internal/clientconfig"
+	"github.com/eyupio/reet.sh/internal/cliui"
 	"github.com/eyupio/reet.sh/internal/terminalhost"
 	"github.com/eyupio/reet.sh/internal/terminalproto"
 	"github.com/eyupio/reet.sh/internal/vmegress"
@@ -80,6 +81,9 @@ type vmSettings struct {
 	TemplateCopies bool `json:"templateCopies,omitempty"`
 	// TemplateSetup is whether the template was made with a --setup script. reet keeps no copy of the script.
 	TemplateSetup bool `json:"templateSetup,omitempty"`
+	// TemplateImage is whether the template was made from an --image of the owner's own, which reet does not keep. Nil
+	// for a template made before reet kept this.
+	TemplateImage *bool `json:"templateImage,omitempty"`
 	// TemplateReet is the version of the reet put in the template, as reet version says it without "reet ".
 	TemplateReet string `json:"templateReet,omitempty"`
 	// Relays are the controller's relays spliced at the last fenced start, for status to show.
@@ -255,15 +259,20 @@ func vmHostReport(config string) func() *terminalproto.VMHost {
 		}
 		limits := c.VMs.limits()
 		names := vmHandedNames(config, c.VMs)
-		// A machine that can host VMs puts the agents it has in its template by itself.
+		// A machine that can host VMs keeps its reet, and the agents it has, in its template by itself.
 		lacks := vmMissingAgents(c.VMs, vmMachineAgents())
-		if known && len(found) == 0 {
-			vmKeepAgents(config, c.VMs, lacks)
+		// Not while it is locked, when prepare refuses: the wait after a failure would outlast the lock.
+		if known && len(found) == 0 && !c.Locked {
+			vmKeepTemplate(config, h.Dir, c.VMs, lacks)
 		}
 		rebuilding, failed := vmRebuilder.state()
+		var running *int
+		if n, err := h.Running(""); err == nil {
+			running = &n
+		}
 		return &terminalproto.VMHost{
 			Missing: found[:min(len(found), terminalproto.MaxVMHostMissing)], TemplateAt: made,
-			MaxVMs: limits.MaxVMs, CPUs: limits.CPUs, MemoryMiB: limits.MemoryMiB, DiskGiB: limits.DiskGiB,
+			MaxVMs: limits.MaxVMs, CPUs: limits.CPUs, MemoryMiB: limits.MemoryMiB, DiskGiB: limits.DiskGiB, Running: running,
 			SignIns: names, Only: c.VMs.Only, Copy: c.VMs.TemplateCopies,
 			Agents: vmTemplateAgents(c.VMs), Lacks: lacks, Rebuilding: rebuilding, RebuildFailed: failed,
 		}
@@ -1272,6 +1281,53 @@ func hostAgents(config string) func() error {
 	}
 }
 
+// vmSetLimits saves the limits given; one left at 0 stays as it is.
+func vmSetLimits(path string, given vmhost.Limits) error {
+	return editAgentConfig(path, func(s *agentConfig) error {
+		next := s.VMs.limits()
+		for _, f := range []struct {
+			limit *int
+			value int
+		}{{&next.MaxVMs, given.MaxVMs}, {&next.CPUs, given.CPUs}, {&next.MemoryMiB, given.MemoryMiB}, {&next.DiskGiB, given.DiskGiB}} {
+			if f.value != 0 {
+				*f.limit = f.value
+			}
+		}
+		if err := next.Valid(); err != nil {
+			return err
+		}
+		cpus, memory := vmHostSize()
+		if given.CPUs > cpus {
+			return fmt.Errorf("this machine has %d CPUs, so a VM cannot have %d", cpus, given.CPUs)
+		}
+		if memory > 0 && given.MemoryMiB > memory {
+			return fmt.Errorf("this machine has %d MiB of memory, so a VM cannot have %d", memory, given.MemoryMiB)
+		}
+		if s.VMs == nil {
+			s.VMs = &vmSettings{}
+		}
+		s.VMs.MaxVMs, s.VMs.CPUs, s.VMs.MemoryMiB, s.VMs.DiskGiB = next.MaxVMs, next.CPUs, next.MemoryMiB, next.DiskGiB
+		return nil
+	})
+}
+
+// vmChangeLimits is reet agent vm limits asked for from reet, while VMs are on.
+func vmChangeLimits(config string) func(terminalproto.VMLimits) terminalproto.VMLimitsResult {
+	return func(l terminalproto.VMLimits) terminalproto.VMLimitsResult {
+		c, err := loadAgentConfig(config)
+		if err == nil && (c.VMs == nil || !c.VMs.On) {
+			return terminalproto.VMLimitsResult{Reason: terminalproto.VMMakeDenied}
+		}
+		if err == nil {
+			err = vmSetLimits(config, vmhost.Limits{MaxVMs: l.MaxVMs, CPUs: l.CPUs, MemoryMiB: l.MemoryMiB, DiskGiB: l.DiskGiB})
+		}
+		if err != nil {
+			return terminalproto.VMLimitsResult{Reason: terminalproto.VMMakeFailed, Detail: vmPlain("%v", err)}
+		}
+		return terminalproto.VMLimitsResult{}
+	}
+}
+
 func vmLimitsLine(l vmhost.Limits) string {
 	return fmt.Sprintf("Limits: %d VMs at once, %d CPUs, %d MiB, %d GiB disk each", l.MaxVMs, l.CPUs, l.MemoryMiB, l.DiskGiB)
 }
@@ -1612,36 +1668,12 @@ func agentVM(args []string, out io.Writer, version string, next bool) error {
 			return err
 		}
 	case "limits":
-		if err := editAgentConfig(path, func(s *agentConfig) error {
-			next := s.VMs.limits()
-			for flag, to := range map[string]struct{ limit, value *int }{
-				"vms": {&next.MaxVMs, &given.MaxVMs}, "cpus": {&next.CPUs, &given.CPUs},
-				"memory-mib": {&next.MemoryMiB, &given.MemoryMiB}, "disk-gib": {&next.DiskGiB, &given.DiskGiB},
-			} {
-				if !set[flag] {
-					continue
-				}
-				if *to.value == 0 { // stored, a zero would quietly mean the default
-					return fmt.Errorf("--%s 0 is not a limit; leave the flag out to keep the limit as it is", flag)
-				}
-				*to.limit = *to.value
+		for flag, value := range map[string]int{"vms": given.MaxVMs, "cpus": given.CPUs, "memory-mib": given.MemoryMiB, "disk-gib": given.DiskGiB} {
+			if set[flag] && value == 0 { // stored, a zero would quietly mean the default
+				return fmt.Errorf("--%s 0 is not a limit; leave the flag out to keep the limit as it is", flag)
 			}
-			if err := next.Valid(); err != nil {
-				return err
-			}
-			cpus, memory := vmHostSize()
-			if set["cpus"] && next.CPUs > cpus {
-				return fmt.Errorf("this machine has %d CPUs, so a VM cannot have %d", cpus, next.CPUs)
-			}
-			if set["memory-mib"] && memory > 0 && next.MemoryMiB > memory {
-				return fmt.Errorf("this machine has %d MiB of memory, so a VM cannot have %d", memory, next.MemoryMiB)
-			}
-			if s.VMs == nil {
-				s.VMs = &vmSettings{}
-			}
-			s.VMs.MaxVMs, s.VMs.CPUs, s.VMs.MemoryMiB, s.VMs.DiskGiB = next.MaxVMs, next.CPUs, next.MemoryMiB, next.DiskGiB
-			return nil
-		}); err != nil {
+		}
+		if err := vmSetLimits(path, given); err != nil {
 			return err
 		}
 	}
@@ -1815,11 +1847,16 @@ func agentVM(args []string, out io.Writer, version string, next bool) error {
 		defer stop()
 		if !set["image"] {
 			fmt.Fprintln(out, "Fetching the stock image.")
-			if o.Image, err = vmFetchImage(ctx, h.Dir, vmhost.StockImage); err != nil {
+			arriving := &vmDownload{out: out, total: vmhost.StockImage.Size, inPlace: cliui.Terminal(out) && os.Getenv("TERM") != "dumb"}
+			o.Image, err = vmFetchImage(ctx, h.Dir, vmhost.StockImage, arriving)
+			arriving.end()
+			if err != nil {
 				return err
 			}
 		}
 		fmt.Fprintln(out, "Starting the build VM. This takes several minutes.")
+		// Read before the build copies the binary: one an update puts in place meanwhile is not what the template holds.
+		reet := vmReetVersion()
 		if err := vmPrepare(ctx, h, o); err != nil {
 			return err
 		}
@@ -1831,7 +1868,7 @@ func agentVM(args []string, out io.Writer, version string, next bool) error {
 			}
 			// It has the bridge and reet-work.service.
 			s.VMs.TemplateAgent, s.VMs.TemplateFenceable, s.VMs.TemplateCopies = "none", true, true
-			s.VMs.TemplateSetup, s.VMs.TemplateReet = set["setup"], vmReetVersion()
+			s.VMs.TemplateSetup, s.VMs.TemplateImage, s.VMs.TemplateReet = set["setup"], new(set["image"]), reet
 			s.VMs.TemplateAgents = vmInOrder(agents)
 			if slices.Contains(agents, "claude") {
 				s.VMs.TemplateAgent = "claude"
@@ -1949,19 +1986,42 @@ func agentVM(args []string, out io.Writer, version string, next bool) error {
 
 // vmReetVersion is this reet's version as reet version says it, without "reet ": "dev" alone names no build. Tests
 // replace it.
-var vmReetVersion = func() string {
-	exe, err := os.Executable()
-	if err != nil {
-		return ""
+var vmReetVersion = vmVersionOf(os.Executable)
+
+// vmVersionOf asks the program at a path for its version, and again only once that file is another: the machine's
+// report asks every few seconds. The file is asked, not this process, since it is what a template is given.
+func vmVersionOf(program func() (string, error)) func() string {
+	var (
+		mu    sync.Mutex
+		asked os.FileInfo
+		said  string
+	)
+	return func() string {
+		exe, err := program()
+		if err != nil {
+			return ""
+		}
+		info, err := os.Stat(exe)
+		if err != nil {
+			return ""
+		}
+		mu.Lock()
+		defer mu.Unlock()
+		if said != "" && os.SameFile(asked, info) && asked.ModTime().Equal(info.ModTime()) && asked.Size() == info.Size() {
+			return said
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		cmd := exec.CommandContext(ctx, exe, "version")
+		cmd.Env = append(os.Environ(), "REET_AGENT_UPDATE_PROTOCOL=") // the update probe answers in place of the version
+		b, err := cmd.Output()
+		if err != nil {
+			return ""
+		}
+		line, _, _ := strings.Cut(string(b), "\n")
+		asked, said = info, strings.TrimPrefix(strings.TrimSpace(line), "reet ")
+		return said
 	}
-	cmd := exec.Command(exe, "version")
-	cmd.Env = append(os.Environ(), "REET_AGENT_UPDATE_PROTOCOL=") // the update probe answers in place of the version
-	b, err := cmd.Output()
-	if err != nil {
-		return ""
-	}
-	line, _, _ := strings.Cut(string(b), "\n")
-	return strings.TrimPrefix(strings.TrimSpace(line), "reet ")
 }
 
 // vmTemplateHas is what status says reet put in the template, as prepare recorded it: its reet, its agent, whether a
@@ -1984,7 +2044,14 @@ func vmTemplateHas(v *vmSettings, now string) string {
 	}
 	said := ", with " + has + "."
 	if v.TemplateReet != "" && now != "" && now != v.TemplateReet {
-		said += " This machine runs reet " + now + ": reet agent vm prepare makes a template with it."
+		with := ""
+		if v.TemplateSetup {
+			with += " --setup FILE"
+		}
+		if v.TemplateImage != nil && *v.TemplateImage {
+			with += " --image FILE"
+		}
+		said += " This machine runs reet " + now + ": reet agent vm prepare" + with + " makes a template with it."
 	}
 	if !v.TemplateCopies {
 		said += " A folder cannot be copied into its VMs: reet agent vm prepare makes a template that can."

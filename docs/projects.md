@@ -46,6 +46,8 @@ Every reply is `Cache-Control: no-store`. `projects` stays a reserved hosted use
 | Folder | an absolute path of at most 4,096 bytes, saved cleaned |
 | Base branch | blank or a valid git branch name of at most 255 bytes |
 | Worktree for each session | `inherit` (the account default), `yes` or `no` |
+| Where agents may work | blank (anywhere), `worktree` or `vm`, only on a git repository (422 `invalid_isolation`, `isolation_needs_git`), and not `vm` for a project that is itself on a microVM (422 `isolation_in_vm`): see [Keep agents out of the project's folder](#keep-agents-out-of-the-projects-folder) |
+| No YOLO in this project | on or off (`noYolo`), for any project. On, the project's sessions cannot open on YOLO by default: turning it on clears that default, and a save that asks for both is 422 `yolo_conflict`. See [No YOLO in this project](#no-yolo-in-this-project) |
 | Latest code from GitHub | `inherit` (the account default), `yes` or `no`; carried to the machine as GitHub's own branch, `origin/<base>`, when the base is named |
 | Colour | blank, or `red`, `amber`, `green`, `blue` or `violet` (422 `invalid_colour`) |
 | Starter prompt | the opening-prompt rules: at most 8,000 bytes, valid text, no control characters but line breaks, not starting with `-`; for Claude Code and Codex at least two words |
@@ -57,16 +59,97 @@ block other edits: its shape is checked again only when it changes. The two-word
 the agent too, so it is checked again when the prompt **or** the default agent changes ("Write the
 starter prompt as at least two words.").
 
+## Keep agents out of the project's folder
+
+**Where agents may work**, in a saved repository's edit form, is **Anywhere, the project's folder included**, **Only in
+a worktree or a microVM** (`isolation: "worktree"`) or **Only in a microVM** (`isolation: "vm"`). With the second, the
+server refuses an agent that would work in the project's own folder or one inside it, on every way of starting: a session,
+a queued task, Gaffer, MCP, Factory and a start in several projects. The third is [below](#only-in-a-microvm). The refusal is 409 `isolation_required`, names the project and says what to do, and nothing is
+sent to the machine.
+
+- Continuing an earlier session, or reconnecting a chat that stopped, is refused when it worked in the project's folder.
+  One that worked in a worktree or a microVM continues.
+- An agent already running carries on, also when you switch it between its chat and its own terminal or its machine
+  restarts and brings it back. A terminal you open yourself is not an agent, and a start already made is still
+  answered when its reply was lost.
+- A project added to a session beside another needs a worktree there too.
+- When reet cannot read the setting, it starts nothing (409 `isolation_unread`).
+
+A worktree is a separate copy of the code, not a security boundary: the agent runs as the same user and can reach
+the rest of the machine. The rule goes by the folder a start names. A link to the project's folder under another path is not
+recognised, nor is the same path in other capitals on a Mac. An agent given no folder starts in the machine's home: that
+is recognised for a project saved at `/home/<name>`, `/Users/<name>` or `/root`, not for a home kept elsewhere.
+
+### Only in a microVM
+
+With **Only in a microVM** no agent starts on the machine itself, in a worktree or not. A start that can have a
+[reet microVM](reet-microvms.md) gets one, and one that cannot is refused with the reason: it never falls back to the
+machine. The form says so when the machine cannot run microVMs now, and still saves.
+
+- Every outcome in the project puts each pipeline in a microVM of its own, whoever asks and however: New Factory outcome,
+  a template, a work order, a GitHub issue or MCP. That needs the project on GitHub, and room for every pipeline.
+- An outcome that already works on the machine finishes the agent at work. Its next stage is refused and the worktree
+  is kept. Turn the setting off to finish it there, or start a new outcome. It takes no added pipelines.
+- An earlier session that worked on the machine, in a worktree or not, cannot be continued.
+- A start in several projects puts each of them in a microVM of its own when one of them has this setting. If any of them
+  cannot have one, nothing starts and the reason is shown.
+- The setting covers the saved folder and the worktrees reet made from it. A separate copy of the same repository on the
+  machine is not covered, nor is an agent someone starts by hand in a terminal. A worktree reet has no record of
+  making is refused when it has the name of the project's folder.
+
+## No YOLO in this project
+
+Tick **No YOLO in this project** in a project's form (`noYolo: true`) and no agent starts there on reet's YOLO, is put on
+it, or is started again on it. It is for any project, a git repository or not. The server refuses it on every way of
+starting: a session, a queued task, Factory and a start in several projects, which is then refused as a whole. The refusal
+names the project (409 `project_no_yolo` for a session), and nothing is sent to the machine. **Ask me** is always
+available. The page turns the YOLO choice off with the reason where it knows the project; elsewhere the server's reason
+is shown.
+
+It covers the saved folder and those inside it, the worktrees reet made from it, and the [reet
+microVMs](reet-microvms.md) made from it. It also covers a session in another project that is given this folder as well.
+
+**Work already on YOLO** when you turn it on:
+
+- A chat on YOLO carries on, and can take more messages, until it stops. Choose **Ask me** in the chat to change it now.
+  An agent on YOLO in its own terminal carries on until it ends.
+- A chat that stopped is not reconnected on YOLO. **Continue on Ask me** carries its conversation on in a new session.
+- When reet restarts on the machine and brings such a chat back, the chat is put on **Ask me** before your next message
+  is sent, and a notice in it says why.
+- Switching such a session between its chat and the agent's own terminal is refused, because that starts the agent again.
+- In Factory the agent at work finishes, and the next stage is refused: see [YOLO](factory.md#yolo).
+
+When reet cannot read this setting, or **Allow YOLO** in Settings, it starts or changes nothing on YOLO (409
+`project_no_yolo_unread`): try again.
+
+**What it does not cover:**
+
+- Codex's own **Let Codex decide** mode, and **Allow this command/file for this session** on an approval card.
+- An agent you start by hand in a terminal, with whatever flags you type.
+- A separate copy of the repository, made by hand or on another machine: save it as a project and
+  turn it on there too.
+- A link to the folder under another path, the same path in other capitals on a Mac, and an agent started in a folder
+  above the project.
+- Once you remove the project from reet, nothing holds its rule any more. A microVM made from it is not covered either,
+  even if you add the folder again.
+- After you move the project to another folder, an older worktree is still covered only if one of its sessions was started
+  for the project.
+
+**In a microVM** the rule is that of the project the VM was made from, not of another project of the same repository. A VM
+made by typing a repository's name follows a project of that repository on the same machine, once reet knows which
+repository the project is. A repository you clone later into a microVM that exists already is looked up the same way,
+but only as an agent starts on YOLO, not before the clone, and only while its project in that microVM is saved in reet.
+
 ## The rail
 
 On a desktop the project list is Home's own left column. The primary tabs (Home, Sessions, Factory, Desks,
 Machines, Skills and More) live in the top bar on every signed-in page, as they do on the session screen; they are not
 part of this panel. The rail starts at 301 px and its separator can widen it to 460 px (240 px minimum), and
 that width is remembered in this browser (`reet.rail.width`). The **Projects** heading carries the fold:
-folded, the rail becomes a 56 px strip with **Add**, **Open the project rail** (marked with a dot, and named,
-when a migration note or folders are waiting), then one button per project showing its initial, its base branch
-in mono (cut short), the repository diamond, a running dot and the worktrees in use as a small count, each named
-in full. Open the project rail shows the full rail over the page as a 301 px panel starting where the strip is
+folded, the rail becomes a 56 px strip with **Open the project rail** (marked with a dot, and named,
+when a migration note or folders are waiting), **Add**, then one button per project in the rail's own order, with a line
+between groups. A button shows two letters of the name ("reet.sh (2)" is R2), tinted with the project's colour, and a dot
+while something runs in it; its spoken name and tooltip say the machine, branch, state and worktrees in full. Open the project rail shows the full rail over the page as a 301 px panel starting where the strip is
 on screen, with every card menu, note and prompt and a Close button; while it is open the toggle is named
 "Close the project rail", Tab stays inside the panel, and Escape, Close, the toggle or a press outside closes it
 and gives focus back to the toggle. From 1100 to 1239 px the rail is always the strip. On a tablet or phone it
@@ -74,9 +157,10 @@ is on the Sessions screen, under the session groups (PR H). A card's menu (its b
 the card) sets the project's colour; the colour is saved on the project and follows the person to every
 browser.
 
-Each compact card shows two lines, in words: a repository diamond (or a folder icon for a plain folder) and the
-name, then the machine, the base branch (mono) when one is set, the state and the worktrees in use. A project added From GitHub
-adds a third line, where it came from (`owner/name`, mono, "Cloned from github.com/owner/name" on hover), and its
+Each compact card starts with a repository diamond (or a folder icon for a plain folder) in the project's colour, and the
+name. Under the name come its state and the worktrees in use, when there is something to say, then the machine and the base
+branch (mono) when one is set. A project added From GitHub
+adds one more line, where it came from (`owner/name`, "Cloned from github.com/owner/name" on hover), and its
 spoken name says "from GitHub owner/name"; the Sessions screen's desktop list and Manage projects show it beside the
 machine. A repository added as a folder shows the GitHub repository it pushes to the same way ("Pushes to
 github.com/owner/name" on hover, "on GitHub owner/name" when read aloud): the controller asks its machine for the
@@ -85,7 +169,7 @@ that cannot be asked is asked again later). Picking that repository with **A rep
 your folder rather than cloning it again. Everything is still a project: a folder on one of your machines, whether reet
 cloned it or not. The state is
 "N running" (its own running and starting sessions, by each session's project id), "machine offline"
-when its machine is known not to be reporting, else "idle". Worktrees in use are the distinct
+when its machine is known not to be reporting, else "idle", which the card's spoken name says and the card leaves out. Worktrees in use are the distinct
 worktrees its live sessions are working in; the session listing has no record of removed worktrees,
 so a finished session's worktree is never counted, and nothing shows at 0. The fleet cards show the
 same figure per machine ("no worktrees in use" included).
@@ -252,8 +336,8 @@ own ids, but when every file the branch changed reads the same in the default br
 its work. A file GitHub has changed again since, or a branch with anything not on GitHub, still keeps the clone. **Remove
 from reet** makes the same content check on what the clone already has; it does not fetch.
 
-When the machine says something would be lost, the project stays and its card says why under its name, in the same
-sentence the Remove dialog gives ("The clone on studio is kept: it holds work that isn't on GitHub."). Push the work, or
+When the machine says something would be lost, the project stays: its card reads "temporary, kept", and its menu says why,
+in the same sentence the Remove dialog gives ("The clone on studio is kept: it holds work that isn't on GitHub."). Push the work, or
 remove the session, and the next look removes it. Activity records each removal as `project-remove` with `temporary`,
 `cloneDeleted` and `clonePath`, from the source `system`.
 
@@ -345,11 +429,12 @@ plain sentence, and a field refusal names the field so the dialog can move focus
   Project's first folder still on the account. Unknown ids, another account's and removed ones are the
   same 404 `project_not_found`.
 - `POST /folder-projects` with `{host, dir, isRepo?, name?, baseBranch?, worktreeDefault?, pullLatest?,
-  defaultTool?, defaultModel?, defaultEffort?, defaultYolo?, starterPrompt?}` → 201 and an `ETag`. `host` is the
+  defaultTool?, defaultModel?, defaultEffort?, defaultYolo?, noYolo?, starterPrompt?}` → 201 and an `ETag`. `host` is the
   machine's enrollment id. `defaultTool` accepts any agent reet can start (including Cline); a default model needs
   a default agent, and a default effort needs an agent whose preset takes one. `defaultYolo` is a boolean that
   preselects YOLO for sessions in the project; it does not bypass the account, machine, agent or confirmation
-  checks. Every read returns it.
+  checks. Every read returns it. `noYolo` keeps [YOLO out of the project](#no-yolo-in-this-project); a read leaves it
+  out when it is off.
 - `GET /folder-projects/{id}` → the project **with** `starterPrompt`, for the edit form, and its
   `ETag` (the version, quoted).
 - `PATCH /folder-projects/{id}` with `If-Match` and any of the create fields: absent keeps, `""`
@@ -389,7 +474,7 @@ plain sentence, and a field refusal names the field so the dialog can move focus
 
 A FolderProject is `{id, host, machine, onVm?, dir, name, isRepo, baseBranch, worktreeDefault, pullLatest, defaultTool,
 defaultModel, defaultEffort, hasStarterPrompt, starterPrompt?, note, position, createdAt, updatedAt, version,
-origin?, cloned?, temporary?, keptBecause?, remote?}`; `origin` (`owner/name`) and `cloned` are there only for a project added
+origin?, cloned?, temporary?, keptBecause?, remote?, noYolo?}`; `origin` (`owner/name`) and `cloned` are there only for a project added
 from GitHub, `remote` (`owner/name`) only for a repository added by path whose machine reported an `origin` on github.com, `temporary` only for a temporary project, `onVm` only for a project on a reet microVM (Start an agent and
 New Factory outcome leave it out of their project choices), and `keptBecause` only once reet has left one in place. A
 `from-github` body may carry `temporary: true` (Home's launch bar and Factory send it; **Start an agent** has the server clone, by
@@ -730,9 +815,9 @@ projects" and "Browsed folders from ~ (3 pages)". The old runs' `project-run`, `
 - **Worktrees in use, not worktrees made.** No record says which worktrees reet made and has not
   removed, so the rail and fleet cards count only those live sessions are in. A worktree left by an
   ended session (outside an old run) is not listed anywhere.
-- **YOLO is gated.** The account setting, the machine's acceptance, the agent's reviewed option and
+- **YOLO is gated.** The account setting, [the project's](#no-yolo-in-this-project), the machine's acceptance, the agent's reviewed option and
   a per-session confirmation are all required, for one project and for several. A refusal is 403
-  `yolo_not_allowed` or 409 `yolo_refused`.
+  `yolo_not_allowed`, 409 `yolo_refused` or 409 `project_no_yolo`.
 - **Old runs listed: the newest 20 per saved Project** (what the run list answers); older runs and their
   worktrees are not listed.
 - **Rail menu reorder only.** Moving is one place at a time from the menu; there is no drag.

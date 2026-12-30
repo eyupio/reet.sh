@@ -1,0 +1,1 @@
+- **An update no longer makes Gaffer start a stage again while its session is coming back.** A machine that restarts reopens its chats one after another. Those still waiting for their turn were shown as ended, and a Factory stage could be started again in a new session. They now stay shown as running until they are back.

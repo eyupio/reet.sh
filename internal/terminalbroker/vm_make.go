@@ -29,6 +29,9 @@ func (b *Broker) MakeVM(ctx context.Context, uid int64, agent string, req termin
 	if err != nil {
 		return terminalproto.VMMakeResult{}, err
 	}
+	if !b.mayChange(uid) {
+		return terminalproto.VMMakeResult{}, ErrReadOnly
+	}
 	// Starting one again is its own offer, and so is a copy: a machine from
 	// before it would refuse a field it does not know.
 	if !caps.VMMake || req.Again && !caps.VMAgain || req.Copy != nil && (caps.VMHost == nil || !caps.VMHost.Copy) {

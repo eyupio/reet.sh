@@ -371,12 +371,65 @@ try{
    }finally{await w.context.close()}
   })
  }
+ // An edit is shown with its change, and what is shown whole can be allowed for the rest of the session.
+ const editApproval=diff=>f=>{
+  approval(f)
+  f.routes['/api/v2/terminal/sessions'].sessions[0].pendingPermission={permissionId:'perm-1',title:'Edit export.go',path:'internal/export.go',queued:0}
+  const path=`/api/v2/terminal/sessions/${sid}/chat/permissions/perm-1`,answer=f.routes[path]
+  f.routes[path]=request=>request.method()==='GET'?{command:'',path:'internal/export.go',truncated:false,...(diff?{diff}:{})}:answer(request)
+ }
+ for(const width of [1280,390]){
+  await step(`an edit shows its change and is allowed for the session at ${width} px`,async()=>{
+   const {f,w,page}=await open(width,{tweak:editApproval('@@ -1 +1 @@\n-old line\n+new line')})
+   try{
+    const place=width<1100?page.locator(`#pipeline-${oid}-a`):page.getByRole('group',{name:'What do you want to do?',exact:true})
+    await expect(place.getByRole('region',{name:'What it asks to do'})).toHaveText('internal/export.go')
+    const change=place.getByRole('region',{name:'What it changes'})
+    await expect(change.locator('.del')).toHaveText('-old line');await expect(change.locator('.add')).toHaveText('+new line')
+    await expect(place).toContainText('Allowing it for this session keeps applying after this answer.')
+    await place.getByText('Allowing it for this session keeps applying after this answer.').scrollIntoViewIfNeeded()
+    await page.screenshot({path:`${shots}/edit-approval-${width}.png`})
+    expect(await sideways(page)).toBeLessThanOrEqual(width)
+    await place.getByRole('button',{name:'Allow this file for this session',exact:true}).click()
+    await expect.poll(()=>f.box.answers).toEqual([{allow:true,forSession:true}])
+    expect(w.errors).toEqual([]);expect(w.state.unexpected).toEqual([])
+   }finally{await w.context.close()}
+  })
+ }
+ // A server from before this sends no change: the edit is answered once, as it was.
+ await step('an edit whose change is not known is not offered for the session',async()=>{
+  const {w,page}=await open(1280,{tweak:editApproval('')})
+  try{
+   const bar=page.getByRole('group',{name:'What do you want to do?',exact:true})
+   await expect(bar.getByRole('button',{name:'Allow once',exact:true})).toBeEnabled()
+   await expect(bar.getByRole('button',{name:/for this session/})).toHaveCount(0)
+   expect(w.errors).toEqual([]);expect(w.state.unexpected).toEqual([])
+  }finally{await w.context.close()}
+ })
+ // Nothing follows the pipeline while its agent waits for an approval: both are said, and both can be done there.
+ for(const width of [1280,390]){
+  await step(`a pipeline nothing follows says its agent waits, and is answered at ${width} px`,async()=>{
+   const {f,w,page}=await open(width,{tweak:f=>{approval(f);Object.assign(f.outcome.sessions[0],{state:'unfollowed',sessionState:'running',note:'You stopped following this pipeline.'})}})
+   try{
+    const place=width<1100?page.locator(`#pipeline-${oid}-a`):page.locator('main')
+    await expect(place).toContainText('Its agent is waiting for your approval. Its worker is still running, and nothing is following it.')
+    await expect(place.getByRole('button',{name:'Follow again',exact:true}).first()).toBeVisible()
+    await expect(place.getByRole('button',{name:'Switch to YOLO…'})).toHaveCount(0)
+    await place.getByText('Allowing it for this session keeps applying after this answer.').scrollIntoViewIfNeeded()
+    await page.screenshot({path:`${shots}/not-followed-approval-${width}.png`})
+    await place.getByRole('button',{name:'Allow this command for this session',exact:true}).click()
+    await expect.poll(()=>f.box.answers).toEqual([{allow:true,forSession:true}])
+    expect(w.errors).toEqual([]);expect(w.state.unexpected).toEqual([])
+   }finally{await w.context.close()}
+  })
+ }
  await step('a command the machine cut short can only be denied on the page',async()=>{
   const {f,w,page}=await open(1280,{tweak:longApproval(true)})
   try{
    const bar=page.getByRole('group',{name:'What do you want to do?',exact:true})
    await expect.poll(()=>f.box.reads).toBeGreaterThan(0)
    await expect(bar).toContainText('Too long to show here. Open the chat to read it all.')
+   await expect(bar.getByRole('link',{name:'Open the chat',exact:true})).toHaveAttribute('href',`/sessions?session=${sid}`)
    await expect(bar.getByRole('button',{name:'Allow once',exact:true})).toBeDisabled()
    await expect(bar.getByRole('button',{name:'Deny',exact:true})).toBeEnabled()
    expect(w.errors).toEqual([]);expect(w.state.unexpected).toEqual([])
@@ -419,6 +472,24 @@ try{
    }finally{await w.context.close()}
   })
  }
+ // What the approval's notice promises holds until the merge is refused or done. A refusal lists each send-back on a line of its own.
+ for(const [end,change] of [['refused',{state:'delivery_review',mergeApproved:false,note:'Delivery review. The check “locked” fails. It has been sent back 2 times, the most it is sent back without you. \nSent back to code by you: One.\nSent back to code by you: Two.\nNothing merges until you accept the delivery again.'}],['done',{state:'done',note:'Finished.'}]])await step(`the merge approval's notice goes once the merge is ${end}`,async()=>{
+  // The page's reads after the approval are answered late, with the list from before it: the notice stays.
+  let old=null,late=0
+  const {f,w,page}=await open(1280,{hash:`?pipeline=${oid}.c`,tweak:f=>{f.routes['/api/v2/gaffer/outcomes']=()=>{if(old)late++;return{outcomes:[old??f.outcome]}};f.routes[`/api/v2/gaffer/outcomes/${oid}/sessions/c/merge`]=()=>{old=structuredClone(f.outcome);Object.assign(f.outcome.sessions[2],{state:'following',mergeApproved:true,note:'The merge stage is under way.'});f.outcome.revision++;return f.outcome}}})
+  try{
+   await page.getByRole('group',{name:'What do you want to do?',exact:true}).getByRole('button',{name:/^Approve the merge/}).click()
+   await page.getByRole('button',{name:'Approve merge',exact:true}).click()
+   const notice=page.getByRole('status').filter({hasText:'Merge approved for “Export docs”.'})
+   await expect(notice).toBeVisible()
+   await expect.poll(()=>late,{timeout:20000}).toBeGreaterThan(2);await expect(notice).toBeVisible();old=null
+   Object.assign(f.outcome.sessions[2],change);f.outcome.revision++
+   await expect(notice).toHaveCount(0,{timeout:20000})
+   if(end==='refused'){const why=page.getByRole('region',{name:'What is waiting',exact:true}).locator('.said');expect((await why.innerText()).split('\n').map(line=>line.trim())).toEqual([expect.stringMatching(/^The check “locked” fails\./),'Sent back to code by you: One.','Sent back to code by you: Two.','Nothing merges until you accept the delivery again.'])
+    await page.screenshot({path:`${shots}/merge-refused-1280.png`})}
+   expect(w.errors).toEqual([]);expect(w.state.unexpected).toEqual([])
+  }finally{await w.context.close()}
+ })
  // A tab in the background reads nothing. Looked at again it is read at once, not on the next tick: the clock stands still here.
  await step('a tab that comes back is read at once',async()=>{
   const {f,w,page}=await open(1280,{before:page=>page.clock.install()})
@@ -440,6 +511,35 @@ try{
    await bar.getByRole('button',{name:'Send back…',exact:true}).click()
    const again=page.getByRole('dialog',{name:'Send “Export docs” back',exact:true}).getByRole('combobox',{name:'Stage to do again',exact:true})
    await expect(again).toHaveValue('code');await expect(again.getByRole('option')).toHaveText(['Code','Review','Merge'])
+   expect(w.errors).toEqual([]);expect(w.state.unexpected).toEqual([])
+  }finally{await w.context.close()}
+ })
+ // An approved merge GitHub holds: Send back from the start, and after an hour it waits for the person. The dialog warns of
+ // auto-merge and tells the server what was shown.
+ const holdMerge=since=>f=>{f.outcome.state='starting';const piece=f.outcome.sessions[2];Object.assign(piece,{state:'starting',sessionId:'',conversationId:'',pullUrl:'https://github.com/acme/billing/pull/7',note:'Ready to merge. Waiting for the check “deploy” to finish on the commit you accepted.',...(since?{mergeHeldSince:since}:{})})
+  f.back={posts:[]};f.routes[`/api/v2/gaffer/outcomes/${oid}/sessions/c/back`]=request=>{f.back.posts.push(request.postDataJSON());return f.outcome}}
+ for(const [width,theme,since] of [[1280,'light',0],[1280,'light',now-2*3600000],[390,'dark',now-2*3600000]]) await step(`a held merge can be sent back at ${width} px, ${since?'after':'within'} its hour`,async()=>{
+  const {f,w,page}=await open(width,{theme,hash:`?pipeline=${oid}.c`,tweak:f=>{holdMerge(since)(f);f.outcome.sessions[2].autoMerge=width===390}})
+  try{
+   const waits=page.getByRole('region',{name:'What is waiting',exact:true})
+   if(since){
+    await expect(waits).toContainText('Waiting for the check “deploy” to finish on the commit you accepted. It has waited for more than an hour. It still merges by itself if the wait ends, or you can send the work back.')
+    await expect(waits.getByRole('link',{name:/^Open pull request acme\/billing#7/})).toBeVisible()
+    await expect(page.getByText('Merge waiting',{exact:true}).filter({visible:true}).first()).toBeVisible()
+    await expect(waits.getByText('Gaffer is deciding',{exact:false})).toHaveCount(0)
+   }else{await expect(waits).toHaveCount(0);await expect(page.getByText('Merge waiting',{exact:true})).toHaveCount(0)}
+   expect(await sideways(page)).toBeLessThanOrEqual(width)
+   await page.screenshot({path:`${shots}/held-merge-${width}-${theme}-${since?'long':'short'}.png`})
+   await page.getByRole('group',{name:'What do you want to do?',exact:true}).getByRole('button',{name:'Send back…',exact:true}).click()
+   const dialog=page.getByRole('dialog',{name:'Send “Export docs” back',exact:true})
+   await expect(dialog).toContainText(width===390?'This pipeline merges by itself, so it can merge again without asking you once those stages are done. Choose Wait for me first':'The merge no longer goes ahead until you approve it again.')
+   await expect(dialog).toContainText('turn it off there first, or GitHub can still merge what is there now.')
+   await expect(dialog.getByRole('combobox',{name:'Stage to do again',exact:true})).toHaveValue('code')
+   await page.screenshot({path:`${shots}/held-merge-dialog-${width}-${theme}-${since?'long':'short'}.png`})
+   await dialog.getByRole('textbox').fill('The check never ends.')
+   await dialog.getByRole('button',{name:'Send back',exact:true}).click()
+   await expect(dialog).toHaveCount(0)
+   expect(f.back.posts).toEqual([{stage:'code',reason:'The check never ends.',confirmed:true,heldMerge:true}])
    expect(w.errors).toEqual([]);expect(w.state.unexpected).toEqual([])
   }finally{await w.context.close()}
  })
@@ -573,24 +673,25 @@ try{
    }finally{await w.context.close()}
   })
  }
- // F3d: the run's YOLO confirmation and the merge-on-YOLO confirmation open from the detail and post what they did before.
- await step('YOLO and merge confirmations from the run’s settings',async()=>{
+ // F3d: the run's one YOLO confirmation covers the merge, which can then wait and be let go again with a press each.
+ await step('YOLO’s one confirmation and the merge choice from the run’s settings',async()=>{
   const {f,w,page}=await open(1440,{tweak:f=>{
    f.box.yolo=[];f.box.modes=[];f.routes['/api/v2/settings/yolo']={allowed:true}
-   f.routes[`/api/v2/gaffer/outcomes/${oid}/yolo`]=request=>{const input=request.postDataJSON();f.box.yolo.push(input);f.outcome.yolo=input.on;f.outcome.revision++;return {outcome:f.outcome,notSwitched:[]}}
+   f.routes[`/api/v2/gaffer/outcomes/${oid}/yolo`]=request=>{const input=request.postDataJSON();f.box.yolo.push(input);f.outcome.yolo=input.on;f.outcome.sessions[0].autoMerge=f.outcome.sessions[0].yoloMergeOk=input.on&&!!input.merge;f.outcome.revision++;return {outcome:f.outcome,notSwitched:[]}}
+   f.routes[`/api/v2/gaffer/outcomes/${oid}/automation`]=request=>{f.outcome.automation=request.postDataJSON().on;f.outcome.revision++;return f.outcome}
    f.routes[`/api/v2/gaffer/outcomes/${oid}/sessions/a/automerge`]=request=>{const input=request.postDataJSON();f.box.modes.push(input);f.outcome.sessions[0].autoMerge=input.on;f.outcome.sessions[0].yoloMergeOk=!!input.yoloConfirmed;f.outcome.revision++;return f.outcome}
   }})
   try{
    await page.locator('section.detail').getByRole('radio',{name:'YOLO',exact:true}).click()
-   const yolo=page.getByRole('dialog',{name:'Let this run’s agents act without asking?',exact:true})
+   const yolo=page.getByRole('dialog',{name:'Put this whole run on YOLO?',exact:true})
    await expect(yolo).toBeVisible();expect(f.box.yolo).toEqual([])
    await yolo.getByRole('button',{name:'Switch to YOLO',exact:true}).click()
-   await expect.poll(()=>f.box.yolo).toEqual([{revision:5,on:true,confirmed:true}])
-   await page.getByRole('radio',{name:'By itself when green',exact:true}).click()
-   const merge=page.getByRole('dialog',{name:'Let “Export API” merge by itself on YOLO?',exact:true})
-   await expect(merge).toBeVisible();expect(f.box.modes).toEqual([])
-   await merge.getByRole('button',{name:'Let it merge by itself',exact:true}).click()
-   await expect.poll(()=>f.box.modes).toEqual([{on:true,yoloConfirmed:true}])
+   await expect.poll(()=>f.box.yolo).toEqual([{revision:5,on:true,confirmed:true,merge:true}])
+   const itself=page.getByRole('radio',{name:'By itself when green',exact:true}),waits=page.getByRole('radio',{name:'Wait for me',exact:true})
+   await expect(itself).toBeChecked();expect(f.box.modes).toEqual([])
+   await waits.click();await expect(waits).toBeChecked()
+   await itself.click();await expect(itself).toBeChecked()
+   expect(f.box.modes.map(({on,yoloConfirmed})=>[on,!!yoloConfirmed])).toEqual([[false,false],[true,true]])
    expect(w.errors).toEqual([])
   }finally{await w.context.close()}
  })
@@ -844,6 +945,28 @@ try{
   }finally{await w.context.close()}
  }
  console.log('ok - a pipeline waiting for its turn starts next, or is stopped before it begins')
+ // A pipeline whose agent's plan is used up: it says until when, and starts without waiting when the person says so.
+ for(const [width,theme] of [[1440,'light'],[390,'dark']]){
+  const sent=[]
+  const {w,page}=await open(width,{theme,hash:`?pipeline=${oid}.d`,tweak:f=>{
+   f.outcome.sessions.push({key:'d',title:'Export help',prompt:'p',state:'waiting',place:'plan',planResets:now+3*3600_000,note:'Claude Code’s plan is used up on this machine. This starts by itself when it resets.',updatedAt:now,stage:0,stages:[{kind:'code',tool:'claude',model:'',state:'pending',requestId:'r'}]})
+   f.routes[`/api/v2/gaffer/outcomes/${oid}/sessions/d/queue`]=request=>{sent.push(request.postDataJSON().choice);const piece=f.outcome.sessions[3];piece.place='';piece.note='Waiting its turn.';f.outcome.revision++;return f.outcome}
+  }})
+  try{
+   const bar=page.getByRole('group',{name:'What do you want to do?',exact:true}),start=bar.getByRole('button',{name:'Start it anyway',exact:true}),stop=bar.getByRole('button',{name:'Stop it',exact:true})
+   await expect(start).toBeVisible();await expect(stop).toBeVisible()
+   await expect(bar.getByRole('button',{name:'Start next',exact:true})).toHaveCount(0)
+   await expect(page.locator('.detail').getByText(/plan is used up on this machine\. This starts by itself when it resets\. That is due /).first()).toBeVisible()
+   if(width<1000)for(const button of [start,stop])expect((await button.boundingBox()).height).toBeGreaterThanOrEqual(44)
+   expect(await sideways(page)).toBeLessThanOrEqual(width)
+   await page.screenshot({path:`${shots}/plan-used-up-${width}-${theme}.png`})
+   await start.click()
+   await expect(page.getByText('“Export help” no longer waits for its plan to reset.',{exact:true})).toBeVisible()
+   expect(sent).toEqual(['start']);await expect(start).toHaveCount(0)
+   expect(w.state.unexpected).toEqual([]);expect(w.errors).toEqual([])
+  }finally{await w.context.close()}
+ }
+ console.log('ok - a pipeline waiting for its plan says until when, and starts without it when asked')
  // The queue is paused and resumed for the whole Factory, and says so while it is.
  for(const [width,theme] of [[1440,'light'],[390,'dark']]){
   const sent=[];let paused=false

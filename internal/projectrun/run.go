@@ -68,7 +68,9 @@ const (
 	CodeMachineUnavailable = "machine_unavailable"
 	// CodeMachineLocked: the machine's owner locked it there (reet agent
 	// lock); nothing was sent.
-	CodeMachineLocked       = "machine_locked"
+	CodeMachineLocked = "machine_locked"
+	// CodeIsolationRequired: the project keeps agents to a worktree or a microVM and the run gave it neither.
+	CodeIsolationRequired   = "isolation_required"
 	CodeSessionLimit        = "session_limit"
 	CodeLaunchUnsupported   = "launch_unsupported"
 	CodeWorktreeUnsupported = "worktree_unsupported"
@@ -84,8 +86,11 @@ const (
 	// Refusals of a selection run's launch options, all before anything is
 	// reserved: YOLO, an option the agent's preset lacks, an agent reet does
 	// not start, and an agent the machine does not have.
-	CodeYoloNotAllowed          = "yolo_not_allowed"
-	CodeYoloRefused             = "yolo_refused"
+	CodeYoloNotAllowed = "yolo_not_allowed"
+	CodeYoloRefused    = "yolo_refused"
+	// CodeProjectNoYolo: the project keeps agents off YOLO; Unread when that could not be read.
+	CodeProjectNoYolo           = "project_no_yolo"
+	CodeProjectNoYoloUnread     = "project_no_yolo_unread"
 	CodeLaunchOptionUnsupported = "launch_option_unsupported"
 	CodeToolUnavailable         = "tool_unavailable"
 	// CodeOptionNeedsUpdate: an option (base, effort, YOLO) refused because
@@ -632,10 +637,21 @@ func (o *Orchestrator) startMember(uid int64, run store.Run, position int, code 
 func (o *Orchestrator) classify(uid int64, m store.RunMember, request string, session store.TerminalSession, err error) (string, bool) {
 	var refusal *terminalbroker.WorktreeError
 	var own *terminalbroker.ACPUnavailableError
+	var isolation *terminalbroker.IsolationRequiredError
+	var noYolo *terminalbroker.ProjectNoYoloError
 	switch {
 	// The machine's refusal in its own words, as a VM-only machine asked for an agent on itself gives.
 	case errors.As(err, &own):
 		return CodeMachineRefused, true
+	case errors.As(err, &isolation) && isolation.Unread:
+		return CodeUnknownOutcome, false // an earlier try of this request may have started
+	case errors.As(err, &isolation):
+		return CodeIsolationRequired, true
+	// Asked only once the request is known not to be on record, so an unread one is definite too.
+	case errors.As(err, &noYolo) && noYolo.Unread:
+		return CodeProjectNoYoloUnread, true
+	case errors.As(err, &noYolo):
+		return CodeProjectNoYolo, true
 	case err == nil && session.State == terminalproto.Lost:
 		if op, e := o.cfg.Store.TerminalOperationFor(uid, m.Host, "create", request); e == nil && op.State == "failed" {
 			switch op.Code {

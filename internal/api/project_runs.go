@@ -1,6 +1,7 @@
 package api
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -10,6 +11,7 @@ import (
 
 	"github.com/eyupio/reet.sh/internal/projectrun"
 	"github.com/eyupio/reet.sh/internal/store"
+	"github.com/eyupio/reet.sh/internal/terminalbroker"
 	"github.com/eyupio/reet.sh/internal/terminalproto"
 )
 
@@ -165,14 +167,82 @@ const (
 	sentenceSelectionBusy  = "One of those projects is still starting. Wait for it to finish, then start again."
 )
 
+// selectionIsolation is why these projects may not all be started in on their machines, or "".
+func (s *server) selectionIsolation(uid int64, ids []string, worktree bool) string {
+	for _, id := range ids {
+		// A project that cannot be read is the start's own refusal to give, and each member is asked again as it starts.
+		p, err := s.st.FolderProjectFor(uid, id)
+		if err != nil {
+			continue
+		}
+		held, err := s.isolatedProjectAt(uid, p.Host, p.Dir, worktree)
+		switch {
+		case err != nil:
+			return sentenceIsolationUnread
+		case held != nil && held.Isolation == store.IsolationVM:
+			return held.Name + " only lets agents work in a microVM. Leave it out, or start in it on its own."
+		case held != nil:
+			return held.Name + " only lets agents work in a worktree or a microVM. Turn worktrees on for this start, or leave it out."
+		}
+	}
+	return ""
+}
+
+// selectionNoYolo is why these projects may not all be started in on YOLO, or nil.
+func (s *server) selectionNoYolo(uid int64, ids []string) error {
+	for _, id := range ids {
+		p, err := s.st.FolderProjectFor(uid, id)
+		if errors.Is(err, store.ErrFolderProjectNotFound) {
+			continue // the start's own refusal to give
+		}
+		var held *store.FolderProject
+		if err == nil {
+			held, err = s.st.NoYoloProjectFor(uid, p.Host, p.ID, p.Dir)
+		}
+		if err != nil {
+			return terminalbroker.NoYoloStart(nil, err)
+		}
+		if held != nil {
+			return &terminalbroker.ProjectNoYoloError{Sentence: held.Name + " does not allow YOLO, so nothing was started. Choose Ask me, or leave it out."}
+		}
+	}
+	return nil
+}
+
+// selectionLatest is GitHub's own branch for each of these projects that starts from GitHub's latest, by its id, as a
+// start in one project names it (isolatedBase). A project whose machine said it has no GitHub repository starts from its own
+// branch, as before: GitHub has no latest of it.
+func (s *server) selectionLatest(uid int64, ids []string) (map[string]string, error) {
+	profile, err := s.st.ProfileFor(uid)
+	if err != nil {
+		return nil, err
+	}
+	latest := map[string]string{}
+	for _, id := range ids {
+		p, err := s.st.FolderProjectFor(uid, id)
+		if err != nil {
+			continue // the start's own refusal to give
+		}
+		if p.Repo() == "" && p.RemoteCheckedAt > 0 {
+			continue
+		}
+		base := cmp.Or(p.BaseBranch, profile.DefaultBaseBranch)
+		if named := s.isolatedBase(uid, p.Host, p, base, ""); named != base {
+			latest[id] = named
+		}
+	}
+	return latest, nil
+}
+
 // selectionRunStart starts agents in several folder projects at once: one run
 // with a member per project, started in the background by the orchestrator
 // (201, every member pending). Body: {"requestId", "projectIds" (2 to 12),
 // "tool", "model", "effort", "prompt", "worktree", "yolo"}. The request id
 // makes it idempotent: the same request again answers 200 with its run and
 // starts nothing new. Each field is checked here with its own sentence, which
-// never repeats the prompt. YOLO is checked before each member starts, so a
-// machine that refuses it fails that member.
+// never repeats the prompt. A project that does not allow YOLO refuses the
+// whole start; the machine is asked before each member starts, so one that
+// refuses YOLO fails that member.
 func (s *server) selectionRunStart(w http.ResponseWriter, r *http.Request) {
 	if !s.terminalEnabled() {
 		terminalsOff(w)
@@ -208,6 +278,14 @@ func (s *server) selectionRunStart(w http.ResponseWriter, r *http.Request) {
 	for _, id := range in.ProjectIDs {
 		distinct[id] = true
 	}
+	held := ""
+	var noYolo error
+	if !replay {
+		held = s.selectionIsolation(uid, in.ProjectIDs, in.Worktree)
+		if in.Yolo {
+			noYolo = s.selectionNoYolo(uid, in.ProjectIDs)
+		}
+	}
 	switch {
 	case !terminalproto.ValidID(in.RequestID):
 		refuse(http.StatusUnprocessableEntity, "request_id_required", "requestId", "Starting needs a request id: 16 to 128 letters, digits, hyphens or underscores.")
@@ -227,8 +305,20 @@ func (s *server) selectionRunStart(w http.ResponseWriter, r *http.Request) {
 		refuse(http.StatusUnprocessableEntity, "prompt_unsupported", "prompt", sentenceTwoWords)
 	case in.Yolo && !terminalproto.ToolTakesYolo(in.Tool):
 		refuse(http.StatusConflict, "launch_option_unsupported", "", sentenceNoOption)
+	case held != "":
+		refuse(http.StatusConflict, "isolation_required", "worktree", held)
+	case noYolo != nil:
+		projectNoYolo(w, noYolo)
 	default:
-		run, created, err := s.st.StartSelectionRunFor(uid, in.RequestID, in.ProjectIDs, store.RunLaunch{Tool: in.Tool, Model: in.Model, Effort: in.Effort, Prompt: in.Prompt, Worktree: in.Worktree, Yolo: in.Yolo})
+		launch := store.RunLaunch{Tool: in.Tool, Model: in.Model, Effort: in.Effort, Prompt: in.Prompt, Worktree: in.Worktree, Yolo: in.Yolo}
+		if in.Worktree && !replay {
+			var err error
+			if launch.Latest, err = s.selectionLatest(uid, in.ProjectIDs); err != nil {
+				storeRefusal(err).write(w)
+				return
+			}
+		}
+		run, created, err := s.st.StartSelectionRunFor(uid, in.RequestID, in.ProjectIDs, launch)
 		switch {
 		case errors.Is(err, store.ErrRunRequestChanged):
 			refuse(http.StatusConflict, "request_changed", "", "That request changed. Start it again.")

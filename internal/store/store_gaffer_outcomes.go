@@ -24,6 +24,7 @@ const (
 
 var (
 	ErrGafferOutcomeLimit  = errors.New("Gaffer is still starting three outcomes for this account. Wait for one to settle, or stop it.")
+	ErrGafferIssueStarted  = errors.New("An outcome was already started from that GitHub issue. Delete that outcome to start the issue again.")
 	ErrGafferQueueFull     = errors.New("Thirty outcomes are waiting for their turn. Let one start, or stop one.")
 	ErrGafferOutcomeBusy   = errors.New("That outcome changed. Reload it before trying again.")
 	ErrGafferOutcomeActive = errors.New("That outcome is still moving. Stop following it or let it finish first.")
@@ -33,7 +34,9 @@ var (
 // start, "settled" once every session has an answer, "stopped" when the
 // person or a restore ended it early.
 // Session states: "waiting", "starting", "following", "unfollowed" (started,
-// no goal), "failed" (not started) and "cancelled" (never attempted). A
+// no goal; or, with no session, a later stage that could not start), "failed"
+// (not started) and "cancelled" (never attempted, or refused after the person
+// stopped it). A
 // session with stages is a pipeline and adds "advancing" (the controller is
 // to start its next stage), "delivery_review" (the work is done and waits for
 // the person's decision against the criteria they agreed), "ready_to_merge"
@@ -63,6 +66,9 @@ type GafferOutcomeStage struct {
 	// TierFrom is the tier the stage had before it was sent back and moved up
 	// one, which it is only once; empty when it was not moved.
 	TierFrom string `json:"tierFrom,omitempty"`
+	// TierHeld says why the stage did not move up a tier when it was last sent back: its machine could not run the next
+	// tier's agent. Empty when it moved, or would not have.
+	TierHeld string `json:"tierHeld,omitempty"`
 	// FromCrew is whether the account's saved crew chose the stage's worker
 	// for its tier, not the person nor an outcome's own crew: only such a
 	// stage moves up a tier when it is sent back.
@@ -118,7 +124,8 @@ type GafferOutcomeStage struct {
 	// ClosedBy is who ended a done stage: "gaffer" (its review handed the
 	// stage over), "person" (they moved it on), "chat" (they told Gaffer to)
 	// "auto" (Gaffer decided to, on an outcome whose decisions it was given)
-	// or "controller" (the MCP connection controlling the outcome moved it on).
+	// "controller" (the MCP connection controlling the outcome moved it on) or
+	// "github" (a merge stage GitHub had already merged, so nothing was started).
 	ClosedBy string `json:"closedBy,omitempty"`
 	// Part and Brief mark one part of a stage that was split: the part's
 	// short name and what it is to do. Parts of a stage sit next to each
@@ -145,6 +152,8 @@ type GafferOutcomeStage struct {
 	// NextUsageBackupState says whether the stage's machine lists the backup's agent: "available" or "unavailable", and
 	// empty when the machine could not be read. It speaks of the agent being set up, not of what its plan has left.
 	NextUsageBackupState string `json:"nextUsageBackupState,omitempty"`
+	// NextUsageBackupLacks names the backups before that one, passed over because the machine says it cannot run them.
+	NextUsageBackupLacks []string `json:"nextUsageBackupLacks,omitempty"`
 	// Mode is the person's own choice for this stage: "yolo" (no approvals,
 	// Gaffer decides when it stops) or "ask". Empty follows the outcome.
 	Mode string `json:"stageMode,omitempty"`
@@ -238,6 +247,10 @@ type GafferOutcomeSession struct {
 	Stages  []GafferOutcomeStage `json:"stages,omitempty"`
 	Stage   int                  `json:"stage"`
 	WorkDir string               `json:"workDir,omitempty"`
+	// PullNumber and PullURL are the pipeline's pull request once GitHub has
+	// named one, so its merge is read by number after GitHub deletes the branch.
+	PullNumber int    `json:"pullNumber,omitempty"`
+	PullURL    string `json:"pullUrl,omitempty"`
 	// UnsureRequest is the request of a launch that was not answered in time.
 	// Its session may have started all the same, so the next attempt asks
 	// under this request first and takes that session up if it is there.
@@ -245,8 +258,15 @@ type GafferOutcomeSession struct {
 	// Place is the pipeline's place among those the person lets work at once on
 	// a machine: "held" from when a stage takes one, "waiting" while it waits
 	// for one. Only an account with such a limit has those. "after" is a
-	// pipeline not in line yet, because it starts After another. Empty otherwise.
+	// pipeline not in line yet, because it starts After another, and "plan" one
+	// out of line while the plan of the agent it would start on is used up.
+	// Empty otherwise.
 	Place string `json:"place,omitempty"`
+	// PlanResets is when that plan starts again, in epoch ms, zero when the
+	// machine did not say. PlanAnyway is the request of the launch that the
+	// person had start without waiting for it.
+	PlanResets int64  `json:"planResets,omitempty"`
+	PlanAnyway string `json:"planAnyway,omitempty"`
 	// After is the key of the pipeline of this outcome that must be done before
 	// this one starts, as the person planned it. Empty starts it at once.
 	After string `json:"after,omitempty"`
@@ -258,9 +278,9 @@ type GafferOutcomeSession struct {
 	// this on each stage instead.
 	Applied   *GafferAppliedChoice `json:"applied,omitempty"`
 	AutoMerge bool                 `json:"autoMerge,omitempty"`
-	// YoloMergeOK is the person's separate confirmation that a pipeline whose
-	// agent runs on YOLO may also merge by itself. Without it such a pipeline
-	// stops at Ready to merge whatever AutoMerge says.
+	// YoloMergeOK is that the person's yes to YOLO covered this pipeline merging
+	// by itself. Without it a pipeline whose agent runs on YOLO stops at Ready to
+	// merge whatever AutoMerge says.
 	YoloMergeOK   bool `json:"yoloMergeOk,omitempty"`
 	MergeApproved bool `json:"mergeApproved,omitempty"`
 	// MergeApprovalID is the request ID of the person's approval, so the same
@@ -289,6 +309,14 @@ type GafferOutcomeSession struct {
 	Evidence         []GafferEvidence         `json:"evidence,omitempty"`
 	Deliveries       []GafferDeliveryDecision `json:"deliveries,omitempty"`
 	DeliveryAccepted bool                     `json:"deliveryAccepted,omitempty"`
+	// GafferUntil is when, in epoch ms, a delivery in review stops being
+	// Gaffer's to decide: an hour after it came from its verify stage. Zero is
+	// the person's. They can decide at any time all the same.
+	GafferUntil int64 `json:"gafferUntil,omitempty"`
+	// MergeHeldSince is since when, in epoch ms, a merge that may start has
+	// waited for what GitHub says (a check still running, say). A read gives it
+	// only once that has taken so long that the person should look.
+	MergeHeldSince int64 `json:"mergeHeldSince,omitempty"`
 	// VerifyRounds counts the times the verify stage sent this delivery back
 	// by itself; past a limit it stops for the person instead.
 	VerifyRounds int `json:"verifyRounds,omitempty"`
@@ -434,7 +462,7 @@ func (row *GafferOutcomeSession) settleSteps(stopped bool, at int64) {
 		i = len(vm.Steps) - 1
 		vm.Steps[i] = StartStep{Name: vm.Steps[i].Name, State: "waiting"}
 	}
-	step, inLine := &vm.Steps[i], row.Place == "waiting"
+	step, inLine := &vm.Steps[i], row.Place == "waiting" || row.Place == "plan"
 	switch over := step.State == "failed" || step.State == "stopped"; {
 	case row.SessionID != "":
 		step.State, step.Stage, step.Ended = "done", "", at
@@ -542,8 +570,21 @@ type GafferOutcome struct {
 	TemplateID      string `json:"templateId,omitempty"`
 	TemplateVersion int    `json:"templateVersion,omitempty"`
 	TemplateName    string `json:"templateName,omitempty"`
-	CreatedAt       int64  `json:"createdAt"`
-	UpdatedAt       int64  `json:"updatedAt"`
+	// Issue is the GitHub issue the person started the outcome from. One issue
+	// has one outcome at a time (ErrGafferIssueStarted).
+	Issue     *GafferIssue `json:"issue,omitempty"`
+	CreatedAt int64        `json:"createdAt"`
+	UpdatedAt int64        `json:"updatedAt"`
+}
+
+// GafferIssue names a GitHub issue: its repository ("owner/name"), number and
+// title as they were when the outcome was started.
+type GafferIssue struct {
+	Repo   string `json:"repo"`
+	Number int    `json:"number"`
+	Title  string `json:"title"`
+	// Revision tells its title and text then from an edited one, "" when not known.
+	Revision string `json:"revision,omitempty"`
 }
 
 // MaxGafferOutcomeDecisions is how many of Gaffer's decisions an outcome keeps.
@@ -644,6 +685,9 @@ const MaxGafferAutoReports = 6
 func (o GafferOutcome) AutoReportEvent() string {
 	var parts []string
 	for _, piece := range o.Sessions {
+		if piece.State == "delivery_review" && piece.GafferUntil > 0 {
+			continue // Gaffer waits for its checks: reported once it is the person's.
+		}
 		switch piece.State {
 		case "done", "delivery_review", "ready_to_merge", "failed", "unfollowed":
 			parts = append(parts, piece.Key+":"+piece.State)
@@ -759,11 +803,13 @@ func (s *Store) CreateGafferOutcomeFor(uid int64, o GafferOutcome) (GafferOutcom
 		return o, err
 	}
 	defer tx.Rollback()
-	// An outcome whose pipelines only wait, for their turn on the machine or for
-	// another pipeline, starts nothing yet: it is one of the queue, which has a limit of its own.
+	// An outcome whose pipelines only wait, for their turn on the machine, for
+	// another pipeline, for a plan to reset or for GitHub at their merge, starts nothing yet: it is one of the queue,
+	// which has a limit of its own. One that moves on keeps its old mergeHeldSince for a moment, and counts.
+	const parked = `(COALESCE(json_extract(value,'$.place'),'') IN('waiting','after','plan') OR json_extract(value,'$.state') IN('starting','waiting') AND COALESCE(json_extract(value,'$.mergeHeldSince'),0)>0)`
 	var starting, open int
-	if err = tx.QueryRow(`SELECT COUNT(*),COALESCE(SUM(NOT EXISTS(SELECT 1 FROM json_each(gaffer_outcomes.data,'$.sessions') WHERE json_extract(value,'$.place') IN('waiting','after'))
- OR EXISTS(SELECT 1 FROM json_each(gaffer_outcomes.data,'$.sessions') WHERE json_extract(value,'$.state') IN('starting','advancing','waiting') AND COALESCE(json_extract(value,'$.place'),'') NOT IN('waiting','after'))),0)
+	if err = tx.QueryRow(`SELECT COUNT(*),COALESCE(SUM(NOT EXISTS(SELECT 1 FROM json_each(gaffer_outcomes.data,'$.sessions') WHERE `+parked+`)
+ OR EXISTS(SELECT 1 FROM json_each(gaffer_outcomes.data,'$.sessions') WHERE json_extract(value,'$.state') IN('starting','advancing','waiting') AND NOT `+parked+`)),0)
  FROM gaffer_outcomes WHERE user_id=? AND json_extract(data,'$.state')='starting'`, uid).Scan(&open, &starting); err != nil {
 		return o, err
 	}
@@ -772,6 +818,15 @@ func (s *Store) CreateGafferOutcomeFor(uid int64, o GafferOutcome) (GafferOutcom
 	}
 	if open >= MaxGafferOutcomes {
 		return o, ErrGafferQueueFull
+	}
+	if o.Issue != nil {
+		var taken bool
+		if err = tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM gaffer_outcomes WHERE user_id=? AND id!=? AND json_extract(data,'$.issue.number')=? AND lower(json_extract(data,'$.issue.repo'))=lower(?))`, uid, o.ID, o.Issue.Number, o.Issue.Repo).Scan(&taken); err != nil {
+			return o, err
+		}
+		if taken {
+			return o, ErrGafferIssueStarted
+		}
 	}
 	o.OwnerID, o.Revision, o.State, o.CreatedAt, o.UpdatedAt = uid, 1, "starting", now(), now()
 	for i := range o.Sessions {
@@ -803,9 +858,17 @@ func (s *Store) CreateGafferOutcomeFor(uid int64, o GafferOutcome) (GafferOutcom
 	}
 	// Only an outcome with nothing still moving is dropped: one whose pipelines
 	// are followed or waiting for a merge decision is kept however old it is.
-	if _, err = tx.Exec(`DELETE FROM gaffer_outcomes WHERE user_id=? AND json_extract(data,'$.state')!='starting'
+	const dropped = `gaffer_outcomes WHERE user_id=? AND json_extract(data,'$.state')!='starting'
  AND NOT EXISTS(SELECT 1 FROM json_each(gaffer_outcomes.data,'$.sessions') WHERE json_extract(value,'$.state') IN('following','starting','advancing','waiting','delivery_review','ready_to_merge'))
- AND id NOT IN(SELECT id FROM gaffer_outcomes WHERE user_id=? ORDER BY created_at DESC,id DESC LIMIT ?)`, uid, uid, MaxGafferOutcomes); err != nil {
+ AND id NOT IN(SELECT id FROM gaffer_outcomes WHERE user_id=? ORDER BY created_at DESC,id DESC LIMIT ?)`
+	// Its GitHub issue was started, so it does not come back as a new one: it is hidden, and the person can bring it back.
+	// One that is not listed now, its label off, is kept hidden too, for when it is listed again.
+	if _, err = tx.Exec(`INSERT INTO github_issues(user_id,repo,number,label,title,author,issue_updated_at,listed,hidden)
+ SELECT ?,json_extract(data,'$.issue.repo'),json_extract(data,'$.issue.number'),'','','',0,0,1 FROM `+dropped+` AND json_extract(data,'$.issue.number')>0
+ ON CONFLICT(user_id,repo,number) DO UPDATE SET hidden=1`, uid, uid, uid, MaxGafferOutcomes); err != nil {
+		return o, err
+	}
+	if _, err = tx.Exec(`DELETE FROM `+dropped, uid, uid, MaxGafferOutcomes); err != nil {
 		return o, err
 	}
 	if err = pruneFactoryGoals(tx, uid); err != nil {
@@ -1100,6 +1163,18 @@ func (s *Store) StartingGafferOutcomes() ([]GafferOutcome, error) {
 // still exists.
 func (s *Store) FollowedGafferOutcomes() ([]GafferOutcome, error) {
 	return s.gafferOutcomesWhere(`EXISTS(SELECT 1 FROM json_each(gaffer_outcomes.data,'$.sessions') WHERE json_extract(value,'$.state')='following' AND json_extract(value,'$.sessionId')<>'')`)
+}
+
+// ReadyGafferOutcomes lists every account's outcomes with a pipeline that
+// waits for the person to approve its merge, oldest first.
+func (s *Store) ReadyGafferOutcomes() ([]GafferOutcome, error) {
+	return s.gafferOutcomesWhere(outcomeNotArchived + ` AND EXISTS(SELECT 1 FROM json_each(gaffer_outcomes.data,'$.sessions') WHERE json_extract(value,'$.state')='ready_to_merge')`)
+}
+
+// UndecidedGafferOutcomes lists every account's outcomes, not archived, with a
+// delivery that is still Gaffer's to decide.
+func (s *Store) UndecidedGafferOutcomes() ([]GafferOutcome, error) {
+	return s.gafferOutcomesWhere(outcomeNotArchived + ` AND EXISTS(SELECT 1 FROM json_each(gaffer_outcomes.data,'$.sessions') WHERE json_extract(value,'$.state')='delivery_review' AND json_extract(value,'$.gafferUntil')>0)`)
 }
 
 // RetiredGafferOutcomes lists every account's outcomes, not archived, with a

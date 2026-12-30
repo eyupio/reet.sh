@@ -23,13 +23,11 @@ var (
 	folderRemoteRetry = 10 * time.Minute
 	// folderRemoteBatch bounds one pass.
 	folderRemoteBatch = 20
-	// folderRemoteNudge wakes the worker for a project just added or moved.
-	folderRemoteNudge = make(chan struct{}, 1)
 )
 
 func (s *server) nudgeFolderRemotes() {
 	select {
-	case folderRemoteNudge <- struct{}{}:
+	case s.folderRemoteNudge <- struct{}{}:
 	default:
 	}
 }

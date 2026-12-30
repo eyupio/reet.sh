@@ -199,7 +199,7 @@ func TestTheFenceSurvivesARestart(t *testing.T) {
 // Topic sync is a background fetch that writes; it stands still while fenced.
 func TestAFencedControllerSyncsNoTopicsUntilTheLift(t *testing.T) {
 	srv := newServer(mustTestStore(t), deadFetcher(t), "")
-	t.Cleanup(func() { srv.cancel() })
+	t.Cleanup(func() { (&Server{s: srv}).Close() })
 	if _, err := srv.st.SetFence(""); err != nil {
 		t.Fatal(err)
 	}

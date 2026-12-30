@@ -5,6 +5,7 @@ import (
 	"net/http"
 
 	"github.com/eyupio/reet.sh/internal/gaffer"
+	"github.com/eyupio/reet.sh/internal/store"
 )
 
 // A pipeline's delivery review: the person's decision on finished work,
@@ -76,25 +77,24 @@ func (s *server) gafferDeliveryDecision(w http.ResponseWriter, r *http.Request) 
 		writeErr(w, 409, "Remote sessions are disabled on this controller, so a delivery cannot be decided here.")
 		return
 	}
-	o, review, decision, recorded, err := s.gafferProviders.DecideDelivery(r.Context(), s.uid(r), r.PathValue("id"), r.PathValue("key"), in)
-	if err != nil {
-		gafferDeliveryError(w, err)
-		return
-	}
-	// A request answered from its record is not a second decision, so it is
-	// not logged as one.
-	if recorded {
+	id, key := r.PathValue("id"), r.PathValue("key")
+	in.Log = func(decision store.GafferDeliveryDecision) {
 		name := "gaffer-delivery-accepted"
 		if decision.Decision == "send_back" {
 			name = "gaffer-delivery-sent-back"
 		}
-		detail := map[string]any{"outcome": o.ID, "pipeline": review.Key, "commit": decision.Commit, "criteriaRevision": decision.CriteriaRevision, "stage": decision.Stage, "needsWork": len(decision.Failed)}
+		detail := map[string]any{"outcome": id, "pipeline": key, "commit": decision.Commit, "criteriaRevision": decision.CriteriaRevision, "stage": decision.Stage, "needsWork": len(decision.Failed)}
 		// An acceptance over the project's delivery policy is recorded with
 		// its reason and what it overrode.
 		if decision.Override != nil {
 			detail["override"] = decision.Override
 		}
 		s.eventRequest(r, name, "", detail)
+	}
+	o, review, decision, _, err := s.gafferProviders.DecideDelivery(r.Context(), s.uid(r), id, key, in)
+	if err != nil {
+		gafferDeliveryError(w, err)
+		return
 	}
 	w.Header().Set("Cache-Control", "no-store")
 	writeJSON(w, 200, map[string]any{"outcome": o, "review": review, "decision": decision})

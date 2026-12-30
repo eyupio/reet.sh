@@ -25,6 +25,10 @@ func InspectSession(ctx context.Context, home string, req terminalproto.Inspect)
 	if req.Validate() != nil {
 		return terminalproto.InspectResult{Reason: "denied"}
 	}
+	// A followed session can have no folder; ResolveDir would read that as home.
+	if req.Dir == "" {
+		return terminalproto.InspectResult{Reason: "unavailable"}
+	}
 	ctx, cancel := context.WithTimeout(ctx, 12*time.Second)
 	defer cancel()
 	dir, err := ResolveDir(home, req.Dir)
@@ -32,6 +36,9 @@ func InspectSession(ctx context.Context, home string, req terminalproto.Inspect)
 		return terminalproto.InspectResult{Reason: "unavailable"}
 	}
 	r := terminalproto.InspectResult{CheckedAt: time.Now().UnixMilli()}
+	if req.Session != "" {
+		r.Dir = req.Dir
+	}
 	if req.View == "files" || req.View == "file" {
 		return inspectFiles(dir, req, r)
 	}
@@ -101,7 +108,7 @@ func InspectSession(ctx context.Context, home string, req terminalproto.Inspect)
 		r.Remote = inspectRemote(git)
 	}
 	if req.View == "github" {
-		return inspectGitHub(ctx, dir, git, r, req.Required)
+		return inspectGitHub(ctx, dir, git, r, req.Required, req.Pull)
 	}
 	// Status and numstat both detect renames, regardless of checkout preferences.
 	// Listing individual untracked files keeps new directories selectable in Changes.
@@ -382,7 +389,7 @@ func inspectPlain(s string, n int) string {
 
 // Only an explicit github.com origin is eligible. Remote helpers and URLs carrying
 // credentials are never passed to gh. gh uses credentials configured on the machine, or handed to the VM.
-func inspectGitHub(ctx context.Context, dir string, git func(...string) ([]byte, error), r terminalproto.InspectResult, required []string) terminalproto.InspectResult {
+func inspectGitHub(ctx context.Context, dir string, git func(...string) ([]byte, error), r terminalproto.InspectResult, required []string, pull int) terminalproto.InspectResult {
 	remote, err := git("config", "--get", "remote.origin.url")
 	if err != nil {
 		r.Reason = "github_unavailable"
@@ -392,7 +399,9 @@ func inspectGitHub(ctx context.Context, dir string, git func(...string) ([]byte,
 	if repo != "" {
 		r.Remote = strings.TrimPrefix(repo, "github.com/")
 	}
-	valid := repo != "" && r.Branch != "" && !strings.HasPrefix(r.Branch, "-")
+	// A known pull request number needs no branch: a detached checkout after
+	// the branch was deleted can still be read by number.
+	valid := repo != "" && (pull > 0 || r.Branch != "" && !strings.HasPrefix(r.Branch, "-"))
 	if !valid {
 		r.Reason = "github_unavailable"
 		return r
@@ -405,7 +414,27 @@ func inspectGitHub(ctx context.Context, dir string, git func(...string) ([]byte,
 	// Only small scalar fields are asked for here. Review bodies and commit lists can
 	// overrun the output cap and would turn the whole read into github_unavailable;
 	// reviews, requests and auto-merge come from the bounded GraphQL read below.
-	out, errOut, err := inspectRunGH(ctx, gh, dir, "pr", "view", r.Branch, "--repo", repo, "--json", "number,title,url,state,isDraft,reviewDecision,mergeable,additions,deletions,statusCheckRollup,createdAt,mergedAt,closedAt,baseRefName,headRefName,headRefOid")
+	viewPull := r.Branch
+	if pull > 0 {
+		viewPull = strconv.Itoa(pull)
+	}
+	view := func(target string) ([]byte, []byte, error) {
+		return inspectRunGH(ctx, gh, dir, "pr", "view", target, "--repo", repo, "--json", "number,title,url,state,isDraft,reviewDecision,mergeable,additions,deletions,statusCheckRollup,createdAt,mergedAt,closedAt,baseRefName,headRefName,headRefOid")
+	}
+	out, errOut, err := view(viewPull)
+	if err != nil && pull == 0 && strings.Contains(strings.ToLower(string(errOut)), "no pull requests found") {
+		// A merged pull request keeps its head branch name after GitHub deletes
+		// the branch; asking by branch can then miss it, so look it up among
+		// the branch's closed pull requests and read it by number.
+		number, listErr := inspectBranchPull(ctx, gh, dir, repo, r.Branch)
+		if listErr != nil {
+			r.Reason = "github_unavailable"
+			return r
+		}
+		if number > 0 {
+			out, errOut, err = view(strconv.Itoa(number))
+		}
+	}
 	if err != nil {
 		r.Reason = "github_unavailable"
 		if strings.Contains(strings.ToLower(string(errOut)), "no pull requests found") {
@@ -422,7 +451,7 @@ func inspectGitHub(ctx context.Context, dir string, git func(...string) ([]byte,
 		CreatedAt, MergedAt, ClosedAt                string
 		BaseRefName, HeadRefName, HeadRefOid         string
 	}
-	if json.Unmarshal(out, &pr) != nil {
+	if json.Unmarshal(out, &pr) != nil || pull > 0 && pr.Number != pull {
 		r.Reason = "github_unavailable"
 		return r
 	}
@@ -495,6 +524,33 @@ func inspectGitHub(ctx context.Context, dir string, git func(...string) ([]byte,
 	}
 	fitInspect(&r)
 	return r
+}
+
+// inspectBranchPull finds the pull request GitHub still remembers for a branch
+// whose local ref may be gone, choosing the newest when a branch was reused.
+func inspectBranchPull(ctx context.Context, gh, dir, repo, branch string) (int, error) {
+	out, _, err := inspectRunGH(ctx, gh, dir, "pr", "list", "--repo", repo, "--head", branch, "--state", "all", "--limit", "100", "--json", "number,createdAt")
+	if err != nil {
+		return 0, err
+	}
+	var rows []struct {
+		Number    int
+		CreatedAt string
+	}
+	if json.Unmarshal(out, &rows) != nil {
+		return 0, errors.New("invalid pull list")
+	}
+	best, bestAt := 0, int64(-1)
+	for _, row := range rows {
+		if row.Number <= 0 {
+			continue
+		}
+		at := inspectTime(row.CreatedAt)
+		if at > bestAt || at == bestAt && row.Number > best {
+			best, bestAt = row.Number, at
+		}
+	}
+	return best, nil
 }
 
 // inspectRunGH runs gh with the safeguards every read shares: an absolute path,

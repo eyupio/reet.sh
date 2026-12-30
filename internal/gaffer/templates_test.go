@@ -163,6 +163,7 @@ func TestATemplateIsSavedFromASuccessfulPlanWithOnlyWhatIsReusable(t *testing.T)
 // at their revisions. A repeated request starts nothing more.
 func TestALaunchedTemplateIsItsPlanWithTheCrewOfTheMoment(t *testing.T) {
 	r := outcomeFixture(t)
+	r.alsoRuns(t, effortCaps(true), "codex")
 	r.s.StartGoalSupervisor()
 	o := finishedOutcome(t, r)
 	saved, err := r.s.SaveTemplate(r.p.UserID, TemplateSaveInput{RequestID: request(1), OutcomeID: o.ID, Name: "CSV export"})
@@ -205,12 +206,51 @@ func TestALaunchedTemplateIsItsPlanWithTheCrewOfTheMoment(t *testing.T) {
 	if g := started.Sessions[0].Stages[3].SkillGuidance; len(g) != 1 || g[0].Revision != "rev-1" || g[0].Instructions == "" {
 		t.Fatalf("skill guidance: %+v", g)
 	}
+
 	again, _, err := r.s.LaunchTemplate(r.p.UserID, saved.ID, launch, approved)
 	if err != nil || again.ID != started.ID {
 		t.Fatalf("repeated launch: %+v %v", again, err)
 	}
 	if rows, _ := r.st.GafferOutcomesFor(r.p.UserID); len(rows) != 2 {
 		t.Fatalf("a repeated launch started another outcome: %d", len(rows))
+	}
+	// A start's own merge choice is for every pipeline, and a merge that came with YOLO is not saved into a template.
+	all, onYolo := true, launch
+	onYolo.RequestID, onYolo.Yolo, onYolo.AutoMerge = request(9), true, &all
+	// Without word that YOLO covers merging, as from an older page, every merge waits.
+	older, _, err := r.s.LaunchTemplate(r.p.UserID, saved.ID, onYolo, approved)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range older.Sessions {
+		if MergesByItself(older, p) {
+			t.Fatalf("a launch that never said YOLO covers merging merges by itself: %+v", p)
+		}
+	}
+	// An account starts three at a time.
+	r.stop(t, older.ID)
+	onYolo.RequestID, onYolo.YoloMerge = strings.Repeat("a", 32), true
+	yolo, _, err := r.s.LaunchTemplate(r.p.UserID, saved.ID, onYolo, approved)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range yolo.Sessions {
+		if !MergesByItself(yolo, p) {
+			t.Fatalf("on YOLO this pipeline waits: %+v", p)
+		}
+	}
+	yolo.State = "settled"
+	for i := range yolo.Sessions {
+		yolo.Sessions[i].State = "done"
+	}
+	kept, err := templateFromOutcome(yolo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range kept.Pipelines {
+		if p.AutoMerge {
+			t.Fatalf("a template kept a YOLO run's merge: %+v", p)
+		}
 	}
 	if view, err := r.s.Template(r.p.UserID, saved.ID, 0, approved); err != nil || view.LastUsedVersion != 1 || len(view.SkillGaps) != 0 {
 		t.Fatalf("view: %+v %v", view, err)
@@ -458,6 +498,7 @@ func TestAnAcceptedPipelineThatThenFailedIsNotSuccessful(t *testing.T) {
 // keeps the template's name after the template goes.
 func TestALaunchTakesItsCrewAndTheRunKeepsTheTemplateName(t *testing.T) {
 	r := outcomeFixture(t)
+	r.alsoRuns(t, effortCaps(true), "claude", "codex")
 	r.s.StartGoalSupervisor()
 	o := finishedOutcome(t, r)
 	saved, err := r.s.SaveTemplate(r.p.UserID, TemplateSaveInput{RequestID: request(1), OutcomeID: o.ID, Name: "CSV export"})
@@ -697,5 +738,36 @@ func TestAChangedTemplateSkillNamesItsCurrentRevision(t *testing.T) {
 	gone, err := r.s.Template(r.p.UserID, saved.ID, 1, skillsAt(nil))
 	if err != nil || len(gone.SkillGaps) != 1 || gone.SkillGaps[0].Status != "unavailable" || gone.SkillGaps[0].Current != "" {
 		t.Fatalf("an unavailable gap: %+v %v", gone.SkillGaps, err)
+	}
+}
+
+func TestATemplateKeepsWhatStartsAfterWhat(t *testing.T) {
+	r := outcomeFixture(t)
+	o := finishedOutcome(t, r)
+	r.change(t, o.ID, func(o *store.GafferOutcome) { o.Sessions[1].After = o.Sessions[0].Key })
+	saved, err := r.s.SaveTemplate(r.p.UserID, TemplateSaveInput{RequestID: request(1), OutcomeID: o.ID, Name: "CSV export"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	first, second := saved.Content.Pipelines[0], saved.Content.Pipelines[1]
+	if first.After != "" || second.After != first.Title {
+		t.Fatalf("saved: %q %q", first.After, second.After)
+	}
+	sessions := templateSessions(saved.Content)
+	pieces := []store.GafferOutcomeSession{{Key: "x", Title: first.Title}, {Key: "y", Title: second.Title}}
+	if err := orderAfter(sessions, pieces, nil); err != nil || pieces[1].After != "x" {
+		t.Fatalf("launched: %v %+v", err, pieces)
+	}
+	// An edit cannot leave it waiting for a pipeline that is not before it.
+	gone := copyContent(t, saved.Content)
+	gone.Pipelines[1].After = "Nowhere"
+	if _, err = r.s.EditTemplate(r.p.UserID, saved.ID, TemplateEditInput{RequestID: request(2), BaseVersion: 1, Content: gone}); err == nil {
+		t.Fatal("a template that waits for no pipeline of its own was saved")
+	}
+	now := copyContent(t, saved.Content)
+	now.Pipelines[1].After = ""
+	d := diffTemplates(saved.Content, now)
+	if p := d.Pipelines[1]; !d.Changed || p.Change != "changed" || !p.AfterChanged || p.After != "" || d.Pipelines[0].AfterChanged {
+		t.Fatalf("diff: %+v", d)
 	}
 }

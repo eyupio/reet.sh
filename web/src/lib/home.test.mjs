@@ -9,7 +9,7 @@ const attention = `data:text/javascript;base64,${Buffer.from(compileTs(readFileS
 const time = `data:text/javascript;base64,${Buffer.from(compileTs(readFileSync(new URL('./time.ts', import.meta.url), 'utf8'))).toString('base64')}`
 const compiled = compileTs(source).replace("from './attention'", `from '${attention}'`).replace("from './time'", `from '${time}'`)
 const h = await import(`data:text/javascript;base64,${Buffer.from(compiled).toString('base64')}`)
-const { fleetCards, sessionOwners, inFlight, rowSubtitle, stateWord, needsYou, closesWords, needingIds, attentionCount, announceWaiting, reporting, sessionTabTitle, titleWithAttention } = h
+const { fleetCards, sessionOwners, inFlight, rowSubtitle, stateWord, needsYou, closesWords, needingIds, attentionCount, announceWaiting, reporting, sessionTabTitle, titleWithAttention, monogram } = h
 
 const NOW = 1_800_000_000_000
 const MIN = 60_000, HOUR = 60 * MIN
@@ -562,4 +562,22 @@ test('a chat reet stopped waiting on reads Stopped waiting, says the work may st
   // It is listed with what waits for the person, not set aside as a plain finish.
   assert.deepEqual([...needingIds([card])], ['sw'])
   assert.equal(stateWord({ ...stopped, attention: 'quiet', changedSinceSeen: false }).word, 'Stopped waiting')
+})
+
+test('a folded panel tells names with the same first letter apart', () => {
+  assert.deepEqual(['reet.sh', 'reet.sh (2)', 'reet-cloud', 'Store rewrite'].map(monogram), ['RS', 'R2', 'RC', 'SR'])
+  assert.equal(monogram('Notes'), 'NO')
+  assert.equal(monogram('…'), '?')
+})
+
+test('a machine with no health record is what the list of machines says it is', () => {
+  const { unreportedStatus } = h
+  assert.equal(unreportedStatus(undefined), undefined)
+  assert.equal(unreportedStatus({ ready: true }), 'online')
+  assert.equal(unreportedStatus({ ready: false, serverEnabled: true, capabilities: { terminalEnabled: true } }), 'offline')
+  // Not ready, but that does not say it is away.
+  assert.equal(unreportedStatus({ ready: false, locked: true }), undefined)
+  assert.equal(unreportedStatus({ ready: false, serverEnabled: false }), undefined)
+  assert.equal(unreportedStatus({ ready: false, capabilities: { terminalEnabled: false } }), undefined)
+  assert.equal(unreportedStatus({ ready: false, capabilities: { terminalEnabled: true, readiness: 'supervisor_unavailable' } }), undefined)
 })

@@ -23,6 +23,6 @@
   /* The text takes the height the screen has, rather than leaving half a phone empty under a short box. */
   textarea{font:14px/1.5 var(--mono);width:100%;box-sizing:border-box;height:calc(100dvh - 300px);min-height:160px;padding:10px 12px;border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--ink);resize:vertical}
   textarea.line{height:auto;min-height:0}
-  textarea:focus-visible,button:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+  textarea:focus-visible,button:focus-visible{outline:2px solid var(--focus);outline-offset:2px}
   .actions{display:flex;flex-wrap:wrap;gap:8px}.btn{min-height:44px}
 </style>

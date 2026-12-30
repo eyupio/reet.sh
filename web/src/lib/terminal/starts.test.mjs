@@ -153,9 +153,10 @@ test('what can be done with a start', () => {
   assert.deepEqual(failed({ canCopy: true }), ['retry', 'copy', 'change', 'dismiss'])
   assert.deepEqual(failed({ uncertain: true }), ['retry', 'sessions', 'dismiss'])
   assert.deepEqual(failed({ uncertain: true, canRetry: false }), ['sessions', 'dismiss'])
-  for (const code of ['project_exists', 'tool_not_installed', 'acp_trust_required', 'prompt_too_long', 'yolo_not_allowed', 'yolo_refused', 'tool_unavailable', 'no_chat_for_tool', 'launch_option_unsupported', 'launch_option_needs_update']) {
+  for (const code of ['project_exists', 'tool_not_installed', 'acp_trust_required', 'prompt_too_long', 'yolo_not_allowed', 'yolo_refused', 'project_no_yolo', 'tool_unavailable', 'no_chat_for_tool', 'launch_option_unsupported', 'launch_option_needs_update']) {
     assert.deepEqual(failed({ code }), ['change', 'dismiss'], code)
   }
+  assert.deepEqual(failed({ code: 'project_no_yolo_unread' }), ['retry', 'change', 'dismiss'])
   assert.deepEqual(failed({ canRetry: false }), ['change', 'dismiss'])
   assert.deepEqual(actions({ state: 'failed', by: 'mcp' }), ['dismiss'])
   assert.deepEqual(actions({ state: 'stopped' }), ['change', 'dismiss'])
@@ -277,6 +278,8 @@ test('why a start was refused', () => {
   assert.equal(refused(503, 'server_closing', 'reet is closing.'), 'reet is closing.')
   assert.equal(refused(409, 'project_limit', 'You have 100 projects.'), 'You have 100 projects.')
   assert.equal(refused(409, 'other_code', 'This project has other code by now.'), 'This project has other code by now.')
+  assert.equal(refused(409, 'project_no_yolo', 'Site does not allow YOLO.'), 'Site does not allow YOLO.')
+  assert.equal(refused(503, 'project_no_yolo_unread', 'Not read. Try again.'), 'Not read. Try again.')
   assert.equal(refused(409, 'launch_unsupported', 'raw'), 'Update reet on that machine to start agents.')
   assert.equal(refused(401, 'start_limit', 'raw'), "You've been signed out. Sign in again to continue.")
   assert.equal(refused(403, undefined, 'terminal access requires an active browser session'), 'Terminal access requires an active browser session.')

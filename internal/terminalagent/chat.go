@@ -87,6 +87,8 @@ type chatSession struct {
 	// one opened from the TUI that no connection has been told of yet, or one
 	// whose folder a new connection has not been told (attach).
 	unannounced bool
+	// queued is a recorded chat waiting for its turn to be reopened (queueChats). Ending it takes it out of the queue.
+	queued bool
 }
 
 const (
@@ -176,6 +178,8 @@ type chatLink struct {
 	// background is acp-background-v1: an idle status may then say how much
 	// of the ended turn's work is still running.
 	background bool
+	// requestAge is acp-request-age-v1: an approval or question may then say how long it has waited.
+	requestAge bool
 	live       bool
 }
 
@@ -231,6 +235,7 @@ func (s *chatSupervisor) startResume() {
 	}
 	s.resumeOnce.Do(func() {
 		s.hideSwaps()
+		queued := s.queueChats()
 		s.mu.Lock()
 		if s.closed {
 			s.mu.Unlock()
@@ -240,7 +245,7 @@ func (s *chatSupervisor) startResume() {
 		s.mu.Unlock()
 		go func() {
 			defer s.wg.Done()
-			s.resumePersisted()
+			s.resumePersisted(queued)
 		}()
 	})
 }
@@ -302,6 +307,7 @@ type chatFeatures struct {
 	usage      bool
 	usageV2    bool
 	background bool
+	requestAge bool
 }
 
 // attachChats attaches a control connection to a supervisor. A nil supervisor
@@ -315,11 +321,11 @@ func attachChats(supervisor *ChatSupervisor, ctx context.Context, opts terminalh
 		s = newChatSupervisor(ctx, opts)
 		s.startResume()
 	}
-	return s.attach(ctx, generation, send, f.history, f.details, f.questions, f.previews, f.catalogue, f.provider, f.usage, f.background, f.usageV2)
+	return s.attach(ctx, generation, send, f.history, f.details, f.questions, f.previews, f.catalogue, f.provider, f.usage, f.background, f.usageV2, f.requestAge)
 }
 
 func (s *chatSupervisor) attach(ctx context.Context, generation int64, send func(context.Context, terminalproto.Message) error, history, details bool, flags ...bool) *chatHost {
-	link := &chatLink{generation: generation, send: send, history: history, details: details, questions: len(flags) > 0 && flags[0], previews: len(flags) > 1 && flags[1], catalogue: len(flags) > 2 && flags[2], provider: len(flags) > 3 && flags[3], usage: len(flags) > 4 && flags[4], background: len(flags) > 5 && flags[5], usageV2: len(flags) > 6 && flags[6]}
+	link := &chatLink{generation: generation, send: send, history: history, details: details, questions: len(flags) > 0 && flags[0], previews: len(flags) > 1 && flags[1], catalogue: len(flags) > 2 && flags[2], provider: len(flags) > 3 && flags[3], usage: len(flags) > 4 && flags[4], background: len(flags) > 5 && flags[5], usageV2: len(flags) > 6 && flags[6], requestAge: len(flags) > 7 && flags[7]}
 	s.mu.Lock()
 	if s.closed {
 		s.mu.Unlock()
@@ -439,6 +445,7 @@ func (s *chatSupervisor) flush(h *chatHost) {
 		if !h.link.background {
 			event = withoutBackground(event)
 		}
+		event = withRequestAge(event, h.link.requestAge)
 		err := h.link.send(s.ctx, terminalproto.Message{Version: terminalproto.Version, RequestID: newID(), SessionID: cs.id,
 			Generation: h.link.generation, Body: &event})
 		if err != nil {
@@ -1085,17 +1092,26 @@ func (h *chatHost) end(sessionID string) (terminalproto.SessionChanged, error) {
 		h.sup.mu.Unlock()
 		return terminalproto.SessionChanged{}, terminalhost.ErrSessionMissing
 	}
-	if cs.process == nil {
+	process := cs.process
+	// A chat ended while it waited never had a process: a retry of that end is answered as the first was.
+	over := process == nil && cs.state == terminalproto.Exited
+	if process == nil && !cs.queued && !over {
 		h.sup.mu.Unlock()
 		return terminalproto.SessionChanged{}, terminalhost.ErrOperationConflict
 	}
+	cs.queued = false
 	// Keep the ended record and its request receipt: a lost end reply must be
 	// answerable with the same exited state, not looked up in the tmux manager
 	// and reported missing.
 	h.sup.mu.Unlock()
-	cs.process.Close()
+	if process != nil {
+		process.Close()
+	}
+	// One that could not be reopened kept its record for the next start, which would bring it back.
 	h.sup.forgetRecord(sessionID)
-	h.sup.ended(cs, 0)
+	if !over {
+		h.sup.ended(cs, 0)
+	}
 	return terminalproto.SessionChanged{State: terminalproto.Exited, ExitCode: cs.exit, ACPSessionID: reportedACP(cs.tool, cs.acpID, h.link.history), WorktreePath: cs.worktreePath, WorktreeRepo: cs.worktreeRepo}, nil
 }
 
@@ -1388,6 +1404,7 @@ func (s *chatSupervisor) deliver(cs *chatSession, wire terminalproto.ACPEvent) {
 	if !link.background {
 		wire = withoutBackground(wire)
 	}
+	wire = withRequestAge(wire, link.requestAge)
 	if err := link.send(s.ctx, terminalproto.Message{Version: terminalproto.Version, RequestID: newID(), SessionID: cs.id,
 		Generation: link.generation, Body: &wire}); err != nil {
 		s.mu.Lock()
@@ -1626,6 +1643,16 @@ func withoutBackground(event terminalproto.ACPEvent) terminalproto.ACPEvent {
 	return event
 }
 
+// withRequestAge says how long an approval or question has waited as it is sent, on a connection that negotiated it. The
+// age stops at the limit, as an answered one may be replayed long after.
+func withRequestAge(event terminalproto.ACPEvent, negotiated bool) terminalproto.ACPEvent {
+	event.WaitingMs = 0
+	if negotiated && !event.Asked.IsZero() {
+		event.WaitingMs = min(time.Since(event.Asked), terminalproto.RequestAnswerLimit).Milliseconds()
+	}
+	return event
+}
+
 // withoutToolDetails is the plain tool event an older controller can decode: its strict decoder rejects unknown fields.
 func withoutToolDetails(event terminalproto.ACPEvent) terminalproto.ACPEvent {
 	if event.Kind == "tool" {
@@ -1641,7 +1668,7 @@ func wireEvent(event acpagent.Event) (terminalproto.ACPEvent, bool) {
 		State: event.State, Text: event.Text, Command: event.Command, Path: event.Path, Diff: event.Diff,
 		Additions: event.Additions, Deletions: event.Deletions, DurationMs: event.DurationMs,
 		Locations: event.Locations, Allow: event.Allow, Bad: event.Bad, Truncated: event.Truncated,
-		Reason: event.Reason, Detail: event.Detail, QuestionID: event.QuestionID, Code: event.Code, Background: event.Background}
+		Reason: event.Reason, Detail: event.Detail, QuestionID: event.QuestionID, Code: event.Code, Background: event.Background, Asked: event.Asked}
 	if event.Question != nil {
 		question := event.Question.Wire()
 		wire.Question = &question
@@ -1683,7 +1710,7 @@ func wireEvent(event acpagent.Event) (terminalproto.ACPEvent, bool) {
 		// A card that will not fit must still reach the person: keep only
 		// what identifies it and disable Allow once with Truncated.
 		minimal := terminalproto.ACPEvent{Kind: "permission", PermissionID: wire.PermissionID, ToolCallID: wire.ToolCallID,
-			Title: wire.Title, ToolKind: wire.ToolKind, Path: wire.Path, Truncated: true}
+			Title: wire.Title, ToolKind: wire.ToolKind, Path: wire.Path, Truncated: true, Asked: wire.Asked}
 		if len(minimal.Title) > 200 {
 			minimal.Title = cutText(minimal.Title, 200)
 		}

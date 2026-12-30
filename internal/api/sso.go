@@ -446,6 +446,9 @@ func (s *server) ssoSignIn(w http.ResponseWriter, r *http.Request, row store.SSO
 			if err := s.st.UpdateUserRole(user.ID, role); err == nil {
 				s.event(user.ID, eventSource(r), "user-role", "", map[string]any{"name": user.Name, "email": user.Email, "role": role, "by": "single sign-on"})
 				user.Role = role
+				if role == "viewer" {
+					s.stopStarts(user.ID, 0)
+				}
 			}
 		}
 	}

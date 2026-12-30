@@ -313,6 +313,9 @@ func (s *Service) reviewDueGoals(ctx context.Context) {
 // instructing the working model, asking the person anything or handing over.
 const goalNoStepNote = "Gaffer reviewed this and chose no next step, so it has stopped here. Nothing is being asked of you in particular: tell the agent what to do next, resume the goal to have Gaffer look again, or move the work on if it is done."
 
+// goalRefusedNote is what it says when the provider declined to answer that review.
+const goalRefusedNote = providerRefused + ", so Gaffer chose no next step and has stopped here. Tell the agent what to do next, resume the goal to have Gaffer look again, or choose another model in Gaffer settings."
+
 const (
 	// goalAccessNote is a goal whose session, provider or grants are no longer the ones it was set on.
 	goalAccessNote    = "Session access, provider or sharing permission changed. Review before resuming."
@@ -345,6 +348,24 @@ func (s *Service) workerControls(ctx context.Context, g store.GafferGoal) (termi
 	defer cancel()
 	status, err := s.worker.ChatControl(probe, g.OwnerID, g.SessionID, terminalproto.ACPControl{Action: "get"})
 	return status.Controls, err == nil
+}
+
+// requestEnded tells a review of a stopped turn that its request for approval
+// was not granted. The history it reads shows only a call that failed, which
+// it otherwise takes for a fault in the call or the environment.
+func (s *Service) requestEnded(g store.GafferGoal) string {
+	if halted, err := s.store.GafferWorkerHalted(g.OwnerID, g.SessionID); err != nil || !halted {
+		return ""
+	}
+	how, err := s.store.GafferWorkerRequestEnd(g.OwnerID, g.SessionID)
+	if err != nil || how == "" {
+		return ""
+	}
+	why := "its request for approval was closed before anyone answered it"
+	if how == "declined" {
+		why = "I declined its request for approval"
+	}
+	return "\n\nThe working model's last turn stopped because " + why + ". The call it asked about never ran, so a failed call there says nothing about the call or the environment."
 }
 
 // minutes is a wait in words for a goal's note.
@@ -394,7 +415,7 @@ func (s *Service) reviewHeldGoal(ctx context.Context, g store.GafferGoal) {
 	// nobody answers expires, or they decline it, and the agent's turn stops with
 	// it. Nothing carries on by itself from there.
 	if halted, _, err := s.store.GafferWorkerHaltedAt(g.OwnerID, g.SessionID); err == nil && halted {
-		why := "The working model’s request waited for you until it expired, and its turn stopped."
+		why := "The working model’s request was closed before you answered it, and its turn stopped."
 		if declined, err := s.store.GafferWorkerDeclined(g.OwnerID, g.SessionID); err == nil && declined {
 			why = "You declined the working model’s request, so its turn stopped."
 		}
@@ -555,6 +576,7 @@ func (s *Service) reviewGoal(ctx context.Context, g store.GafferGoal) {
 	}
 	workerStatus, statusErr := s.store.GafferWorkerStatusFor(g.OwnerID, g.SessionID)
 	if statusErr == nil && workerStatus.UsageLimited() {
+		s.limitStop(g.OwnerID, row.AgentID, workerStatus.At)
 		observe("needs_user", workerUsageLimitNote, heldGoalRecheck)
 		s.wakeOutcomes()
 		return
@@ -581,7 +603,7 @@ func (s *Service) reviewGoal(ctx context.Context, g store.GafferGoal) {
 					return
 				case ok && (controls.Working || controls.Configuring || controls.Compacting):
 				case ok:
-					observe("needs_user", "Gaffer’s instruction has waited "+minutes(waited)+" without reaching the working model, which is not busy. Check its session; the instruction is still queued. Resume the goal to try again.", time.Minute)
+					observe("needs_user", "Gaffer’s instruction has waited "+minutes(waited)+" without reaching the working model, which is not busy. Check its session; the instruction is still queued. To try again, resume the goal.", time.Minute)
 					return
 				default:
 					observe("needs_user", "Gaffer’s instruction has waited "+minutes(waited)+" undelivered and the working session could not be reached. Check the machine and the session, then resume the goal.", time.Minute)
@@ -678,7 +700,7 @@ func (s *Service) reviewGoal(ctx context.Context, g store.GafferGoal) {
 	if err != nil {
 		return
 	}
-	_, err = s.startTurn(g.OwnerID, g.ConversationID, TurnInput{ID: id, Revision: c.Revision, Text: "Review new worker progress against my saved goal. Summarise what happened and what remains. If useful, ask the working model for one next step within that goal. Bring approvals and scope changes back to me.\n\nSaved goal:\n" + g.Text, Relay: true}, &g)
+	_, err = s.startTurn(g.OwnerID, g.ConversationID, TurnInput{ID: id, Revision: c.Revision, Text: "Review new worker progress against my saved goal. Summarise what happened and what remains. If useful, ask the working model for one next step within that goal. Bring approvals and scope changes back to me." + s.requestEnded(g) + "\n\nSaved goal:\n" + g.Text, Relay: true}, &g)
 	if err != nil {
 		if errors.Is(err, ErrBusy) || errors.Is(err, store.ErrGafferChatBusy) || errors.Is(err, store.ErrGafferConflict) {
 			observe("active", "Waiting for an available Gaffer review slot.", 15*time.Second)

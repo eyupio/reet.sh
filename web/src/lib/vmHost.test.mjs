@@ -4,7 +4,7 @@ import assert from 'node:assert/strict'
 import ts from 'typescript'
 
 const source = ts.transpileModule(readFileSync(new URL('./vmHost.ts', import.meta.url), 'utf8'), { compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 } }).outputText
-const { vmHostOff, vmHostLine, vmHostMissing, vmHostDetail, vmAgentsLine, vmsOf, vmCount, vmEndWarning, sessionMachines, vmChoice, withoutVMProjects } = await import(`data:text/javascript;base64,${Buffer.from(source).toString('base64')}`)
+const { vmHostOff, vmHostLine, vmHostMissing, vmHostDetail, vmAgentsLine, vmsOf, vmCount, vmEndWarning, sessionMachines, vmChoice, withoutVMProjects, vmUse, vmFullLine, vmLimitsForm, vmLimitsChanged, yoloRule } = await import(`data:text/javascript;base64,${Buffer.from(source).toString('base64')}`)
 
 const limits = { maxVMs: 2, cpus: 2, memoryMiB: 4096, diskGiB: 20 }
 const ago = at => `at ${at}`
@@ -150,6 +150,27 @@ test('a machine set to VM only offers no start on itself, and says so', () => {
   assert.equal(vmHostDetail({ ...limits, only: true }), 'Up to 2 VMs at once, each with 2 CPUs, 4 GiB of memory and a disk of up to 20 GiB. VM only: agents start in its VMs and not on the machine itself.')
 })
 
+test('a project that keeps its agents to microVMs leaves the machine itself no choice, and is named as why', () => {
+  const site = { name: 'Site', isolation: 'vm' }
+  const rule = 'Site only lets agents work in a microVM.'
+  const offered = at(able, { ...gh, agentIn: site })
+  assert.deepEqual([offered.offer, offered.only, offered.line], [true, true, `${fresh} ${rule}`])
+  const refused = at(undefined, { ...gh, agentIn: site })
+  assert.deepEqual([refused.offer, refused.only], [false, true])
+  assert.equal(refused.why, `${rule} ${at(undefined).why}`)
+  assert.equal(at(able, { ...gh, agentIn: { ...site, isolation: 'worktree' } }).only, undefined)
+})
+
+test('a project that does not allow YOLO is named as why, and any other says nothing', () => {
+  assert.equal(yoloRule({ name: 'Site', noYolo: true }), 'Site does not allow YOLO.')
+  for (const project of [{ name: 'Site', noYolo: false }, { name: 'Site' }, undefined]) assert.equal(yoloRule(project), '')
+  // With Allow YOLO off in Settings no project allows it; not known is not off.
+  assert.equal(yoloRule({ name: 'Site', noYolo: true }, false), 'Site does not allow YOLO.')
+  assert.equal(yoloRule({ name: 'Site' }, false), 'An owner or admin can allow YOLO for this account in Settings.')
+  assert.equal(yoloRule(undefined, false), 'An owner or admin can allow YOLO for this account in Settings.')
+  for (const allowed of [true, undefined]) assert.equal(yoloRule({ name: 'Site' }, allowed), '')
+})
+
 test('a VM is offered only when there is a source for its code', () => {
   assert.equal(at(able, none).why, 'Choose a project, or From GitHub, to start in a reet microVM.')
   assert.deepEqual([at(able).offer, at(able).line, at(able).why], [true, fresh, ''])
@@ -179,7 +200,8 @@ test('a template that lacks agents the machine has says which, and what the mach
   assert.equal(vmAgentsLine({ ...limits, agents: ['claude'] }), '')
   assert.equal(vmAgentsLine({ ...limits, lacks: ['codex', 'opencode', 'copilot'] }), 'The template lacks Codex, OpenCode and GitHub Copilot, which this machine has.')
   assert.equal(vmAgentsLine({ ...limits, lacks: ['codex'], rebuilding: true }), 'Adding Codex to the template now. A VM started before that is done does not have it.')
-  assert.equal(vmAgentsLine({ ...limits, rebuilding: true }), 'Making the template again.')
+  assert.equal(vmAgentsLine({ ...limits, rebuilding: true }), 'Making the template again. A VM started before that is done is made from the old one.')
+  assert.equal(vmAgentsLine({ ...limits, rebuildFailed: 'The template could not be made again: KVM is off.' }), 'New VMs are made from the template it already has.')
   assert.equal(vmHostDetail({ ...limits, agents: ['claude', 'codex'] }), 'Up to 2 VMs at once, each with 2 CPUs, 4 GiB of memory and a disk of up to 20 GiB. Its template has Claude Code and Codex.')
 })
 
@@ -187,4 +209,25 @@ test('projects on microVMs are left out of the project choices', () => {
   const projects = [{ id: 'p1', host: 'studio' }, { id: 'p2', host: 'vm-1', onVm: true }, { id: 'p3', host: 'vm-2' }]
   assert.deepEqual(withoutVMProjects(projects).map(p => p.id), ['p1', 'p3'])
   assert.deepEqual(withoutVMProjects([]), [])
+})
+
+test('how many VM places are taken is said before a start, and a full machine says what to do', () => {
+  assert.equal(vmUse(limits), undefined)
+  assert.equal(vmUse({ ...limits, running: 1, missing: ['KVM is off.'] }), undefined)
+  assert.deepEqual(vmUse({ ...limits, running: 0 }), { running: 0, max: 2, full: false })
+  const of = running => at({ ...able, vmHost: { ...able.vmHost, running } })
+  assert.equal(at(able).use, undefined)
+  assert.deepEqual(of(1).use, { text: '1 of 2 reet microVMs running on studio.', full: false })
+  assert.deepEqual(of(2).use, { text: 'studio is running 2 of 2 reet microVMs, so another cannot start. End one, or raise the limit on Machines.', full: true })
+  // The count can be seconds old, so the choice stays offered.
+  assert.equal(of(2).offer, true)
+  assert.equal(vmFullLine('studio', { ...limits, running: 1 }), '')
+  assert.match(vmFullLine('studio', { ...limits, running: 1 }, 2), /so 2 more cannot start/)
+})
+
+test('only the limits that were changed are sent, with memory in MiB', () => {
+  const was = vmLimitsForm({ ...limits, memoryMiB: 1000 })
+  assert.deepEqual(vmLimitsChanged(was, { ...was }), {})
+  assert.deepEqual(vmLimitsChanged(was, { ...was, maxVMs: 4 }), { maxVMs: 4 })
+  assert.deepEqual(vmLimitsChanged(was, { ...was, memoryGiB: 1.5 }), { memoryMiB: 1536 })
 })

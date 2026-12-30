@@ -32,8 +32,7 @@ export type RackMeasure = 'installs' | 'week' | 'lists'
 
 export const RACK_MEASURES: Record<RackMeasure, string> = { installs: 'All time', week: 'This week', lists: 'In lists' }
 
-/** The measures some skill has a figure for, in the order the rack offers them. Lists always counts: a skill is only
- *  here because a public list holds it. */
+/** The measures some skill has a figure for, in the order the rack offers them. Built-ins may have no public lists. */
 export function rackMeasures(skills: ListSkill[]): RackMeasure[] {
   const out: RackMeasure[] = []
   if (skills.some((s) => s.installs > 0)) out.push('installs')
@@ -43,7 +42,7 @@ export function rackMeasures(skills: ListSkill[]): RackMeasure[] {
 }
 
 export function measureOf(skill: ListSkill, measure: RackMeasure): number {
-  return measure === 'installs' ? skill.installs : measure === 'week' ? skill.installsWeek : skill.listCount ?? 1
+  return measure === 'installs' ? skill.installs : measure === 'week' ? skill.installsWeek : skill.listCount ?? (skill.builtin ? 0 : 1)
 }
 
 /** Highest first; a tie keeps the order the API sent. */
@@ -63,6 +62,7 @@ export function ribbonLength(value: number, least: number, most: number, short: 
 export function measureFigure(skill: ListSkill, measure: RackMeasure): string {
   const n = measureOf(skill, measure)
   if (measure === 'lists') return `${n} ${n === 1 ? 'list' : 'lists'}`
+  if (skill.builtin && !n) return '·'
   if (measure === 'week') return n.toLocaleString('en-GB')
   return n >= 1e6 ? `${(n / 1e6).toFixed(1).replace(/\.0$/, '')}M` : n >= 1e3 ? `${(n / 1e3).toFixed(1).replace(/\.0$/, '')}k` : String(n)
 }
@@ -72,5 +72,6 @@ export function measureWords(skill: ListSkill, measure: RackMeasure): string {
   const n = measureOf(skill, measure)
   const num = n.toLocaleString('en-GB')
   if (measure === 'lists') return `in ${num} public ${n === 1 ? 'list' : 'lists'}`
+  if (skill.builtin && !n) return 'Install count unavailable'
   return `${num} ${n === 1 ? 'install' : 'installs'}${measure === 'week' ? ' this week' : ''}`
 }

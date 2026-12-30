@@ -127,7 +127,7 @@ func (s *server) pushStatus(w http.ResponseWriter, r *http.Request) {
 	}
 	devices, err := s.st.PushSubscriptionsFor(uid)
 	if err != nil {
-		writeErr(w, http.StatusInternalServerError, err.Error())
+		writeFault(w, "could not read your devices", err)
 		return
 	}
 	out.Available, out.PublicKey, out.Devices = true, keys.Public, devices
@@ -189,7 +189,7 @@ func (s *server) pushSubscribe(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err != nil {
-		writeErr(w, http.StatusInternalServerError, err.Error())
+		writeFault(w, "could not change your devices", err)
 		return
 	}
 	writeJSON(w, http.StatusOK, device)
@@ -214,7 +214,7 @@ func (s *server) pushUnsubscribe(w http.ResponseWriter, r *http.Request) {
 	}
 	removed, err := s.st.DeletePushSubscription(uid, in.Endpoint, in.ID)
 	if err != nil {
-		writeErr(w, http.StatusInternalServerError, err.Error())
+		writeFault(w, "could not change your devices", err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]bool{"removed": removed})
@@ -229,7 +229,7 @@ func (s *server) pushTest(w http.ResponseWriter, r *http.Request) {
 	}
 	devices, err := s.st.PushSubscriptionsFor(uid)
 	if err != nil {
-		writeErr(w, http.StatusInternalServerError, err.Error())
+		writeFault(w, "could not read your devices", err)
 		return
 	}
 	if len(devices) == 0 {
@@ -270,7 +270,7 @@ func (s *server) pushPending(w http.ResponseWriter, r *http.Request) {
 	if endpoint := r.Header.Get("X-Reet-Push-Endpoint"); endpoint != "" {
 		devices, err := s.st.PushSubscriptionsFor(uid)
 		if err != nil {
-			writeErr(w, http.StatusInternalServerError, err.Error())
+			writeFault(w, "could not read your devices", err)
 			return
 		}
 		mine := false
@@ -296,7 +296,7 @@ func (s *server) pushPending(w http.ResponseWriter, r *http.Request) {
 	}
 	sessions, err := s.st.TerminalSessionsFor(uid)
 	if err != nil {
-		writeErr(w, http.StatusInternalServerError, err.Error())
+		writeFault(w, "could not read the sessions", err)
 		return
 	}
 	for _, item := range sessions {

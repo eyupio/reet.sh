@@ -209,7 +209,7 @@ func TestGafferOutcomeRoutesNeedTheOwningBrowserAndRemoteSessions(t *testing.T) 
 	if _, err := st.CreateAPIToken(1, "Outcome refusal test", auth.HashToken("synthetic-api-token")); err != nil {
 		t.Fatal(err)
 	}
-	for _, path := range []string{"/api/v2/gaffer/outcomes", "/api/v2/gaffer/outcomes/" + strings.Repeat("a", 32), "/api/v2/gaffer/outcomes/" + strings.Repeat("a", 32) + "/history"} {
+	for _, path := range []string{"/api/v2/gaffer/outcomes", "/api/v2/gaffer/outcomes/" + strings.Repeat("a", 32), "/api/v2/gaffer/outcomes/" + strings.Repeat("a", 32) + "/history", "/api/v2/gaffer/outcomes/" + strings.Repeat("a", 32) + "/deliveries"} {
 		if code, _ := gafferClient(t, &http.Client{}, srv, "GET", path, "", "Authorization", "Bearer synthetic-api-token"); code != 403 {
 			t.Fatalf("API token read of %s: %d", path, code)
 		}
@@ -235,7 +235,7 @@ func TestGafferOutcomeRoutesNeedTheOwningBrowserAndRemoteSessions(t *testing.T) 
 		t.Fatalf("remote sessions off: %d %s", code, body)
 	}
 	code, body := gafferClient(t, owner, srv, "GET", "/api/v2/gaffer/outcomes", "")
-	if code != 200 || strings.TrimSpace(body) != `{"outcomes":[],"queuePaused":false}` {
+	if code != 200 || strings.TrimSpace(body) != `{"outcomes":[],"queuePaused":false,"yoloAllowed":false}` {
 		t.Fatalf("list: %d %s", code, body)
 	}
 	// Pausing the queue is the owning browser's, and says which way.
@@ -314,7 +314,7 @@ func TestGafferOutcomeRoutesNeedTheOwningBrowserAndRemoteSessions(t *testing.T) 
 	if code, _ := gafferClient(t, owner, srv, "POST", base+"/yolo", `{"revision":1,"on":true}`); code != 400 {
 		t.Fatalf("YOLO without confirmation: %d", code)
 	}
-	if code, _ := gafferClient(t, owner, srv, "POST", base+"/yolo", `{"revision":1,"on":true,"confirmed":true}`); code != 403 {
+	if code, _ := gafferClient(t, owner, srv, "POST", base+"/yolo", `{"revision":1,"on":true,"confirmed":true,"merge":true}`); code != 403 {
 		t.Fatalf("YOLO while the account does not allow it: %d", code)
 	}
 	if code, _ := gafferClient(t, owner, srv, "POST", base+"/yolo", `{"revision":1,"on":false}`); code != 404 {

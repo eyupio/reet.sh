@@ -584,6 +584,30 @@ func TestListIndexExaminesAtMostTwoHundredSkills(t *testing.T) {
 	}
 }
 
+// A list hands out the built-in, as its own page does, not an older copy its author published under the same name.
+func TestListIndexServesABuiltinAsItsOwnPageDoes(t *testing.T) {
+	e := newListIndexEnv(t)
+	owner, err := e.st.CreateUser("eyupio@example.com", "eyupio", "member", "hash")
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.st.CreateAPIToken(owner.ID, "test", auth.HashToken("token-eyupio"))
+	if err := e.st.ClaimPublishingUsername(owner.ID, "eyupio"); err != nil {
+		t.Fatal(err)
+	}
+	e.publish("eyupio", "reet-unslop", "An older copy.", map[string][]byte{"old.md": []byte("old")})
+	list := e.newList("public")
+	e.add(list.ID, e.srv.URL+"/eyupio/reet-unslop")
+	base := "/l/" + list.Slug + "/.well-known/agent-skills/"
+	for _, path := range []string{"index.json", "reet-unslop/SKILL.md", "reet-unslop/references/refs/meadow-3d.webp", "reet-unslop/old.md"} {
+		code, body, _ := e.get(base + path)
+		wantCode, want, _ := e.get("/eyupio/reet-unslop/.well-known/agent-skills/" + path)
+		if code != wantCode || code == 200 && body != want {
+			t.Errorf("%s: %d with %d bytes, the skill's own is %d with %d", path, code, len(body), wantCode, len(want))
+		}
+	}
+}
+
 // A skill on a list is added from its own page, whose index names its executable files; the list's index says the
 // same, so a copy made through the list address keeps its scripts runnable, and a skill with none names none.
 func TestListIndexNamesTheExecutableFiles(t *testing.T) {

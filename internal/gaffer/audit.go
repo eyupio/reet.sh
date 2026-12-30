@@ -80,24 +80,33 @@ func (s *Service) auditPipeline(o store.GafferOutcome, key string) {
 		case "following":
 			action = "gaffer-stage-started"
 		case "delivery_review":
+			if row.GafferUntil > 0 {
+				return // Gaffer's to decide: verifyDecides logs it once it is the person's.
+			}
 			action = "gaffer-pipeline-waiting-delivery"
 		case "ready_to_merge":
 			action = "gaffer-pipeline-waiting-merge"
 		case "done":
 			action = "gaffer-pipeline-done"
-		case "unfollowed", "failed":
+		case "unfollowed", "failed", "cancelled":
 			action = "gaffer-pipeline-stopped"
 		default:
 			return
 		}
 		detail := map[string]any{"outcome": o.ID, "pipeline": key, "state": row.State, "reason": row.Note}
 		if row.Stage < len(row.Stages) {
-			detail["stage"] = row.Stages[row.Stage].Label()
+			detail["stage"], detail["index"] = row.Stages[row.Stage].Label(), row.Stage
+		}
+		if row.State == "done" {
+			// The outcome may be gone when its figures are read.
+			detail["title"] = row.Title
 		}
 		if row.SessionID != "" && row.State != "done" {
 			detail["session"] = row.SessionID
 		}
+		s.accepting.Lock() // An acceptance written before this step is logged before it.
 		s.audit(o.OwnerID, action, detail)
+		s.accepting.Unlock()
 		return
 	}
 }

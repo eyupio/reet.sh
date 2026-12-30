@@ -68,7 +68,7 @@
   .line p { flex: 1; min-width: 0; }
   strong { color: var(--ink); font-weight: 600; }
   .show { flex: none; align-self: stretch; margin-right: -8px; padding: 0 8px; border: 0; border-radius: 6px; background: none; color: var(--accent-text); font: inherit; font-weight: 600; text-decoration: underline; cursor: pointer; }
-  .show:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+  .show:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
   .steps { padding: 7px 0 11px; }
   .lost { display: grid; gap: 8px; justify-items: start; margin: 0 -7px; padding: 12px; border-radius: 10px; background: color-mix(in srgb, var(--bad) 10%, var(--card)); }
   .why { color: var(--ink); font-weight: 600; }

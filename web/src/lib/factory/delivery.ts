@@ -176,24 +176,21 @@ export function attemptIds(): { idFor: (signature: string) => string; clear: () 
   }
 }
 
-/** "criterion 2" or "criteria 1, 3 and 4", as the server writes them. */
-function criteriaNamed(numbers: number[]): string {
-  if (numbers.length === 1) return `criterion ${numbers[0]}`
-  return `criteria ${numbers.slice(0, -1).join(', ')} and ${numbers[numbers.length - 1]}`
-}
-
-/** Why the delivery cannot be accepted yet, or '': a criterion with no evidence for the commit in hand is not accepted,
- *  as the server refuses it too. Evidence of an earlier commit does not count. */
-export function acceptBlocker(review: Pick<DeliveryReview, 'criteria' | 'policyAgainst' | 'canOverride'>): string {
-  const bare = review.criteria.flatMap((item, at) => (item.evidence ?? []).some(ev => !ev.historical) ? [] : [at + 1])
-  if (bare.length) return `Add evidence for ${criteriaNamed(bare)} before accepting: a note on what you checked is enough.`
+/** Why the delivery cannot be accepted yet, or ''. A criterion with no evidence does not block it: acceptConfirm names it. */
+export function acceptBlocker(review: Pick<DeliveryReview, 'policyAgainst' | 'canOverride'>): string {
   return review.canOverride ? '' : policyLine(review)
 }
 
 /** Why Gaffer left the decision to the person after the verify stage, from the pipeline's note, or ''. */
 export function verifyStopped(note: string | undefined): string {
   const text = (note ?? '').trim()
-  return text.startsWith('Delivery review. ') && /the verify stage/i.test(text) ? text.slice('Delivery review. '.length) : ''
+  return /^Delivery review\. (The|Every criterion passed in the) verify stage/.test(text) ? text.slice('Delivery review. '.length) : ''
+}
+/** Why a delivery came back for review, from the pipeline's note, or '' when it only waits for its first decision or the
+ *  page says it elsewhere (work changed after it was accepted, the verify stage's own reasons). */
+export function cameBackWhy(note: string | undefined): string {
+  const text = (note ?? '').trim()
+  return text.startsWith('Delivery review. ') && !/^Delivery review\. The work (is ready|changed after)/.test(text) && !verifyStopped(text) ? text.slice('Delivery review. '.length) : ''
 }
 
 /** Whether a recorded decision was Gaffer's own, taken on its verify stage's evidence. */

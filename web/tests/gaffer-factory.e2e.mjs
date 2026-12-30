@@ -19,11 +19,11 @@ const st=(kind,tool,model,state,extra={})=>({kind,tool,model,state,requestId:'r'
 const kinds=['plan','design','code','review','test','pr','babysit','merge']
 const line=(doneUpTo,cur)=>kinds.map((k,i)=>st(k,['plan','design','review'].includes(k)?'claude':['code','test'].includes(k)?'codex':'claude',['plan','design','review'].includes(k)?'opus':['code','test'].includes(k)?'':'haiku',i<doneUpTo?'done':i===doneUpTo&&cur?'running':'pending',i<doneUpTo?{summary:'Handed over.'}:{}))
 const outcomes=[{id:'e'.repeat(32),revision:5,objective:'Ship CSV export for billing: an endpoint, a button and tests.',state:'settled',note:'',agentId:'a1',projectId:'p1',projectName:'billing',dir:'/work/billing',tool:'claude',providerId:pid,maxReviews:12,hours:24,createdAt:now-7200000,updatedAt:now,sessions:[
- {key:'a',title:'Export API',prompt:'p',state:'following',note:'The review stage is under way.',sessionId:'s1',conversationId:'1'.repeat(32),updatedAt:now,stage:3,stages:line(3,true).map(s=>s.kind==='code'?{...s,tier:'heavy',tierWhy:'The export reads the billing ledger while it is being written.'}:s.kind==='merge'?{...s,tier:'light'}:s)},
+ {key:'a',title:'Export API',prompt:'p',state:'following',note:'The review stage is under way.',sessionId:'s1',conversationId:'1'.repeat(32),updatedAt:now,stage:3,stages:line(3,true).map(s=>s.kind==='code'?{...s,tier:'heavy',tierWhy:'The export reads the billing ledger while it is being written.',tierHeld:'Not moved up to heavy when it was sent back, because its machine could not run Codex, that tier’s agent.'}:s.kind==='merge'?{...s,tier:'light'}:s)},
  {key:'b',title:'Export button',prompt:'p',state:'following',note:'The code stage is under way.',sessionId:'s2',conversationId:'2'.repeat(32),updatedAt:now,stage:2,stages:line(2,true)},
  {key:'c',title:'Export docs',prompt:'p',state:'ready_to_merge',note:'Ready to merge. Nothing merges until you approve it.',sessionId:'s3',conversationId:'3'.repeat(32),updatedAt:now,stage:7,stages:line(7,false)},
 ]},{id:'d'.repeat(32),revision:2,objective:'Fix the flaky importer test.',state:'settled',note:'',agentId:'a1',projectId:'p1',projectName:'importer',dir:'/work/importer',tool:'claude',providerId:pid,maxReviews:12,hours:24,createdAt:now-86400000,updatedAt:now,sessions:[
- {key:'a',title:'Importer retry',prompt:'p',state:'done',note:'Every stage is done. Check the result; only you mark the work complete.',sessionId:'s4',conversationId:'4'.repeat(32),updatedAt:now,stage:3,autoMerge:true,stages:['code','test','pr','merge'].map(k=>st(k,'claude','','done',{summary:'ok'}))},
+ {key:'a',title:'Importer retry',prompt:'p',state:'done',note:'Every stage is done. Check the result; only you mark the work complete.',sessionId:'s4',conversationId:'4'.repeat(32),updatedAt:now,stage:3,autoMerge:true,stages:['code','test','pr','merge'].map(k=>st(k,'claude','','done',{summary:k==='pr'?'Opened https://github.com/acme/importer/pull/31.':'ok'}))},
 ]}]
 const goals=[goal('1'.repeat(32),'s1','Export API','active',false,'The endpoint and its tests are committed. The review found one missing error case and is fixing it.'),goal('2'.repeat(32),'s2','Export button','needs_user',true,'The button is in, but the design leaves the empty state open. Which of the two do you want?'),goal('5'.repeat(32),'s5','Login tokens','active',false,'Checks are green.')]
 // A session the person started and asked Gaffer to look after names no outcome.
@@ -65,6 +65,8 @@ const routesFor=box=>({'/api/v2/gaffer/crew':savedCrew,'/api/v2/machines/a1/acco
    {name:'lint',state:'SUCCESS',url:'https://github.com/eyupio/reet.sh/actions/runs/1/job/4',startedAt:now-7*60000,completedAt:now-3*60000},
   ]}},
  [`/api/v2/gaffer/outcomes/${'e'.repeat(32)}/history`]:{events:story},
+ // What the finished importer pipeline took: one of its three agents reported no cost.
+ [`/api/v2/gaffer/outcomes/${'d'.repeat(32)}/deliveries`]:{deliveries:[{outcome:'d'.repeat(32),pipeline:'a',title:'Importer retry',finishedAt:now-86400000,tookMs:100*60000,waitedMs:35*60000,waits:3,sentBack:{you:1,agent:0,gaffer:0,gate:1},usage:{sessions:3,tokensFrom:3,inputTokens:9000,outputTokens:800,cachedTokens:0,costFrom:2,costs:[{currency:'USD',micros:1230000}]}}]},
  [`/api/v2/gaffer/outcomes/${'e'.repeat(32)}/automation`]:request=>{const input=request.postDataJSON();box.who.push(input.on);outcomes[0].automation=input.on;return outcomes[0]},
  [`/api/v2/gaffer/outcomes/${'e'.repeat(32)}/sessions/c/merge`]:request=>{const body=request.postDataJSON();box.merges.push(body);const o=outcomes[0],piece=o.sessions[2];if(box.loseMerge){box.loseMerge--;return{status:502,json:{error:'Bad gateway'}}}Object.assign(piece,{state:'following',mergeApproved:true,note:'The merge stage is under way.'});piece.stages[7].state='running';o.revision++;return o},
  [`/api/v2/gaffer/outcomes/${'e'.repeat(32)}/sessions/b/advance`]:request=>{box.moved.push(request.postDataJSON());const o=outcomes[0],piece=o.sessions[1];piece.stages[piece.stage].state='done';piece.stage++;piece.stages[piece.stage].state='running';piece.note='The review stage is under way.';o.revision++;return o},
@@ -75,7 +77,7 @@ const routesFor=box=>({'/api/v2/gaffer/crew':savedCrew,'/api/v2/machines/a1/acco
  [`/api/v2/gaffer/outcomes/${'e'.repeat(32)}/sessions`]:request=>{const input=request.postDataJSON();box.added.push(input);const o=outcomes[0];o.revision++;o.report.proposals=[];for(const item of input.sessions)o.sessions.push({key:'z',title:item.title,prompt:item.prompt,state:'waiting',note:'Waiting its turn.',updatedAt:now,stage:0,stages:item.stages.map(x=>st(x.kind,'claude','','pending'))});o.state='starting';return o},
  [`/api/v2/gaffer/outcomes/${'d'.repeat(32)}/sessions/b/retry`]:request=>{box.retries.push(request.postDataJSON());const piece=outcomes[1].sessions[1];Object.assign(piece,{state:'waiting',note:'Waiting its turn.'});outcomes[1].revision++;return outcomes[1]}})
 
-const watch=(w,box)=>w.page.on('request',r=>{if(new URL(r.url()).pathname.startsWith('/api/')&&new URL(r.url()).pathname!=='/api/v2/skill-buddy/recommendations'&&r.method()!=='GET')box.writes.push(`${r.method()} ${new URL(r.url()).pathname}`)})
+const watch=(w,box)=>w.page.on('request',r=>{if(new URL(r.url()).pathname.endsWith('/deliveries'))box.figures=(box.figures||0)+1;if(new URL(r.url()).pathname==='/api/v2/gaffer/outcomes'&&r.method()==='GET')box.outcomes=(box.outcomes||0)+1;if(new URL(r.url()).pathname.startsWith('/api/')&&new URL(r.url()).pathname!=='/api/v2/skill-buddy/recommendations'&&r.method()!=='GET')box.writes.push(`${r.method()} ${new URL(r.url()).pathname}`)})
 try {
   for(const [width,theme] of [[1440,'light'],[390,'light'],[1440,'dark']]){
     const box={writes:[],merges:[],reviews:[],added:[],retries:[],moved:[],modes:[],told:[],back:[],who:[]}
@@ -270,6 +272,7 @@ try {
       await pickStage(2)
       const coded=api.getByRole('region',{name:'Code stage',exact:true})
       await expect(coded).toContainText('Heavy stage');await expect(coded).toContainText('Gaffer’s assessment: The export reads the billing ledger while it is being written.')
+      await expect(coded).toContainText('Not moved up to heavy when it was sent back, because its machine could not run Codex, that tier’s agent.')
       await pickStage(7)
       const later=api.getByRole('region',{name:'Merge stage',exact:true})
       await expect(later).toContainText('Light stage');await expect(later).toContainText('will do this stage');await expect(later).not.toContainText('Gaffer’s assessment')
@@ -284,6 +287,18 @@ try {
       // A finished pipeline that was allowed to merge says so.
       const finished=await choose('Finished or stopped','Importer retry','Finished')
       await expect(finished).toContainText('Finished');await expect(await row(finished,'Settings for this outcome')).toContainText('By itself when green')
+      // Its pull request is linked beside Check the result, from the handover when its machine says nothing of one.
+      await expect(finished.locator('p.note').getByRole('link',{name:'Open pull request acme/importer#31 (opens GitHub in a new tab)',exact:true})).toHaveAttribute('href','https://github.com/acme/importer/pull/31')
+      // What it took is read when its usage is opened, and says what its agents did not report.
+      const spent=await row(finished,'Usage and budget'),figures=spent.getByLabel('What it took',{exact:true})
+      await expect(figures).toContainText('1 h 40 min');await expect(figures).toContainText('35 min, over 3 waits');await expect(figures).toContainText('Twice, 1 by you and 1 by the merge check')
+      await expect(figures).toContainText('US$1.23, from 2 of 3 sessions. No cost is held for the rest')
+      if(process.env.REET_SHOTS){await spent.scrollIntoViewIfNeeded();await page.screenshot({path:`${process.env.REET_SHOTS}/figures-${width}-${theme}.png`})}
+      // The page reads its outcomes again every few seconds, and the figures stay as they are.
+      const figureReads=box.figures,outcomeReads=box.outcomes
+      await expect.poll(()=>box.outcomes,{timeout:15000}).toBeGreaterThan(outcomeReads+1)
+      expect(box.figures).toBe(figureReads);await expect(figures).toBeVisible()
+      await spent.locator('summary').click()
       // A pipeline's own goal is not listed again among the other sessions; a session started by hand is.
       await toList()
       const othersHead=page.getByRole('button',{name:/^Other sessions/})
@@ -400,9 +415,14 @@ try {
       await expect(add.getByRole('group',{name:'Standard crew for Changelog entry',exact:true})).not.toContainText('Backup from your crew')
       expect(await add.evaluate(el=>el.scrollWidth<=el.clientWidth)).toBe(true)
       await add.screenshot({path:`${shots}/gaffer-factory-add-${width}-${theme}.png`})
+      // Criteria add the Verify stage: the dialog names it, counts it and sends it on its own Heavy worker.
+      await add.getByRole('button',{name:'Add a criterion',exact:true}).click()
+      await add.getByRole('textbox',{name:'Criterion 1 for Changelog entry',exact:true}).fill('The entry names CSV export')
+      await expect(add.getByRole('group',{name:'Changelog entry',exact:true})).toContainText('Code → PR → Verify')
+      await expect(add.getByText('3 stages, each in an agent session of its own. Your criteria add the Verify stage.',{exact:true})).toBeVisible()
       await add.getByRole('button',{name:'Add pipeline',exact:true}).click()
       await expect(page.getByRole('status').filter({hasText:'Added'})).toHaveText('Added “Changelog entry”. The controller is starting it.')
-      expect(box.added).toEqual([{revision:7,confirmed:true,sessions:[{title:'Changelog entry',prompt:'Add a changelog entry for CSV export. Do not merge.',stages:[{kind:'code',tool:'codex',model:'gpt-5-codex',effort:'low',tier:'standard'},{kind:'pr',tool:'claude',model:'',effort:'low',tier:'light',backup:{tool:'codex',model:'gpt-small'}}]}]}])
+      expect(box.added).toEqual([{revision:7,confirmed:true,sessions:[{title:'Changelog entry',prompt:'Add a changelog entry for CSV export. Do not merge.',criteria:['The entry names CSV export'],stages:[{kind:'code',tool:'codex',model:'gpt-5-codex',effort:'low',tier:'standard'},{kind:'pr',tool:'claude',model:'',effort:'low',tier:'light',backup:{tool:'codex',model:'gpt-small'}},{kind:'verify',tool:'codex',model:'gpt-5-codex',effort:'low',tier:'heavy'}]}]}])
       await expect(reported).toContainText('pipeline 2 of 4');await expect(report.getByRole('list',{name:'Proposed pipelines',exact:true})).toHaveCount(0)
       await expect((await row(reported,'Usage and budget')).getByLabel('This outcome so far',{exact:true})).toContainText('Gaffer tokens4,884')
       expect(box.reviews).toEqual([{revision:6}])
@@ -570,6 +590,8 @@ try {
     const box={writes:[],merges:[],reviews:[],added:[],retries:[],moved:[],modes:[],told:[],back:[],who:[]}
     const done=(id,title)=>({...structuredClone(outcomes[1]),id:id.repeat(32),objective:`Tidy ${title}.`,sessions:[{...structuredClone(outcomes[1].sessions[0]),title}]})
     const list=[structuredClone(outcomes[0]),done('c','Importer logs'),done('b','Importer docs'),done('9','Importer tests')]
+    // One nothing follows whose worker still runs waits for the person: it is not among the finished ones.
+    const left=done('8','Importer cache');Object.assign(left.sessions[0],{state:'unfollowed',sessionId:'s8',sessionState:'running'});list.push(left)
     const routes={...routesFor(box),'/api/v2/gaffer/outcomes':()=>({outcomes:list})}
     for(const record of list.slice(1))routes[`/api/v2/gaffer/outcomes/${record.id}/archive`]=()=>{box.writes.push(`archive ${record.id[0]}`);record.archivedAt=now;record.revision++;return record}
     const w=await openWorkspace(browser,{width:390,height:844,terminalMachines:machines,routes})
@@ -592,6 +614,61 @@ try {
       await expect(page.getByRole('status').filter({hasText:'Archived 2 finished outcomes.'})).toBeVisible()
       expect(box.writes).toEqual(['archive c','archive b','archive 9'])
       await expect(finished.locator('article.item')).toHaveCount(0)
+    } finally { await w.context.close() }
+  }
+  // A pipeline whose later stage could not start waits for the person: it is counted, keeps the pull request it opened, and
+  // holds its outcome back from "Archive all" until it is put away itself. One the person stopped is finished.
+  for(const [width,theme] of [[1440,'light'],[390,'dark']]){
+    const wide=width>=1100,box={writes:[],checks:0},note='The merge stage was not started: That agent isn’t installed on that machine.',pr='https://github.com/acme/importer/pull/31'
+    const run=(id,title,extra)=>({...structuredClone(outcomes[1]),id:id.repeat(32),objective:`Tidy ${title}.`,sessions:[{...structuredClone(outcomes[1].sessions[0]),title,...extra}]})
+    const held=stages=>({state:'unfollowed',note,sessionId:'',conversationId:'',stage:3,stages:[...structuredClone(outcomes[1].sessions[0].stages.slice(0,3)),st('merge','claude','','pending')],...stages})
+    const refused=run('8','Importer cache',held()),put=run('9','Importer logs'),plain=run('b','Importer docs')
+    put.sessions.push({...structuredClone(refused.sessions[0]),key:'b',title:'Importer notes',archivedAt:now})
+    const unsure=run('c','Importer tests',held({unsureRequest:'q',note:'reet cannot tell whether it started.'})),merge=run('7','Importer totals',{...held(),state:'ready_to_merge',note:'Ready to merge. Nothing merges until you approve it.',sessionId:'s4'})
+    const list=[refused,put,plain,unsure,merge],health={serverNow:now,machines:[{agentId:'a1',host:'workshop',state:'connected'}]}
+    const routes={...routesFor(box),'/api/v2/gaffer/outcomes':()=>({outcomes:list}),'/api/v2/machines/health':()=>health,
+      // The launch was refused after its outcome was stopped, and so was the merge once it was approved.
+      [`/api/v2/gaffer/outcomes/${unsure.id}/sessions/a/check`]:()=>{box.checks++;Object.assign(unsure.sessions[0],{state:'cancelled',unsureRequest:undefined,note:'The machine started no session from that launch.'});unsure.state='stopped';unsure.revision++;return unsure},
+      [`/api/v2/gaffer/outcomes/${merge.id}/sessions/a/merge`]:()=>{Object.assign(merge.sessions[0],{state:'advancing',mergeApproved:true,note:'You approved the merge.'});merge.revision++;return structuredClone(merge)}}
+    for(const record of list)routes[`/api/v2/gaffer/outcomes/${record.id}/archive`]=()=>{box.writes.push(record.id[0]);record.archivedAt=now;record.revision++;return record}
+    const w=await openWorkspace(browser,{width,height:width<500?844:1100,theme,touch:!wide,terminalMachines:machines,routes})
+    try {
+      const page=w.page,status=page.getByRole('status'),bar=page.getByRole('group',{name:'What do you want to do?',exact:true}),waits=page.getByRole('region',{name:'What is waiting',exact:true})
+      const card=page.locator(`#pipeline-${refused.id}-a`),link=waits.getByRole('link',{name:/^Open pull request acme\/importer#31/})
+      await page.goto(base+'/factory')
+      await expect(page.getByRole('region',{name:'Waiting for you',exact:true}).locator('[id^="pipeline-"]')).toHaveCount(3)
+      await expect(card).toContainText('Failed')
+      // Beside the detail the list leaves the reason and the button to it.
+      if(!wide){await expect(card).toContainText(note);await expect(card.getByRole('button',{name:'Try again',exact:true})).toBeVisible()}
+      else await expect(page.getByRole('complementary',{name:'Projects'})).toContainText('3 waiting · 0 working')
+      expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(width)
+      await page.screenshot({path:`${shots}/refused-list-${width}-${theme}.png`,fullPage:true})
+      await page.getByRole('button',{name:/^Finished or stopped/}).click()
+      await page.getByRole('button',{name:'Archive all 2 finished outcomes',exact:true}).click()
+      await expect(status.filter({hasText:'Archived 2 finished outcomes.'})).toBeVisible();expect(box.writes).toEqual(['9','b'])
+      await expect(card).toBeVisible()
+      // Its pull request is one press away, whether its machine is there or not.
+      await page.goto(`${base}/factory?pipeline=${refused.id}.a`)
+      await expect(waits).toContainText(note);await expect(link).toHaveAttribute('href',pr);await expect(bar.getByRole('button',{name:'Try again',exact:true})).toBeVisible()
+      // One filled button: the way on, not the way to put it away.
+      await expect(page.getByRole('group',{name:'What do you want to do?',exact:true}).locator('button.primary')).toHaveText('Try again')
+      await page.screenshot({path:`${shots}/refused-detail-${width}-${theme}.png`,fullPage:true})
+      health.machines[0].state='disconnected';await page.reload()
+      await expect(waits).toContainText('workshop is not connected');await expect(link).toHaveAttribute('href',pr)
+      health.machines[0].state='connected'
+      // A check that finds nothing started does not say that it did.
+      await page.goto(`${base}/factory?pipeline=${unsure.id}.a`)
+      await bar.getByRole('button',{name:'Check the machine',exact:true}).click()
+      await expect(status.filter({hasText:'“Importer tests”'})).toHaveText('“Importer tests”: The machine started no session from that launch.');expect(box.checks).toBe(1)
+      // What an approval said goes once the pipeline is stopped.
+      await page.goto(`${base}/factory?pipeline=${merge.id}.a`)
+      await bar.getByRole('button',{name:/^Approve the merge…/}).click()
+      await page.getByRole('dialog',{name:'Merge “Importer totals”?',exact:true}).getByRole('button',{name:'Approve merge',exact:true}).click()
+      const said=status.filter({hasText:'Merge approved for “Importer totals”.'});await expect(said).toBeVisible()
+      Object.assign(merge.sessions[0],{state:'cancelled',sessionId:'',note:'Not started: this outcome was stopped first.'});merge.state='stopped';merge.revision++
+      await page.evaluate(()=>document.dispatchEvent(new Event('visibilitychange')))
+      await expect(said).toHaveCount(0)
+      expect(w.errors).toEqual([])
     } finally { await w.context.close() }
   }
   // An outcome of four that is being started: one works, one's microVM is cloning, one waits for its turn to make one, and
@@ -1206,6 +1283,197 @@ try {
       await expect.poll(()=>box.starts.length).toBe(1)
       expect(box.starts[0].pathway).toBe('pw1')
       expect(box.starts[0].sessions[0].stageOverrides).toEqual([{index:0,tool:'codex',model:'gpt-5',effort:'low',skills:['library:go-tests']}])
+      expect(w.errors).toEqual([])
+    } finally { await w.context.close() }
+  }
+  // A project that does not allow YOLO: no run or stage of it can be put on YOLO, a stage it refused goes on asking the
+  // person, and Ask me is there throughout.
+  for(const [width,theme] of [[1440,'light'],[390,'dark']]){
+    const wide=width>=1100,y='7'.repeat(32),n='6'.repeat(32),plain='9'.repeat(32),rule='billing does not allow YOLO.'
+    const stop=what=>`${what}: billing does not allow YOLO. Set this stage to Ask me, then try again.`,code=(state,extra={})=>[st('code','claude','',state,extra),st('merge','claude','','pending')]
+    const run=(id,objective,yolo,rows)=>({...outcomes[0],id,revision:1,objective,yolo,automation:yolo,decisions:[],sessions:rows.map((row,i)=>({key:'abcd'[i],prompt:'p',updatedAt:now,stage:0,note:'The code stage is under way.',...row}))})
+    const held=run(y,'Export the billing ledger.',true,[
+      {title:'Ledger API',state:'failed',note:stop('Not started'),stages:code('pending')},
+      {title:'Ledger button',state:'unfollowed',stage:1,note:stop('The Merge stage was not started'),stages:[st('code','claude','','done'),st('merge','claude','','pending')]},
+      {title:'Ledger docs',state:'following',sessionId:'s1',conversationId:'1'.repeat(32),stages:code('running',{sessionId:'s1'})},
+      {title:'Ledger help',state:'failed',unsureRequest:'q',note:'Not sure it started.',stages:code('pending')}])
+    held.report={text:'Nothing covers the changelog.',at:now,model:'gaffer-model',usageReported:false,proposals:[{title:'Changelog entry',prompt:'Add it.',why:'Missing.',stages:['code','pr']}]}
+    const agents=run(n,'Tidy the billing page.',false,[{title:'Page tidy',state:'following',sessionId:'s2',conversationId:'2'.repeat(32),stages:code('running',{sessionId:'s2'})}])
+    Object.assign(agents,{controllerId:4,controllerName:'Orchestrator',approvalAsk:{reason:'The checks are slow.',at:now}})
+    const bare=run(plain,'Old billing run.',true,[{title:'One session',state:'failed',note:stop('Not started').replace('this stage','this run'),stages:[]}])
+    const records=[held,agents,bare],box={sent:[],refuse:1,open:false}
+    // What the page is shown of them, kept back while the test looks at a press before the list was read again.
+    let frozen=null
+    const changes=(o,name,act)=>[`/api/v2/gaffer/outcomes/${o.id}/${name}`,request=>{const body=request.postDataJSON();box.sent.push([name,body]);if(body.revision!==o.revision)return {status:409,json:{error:'That outcome changed. Reload it before trying again.'}};const answer=act(body);if(answer)return answer;o.revision++;return structuredClone(name.endsWith('mode')?{outcome:o,notSwitched:false}:name==='yolo'?{outcome:o,notSwitched:[]}:o)}]
+    const again=piece=>()=>{Object.assign(piece,{state:'waiting',note:'Waiting its turn.'})},moded=(piece,at)=>({mode})=>{if(mode)piece.stages[at].stageMode=mode;else delete piece.stages[at].stageMode}
+    const [api,button,docs]=held.sessions
+    const w=await openWorkspace(browser,{width,height:width<500?844:1100,theme,touch:width<500,terminalMachines:machines,routes:{...routesFor({}),
+      '/api/v2/settings/yolo':()=>({allowed:!box.open}),'/api/v2/folder-projects':()=>({projects:projects.map(p=>p.id==='p1'&&!box.open?{...p,noYolo:true}:p),savedWaiting:0}),
+      '/api/v2/gaffer/goals':{goals:[goals[1]],readAt:now},'/api/v2/gaffer/outcomes':()=>({outcomes:frozen??records}),
+      '/api/v2/terminal/sessions':{sessions:sessions.map(s=>s.id==='s2'?{...s,pendingPermission:{permissionId:'perm-1',title:'go test ./...',command:'go test ./...',queued:0}}:s)},
+      ...Object.fromEntries([
+        changes(held,'sessions/a/stages/0/mode',moded(api,0)),changes(held,'sessions/a/retry',()=>box.refuse-->0?{status:409,json:{error:'The Factory is busy. Try again.'}}:again(api)()),
+        changes(held,'sessions/b/stages/1/mode',moded(button,1)),changes(held,'sessions/b/retry',again(button)),
+        changes(held,'sessions/c/stages/0/mode',moded(docs,0)),changes(held,'yolo',({on})=>{held.yolo=on}),
+        changes(bare,'yolo',({on})=>{bare.yolo=on}),changes(bare,'sessions/a/retry',again(bare.sessions[0]))])}})
+    try {
+      const page=w.page,bar=page.getByRole('group',{name:'What do you want to do?',exact:true}),onAsk=page.getByRole('button',{name:'Continue on Ask me',exact:true})
+      const said=page.getByRole('status'),alarm=page.getByRole('alert'),shot=name=>page.screenshot({path:`${shots}/no-yolo-${name}-${width}-${theme}.png`,fullPage:true})
+      const fits=async()=>expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(width)
+      if(wide){
+        // Home's glance: a stage that follows the run's YOLO can be put on Ask me, and then not back.
+        await page.goto(base+'/')
+        // What waits there offers what can work, not a Try again that would be refused, and says when it changes more than the stage.
+        for(const [title,says] of [['Ledger API',''],['Ledger button','The merge then waits for you.'],['One session','This puts the whole run on Ask me first.']]){
+          const row=page.getByRole('article').filter({has:page.getByRole('heading',{name:title,exact:true})}),go=row.getByRole('button',{name:'Continue on Ask me',exact:true})
+          await expect(go).toBeVisible();await expect(go).toHaveAccessibleDescription(says);await expect(row.getByRole('button',{name:'Try again',exact:true})).toHaveCount(0)
+          if(says)await expect(row.getByText(says,{exact:true})).toBeVisible()
+        }
+        await page.getByRole('region',{name:'Factory, working without you',exact:true}).getByRole('link',{name:/^Ledger docs, /}).focus()
+        const glance=page.getByRole('group',{name:'Details for Ledger docs',exact:true}),modes=glance.getByRole('group',{name:/^Approvals for/})
+        await expect(glance).toContainText(rule);await expect(modes.getByRole('button',{name:'YOLO',exact:true})).toHaveCount(0)
+        await modes.getByRole('button',{name:'Ask me',exact:true}).press('Enter')
+        await expect(glance).toContainText('This stage asks you before it acts.')
+        for(const name of ['YOLO','Run mode']){const off=modes.getByRole('button',{name,exact:true});await expect(off).toBeDisabled();await expect(off).toHaveAccessibleDescription(rule)}
+        // The button that was pressed keeps the focus, and does nothing while YOLO is off.
+        await expect(modes.getByRole('button',{name:'YOLO',exact:true})).toBeFocused();await page.keyboard.press('Enter')
+        await shot('glance')
+        expect(box.sent.splice(0)).toEqual([['sessions/c/stages/0/mode',{revision:1,mode:'ask'}]])
+      }else{
+        docs.stages[0].stageMode='ask'
+        // On a phone the card itself offers what can work, not a Try again that would be refused.
+        await page.goto(base+'/factory')
+        const card=page.locator(`#pipeline-${y}-a`)
+        await expect(card.getByRole('button',{name:'Continue on Ask me',exact:true})).toBeVisible();await expect(card.getByRole('button',{name:'Try again',exact:true})).toHaveCount(0)
+        await expect(card.locator('.yolo')).toHaveText(/^Run mode: YOLO/)
+        await expect(page.getByRole('region',{name:'Waiting for you',exact:true}).locator(`#pipeline-${y}-b`).getByRole('button',{name:'Continue on Ask me',exact:true})).toHaveAccessibleDescription('The merge then waits for you.')
+        const whole=page.locator(`#pipeline-${plain}-a`),says='This puts the whole run on Ask me first.'
+        await expect(whole.getByRole('button',{name:'Continue on Ask me',exact:true})).toHaveAccessibleDescription(says);await expect(whole.getByText(says,{exact:true})).toBeVisible()
+        await fits();await shot('list')
+      }
+      // The stage's own panel: Ask me stays, YOLO and following a run that is on it do not.
+      await page.goto(`${base}/factory?pipeline=${y}.c`)
+      await page.getByRole('list',{name:'Choose a stage of Ledger docs',exact:true}).getByRole('button').first().click()
+      const panel=page.getByRole('region',{name:'Mode for this stage',exact:true})
+      await expect(panel.getByRole('button',{name:'Ask me',exact:true})).toBeEnabled();await expect(panel.getByText(rule,{exact:true})).toBeVisible()
+      for(const name of ['YOLO','Follow the run (YOLO)']){const off=panel.getByRole('button',{name,exact:true});await expect(off).toBeDisabled();await expect(off).toHaveAccessibleDescription(rule)}
+      await fits();await panel.scrollIntoViewIfNeeded();await shot('stage')
+      // Nothing is added to a run that is on YOLO there.
+      await page.goto(`${base}/factory?pipeline=${y}.c`)
+      await page.getByText('Gaffer’s report',{exact:true}).click();await page.getByRole('button',{name:'Add 1 pipeline',exact:true}).click()
+      const add=page.getByRole('dialog',{name:'Add “Changelog entry”?',exact:true})
+      await expect(add.getByRole('status')).toContainText(['billing does not allow YOLO, and this run is on it. Put the run on Ask me, then add them.']);await expect(add.getByRole('button',{name:'Add pipeline',exact:true})).toBeDisabled()
+      await shot('add');await add.getByRole('button',{name:'Cancel',exact:true}).click()
+      // A launch that may have started is checked, never started again on another mode.
+      await page.goto(`${base}/factory?pipeline=${y}.d`)
+      await expect(bar.getByRole('button',{name:'Check the machine',exact:true})).toBeVisible();await expect(onAsk).toHaveCount(0)
+      // The refused stage is put on Ask me, then tried again. When only the second step fails it says so, and pressed
+      // again before the page has read the change it only tries again.
+      await page.goto(`${base}/factory?pipeline=${y}.a`)
+      await expect(bar.getByRole('button',{name:'Continue on Ask me',exact:true})).toHaveClass(/primary/);await expect(bar.getByRole('button',{name:'Try again',exact:true})).not.toHaveClass(/primary/)
+      expect((await onAsk.boundingBox()).height).toBeGreaterThanOrEqual(44);await fits();await shot('refused')
+      const at=held.revision;frozen=structuredClone(records)
+      await onAsk.click()
+      await expect(alarm).toContainText('“Ledger API” now asks you at this stage. It was not tried again. The Factory is busy. Try again.');await shot('halfway')
+      await expect(onAsk).toBeEnabled();await onAsk.click()
+      await expect(said.filter({hasText:'Ledger API'})).toHaveText('“Ledger API” now asks you at this stage. Trying it again.')
+      expect(box.sent.splice(0)).toEqual([['sessions/a/stages/0/mode',{revision:at,mode:'ask'}],['sessions/a/retry',{revision:at+1}],['sessions/a/retry',{revision:at+1}]])
+      frozen=null
+      // A merge stage says that the merge then waits.
+      await page.goto(`${base}/factory?pipeline=${y}.b`)
+      await expect(onAsk).toHaveAccessibleDescription('The merge then waits for you.');await fits();await shot('merge')
+      const merges=held.revision;await onAsk.click()
+      await expect(said.filter({hasText:'Ledger button'})).toHaveText('“Ledger button” now asks you at this stage. The merge waits for you. Trying it again.')
+      expect(box.sent.splice(0)).toEqual([['sessions/b/stages/1/mode',{revision:merges,mode:'ask'}],['sessions/b/retry',{revision:merges+1}]])
+      // With no stages there is only the run's mode to change.
+      await page.goto(`${base}/factory?pipeline=${plain}.a`)
+      await expect(onAsk).toHaveAccessibleDescription('This puts the whole run on Ask me first.');await onAsk.click()
+      await expect(said.filter({hasText:'whole run'})).toHaveText('This whole run now asks you. Trying it again.')
+      expect(box.sent.splice(0)).toEqual([['yolo',{revision:1,on:false}],['sessions/a/retry',{revision:2}]])
+      // The run itself: Ask me can be chosen, and YOLO not again.
+      await page.goto(`${base}/factory?pipeline=${y}.c`)
+      const approvals=page.getByRole('radiogroup',{name:'Approvals',exact:true})
+      await approvals.getByRole('radio',{name:'Ask me',exact:true}).click();await expect(approvals.getByRole('radio',{name:'Ask me',exact:true})).toBeChecked()
+      await expect(approvals.getByRole('radio',{name:'YOLO',exact:true})).toBeDisabled();await expect(page.locator('.setting').filter({has:approvals})).toContainText(rule)
+      expect(box.sent.splice(0)).toMatchObject([['yolo',{on:false}]])
+      // On a run that asks, a merge stage with a YOLO of its own is set to ask too: following the run it could merge by itself.
+      Object.assign(button,{state:'unfollowed',autoMerge:true});button.stages[1].stageMode='yolo'
+      await page.goto(`${base}/factory?pipeline=${y}.b`)
+      await expect(onAsk).toHaveAccessibleDescription('The merge then waits for you.')
+      const own=held.revision;await onAsk.click()
+      await expect(said.filter({hasText:'Ledger button'})).toHaveText('“Ledger button” now asks you at this stage. The merge waits for you. Trying it again.')
+      expect(box.sent.splice(0)).toEqual([['sessions/b/stages/1/mode',{revision:own,mode:'ask'}],['sessions/b/retry',{revision:own+1}]])
+      // An agent's request can be declined, not approved, and its command is answered without the offer to switch.
+      await page.goto(`${base}/factory?pipeline=${n}.a`)
+      const asks=page.getByRole('group',{name:'Orchestrator asks you to approve YOLO',exact:true}),yes=asks.getByRole('button',{name:'Approve YOLO',exact:true})
+      await expect(yes).toBeDisabled();await expect(yes).toHaveAccessibleDescription(rule);await expect(asks.getByText(rule,{exact:true})).toBeVisible();await expect(asks.getByRole('button',{name:'Decline',exact:true})).toBeEnabled()
+      await expect(bar.getByRole('button',{name:'Allow once',exact:true})).toBeVisible();await expect(page.getByRole('button',{name:'Switch to YOLO…',exact:true})).toHaveCount(0)
+      // Taking control would not help, so that is not the reason given.
+      await expect(page.locator('.setting').filter({has:page.getByRole('radiogroup',{name:'Approvals',exact:true})})).toContainText(rule)
+      // Polled: the button fades to its disabled colours once the project is read.
+      await expect.poll(async()=>(await contrastOf(asks)).least).toBeGreaterThanOrEqual(4.5);await fits();await shot('request')
+      // In a project without the rule the server answers for the account, whose setting the page may have read too early.
+      box.open=true;await page.reload()
+      await expect(yes).toBeEnabled();await expect(asks.getByText(/allow YOLO/)).toHaveCount(0)
+      await expect(page.getByRole('button',{name:'Switch to YOLO…',exact:true})).toBeVisible()
+      expect(box.sent).toEqual([]);expect(w.errors).toEqual([])
+    } finally { await w.context.close() }
+  }
+  // Allow YOLO is off in Settings, and the project says nothing of it: a stage refused there goes on asking the person as
+  // well. The setting comes with the list, so a page that stays open follows it.
+  for(const [width,theme] of [[1440,'light'],[390,'dark']]){
+    const wide=width>=1100,y='7'.repeat(32),n='6'.repeat(32),note='Not started: YOLO is turned off in Settings. Set this stage to Ask me, then try again.'
+    const run=(id,yolo,row)=>({...outcomes[0],id,revision:1,objective:row.title,yolo,automation:yolo,decisions:[],sessions:[{key:'a',prompt:'p',updatedAt:now,stage:0,...row}]})
+    const c='5'.repeat(32),off='An owner or admin can allow YOLO for this account in Settings.'
+    const box={allowed:false},records=[run(y,true,{title:'Ledger API',state:'failed',note,stages:[st('code','claude','','pending')]}),
+      run(c,false,{title:'Page copy',state:'waiting',note:'Waiting its turn.',stages:[st('code','claude','','pending')]}),
+      run(n,false,{title:'Page tidy',state:'following',sessionId:'s2',conversationId:'2'.repeat(32),note:'The code stage is under way.',stages:[st('code','claude','','running',{sessionId:'s2'})]})]
+    records[0].sessions.push({...records[0].sessions[0],key:'b',title:'Ledger docs',state:'following',sessionId:'s1',conversationId:'1'.repeat(32),note:'The code stage is under way.',stages:[st('code','claude','','running',{sessionId:'s1'})]})
+    records[0].report={text:'Nothing covers the changelog.',at:now,model:'gaffer-model',usageReported:false,proposals:[{title:'Changelog entry',prompt:'Add it.',why:'Missing.',stages:['code','pr']}]}
+    Object.assign(records[1],{controllerId:4,controllerName:'Orchestrator',approvalAsk:{reason:'The checks are slow.',at:now}})
+    const w=await openWorkspace(browser,{width,height:width<500?844:1100,theme,touch:width<500,terminalMachines:machines,routes:{...routesFor({}),
+      '/api/v2/settings/yolo':{allowed:true},'/api/v2/gaffer/goals':{goals:[goals[1]],readAt:now},'/api/v2/gaffer/outcomes':()=>({outcomes:records,yoloAllowed:box.allowed})}})
+    try {
+      const page=w.page,button=(within,name)=>within.getByRole('button',{name,exact:true}),bar=page.getByRole('group',{name:'What do you want to do?',exact:true})
+      const fits=async()=>expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(width)
+      await page.goto(base+(wide?'/':'/factory'))
+      const item=wide?page.getByRole('article').filter({has:page.getByRole('heading',{name:'Ledger API',exact:true})}):page.locator(`#pipeline-${y}-a`)
+      await expect(button(item,'Continue on Ask me')).toBeVisible();await expect(button(item,'Try again')).toHaveCount(0);await fits()
+      await page.screenshot({path:`${shots}/yolo-off-list-${width}-${theme}.png`,fullPage:true})
+      if(wide){
+        // Home's glance: a working stage that follows the run's YOLO can be put on Ask me, as in a project without YOLO.
+        await page.getByRole('region',{name:'Factory, working without you',exact:true}).getByRole('link',{name:/^Ledger docs, /}).focus()
+        const glance=page.getByRole('group',{name:'Details for Ledger docs',exact:true})
+        await expect(button(glance,'Ask me')).toBeEnabled();await expect(glance.getByText(off,{exact:true})).toBeVisible();await expect(button(glance,'YOLO')).toHaveCount(0)
+        await page.screenshot({path:`${shots}/yolo-off-glance-${width}-${theme}.png`,fullPage:true})
+      }
+      // The stage's own panel, more pipelines for the run and an agent's request each say so before they are pressed.
+      await page.goto(`${base}/factory?pipeline=${y}.b`)
+      await page.getByRole('list',{name:'Choose a stage of Ledger docs',exact:true}).getByRole('button').first().click()
+      const panel=page.getByRole('region',{name:'Mode for this stage',exact:true})
+      await expect(panel.getByText(off,{exact:true})).toBeVisible();await expect(button(panel,'Ask me')).toBeEnabled();await fits()
+      await page.goto(`${base}/factory?pipeline=${n}.a`)
+      await page.getByRole('list',{name:'Choose a stage of Page tidy',exact:true}).getByRole('button').first().click()
+      await expect(button(panel,'YOLO')).toBeDisabled();await expect(button(panel,'YOLO')).toHaveAccessibleDescription(off);await fits()
+      await page.goto(`${base}/factory?pipeline=${y}.b`)
+      await page.getByText('Gaffer’s report',{exact:true}).click();await button(page,'Add 1 pipeline').click()
+      const add=page.getByRole('dialog',{name:'Add “Changelog entry”?',exact:true})
+      await expect(add.getByRole('status')).toContainText(['YOLO is turned off in Settings, and this run is on it. Put the run on Ask me, then add them.']);await expect(button(add,'Add pipeline')).toBeDisabled();await fits()
+      await page.screenshot({path:`${shots}/yolo-off-add-${width}-${theme}.png`,fullPage:true});await button(add,'Cancel').click()
+      await page.goto(`${base}/factory?pipeline=${c}.a`)
+      const asks=page.getByRole('group',{name:'Orchestrator asks you to approve YOLO',exact:true})
+      await expect(button(asks,'Approve YOLO')).toBeDisabled();await expect(button(asks,'Approve YOLO')).toHaveAccessibleDescription(off);await expect(button(asks,'Decline')).toBeEnabled();await fits()
+      await page.screenshot({path:`${shots}/yolo-off-request-${width}-${theme}.png`,fullPage:true})
+      await page.goto(`${base}/factory?pipeline=${y}.a`)
+      await expect(button(bar,'Continue on Ask me')).toHaveClass(/primary/);await expect(page.getByText(note,{exact:true}).filter({visible:true}).first()).toBeVisible();await fits()
+      await page.screenshot({path:`${shots}/yolo-off-refused-${width}-${theme}.png`,fullPage:true})
+      // On a run that asks, YOLO cannot be chosen until Settings allows it, and then can without a reload.
+      await page.goto(`${base}/factory?pipeline=${n}.a`)
+      const approvals=page.getByRole('radiogroup',{name:'Approvals',exact:true}),yolo=approvals.getByRole('radio',{name:'YOLO',exact:true})
+      await expect(yolo).toBeDisabled();await expect(page.locator('.setting').filter({has:approvals})).toContainText(off)
+      box.allowed=true;await expect(yolo).toBeEnabled({timeout:15000})
+      await page.goto(`${base}/factory?pipeline=${y}.a`)
+      await expect(button(bar,'Try again')).toHaveClass(/primary/);await expect(button(bar,'Continue on Ask me')).toHaveCount(0)
       expect(w.errors).toEqual([])
     } finally { await w.context.close() }
   }

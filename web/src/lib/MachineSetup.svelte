@@ -584,7 +584,7 @@
   .step-panel { display: grid; gap: 14px; }
   .step-panel header { max-width: 70ch; }
   h3 { margin: 6px 0 0; font: 500 clamp(1.3rem, 2.4vw, 1.65rem)/1.15 var(--serif); letter-spacing: -0.02em; }
-  h3:focus-visible { outline: 2px solid var(--accent); outline-offset: 5px; border-radius: 4px; }
+  h3:focus-visible { outline: 2px solid var(--focus); outline-offset: 5px; border-radius: 4px; }
   .step-panel header p:last-child { margin: 8px 0 0; color: var(--muted); font-size: 0.875rem; line-height: 1.6; }
   .fields { display: grid; grid-template-columns: minmax(0, 1fr) 190px; gap: 12px; }
   label { display: grid; gap: 6px; color: var(--ink); font-size: 0.875rem; font-weight: 600; }

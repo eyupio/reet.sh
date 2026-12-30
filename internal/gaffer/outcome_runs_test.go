@@ -63,17 +63,19 @@ type outcomeStarterFake struct {
 	worked int
 	// required is the named checks the last read asked to have first.
 	required []string
+	// pull is the pull request number the last GitHub read named.
+	pull int
 }
 
 // fixedHead is the commit a pipeline's folder is at unless a test says otherwise.
 var fixedHead = strings.Repeat("a", 40)
 
 // OutcomeWorkState reads a pipeline folder's Git state, as the machine would.
-func (f *outcomeStarterFake) OutcomeWorkState(_ context.Context, _ int64, _, dir string, github bool, required []string) (terminalproto.InspectResult, error) {
+func (f *outcomeStarterFake) OutcomeWorkState(_ context.Context, _ int64, _, dir string, github bool, required []string, pull int) (terminalproto.InspectResult, error) {
 	f.mu.Lock()
 	f.worked++
 	if github {
-		f.required = required
+		f.required, f.pull = required, pull
 	}
 	work := f.work
 	f.mu.Unlock()
@@ -219,12 +221,21 @@ type outcomeRig struct {
 	reply   func(http.ResponseWriter, *http.Request)
 }
 
-func outcomeFixture(t *testing.T) *outcomeRig {
-	t.Helper()
+// Set once, before any test: a service another rig of the same test started reads them.
+func init() {
 	outcomeFollowEvery = 10 * time.Millisecond
 	// A machine that cannot be reached is given up at once, unless a test waits for it.
 	outcomeResumeWait = 0
+	checksEvery = 10 * time.Millisecond
+}
+
+func outcomeFixture(t *testing.T) *outcomeRig {
+	t.Helper()
 	s, st, p := settingsFixture(t)
+	// An absent setting is off, and most runs on YOLO here are not about it.
+	if err := st.SetSetting("terminal_allow_yolo", "1"); err != nil {
+		t.Fatal(err)
+	}
 	rig := &outcomeRig{}
 	provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if rig.reply == nil {
@@ -431,6 +442,7 @@ func TestOutcomeStartsAndFollowsItsApprovedSessionsWithoutABrowser(t *testing.T)
 // A Cline stage carries the billing source the person chose all the way to the launch, and the record keeps it.
 func TestOutcomeCarriesAClineBillingSourceToItsLaunch(t *testing.T) {
 	r := outcomeFixture(t)
+	r.alsoRuns(t, effortCaps(true), "cline")
 	r.s.StartGoalSupervisor()
 	r.in.Tool, r.in.Model, r.in.Provider = "cline", "", "cline-pass"
 	r.in.Sessions = []OutcomeSession{{Title: "Export API", Prompt: "Add the CSV export endpoint with tests. Do not merge.", Stages: []OutcomeStageInput{
@@ -1022,6 +1034,19 @@ func TestOutcomeReviewReportsAcrossPipelinesAndOnlyProposes(t *testing.T) {
 		before = again
 	}
 	launches := len(r.starter.asked())
+	// One cut off at the length limit says so, and does not blame the model for having no tools.
+	whole := r.reply
+	r.reply = func(w http.ResponseWriter, _ *http.Request) {
+		io.WriteString(w, `data: {"choices":[{"delta":{},"finish_reason":"length"}]}`+"\n\ndata: [DONE]\n\n")
+	}
+	if _, err = r.s.ReviewOutcome(context.Background(), r.p, created.ID, before.Revision); err == nil || !strings.Contains(err.Error(), "cut the report off at its length limit") {
+		t.Fatalf("a report cut short: %v", err)
+	}
+	r.reply = func(w http.ResponseWriter, _ *http.Request) { io.WriteString(w, refusedAnswer) }
+	if _, err = r.s.ReviewOutcome(context.Background(), r.p, created.ID, before.Revision); err == nil || !strings.HasPrefix(err.Error(), providerRefused+", so there is no report.") {
+		t.Fatalf("a report the provider refused: %v", err)
+	}
+	r.reply = whole
 	// Pipelines keep moving while a report is asked for, so an older revision is not a reason to refuse one.
 	got, err := r.s.ReviewOutcome(context.Background(), r.p, created.ID, before.Revision-1)
 	if err != nil {
@@ -1152,6 +1177,7 @@ func TestYoloIsThePersonsChoiceAndReachesEveryStageLaunch(t *testing.T) {
 
 func TestAStageRunsAtItsOwnEffort(t *testing.T) {
 	r := outcomeFixture(t)
+	r.alsoRuns(t, effortCaps(true), "claude")
 	r.s.StartGoalSupervisor()
 	in := pipelineInput(r, false)
 	for i := range in.Sessions[0].Stages {
@@ -1225,6 +1251,7 @@ func TestGafferChatIsToldWhereItsSessionSitsInThePipeline(t *testing.T) {
 
 func TestAnAddedPipelineCanRunOnItsOwnAgentModelAndEffort(t *testing.T) {
 	r := outcomeFixture(t)
+	r.alsoRuns(t, effortCaps(true), "claude")
 	r.s.StartGoalSupervisor()
 	created, err := r.s.CreateOutcome(r.p.UserID, r.in)
 	if err != nil {
@@ -1711,7 +1738,9 @@ func TestAStoppedOutcomeThatReadsFinishedCanBeArchivedAndDeleted(t *testing.T) {
 				t.Fatal(err)
 			}
 			close(r.starter.hold)
-			r.piece(t, created.ID, func(p store.GafferOutcomeSession) bool { return p.State == "failed" })
+			r.piece(t, created.ID, func(p store.GafferOutcomeSession) bool {
+				return p.State == "cancelled" && strings.Contains(p.Note, "No agent of that name")
+			})
 			view, err := r.s.Outcome(r.p.UserID, created.ID)
 			if err != nil || !view.Finished() || view.Sessions[1].State != "cancelled" {
 				t.Fatalf("the stopped outcome as the page reads it: %+v %v", view, err)
@@ -1774,8 +1803,10 @@ func TestAHandoverMayCarryAWholePlan(t *testing.T) {
 	if err != nil || summary != plan {
 		t.Fatalf("a %d-byte handover was refused: %v", len(plan), err)
 	}
-	if _, _, err = goalQuestion(elicore.ToolCall{ID: "q1", Name: "ask_user", Arguments: args}); err == nil {
-		t.Fatal("a question to the person is still limited to 2,000 bytes")
+	// A question has less room, and one that overshoots still reaches the person.
+	summary, _, err = goalQuestion(elicore.ToolCall{ID: "q1", Name: "ask_user", Arguments: args})
+	if err != nil || len(summary) > 2000 || len(summary) < 1990 || !strings.HasPrefix(plan, strings.TrimSuffix(summary, "…")) || summary == plan {
+		t.Fatalf("an over-long question was not clipped: %d bytes, %v", len(summary), err)
 	}
 	// Too long, and ending mid-character: clipped to fit, not refused.
 	long, _ := json.Marshal(map[string]string{"summary": strings.Repeat("é", maxHandoverBytes)})

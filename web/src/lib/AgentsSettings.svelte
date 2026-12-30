@@ -458,7 +458,7 @@
           {/if}
         </div>
         {#if agent.id === 'cline'}
-          <div class="extra">
+          <div class="extra" role="cell" aria-colspan="3">
             {#key redraw}
               <ClineSourceSelect label="Cline billing source" value={saved.source} saved={saved.source} disabled={!canWrite || loading || busy} star={false}
                 note="The source new Cline sessions bill to. A default model is only used on this source."
@@ -552,7 +552,7 @@
         </select>
       </label>
       <button id="agents-add-model" type="button" class="picker addpicker" bind:this={addButton} disabled={!canWrite || !addTool || !!favBusy}
-        aria-haspopup="dialog" aria-label={`Star a model for ${toolName(addTool)}`} onclick={() => openPicker(addTool, true)}>
+        aria-haspopup="dialog" aria-label={`Choose a model to star for ${toolName(addTool)}`} onclick={() => openPicker(addTool, true)}>
         <span class="value">Choose a model</span><span class="chev" aria-hidden="true">⌄</span>
       </button>
     </div>
@@ -628,12 +628,12 @@
   .picker:disabled { opacity: .55; cursor: default; }
   .picker .value { min-width: 0; overflow-wrap: anywhere; }
   .picker .chev { flex: none; color: var(--muted); }
-  select:focus-visible, input:focus-visible, .picker:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  select:focus-visible, input:focus-visible, .picker:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
   .retry { margin: 12px 0 0; }
 
   .usage .see { display: flex; flex-wrap: wrap; gap: 0 20px; margin: 4px 0 0; }
   .usage .see a { display: inline-flex; align-items: center; min-height: 32px; color: var(--accent-text); }
-  .usage .see a:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 4px; }
+  .usage .see a:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; border-radius: 4px; }
   @media (pointer: coarse) { .usage .see a { min-height: 44px; } }
   .chatgate { margin: 32px 0 0; padding: 0; border: 0; min-width: 0; }
   .chatgate legend { padding: 0; font: 600 1.02rem/1.3 var(--sans); }

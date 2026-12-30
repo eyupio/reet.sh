@@ -3,7 +3,7 @@
 Home, Machines and the Sessions panel share a full-page **Start an agent**
 workspace. Pick a project and a machine, then an agent and, if
 you like, a model and an opening prompt. Choose **A repository from GitHub…** to start in a repository
-without adding a project first, or **No project — start in a folder** to pick a folder instead. Press **Start**
+without adding a project first, or **No project: start in a folder** to pick a folder instead. Press **Start**
 and the session's page opens at once. It shows each step while the agent starts, and turns into the session, a
 terminal or a Gaffer chat, when the agent is there: see [After you press Start](#after-you-press-start).
 
@@ -143,7 +143,11 @@ Every entry point asks for the same two required choices. A project or machine a
 already knows: a project action fills the project and its machine, and a machine action fills the
 machine. Nothing else is chosen for you, so opening the page from elsewhere starts on **Choose a
 project** and **Choose a machine**. The **Folder** and **Folder path** fields appear only under **No
-project — start in a folder**; a project supplies its own folder.
+project: start in a folder**; a project supplies its own folder.
+
+A work order from another agent pasted as the opening prompt is offered to Factory as **Review the work order**, from every
+page that opens **Start an agent**. It goes there word for word, with the project you chose, and nothing starts until you
+approve. Back returns to the page you came from. While images are attached it is not offered, as they would not go with it.
 
 ## On Home: the launch bar
 
@@ -151,7 +155,8 @@ Home's launch bar (`web/src/lib/launch/LaunchBar.svelte`; its rules are in
 `web/src/lib/launchBar.ts`) opens in a modal (`web/src/lib/home/LaunchDialog.svelte`) for a start in
 several projects and for an address that hands Home projects (`#launch`, `/?project=<id>`,
 `/?projects=<id>,<id>`). It is a **Describe the job** box, **Start**, and the launch sentence, whose
-bold words are the choices. It no longer sits docked at the foot of the page.
+bold words are the choices. It no longer sits docked at the foot of the page. A work order pasted as the job is offered to
+Factory as **Review the work order**; it goes there word for word and nothing starts.
 
 For OpenCode, Cline or AGY on a machine that offers its Gaffer integration, the sentence says **in Chat** by default and Start
 opens Gaffer instead of the agent terminal UI. OpenCode and AGY ask you to confirm **I trust this folder** first:
@@ -202,10 +207,11 @@ group): the project's folder on the machine is copied in, and the work comes bac
   project was saved that way. Choosing **YOLO** in the bar opens the confirmation dialog; confirming
   turns it on for this launch and does **not** start anything, so Start stays the person's decision.
   A project default is confirmed the same way when Start is pressed. YOLO is available only when an
-  owner or admin has allowed it for the account, the machine accepts it and the agent has a reviewed
-  option. The controller refuses it with 403 `yolo_not_allowed` or 409 `yolo_refused` otherwise.
+  owner or admin has allowed it for the account, the project does not have [No YOLO in this
+  project](projects.md#no-yolo-in-this-project), the machine accepts it and the agent has a reviewed
+  option. The controller refuses it with 403 `yolo_not_allowed`, 409 `project_no_yolo` or 409 `yolo_refused` otherwise.
   Claude Code takes a thinking level, a resume (Continue) and YOLO in a terminal launch, and a Claude Code
-  chat takes YOLO through the same three gates. Opening a stored Claude Code conversation in its terminal is not offered yet.
+  chat takes YOLO through the same gates. Opening a stored Claude Code conversation in its terminal is not offered yet.
 - **The rail.** Choosing a rail card narrows the board to that project. Its **+** and **New session
   here** open the Start an agent dialog with that project's machine, folder and defaults already
   chosen; `/?project=<id>` opens the launch modal on it once. **Select projects** in the heading's
@@ -296,7 +302,9 @@ request, never a session create:
 `POST /api/v2/folder-projects/runs` with `{requestId, projectIds, tool, model, effort, prompt, worktree}`
 
 Each project starts from its own base: its base branch, else the account's default, else the
-checkout's current commit; the one-project Branch choice is never used. The controller starts the
+checkout's current commit; the one-project Branch choice is never used. That base is GitHub's latest or this
+machine's copy, as the project, else the account, says; a project reet knows to have no GitHub repository starts from this
+machine's copy. The controller starts the
 members, at most two at a time and one per machine. The **Start in several projects** sheet counts
 only what the controller says started ("2 of 3 started"), opens each started session, and offers
 **Retry** for a member that failed (`POST …/runs/{runId}/members/{position}/retry`). Closed with a
@@ -307,7 +315,7 @@ A lost reply keeps the same run request for **Try the same request again**, and 
 speed (429 `project_rate_limited`). Other refusals are in this start's own words, for example "One of
 those projects is still starting. Wait for it to finish, then start again." (409 `run_in_progress`)
 and "Choose 2 to 12 different projects." YOLO applies to every member, after the same account,
-machine and agent gates.
+project, machine and agent gates.
 
 ## The dialog
 
@@ -324,7 +332,7 @@ clone that the same press makes.
 
 | Field | What it offers |
 | --- | --- |
-| **Project** (required) | The folder projects this account can start in. A project on a machine that isn't ready is listed but can't be chosen. **No project — start in a folder** is an explicit choice which reveals the folder fields. |
+| **Project** (required) | The folder projects this account can start in. A project on a machine that isn't ready is listed but can't be chosen. **No project: start in a folder** is an explicit choice which reveals the folder fields. |
 | **Machine** (required) | Every terminal machine. A machine that isn't ready is listed but can't be chosen. Only a machine an action named is preselected; otherwise nothing is chosen. A machine change leaves a project that belongs to another machine. **Add a machine**, beside **Where it works**, opens the Add a machine dialog. |
 | **Agent** | Claude Code, Codex, OpenCode and, on a machine with `agents-v2`, Cline, Google Antigravity (AGY) and GitHub Copilot. Only an agent the machine reports as installed can be chosen. Any other is listed but disabled, with the reason "Not installed on <machine>." |
 | **Model** (optional) | The shared picker: **Agent default**, the account's favourites for this agent, the machine's list by provider, reet's suggestions and **Other…** for any model name made of letters, digits and `. _ : / @ + -`, up to 100 characters. A star adds or removes a favourite. A list is only a hint; if a model name doesn't exist, the agent says so itself. Nothing is sent for Agent default. |
@@ -446,8 +454,8 @@ terminal they stay over it until you put them away, as over [a plain terminal](#
   them after your prompt, in order. One that the chat did not take is shown, with **Send it again**. What you typed
   and did not send is still in the box when the chat opens. A terminal takes no messages until it is there.
 - **Answer.** An agent in a microVM may ask you something first. If your skills had not arrived, **Start without
-  them** goes on without. If the microVM or your account does not take YOLO, **Start, asking me first** goes on with
-  approvals. After two hours without an answer nothing is started.
+  them** goes on without. If the microVM, its project or your account does not take YOLO, **Start, asking me first**
+  goes on with approvals. After two hours without an answer nothing is started.
 
 ### If it does not start
 
@@ -617,8 +625,8 @@ until the session is there.
 - The opening prompt can't start with `-`. For Claude Code, Codex and Cline it must be at least two words.
 - No agent status (working, waiting or idle), no resuming an earlier conversation and no Windows
   machines. Several folders start together only from Home's Select (2 to 12 folder projects).
-- YOLO is off unless an owner or admin allows it for the account, the machine accepts it and the
-  session is confirmed. A machine can refuse it locally with `reet terminal yolo off`.
+- YOLO is off unless an owner or admin allows it for the account, the project does not forbid it, the
+  machine accepts it and the session is confirmed. A machine can refuse it locally with `reet terminal yolo off`.
 - YOLO is recorded per launch; a structured session records each permission reet answers.
 
 ## What this does not establish
@@ -640,8 +648,8 @@ session's page say no more than that. After the start, anyone in the session can
 - a layout, focus and motion matrix
 
 `web/src/lib/terminal/starts.test.mjs` covers the words and rules of the session's page while it starts, and
-`web/tests/start-page.e2e.mjs` the page itself. `web/tests/vm-start.e2e.mjs` covers clones, microVMs and **Change the
-setup**, and `web/tests/desks.e2e.mjs` a start from a desk.
+`web/tests/start-page.e2e.mjs` the page itself, with `start-page-chat`, `start-page-shell` and `start-page-setup` beside it. `web/tests/vm-start.e2e.mjs` covers clones, microVMs and **Change the
+setup**, and `web/tests/desks-starts.e2e.mjs` a start from a desk.
 
 `web/src/lib/launchBar.test.mjs` covers the launch bar's rules, and `web/tests/launch.e2e.mjs` the bar
 on Home: the sentence and each slot, the rail card and New session here, the base sent only when

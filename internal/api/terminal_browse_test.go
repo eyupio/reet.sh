@@ -120,7 +120,7 @@ func (f *browseAPI) connect(t *testing.T, agent string, caps terminalproto.Capab
 			reply.Body = terminalproto.Reconcile{Complete: true, Sessions: append([]terminalproto.SessionSnapshot{}, f.alive...)}
 			f.mu.Unlock()
 		case terminalproto.Browse, terminalproto.Branches, terminalproto.BranchPrunePlan, terminalproto.BranchPrune, terminalproto.BaseCheck, terminalproto.Inspect, terminalproto.RepoClone,
-			terminalproto.RepoCloneStatus, terminalproto.RepoCloneRemove, terminalproto.RepoList, terminalproto.VMEnd, terminalproto.VMMake, terminalproto.VMTemplate, terminalproto.ProjectWork:
+			terminalproto.RepoCloneStatus, terminalproto.RepoCloneRemove, terminalproto.RepoList, terminalproto.RepoIssues, terminalproto.VMEnd, terminalproto.VMMake, terminalproto.VMTemplate, terminalproto.VMLimits, terminalproto.ProjectWork:
 			f.mu.Lock()
 			f.asked = append(f.asked, op)
 			answer := f.answer
@@ -451,15 +451,16 @@ func TestBrowseRateLimit(t *testing.T) {
 }
 
 func TestBrowseOfflineMachineAnswersAtOnce(t *testing.T) {
-	f := browseAPIFixture(t, browseCaps())
-	never, _, err := f.st.EnrollSyncAgent(f.uid, "laptop", "test")
-	if err != nil {
-		t.Fatal(err)
-	}
-	f.peers[f.agent].Close()
-	// Keep the fixture's real network listeners outside the bubble. Fake time
-	// measures waits in the request, not filesystem or runner scheduling pauses.
+	// Fake time measures waits in the request, not filesystem or runner scheduling pauses. The whole controller runs on
+	// it: its background work shares the store's connections with the request, and Go ends the process when a goroutine
+	// outside the bubble hands one to a request inside.
 	synctest.Test(t, func(t *testing.T) {
+		f := browseAPIFixture(t, browseCaps())
+		never, _, err := f.st.EnrollSyncAgent(f.uid, "laptop", "test")
+		if err != nil {
+			t.Fatal(err)
+		}
+		f.peers[f.agent].Close()
 		for _, agent := range []string{f.agent, never.ID, "not-a-machine-of-this-account"} {
 			for _, path := range []string{browsePath(agent, browseNonce(), nil), branchesPath(agent, browseTestHome+"/site", "")} {
 				start := time.Now()
@@ -472,10 +473,10 @@ func TestBrowseOfflineMachineAnswersAtOnce(t *testing.T) {
 				}
 			}
 		}
+		if len(f.sentRequests()) != 0 || len(browseEvents(t, f.st, f.uid)) != 0 {
+			t.Fatal("an offline browse was sent or audited")
+		}
 	})
-	if len(f.sentRequests()) != 0 || len(browseEvents(t, f.st, f.uid)) != 0 {
-		t.Fatal("an offline browse was sent or audited")
-	}
 }
 
 func TestBrowseMachineDisconnectsMidRequest(t *testing.T) {

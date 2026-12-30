@@ -76,6 +76,6 @@
   .line { color: var(--muted); max-height: 40px; overflow: hidden; }
   .action { height: 34px; display: flex; align-items: center; }
   .open { font: inherit; font-size: 14px; cursor: pointer; display: inline-flex; align-items: center; border: 0; background: none; padding: 5px 0; min-height: 30px; color: var(--ink); text-decoration: underline; }
-  .open:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .open:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
   @media (pointer: coarse) { .action { height: 44px; } .open { min-height: 44px; min-width: 44px; } }
 </style>

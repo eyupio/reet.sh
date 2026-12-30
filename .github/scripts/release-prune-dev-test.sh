@@ -27,11 +27,12 @@ GH
 chmod +x "$work/bin/gh"
 
 # Commit N has 5 assets with ids N*10+0..4 and is N+40 days old, except the
-# two youngest. Commit 1 is the one the dev tag points at but is the oldest.
+# three youngest. Commit 1 is the one the dev tag points at but is the oldest.
 : > "$work/lines"
 n=1
 while [ "$n" -le 30 ]; do
   days=$((n + 40)); [ "$n" -le 2 ] && days=3
+  [ "$n" -eq 3 ] && days=10
   [ "$n" -eq 1 ] && days=200
   s=$(sha "$n")
   i=0
@@ -49,7 +50,7 @@ done
 jq -s . "$work/lines" > "$work/assets.json"
 sha 1 > "$work/current"
 
-run() { env FAKE="$work" PATH="$work/bin:$PATH" GITHUB_REPOSITORY=o/r KEEP_COMMITS=20 KEEP_DAYS=14 "$@" sh "$here/release-prune-dev.sh"; }
+run() { env FAKE="$work" PATH="$work/bin:$PATH" GITHUB_REPOSITORY=o/r KEEP_COMMITS=20 "$@" sh "$here/release-prune-dev.sh"; }
 
 # Dry run deletes nothing.
 run DRY_RUN=true >/dev/null
@@ -73,4 +74,10 @@ if run DRY_RUN=false KEEP_COMMITS=0 KEEP_DAYS=0 >/dev/null 2>&1; then
   # current commit is always kept, so this must delete the rest but not commit 1.
   grep -qx '1[0-4]' "$work/deleted" 2>/dev/null && { echo "deleted the current commit"; exit 1; }
 fi
+
+# Without KEEP_DAYS a build is kept for a week: commit 3 (10 days) goes and commit 2 (3 days) stays.
+rm -f "$work/deleted"
+run DRY_RUN=false KEEP_COMMITS=0 >/dev/null
+grep -qx '30' "$work/deleted" || { echo "kept a build older than a week"; exit 1; }
+if grep -qx '2[0-4]' "$work/deleted"; then echo "deleted a build younger than a week"; exit 1; fi
 echo ok

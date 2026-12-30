@@ -66,7 +66,7 @@ func (s *server) softwareMirrorViewNow() (softwareMirrorView, error) {
 func (s *server) softwareMirrorGet(w http.ResponseWriter, r *http.Request) {
 	out, err := s.softwareMirrorViewNow()
 	if err != nil {
-		writeErr(w, http.StatusInternalServerError, err.Error())
+		writeFault(w, "could not read the download mirror", err)
 		return
 	}
 	writeJSON(w, http.StatusOK, out)
@@ -86,7 +86,7 @@ func (s *server) softwareMirrorPut(w http.ResponseWriter, r *http.Request) {
 	}
 	enabled, err := s.softwareMirrorEnabled()
 	if err != nil {
-		writeErr(w, http.StatusInternalServerError, err.Error())
+		writeFault(w, "could not read the download mirror", err)
 		return
 	}
 	if in.Enabled != nil {
@@ -110,7 +110,7 @@ func (s *server) softwareMirrorPut(w http.ResponseWriter, r *http.Request) {
 		settings[softwareMirrorFirstKey] = settingFlag(*in.Preferred)
 	}
 	if err := s.st.SetSettings(settings); err != nil {
-		writeErr(w, http.StatusInternalServerError, err.Error())
+		writeFault(w, "could not change the download mirror", err)
 		return
 	}
 	if in.Enabled != nil {
@@ -129,7 +129,7 @@ func (s *server) softwareMirrorPut(w http.ResponseWriter, r *http.Request) {
 	}
 	out, err := s.softwareMirrorViewNow()
 	if err != nil {
-		writeErr(w, http.StatusInternalServerError, err.Error())
+		writeFault(w, "could not read the download mirror", err)
 		return
 	}
 	writeJSON(w, http.StatusOK, out)
@@ -160,7 +160,7 @@ func (s *server) softwareMirrorCache(w http.ResponseWriter, r *http.Request) {
 	s.eventRequest(r, "software-mirror-cache", "", map[string]any{"cached": cached.Present, "size": cached.Size, "digest": cached.Digest})
 	out, err := s.softwareMirrorViewNow()
 	if err != nil {
-		writeErr(w, http.StatusInternalServerError, err.Error())
+		writeFault(w, "could not read the download mirror", err)
 		return
 	}
 	writeJSON(w, http.StatusOK, out)

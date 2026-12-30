@@ -145,7 +145,7 @@ func (s *server) vmStaysBecause(uid int64, v maintVM) string {
 func (s *server) maintenanceVMs(w http.ResponseWriter, r *http.Request) {
 	items, err := s.accountVMs(s.uid(r))
 	if err != nil {
-		writeErr(w, http.StatusInternalServerError, err.Error())
+		writeFault(w, "could not read the VMs", err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"items": items})

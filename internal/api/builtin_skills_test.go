@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"path"
 	"regexp"
 	"strings"
 	"testing"
@@ -35,6 +36,50 @@ func TestIntegrationSkillServesTopics(t *testing.T) {
 	}
 	if got := files("reet-babysit"); len(got) != 1 || got[0] != "SKILL.md" {
 		t.Fatalf("reet-babysit lists %v", got)
+	}
+}
+
+// A skill's folders are served at their paths, and an image arrives byte for byte.
+func TestBuiltinSkillServesNestedFiles(t *testing.T) {
+	srv := newAccountsSrv(t, "")
+	base := "/eyupio/reet-unslop/.well-known/agent-skills/"
+	_, index := do(t, srv, "GET", base+"index.json", "")
+	for _, name := range []string{"agents/openai.yaml", "references/passes.md", "references/refs/unslop-hero-after.webp", "scripts/story.mjs"} {
+		want, err := builtinSkills.ReadFile("builtin_skills/reet-unslop/" + name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(index, `"`+name+`"`) {
+			t.Errorf("the index does not list %s: %s", name, index)
+		}
+		if code, body := do(t, srv, "GET", base+"reet-unslop/"+name, ""); code != 200 || body != string(want) {
+			t.Errorf("%s: %d with %d bytes, want %d", name, code, len(body), len(want))
+		}
+	}
+}
+
+var fileLink = regexp.MustCompile(`\]\(([^)#:]+)\)`)
+
+func TestBuiltinSkillLinksResolve(t *testing.T) {
+	for _, sk := range builtinMetadata() {
+		full, _ := builtinSkill(builtinOwner, sk.Name)
+		pages := map[string]string{"SKILL.md": full.Content}
+		for name, body := range full.Files {
+			if strings.HasSuffix(name, ".md") {
+				pages[name] = string(body)
+			}
+		}
+		for page, body := range pages {
+			for _, m := range fileLink.FindAllStringSubmatch(body, -1) {
+				if strings.HasPrefix(m[1], "/") {
+					continue // a page on this server
+				}
+				target := path.Join(path.Dir(page), m[1])
+				if _, ok := full.Files[target]; !ok && target != "SKILL.md" {
+					t.Errorf("%s: %s links %s, which the skill does not have", sk.Name, page, m[1])
+				}
+			}
+		}
 	}
 }
 
@@ -252,6 +297,55 @@ func TestBuiltinSkillFrontMatterIsValidYAML(t *testing.T) {
 			t.Errorf("%s: front matter is not YAML (quote the description or avoid ': '): %v", e.Name(), err)
 		} else if meta.Name != e.Name() || meta.Description == "" {
 			t.Errorf("%s: name %q or description %q is wrong", e.Name(), meta.Name, meta.Description)
+		}
+	}
+}
+
+// A person's one answer covers every reet skill, so every skill must ask, send and stop in the same words.
+func TestBuiltinSkillsShareOneFeedbackSection(t *testing.T) {
+	want, err := builtinSkills.ReadFile("builtin_skills/reet-faster-ci/feedback.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	entries, err := builtinSkills.ReadDir("builtin_skills")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range entries {
+		raw, err := builtinSkills.ReadFile("builtin_skills/" + e.Name() + "/SKILL.md")
+		if err != nil {
+			t.Fatal(err)
+		}
+		// buddyLoad refuses a library copy over this size.
+		if len(raw) > 12000 {
+			t.Errorf("%s: SKILL.md is %d bytes; a session loads at most 12000", e.Name(), len(raw))
+		}
+		switch e.Name() {
+		case "factory-contract", "factory-controller": // held to the code by the tests above
+		case "ruthless-ux-ui-designer": // only points at reet-ux-ui
+			if !strings.Contains(string(raw), "/eyupio/reet-ux-ui") {
+				t.Errorf("%s does not point at reet-ux-ui", e.Name())
+			}
+		case "reet-faster-ci":
+			if !strings.Contains(string(raw), "](feedback.md)") {
+				t.Errorf("%s does not link feedback.md", e.Name())
+			}
+		default:
+			if !strings.HasSuffix(string(raw), "\n\n"+string(want)) {
+				t.Errorf("%s: SKILL.md does not end with the text of reet-faster-ci/feedback.md", e.Name())
+			}
+		}
+	}
+}
+
+// An agent picks a skill by its description alone.
+func TestBuiltinSkillDescriptionsSayWhenToUseThem(t *testing.T) {
+	for _, sk := range builtinMetadata() {
+		if !strings.Contains(sk.Description, "Use when") {
+			t.Errorf("%s: the description does not say when to use it: %s", sk.Name, sk.Description)
+		}
+		if n := len(sk.Description); n > 1024 {
+			t.Errorf("%s: the description has %d bytes; the skill format allows 1024", sk.Name, n)
 		}
 	}
 }

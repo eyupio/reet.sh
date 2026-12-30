@@ -63,7 +63,7 @@ func (s *Service) prepareVM(ctx context.Context, o store.GafferOutcome, item sto
 		return after, item
 	}
 	set := func(state, note string, vm *store.GafferPipelineVM) bool {
-		_, err := s.outcomeStep(uid, o.ID, setUnlessStopped(item.Key, state, note, &wrote, func(row *store.GafferOutcomeSession) {
+		_, err := s.outcomeStep(uid, o.ID, setUnlessStopped(item, state, note, &wrote, func(row *store.GafferOutcomeSession) {
 			if vm != nil {
 				row.VM = vm
 			}
@@ -73,7 +73,7 @@ func (s *Service) prepareVM(ctx context.Context, o store.GafferOutcome, item sto
 	// made keeps what Make came to on the pipeline's VM, also after a stop and for a cancelled pipeline: another try goes
 	// on from it, and the clean-up sees whose it is. State and note are written as set does.
 	made := func(state, note string, vm store.GafferPipelineVM) (store.GafferOutcome, error) {
-		change := setUnlessStopped(item.Key, state, note, &wrote, nil)
+		change := setUnlessStopped(item, state, note, &wrote, nil)
 		return s.outcomeStep(uid, o.ID, func(o *store.GafferOutcome) bool {
 			change(o)
 			i := slices.IndexFunc(o.Sessions, func(row store.GafferOutcomeSession) bool { return row.Key == item.Key })
@@ -87,7 +87,11 @@ func (s *Service) prepareVM(ctx context.Context, o store.GafferOutcome, item sto
 	vms := s.vms
 	s.mu.Unlock()
 	if vms == nil {
-		set("failed", "Not started: this controller cannot make a microVM for the pipeline.", nil)
+		if set("failed", "Not started: this controller cannot make a microVM for the pipeline.", nil) {
+			if after, err := s.store.GafferOutcomeFor(uid, o.ID); err == nil {
+				s.auditPipeline(after, item.Key)
+			}
+		}
 		return o, item, false, true
 	}
 	resume, placed := "", false
@@ -112,7 +116,7 @@ func (s *Service) prepareVM(ctx context.Context, o store.GafferOutcome, item sto
 		s.vmMake.Unlock()
 		// Its turn on the machine is given back: the pipeline that frees a VM may be waiting for one.
 		if item.Note != noPlace || item.Place != "" {
-			if _, err := s.outcomeStep(uid, o.ID, setUnlessStopped(item.Key, item.State, noPlace, &wrote, func(row *store.GafferOutcomeSession) {
+			if _, err := s.outcomeStep(uid, o.ID, setUnlessStopped(item, item.State, noPlace, &wrote, func(row *store.GafferOutcomeSession) {
 				row.Place = ""
 				if idle != nil {
 					row.VM = idle
@@ -129,6 +133,10 @@ func (s *Service) prepareVM(ctx context.Context, o store.GafferOutcome, item sto
 		return o, item, false, true
 	}
 	defer s.vmMake.Unlock()
+	// Asked once there is room, so that a pipeline still waiting for it goes on waiting.
+	if refused, proceed := s.startsOnYolo(o, item); refused {
+		return o, item, false, proceed
+	}
 	preparing := store.GafferPipelineVM{Host: o.AgentID, Name: resume, State: "preparing"}
 	if !set(item.State, "Making this pipeline's microVM…", &preparing) {
 		// Stopped by the person meanwhile, or the store failed.
@@ -151,7 +159,9 @@ func (s *Service) prepareVM(ctx context.Context, o store.GafferOutcome, item sto
 			return o, item, false, false
 		}
 		vm.State, vm.Note = "failed", err.Error()
-		_, _ = made("failed", "Not started: the pipeline's microVM could not be made. "+err.Error(), vm)
+		if after, err := made("failed", "Not started: the pipeline's microVM could not be made. "+err.Error(), vm); err == nil && wrote {
+			s.auditPipeline(after, item.Key)
+		}
 		return o, item, false, true
 	}
 	vm.State = "ready"
@@ -188,7 +198,11 @@ func (s *Service) vmRoom(uid int64, project store.FolderProject, sessions []stor
 	case project.Origin == "" && project.Remote == "":
 		return invalid("eachInVm", "A reet microVM needs a project with a repository on GitHub.")
 	}
-	if free, known := vms.Free(uid, project.Host); known && free < len(sessions) {
+	free, known := vms.Free(uid, project.Host)
+	switch {
+	case !known && project.Isolation == store.IsolationVM:
+		return invalid("eachInVm", project.Name+" only lets agents work in a microVM, and its machine has not said that it can run any. Turn VMs on there with reet agent vm on.")
+	case known && free < len(sessions):
 		return invalid("eachInVm", "The machine has "+strconv.Itoa(free)+" free microVM places and this plan has "+strconv.Itoa(len(sessions))+" pipelines. Remove some pipelines, or free a place on Machines.")
 	}
 	for _, piece := range sessions {

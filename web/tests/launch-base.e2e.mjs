@@ -376,7 +376,7 @@ try {
   const dialog = await openStartAgent(page)
   const agent = dialog.getByRole('combobox',{name:'Agent',exact:true})
   await expect(agent).toHaveValue('claude')
-  await dialog.getByRole('combobox',{name:'Project',exact:true}).selectOption({label:'No project — start in a folder'})
+  await dialog.getByRole('combobox',{name:'Project',exact:true}).selectOption({label:'No project: start in a folder'})
   await dialog.getByRole('combobox',{name:'Folder',exact:true}).selectOption({label:'Type a path…'})
   await dialog.getByRole('textbox',{name:'Folder path',exact:true}).fill('/home/dev/store')
   await dialog.getByRole('textbox',{name:/Opening prompt/}).fill('Tidy the readme')

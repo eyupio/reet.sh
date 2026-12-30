@@ -7,7 +7,7 @@ import (
 
 // VMHostFeature negotiates the VMHost capability: what a machine whose owner
 // turned VMs on (reet agent vm on) says about hosting them. A controller
-// reads it and can change none of it.
+// changes none of it by the report; VMLimits asks for other limits.
 const VMHostFeature = "vm-host-v1"
 
 const (
@@ -43,6 +43,9 @@ type VMHost struct {
 	CPUs      int `json:"cpus"`
 	MemoryMiB int `json:"memoryMiB"`
 	DiskGiB   int `json:"diskGiB"`
+	// Running is how many VMs take a place under MaxVMs now, as a start counts them; nil from a machine that does not
+	// say. Sent only where vm-limits-v1 was agreed.
+	Running *int `json:"running,omitempty"`
 	// SignIns names what each VM is handed when it starts, sorted.
 	SignIns []string `json:"signIns,omitempty"`
 	// Only says the machine starts no agent on itself (reet agent vm only on). Sent only where vm-only-v1 was
@@ -71,6 +74,9 @@ var vmHostSignInRE = regexp.MustCompile(`^[A-Z][A-Z0-9_]{0,63}$`)
 func (v VMHost) Valid() bool {
 	if len(v.Missing) > MaxVMHostMissing || len(v.SignIns) > maxVMHostSignIns || v.TemplateAt < 0 || v.TemplateAt > MaxCounter ||
 		!validVMAgents(v.Agents) || !validVMAgents(v.Lacks) || v.RebuildFailed != "" && !plainText(v.RebuildFailed, MaxVMRebuildFailed) {
+		return false
+	}
+	if v.Running != nil && (*v.Running < 0 || *v.Running > maxVMHostLimit) {
 		return false
 	}
 	for _, reason := range v.Missing {

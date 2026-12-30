@@ -39,7 +39,7 @@
   .decision{display:grid;gap:8px;padding:12px 14px;border-radius:10px;background:var(--card);border:1px solid var(--accent);min-width:0}
   .about{margin:0;display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 10px;font-weight:600}.about a{color:var(--ink);text-decoration:underline;text-underline-offset:3px}.about a:hover{color:var(--accent-text)}
   .stage{font-weight:500;color:var(--muted)}
-  .fold{border:0;background:none;padding:0;font:inherit;font-weight:600;color:var(--accent-text);cursor:pointer}.fold:hover{text-decoration:underline}.fold:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+  .fold{border:0;background:none;padding:0;font:inherit;font-weight:600;color:var(--accent-text);cursor:pointer}.fold:hover{text-decoration:underline}.fold:focus-visible{outline:2px solid var(--focus);outline-offset:2px}
   .about .fold{margin-left:auto}
   .advice .text.clamp{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3;line-clamp:3;overflow:hidden}
   @media(pointer:coarse){.fold{min-height:44px}}

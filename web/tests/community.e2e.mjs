@@ -1,7 +1,7 @@
 // The public Community page: one collection surface, honest tab counts, a recoverable
 // empty search and a phone layout that keeps every control reachable.
 import { chromium, expect } from '@playwright/test'
-import { openWorkspace, skill, skillsPageOf } from './helpers/workspace.mjs'
+import { openWorkspace, skill, skillRow, skillsPageOf } from './helpers/workspace.mjs'
 
 const base = process.env.REET_UI_URL || 'http://127.0.0.1:4173'
 const browser = await chromium.launch({ headless: true, executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH || '/usr/bin/chromium', args: ['--no-sandbox'] })
@@ -27,6 +27,79 @@ const count = page => page.getByRole('region', { name: 'Community' }).getByRole(
 const tab = (page, name) => page.getByRole('group', { name: 'Show community' }).getByRole('button', { name })
 
 try {
+  if (run('discover built-ins')) {
+    const name = 'reet-web-ui-audit'
+    const source = new URL(base).host + '/eyupio'
+    const builtin = { ...skill(name), builtin: true, source, sourceType: 'hosted', id: `hosted/${source}/${name}`, url: `${base}/eyupio/${name}` }
+    for (const [width, theme] of [[1440, 'light'], [768, 'dark'], [390, 'light'], [390, 'dark']]) {
+      const rows = []
+      const posts = []
+      const { context, page, errors } = await open({ width, theme, touch: width < 1000, routes: {
+        '/api/community': { lists: community.lists, skills: [builtin] },
+        '/api/v2/skills': req => {
+          const params = new URL(req.url()).searchParams
+          return { ...skillsPageOf(rows, params.get('status')), builtins: params.has('builtins') ? [builtin] : undefined }
+        },
+        '/api/skills': req => {
+          if (req.method() === 'GET') return { skills: [] }
+          const body = req.postDataJSON()
+          posts.push(body)
+          rows.push(skillRow(name, { shelfId: builtin.id, origin: builtin.url }))
+          return { json: { ...builtin, created: true, status: body.status || 'active' } }
+        },
+      } })
+      const fits = async () => expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
+      await page.goto(`${base}/community`)
+      await expect(page.getByRole('link', { name: /reet-web-ui-audit, number 1, in 0 public lists/ })).toHaveAttribute('href', builtin.url)
+      await page.getByLabel('Search community').fill(name)
+      await page.getByRole('button', { name: 'Show 1 matching skill' }).click()
+      await expect(page.locator('.skill-record')).toContainText('Built-in')
+      await fits()
+      await page.getByRole('button', { name: 'Save to your library' }).click()
+      const dialog = page.getByRole('dialog', { name: `Save ${name} to your library` })
+      await dialog.getByRole('button', { name: 'Save', exact: true }).click()
+      await expect(page.locator('.skill-record')).toContainText('In your library · Active')
+      expect(posts).toEqual([{ input: builtin.url, status: 'active' }])
+
+      // Start with an empty library again. A suggestion is never counted or synced until Add.
+      rows.length = posts.length = 0
+      await page.goto(`${base}/skills?q=${name}`)
+      const suggestions = page.getByRole('region', { name: 'Built-in skills' })
+      await expect(suggestions.getByRole('link', { name })).toHaveAttribute('href', builtin.url)
+      await expect(page.getByRole('tab', { name: /Active 0/ })).toBeVisible()
+      await expect(page.getByText(/Nowt matches/)).toHaveCount(0)
+      await fits()
+      await suggestions.getByRole('button', { name: /Add to library/ }).click()
+      await expect(page.getByRole('tab', { name: /Active 1/ })).toBeVisible()
+      await expect(page.getByRole('list', { name: 'Active skills' })).toContainText(name)
+      await expect(suggestions).toHaveCount(0)
+      expect(posts).toEqual([{ input: builtin.url }])
+      rows[0].status = 'archived'
+      await page.reload()
+      await expect(page.getByRole('tab', { name: /Archived 1/ })).toBeVisible()
+      await page.getByRole('button', { name: 'Show matches in Archived' }).click()
+      await expect(page.getByRole('list', { name: 'Archived skills' })).toContainText(name)
+      await page.getByRole('tab', { name: /Active 0/ }).click()
+      await expect(suggestions).toHaveCount(0)
+      expect(errors).toEqual([])
+      await context.close()
+    }
+  }
+
+  if (run('browse beyond the rack')) {
+    const skills = Array.from({ length: 16 }, (_, i) => ({ ...skill(`skill-${i}`), builtin: true }))
+    const { context, page, errors } = await open({ routes: { '/api/community': { skills, lists: [] } } })
+    await page.goto(`${base}/community`)
+    await expect(count(page)).toHaveText('16 skills')
+    await tab(page, /^Lists/).click()
+    await page.getByRole('button', { name: 'Browse all 16 skills' }).click()
+    await expect(page.getByLabel('Search community')).toBeFocused()
+    await page.getByLabel('Search community').fill('skill-15')
+    await expect(page.locator('.skill-record')).toContainText('skill-15')
+    expect(errors).toEqual([])
+    await context.close()
+  }
+
   // The panel says how many records the active tab holds; each tab carries its own honest figure.
   if (run('counts and tabs')) {
     const { context, page, errors } = await open({})

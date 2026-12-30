@@ -33,7 +33,8 @@ func (b *Broker) SetupFleet(ctx context.Context, uid int64, agentID string, in t
 		return terminalproto.SetupFleetResult{}, err
 	}
 	caps, err := b.st.RemoteCapabilitiesFor(uid, agentID)
-	if err != nil || caps.Generation != p.Generation {
+	changes := in.Op == terminalproto.SetupOpApply || in.Op == terminalproto.SetupOpRollback
+	if err != nil || caps.Generation != p.Generation || changes && !b.mayChange(uid) {
 		return terminalproto.SetupFleetResult{}, ErrNotSent
 	}
 	supported := map[string]bool{

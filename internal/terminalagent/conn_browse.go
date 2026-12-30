@@ -27,7 +27,12 @@ func (r *agentReq) handleInspect(op *terminalproto.Inspect) error {
 	}
 	return r.aside(callCtx, r.reply, slot, &inspectsRunning, 14*time.Second,
 		terminalproto.InspectResult{Reason: "busy"}, terminalproto.InspectResult{Reason: "timed_out"},
-		func(ctx context.Context) terminalproto.Body { return inspect(ctx, opts.Home, req) })
+		func(ctx context.Context) terminalproto.Body {
+			if req.Session != "" && r.managerErr == nil && r.m != nil {
+				req.Dir = r.m.FollowDir(ctx, req.Session, req.Dir)
+			}
+			return inspect(ctx, opts.Home, req)
+		})
 }
 
 func (r *agentReq) handleBrowse(op *terminalproto.Browse) error {

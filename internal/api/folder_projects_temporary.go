@@ -194,7 +194,11 @@ var errProjectRemoving = errors.New(sentenceTemporaryRemoving)
 // startUnlessRemoving reserves a session under the gate, unless what it would start in is being removed: its project,
 // that project's folder, or the VM the project is on. The removal looks at the sessions again once it holds its mark,
 // so one of the two always sees the other.
-func (s *server) startUnlessRemoving(uid int64, agent string, in terminalproto.Create, reserve func()) error {
+func (s *server) startUnlessRemoving(uid int64, agent, request string, in terminalproto.Create, reserve func()) error {
+	// Again, though most starts asked as they resolved: a start in several projects does not resolve.
+	if err := s.isolationRefusal(uid, agent, request, in); err != nil {
+		return err
+	}
 	temporaryGate.Lock()
 	defer temporaryGate.Unlock()
 	if temporaryGate.ending[agent] > 0 {
@@ -224,7 +228,7 @@ func (s *server) temporaryProjectWorker() {
 			s.sessionStarts.sweep(time.Now())
 			s.sweepTemporaryProjects(time.Now())
 			s.learnFolderRemotes(time.Now())
-		case <-folderRemoteNudge:
+		case <-s.folderRemoteNudge:
 			s.learnFolderRemotes(time.Now())
 		}
 	}

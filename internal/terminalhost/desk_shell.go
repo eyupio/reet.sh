@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/eyupio/reet.sh/internal/quote"
 	"github.com/eyupio/reet.sh/internal/terminalproto"
 	"golang.org/x/sys/unix"
 )
@@ -87,11 +88,6 @@ func deskShellCommand(home, shell, pane string, login bool) (argv []string, env 
 	}
 }
 
-// shellQuoteLiteral quotes s for a POSIX shell (bash and zsh alike).
-func shellQuoteLiteral(s string) string {
-	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
-}
-
 // deskBashRCText loads the person's own files the way bash would for a login
 // (or, without REET_DESK_LOGIN, an interactive) shell, each guarded so a file
 // that fails does not stop the shell, then applies the pane's history last so
@@ -112,7 +108,7 @@ fi
 case ${REET_DESK_PANE-} in
 '' | *[!A-Za-z0-9_-]*) ;;
 *)
-	HISTFILE=` + shellQuoteLiteral(deskHistoryDir(home)) + `/"$REET_DESK_PANE".bash
+	HISTFILE=` + quote.Shell(deskHistoryDir(home)) + `/"$REET_DESK_PANE".bash
 	shopt -s histappend
 	if [ "${BASH_VERSINFO[0]}" -lt 4 ] && [ ! -s "$HISTFILE" ]; then
 		# bash 3.2 (macOS) appends with history -a only while its list holds
@@ -120,7 +116,7 @@ case ${REET_DESK_PANE-} in
 		# save nothing until the shell exits. A placeholder is read into the
 		# list (never into the file) and dropped once the first command is
 		# saved.
-		history -r ` + shellQuoteLiteral(deskBashSeed(home)) + `
+		history -r ` + quote.Shell(deskBashSeed(home)) + `
 		__reet_unseed() {
 			# Until a command follows the placeholder, keep it.
 			case $(fc -ln -1 2>/dev/null) in *'` + deskBashSeedLine + `'*) return ;; esac
@@ -174,7 +170,7 @@ unset REET_USER_ZDOTDIR
 
 func deskZshFiles(home string) map[string]string {
 	const header = "# Written by reet for a desk pane's shell; rewritten each time one starts.\n"
-	historyFile := shellQuoteLiteral(deskHistoryDir(home)) + `/$REET_DESK_PANE.zsh`
+	historyFile := quote.Shell(deskHistoryDir(home)) + `/$REET_DESK_PANE.zsh`
 	// zsh reads HISTFILE itself once its start-up files have run. A zsh with
 	// no SAVEHIST saves nothing, so one is given (at least HISTSIZE).
 	history := `case ${REET_DESK_PANE-} in

@@ -197,7 +197,7 @@
 
 <style>
   dialog { width: min(520px, calc(100vw - 32px)); max-height: calc(100dvh - 32px); padding: 0; border: 0; overflow: hidden; background: transparent; color: var(--ink); }
-  dialog::backdrop { background: color-mix(in srgb, var(--ink) 45%, transparent); }
+  dialog::backdrop { background: var(--scrim); }
   .card { display: flex; flex-direction: column; min-height: 0; max-height: calc(100dvh - 32px); overflow: hidden; padding: 8px 8px 12px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--card); overflow-wrap: anywhere; }
   header { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 4px 4px 4px 12px; }
   h2 { margin: 0; font: 600 1.15rem/1.3 var(--serif); }
@@ -214,7 +214,7 @@
   .option { display: flex; flex-direction: column; gap: 2px; min-height: 40px; justify-content: center; padding: 6px 10px; border-radius: 8px; color: var(--ink); cursor: pointer; }
   .option:hover, .option:focus-visible { background: var(--tint); }
   .option:active:not([aria-disabled='true']) { background: var(--line-soft); }
-  .option:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+  .option:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
   .option[aria-disabled='true'] { cursor: default; opacity: 0.6; }
   .option[aria-disabled='true']:hover { background: none; }
   .name { font-weight: 600; }
@@ -227,7 +227,7 @@
   .note p { margin: 0 0 8px; }
   .seen { font-size: 14px; }
   .review { display: inline-flex; align-items: center; min-height: 44px; color: var(--accent-text); font-weight: 600; }
-  .review:focus-visible, .install:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .review:focus-visible, .install:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
   .retry { min-height: 44px; padding: 0 12px; border: 1px solid var(--line); border-radius: 8px; background: transparent; color: var(--accent-text); font: inherit; font-weight: 600; cursor: pointer; }
   @media (max-width: 560px) { .card { border-radius: 12px; } }
   @media (pointer: coarse) {

@@ -95,7 +95,7 @@
   li > button { display: grid; place-items: center; width: 32px; height: 32px; padding: 0; border: 1px solid var(--line); border-radius: 8px; background: var(--card); color: var(--ink-soft); cursor: pointer; }
   li > button:hover:not(:disabled) { border-color: var(--muted); color: var(--ink); }
   li > button:disabled { opacity: 0.4; cursor: default; }
-  button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  button:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
   .up { display: grid; transform: rotate(180deg); }
   fieldset p { margin: 8px 0 0; color: var(--muted); }
   .rows { display: flex; flex-wrap: wrap; gap: 0 20px; }

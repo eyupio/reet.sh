@@ -28,7 +28,7 @@
   import WorkspaceDialog from './terminal/WorkspaceDialog.svelte'
   import { readFloorDefaults, writeFloorDefaults } from './gafferFloor'
   import { BUILT_IN_GOAL_PROMPTS } from './gafferPrompts'
-  import { CREW_TIERS, DEFAULT_STAGES, defaultTier, MAX_OUTCOME_REPLY_BYTES, MAX_OUTCOME_SESSIONS, STAGES, afterChoices, afterTitle, carryAfter, carryCriteria, cleanCriteria, cleanPrompt, objectiveBlocker, orderStages, outcomeSummary, outcomeLaunchPhase, outcomeLaunchTone, outcomeLaunchTrail, type OutcomeLaunchPhase, planBlocker, previousPlan, replyBlocker, stagePlan, withVerify, stageLabel, stageTier, tierLabel, planRatings, withTier, startingProgress, wholeBetween, withReportedEfforts, type Crew, type PlanSession, type PlanStageWorker, type PlanTurn, BALANCE_LOW_PERCENT, BALANCE_MIN_PERCENT, BALANCE_MAX_PERCENT, balancePercent, stageParts, withPart, withoutParts, withNewPart, partsBlocker, stageTakesParts, outcomeFinished, short, MAX_BACKUPS, savedCrewRows, isWorkOrder, workOrderSessions, workOrderCrew, outsideAgentPrompt, controllerPrompt, withTask, workOrderKind, workOrderSummary, privateHost, sheetSummary, tierReasons, steerLabel, steerOrder, continuesOf, headerValue, withContinues, stageInSentence, withStageWorker, withStageSkills, pathwayStageKey, withPathwayOverride, pathwayStageOverridesPayload, matchedStageSkills, checkedStage, startsOn, type CrewOptions, type CrewTier, type WorkOrder } from './gafferOutcome'
+  import { CREW_TIERS, DEFAULT_STAGES, defaultTier, stillYours, MAX_OUTCOME_REPLY_BYTES, MAX_OUTCOME_SESSIONS, STAGES, afterChoices, afterTitle, carryAfter, carryCriteria, cleanCriteria, cleanPrompt, objectiveBlocker, orderStages, outcomeSummary, outcomeLaunchPhase, outcomeLaunchTone, outcomeLaunchTrail, type OutcomeLaunchPhase, planBlocker, previousPlan, replyBlocker, stagePlan, withVerify, stageLabel, stageTier, tierLabel, planRatings, withTier, startingProgress, wholeBetween, withReportedEfforts, type Crew, type PlanSession, type PlanStageWorker, type PlanTurn, BALANCE_LOW_PERCENT, BALANCE_MIN_PERCENT, BALANCE_MAX_PERCENT, balancePercent, stageParts, withPart, withoutParts, withNewPart, partsBlocker, stageTakesParts, outcomeFinished, short, MAX_BACKUPS, savedCrewRows, isWorkOrder, workOrderSessions, workOrderCrew, outsideAgentPrompt, controllerPrompt, withTask, workOrderKind, workOrderSummary, privateHost, sheetSummary, tierReasons, steerLabel, steerOrder, continuesOf, headerValue, withContinues, stageInSentence, withStageWorker, withStageSkills, pathwayStageKey, withPathwayOverride, pathwayStageOverridesPayload, matchedStageSkills, checkedStage, startsOn, type CrewOptions, type CrewTier, type WorkOrder } from './gafferOutcome'
   import { copyLater } from './clipboard'
   import StageParts from './factory/StageParts.svelte'
   import AssignmentBatch from './factory/AssignmentBatch.svelte'
@@ -39,28 +39,32 @@
   import TemplatePlan from './factory/TemplatePlan.svelte'
   import Templates from './factory/Templates.svelte'
   import PathwayChoice, { stageLine } from './factory/pathways/PathwayChoice.svelte'
-  import { resolvePathwayRuns, stageTitle } from './factory/pathways'
+  import { resolvePathwayRuns, stageTitle, withPathwayVerify } from './factory/pathways'
   import { attemptIds, mayHaveArrived, newRequestId } from './factory/delivery'
   import { changesSince, changesWords, conflictWords, mergeLine, refusedGaps, skippedKeys, tierCrew } from './factory/templates'
   import { reveal } from './dialogShell'
   import { inWords, launchReadiness, missingCrewLine, launchSummary, type ModelsRead } from './factory/launchReadiness'
   import type { MachineAccounts } from './agentAccounts'
   import CriteriaEditor from './factory/CriteriaEditor.svelte'
+  import { issueUrl } from './factory/issues'
   import { gafferAutoMerge } from './gafferMotion'
   import RepoField from './home/RepoField.svelte'
   import { cloneForStart } from './cloneForStart'
   import { cloneFolder, repoProject, parseGitHubRepo } from './githubRepo'
-  import { vmChoice, withoutVMProjects } from './vmHost'
+  import { vmChoice, withoutVMProjects, yoloRule } from './vmHost'
+  import { addOnYoloWhy } from './factory/factoryList'
   import RunsChoice from './RunsChoice.svelte'
 
-  let { page = false, room, userId = 0, projectId: wantedProject = '', initialObjective = '', template: initialTemplate, addTo, timeZone = '', dateFormat = 'locale', onclose, onstarted, onopen }: { page?: boolean; room: number; userId?: number; timeZone?: string; dateFormat?: string;
+  let { page = false, room, userId = 0, projectId: wantedProject = '', initialObjective = '', issue, template: initialTemplate, addTo, timeZone = '', dateFormat = 'locale', onclose, onstarted, onopen }: { page?: boolean; room: number; userId?: number; timeZone?: string; dateFormat?: string;
     /** The outcome the dialog was opened on to paste a work order for: one without continues: adds to it, and one that
      *  continues another outcome is refused. */
     addTo?: GafferOutcome;
     /** A template to start from: the dialog opens on its plan, read only, with the launch choices still open. */
     template?: { id: string; version: number };
     /** The project the page had chosen when the dialog opened; it starts selected and can be changed. */
-    projectId?: string; initialObjective?: string; onclose: (cancel?: boolean) => void; onstarted: () => void | Promise<void>;
+    projectId?: string; initialObjective?: string;
+    /** The GitHub issue the form was filled in with: the outcome remembers it while the issue's own project is chosen. */
+    issue?: { projectId: string; repo: string; number: number; title: string; revision: string; shortened: boolean }; onclose: (cancel?: boolean) => void; onstarted: () => void | Promise<void>;
     /** What was started, for the page to open: its first new pipeline, and which images did not go with it, or nothing. */
     onopen: (record: GafferOutcome, key: string, problem: string) => void } = $props()
   const formId = $props.id()
@@ -177,19 +181,26 @@
   // Where a plan has got to, as the controller reports it, and how long it has been. A failed plan keeps its step, so the
   // list shows which one failed.
   const PLAN_STEPS: GafferPlanPhase[] = ['sending', 'writing', 'checking']
-  let planPhase = $state<GafferPlanPhase | ''>(''), planSeconds = $state(0), planStop: AbortController | undefined, planDone = () => {}
-  function planBegin(): AbortSignal {
-    planPhase = 'sending'; planSeconds = 0
-    planStop = new AbortController()
+  // A repository from GitHub is cloned before anything is planned, so that is then the first step, and the only one when
+  // no plan is asked for.
+  type PlanStep = 'cloning' | GafferPlanPhase
+  let planSteps = $state<PlanStep[]>(PLAN_STEPS), cloneOf = $state({ repo: '', host: '' })
+  let planPhase = $state<PlanStep | ''>(''), planSeconds = $state(0), planStop: AbortController | undefined, planDone = () => {}
+  function planClock() {
+    planSeconds = 0
     const tick = setInterval(() => { planSeconds++ }, 1000)
     planDone = () => clearInterval(tick)
+  }
+  function planBegin(): AbortSignal {
+    planPhase = 'sending'; planClock()
+    planStop = new AbortController()
     const signal = AbortSignal.any([life.signal, planStop.signal])
     signal.addEventListener('abort', planDone, { once: true })
     return signal
   }
   const stopPlanning = () => { planStop?.abort(); planPhase = '' }
-  const planMark = (at: number) => { const now = PLAN_STEPS.indexOf(planPhase as GafferPlanPhase); return at < now ? '✓' : at > now ? '·' : planning ? '…' : '✕' }
-  const planStepText = (step: GafferPlanPhase) => step === 'sending' ? `${planPhase === 'sending' ? 'Sending' : 'Sent'} to ${provider?.name ?? 'the provider'}` : step === 'writing' ? `${provider?.model || 'The model'} is writing the plan` : 'Checking the plan'
+  const planMark = (at: number) => { const now = planSteps.indexOf(planPhase as PlanStep); return at < now ? '✓' : at > now ? '·' : planning || cloning ? '…' : '✕' }
+  const planStepText = (step: PlanStep) => step === 'cloning' ? planPhase === 'cloning' ? `Cloning ${cloneOf.repo} on ${cloneOf.host}` : `${cloneOf.repo} is ready on ${cloneOf.host}` : step === 'sending' ? `${planPhase === 'sending' || planPhase === 'cloning' ? 'Sending' : 'Sent'} to ${provider?.name ?? 'the provider'}` : step === 'writing' ? `${provider?.model || 'The model'} is writing the plan` : 'Checking the plan'
   const clock = (seconds: number) => `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`
   let batchAgent = $state('')
   let planning = $state(false), planError = $state(''), summary = $state(''), sessions = $state<PlanSession[]>([])
@@ -222,7 +233,7 @@
   let offerFailed = $state<Record<string, boolean>>({})
   let offered = $state<Record<string, MachineModels | null>>({}), favourites = $state<ModelFavourite[]>([]), agentEfforts = $state<Record<string, string>>({})
   // YOLO: the account setting, and whether the person confirmed it for this outcome. It is never remembered.
-  let yoloSetting = $state<YoloSetting | null>(null), yolo = $state(false), yoloOpen = $state(false)
+  let yoloSetting = $state<YoloSetting | null>(null), yoloUnread = $state(false), yolo = $state(false), yoloOpen = $state(false)
   // The crew: which agent and model does the thinking, the building and the shipping stages of every pipeline.
   let crew = $state<Crew>({ heavy: { tool: '', model: '' }, standard: { tool: '', model: '' }, light: { tool: '', model: '' } })
   // Each tier's backup: who does its stages when the first choice's plan is running low. An empty agent is no backup.
@@ -267,7 +278,7 @@
   // becomes a project (cloned there, or the one already there) before Gaffer plans, so the rest is an ordinary outcome.
   const GITHUB = '\u0000github'
   const github = $derived(projectId === GITHUB)
-  let ghHost = $state(''), ghRepo = $state(''), ghLeft = $state(false), cloning = $state(false), cloneLine = $state('')
+  let ghHost = $state(''), ghRepo = $state(''), ghLeft = $state(false), cloning = $state(false)
   const cloners = $derived(machines.filter(item => item.ready && item.capabilities?.repoClone))
   const ghParsed = $derived(parseGitHubRepo(ghRepo))
   const ghProblem = $derived(github && ghLeft && ghRepo.trim() !== '' && !ghParsed ? 'Write the repository as owner/name, or paste its github.com link.' : '')
@@ -280,18 +291,22 @@
   const ghKnown = $derived(github && machine && ghParsed ? repoProject(projects, { host: machine.agentId, repo: `${ghParsed.owner}/${ghParsed.repo}` }) : undefined)
   // Where the outcome runs: in a reet microVM for each pipeline where the machine offers them, unless the person asks
   // for the machine. The controller makes each one when its pipeline's first stage starts. Only the way that plans
-  // with Gaffer asks: a work order names its project and a template its own launch.
+  // with Gaffer asks: a work order names its project and a template its own launch. A project that keeps its agents to
+  // microVMs leaves none of them the machine.
   let onMachine = $state(false)
   const projectRepo = $derived(project?.origin || project?.remote || '')
-  const runs = $derived(route === 'gaffer' && !pastedOrder && !addTo && !template
-    ? vmChoice(machine ?? undefined, { repo: github ? 'github' : projectRepo, folder: false, pipelines: true, project: project?.name }) : undefined)
+  const runs = $derived(!addTo && !adding && (route === 'gaffer' && !pastedOrder && !template || (project ?? ghKnown)?.isolation === 'vm')
+    ? vmChoice(machine ?? undefined, { repo: github ? 'github' : projectRepo, folder: false, pipelines: true, project: project?.name, agentIn: project ?? ghKnown }) : undefined)
   const inVM = $derived(!!runs?.offer && (!onMachine || !!runs.only))
+  // The pipelines work in microVMs, whose agents are their own: the machine's hold nothing.
+  const inVMs = $derived(adding ? adding.eachInVm === true : inVM)
   const hasMerge = $derived(pathway ? pathway.stages.some(stage => stage.kind === 'merge') : sessions.some(item => item.stages?.includes('merge')))
   // The host's VMs that take a place, as the controller counts them: a kept one is shut down and takes none.
   const hostVMs = $derived(machine ? vms.filter(vm => vm.parentId === machine!.agentId && !vm.gone && !vm.kept) : [])
   const vmFree = $derived(inVM && machine?.capabilities?.vmHost ? Math.max(0, machine.capabilities.vmHost.maxVMs - hostVMs.length) : null)
   const vmFull = $derived(sessions.length > 0 && vmFree !== null && vmFree < sessions.length)
   const vmBlocker = $derived.by(() => {
+    if (runs?.only && !runs.offer) return runs.why
     if (!inVM || !machine) return ''
     if (vmFull) {
       return `${machine.host} has ${vmFree || 'no'} free microVM ${vmFree && vmFree > 1 ? 'places' : 'place'} and this plan needs ${sessions.length}. Free a place${vmFree ? ', or plan fewer pipelines' : ''}.`
@@ -305,19 +320,21 @@
   const cap = $derived(Math.max(1, Math.min(MAX_OUTCOME_SESSIONS, room)))
   const githubBlocker = $derived(!github ? '' : !cloners.length ? 'No machine here can clone from GitHub yet. It needs a current reet, git and the GitHub CLI.' : !machine ? 'Choose the machine to clone it on.' : !ghParsed ? 'Choose a repository, or type owner/name.' : '')
   const blocker = $derived(loading ? '' : !provider ? 'Choose a default Gaffer provider in Gaffer settings first.' : (objective.trim() && githubBlocker) || objectiveBlocker({ objective: tpl?.content.objective ?? objective, project: !!project || github, machineReady: !!machine?.ready, agent: !!tool && tools.includes(tool), room }))
-  /** The project the outcome works in: the one chosen, or the repository From GitHub made into one. False when it could not be. */
-  async function ensureProject(): Promise<boolean> {
+  /** The project the outcome works in: the one chosen, or the repository From GitHub made into one. False when it could not be.
+   *  `next` are the steps shown after the clone's. */
+  async function ensureProject(next: PlanStep[] = []): Promise<boolean> {
+    planSteps = next; planPhase = ''
     if (!github) return !!project
     if (!machine || !ghParsed) return false
     cloning = true; planError = ''
-    cloneLine = `Getting ${ghParsed.owner}/${ghParsed.repo} ready on ${machine.host}…`
-    const ready = await cloneForStart(machine.agentId, machine.host, ghRepo, projects, life.signal, { onwaiting: line => { if (!life.signal.aborted) cloneLine = line.replace('the agent starts', 'Gaffer plans') } })
-    cloning = false; cloneLine = ''
+    if (!ghKnown) { cloneOf = { repo: `${ghParsed.owner}/${ghParsed.repo}`, host: machine.host }; planSteps = ['cloning', ...next]; planPhase = 'cloning'; planClock() }
+    const ready = await cloneForStart(machine.agentId, machine.host, ghRepo, projects, life.signal)
+    cloning = false; planDone()
     if (life.signal.aborted) return false
     if ('signedout' in ready) { planError = 'You were signed out. Sign in again, then try again.'; return false }
     if ('sentence' in ready) { planError = ready.sentence; return false }
     if (!projects.some(item => item.id === ready.project.id)) projects = [...projects, ready.project]
-    projectId = ready.project.id
+    projectId = ready.project.id; planPhase = ''
     return true
   }
   const crewTools = $derived(CREW_TIERS.map(item => crew[item.tier].tool))
@@ -523,7 +540,7 @@
     return Object.fromEntries(CREW_TIERS.map(({ tier }) => {
       const one = sentFor(tier), asked = one.effort || (chosenRoles[tier] ? droppedEffort[tier] : '') || ''
       const spares = [one.backup, ...(one.moreBackups ?? [])].flatMap(spare => spare ? [{ tool: spare.tool, model: spare.model ?? '', effort: spare.effort ?? '', provider: spare.provider }] : [])
-      return [tier, launchReadiness({ machine, tools, efforts, models: modelsFor, accounts: machine ? accounts[machine.agentId] : undefined, now, member: { tool: one.tool, model: one.model, effort: asked, provider: one.provider }, spares, saved: savedFor(tier), edited: !!chosenRoles[tier], suggested: orderFrom[tier] })]
+      return [tier, launchReadiness({ machine, tools, inVM: inVMs, efforts, models: modelsFor, accounts: machine ? accounts[machine.agentId] : undefined, now, member: { tool: one.tool, model: one.model, effort: asked, provider: one.provider }, spares, saved: savedFor(tier), edited: !!chosenRoles[tier], suggested: orderFrom[tier] })]
     })) as Record<'heavy' | 'standard' | 'light', ReturnType<typeof launchReadiness>>
   })
   // Skills shelf for per-stage skill customisation, loaded lazily when the person opens any stage customiser.
@@ -542,7 +559,7 @@
   }
   // Per-stage custom worker readiness, computed identically to tier readiness but with no tier backups and source 'stage'.
   const workerReady = (worker: PlanStageWorker) => launchReadiness({
-    machine, tools, efforts, models: modelsFor,
+    machine, tools, inVM: inVMs, efforts, models: modelsFor,
     accounts: machine ? accounts[machine.agentId] : undefined,
     now: Date.now(),
     member: { tool: worker.tool, model: worker.model, effort: worker.effort ?? '', provider: worker.source },
@@ -550,7 +567,10 @@
   })
   // With a pathway, what each stage of a pipeline runs on, taking any per-stage worker overrides into account.
   const crewKnown = $derived(crewRead === 'saved' || crewRead === 'empty')
-  const pathwayRunsOf = (item: PlanSession) => !pathway ? [] : resolvePathwayRuns(pathway, savedCrew, { tool, model, effort }, crewKnown, item.pathwayOverrides)
+  // The Verify stage a pipeline's criteria add is one of them. It is not the pathway's own, so it cannot be customised.
+  const pathwayOf = (item: PlanSession) => withPathwayVerify(pathway!, cleanCriteria(item.criteria).length > 0)
+  const criteriaAdded = (stage: { kind: string }) => stage.kind === 'verify' && !pathway?.stages.some(one => one.kind === 'verify')
+  const pathwayRunsOf = (item: PlanSession) => !pathway ? [] : resolvePathwayRuns(pathwayOf(item), savedCrew, { tool, model, effort }, crewKnown, item.pathwayOverrides)
   const pathwayRuns = $derived(!pathway ? [] : resolvePathwayRuns(pathway, savedCrew, { tool, model, effort }, crewKnown))
   const pathwayRunsByPipeline = $derived(!pathway ? [] : sessions.map(item => pathwayRunsOf(item)))
   // The stages each pipeline sends under standard stages; the start's body is built from these.
@@ -567,7 +587,7 @@
   const pathwayReadinessByPipeline = $derived.by(() => {
     if (!pathway) return []
     const now = Date.now(), held = machine ? accounts[machine.agentId] : undefined
-    return pathwayRunsByPipeline.map(runs => runs.map(run => launchReadiness({ machine, tools, efforts, models: modelsFor, accounts: held, now, member: run.member, spares: run.spares, saved: run.tier ? savedFor(run.tier) : undefined, edited: run.origin === 'stage', origin: run.origin })))
+    return pathwayRunsByPipeline.map(runs => runs.map(run => launchReadiness({ machine, tools, inVM: inVMs, efforts, models: modelsFor, accounts: held, now, member: run.member, spares: run.spares, saved: run.tier ? savedFor(run.tier) : undefined, edited: run.origin === 'stage', origin: run.origin })))
   })
   const pathwayLaunch = $derived.by(() => {
     if (!pathway) return null
@@ -597,7 +617,7 @@
     return [{ stage, crew: tierLabel(tier), readiness: tierReady[tier] }]
   }))))
   const unknownCrew = $derived(crewRead === 'failed' && (pathwayRunsByPipeline.length ? pathwayRunsByPipeline.some(runs => runs.some(run => run.origin === 'unknown-crew')) : pathwayRuns.some(run => run.origin === 'unknown-crew')) ? 'Your saved Factory crew could not be read, so reet cannot tell which agent this pathway’s stages run on. Nothing can start until the crew can be read.' : '')
-  const approveBlocker = $derived(batchAgent ? 'Apply or cancel the proposed assignments before review.' : crewRead === 'reading' ? 'Reading your saved Factory crew…' : ((template || (order && !adding)) && blocker) || (steering.length && !sessions.length ? (ticked.length ? '' : 'Tick at least one action to apply it, or go back.') : pathway ? planBlocker(sessions.map(item => ({ ...item, stages: undefined })), room) : planBlocker(sessions, room) || partsBlocker(sessions)) || unknownCrew || launch.blocker || vmBlocker || (template && gaps.length && !skipOk ? 'Tick “Start without these skills” to go on, or choose another version.' : '') || (!adding && runTools.includes('antigravity') && !trust ? `Google Antigravity starts only in a folder you trust. Tick the folder trust box below, or ${pathway ? 'change the stage in the pathway' : 'choose another agent'}.` : ''))
+  const approveBlocker = $derived(batchAgent ? 'Apply or cancel the proposed assignments before review.' : crewRead === 'reading' ? 'Reading your saved Factory crew…' : (adding && sessions.length > 0 && addOnYoloWhy(adding, yoloRule(projects.find(item => item.id === adding?.projectId)), yoloUnread ? undefined : yoloSetting?.allowed)) || ((template || (order && !adding)) && blocker) || (steering.length && !sessions.length ? (ticked.length ? '' : 'Tick at least one action to apply it, or go back.') : pathway ? planBlocker(sessions.map(item => ({ ...item, stages: undefined })), room) : planBlocker(sessions, room) || partsBlocker(sessions)) || unknownCrew || launch.blocker || vmBlocker || (template && gaps.length && !skipOk ? 'Tick “Start without these skills” to go on, or choose another version.' : '') || (!adding && runTools.includes('antigravity') && !trust ? `Google Antigravity starts only in a folder you trust. Tick the folder trust box below, or ${pathway ? 'change the stage in the pathway' : 'choose another agent'}.` : ''))
   // A machine that is only locked is waiting, not failing: the hold is said quietly.
   const waitOnly = $derived(!!approveBlocker && approveBlocker === launch.blocker && launch.waiting === launch.blocked)
   // Why the short sheet gives way to the full review: something there needs the person's choice, or what the sheet would
@@ -635,9 +655,11 @@
   const yoloGates = $derived.by((): YoloGate[] => {
     const account = yoloSetting?.allowed === true
     const host = machine?.host || 'This machine'
+    const rule = yoloRule(project ?? ghKnown)
     const without = [...new Set(runTools.filter(id => id && !CATALOGUE.find(agent => agent.id === id)?.yolo))].map(chatToolName)
     return [
-      { label: 'Your account allows YOLO', ok: account, detail: account ? (yoloSetting?.changedBy ? `set by ${yoloSetting.changedBy}` : 'set by an owner') : yoloSetting ? 'An owner or admin can allow YOLO for this account in Settings.' : 'Reading the account setting…' },
+      { label: 'Your account allows YOLO', ok: account, detail: account ? (yoloSetting?.changedBy ? `set by ${yoloSetting.changedBy}` : 'set by an owner') : yoloUnread ? 'Couldn’t read the account setting. Reload the page and try again.' : yoloSetting ? 'An owner or admin can allow YOLO for this account in Settings.' : 'Reading the account setting…' },
+      ...(rule ? [{ label: `${(project ?? ghKnown)!.name} allows YOLO`, ok: false, detail: rule }] : []),
       { label: `${host} accepts YOLO sessions`, ok: !!machine?.capabilities?.yolo, detail: machine?.capabilities?.yolo ? (inVM ? 'reported by the machine; its microVMs follow its YOLO setting' : 'reported by the machine') : `${host} doesn’t accept YOLO sessions.` },
       { label: pathway ? 'Every agent this pathway uses has a YOLO option' : 'Every agent this start can use has a YOLO option', ok: !without.length, detail: without.length ? `${without.join(' and ')} has no option reet can use for that.` : runTools.filter(Boolean).length ? [...new Set(runTools.filter(Boolean))].map(chatToolName).join(', ') : 'No agent chosen' },
     ]
@@ -645,16 +667,26 @@
   const launchesInWorktree = $derived(!!project?.isRepo && !!machine?.capabilities?.worktree)
   const latestChoice = $derived<LatestChoice>(latestOverride === null ? (startsFromLatest(project, { pullLatestByDefault: accountLatest }) ? 'github' : 'machine') : latestOverride ? 'github' : 'machine')
   const yoloWhy = $derived(yoloGates.find(gate => !gate.ok)?.detail ?? '')
+  // YOLO is a run that goes to merged without the person, so it brings the other two choices with it; Ask me puts them back.
+  let beforeYolo: { automation: boolean; autoMerge: boolean } | null = null
+  function chooseYolo(on: boolean) {
+    if (on && !beforeYolo) { beforeYolo = { automation, autoMerge }; automation = autoMerge = true }
+    else if (!on && beforeYolo) { ({ automation, autoMerge } = beforeYolo); beforeYolo = null }
+    yolo = on
+  }
+  const mayMerge = $derived(template ? !!tpl?.content.pipelines.some(item => item.stages.some(stage => stage.kind === 'merge')) : hasMerge)
+  // On YOLO a template's start has its own merge choice; otherwise each pipeline keeps the one it was saved with.
+  const templateMerge = $derived(template && yolo ? autoMerge : undefined)
   // The template's pipelines that merge by themselves, named beside Start rather than in the access paragraph.
-  const merging = $derived(template && tpl ? mergeLine(tpl.content.pipelines.filter(item => item.autoMerge).map(item => item.title), yolo && !yoloWhy) : '')
-  $effect(() => { if (yoloWhy) yolo = false })
+  const merging = $derived(template && tpl ? mergeLine(tpl.content.pipelines.filter(item => item.stages.some(stage => stage.kind === 'merge') ? templateMerge ?? item.autoMerge : item.autoMerge).map(item => item.title)) : '')
+  $effect(() => { if (yoloWhy) chooseYolo(false) })
   $effect(() => { void projectId; latestOverride = null })
 
   onMount(() => {
     const saved = readFloorDefaults(userId, BUILT_IN_GOAL_PROMPTS[0].text)
     maxReviews = saved.maxReviews; hours = saved.hours
     autoMerge = $gafferAutoMerge
-    void getYoloSetting().then(found => { yoloSetting = found }).catch(() => { yoloSetting = { allowed: false } })
+    void getYoloSetting().then(found => { yoloSetting = found }).catch(() => { yoloSetting = { allowed: false }; yoloUnread = true })
     void getProfile().then(answer => { if (!life.signal.aborted) { savedSource = answer.profile.defaultClineSource ?? ''; accountLatest = answer.profile.pullLatestByDefault === true } }).catch(() => { /* Cline’s own choice */ })
     void listModelFavourites(life.signal).then(found => { favourites = found.favourites; agentEfforts = found.efforts ?? {} }).catch(() => { /* a helper only */ })
     // A plan that came back before the list is followed once the list is here, unless the person has chosen since.
@@ -689,7 +721,7 @@
 
   async function ask() {
     if (planning || cloning || blocker || !provider) return
-    if (!(await ensureProject()) || !project) return
+    if (!(await ensureProject(PLAN_STEPS)) || !project) return
     dropOrder()
     planning = true; planError = ''; reply = ''; planThread = []; declined = false
     const signal = planBegin()
@@ -720,7 +752,7 @@
   const orderBlocker = $derived(loading ? '' : !provider ? 'Choose a default Gaffer provider in Gaffer settings first.' : githubBlocker)
   async function readOrder() {
     if (reading || cloning || orderBlocker) return
-    reading = true; orderProblems = []; planError = ''
+    reading = true; orderProblems = []; planError = ''; planPhase = ''
     const text = objective
     // The server's own limit (gaffer.MaxWorkOrderBytes), said here rather than sent.
     if (new TextEncoder().encode(text).length > 65536) {
@@ -769,6 +801,14 @@
         await tick(); problemList?.focus()
         return
       }
+      const rows = workOrderSessions(read, into?.sessions)
+      // The pipeline it waits for went between the check and this read: it must not start at once instead.
+      const lost = rows.findIndex((row, at) => read.sessions[at].after && !row.after)
+      if (lost >= 0) {
+        orderProblems = [{ line: 0, text: `“${rows[lost].title}” starts after “${read.sessions[lost].after}”, which is no longer in this outcome. Correct its after: line, or remove it.` }]
+        await tick(); problemList?.focus()
+        return
+      }
       // Nothing is changed until every check has passed. Each read starts from the saved crew, so an earlier work
       // order's suggestion never outlives it. (The server refuses crew with a pathway, so the two never arrive together.)
       dropOrder()
@@ -793,7 +833,7 @@
       objective = read.objective
       suggestion = undefined; pathwayId = answer.pathwayId; pathwayTouched = !!answer.pathwayId
       summary = ''; reply = ''; planThread = []; declined = false
-      sessions = workOrderSessions(read)
+      sessions = rows
       rememberDraft()
       steering = (answer.steering ?? []).map(one => ({ ...one, on: true }))
       applied = null; asideWhy = ''; view = 'sheet'
@@ -920,7 +960,7 @@
     const text = reply.trim()
     const thread: PlanTurn[] = planThread.length ? planThread : summary ? [{ from: 'gaffer', text: summary }] : []
     planThread = [...thread, { from: 'you', text }]
-    planning = true; planError = ''; reply = ''
+    planning = true; planError = ''; reply = ''; planSteps = PLAN_STEPS
     const signal = planBegin()
     try {
       const plan = await planGafferOutcome(provider, { objective: objective.trim(), project: project.name, sessions: wanted, reply: text, previous: previousPlan(summary, sessions) }, signal, phase => { planPhase = phase })
@@ -964,13 +1004,14 @@
     const prefix = sessions.length > 1 ? (index + 1) + ' · ' + item.title + ' / ' : ''
     if (pathway) {
       const id = pathway.id
-      return pathwayRunsByPipeline[index].map((run, at) => {
+      return pathwayRunsByPipeline[index].flatMap((run, at) => {
+        if (criteriaAdded(run.stage)) return []
         const key = pathwayStageKey(id, run.stage)
-        return {
+        return [{
           id: item.key + ':pw:' + key, name: prefix + stageTitle(run.stage),
           tier: run.tier ? tierLabel(run.tier) : '', ready: pathwayReadinessByPipeline[index][at],
           apply: (worker: PlanStageWorker) => { item.pathwayOverrides = withPathwayOverride(item.pathwayOverrides, key, { worker }) },
-        }
+        }]
       })
     }
     return sentStages[index].map(({ kind, tier }, at) => {
@@ -1044,13 +1085,14 @@
   /** The plan as the create route and the plan step's skills check both read it. */
   function planBody(imagePaths: string[] = []): Omit<GafferOutcomeInput, 'requestId'> {
     return {
-      objective: objective.trim(), ...(pathway ? { pathway: pathway.id } : {}), projectId: project?.id ?? '', tool, model: model.trim(), ...(effort ? { effort } : {}), provider: sourceShown ? chosenSource : '', trust: trust && needsTrust, yolo: yolo && !yoloWhy, autoReport, automation, balanceBelow: balancePercent(balanceBelow), autoMerge: autoMerge && hasMerge, ...(inVM ? { eachInVm: true } : {}), maxReviews, hours, confirmed: true, ...(imagePaths.length ? { images: imagePaths } : {}),
+      objective: objective.trim(), ...(pathway ? { pathway: pathway.id } : {}), projectId: project?.id ?? '', tool, model: model.trim(), ...(effort ? { effort } : {}), provider: sourceShown ? chosenSource : '', trust: trust && needsTrust, yolo: yolo && !yoloWhy, autoReport, automation, balanceBelow: balancePercent(balanceBelow), autoMerge: autoMerge && hasMerge, ...(yolo && !yoloWhy && autoMerge && hasMerge ? { yoloMerge: true as const } : {}), ...(inVM ? { eachInVm: true } : {}), maxReviews, hours, confirmed: true, ...(imagePaths.length ? { images: imagePaths } : {}),
       sessions: sessions.map((item, at) => {
         const overrides = pathway ? pathwayStageOverridesPayload(item.pathwayOverrides, pathway, machine?.capabilities?.acpProvider === true, machine?.capabilities ? efforts : null) : undefined
         const after = afterTitle(sessions, at, adding?.sessions)
         return { title: item.title.trim(), prompt: cleanPrompt(item.prompt), ...(after ? { after } : {}), ...(cleanCriteria(item.criteria).length ? { criteria: cleanCriteria(item.criteria) } : {}), ...(pathway ? (overrides ? { stageOverrides: overrides } : {}) : { stages: sentStages[at] }) }
       }),
       ...(latestOverride === null ? {} : { pullLatest: latestOverride ? 'yes' as const : 'no' as const }),
+      ...(issue && project?.id === issue.projectId ? { issue: { repo: issue.repo, number: issue.number, title: issue.title, revision: issue.revision } } : {}),
     }
   }
   /** The body sent to POST /api/v2/gaffer/outcomes/check: uses the existing outcome's context when adding pipelines,
@@ -1060,6 +1102,8 @@
     if (!adding) return base
     return {
       ...base,
+      // The check reads these as a new outcome, which has none of the running pipelines one may start after.
+      sessions: base.sessions.map(({ after: _, ...item }) => item),
       objective: adding.objective,
       projectId: adding.projectId,
       tool: adding.tool,
@@ -1067,6 +1111,7 @@
       provider: adding.provider ?? '',
       trust: !!adding.trust,
       yolo: !!adding.yolo,
+      ...(adding.eachInVm ? { eachInVm: true } : {}),
       maxReviews: adding.maxReviews,
       hours: adding.hours,
       autoMerge: false,
@@ -1167,7 +1212,7 @@
     const skipped = skippedKeys(gaps)
     // The crew is sent tier by tier exactly as the readiness above reads it, so what is shown is what starts.
     const crewChosen = { light: tierCrew(sentFor('light')), standard: tierCrew(sentFor('standard')), heavy: tierCrew(sentFor('heavy')) }
-    const body: Omit<TemplateLaunchInput, 'requestId'> = { version: one.version, projectId: project.id, tool, model: model.trim(), ...(effort ? { effort } : {}), provider: sourceShown ? chosenSource : '', trust: trust && needsTrust, yolo: yolo && !yoloWhy, autoReport, automation, balanceBelow: balancePercent(balanceBelow), crew: crewChosen, confirmed: true, ...(skipped.length ? { skippedSkills: skipped } : {}), ...(latestOverride === null ? {} : { pullLatest: latestOverride ? 'yes' as const : 'no' as const }) }
+    const body: Omit<TemplateLaunchInput, 'requestId'> = { version: one.version, projectId: project.id, tool, model: model.trim(), ...(effort ? { effort } : {}), provider: sourceShown ? chosenSource : '', trust: trust && needsTrust, yolo: yolo && !yoloWhy, autoReport, automation, balanceBelow: balancePercent(balanceBelow), ...(templateMerge === undefined ? {} : { autoMerge: templateMerge }), ...(templateMerge && !yoloWhy ? { yoloMerge: true as const } : {}), crew: crewChosen, confirmed: true, ...(skipped.length ? { skippedSkills: skipped } : {}), ...(latestOverride === null ? {} : { pullLatest: latestOverride ? 'yes' as const : 'no' as const }) }
     try {
       const started = await launchGafferTemplate(one.id, { ...body, requestId: launchIds.idFor(JSON.stringify(body)) }, life.signal)
       launchIds.clear(); openStarted(started)
@@ -1357,7 +1402,7 @@
           {/if}
         {/if}
         {#if template && tpl}
-          <TemplatePlan content={tpl.content} {gaps} diff={tplDiff} lines idPrefix={`${formId}-confirm-`}/>
+          <TemplatePlan content={tpl.content} {gaps} diff={tplDiff} lines idPrefix={`${formId}-confirm-`} autoMerge={templateMerge}/>
         {:else}
           {#each sessions as item, index (item.key)}
             {@const after = afterTitle(sessions, index, adding?.sessions)}
@@ -1403,7 +1448,7 @@
       {#if addTo}<p>Paste the work order your agent wrote for “{addTo.objective}”. reet reads it itself and shows what it would do. Nothing changes until you approve.</p>
       {:else}<div class="route" role="radiogroup" aria-label="How to start">
         {#each ROUTES as way (way.id)}<div class="route-way" class:on={route === way.id}>
-          <label><input type="radio" name={`${formId}-route`} checked={route === way.id} disabled={planning || reading} aria-describedby={`${formId}-route-${way.id}`} onchange={() => setRoute(way.id)}/>{way.name}</label>
+          <label><input type="radio" name={`${formId}-route`} checked={route === way.id} disabled={planning || reading || cloning} aria-describedby={`${formId}-route-${way.id}`} onchange={() => setRoute(way.id)}/>{way.name}</label>
           <p class="hint" id={`${formId}-route-${way.id}`}>{way.line}</p>
         </div>{/each}
       </div>
@@ -1424,6 +1469,7 @@
             {#if route === 'gaffer'}
               <div class="objective-field">
                 {@render box('Outcome', 'Ship CSV export for billing: an API endpoint, a button on the billing page, and tests.', true)}
+                {#if issue}<p class="hint issue-line">{#if !project || project.id === issue.projectId}Started from <a href={issueUrl(issue.repo, issue.number)} target="_blank" rel="noopener">issue #{issue.number}<span class="sr-only"> (opens GitHub in a new tab)</span></a>.{:else}This outcome will not be linked to issue #{issue.number}: another project is chosen.{/if}{#if issue.shortened}{' '}The issue is longer than an outcome can hold, so its text was shortened. The whole of it is on GitHub.{/if}</p>{/if}
                 <ImageAttachment bind:files={images} max={MAX_ATTACHMENTS} label="Attach an image to the outcome" disabled={planning} busy={imageUploading} error={imageError} />
               </div>
             {:else}
@@ -1463,7 +1509,6 @@
             {@render runsChoice()}
           </details>
           {@render crewDetails()}
-          {#if cloneLine}<p class="hint" role="status">{cloneLine}</p>{/if}
           {#if !projects.length && !github}<p class="hint">No projects yet. Choose <strong>A repository from GitHub…</strong> above, or <a href="/">add a project on Home</a>, so sessions have a folder to work in.</p>{/if}
           {#if project && !project.isRepo}<p class="hint">This folder is not a git repository, so several sessions would share the same files. One session is safest.</p>{/if}
           </aside>
@@ -1487,11 +1532,9 @@
               {:else if blocker}<p class={provider&&!objective.trim()?'hint':'warning'} role="status">{blocker}{#if !provider}{' '}<a href="/account/gaffer">Open Gaffer settings</a>{/if}</p>{/if}
             {/if}
             <button class="btn quiet" class:cancel={!planning && !reading} type="button" onclick={closeWizard}>Cancel</button>
-            {#if route === 'controller'}
-              {#if cloneLine}<p class="hint" role="status">{cloneLine}</p>{/if}
-            {:else if bring}
+            {#if bring}
               <button class="btn primary" type="submit" disabled={reading || cloning || !pastedOrder || !!orderBlocker}>{cloning ? 'Cloning…' : reading ? 'Reading the work order…' : 'Read the work order'}</button>
-            {:else}
+            {:else if route !== 'controller'}
               <button class="btn quiet" type="button" disabled={planning || cloning || !!blocker} onclick={() => void writeOwn()}>Write the plan myself</button>
               <button class="btn primary" type="submit" disabled={planning || cloning || !!blocker}>{cloning ? 'Cloning…' : planning ? 'Gaffer is planning…' : 'Ask Gaffer for a plan'}</button>
             {/if}
@@ -1514,12 +1557,13 @@
           </select></label>{/if}
           {#if tplError}<p class="warning" role="alert">{tplError}</p>{/if}
           {#if tplDiff}{@const said = changesWords(tplDiff, tpl.lastUsedVersion)}<TemplateChanges diff={tplDiff} title={said.title} note={said.note} oncompare={() => { pickingId = tpl!.id; picking = true }}/>{/if}
-          <TemplatePlan content={tpl.content} {gaps} diff={tplDiff} lines idPrefix={`${formId}-`}/>
+          <TemplatePlan content={tpl.content} {gaps} diff={tplDiff} lines idPrefix={`${formId}-`} autoMerge={templateMerge}/>
           {#if gaps.length}<label class="trust consent"><input type="checkbox" bind:checked={skipOk} disabled={busy} aria-describedby={gaps.map(gap => `${formId}-gap-${gap.key}`).join(' ')}/><span><strong>Start without these skills.</strong> {gaps.length === 1 ? 'The skill' : `The ${gaps.length} skills`} marked in the plan above {gaps.length === 1 ? 'is' : 'are'} left out of {gaps.length === 1 ? 'its stage' : 'their stages'}. Nothing else changes.</span></label>{/if}
           {#if gaps.some(gap => gap.status === 'changed')}<p class="hint">To keep a changed skill, open the template and choose Use the current version of these skills.</p>{/if}
         </div>
         <aside class="work-side" aria-label="Launch choices">
           {@render where()}
+          {@render runsChoice()}
           {@render savedCrewBlock()}
           {@render crewDetails()}
           {@render readinessPanel()}
@@ -1560,7 +1604,7 @@
       {:else}{#if order?.named}<p class="hint">Running in {project?.name}; the work order named “{order.named}”.</p>{/if}<p class="hint">In {project?.name}. Each row below is a pipeline: edit its brief{pathway ? '' : ', and tick the stages it runs through'}. The first stage starts with the prompt shown{project?.isRepo ? ', in its own worktree' : ''}; later stages take over in the same folder. Pipelines start together unless you choose otherwise, and cannot see each other’s work, so keep a design and the work that follows it in one pipeline.</p>{/if}
       {#if !adding}<ImageAttachment bind:files={images} max={MAX_ATTACHMENTS} label="Attach an image to the outcome" disabled={busy} busy={imageUploading} error={imageError} />{/if}
       {#if images.length && !adding}<p class="hint" role="status">{images.length === 1 ? 'The attached image travels' : `All ${images.length} attached images travel`} with every pipeline this outcome starts.</p>{/if}
-      {#if order && !adding}{@render where()}{/if}
+      {#if order && !adding}{@render where()}{@render runsChoice()}{/if}
       {#if !pathway && !adding}{@render crewDetails()}{/if}
       {@render readinessPanel()}
       {@render batchControls()}
@@ -1574,7 +1618,7 @@
           {#if pathway}
           {@const pipeRuns = pathwayRunsByPipeline[index] ?? pathwayRuns}
           {@const pipeReadiness = pathwayReadinessByPipeline[index] ?? []}
-          {@render stageLine(pathway.name, pathway.stages)}
+          {@render stageLine(pathway.name, pathwayOf(item).stages)}
           <p class="hint">Each pipeline follows this pathway. Its stages, models, skills and prompts come from it.</p>
           <p class="hint">A stage with its own agent runs on it. Otherwise a stage runs on your saved crew for its tier; the agent chosen here is used only where no crew is saved for that tier. Use Customise on any stage to override its agent, model, effort or skills for this run.</p>
           {#if crewRead === 'reading'}<p class="hint" role="status">Reading your saved Factory crew, to see which agents these stages run on…</p>{:else}
@@ -1588,7 +1632,8 @@
               <li class:changed={!!override?.worker || override?.skills !== undefined}>
                 <div class="pathway-stage-head">
                   <span class="pathway-stage"><strong>{stageTitle(run.stage)}</strong><span>{override?.worker ? 'Custom' : run.tier ? tierLabel(run.tier) : 'Pathway agent'}</span></span>
-                  <button class="link stage-action" type="button" disabled={busy} aria-expanded={open} aria-label={`Customise ${stageTitle(run.stage)} in pipeline ${index + 1}`} onclick={() => toggleEditor(editorKey)}>{open ? 'Done' : 'Customise'}</button>
+                  {#if criteriaAdded(run.stage)}<span class="skills-muted">Added by your criteria</span>
+                  {:else}<button class="link stage-action" type="button" disabled={busy} aria-expanded={open} aria-label={`Customise ${stageTitle(run.stage)} in pipeline ${index + 1}`} onclick={() => toggleEditor(editorKey)}>{open ? 'Done' : 'Customise'}</button>{/if}
                 </div>
                 {#if pipeReadiness[at]}<LaunchReadiness ready={pipeReadiness[at]} label={`${stageTitle(run.stage)} in pipeline ${index + 1}`}/>{/if}
                 <div class="stage-skills">
@@ -1753,7 +1798,7 @@
     {#if afterTitle(sessions, index, adding?.sessions)}<p class="hint">It starts by itself once that one is done, and waits if that one stops short. It has that one’s work only once that is merged.</p>{/if}
   {/if}
 {/snippet}
-{#if yoloOpen && machine}<YoloDialog gates={yoloGates} tool={tool} structured machine={machine.host} enabling oncancel={() => { yoloOpen = false }} onstart={() => { if (yoloCanStart(yoloGates)) yolo = true; yoloOpen = false }}/>{/if}
+{#if yoloOpen && machine}<YoloDialog gates={yoloGates} tool={tool} structured machine={machine.host} enabling also={`Gaffer also takes the decisions when a stage stops${mayMerge ? ', and each pipeline merges once every check passes, no review thread is open and there are no conflicts. A merge cannot be undone from here' : ''}. You can change ${mayMerge ? 'either' : 'that'} before you start.`} oncancel={() => { yoloOpen = false }} onstart={() => { if (yoloCanStart(yoloGates)) chooseYolo(true); yoloOpen = false }}/>{/if}
 {#if declining}<ConfirmDialog title="Decline this proposal?" body="Nothing has started. This plan will not be approved or started, and stays here so you can tell Gaffer what you want instead or go back to the outcome." confirmLabel="Decline proposal" oncancel={() => declining = false} onconfirm={() => { declined = true; declining = false }}/>{/if}
 
 {#snippet pathEditor(item: PlanSession, index: number, at: number)}
@@ -1761,7 +1806,7 @@
     {@const run = pathwayRunsByPipeline[index][at]}
     {@const pwKey = pathwayStageKey(pathway.id, run.stage)}
     {@const override = item.pathwayOverrides?.[pwKey]}
-    {@const defaultRun = pathwayRuns[at] ?? run}
+    {@const defaultRun = pathwayRuns.find(one => pathwayStageKey(pathway.id, one.stage) === pwKey) ?? run}
     {@const stageSkills = stageSkillsView(index, run.stage.kind === 'custom' && run.stage.name ? run.stage.name : run.stage.kind, override?.skills, undefined, run.stage, at)}
     <StagePlanEditor
       stageName={stageTitle(run.stage)}
@@ -1926,7 +1971,8 @@
               </select></label>
             {/if}
             {#if ready.backups.length}<p>Backups · {ready.backups.map(b => b.agent + (b.model ? ' / ' + b.model : '')).join(', then ')}</p>{/if}
-            {#if run}{@render pathEditor(item, index, at)}
+            {#if run && criteriaAdded(run.stage)}<p class="hint">Your criteria add this stage. It runs on your saved crew for its tier, or on this outcome’s agent where none is saved.</p>
+            {:else if run}{@render pathEditor(item, index, at)}
             {:else if part}{@render partEditor(item, index, kind, partAt)}
             {:else}{@render standardEditor(item, index, kind)}{/if}
           </div>
@@ -2007,18 +2053,19 @@
 <!-- Where the work runs and which agent starts it. A template's launch has no session count, and no repository to clone first. -->
 {#snippet planProgress()}
   {#if planPhase}
-    {@const planFailed = !planning}
-    <div class="plan-progress" data-phase={planPhase} class:failed={planFailed} {@attach node => node.scrollIntoView({ block: 'nearest' })}>
-      <div class="plan-aura" aria-hidden="true"><GafferCompanionAvatar size={38} mood={planFailed ? 'worried' : 'thinking'} lively={planning}/></div>
+    {@const planFailed = !planning && !cloning}
+    <div class="plan-progress" class:failed={planFailed} {@attach node => node.scrollIntoView({ block: 'nearest' })}>
+      <div class="plan-aura" aria-hidden="true"><GafferCompanionAvatar size={38} mood={planFailed ? 'worried' : 'thinking'} lively={!planFailed}/></div>
       <div class="plan-body">
-        <div class="plan-rail" aria-hidden="true"><i></i><i></i><i></i></div>
+        <div class="plan-rail" aria-hidden="true">{#each planSteps as item, at (item)}<i class:done={planMark(at) === '✓'} class:now={item === planPhase}></i>{/each}</div>
         <ol role="status" aria-label="Gaffer’s progress on the plan">
-          {#each PLAN_STEPS as item, at (item)}
+          {#each planSteps as item, at (item)}
             {@const mark = planMark(at)}
             <li class:done={mark === '✓'} class:failed={mark === '✕'} aria-current={mark === '…' ? 'step' : undefined}><span class="mark" aria-hidden="true">{mark}</span><span>{planStepText(item)}{#if mark === '✓'}<span class="sr-only">, done</span>{:else if mark === '✕'}<span class="sr-only">, failed</span>{/if}</span></li>
           {/each}
         </ol>
-        {#if planning}<div class="plan-foot"><span>{clock(planSeconds)} · at most 1:30</span><button class="btn quiet" type="button" onclick={stopPlanning}>Stop</button></div>{/if}
+        {#if cloning}<div class="plan-foot"><span>{clock(planSeconds)} · A large repository can take a few minutes</span></div>
+        {:else if planning}<div class="plan-foot"><span>{clock(planSeconds)} · at most 1:30</span><button class="btn quiet" type="button" onclick={stopPlanning}>Stop</button></div>{/if}
       </div>
     </div>
   {/if}
@@ -2135,24 +2182,24 @@
 {#snippet runChoices(where = '')}
       <fieldset class="approvals"><legend>Approvals</legend>
         <div class="choice" role="radiogroup" aria-label="Approvals">
-          <label class:on={!yolo}><input type="radio" name={`${formId}-${where}approvals`} checked={!yolo} disabled={busy} onchange={() => yolo = false}/>Ask me</label>
+          <label class:on={!yolo}><input type="radio" name={`${formId}-${where}approvals`} checked={!yolo} disabled={busy} onchange={() => chooseYolo(false)}/>Ask me</label>
           <label class:on={yolo} class:off={!!yoloWhy}><input type="radio" name={`${formId}-${where}approvals`} checked={yolo} disabled={busy || !!yoloWhy} onclick={event => { if (!yolo) { event.preventDefault(); yoloOpen = true } }}/>YOLO</label>
         </div>
-        <p class="hint" class:warn={yolo}>{yoloWhy || (yolo ? 'Every session of this outcome starts on YOLO: no agent waits for you to approve commands or file changes. Each start is checked and audited.' : 'Agents ask before running commands. A pipeline waits whenever one is asking, and carries on once you answer. YOLO needs a confirmation.')}</p>
+        <p class="hint" class:warn={yolo}>{yoloWhy || (yolo ? 'Every session of this outcome starts on YOLO: no agent waits for you to approve commands or file changes, Gaffer takes the decisions, and each pipeline runs to merged unless you change that below. Each start is checked and audited.' : 'Agents ask before running commands. A pipeline waits whenever one is asking, and carries on once you answer. YOLO needs a confirmation.')}</p>
       </fieldset>
       <fieldset class="approvals"><legend>When a stage stops</legend>
         <div class="choice" role="radiogroup" aria-label="When a stage stops">
           <label class:on={!automation}><input type="radio" name={`${formId}-${where}decisions`} checked={!automation} disabled={busy} onchange={() => automation = false}/>I decide</label>
           <label class:on={automation}><input type="radio" name={`${formId}-${where}decisions`} checked={automation} disabled={busy} onchange={() => automation = true}/>Gaffer decides</label>
         </div>
-        <p class="hint">{automation ? 'When a stage stops, Gaffer chooses what happens next (review again, tell the agent, move on, a new budget or a new session) and the Factory records what it chose and why, at most three times for a stage. It also answers an agent’s multiple-choice question. Where you agree criteria, it also accepts a delivery or sends it back on its verify stage’s evidence. Each decision is one request to Gaffer’s model. Merges, approvals and questions that need your own words still come to you. You can take the decisions back on the outcome’s card.' : 'When a stage stops, the Factory shows you the choices with a recommendation first, and waits for you.'}</p>
+        <p class="hint">{automation ? 'When a stage stops, Gaffer chooses what happens next (review again, tell the agent, move on, a new budget or a new session) and the Factory records what it chose and why, at most three times for a stage. It also answers an agent’s multiple-choice question. Where you agree criteria, it also accepts a delivery or sends it back on its verify stage’s evidence. Each decision is one request to Gaffer’s model. ' + stillYours(yolo, template ? !!templateMerge : autoMerge) + ' You can take the decisions back on the outcome’s card.' : 'When a stage stops, the Factory shows you the choices with a recommendation first, and waits for you.'}</p>
       </fieldset>
-      {#if hasMerge && !template}<fieldset class="approvals"><legend>Merge</legend>
+      {#if mayMerge && (!template || yolo)}<fieldset class="approvals"><legend>Merge</legend>
         <div class="choice" role="radiogroup" aria-label="Merge">
           <label class:on={!autoMerge}><input type="radio" name={`${formId}-${where}merge`} checked={!autoMerge} disabled={busy} onchange={() => autoMerge = false}/>Wait for me</label>
           <label class:on={autoMerge}><input type="radio" name={`${formId}-${where}merge`} checked={autoMerge} disabled={busy} onchange={() => autoMerge = true}/>By itself when green</label>
         </div>
-        <p class="hint">{#if autoMerge}Each pipeline merges once every check passes, no review thread is open and there are no conflicts.{#if yolo && !yoloWhy}{' '}<strong>On YOLO a pipeline still stops at Ready to merge</strong> until you confirm on the Factory page that it may merge by itself.{/if}{:else}Each pipeline stops at <strong>Ready to merge</strong> and waits for you.{/if}</p>
+        <p class="hint">{#if autoMerge}Each pipeline merges once every check passes, no review thread is open and there are no conflicts.{:else}Each pipeline stops at <strong>Ready to merge</strong> and waits for you.{/if}</p>
       </fieldset>{/if}
 {/snippet}
 <!-- How the work is run: access, limits, approvals, decisions, reporting, merge and trust. -->
@@ -2253,10 +2300,10 @@
   .plan{list-style:none;margin:0;padding:0;display:grid;gap:12px}.plan li{display:grid;gap:8px;padding:12px;border:1px solid var(--line);border-radius:12px;min-width:0}
   .plan-head{display:flex;align-items:center;justify-content:space-between;gap:12px}.link{border:0;background:none;color:var(--accent-text);font:600 14px var(--sans);cursor:pointer;min-height:44px;padding:0 4px}
   .add{justify-self:start}.adding-head{margin:0;font:600 16px/1.4 var(--sans);overflow-wrap:anywhere}
-  .route{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}@media(max-width:640px){.route{grid-template-columns:1fr}}.route-way{position:relative;display:grid;gap:2px;align-content:start;padding:10px 14px 12px;border:1px solid var(--line);border-radius:10px;cursor:pointer}.route-way.on{background:var(--tint);border-color:var(--accent)}.route-way label{display:flex;align-items:center;gap:10px;min-height:28px;line-height:1.3;cursor:pointer}.route-way label::after{content:'';position:absolute;inset:0;border-radius:inherit}.route-way input{position:relative;z-index:1;width:18px;height:18px;min-height:0;margin:0;padding:0;flex:none;accent-color:var(--accent)}.route-way .hint{padding-left:28px;font-size:0.875rem;line-height:1.4}.route-way:has(input:focus-visible){outline:2px solid var(--accent);outline-offset:2px}.route-way:has(input:disabled){cursor:default;opacity:.6}@media(pointer:coarse){.route-way label{min-height:44px}}
+  .route{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}@media(max-width:640px){.route{grid-template-columns:1fr}}.route-way{position:relative;display:grid;gap:2px;align-content:start;padding:10px 14px 12px;border:1px solid var(--line);border-radius:10px;cursor:pointer}.route-way.on{background:var(--tint);border-color:var(--accent)}.route-way label{display:flex;align-items:center;gap:10px;min-height:28px;line-height:1.3;cursor:pointer}.route-way label::after{content:'';position:absolute;inset:0;border-radius:inherit}.route-way input{position:relative;z-index:1;width:18px;height:18px;min-height:0;margin:0;padding:0;flex:none;accent-color:var(--accent)}.route-way .hint{padding-left:28px;font-size:0.875rem;line-height:1.4}.route-way:has(input:focus-visible){outline:2px solid var(--focus);outline-offset:2px}.route-way:has(input:disabled){cursor:default;opacity:.6}@media(pointer:coarse){.route-way label{min-height:44px}}
   .field{display:grid;gap:6px;min-width:0;align-content:start}.objective-field{display:grid;gap:6px;min-width:0}.label-row{display:flex;align-items:center;justify-content:space-between;gap:12px;min-height:28px}.label-row .link{min-height:28px;font-size:0.875rem}@media(pointer:coarse){.label-row .link{min-height:44px}}
-  .order-summary{padding:10px 14px;border:1px solid var(--line);border-radius:10px;background:var(--tint);color:var(--ink)}.order-summary .mark{color:var(--good);font-weight:700}.order-summary:focus-visible,.warning[tabindex]:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
-  .order-line{color:var(--ink)}.order-problems{margin:0;padding-left:20px;display:grid;gap:4px;overflow-wrap:anywhere}.order-problems:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+  .order-summary{padding:10px 14px;border:1px solid var(--line);border-radius:10px;background:var(--tint);color:var(--ink)}.order-summary .mark{color:var(--good);font-weight:700}.order-summary:focus-visible,.warning[tabindex]:focus-visible{outline:2px solid var(--focus);outline-offset:2px}
+  .order-line{color:var(--ink)}.order-problems{margin:0;padding-left:20px;display:grid;gap:4px;overflow-wrap:anywhere}.order-problems:focus-visible{outline:2px solid var(--focus);outline-offset:2px}
   .order-notes{list-style:none;margin:0;padding:0;display:grid;gap:4px;color:var(--ink-soft)}.order-notes span{color:var(--warn);font-weight:700}
   .limit-editor summary{min-height:44px;display:list-item;align-content:center;cursor:pointer;font-variant-numeric:tabular-nums}.limit-editor summary span{color:var(--accent-text);margin-left:8px}
   .steps{list-style:none;display:flex;gap:6px 8px;flex-wrap:wrap;margin:0;padding:0;color:var(--muted);font-size:0.875rem}.steps li{position:relative;display:flex;align-items:center;gap:8px;padding:3px 10px 3px 4px;border-radius:999px;border:1px solid transparent;transition:background-color .25s var(--ease-out),border-color .25s var(--ease-out),color .25s var(--ease-out)}.steps .n{display:inline-grid;place-items:center;width:22px;height:22px;border-radius:50%;border:1px solid var(--line-strong);font-variant-numeric:tabular-nums;font-size:0.875rem;transition:background-color .25s var(--ease-out),border-color .25s var(--ease-out),color .25s var(--ease-out)}.steps li.done{color:var(--ink-soft)}.steps li.done .n{background:color-mix(in srgb,var(--good) 18%,var(--card));border-color:var(--good);color:var(--good)}.steps li[aria-current]{color:var(--ink);font-weight:600;background:var(--accent-wash);border-color:color-mix(in srgb,var(--accent) 38%,var(--line))}.steps li[aria-current] .n{background:var(--accent);border-color:var(--accent);color:var(--accent-ink)}
@@ -2360,20 +2407,20 @@
     @keyframes trail-pulse{50%{transform:scale(.9);opacity:.8}}
   }
   @media(max-width:599px){.result-head{gap:10px;padding:12px}.result-head .objective{font-size:1.15rem}}
-  @media(prefers-reduced-motion:reduce){.steps li,.steps .n,.results li,.results a,.results a svg,.launch-meter i,.plan-rail i::after{transition:none}.results a:hover svg{transform:none}}
+  @media(prefers-reduced-motion:reduce){.steps li,.steps .n,.results li,.results a,.results a svg,.launch-meter i,.plan-rail > i::after{transition:none}.results a:hover svg{transform:none}}
   .plan-progress{position:relative;display:grid;grid-template-columns:auto minmax(0,1fr);gap:10px 12px;padding:14px 16px;border:1px solid color-mix(in srgb,var(--accent) 36%,var(--line));border-radius:14px;background:linear-gradient(135deg,color-mix(in srgb,var(--accent) 9%,var(--card)),var(--card) 68%);overflow:hidden}
   .plan-progress::after{content:'';position:absolute;inset:0;pointer-events:none;background:linear-gradient(105deg,transparent 30%,color-mix(in srgb,var(--accent) 14%,transparent) 50%,transparent 70%);transform:translateX(-100%)}
   .plan-progress.failed{border-color:color-mix(in srgb,var(--bad) 45%,var(--line));background:linear-gradient(135deg,color-mix(in srgb,var(--bad) 8%,var(--card)),var(--card) 68%)}
   .plan-progress.failed::after{display:none}
   .plan-aura{position:relative;z-index:1;align-self:start;line-height:0}
   .plan-body{position:relative;z-index:1;display:grid;gap:10px;min-width:0}
-  .plan-rail{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px}
-  .plan-rail i{height:4px;border-radius:999px;background:color-mix(in srgb,var(--ink) 12%,transparent);overflow:hidden;position:relative}
-  .plan-rail i::after{content:'';position:absolute;inset:0;border-radius:inherit;background:var(--accent);transform:scaleX(0);transform-origin:left;transition:transform .45s var(--ease-out)}
-  .plan-progress[data-phase='writing'] .plan-rail i:nth-child(1)::after,.plan-progress[data-phase='checking'] .plan-rail i:nth-child(1)::after,.plan-progress[data-phase='checking'] .plan-rail i:nth-child(2)::after{background:var(--good);transform:scaleX(1)}
-  .plan-progress[data-phase='sending'] .plan-rail i:nth-child(1)::after,.plan-progress[data-phase='writing'] .plan-rail i:nth-child(2)::after,.plan-progress[data-phase='checking'] .plan-rail i:nth-child(3)::after{background:linear-gradient(90deg,var(--accent),color-mix(in srgb,var(--accent) 55%,var(--warn)),var(--accent));background-size:220% 100%;transform:scaleX(1)}
-  .plan-progress.failed .plan-rail i::after{background:color-mix(in srgb,var(--bad) 45%,transparent);transform:scaleX(1)}
-  .plan-progress.failed[data-phase='sending'] .plan-rail i:nth-child(1)::after,.plan-progress.failed[data-phase='writing'] .plan-rail i:nth-child(2)::after,.plan-progress.failed[data-phase='checking'] .plan-rail i:nth-child(3)::after{background:var(--bad)}
+  .plan-rail{display:grid;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);gap:6px}
+  .plan-rail > i{height:4px;border-radius:999px;background:color-mix(in srgb,var(--ink) 12%,transparent);overflow:hidden;position:relative}
+  .plan-rail > i::after{content:'';position:absolute;inset:0;border-radius:inherit;background:var(--accent);transform:scaleX(0);transform-origin:left;transition:transform .45s var(--ease-out)}
+  .plan-rail > i.done::after{background:var(--good);transform:scaleX(1)}
+  .plan-rail > i.now::after{background:linear-gradient(90deg,var(--accent),color-mix(in srgb,var(--accent) 55%,var(--warn)),var(--accent));background-size:220% 100%;transform:scaleX(1)}
+  .plan-progress.failed .plan-rail > i:not(.done)::after{background:color-mix(in srgb,var(--bad) 45%,transparent);transform:scaleX(1)}
+  .plan-progress.failed .plan-rail > i.now::after{background:var(--bad)}
   .plan-progress ol{list-style:none;margin:0;padding:0;display:grid;gap:6px}
   .plan-progress li{position:relative;display:grid;grid-template-columns:24px minmax(0,1fr);gap:8px;align-items:start;color:var(--muted);overflow-wrap:anywhere}
   .plan-progress li:not(:last-child)::before{content:'';position:absolute;left:11px;top:24px;bottom:-6px;width:2px;border-radius:2px;background:var(--line)}
@@ -2386,14 +2433,14 @@
   .plan-foot{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px;color:var(--muted);font-variant-numeric:tabular-nums}
   @media(prefers-reduced-motion:no-preference){
     .plan-progress::after{animation:plan-sweep 2.6s var(--ease-out) infinite}
-    .plan-progress:not(.failed)[data-phase='sending'] .plan-rail i:nth-child(1)::after,.plan-progress:not(.failed)[data-phase='writing'] .plan-rail i:nth-child(2)::after,.plan-progress:not(.failed)[data-phase='checking'] .plan-rail i:nth-child(3)::after{animation:plan-flow 1.4s linear infinite}
+    .plan-progress:not(.failed) .plan-rail > i.now::after{animation:plan-flow 1.4s linear infinite}
     .plan-progress li[aria-current] .mark{animation:plan-wait 1.4s ease-in-out infinite}
     @keyframes plan-sweep{to{transform:translateX(100%)}}
     @keyframes plan-flow{to{background-position:-220% 0}}
     @keyframes plan-wait{50%{transform:scale(.88);opacity:.72}}
   }
   .actions{display:flex;flex-wrap:wrap;gap:8px}.btn{min-height:44px}
-  .aside{padding:10px 14px;border:1px solid var(--warn);border-radius:10px;color:var(--ink)}.aside .mark{color:var(--warn);font-weight:700}.aside:focus-visible,.applied:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+  .aside{padding:10px 14px;border:1px solid var(--warn);border-radius:10px;color:var(--ink)}.aside .mark{color:var(--warn);font-weight:700}.aside:focus-visible,.applied:focus-visible{outline:2px solid var(--focus);outline-offset:2px}
   .control-mode{display:flex;gap:4px 12px;flex-wrap:wrap;align-items:baseline;color:var(--ink-soft)}
   .control-mode strong,.edit{color:var(--accent-text)}
   .control-mode.delegated strong{color:var(--repo)}
@@ -2441,7 +2488,7 @@
   .steer-text{grid-column:2;white-space:pre-wrap;color:var(--ink-soft)}
   .applied{display:grid;gap:8px;padding:14px 16px;border:1px solid color-mix(in srgb,var(--good) 35%,var(--line));border-radius:14px;background:linear-gradient(135deg,color-mix(in srgb,var(--good) 9%,var(--card)),var(--card) 68%)}.applied h3{margin:0;font:600 16px/1.4 var(--sans)}.applied ul{list-style:none;margin:0;padding:0;display:grid;gap:6px}
   .applied li{display:grid;grid-template-columns:20px minmax(0,1fr);gap:8px;overflow-wrap:anywhere}.applied .mark{font-weight:700;color:var(--good);text-align:center}.applied li.missed .mark{color:var(--warn)}
-  button:focus-visible,a:focus-visible,summary:focus-visible,select:focus-visible,textarea:focus-visible,input:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+  button:focus-visible,a:focus-visible,summary:focus-visible,select:focus-visible,textarea:focus-visible,input:focus-visible{outline:2px solid var(--focus);outline-offset:2px}
   @media(max-width:559px){.pair,.pair.two{grid-template-columns:1fr}}
   @media(min-width:900px) and (max-height:800px) {
     .outcome .configuration { gap:6px; padding-block:12px }

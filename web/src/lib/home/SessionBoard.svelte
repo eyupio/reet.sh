@@ -27,11 +27,12 @@
   import DraftImagePreview from './DraftImagePreview.svelte'
   import ImageLightbox from '../terminal/ImageLightbox.svelte'
   import SessionActions from '../sessions/SessionActions.svelte'
+  import { isolationRule, yoloRule } from '../vmHost'
   import { FACTORY_SESSION_END_DEFAULT, factoryBadge, sessionAgent, type FactoryMember, type FactorySessionEndMode } from '../gafferOutcome'
 
   let { embedded = false, factory = new Map(), userId, sessions, sessionsFailed = false, projects, machines, known = machines, health, profile, now, initialProject = '', removeDefault = false, factorySessionEndDefault = FACTORY_SESSION_END_DEFAULT,
     scopeIds = undefined, scopeKind = undefined, scopeName = '', onclearscope,
-    onchanged, onsignedout, onstart, onbacklog }: {
+    onchanged, onsignedout, onstart, onbacklog, onworkorder }: {
     embedded?: boolean
     /** Sessions that are part of a Factory pipeline, by session id. */
     factory?: Map<string, FactoryMember>
@@ -44,6 +45,8 @@
     onchanged: () => void | Promise<void>; onsignedout: () => void; /** Opens the standard Start an agent dialog for a session that starts now. */ onstart: (opener: HTMLElement) => void
     /** Undefined until the backlog is read; Home can then distinguish an empty account from saved work. */
     onbacklog?: (count: number | undefined) => void
+    /** Takes a work order from the composer to Factory's review; without it none is offered. */
+    onworkorder?: (prompt: string, projectId: string) => void
   } = $props()
   const id = $props.id()
   const life = new AbortController()
@@ -248,7 +251,7 @@
     baseOpener = dragOpener
     void activate(draft)
   }
-  function closeComposer() { const opener = composer?.opener; composer = null; void tick().then(() => opener?.focus()) }
+  function closeComposer() { const opener = composer?.opener; composer = null; return tick().then(() => opener?.focus()) }
   function saved(draft: SessionDraft) {
     const start = composer?.start
     generation++; drafts = [...(drafts ?? []).filter(d => d.id !== draft.id), { ...draft, images: undefined }]; pruneImages(drafts)
@@ -270,7 +273,17 @@
   }
   const startCheck = (place: StartPlace) => startProblem(place, startTarget(place))
   // An idea is never blocked on the card: Start opens it to be refined, and the same rules check the refined item there.
-  const startReason = (draft: SessionDraft) => draft.idea ? null : startCheck(draft)
+  const startReason = (draft: SessionDraft) => draft.idea ? null : startCheck(draft) ?? heldFromMachine(draft) ?? heldFromYolo(draft)
+  // Queued for the machine before its project kept agents to microVMs. A start already asked for is left to its answer.
+  function heldFromMachine(draft: SessionDraft): string | null {
+    const project = draft.vm || draft.preparedPrompt ? undefined : projects.find(p => p.id === draft.projectId)
+    return project?.isolation === 'vm' ? `${isolationRule(project)} Open this item and save it to start it in one.` : null
+  }
+  // Saved on YOLO before its project stopped allowing it, or by an older page.
+  function heldFromYolo(draft: SessionDraft): string | null {
+    const rule = draft.yolo && !draft.preparedPrompt ? yoloRule(projects.find(p => p.id === draft.projectId)) : ''
+    return rule ? `${rule} Open this item and save it on Ask me.` : null
+  }
   const yoloChoice = (d: SessionDraft) => ({ agent: d.tool, model: '', projectIds: d.projectId ? [d.projectId] : [], homeMachine: d.agentId, branch: '', worktree: d.worktree === true && !d.chat, effort: '' as const, prompt: '', approvals: 'yolo' as const })
   const yoloGateList = $derived(yoloAsk ? yoloGates(yoloChoice(yoloAsk), yoloSetting, projects, machines) : [])
   async function askYolo(item: SessionDraft) {
@@ -463,7 +476,7 @@
 </section>
 {#if baseAsk}<BaseConfirm sentence={baseAsk.say} host={baseAsk.host} oncancel={cancelBase} onstart={confirmBase} />{/if}
 {#if yoloAsk}<YoloDialog gates={yoloGateList} tool={yoloAsk.tool} structured={yoloAsk.chat === true} machine={machineNames.get(yoloAsk.agentId) || 'the machine'} oncancel={cancelYolo} onstart={confirmYolo} />{/if}
-{#if composer}<SessionComposer draft={composer.draft} startNow={composer.start === true} {startCheck} {projects} {machines} {profile} initialProject={composer.carried?.projectId || initialProject} initialPrompt={composer.carried?.prompt ?? ''} onsaved={saved} onclose={closeComposer} onerror={error} {onsignedout}/>{/if}
+{#if composer}<SessionComposer draft={composer.draft} startNow={composer.start === true} {startCheck} {projects} {machines} {profile} initialProject={composer.carried?.projectId || initialProject} initialPrompt={composer.carried?.prompt ?? ''} onworkorder={onworkorder && ((prompt, projectId) => void closeComposer().then(() => onworkorder(prompt, projectId)))} onsaved={saved} onclose={closeComposer} onerror={error} {onsignedout}/>{/if}
 {#if removing}<ConfirmDialog title="Delete this backlog item?" body={`“${removing.title}” and its saved images will be removed.`} confirmLabel="Delete item" cancelLabel="Keep item" danger onconfirm={() => void remove()} oncancel={() => { if (!deleteBusy) removing = null }} />{/if}
 {#if imagePreview}
   {@const previewDraft = imagePreview.draft}
@@ -501,12 +514,12 @@
   .scope-reset:hover { border-color: var(--muted); color: var(--ink); }
   .search { display: flex; align-items: center; gap: 8px; color: var(--muted); flex: 1 1 130px; min-width: 0; max-width: 360px; border: 1px solid var(--line); background: var(--card); border-radius: 8px; padding: 0 12px; }
   .search input { border: 0; min-height: 35px; padding: 8px 0; width: 100%; outline: 0; font-size: 14px; background: transparent; }
-  .search:focus-within { outline: 2px solid var(--accent); outline-offset: 2px; }.search button, .filter-head button { border: 0; padding: 4px; background: transparent; color: var(--muted); cursor: pointer; }
+  .search:focus-within { outline: 2px solid var(--focus); outline-offset: 2px; }.search button, .filter-head button { border: 0; padding: 4px; background: transparent; color: var(--muted); cursor: pointer; }
   .search input::-webkit-search-cancel-button { display: none; }
   .filter-anchor { position: relative; }.filter-button { display: flex; align-items: center; gap: 8px; min-height: 36px; border: 1px solid var(--line); border-radius: 8px; background: var(--card); color: var(--muted); font: 500 14px var(--sans); padding: 6px 12px; cursor: pointer; }
   .filter-button.applied { border-color: var(--accent-text); color: var(--accent-text); }.filter-button > span { background: var(--accent-wash); padding: 0 6px; border-radius: 4px; font-variant-numeric: tabular-nums; }
   .result-count { margin-left: auto; align-self: center; font-size: 14px; font-variant-numeric: tabular-nums; color: var(--muted); white-space: nowrap; }
-  .filter-panel { position: absolute; top: calc(100% + 8px); right: 0; width: min(540px, calc(100vw - 48px)); border: 1px solid var(--line-strong); border-radius: 12px; background: var(--card); box-shadow: 0 12px 50px color-mix(in srgb, var(--ink) 12%, transparent); padding: 16px; z-index: 25; max-height: min(580px, 72dvh); overflow-y: auto; }
+  .filter-panel { position: absolute; top: calc(100% + 8px); right: 0; width: min(540px, calc(100vw - 48px)); border: 1px solid var(--line-strong); border-radius: 12px; background: var(--card); box-shadow: 0 12px 50px var(--scrim); padding: 16px; z-index: 25; max-height: min(580px, 72dvh); overflow-y: auto; }
   .filter-head { display: flex; align-items: center; justify-content: space-between; font-size: 14px; }.filter-panel > p { font-size: 14px; color: var(--muted); margin: 4px 0 16px; }
   .filter-groups { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; }.filter-groups fieldset { border: 0; padding: 0; margin: 0; min-width: 0; max-height: 165px; overflow-y: auto; }
   legend { font-size: 14px; font-weight: 600; color: var(--muted); padding: 0; margin-bottom: 8px; }
@@ -531,7 +544,7 @@
   .card-top { display: flex; align-items: center; gap: 8px; min-height: 44px; color: var(--muted); font-size: 14px; }.project-label { display: flex; align-items: center; gap: 6px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }.project-label :global(svg) { flex-shrink: 0; }.image-count { display: flex; align-items: center; gap: 4px; flex: none; min-height: 22px; padding: 1px 6px; margin: -1px -3px; border: 1px solid transparent; border-radius: 6px; background: transparent; color: var(--muted); font: inherit; font-variant-numeric: tabular-nums; cursor: pointer; transition: color .15s, background-color .15s, border-color .15s; }.image-count:hover, .image-count:focus-visible { color: var(--ink); background: var(--bg-sunk); border-color: var(--line); }.image-count :global(svg) { flex: none; }
   .card-top { padding-right: 88px; }
   .card-tools { position: absolute; right: 8px; top: 8px; display: flex; align-items: center; gap: 1px; margin-left: auto; }
-  .disclosure { display: inline-flex; align-items: center; gap: 4px; border: 0; background: transparent; color: var(--muted); margin: -4px -3px -4px 0; padding: 4px 6px; cursor: pointer; border-radius: 4px; font: 500 14px var(--sans); min-height: 24px; }.disclosure:hover { background: var(--bg-sunk); color: var(--ink-soft); }.disclosure:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }.disclosure :global(svg) { transition: transform .18s ease; }.disclosure[aria-expanded='true'] :global(svg) { transform: rotate(180deg); }
+  .disclosure { display: inline-flex; align-items: center; gap: 4px; border: 0; background: transparent; color: var(--muted); margin: -4px -3px -4px 0; padding: 4px 6px; cursor: pointer; border-radius: 4px; font: 500 14px var(--sans); min-height: 24px; }.disclosure:hover { background: var(--bg-sunk); color: var(--ink-soft); }.disclosure:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }.disclosure :global(svg) { transition: transform .18s ease; }.disclosure[aria-expanded='true'] :global(svg) { transform: rotate(180deg); }
   .more { border: 0; background: transparent; color: var(--muted); margin: -4px -5px -4px 0; padding: 4px; cursor: pointer; display: flex; border-radius: 4px; }.more:hover { background: var(--bg-sunk); }
   .details { display: grid; grid-template-rows: 0fr; opacity: 0; transition: grid-template-rows .2s ease, opacity .16s ease; }.details.open { grid-template-rows: 1fr; opacity: 1; }.details-inner { min-height: 0; overflow: hidden; }
   h4 { font: 600 14px/1.45 var(--sans); margin: 8px 0; overflow-wrap: anywhere; }h4 a, h4 button { color: var(--ink); text-decoration: none; }h4 button { border: 0; padding: 0; background: none; text-align: left; font: inherit; cursor: pointer; }h4 a:hover, h4 button:hover { color: var(--accent-text); }h4 button:disabled { cursor: default; opacity: 1; }
@@ -546,7 +559,7 @@
   .open-session { display: flex; align-items: center; gap: 6px; font-size: 14px; font-weight: 500; text-decoration: none; color: var(--muted); }.open-session:hover { color: var(--accent-text); }
   .factory-badge { font-size: 14px; font-weight: 600; color: var(--accent-text); border: 1px solid var(--accent); border-radius: 6px; padding: 1px 8px; text-decoration: none; white-space: nowrap; }
   .factory-badge:hover { background: var(--tint); }
-  .factory-badge:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .factory-badge:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
   .idea-badge { font-size: 14px; font-weight: 600; color: var(--accent-text); border: 1px solid var(--line-strong); border-radius: 6px; padding: 1px 8px; }
   .start-note { font-size: 14px; color: var(--warn); border-top: 1px solid var(--line-soft); margin: 8px 0 0; padding-top: 8px; line-height: 1.5; }.branch { font: 14px/1.5 var(--mono); color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; margin: 0 0 12px; }
   .compact .stage-hint { display: none; }
@@ -580,7 +593,7 @@
   .session-age { white-space: nowrap; }
   .list-window { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; padding: 10px 4px 0; font-size: 14px; color: var(--muted); }
   .list-window button { min-height: 44px; padding: 4px 0; border: 0; background: transparent; color: var(--ink); text-decoration: underline; cursor: pointer; font: inherit; }
-  .list-window button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .list-window button:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
   .compact .card-actions button { min-height: 44px; }
   .compact .session-card:not(.expanded):not(.retrying) .card-actions { display: none; }
   .compact .session-card:not(.expanded).retrying .card-foot { grid-row: 1 / 3; }
@@ -618,7 +631,10 @@
     .views button, .search input, .filter-button { min-height: 44px; }
     .search input { font-size: 16px; }
     .empty button { min-height: 44px; padding-inline: 12px; }
-    .session-card h4 a { display: block; padding: 6px 0; margin: -6px 0; }
+    .session-card h4 { margin: 0; }
+    .session-card h4 a { display: block; padding: 13px 0; }
+    .compact .session-card:not(.expanded) h4 { margin: -1px 0; }
+    .scope-reset, .factory-badge { display: inline-flex; align-items: center; min-height: 44px; }
   }
   @media (prefers-reduced-motion: reduce) { .session-card, .details, .disclosure :global(svg) { transition: none; } }
 @media(pointer:coarse){.board-foot a{min-height:44px}}

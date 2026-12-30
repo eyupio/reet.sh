@@ -349,7 +349,7 @@
     <div class="first-machine"><h2>Connect your first machine</h2><p>Connect a machine, then turn on terminal access on that machine. Its sessions are listed here.</p><a class="btn primary" href={machinesAt('add-machine')}>Connect a machine</a></div>
   {:else if sessions !== undefined}
     {#if listed.length === 0}
-      {#if (sessions ?? []).length === 0}<div class="first-machine"><h2>No sessions yet</h2><p>Start an agent or a terminal on one of your machines and it will be listed here.</p><a class="btn primary" href="/#launch" aria-label="New session">Start a session</a></div>
+      {#if (sessions ?? []).length === 0}<div class="first-machine"><h2>No sessions yet</h2><p>Start an agent or a terminal on one of your machines and it will be listed here.</p><a class="btn primary" href="/#launch">Start a session</a></div>
       {:else}<p class="none">{deskless.length === 0 ? 'All your sessions are on desks. Open Desks to see them.' : deskless.length === (sessions ?? []).length ? 'All your sessions are finished Factory stages. Open the Factory to see them.' : 'All your sessions are on desks or are finished Factory stages. Open Desks or the Factory to see them.'}</p>{/if}
     {:else if groups.length === 0}
       <p class="none">{filter.state === 'needs' ? 'No session needs you right now.' : on > 0 && !query.trim() ? 'No sessions match these filters.' : 'No sessions match.'}</p>
@@ -464,14 +464,14 @@
   .commands .narrow { display: none; }
   .tools { display: flex; flex-direction: column; gap: 10px; }
   .search { display: flex; align-items: center; gap: 8px; min-height: 44px; padding: 0 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--card); color: var(--muted); }
-  .search:focus-within { border-color: var(--accent); }
+  .search:focus-within { outline: 2px solid var(--focus); outline-offset: -1px; }
   .search svg { width: 16px; height: 16px; flex: none; }
   .search input { flex: 1; min-width: 0; min-height: 42px; padding: 0; border: 0; outline: 0; background: none; color: var(--ink); font: 400 16px var(--sans); box-shadow: none; }
   .view-row { display: flex; gap: 8px; min-width: 0; }
   .group-by { flex: 1; min-width: 0; display: flex; border: 1px solid var(--line); border-radius: 10px; overflow: hidden; font-size: 14px; }
   .group-by label { position: relative; flex: 1; display: flex; align-items: center; justify-content: center; min-height: 44px; color: var(--muted); cursor: pointer; }
   .group-by label.on { background: var(--line-soft); color: var(--ink); font-weight: 600; }
-  .group-by label:has(:focus-visible) { outline: 2px solid var(--accent); outline-offset: -2px; }
+  .group-by label:has(:focus-visible) { outline: 2px solid var(--focus); outline-offset: -2px; }
   .group-by input { position: absolute; inset: 0; opacity: 0; margin: 0; cursor: pointer; }
   .filters-toggle { flex: none; display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 44px; padding: 0 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--card); color: var(--ink-soft); font: 500 14px var(--sans); cursor: pointer; }
   .filters-toggle:hover { background: var(--tint); }
@@ -577,7 +577,7 @@
   .menu p { margin: 5px 8px 8px; font-size: 14px; font-weight: 600; overflow-wrap: anywhere; }
   .menu small { display: block; margin-top: 3px; font-size: 14px; font-weight: 400; color: var(--muted); }
   .menu [role=menuitem] { display: block; min-height: 36px; padding: 8px 9px; border: 0; border-radius: 6px; background: none; color: var(--ink); font: 400 14px var(--sans); text-align: left; text-decoration: none; cursor: pointer; }
-  .menu [role=menuitem]:hover, .menu [role=menuitem]:focus-visible { background: var(--tint); outline: none; }
+  .menu [role=menuitem]:hover, .menu [role=menuitem]:focus-visible { background: var(--tint); outline-offset: -2px; }
   .menu [role=menuitem]:disabled { opacity: .45; cursor: default; }
   .vh { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
   @media (pointer: coarse) { .menu [role=menuitem] { min-height: 44px; } }

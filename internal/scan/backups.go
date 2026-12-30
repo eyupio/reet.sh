@@ -478,9 +478,6 @@ func listJobBackups(home string, projects []string) ([]backupEntry, []unreadable
 	return backupsBesideEach(folders)
 }
 
-// shellQuote quotes s for a POSIX shell.
-func shellQuote(s string) string { return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'" }
-
 // backupsBeside lists the backups beside each of folders, newest date first,
 // then in the order folders are given. It fails if any folder of backups
 // cannot be read.

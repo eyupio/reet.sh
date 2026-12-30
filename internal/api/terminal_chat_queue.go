@@ -23,7 +23,7 @@ func (s *server) terminalChatQueue(w http.ResponseWriter, r *http.Request) {
 		if !terminalJSON(w, r, &in) {
 			return
 		}
-		err = s.terminals.EnqueueChat(uid, session, in.ID, in.Text, in.Images)
+		err = s.terminals.EnqueueTypedChat(uid, session, in.ID, in.Text, in.Images)
 	} else if r.Method == http.MethodPatch {
 		var in struct {
 			ID          string `json:"id"`

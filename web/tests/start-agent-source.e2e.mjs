@@ -47,7 +47,7 @@ async function openDialog() {
   const dialog = page.getByRole('region', { name: 'Start an agent', exact: true })
   await dialog.getByRole('combobox', { name: 'Agent', exact: true }).selectOption({ label: 'Cline' })
   await expect(dialog.getByRole('combobox', { name: 'Session', exact: true })).toHaveValue('reet')
-  await dialog.getByRole('combobox', { name: 'Project', exact: true }).selectOption({ label: 'No project — start in a folder' })
+  await dialog.getByRole('combobox', { name: 'Project', exact: true }).selectOption({ label: 'No project: start in a folder' })
   return dialog
 }
 const sourceOf = dialog => dialog.getByRole('combobox', { name: 'Source', exact: true })
@@ -78,7 +78,7 @@ try {
   // The star saves the chosen source as the default, and pressing it again clears it.
   dialog = await openDialog()
   await sourceOf(dialog).selectOption('cline-pass')
-  await dialog.getByRole('button', { name: 'Make ClinePass the default source', exact: true }).click()
+  await dialog.getByRole('button', { name: 'Make default source: ClinePass', exact: true }).click()
   await expect.poll(() => patches.some(p => p.defaultClineSource === 'cline-pass')).toBe(true)
   const clear = dialog.getByRole('button', { name: 'ClinePass is the default source. Clear it', exact: true })
   await expect(clear).toBeVisible()

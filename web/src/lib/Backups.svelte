@@ -783,7 +783,7 @@
                   </p>
                   <ul>
                     {#each checks[r.name].steps as st (st.step)}
-                      <li><strong>{st.step}</strong> {st.ok ? 'ok' : 'failed'} — {st.detail}</li>
+                      <li><strong>{st.step}</strong> {st.ok ? 'ok' : 'failed'}: {st.detail}</li>
                     {/each}
                   </ul>
                 </div>
@@ -847,7 +847,7 @@
               </p>
               <ul>
                 {#each remoteCheck.steps as st (st.step)}
-                  <li><strong>{st.step}</strong> {st.ok ? 'ok' : 'failed'} — {st.detail}</li>
+                  <li><strong>{st.step}</strong> {st.ok ? 'ok' : 'failed'}: {st.detail}</li>
                 {/each}
               </ul>
             </div>

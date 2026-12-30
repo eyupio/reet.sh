@@ -4,6 +4,7 @@ import (
 	"crypto/rand"
 	"database/sql"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"path"
@@ -98,6 +99,8 @@ type RunLaunch struct {
 	Tool, Model, Effort string
 	Prompt              string `json:"-"`
 	Worktree, Yolo      bool
+	// Latest is GitHub's own branch for each project, by its id, whose worktree starts from GitHub's latest.
+	Latest map[string]string `json:"-"`
 }
 
 type ProjectMember struct {
@@ -989,6 +992,9 @@ func (s *Store) StartSelectionRunFor(uid int64, requestID string, projectIDs []s
 				if m.Base == "" && profileBase != "" {
 					m.Base, m.BaseInherited = profileBase, true
 				}
+				if latest := launch.Latest[p.ID]; latest != "" {
+					m.Base = latest
+				}
 			}
 			if _, err := tx.Exec(`INSERT INTO project_run_members(run_id,user_id,position,host,dir,tool,model,folder_project_id,name,base,no_worktree,base_inherited) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)`,
 				id, uid, m.Position, m.Host, m.Dir, m.Tool, m.Model, m.ProjectID, m.Name, m.Base, m.NoWorktree, m.BaseInherited); err != nil {
@@ -1368,16 +1374,50 @@ func (s *Store) SetRunMemberRemovedFor(uid int64, agent, token string) error {
 	return err
 }
 
-// RunMemberDirForWorktree returns the folder of the account's run member that
-// made the worktree with this run token on this machine, so maintenance can
-// work on the repository the worktree came from. A token that is not a run's
-// (or a member without a worktree) is not found, not an error.
-func (s *Store) RunMemberDirForWorktree(uid int64, agent, token string) (string, bool, error) {
-	if !terminalproto.ValidRunToken(token) || agent == "" {
+// WorktreeSourceDir returns the folder of the repository a worktree was made
+// from, so maintenance can work there once the worktree has gone. The worktree
+// is the one of repository repo (its slug) for this run token on this machine.
+// It is read from the create of the session it was made for (one of the
+// session's extra folders included), or else from the project run that made it.
+// A worktree reet has no record of making is not found, not an error.
+func (s *Store) WorktreeSourceDir(uid int64, agent, repo, token string) (string, bool, error) {
+	if !terminalproto.ValidRunToken(token) || !terminalproto.ValidSlug(repo) || agent == "" {
 		return "", false, nil
 	}
+	rows, err := s.db.Query(`SELECT o.parameters,t.worktree_repo FROM terminal_sessions t JOIN terminal_operations o ON o.user_id=t.user_id AND o.agent_id=t.agent_id AND o.session_id=t.id AND o.kind='create'
+		WHERE t.user_id=? AND t.agent_id=? AND t.worktree_path LIKE ? ORDER BY t.created_at,t.id`, uid, agent, "%/"+token)
+	if err != nil {
+		return "", false, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var raw, own string
+		var in terminalproto.Create
+		if err := rows.Scan(&raw, &own); err != nil {
+			return "", false, err
+		}
+		if json.Unmarshal([]byte(raw), &in) != nil {
+			continue
+		}
+		// Only a folder a worktree was made from: another of the session's folders, or one above it, may share the name.
+		if own == repo {
+			if found := repoFolder(in.Dir, repo); found != "" {
+				return found, true, nil
+			}
+			continue
+		}
+		with, _ := terminalproto.ParseWith(in.With)
+		for _, d := range with {
+			if dir := path.Clean(d.Dir); d.Worktree && terminalproto.Slug(path.Base(dir), "repo") == repo {
+				return dir, true, nil
+			}
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return "", false, err
+	}
 	var dir string
-	err := s.db.QueryRow(`SELECT dir FROM project_run_members WHERE user_id=? AND host=? AND worktree_token=? AND worktree_path<>'' LIMIT 1`, uid, agent, token).Scan(&dir)
+	err = s.db.QueryRow(`SELECT dir FROM project_run_members WHERE user_id=? AND host=? AND worktree_token=? AND worktree_path<>'' LIMIT 1`, uid, agent, token).Scan(&dir)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", false, nil
 	}
@@ -1385,6 +1425,59 @@ func (s *Store) RunMemberDirForWorktree(uid int64, agent, token string) (string,
 		return "", false, err
 	}
 	return dir, true, nil
+}
+
+// WorktreeSessionDirs returns the folders, as the session named them, that the worktree of repo for this run token may
+// have been made from. WorktreeSourceDir gives the repository by name, which is not enough to tell whose worktree it is
+// when a folder is a link: the worktree has the name of what the link leads to. own says that dirs is the session's own
+// folder, which its worktree was made from; otherwise dirs are its extra folders that were given one.
+func (s *Store) WorktreeSessionDirs(uid int64, agent, repo, token string) (dirs []string, own bool, err error) {
+	if !terminalproto.ValidRunToken(token) {
+		return nil, false, nil
+	}
+	rows, err := s.db.Query(`SELECT o.parameters,t.worktree_repo FROM terminal_sessions t JOIN terminal_operations o ON o.user_id=t.user_id AND o.agent_id=t.agent_id AND o.session_id=t.id AND o.kind='create'
+		WHERE t.user_id=? AND t.agent_id=? AND t.worktree_path LIKE ? ORDER BY t.created_at,t.id`, uid, agent, "%/"+token)
+	if err != nil {
+		return nil, false, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var raw, made string
+		var in terminalproto.Create
+		if err := rows.Scan(&raw, &made); err != nil {
+			return nil, false, err
+		}
+		if json.Unmarshal([]byte(raw), &in) != nil {
+			continue
+		}
+		// A session that went on in the worktree says nothing of where that came from.
+		if dir := path.Clean(in.Dir); made == repo && !strings.Contains(dir+"/", "/.reet/worktrees/") {
+			return []string{dir}, true, nil
+		}
+		with, _ := terminalproto.ParseWith(in.With)
+		for _, d := range with {
+			if d.Worktree {
+				dirs = append(dirs, path.Clean(d.Dir))
+			}
+		}
+	}
+	return dirs, false, rows.Err()
+}
+
+// repoFolder is dir, or the nearest folder above it, that a repository's slug
+// names: a session may have been started in a folder within its repository. A
+// folder inside a reet worktree is not where the worktree came from.
+func repoFolder(dir, repo string) string {
+	dir = path.Clean(dir)
+	if !path.IsAbs(dir) || strings.Contains(dir+"/", "/.reet/worktrees/") {
+		return ""
+	}
+	for ; dir != "/"; dir = path.Dir(dir) {
+		if terminalproto.Slug(path.Base(dir), "repo") == repo {
+			return dir
+		}
+	}
+	return ""
 }
 
 // SettleRunMemberBase decides, once, whether a member's inherited base is

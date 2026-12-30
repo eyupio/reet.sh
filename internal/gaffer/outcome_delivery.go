@@ -26,9 +26,12 @@ import (
 const (
 	deliveryWaitNote = "Delivery review. The work is ready for your decision against the criteria you agreed. Nothing merges until you accept it."
 
+	// Said from a verify stage's end until Gaffer has read GitHub.
+	deliveryLookNote = "Delivery review. Gaffer is looking at GitHub's checks before it decides. You can accept the delivery or send it back now."
+
 	deliveryChangedNote = "Delivery review. The work changed after you accepted it: a new commit arrived, the criteria were reworded, or the commit could not be read. Nothing merges until you accept what is there now."
 
-	deliveryMergedUnreviewedNote = "Delivery review. The pull request was merged on GitHub at a commit you had not accepted, so nothing was merged again. Review what was merged."
+	deliveryMergedUnreviewedNote = "Delivery review. The pull request was merged on GitHub, but you had not accepted that commit against the criteria as they are now. Nothing was merged again. Review what was merged."
 	// The merge stage stopped without merging, at the commit that was accepted.
 	deliveryNotMergedNote = "Delivery review. The merge stage ended without merging the pull request; its last message says why. Accept the delivery to ask for the merge again, or send it back."
 
@@ -69,7 +72,7 @@ func deliveryConflict(code, message string) error { return &DeliveryConflict{cod
 // request and checks. It is the same bounded, read-only read the session page
 // uses, addressed by the controller's own record of the folder.
 type DeliveryInspector interface {
-	OutcomeWorkState(ctx context.Context, uid int64, agentID, dir string, github bool, required []string) (terminalproto.InspectResult, error)
+	OutcomeWorkState(ctx context.Context, uid int64, agentID, dir string, github bool, required []string, pull int) (terminalproto.InspectResult, error)
 }
 
 // awaitsDelivery reports whether a pipeline stops for the person's delivery
@@ -85,8 +88,9 @@ func awaitsDelivery(item store.GafferOutcomeSession) bool {
 // and the acceptance stands. A pipeline with no criteria is held on the
 // project's required checks alone (requiredChecksHold).
 // feedback names what holds the merge back when it is all the worker's to put
-// right on the accepted commit (failing checks, open threads, a change
-// request), for the merge gate to send it back with (4D-2); otherwise none.
+// right on the accepted commit (a conflict with the base branch, failing
+// checks, open threads, a change request), for the merge gate to send it back
+// with (4D-2); otherwise none.
 func (s *Service) acceptedStillStands(ctx context.Context, o store.GafferOutcome, item store.GafferOutcomeSession) (stands bool, note string, wait bool, feedback []string) {
 	if len(item.Criteria) == 0 {
 		stands, note, wait = s.requiredChecksHold(ctx, o, item)
@@ -107,7 +111,9 @@ func (s *Service) acceptedStillStands(ctx context.Context, o store.GafferOutcome
 				excused = nil
 			}
 			stands, note, wait = mergeGateHolds(head, policy, excused)
-			if facts := policyFor(head, policy).excuse(excused); !stands && !wait && facts.hard == "" {
+			// With auto-merge on, or not known to be off, GitHub could merge a
+			// resolved conflict before anyone reviews it: that is the person's.
+			if facts := mergeFacts(head, policy, excused); !stands && !wait && facts.hard == "" && (facts.conflict == "" || autoMergeOff(head.pull)) {
 				feedback = facts.against("commit " + commitShort(head.commit))
 			}
 			return stands, note, wait, feedback
@@ -136,8 +142,12 @@ func (s *Service) gateSendsBack(uid int64, o store.GafferOutcome, item store.Gaf
 			commit = item.Deliveries[i].Commit
 		}
 	}
-	said := "GitHub's pull request holds the merge back: " + namesAnd(against) + "."
-	words := "Sent back from the merge gate of commit " + commitShort(commit) + ". " + said + " Put that right on this branch and push. The delivery is reviewed again before it merges."
+	said := heldBackWords(against)
+	how := ""
+	if strings.HasPrefix(against[0], conflictsWords) {
+		how = conflictHowWords
+	}
+	words := "Sent back from the merge gate of commit " + commitShort(commit) + how + ". " + said + putRightWords(against) + " The delivery is reviewed again before it merges."
 	decision := store.GafferDeliveryDecision{RequestID: request, Decision: "send_back", Commit: commit, CriteriaRevision: item.CriteriaRevision, ByName: mergeGateName, At: time.Now().UnixMilli(), Notes: said, Stage: stage}
 	at := item.Stage
 	check := func(row store.GafferOutcomeSession) error {
@@ -157,6 +167,30 @@ func (s *Service) gateSendsBack(uid int64, o store.GafferOutcome, item store.Gaf
 	}
 	s.audit(uid, "gaffer-delivery-sent-back", map[string]any{"outcome": o.ID, "pipeline": item.Key, "commit": commit, "criteriaRevision": item.CriteriaRevision, "stage": stage, "by": "gate", "title": item.Title})
 	return true
+}
+
+// putRightWords asks the worker to put right what holds the merge back. A push
+// closes no review thread and withdraws no change request, so it is told to.
+func putRightWords(against []string) string {
+	words := " Put that right on this branch and push."
+	if slices.ContainsFunc(against, func(one string) bool {
+		return strings.HasPrefix(one, threadsWords) || one == changesWords
+	}) {
+		words += " Then answer each open review thread on GitHub and resolve the ones you dealt with, and ask a reviewer who wanted changes to look again."
+	}
+	return words
+}
+
+// threadsWords begins what open review threads are called among the pieces
+// held against a merge, and changesWords is a change request.
+const (
+	threadsWords = "the pull request has "
+	changesWords = "a reviewer asked for changes on the pull request"
+)
+
+// heldBackWords is what GitHub's pull request holds against the merge, in a sentence.
+func heldBackWords(against []string) string {
+	return "GitHub's pull request holds the merge back: " + namesAnd(against) + "."
 }
 
 // commitShort is a commit as the words a worker is told give it.
@@ -193,16 +227,67 @@ func (s *Service) deliveryPolicy(o store.GafferOutcome) projectPolicy {
 	return projectPolicy{DeliveryPolicy: project.DeliveryPolicy}
 }
 
-// mergeGateHolds reports whether GitHub's pull request lets an accepted
-// delivery merge under the project's delivery policy (policyFor), less what
-// the acceptance overrode (excused, nil for none). Checks still running, with
-// nothing else against the merge, only make it wait (wait), and the
-// acceptance stands.
-func mergeGateHolds(head deliveryHead, policy projectPolicy, excused *store.GafferDeliveryOverride) (holds bool, note string, wait bool) {
+// conflictsWords begins what a conflict is called among the pieces held
+// against a merge, and conflictHowWords is how its agent is told to put it
+// right: with a merge commit, since others may already have the branch. The
+// how is part of the first sentence, so a full prompt does not cut it off and
+// the send-back log leaves it out (sendBackReason).
+const (
+	conflictsWords   = "the pull request conflicts with its base branch"
+	conflictHowWords = " to resolve a conflict: fetch the base branch, merge it into this branch, keep what both sides meant, and push, with no rebase or force-push; do not merge the pull request itself"
+)
+
+// conflictUnknownWords is the wait while GitHub works out whether the pull
+// request conflicts, as it does for a while after its base branch moves.
+const conflictUnknownWords = "Ready to merge. Waiting for GitHub to say whether the pull request conflicts with its base branch."
+
+// mergeFacts is what holds an accepted delivery's merge back now: policyFor,
+// less what the acceptance overrode, and a conflict with the base branch,
+// which no override excuses. A conflict is only the merge gate's to weigh:
+// policyFor also feeds acceptance and pipelines with no criteria, whose merge
+// agent may resolve one itself.
+func mergeFacts(head deliveryHead, policy projectPolicy, excused *store.GafferDeliveryOverride) policyFacts {
 	facts := policyFor(head, policy).excuse(excused)
+	if openAtHead(head) && facts.hard == "" && head.pull.Mergeable == "CONFLICTING" {
+		facts.conflict = conflictsWords
+		if head.pull.Base != "" {
+			facts.conflict += " " + quoted([]string{head.pull.Base})[0]
+		}
+	}
+	return facts
+}
+
+// autoMergeOff reports whether GitHub said auto-merge is off. It comes with
+// the review threads, from a read that can fail on its own.
+func autoMergeOff(pull *terminalproto.InspectPull) bool {
+	return pull.Threads != nil && !pull.AutoMerge
+}
+
+// openAtHead reports whether the pull request is open at the reviewed commit:
+// GitHub's word on conflicts is of no other.
+func openAtHead(head deliveryHead) bool {
+	return head.atHead() && strings.EqualFold(head.pull.State, "open")
+}
+
+// mergeGateHolds reports whether GitHub's pull request lets an accepted
+// delivery merge (mergeFacts). Checks still running, or GitHub still working
+// out whether there is a conflict, with nothing else against the merge, only
+// make it wait (wait), and the acceptance stands.
+func mergeGateHolds(head deliveryHead, policy projectPolicy, excused *store.GafferDeliveryOverride) (holds bool, note string, wait bool) {
+	facts := mergeFacts(head, policy, excused)
 	if against := facts.against("the commit you accepted"); len(against) > 0 {
 		said := namesAnd(against)
-		return false, "Delivery review. " + strings.ToUpper(said[:1]) + said[1:] + ". Nothing merges until you accept the delivery again.", false
+		said = "Delivery review. " + strings.ToUpper(said[:1]) + said[1:] + ". "
+		if facts.conflict != "" {
+			if head.pull.AutoMerge {
+				said += "Auto-merge is on for it, so GitHub could merge the fix before you review it: turn auto-merge off on GitHub first. "
+			} else if !autoMergeOff(head.pull) {
+				said += "reet could not read whether auto-merge is on for it. If it is, GitHub could merge the fix before you review it: check on GitHub, and turn it off first. "
+			}
+			// A person's send-back does not tell the agent of a conflict, so their notes must.
+			said += "Send it back, and say in your notes to merge the base branch in and resolve the conflict. "
+		}
+		return false, said + "Nothing merges until you accept the delivery again.", false
 	}
 	if facts.headUnknown {
 		return false, headUnknownWords, true
@@ -210,6 +295,9 @@ func mergeGateHolds(head deliveryHead, policy projectPolicy, excused *store.Gaff
 	running := quoted(facts.running)
 	switch len(running) {
 	case 0:
+		if openAtHead(head) && head.pull.Mergeable == "UNKNOWN" {
+			return false, conflictUnknownWords, true
+		}
 		return true, "", false
 	case 1:
 		return false, "Ready to merge. Waiting for the check " + running[0] + " to finish on the commit you accepted." + facts.cappedWords(), true
@@ -282,6 +370,9 @@ type policyFacts struct {
 	// headUnknown marks a pull request GitHub gave no head commit for, so
 	// none of its checks can be read as the work's: the merge waits.
 	headUnknown bool
+	// conflict says the pull request conflicts with its base branch. Only
+	// mergeFacts sets it.
+	conflict string
 }
 
 // headUnknownWords is the wait of a pull request whose head commit GitHub did
@@ -318,7 +409,7 @@ func policyFor(head deliveryHead, policy projectPolicy) policyFacts {
 		return policyFacts{}
 	}
 	if p.HeadOID != "" && p.HeadOID != head.commit {
-		return policyFacts{hard: "GitHub's pull request is not at that commit: push it, or review what is there"}
+		return policyFacts{hard: "GitHub's pull request is not at that commit: push it if it is the newer one, or review what is on GitHub"}
 	}
 	f := policyFacts{headUnknown: p.HeadOID == ""}
 	live := liveChecks(head)
@@ -376,6 +467,9 @@ func (f policyFacts) against(at string) []string {
 		return []string{strings.Replace(f.hard, "that commit", at, 1)}
 	}
 	var out []string
+	if f.conflict != "" {
+		out = append(out, f.conflict) // first, so that no clip of the list loses it
+	}
 	switch failing := quoted(f.failing); len(failing) {
 	case 0:
 	case 1:
@@ -385,12 +479,12 @@ func (f policyFacts) against(at string) []string {
 	}
 	switch {
 	case f.threads == 1:
-		out = append(out, "the pull request has a review thread open")
+		out = append(out, threadsWords+"a review thread open")
 	case f.threads > 1:
-		out = append(out, "the pull request has "+strconv.Itoa(f.threads)+" review threads open")
+		out = append(out, threadsWords+strconv.Itoa(f.threads)+" review threads open")
 	}
 	if f.changes {
-		out = append(out, "a reviewer asked for changes on the pull request")
+		out = append(out, changesWords)
 	}
 	return out
 }
@@ -479,7 +573,13 @@ func (s *Service) mergedPull(ctx context.Context, o store.GafferOutcome, item st
 	if item.WorkDir == "" {
 		return nil
 	}
-	head := s.readDeliveryHead(ctx, o, item, true)
+	return mergedHead(s.readDeliveryHead(ctx, o, item, true))
+}
+
+// mergedHead is the pull request of head when GitHub says it is merged at the
+// commit the folder is at, and nil otherwise. A closed pull request that was
+// not merged is never read as merged.
+func mergedHead(head deliveryHead) *terminalproto.InspectPull {
 	if p := head.pull; head.atHead() && (p.MergedAt > 0 || strings.EqualFold(p.State, "merged")) {
 		return p
 	}
@@ -655,7 +755,7 @@ func (s *Service) readDeliveryHead(ctx context.Context, o store.GafferOutcome, i
 	for {
 		var err error
 		agentID, _, _ := o.MachineFor(item)
-		got, err = inspector.OutcomeWorkState(ctx, o.OwnerID, agentID, item.WorkDir, github, required)
+		got, err = inspector.OutcomeWorkState(ctx, o.OwnerID, agentID, item.WorkDir, github, required, item.PullNumber)
 		if err != nil {
 			return deliveryHead{state: commitUnreachable, note: "The machine could not be asked for the commit this work is at. Try again when it is online."}
 		}
@@ -685,12 +785,29 @@ func (s *Service) readDeliveryHead(ctx context.Context, o store.GafferOutcome, i
 		head.state, head.note = commitNone, "This folder is not a Git repository, so the decision is recorded without a commit."
 	case got.Head != "" && terminalproto.ValidCommit(got.Head):
 		head.state, head.commit = commitVerified, got.Head
+		if mergedAndLeft(got, item) {
+			head.commit = got.Pull.HeadOID
+		}
 	case got.Repo:
 		head.state, head.note = commitUnverified, "The machine did not report the commit this work is at. Update reet on that machine, then look again."
 	default:
 		head.state, head.note = commitUnreachable, "The machine could not read this folder just now. Try again in a moment."
 	}
 	return head
+}
+
+// mergedAndLeft reports whether the pull request was merged and the folder then
+// moved to the branch it merged into, as `gh pr merge --delete-branch` leaves
+// it. The work is then the commit that merged, not wherever that branch is now.
+// Work started again since the merge is new work, read from the folder.
+func mergedAndLeft(got terminalproto.InspectResult, item store.GafferOutcomeSession) bool {
+	p := got.Pull
+	if p == nil || p.MergedAt == 0 || p.HeadOID == "" || got.Branch == "" || got.Branch != p.Base {
+		return false
+	}
+	return !slices.ContainsFunc(item.Stages, func(st store.GafferOutcomeStage) bool {
+		return st.Kind != "merge" && st.Kind != "verify" && st.StartedAt > p.MergedAt
+	})
 }
 
 // DeliveryPull is the pull request of the reviewed work, as GitHub has it.
@@ -905,7 +1022,7 @@ func (v DeliveryReviewView) LiveStatuses() (map[string]string, bool) {
 }
 
 // withoutEvidenceNow is the numbers of the criteria with no evidence for the
-// commit in hand, which a delivery is not accepted without.
+// commit in hand, which an MCP connection cannot accept a delivery without.
 func withoutEvidenceNow(v DeliveryReviewView) []string {
 	var out []string
 	for i, c := range v.Criteria {
@@ -1035,8 +1152,9 @@ func (s *Service) SetDeliveryCriteria(ctx context.Context, uid int64, id, key st
 		return DeliveryReviewView{}, invalid("criteria", "A pipeline has at most "+strconv.Itoa(store.MaxGafferCriteria)+" acceptance criteria.")
 	}
 	var refused error
-	_, err = s.outcomeStep(uid, id, func(o *store.GafferOutcome) bool {
-		refused = nil
+	ended := false
+	after, err := s.outcomeStep(uid, id, func(o *store.GafferOutcome) bool {
+		refused, ended = nil, false
 		for i := range o.Sessions {
 			row := &o.Sessions[i]
 			if row.Key != key {
@@ -1093,7 +1211,8 @@ func (s *Service) SetDeliveryCriteria(ctx context.Context, uid int64, id, key st
 			if same {
 				return false
 			}
-			row.Criteria, row.CriteriaRevision, row.ReviewRevision, row.UpdatedAt = next, row.CriteriaRevision+1, row.ReviewRevision+1, time.Now().UnixMilli()
+			row.Criteria, row.CriteriaRevision, row.UpdatedAt = next, row.CriteriaRevision+1, time.Now().UnixMilli()
+			ended = reviewTaken(row)
 			return true
 		}
 		refused = store.ErrNotFound
@@ -1104,6 +1223,9 @@ func (s *Service) SetDeliveryCriteria(ctx context.Context, uid int64, id, key st
 	}
 	if err != nil {
 		return DeliveryReviewView{}, err
+	}
+	if ended {
+		s.auditPipeline(after, key) // It waits for the person from now on.
 	}
 	return s.DeliveryReview(ctx, uid, id, key)
 }
@@ -1229,8 +1351,9 @@ func (s *Service) AddDeliveryEvidence(ctx context.Context, uid int64, id, key st
 		}
 	}
 	var refused error
-	_, err = s.outcomeStep(uid, id, func(o *store.GafferOutcome) bool {
-		refused = nil
+	ended := false
+	after, err := s.outcomeStep(uid, id, func(o *store.GafferOutcome) bool {
+		refused, ended = nil, false
 		for i := range o.Sessions {
 			row := &o.Sessions[i]
 			if row.Key != key {
@@ -1253,7 +1376,8 @@ func (s *Service) AddDeliveryEvidence(ctx context.Context, uid int64, id, key st
 				refused = invalid("evidence", "This review holds as much evidence for this commit as it can. Decide on what is recorded.")
 				return false
 			}
-			row.ReviewRevision, row.UpdatedAt = row.ReviewRevision+1, time.Now().UnixMilli()
+			row.UpdatedAt = time.Now().UnixMilli()
+			ended = reviewTaken(row)
 			return true
 		}
 		refused = store.ErrNotFound
@@ -1264,6 +1388,9 @@ func (s *Service) AddDeliveryEvidence(ctx context.Context, uid int64, id, key st
 	}
 	if err != nil {
 		return DeliveryReviewView{}, err
+	}
+	if ended {
+		s.auditPipeline(after, key) // It waits for the person from now on.
 	}
 	_, view, err := s.deliveryAfter(uid, id, key, head)
 	return view, err
@@ -1365,6 +1492,10 @@ type DeliveryDecisionInput struct {
 	// ByMCP marks a decision an MCP connection made, which is held to the
 	// send-back limit. It is never read from a request body.
 	ByMCP bool `json:"-"`
+	// Log writes the decision to the activity log once it is recorded: an
+	// acceptance before the pipeline's next step is logged, a send-back once
+	// the session it left is ended. A repeat is not logged.
+	Log func(store.GafferDeliveryDecision) `json:"-"`
 }
 
 // by is who sends the pipeline back with this decision.
@@ -1394,13 +1525,24 @@ func recordedDecision(item store.GafferOutcomeSession, request string) (store.Ga
 
 // sentBackWords is what the agent of a sent-back stage is told: the criteria
 // that need work with the reviewer's note on each, the criteria nobody
-// verified, and the reviewer's own notes.
-func sentBackWords(view DeliveryReviewView, notes string) string {
-	return sentBackFrom("the person's delivery review", view, notes)
+// verified, what GitHub's pull request holds against the merge (held), and the
+// reviewer's own notes.
+func sentBackWords(view DeliveryReviewView, held []string, notes string) string {
+	return sentBackFrom("the person's delivery review", view, held, notes)
 }
 
-// sentBackFrom is sentBackWords for a send-back that came from elsewhere.
-func sentBackFrom(from string, view DeliveryReviewView, notes string) string {
+// heldAgainst is what a worker is told GitHub holds against the merge of the commit under review: nothing of a pull
+// request that is not open at it.
+func heldAgainst(head deliveryHead, facts policyFacts) []string {
+	if !openAtHead(head) || !facts.overridable() {
+		return nil
+	}
+	return facts.against("commit " + commitShort(head.commit))
+}
+
+// sentBackFrom is sentBackWords for a send-back that came from elsewhere, with
+// what GitHub's pull request holds against the merge (held), if anything.
+func sentBackFrom(from string, view DeliveryReviewView, held []string, notes string) string {
 	short := view.Commit
 	if len(short) > 12 {
 		short = short[:12]
@@ -1432,14 +1574,24 @@ func sentBackFrom(from string, view DeliveryReviewView, notes string) string {
 			unsure = append(unsure, line)
 		}
 	}
+	work := ""
 	if len(failed) > 0 {
-		text += " These acceptance criteria need work: " + strings.Join(failed, " ")
+		work = " These acceptance criteria need work: " + strings.Join(failed, " ")
+	}
+	if notes != "" {
+		notes = " The reviewer's notes: " + clipBytes(notes, 900)
+	}
+	// What the reviewer wrote comes first: a full prompt keeps only the beginning of these words, as the history does.
+	text += notes + work
+	if len(held) > 0 {
+		// GitHub's list gives way to it, down to 200 bytes: the agent can read the rest on GitHub.
+		right := putRightWords(held)
+		most := maxDeliverySentBackBytes - len(" ") - len(right)
+		text = clipTo(text, most-200)
+		text += " " + clipBytes(heldBackWords(held), min(900, most-len(text))) + right
 	}
 	if len(unsure) > 0 {
 		text += " These were not verified, so show how each is met: " + strings.Join(unsure, " ")
-	}
-	if notes != "" {
-		text += " The reviewer's notes: " + clipBytes(notes, 900)
 	}
 	return clipTo(text, maxDeliverySentBackBytes)
 }
@@ -1558,7 +1710,9 @@ func (s *Service) DecideDelivery(ctx context.Context, uid int64, id, key string,
 			}
 			override = &store.GafferDeliveryOverride{Reason: reason, Checks: facts.failing, Threads: facts.threads, ChangesRequested: facts.changes}
 		}
-		if bare := withoutEvidenceNow(view); len(bare) > 0 {
+		// A person may accept a criterion nobody recorded evidence for: the
+		// page asks them first, naming how many are not Passed.
+		if bare := withoutEvidenceNow(view); in.ByMCP && len(bare) > 0 {
 			return o, DeliveryReviewView{}, none, false, invalid("decision", "Add evidence for "+criteriaNamed(bare)+" before accepting: a note on what you checked is enough.")
 		}
 	}
@@ -1590,7 +1744,12 @@ func (s *Service) DecideDelivery(ctx context.Context, uid int64, id, key string,
 	record := func(row *store.GafferOutcomeSession) {
 		row.Deliveries = append(row.Deliveries, decision)
 		trimDeliveries(row)
-		row.ReviewRevision++
+		reviewTaken(row)
+	}
+	log := func() {
+		if err == nil && in.Log != nil {
+			in.Log(decision)
+		}
 	}
 	if in.Decision == "send_back" {
 		if notes == "" && len(decision.Failed) == 0 {
@@ -1607,10 +1766,16 @@ func (s *Service) DecideDelivery(ctx context.Context, uid int64, id, key string,
 		if !offered {
 			return o, DeliveryReviewView{}, none, false, invalid("stage", "Choose a stage this pipeline has done to send the delivery back to. The merge is not one of them.")
 		}
-		words := sentBackWords(view, notes)
+		var held []string
+		if decision.Stage != "plan" && decision.Stage != "design" { // They push nothing, so they are not asked to.
+			held = heldAgainst(head, policyFor(head, s.deliveryPolicy(o)))
+		}
+		words := sentBackWords(view, held, notes)
 		_, err = s.sendPipelineBack(uid, id, key, decision.Stage, in.by(), func(string) string { return words }, check, record, nil)
+		log()
 	} else {
 		var refused error
+		s.accepting.Lock()
 		_, err = s.outcomeStep(uid, id, func(o *store.GafferOutcome) bool {
 			refused = nil
 			for i := range o.Sessions {
@@ -1639,6 +1804,8 @@ func (s *Service) DecideDelivery(ctx context.Context, uid int64, id, key string,
 		if refused != nil {
 			err = refused
 		}
+		log()
+		s.accepting.Unlock()
 	}
 	if errors.Is(err, errDeliveryReplay) {
 		return replay()

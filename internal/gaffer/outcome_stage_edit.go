@@ -65,9 +65,15 @@ func (s *Service) SetPipelineStage(uid int64, id, key string, index int, worker 
 	if err = stageWorkerRefusal(current, worker.Tool); err != nil {
 		return s.outcomeView(current), err
 	}
+	// Said in the update below, after what keeps the stage from being changed at all.
+	var missing error
 	for _, row := range current.Sessions {
 		if row.Key == key && index >= 0 && index < len(row.Stages) && stageYolo(current, row.Stages[index]) && !terminalproto.ToolTakesYolo(worker.Tool) {
 			return s.outcomeView(current), invalid("yolo", "This stage runs on YOLO, and the chosen agent has no YOLO option reet can use.")
+		}
+		if row.Key == key && index >= 0 && index < len(row.Stages) {
+			row.Stages = []store.GafferOutcomeStage{{Kind: row.Stages[index].Kind, Part: row.Stages[index].Part, Tool: worker.Tool}}
+			missing = s.agentsOnMachine(current, []store.GafferOutcomeSession{row}, "The stage was left as it was.")
 		}
 	}
 	// An agent chosen with no model starts on its default, as a planned stage does.
@@ -89,7 +95,10 @@ func (s *Service) SetPipelineStage(uid int64, id, key string, index int, worker 
 				continue
 			}
 			found = true
-			if refused = editableStageRefusal(*row, index); refused != nil {
+			if refused = editableStageRefusal(*row, index); refused == nil {
+				refused = missing
+			}
+			if refused != nil {
 				return false
 			}
 			stage := &row.Stages[index]
@@ -102,7 +111,7 @@ func (s *Service) SetPipelineStage(uid int64, id, key string, index int, worker 
 			// balance record made for the old one; otherwise the next start
 			// would restore it instead of what was chosen here.
 			stage.First, stage.Balanced = nil, ""
-			stage.FromCrew, stage.TierFrom, stage.TierWhy, stage.TierWhyFrom = false, "", "", ""
+			stage.FromCrew, stage.TierFrom, stage.TierHeld, stage.TierWhy, stage.TierWhyFrom = false, "", "", "", ""
 			row.UpdatedAt = time.Now().UnixMilli()
 			return true
 		}
@@ -167,6 +176,13 @@ func (s *Service) AddPipelineStage(uid int64, id, key, kind string, worker Stage
 	if err = stageWorkerRefusal(current, worker.Tool); err != nil {
 		return s.outcomeView(current), err
 	}
+	var missing error
+	for _, row := range current.Sessions {
+		if row.Key == key {
+			row.Stages = []store.GafferOutcomeStage{{Kind: kind, Tool: worker.Tool}}
+			missing = s.agentsOnMachine(current, []store.GafferOutcomeSession{row}, "No stage was added.")
+		}
+	}
 	// An agent chosen with no model starts on its default, as a planned stage does.
 	d, err := s.launchDefaultsFor(uid, current.AgentID)
 	if err != nil {
@@ -194,7 +210,10 @@ func (s *Service) AddPipelineStage(uid int64, id, key, kind string, worker Stage
 				continue
 			}
 			found = true
-			if refused = addableStageRefusal(*row, kind); refused != nil {
+			if refused = addableStageRefusal(*row, kind); refused == nil {
+				refused = missing
+			}
+			if refused != nil {
 				return 0, 0, false
 			}
 			insertAt := len(row.Stages)

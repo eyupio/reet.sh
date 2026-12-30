@@ -77,7 +77,7 @@
   .field { display: flex; flex-direction: column; gap: 7px; margin-top: 22px; }
   .field > span { font-size: 14px; font-weight: 650; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }
   input { width: 100%; box-sizing: border-box; min-height: 42px; padding: 9px 12px; border: 1px solid var(--line-mid); border-radius: 9px; background: var(--bg); color: var(--ink); font: inherit; font-size: 14px; }
-  input:focus { outline: 2px solid var(--accent); outline-offset: 1px; border-color: transparent; }
+  input:focus { outline: 2px solid var(--focus); outline-offset: 1px; border-color: transparent; }
   input[aria-invalid='true'] { border-color: var(--bad); }
   .hint { margin: 6px 0 0; font-size: 14px; color: var(--muted); text-align: right; }
   .hint.bad { color: var(--bad); text-align: left; }

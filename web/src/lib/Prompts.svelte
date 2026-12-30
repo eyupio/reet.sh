@@ -449,7 +449,7 @@
   h2 { margin: 0; font: 600 1.25rem var(--sans); }
   .count { margin: 0; color: var(--muted); font-size: 14px; }
   .search { display: flex; align-items: center; gap: 8px; min-width: min(340px, 100%); min-height: 40px; padding: 0 11px; border: 1px solid var(--line); border-radius: 9px; background: var(--card); }
-  .search:focus-within { border-color: var(--accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 18%, transparent); }
+  .search:focus-within { border-color: var(--focus); box-shadow: 0 0 0 3px color-mix(in srgb, var(--focus) 18%, transparent); }
   .search svg { width: 18px; height: 18px; color: var(--muted); flex: none; }
   .search input { flex: 1; min-width: 0; border: 0; outline: none; background: none; color: var(--ink); font: inherit; font-size: 15px; }
   .categories { display: flex; flex-wrap: wrap; gap: 6px; }
@@ -473,7 +473,7 @@
 
   dialog { width: min(1080px, calc(100vw - 28px)); max-height: calc(100dvh - 28px); padding: 0; border: 1px solid var(--line); border-radius: 16px; background: var(--card); color: var(--ink); overflow: hidden; }
   dialog[open] { display: flex; flex-direction: column; }
-  dialog::backdrop { background: color-mix(in srgb, var(--ink) 45%, transparent); }
+  dialog::backdrop { background: var(--scrim); }
   .editor-card { display: flex; flex-direction: column; min-height: 0; max-height: calc(100dvh - 28px); }
   .editor-card > header { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; padding: 16px 20px 12px; border-bottom: 1px solid var(--line); }
   .eyebrow { margin: 0 0 3px; color: var(--accent-text); font: 500 14px/1.4 var(--mono); }
@@ -489,7 +489,7 @@
   .field em { margin-left: 6px; color: var(--muted); font-size: 14px; font-style: normal; font-weight: 400; }
   input, textarea, select { width: 100%; box-sizing: border-box; padding: 9px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); color: var(--ink); font: inherit; font-size: 14px; }
   textarea { resize: vertical; line-height: 1.6; }
-  input:focus-visible, textarea:focus-visible, select:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+  input:focus-visible, textarea:focus-visible, select:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
   [aria-invalid='true'] { border-color: var(--bad); }
   .reason { color: var(--bad); font-size: 14px; line-height: 1.4; }
   .body-foot { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; flex-wrap: wrap; }

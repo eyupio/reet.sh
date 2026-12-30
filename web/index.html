@@ -4,8 +4,8 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
     <meta name="color-scheme" content="light dark" />
-    <meta name="theme-color" content="#f6f5f0" media="(prefers-color-scheme: light)" />
-    <meta name="theme-color" content="#1d201c" media="(prefers-color-scheme: dark)" />
+    <meta name="theme-color" data-for="light" content="#f6f5f0" media="(prefers-color-scheme: light)" />
+    <meta name="theme-color" data-for="dark" content="#1d201c" media="(prefers-color-scheme: dark)" />
 
     <!--
       The account holds the theme, but its profile only arrives after the API answers, so a dark preference painted light
@@ -20,7 +20,11 @@
         document.documentElement.dataset.js = ''
         try {
           var theme = localStorage.getItem('reet-theme')
-          if (theme === 'dark' || theme === 'light') document.documentElement.dataset.theme = theme
+          if (theme === 'dark' || theme === 'light') {
+            document.documentElement.dataset.theme = theme
+            // The browser's own bar takes the chosen theme too, as applyTheme() does.
+            document.querySelectorAll('meta[name="theme-color"]').forEach(function (meta) { meta.media = meta.dataset.for === theme ? 'all' : 'not all' })
+          }
         } catch (e) {
           /* storage blocked: the profile applies the theme when it loads */
         }

@@ -41,7 +41,7 @@ func (s *server) export(w http.ResponseWriter, r *http.Request) {
 	case "md", "markdown":
 		skills, _, err := s.st.ListFor(s.uid(r), filterFromRequest(r))
 		if err != nil {
-			writeErr(w, 500, err.Error())
+			writeFault(w, "could not read your library", err)
 			return
 		}
 		s.eventRequest(r, "export", "", map[string]any{"format": "markdown"})
@@ -52,7 +52,7 @@ func (s *server) export(w http.ResponseWriter, r *http.Request) {
 	case "csv":
 		skills, _, err := s.st.ListFor(s.uid(r), filterFromRequest(r))
 		if err != nil {
-			writeErr(w, 500, err.Error())
+			writeFault(w, "could not read your library", err)
 			return
 		}
 		s.eventRequest(r, "export", "", map[string]any{"format": "csv"})
@@ -64,7 +64,7 @@ func (s *server) export(w http.ResponseWriter, r *http.Request) {
 	includeEvents := r.URL.Query().Get("events") != "0"
 	snap, err := s.st.ExportFor(s.uid(r), includeEvents)
 	if err != nil {
-		writeErr(w, 500, err.Error())
+		writeFault(w, "could not read your library", err)
 		return
 	}
 	s.eventRequest(r, "export", "", map[string]any{"format": "json", "events": includeEvents})

@@ -12,29 +12,38 @@ explicit action.
 
 ## What is safe to delete
 
-A branch is offered only when its work is already in the base:
+A branch is offered only when its work is already in the base, either as the
+folder has it or as `origin` was last fetched:
 
-- its commits are contained in the base (`git rev-list --count base..branch`
-  is 0), or
-- every commit it has in front of the base is already applied there with the
-  same patch (`git cherry base branch` lists no `+` line).
+- its commits are contained in the base, or
+- everything it changed since it left the base is there as one commit, which is
+  what a squash merge makes, or
+- each of its commits is there under another id, which is what a rebase merge
+  makes.
+
+The last two compare the exact lines changed and the ones around them, spaces
+included.
 
 Anything that cannot be proven that way is kept, with a reason. These are
 never deleted:
 
 - the branch checked out in the folder (current),
 - the repository's default branch, and the base itself,
-- a branch checked out in any worktree,
-- a branch with commits its remote does not have (unpushed),
+- a branch checked out in any worktree, or being rebased or bisected in one,
+- a branch with commits its remote branch does not have (unpushed); a remote
+  branch that is gone, as after a pull request is merged, does not count,
 - a branch that is not proven merged.
 
-Deletion is `git update-ref -d refs/heads/<name> <oid>`: only a branch still
-pointing at the tip the plan showed is removed, and the working tree is never
-touched. Remote branches are never pruned.
+An alias of a branch (a symbolic ref) is not listed at all.
 
-The proof is local, because a machine may not have forge credentials. A squash
-merge that does not preserve patch-ids is therefore shown as not merged and
-kept; that is the conservative answer, not a promise.
+Deletion is `git update-ref --no-deref -d refs/heads/<name> <oid>`, with the
+repository's hooks off: only a branch still pointing at the tip the plan showed
+is removed, and the working tree is never touched. The branch's settings in the
+repository (`branch.<name>`) go with it. Remote branches are never pruned.
+
+The proof is local, because a machine may not have forge credentials. So a
+squash merge is shown as not merged, and kept, where the change had to be fitted
+to newer work beside it, or where one of the two is over 4 MiB as a diff.
 
 ## In the web UI
 
@@ -44,6 +53,9 @@ It reads the plan first and shows:
 - a warning with how many local branches will go and the safety rules,
 - **Will be deleted**, and
 - **Kept**, each with its reason.
+
+An answer holds up to 200 branches and 12 KB, the ones that can go first. The
+dialog says when there are more.
 
 Nothing is deleted until **Delete N branches** is pressed. The answer says
 what was deleted and lists anything skipped because it moved or git refused.
@@ -93,12 +105,21 @@ from, in this order:
    fast-forwards the folder to it, so work merged by a pull request is in the
    local main before anything is judged merged.
 2. **Prune.** It plans and prunes the merged local branches, with the same
-   proof and deletion rules as above.
+   proof and deletion rules as above, going round again while a long list has
+   more that can go. Branches people keep on purpose are left whether or not
+   they are merged: `main`, `master`, `develop`, `staging`, `production`,
+   `gh-pages`, `release/…` and the like.
+
+This follows every worktree reet has a record of making: a session's own, those
+of its extra folders, and a project run's. A machine does one repository at a
+time, and worktrees removed together share a clean-up. A branch you made and have not committed to yet has nothing that main
+lacks, so it goes too unless it is checked out.
 
 It is **on by default**. An owner or admin can turn it off in
 **Settings › Admin › Repository maintenance**. Each run writes a `branch-sync`
-and a `branches-prune` audit row with `automatic` set. Anything that fails is
-left for the person to see, and a failed sync does not stop the prune.
+audit row, and a `branches-prune` one when there was something to delete, with
+`automatic` set. What stops a prune is in the controller's log, and a failed sync
+does not stop one.
 
 The sync only ever fast-forwards. It changes the folder with
 `git merge --ff-only` and nothing else: no stash, reset, checkout or force. The
@@ -118,8 +139,8 @@ when:
 A successful fast-forward is `updated`. The merge runs with repository hooks
 disabled, like a worktree add.
 
-A squash merge on the remote lands as a new commit, so the branch it came from
-is still not provably merged locally and is kept; see the proof above.
+The fetch happens whatever is checked out, so work merged on the remote is found
+even where the local main was left behind (`off_base`, `dirty`).
 
 ## Protocol
 

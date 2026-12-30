@@ -13,6 +13,7 @@
     switching = false,
     /** The bar's YOLO choice was just switched on: this sets it active and leaves Start to the person. */
     enabling = false,
+    also = '',
     oncancel,
     onstart,
   }: {
@@ -24,6 +25,8 @@
     switching?: boolean
     /** Passing the bar's YOLO choice on, not starting now. */
     enabling?: boolean
+    /** What else YOLO turns on here, as one sentence of the terms. */
+    also?: string
     oncancel: () => void
     onstart: () => void
   } = $props()
@@ -66,6 +69,7 @@
       <li>{structured ? 'Every request reet answers is written to the audit log, one line each.' : 'The launch is written to the audit log.'}</li>
       <li>The session wears a YOLO badge wherever it appears, for everyone who can see it.</li>
       {#if switching}<li>You can switch back to Ask me from this session's header.</li>{:else if setting}<li>Starting is separate: press Start when you are ready.</li>{:else}<li>It can't be switched on part-way through. To stop it, end the session.</li>{/if}
+      {#if also}<li>{also}</li>{/if}
       <li>Secrets in that folder are readable to the agent. Use a throwaway worktree if unsure.</li>
     </ul>
     <div class="actions" data-shell-foot>
@@ -77,7 +81,7 @@
 
 <style>
   dialog { max-width: min(520px, calc(100vw - 32px)); max-height: calc(100dvh - 32px); overflow-y: auto; overflow-x: hidden; padding: 0; border: 0; background: transparent; color: var(--ink); }
-  dialog::backdrop { background: color-mix(in srgb, var(--ink) 45%, transparent); backdrop-filter: blur(2px); }
+  dialog::backdrop { background: var(--scrim); backdrop-filter: blur(2px); }
   .box { padding: 28px; background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: var(--shadow-dock); overflow-wrap: anywhere; }
   .badge { margin: 0 0 8px; width: 28px; height: 28px; display: grid; place-items: center; border: 1px solid var(--warn); border-radius: 50%; color: var(--warn); font-weight: 700; }
   h2 { margin: 0; font: 600 1.5rem/1.15 var(--serif); letter-spacing: -0.02em; text-wrap: balance; }

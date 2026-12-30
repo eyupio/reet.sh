@@ -231,7 +231,7 @@ func TestRemoveFromHistoryOnCloseRemovesTheTranscript(t *testing.T) {
 	if err := b.PromptChat(t.Context(), uid, s.ID, "a private prompt", nil); err != nil {
 		t.Fatal(err)
 	}
-	b.chatLog(uid, s.ID).flushLater()
+	b.chatLog(uid, s.ID).flush()
 	if _, err := b.End(t.Context(), uid, s.ID, ID(), true); err != nil {
 		t.Fatal(err)
 	}

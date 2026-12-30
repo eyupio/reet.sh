@@ -21,20 +21,31 @@ bench_rounds="${BENCH_ROUNDS:-8}"
 bench_cpu="${BENCH_CPU:-2}"
 
 # Finish all compilation before measuring either revision. Each binary runs in
-# its package directory, matching go test's working-directory contract.
+# its package directory, matching go test's working-directory contract. Without
+# paths and version stamps in it, a package that a change does not reach builds
+# to the same bytes on both sides: there is nothing to compare, so it is skipped.
 for bench_side in base pr; do
   bench_tree="$bench_base"
   if test "$bench_side" = pr; then bench_tree="$bench_pr"; fi
   for bench_package in "${bench_packages[@]}"; do
-    (cd "$bench_tree" && go test -c -o "$bench_work/$bench_side-$bench_package.test" "./internal/$bench_package")
+    (cd "$bench_tree" && go test -c -trimpath -buildvcs=false -o "$bench_work/$bench_side-$bench_package.test" "./internal/$bench_package")
   done
+done
+bench_changed=()
+for bench_package in "${bench_packages[@]}"; do
+  if cmp -s "$bench_work/base-$bench_package.test" "$bench_work/pr-$bench_package.test"; then
+    echo "$bench_package: the same binary on both sides, not measured"
+  else
+    bench_changed+=("$bench_package")
+  fi
 done
 : > "$bench_out/base.txt"
 : > "$bench_out/new.txt"
+if test "${#bench_changed[@]}" = 0; then exit 0; fi
 for bench_round in $(seq 1 "$bench_rounds"); do
   bench_order=(base pr)
   if (( bench_round % 2 == 0 )); then bench_order=(pr base); fi
-  for bench_package in "${bench_packages[@]}"; do
+  for bench_package in "${bench_changed[@]}"; do
     for bench_side in "${bench_order[@]}"; do
       bench_tree="$bench_base"
       bench_file="$bench_out/base.txt"

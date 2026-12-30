@@ -1,4 +1,4 @@
-import { readFileSync, existsSync, statSync } from 'node:fs'
+import { readFileSync, readdirSync, existsSync, statSync } from 'node:fs'
 import { execFileSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 import { join } from 'node:path'
@@ -65,6 +65,32 @@ test('the focus ring meets 3:1 on every surface in both palettes', () => {
   assert.match(css, /:focus-visible\s*\{\s*outline:\s*2px solid var\(--focus\)/, 'the global ring uses --focus, not the plain accent')
   for (const p of Object.keys(TOKENS)) for (const bg of ['--bg', '--card', '--card-raised', '--bg-sunk', '--dock-bg'])
     assert.ok(contrast(TOKENS[p]['--accent-text'], TOKENS[p][bg]) >= 3, `${p}: focus ring on ${bg} is ${contrast(TOKENS[p]['--accent-text'], TOKENS[p][bg]).toFixed(2)}`)
+})
+
+// Every rule of the stylesheets and components, with its selector: what the checks below ask of all of them.
+const rules = () => readdirSync(join(web, 'src'), { recursive: true }).filter(name => /\.(svelte|css)$/.test(name)).flatMap(name => {
+  const source = readFileSync(join(web, 'src', name), 'utf8'), at = name.endsWith('.css') ? 0 : source.lastIndexOf('<style')
+  return at < 0 ? [] : [...source.slice(at).replace(/\/\*[\s\S]*?\*\//g, '').matchAll(/([^{}]*)\{([^{}]*)\}/g)].map(([, selector, body]) => ({ name, selector: selector.trim(), body }))
+})
+
+// The plain accent is 2.7:1 on a dark card, so a ring drawn in it cannot be seen there.
+test('no component draws its focus ring in the plain accent', () => {
+  const wrong = rules().filter(r => r.selector.includes('focus') && /outline[^;]*var\(--accent\)/.test(r.body))
+  assert.deepEqual(wrong.map(r => `${r.name}: ${r.selector}`), [])
+})
+
+// --ink is the light colour in the dark palette, so a backdrop mixed from it brightens the page behind a dialog.
+test('every dialog backdrop dims with the scrim', () => {
+  const wrong = rules().filter(r => /::backdrop$/.test(r.selector) && /var\(--ink\)|rgb\(|#/.test(r.body))
+  assert.deepEqual(wrong.map(r => r.name), [])
+})
+
+// A colour taken from a name nobody sets is silently dropped by the browser.
+test('every custom property a style reads is set somewhere', () => {
+  const sources = readdirSync(join(web, 'src'), { recursive: true }).filter(name => /\.(svelte|css|ts)$/.test(name)).map(name => [name, readFileSync(join(web, 'src', name), 'utf8')])
+  const set = new Set(sources.flatMap(([, text]) => [...text.matchAll(/(--[\w-]+)['"]?\s*[:=,]/g)].map(m => m[1])))
+  const missing = sources.flatMap(([name, text]) => [...text.matchAll(/var\((--[\w-]+)\)/g)].filter(m => !set.has(m[1])).map(m => `${name}: ${m[1]}`))
+  assert.deepEqual(missing, [])
 })
 
 test('the pressed Liked filter uses token contrast, not a literal white', () => {
@@ -211,11 +237,12 @@ const { applyTheme, rememberThemeChoice, takeThemeChoice, clearThemeChoice } = a
 function page() {
   const store = new Map()
   const root = { dataset: {} }
-  globalThis.document = { documentElement: root }
+  const metas = ['light', 'dark'].map(scheme => ({ media: `(prefers-color-scheme: ${scheme})`, dataset: { for: scheme } }))
+  globalThis.document = { documentElement: root, querySelectorAll: () => metas }
   globalThis.window = { dispatchEvent: () => true }
   globalThis.CustomEvent = class { constructor(type, init) { this.type = type; this.detail = init?.detail } }
   globalThis.localStorage = { getItem: key => store.get(key) ?? null, setItem: (key, value) => store.set(key, value), removeItem: key => store.delete(key) }
-  return { root, store }
+  return { root, store, metas }
 }
 
 test('a chosen theme is cached for the next first paint', () => {
@@ -234,6 +261,18 @@ test('following the system clears the attribute and caches that choice', () => {
   applyTheme('system')
   assert.equal('theme' in root.dataset, false)
   assert.equal(store.get('reet-theme'), 'system')
+})
+
+test('the browser bar follows a chosen theme and goes back to the system', () => {
+  const { metas } = page(), media = () => metas.map(meta => meta.media)
+  applyTheme('dark')
+  assert.deepEqual(media(), ['not all', 'all'])
+  applyTheme('light')
+  assert.deepEqual(media(), ['all', 'not all'])
+  applyTheme('system')
+  assert.deepEqual(media(), ['(prefers-color-scheme: light)', '(prefers-color-scheme: dark)'])
+  const html = readFileSync(join(web, 'index.html'), 'utf8')
+  for (const p of PALETTES) assert.ok(html.includes(`data-for="${p}" content="${TOKENS[p]['--bg']}"`), `${p} bar colour is --bg`)
 })
 
 test('a blocked store still applies the theme to this visit', () => {

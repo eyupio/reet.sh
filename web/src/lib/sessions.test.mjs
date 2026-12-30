@@ -425,6 +425,18 @@ test('modelLabel names the adapter default and leaves other values alone', () =>
   assert.equal(modelLabel(undefined), '')
 })
 
+test('no way of continuing a closed session on YOLO carries it: what starts is on Ask me', () => {
+  const caps = { acp: true, resume: true, acpAgents: [{ tool: 'claude', adapter: 'claude-agent-acp', state: 'available', history: true }] }
+  const closed = { tool: 'claude', yolo: true, state: 'exited', dir: '/home/u/reet', projectId: 'p-reet', acpSessionId: 'ses_1' }
+  const launches = [
+    continuationFor({ ...closed, structured: true }, { capabilities: caps }, projects),
+    continuationFor({ ...closed, acpSessionId: '' }, { capabilities: caps }, projects),
+    newVMContinuation({ ...closed, structured: true }, { parentId: 'h1', gone: true, origin: 'acme/site' }, { agentId: 'h1', host: 'studio', ready: true, capabilities: { vmMake: true, vmEnd: true, vmHost: {} } }),
+  ]
+  assert.deepEqual(launches.map(l => l?.chat), [true, false, true])
+  for (const { launch } of launches) assert.equal('yolo' in launch, false)
+})
+
 test('a session that ran in a destroyed reet microVM carries on in a new one, fresh, on the branch it pushed', () => {
   const host = { agentId: 'h1', host: 'studio', ready: true, capabilities: { vmMake: true, vmEnd: true, vmHost: { signIns: [] } } }
   const vm = { agentId: 'v1', host: 'studio · reet microVM, destroyed', parentId: 'h1', gone: true, origin: 'acme/site' }

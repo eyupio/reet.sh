@@ -83,7 +83,15 @@ func (s *server) writeSkillsPage(w http.ResponseWriter, r *http.Request, status 
 		skillsPageError(w, err)
 		return
 	}
-	writeJSON(w, 200, page)
+	var builtins []builtinSummary
+	// The client asks once, so subsequent polls carry only library data.
+	if r.URL.Query().Get("builtins") == "1" {
+		builtins = builtinCatalogue(r)
+	}
+	writeJSON(w, 200, struct {
+		store.SkillsPage
+		Builtins []builtinSummary `json:"builtins,omitempty"`
+	}{page, builtins})
 }
 
 // skillsPage is GET /api/v2/skills?status=active|archived; no status is the
@@ -109,7 +117,7 @@ func skillsPageError(w http.ResponseWriter, err error) {
 	case errors.Is(err, store.ErrPrivateSkillInvalid):
 		writeErr(w, 400, "That is not a change the Skills page can make.")
 	default:
-		writeErr(w, 500, err.Error())
+		writeFault(w, "could not change the skills", err)
 	}
 }
 

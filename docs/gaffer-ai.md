@@ -279,7 +279,7 @@ When you approve a plan you choose how its agents run:
   and **Deny** then answer on the page. Answer it there or in the session and the
   pipeline carries on by itself: Gaffer reviews the work already there. Gaffer never answers an approval for you.
 - **YOLO**. Every session of the outcome starts without approvals. It is offered
-  only when your account allows YOLO, the machine accepts it and every agent in
+  only when your account and the project allow YOLO, the machine accepts it and every agent in
   the crew has a YOLO option, and only after a confirmation that lists those
   checks. It is never remembered, no plan and no model can ask for it, and the
   controller checks again at every start and records each one. On YOLO the agents
@@ -327,7 +327,8 @@ done again by the next tier's agent, model and effort, and its tier reads
 above heavy, and only when its first choice is still your crew's for its tier;
 a stage you picked an agent for, or one an outcome's own crew chose, keeps it,
 and so does one whose next tier's agent could not start under the outcome's
-folder trust or approval mode.
+folder trust or approval mode, or is not on its machine. For the last, the stage
+says that it was not moved up and which agent the machine lacks.
 **Try again** after a failed start does not move it.
 
 A session that is part of a pipeline is marked **Factory · stage n of m** on
@@ -498,14 +499,13 @@ for approval** and **Merge by itself**, so each new pipeline records the default
 when it is created and existing pipelines are not changed; see
 [Merging](factory.md#merging).
 
-A pipeline whose agent runs on YOLO acts without asking you. Letting it merge
-by itself as well would leave nothing stopping for you between the code and
-the merge, so it takes a separate confirmation: under **Merge**
-below the stages, **By itself when green** asks you to confirm for a YOLO
-pipeline. Until you confirm, the pipeline stops at **Ready to merge** and
-Merge stays on **Wait for me**, whatever was ticked when the
-outcome was approved. With approvals set to YOLO, merging by itself removes the
-last human gate before code lands.
+Choosing YOLO, when you approve a plan or on a started outcome, also has Gaffer
+take the decisions when a stage stops and lets every pipeline merge by itself
+once every check passes, no review thread is open and there are no conflicts.
+Its one confirmation says so. That removes the last human gate before code
+lands: choose **Wait for me** under **Merge** to keep it. Going back to **Ask
+me** makes those merges wait for you again. An outcome that was already on YOLO
+before it covered merging waits until you choose **By itself when green**.
 
 ### Whether your choice of agent, model and effort was applied
 
@@ -571,14 +571,15 @@ reason in the controller's own words:
 | `gaffer-stage-choice-not-applied` | A stage's session was read back to be on another agent, model or effort than you chose. `chosen` and `applied` name both; `reason` says what differs. Nothing is stopped by it. |
 | `gaffer-stage-effort-not-offered` | The effort chosen for a stage (`effort`) is not offered by its agent for the model on that machine, so the stage is started without it, on the nearest lower level the agent offers (`instead`) or, with that empty, on the agent's default effort. Written before that start is answered; `reason` says why ("OpenCode does not offer it for this model here."). Trying the pipeline again or sending it back asks for the effort again, except while an earlier start of that stage is still unanswered; Gaffer's own decision to run a stage again and the restart on a backup ask again too. |
 | `gaffer-stage-started` | The controller started the next stage, in a session of its own. |
-| `gaffer-pipeline-waiting-delivery` | The work of a pipeline with acceptance criteria is done and waits for your delivery review. |
+| `gaffer-pipeline-waiting-delivery` | The work of a pipeline with acceptance criteria is done and waits for your delivery review. Not logged while Gaffer still decides it. |
 | `gaffer-delivery-criteria` | You edited a pipeline's acceptance criteria. `criteriaRevision` is the revision the edit made. |
 | `gaffer-delivery-evidence` | You recorded evidence against a criterion: `kind` is `note`, `artefact` or `check`, `commit` the commit it is of. |
 | `gaffer-delivery-accepted` | You accepted a delivery, at `commit` and `criteriaRevision`. It approves no merge. With `by` `gaffer`, Gaffer accepted it after a verify stage in which every criterion passed. |
-| `gaffer-delivery-sent-back` | You sent a delivery back to `stage`. `needsWork` counts the criteria that needed work. With `by` `gaffer`, the verify stage sent it back by itself. |
+| `gaffer-delivery-sent-back` | You sent a delivery back to `stage`. `needsWork` counts the criteria that needed work. With `by` `gaffer`, Gaffer sent it back after the verify stage, for criteria that need work or for what holds the pull request back on GitHub. |
 | `gaffer-pipeline-waiting-merge` | Every stage before the merge is done and the merge waits for you. |
 | `gaffer-pipeline-done` | Every stage is done. |
-| `gaffer-pipeline-stopped` | A stage could not be started or followed; the reason says why. |
+| `gaffer-pipeline-stopped` | A stage could not be started or followed, or the pipeline's microVM could not be made; the reason says why. |
+| `gaffer-outcome-following-stopped` | The outcome was stopped: by you, or by ending its session together with the outcome. |
 | `gaffer-goal-needs-you` | The stage's goal went to **Needs you**: Gaffer's review asked for your decision, a review failed, the session ended, access changed, or an instruction's delivery could not be confirmed. |
 | `gaffer-goal-held` | The working agent is waiting for your answer or approval, so Gaffer waits too. Recorded once, not at every look. |
 | `gaffer-goal-released` | You answered the agent and Gaffer is following again. |
@@ -626,9 +627,9 @@ project, choose Gaffer's model. Each step links to where it is done and ticks of
    is offered) and the repository, from that machine's list or typed. When you ask for
    a plan, or choose to write it, reet first makes it a project: one already cloned
    from that repository there is used as it is, otherwise the machine clones it into
-   `~/reet/repos/owner/name` and it is saved as a temporary project ("Cloning owner/name
-   on workshop… This can take a few minutes; Gaffer plans when it's done."). From then
-   on it is an ordinary outcome in that project, and once the outcome is done reet
+   `~/reet/repos/owner/name` and it is saved as a temporary project. **Cloning
+   owner/name on workshop** is then the first step of the progress list beside the
+   button, with the time so far. From then on it is an ordinary outcome in that project, and once the outcome is done reet
    removes the project and its clone unless that would lose work
    ([Temporary projects](projects.md#temporary-projects)).
 2. Choose the **crew** under **Choose who does what**. The crew has three tiers,
@@ -638,8 +639,9 @@ project, choose Gaffer's model. Each step links to where it is done and ticks of
    stage. A tier you change here gets a **Back to your saved crew** link (or
    **Back to the outcome's agent**, when no crew is saved for it) that undoes
    your change to that tier. **Save as my crew** keeps the three tiers for your account; every later
-   outcome, from this page or over MCP, starts from them, for the tiers the
-   project's machine can run. Nothing else is saved by it.
+   outcome, from this page or over MCP, starts from them. This page runs a tier
+   whose agent the project's machine cannot run on the outcome's own agent, and
+   says so; a start over MCP is refused, naming the stage. Nothing else is saved by it.
 
    Each tier can also have a **Backup**: a second agent, model and effort.
    When a stage is about to start and its first choice's plan has under 20%

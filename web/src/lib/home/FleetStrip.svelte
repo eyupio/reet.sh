@@ -3,6 +3,7 @@
   import { reporting, worktreesInUse, type FleetCard } from '../home'
   import { OS_NAMES } from '../machines'
   import { bytes } from '../terminal/health'
+  import { vmUse } from '../vmHost'
 
   // One card per enrolled machine in the person's machine order, then Add a machine. Every figure is labelled with what it
   // measures (R12): the running sessions on that machine of any kind, and how many are ending (the listing cannot say which run an agent), the CPU from
@@ -17,7 +18,7 @@
     /** Where Add a machine goes, or null when this sign-in cannot add one. */
     addHref: string | null
     loaded: boolean
-    /** Slim rows for Home's side panel rather than cards side by side: the name, what runs there, its CPU, memory and disk. */
+    /** Slim rows for Home's side panel rather than cards side by side: the name, what runs there, its CPU, memory, disk and microVMs. */
     stacked?: boolean
     /** Start a session on this machine (writer only); absent on the read-only Home. */
     onnew?: (card: FleetCard, opener: HTMLElement) => void
@@ -41,15 +42,25 @@
       const count = running(c.sessionsRunning) + (c.sessionsEnding ? ` · ${c.sessionsEnding} ending` : '')
       parts.push(reporting(c) ? count : `${count} (last known, not reporting)`, worktreesInUse(c.worktrees))
     }
-    parts.push(`CPU ${c.cpu.text}`, `memory ${c.memory.text}`, `disk ${diskText(c)}`, c.skills.text, agentsText(c), skillsText(c), mcpText(c))
+    parts.push(`CPU ${c.cpu.text}`, `memory ${c.memory.text}`, `disk ${diskText(c)}`)
+    const vms = reporting(c) ? vmUse(c.vmHost) : undefined
+    if (vms) parts.push(`${vms.running} of ${vms.max} microVMs running`)
+    parts.push(c.skills.text, agentsText(c), skillsText(c), mcpText(c))
     if (c.os) parts.push(osLabel(c))
     return parts.join(', ')
   }
   const osName = (os: string) => OS_NAMES[os] ?? os
   const osLabel = (c: FleetCard) => osName(c.os) + (c.osVersion ? ` ${c.osVersion}` : '')
-  const load = (r: { percent: number | null }) => r.percent === null ? 'muted' : r.percent >= 80 ? 'warn' : 'good'
-  const diskText = (c: FleetCard) => c.disk.availableBytes === null ? 'No reading' : `${bytes(c.disk.availableBytes)} free`
-  const readings = (c: FleetCard) => [c.cpu, c.memory, { label: 'Disk', percent: c.disk.percent, text: diskText(c) }]
+  type FleetReading = { label: string; percent: number | null; text: string; title?: string; high?: boolean }
+  const load = (r: FleetReading) => r.percent === null ? 'muted' : r.high ?? r.percent >= 80 ? 'warn' : 'good'
+  const diskFree = (c: FleetCard) => c.disk.availableBytes === null ? '' : `${bytes(c.disk.availableBytes)} free`
+  const diskUsed = (c: FleetCard) => c.disk.percent === null ? '' : `${Math.round(c.disk.percent)}%`
+  const diskText = (c: FleetCard) => [diskUsed(c), diskFree(c)].filter(Boolean).join(', ') || 'No reading'
+  function readings(c: FleetCard): FleetReading[] {
+    const vms = vmUse(c.vmHost)
+    return [c.cpu, c.memory, { label: 'Disk', percent: c.disk.percent, text: diskUsed(c) || diskText(c), title: diskFree(c) },
+      ...(vms ? [{ label: 'microVMs', percent: vms.running / vms.max * 100, text: `${vms.running} of ${vms.max}`, high: vms.full }] : [])]
+  }
   const agentTitle = (c: FleetCard) => c.installed.agents === null ? 'No agent scan has reported on this machine yet.'
     : c.installed.agents.length ? `Reported by the machine: ${c.installed.agents.join(', ')}` : 'No agents are installed on this machine.'
   const skillsTitle = (c: FleetCard) => c.installed.skills === null ? 'No agent scan has reported on this machine yet.'
@@ -134,7 +145,7 @@
           {#if reporting(c)}
           <span class="resources">
             {#each readings(c) as reading (reading.label)}
-              <span class="metric">
+              <span class="metric" title={reading.title || undefined}>
                 <span class="reading" class:cpu={reading.label === 'CPU'}><span class="label">{reading.label}</span> <span class="value">{reading.text}</span></span>
                 <span class="bar {load(reading)}" aria-hidden="true">{#if reading.percent !== null}<span style:width={`${Math.max(0, Math.min(100, reading.percent))}%`}></span>{/if}</span>
               </span>
@@ -260,7 +271,7 @@
     .head { padding-right: 104px; }
     .add { flex-basis: 150px; min-height: 44px; }
     .os { display: none; }
-    .resources { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+    .resources { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
     .reading { font-size: 14px; }
     .figure { font-size: 26px; }
     .caption { margin-top: -4px; }
@@ -284,13 +295,13 @@
   }
 
   /* Rows in Home's side panel, at every width: later than the rules above, so they win. What a row leaves out (the
-     installed counts, the worktrees, a calm disk) is still in its accessible name and on Machines. */
+     installed counts, the worktrees) is still in its accessible name and on Machines. */
   .stacked .cards { flex-direction: column; gap: 0; margin: 0; padding: 0; overflow: visible; mask-image: none; -webkit-mask-image: none; }
   .stacked .slot { flex: none; }
   .stacked .slot + .slot, .stacked .slot + .add { border-top: 1px solid var(--line-soft); }
   .stacked .card { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: start; gap: 4px 6px; min-height: 0; padding: 10px 4px; border: 0; border-radius: 8px; background: none; }
   .stacked .slot .card:hover .name { text-decoration: underline; }
-  .stacked .card:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+  .stacked .card:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
   .stacked :is(.head, .resources, .foot) { grid-column: 1 / -1; }
   .stacked .head { min-height: 26px; padding-right: 64px; }
   .stacked .name { flex: 0 1 auto; }
@@ -301,7 +312,6 @@
   .stacked .figure { font: inherit; font-variant-numeric: tabular-nums; }
   .stacked .chip-note { display: inline; font-size: 14px; color: var(--muted); }
   .stacked .resources { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px 16px; padding-left: 16px; }
-  .stacked .metric:nth-child(3):not(:has(.warn)) { display: none; }
   .stacked .bar { height: 4px; }
   /* Nothing read: the words take the whole line, and there is no empty bar under them. */
   .stacked .bar:empty { display: none; }

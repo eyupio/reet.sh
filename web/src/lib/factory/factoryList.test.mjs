@@ -143,6 +143,17 @@ test('a stage whose agent has finished its turn says Gaffer is checking it, not 
   assert.equal(b.why, 'The plan stage is under way.')
 })
 
+test('a delivery Gaffer still decides is at work, not in Waiting for you, and says what it waits for', () => {
+  const said = 'Gaffer is waiting for the check “ci” to finish on GitHub, and then decides. If that takes more than an hour from the verify stage, the delivery is yours to decide. You can accept the delivery or send it back now.'
+  const waits = piece('a', 'delivery_review', { stage: 2, criteria: [{ id: 'c1' }], gafferUntil: 1, note: `Delivery review. ${said}` })
+  const [item] = f.factoryItems([{ id: 'o1', objective: 'Ship it', projectId: 'p1', sessions: [waits] }], new Map())
+  assert.deepEqual([item.section, item.kind, item.chip, item.why, item.need], ['working', 'checking', 'Waiting for checks', said, undefined])
+  assert.equal(item.nodes[2].state, 'running')
+  // It waits for the person from when it became theirs, not from when the verify stage's goal closed.
+  const [theirs] = f.factoryItems([{ id: 'o1', objective: 'Ship it', projectId: 'p1', sessions: [{ ...waits, gafferUntil: undefined, conversationId: 'c', updatedAt: 9000 }] }], new Map([['c', { goal: { state: 'completed', updatedAt: 1000 }, attention: false }]]))
+  assert.deepEqual([theirs.section, theirs.kind, theirs.chip, theirs.since], ['waiting', 'delivery', 'Delivery review', 9000])
+})
+
 test('a pipeline in delivery review is in Waiting for you, named Delivery review, with Review delivery as its filled choice', () => {
   const record = { id: 'o1', objective: 'Ship it', projectId: 'p1', sessions: [
     piece('a', 'delivery_review', { stage: 2, criteria: [{ id: 'c1' }, { id: 'c2' }, { id: 'c3' }], deliveries: [] }),
@@ -244,13 +255,17 @@ test('a pipeline nothing follows whose worker still runs waits for the person, w
     piece('d', 'unfollowed', { sessionId: '', sessionState: undefined }),
   ] }
   const items = f.factoryItems([record], new Map())
-  assert.deepEqual(items.map(i => i.kind), ['unwatched', 'halted', 'halted', 'halted'])
-  assert.deepEqual(items.map(i => i.section), ['waiting', 'finished', 'finished', 'finished'])
+  assert.deepEqual(items.map(i => i.kind), ['unwatched', 'halted', 'halted', 'failed'])
+  assert.deepEqual(items.map(i => i.section), ['waiting', 'finished', 'finished', 'waiting'])
   assert.equal(items[0].chip, 'Not followed')
   assert.match(items[0].why, /still running/)
   assert.deepEqual(items[0].need.choices.map(c => [c.id, !!c.primary]), [['follow-again', true], ['stop-worker', false]])
   assert.equal(items[0].nodes[0].state, 'waiting')
   assert.equal(items[1].nodes[0].state, 'failed')
+  // Its agent may be waiting for an approval as well: that is said too, on the card and in the detail.
+  const [asks] = f.factoryItems([record], new Map(), new Set([record.sessions[0].sessionId]))
+  assert.match(asks.why, /^Its agent is waiting for your approval\. .*nothing is following it/)
+  assert.equal(asks.need.why, asks.why)
 })
 
 test('a pipeline is blocked only once the one it starts after has stopped short or gone', () => {
@@ -274,6 +289,16 @@ test('a pipeline in line for a machine that is away names it, and asks nothing o
   assert.equal(f.factoryItems([record], new Map())[0].chip, 'Waiting its turn')
 })
 
+test('a pipeline whose plan is used up says when it resets, and asks nothing of the person', () => {
+  const at = Date.now() + 20 * 86400_000, day = new Date(at).toLocaleString([], { day: 'numeric' }), note = 'Claude Code’s plan is used up on this machine. This starts by itself when it resets.'
+  const of = extra => f.factoryItems([{ id: 'o1', objective: 'x', projectId: 'p', sessions: [piece('a', 'waiting', { place: 'plan', note, ...extra })] }], new Map())[0]
+  const known = of({ planResets: at })
+  assert.deepEqual([known.kind, known.section, known.chip], ['queued', 'working', 'Waiting for its plan'])
+  assert.ok(known.why.startsWith(`${note} That is due `) && known.why.slice(note.length).includes(day), known.why)
+  // No time from the machine, or one that has passed, is not written.
+  for (const planResets of [undefined, Date.now() - 1000]) assert.equal(of({ planResets }).why, note)
+})
+
 test('a pipeline is starting while its first session is asked for or its microVM is made, and queued while it only waits', () => {
   const of = (state, vm, extra = {}) => f.factoryItems([{ id: 'o1', objective: 'x', projectId: 'p', sessions: [piece('a', state, { sessionId: '', vm: vm && { host: 'm1', ...vm }, ...extra })] }], new Map())[0]
   const at = (...states) => states.map(state => ({ state })), made = at('done', 'done', 'done', 'running')
@@ -291,4 +316,77 @@ test('a pipeline is starting while its first session is asked for or its microVM
   assert.equal(of('starting', { state: 'ready', steps: made }, { stage: 1 }).kind, 'running')
   assert.equal(of('waiting', { state: 'ready', steps: made }, { stage: 1 }).kind, 'queued')
   assert.equal(of('starting', { state: 'ready', steps: made }, { sessionId: 's1' }).kind, 'running')
+})
+
+test('a pipeline that waits for its machine does not end by offering Try again', () => {
+  const record = { id: 'o1', objective: 'x', projectId: 'p', agentId: 'm1', sessions: [piece('a', 'failed', { sessionId: '', note: 'Not started: the machine started no session from that launch. Try again to start it.' })] }
+  const [away] = f.factoryItems([record], new Map(), new Set(), new Map([['m1', 'Workshop']]))
+  assert.equal(away.why, 'Workshop is not connected, so nothing can start there. Try again is offered once it is back. Not started: the machine started no session from that launch.')
+  const [back] = f.factoryItems([record], new Map())
+  assert.match(back.why, /Try again to start it\.$/)
+})
+
+test('a later stage that could not start waits for the person with its reason, or for its machine while that is away', () => {
+  const note = 'The review stage was not started: That agent isn’t installed on that machine.'
+  const refused = (extra = {}) => piece('a', 'unfollowed', { sessionId: '', sessionState: undefined, stage: 1, stages: stages(3, 1), note, ...extra })
+  const of = (one, away) => f.factoryItems([{ id: 'o1', objective: 'x', projectId: 'p', agentId: 'm1', sessions: [one] }], new Map(), new Set(), away)[0]
+  const item = of(refused())
+  assert.deepEqual([item.kind, item.section, item.chip, item.why], ['failed', 'waiting', 'Failed', note])
+  assert.equal(item.nodes[1].state, 'failed')
+  // Sent back, it can be refused at its first stage again.
+  assert.equal(of(refused({ stage: 0 })).kind, 'failed')
+  const away = of(refused(), new Map([['m1', 'Workshop']]))
+  assert.deepEqual([away.kind, away.section, away.chip], ['unavailable', 'waiting', 'Waiting for Workshop'])
+  // What the person stopped, a launch in doubt and a stage that did start are told apart from it.
+  assert.deepEqual([refused({ state: 'cancelled' }), refused({ unsureRequest: 'r1' }), refused({ sessionId: 's1', sessionState: 'ended' }), refused({ sessionId: 's1', sessionState: 'running' })].map(one => of(one).kind), ['halted', 'uncertain', 'halted', 'unwatched'])
+})
+
+test('a stage its project refused on YOLO is offered on Ask me, never while its launch or its worker is in doubt', () => {
+  const stage = { kind: 'code', tool: 'claude', state: 'pending' }, no = { noYolo: true }, run = { yolo: true }
+  const stopped = (extra = {}) => piece('a', 'failed', { sessionId: '', stages: [stage], ...extra })
+  assert.equal(f.askMeInstead(run, stopped(), no), true)
+  assert.equal(f.askMeInstead(run, stopped({ state: 'unfollowed' }), no), true)
+  assert.equal(f.askMeInstead({}, stopped({ stages: [{ ...stage, stageMode: 'yolo' }] }), no), true)
+  assert.equal(f.askMeInstead(run, stopped({ stages: [] }), no), true)
+  for (const [record, one, project] of [
+    [run, stopped(), {}], [run, stopped(), undefined], [{}, stopped(), no], [run, stopped({ stages: [{ ...stage, stageMode: 'ask' }] }), no],
+    [run, stopped({ unsureRequest: 'r1' }), no], [run, stopped({ state: 'unfollowed', sessionId: 's1' }), no], [run, stopped({ state: 'cancelled' }), no],
+    [run, stopped({ state: 'following' }), no], [run, stopped({ stages: [{ ...stage, state: 'done' }] }), no], [{ ...run, archivedAt: 1 }, stopped(), no], [run, stopped({ archivedAt: 1 }), no],
+  ]) assert.equal(f.askMeInstead(record, one, project), false)
+  // Settings counts as the project does, but only once it is known to be off.
+  assert.equal(f.askMeInstead(run, stopped(), {}, false), true)
+  assert.equal(f.askMeInstead(run, stopped(), undefined, false), true)
+  assert.equal(f.askMeInstead({}, stopped(), {}, false), false)
+  assert.equal(f.askMeInstead(run, stopped(), {}, true), false)
+  assert.equal(f.askMeInstead(run, stopped(), {}, undefined), false)
+  assert.equal(f.askMeInstead(run, stopped(), no, true), true)
+})
+
+test('Continue on Ask me says when it changes more than the stage', () => {
+  const stages = [{ kind: 'code' }, { kind: 'merge' }]
+  assert.equal(f.askMeNote({ stages }), '')
+  assert.equal(f.askMeNote({ stage: 1, stages }), 'The merge then waits for you.')
+  assert.equal(f.askMeNote({ stages: [] }), 'This puts the whole run on Ask me first.')
+  assert.equal(f.askMeNote({}), 'This puts the whole run on Ask me first.')
+})
+
+test('nothing is added to a run on YOLO in a project that does not allow it', () => {
+  assert.equal(f.addOnYoloWhy({ yolo: true }, 'Site does not allow YOLO.'), 'Site does not allow YOLO, and this run is on it. Put the run on Ask me, then add them.')
+  assert.equal(f.addOnYoloWhy({}, 'Site does not allow YOLO.'), '')
+  assert.equal(f.addOnYoloWhy({ yolo: true }, ''), '')
+  // Nor while Settings has YOLO off, which is only known when the list said so.
+  assert.equal(f.addOnYoloWhy({ yolo: true }, '', false), 'YOLO is turned off in Settings, and this run is on it. Put the run on Ask me, then add them.')
+  assert.equal(f.addOnYoloWhy({ yolo: true }, 'Site does not allow YOLO.', false), 'Site does not allow YOLO, and this run is on it. Put the run on Ask me, then add them.')
+  for (const [record, allowed] of [[{}, false], [{ yolo: true }, true], [{ yolo: true }, undefined]]) assert.equal(f.addOnYoloWhy(record, '', allowed), '')
+})
+
+test('a merge held for over an hour waits for the person, says why, and offers no filled button', () => {
+  const note = 'Ready to merge. Waiting for the check “deploy” to finish on the commit you accepted.'
+  const held = piece('a', 'starting', { stage: 1, stages: [{ kind: 'code', tool: 'claude', state: 'done' }, { kind: 'merge', tool: 'claude', state: 'pending' }], note, updatedAt: 900 })
+  const read = extra => f.factoryItems([{ id: 'o1', objective: 'x', projectId: 'p', state: 'starting', sessions: [{ ...held, sessionId: '', ...extra }] }], new Map())[0]
+  assert.equal(read({}).section, 'working')
+  const item = read({ mergeHeldSince: 100 })
+  assert.deepEqual([item.kind, item.chip, item.section, item.since, item.need], ['held', 'Merge waiting', 'waiting', 100, undefined])
+  assert.equal(item.nodes[1].state, 'waiting')
+  assert.equal(item.why, 'Waiting for the check “deploy” to finish on the commit you accepted. It has waited for more than an hour. It still merges by itself if the wait ends, or you can send the work back.')
 })

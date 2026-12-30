@@ -43,7 +43,7 @@ func (s *server) deleteEnvironments(w http.ResponseWriter, r *http.Request) {
 	if in.DryRun {
 		envs, err := s.st.ListEnvironmentsFor(s.uid(r))
 		if err != nil {
-			writeErr(w, 500, err.Error())
+			writeFault(w, "could not read the machine reports", err)
 			return
 		}
 		index := map[string]store.Environment{}
@@ -73,7 +73,7 @@ func (s *server) deleteEnvironments(w http.ResponseWriter, r *http.Request) {
 	}
 	deleted, blocked, err := s.st.DeleteEnvironmentsFor(s.uid(r), ids, in.Force)
 	if err != nil {
-		writeErr(w, 500, err.Error())
+		writeFault(w, "could not change the machine reports", err)
 		return
 	}
 	if len(deleted) == 0 && len(blocked) > 0 {
@@ -117,7 +117,7 @@ func (s *server) mergeEnvironments(w http.ResponseWriter, r *http.Request) {
 	if in.DryRun {
 		envs, err := s.st.ListEnvironmentsFor(s.uid(r))
 		if err != nil {
-			writeErr(w, 500, err.Error())
+			writeFault(w, "could not read the machine reports", err)
 			return
 		}
 		var source, target *store.Environment
@@ -156,7 +156,7 @@ func writeEnvironmentMergeError(w http.ResponseWriter, err error) {
 	case strings.Contains(strings.ToLower(err.Error()), "not found"):
 		writeErrCode(w, 404, errEnvironmentNotFound, "from_id", err.Error(), "Use IDs from reet_list_environments.")
 	default:
-		writeErr(w, 500, err.Error())
+		writeFault(w, "could not merge the machine reports", err)
 	}
 }
 
@@ -286,7 +286,7 @@ func (s *server) deleteListConfirmed(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := s.st.DeleteList(access.List.ID); err != nil {
-		writeErr(w, 500, err.Error())
+		writeFault(w, "could not change that list", err)
 		return
 	}
 	s.eventRequest(r, "list-delete", "", map[string]any{"list": access.List.Name, "id": access.List.ID})
@@ -327,7 +327,7 @@ func (s *server) renameTagScoped(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err != nil {
-		writeErr(w, 500, err.Error())
+		writeFault(w, "could not change the tags", err)
 		return
 	}
 	if role := s.role(r); role == "owner" || role == "admin" {
@@ -370,7 +370,7 @@ func (s *server) deleteTag(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err != nil {
-		writeErr(w, 500, err.Error())
+		writeFault(w, "could not change the tags", err)
 		return
 	}
 	if in.DryRun {
@@ -383,7 +383,7 @@ func (s *server) deleteTag(w http.ResponseWriter, r *http.Request) {
 	}
 	affected, err = s.st.DeleteTagFor(s.uid(r), id)
 	if err != nil {
-		writeErr(w, 500, err.Error())
+		writeFault(w, "could not change the tags", err)
 		return
 	}
 	s.eventRequest(r, "tag-delete", "", map[string]any{"id": id, "affected": affected})
@@ -462,7 +462,7 @@ func (s *server) bulkUpdateSkills(w http.ResponseWriter, r *http.Request) {
 			skills, err = s.withLibraryOnlySkills(s.uid(r), filter, skills, nil)
 		}
 		if err != nil {
-			writeErr(w, 500, err.Error())
+			writeFault(w, "could not read your library", err)
 			return
 		}
 		for _, sk := range skills {
@@ -484,7 +484,7 @@ func (s *server) bulkUpdateSkills(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if err != nil {
-			writeErr(w, 500, err.Error())
+			writeFault(w, "could not read that list", err)
 			return
 		}
 		if !access.CanEdit {
@@ -521,7 +521,7 @@ func (s *server) bulkUpdateSkills(w http.ResponseWriter, r *http.Request) {
 func (s *server) findDuplicates(w http.ResponseWriter, r *http.Request) {
 	groups, err := s.st.FindDuplicatesFor(s.uid(r))
 	if err != nil {
-		writeErr(w, 500, err.Error())
+		writeFault(w, "could not read your library", err)
 		return
 	}
 	total := 0

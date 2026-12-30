@@ -116,7 +116,7 @@
   .pick { display: grid; grid-template-columns: 20px minmax(0, 1fr); gap: 10px; align-items: start; padding: 10px 12px; font-weight: 400; cursor: pointer; min-width: 0; }
   .row.on { border-color: var(--accent); background: var(--accent-wash); }
   .row.off .pick { cursor: not-allowed; }
-  .row.off strong, .row.off .line { opacity: 0.6; }
+  .row.off strong, .row.off .chip { color: var(--muted); }
   .pick input { width: 18px; height: 18px; min-height: 0; margin: 2px 0 0; padding: 0; accent-color: var(--accent); }
   .row:has(input:focus-visible) { outline: 2px solid var(--focus); outline-offset: 2px; }
   .text { display: grid; gap: 4px; min-width: 0; }

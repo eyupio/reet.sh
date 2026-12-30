@@ -2,7 +2,7 @@
   import Sentence from '../Sentence.svelte'
  import { onDestroy, onMount, tick, untrack, type Snippet } from 'svelte'
  import { fly } from 'svelte/transition'
- import { checkQuestionDraft, endedReason, reattachCopy, diffCounts, displayPath, dropQueuedPrompt, editQueuedPrompt, emptyDraft, enqueuePrompt, fieldLabel, formatDuration, initialChat, isWorking, own, pendingPermissions, pendingQuestions, promoteQueuedPrompt, rejectLabel, summarizeAnswers, thoughtPreview, toolLabel, toolState, approvalOutcome, foldApprovals, toolTarget, type ChatState, type ChatItem, type QueuedPrompt, type QuestionAnswers, type QuestionDraft } from '../chat'
+ import { checkQuestionDraft, endedReason, reattachCopy, diffClass, diffCounts, displayPath, dropQueuedPrompt, editQueuedPrompt, emptyDraft, enqueuePrompt, fieldLabel, formatDuration, initialChat, isWorking, own, pendingPermissions, pendingQuestions, promoteQueuedPrompt, rejectLabel, summarizeAnswers, thoughtPreview, toolLabel, toolState, approvalOutcome, foldApprovals, toolTarget, type ChatState, type ChatItem, type QueuedPrompt, type QuestionAnswers, type QuestionDraft } from '../chat'
  import { signalAttentionChanged } from '../attentionSignal'
  import ClosesIn from '../shell/ClosesIn.svelte'
  import { composerPrefill } from '../sessions/composerPrefill'
@@ -90,7 +90,8 @@ import { offersContinueAfterReattach, offersTrustedReattach, reattachDetail, rea
    *  switch; undefined until the stream has opened and its replay has been applied, as the chat cannot say before then. */
   onbusy?: (busy: boolean | undefined) => void; onstate?: (state: ChatState, progress: ChatProgressState) => void } = $props()
 
- let chat: ChatState = $state(initialChat())
+ // Raw: the reducer replaces it on every batch and never changes it in place, and a deep proxy of a long log costs milliseconds each time.
+ let chat: ChatState = $state.raw(initialChat())
  $effect(() => { onstate?.(chat, progressState) })
  let selectedModel = $state(''), currentModel = $state(''), changingModel = $state(false)
  let modelSession = '', modelValue = ''
@@ -744,13 +745,6 @@ const promptBlocked = $derived(!!locked || reattaching || sending || uploading |
  function isOpen(key: string) { return expanded[key] ?? false }
  function toggle(key: string) { expanded[key] = !isOpen(key) }
  function lineCount(text: string) { return text ? text.replace(/\n$/, '').split('\n').length : 0 }
- function diffClass(line: string) {
-  if (line.startsWith('+++') || line.startsWith('---')) return 'line meta'
-  if (line.startsWith('@@')) return 'line hunk'
-  if (line.startsWith('+')) return 'line add'
-  if (line.startsWith('-')) return 'line del'
-  return 'line'
- }
  const ICON_PATHS: Record<string, string[]> = {
   execute: ['M4 17l6-6-6-6', 'M12 19h8'],
   read: ['M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z', 'M14 2v6h6'],
@@ -826,7 +820,8 @@ const promptBlocked = $derived(!!locked || reattaching || sending || uploading |
   {@const failure = reattachCopy('failed', reattach?.reason)}
   {@const retry = onreattach && reattachRetryable(reattach?.code) ? onreattach : undefined}
   <!-- After a folder-trust refusal the explicit Continue with history (a new row) is offered again (ruling R10), beside
-       the explicit Trust this folder and reconnect (in place). Neither is ever pressed for the person. -->
+       the explicit Trust this folder and reconnect (in place). A chat on YOLO in a project that does not allow it is
+       offered the same new row, which is always on Ask me. Neither is ever pressed for the person. -->
   {@const trusted = offersContinueAfterReattach(reattach) ? oncontinue : undefined}
   {@const trustReconnect = offersTrustedReattach(reattach) ? ontrustreattach : undefined}
   <div class="ended-note lost" role="alert">
@@ -837,7 +832,7 @@ const promptBlocked = $derived(!!locked || reattaching || sending || uploading |
    <div class="ended-actions">
     {#if retry}<button type="button" class="btn primary" onclick={retry}>Try again</button>{/if}
     {#if trustReconnect}<button type="button" class="btn primary" disabled={continuation?.phase === 'pending'} onclick={trustReconnect}>Trust this folder and reconnect</button>{/if}
-    {#if trusted}<button type="button" class="btn" class:primary={!trustReconnect} disabled={continueOff || continuation?.phase === 'pending'} aria-busy={continuation?.phase === 'pending' ? 'true' : undefined} onclick={trusted}>{continueLabel || 'Continue with history'}</button>{/if}
+    {#if trusted}<button type="button" class="btn" class:primary={!trustReconnect} disabled={continueOff || continuation?.phase === 'pending'} aria-busy={continuation?.phase === 'pending' ? 'true' : undefined} onclick={trusted}>{continueLabel || (reattach?.code === 'project_no_yolo' ? 'Continue on Ask me' : 'Continue with history')}</button>{/if}
     {#if onnewchat}<button type="button" class="btn" class:primary={!retry && !trusted && !trustReconnect} disabled={newChatOff} onclick={event => onnewchat(event.currentTarget)}>Start a new chat</button>{/if}
    </div>
   </div>
@@ -865,10 +860,10 @@ const promptBlocked = $derived(!!locked || reattaching || sending || uploading |
    {/if}
   </div>
  {/if}
- {#if chat.truncated && !reattaching}<p class="notice bad">Earlier messages in this reet session are no longer available.</p>{/if}
  {#if feedback}<p class="notice bad" role="alert">{feedback}</p>{/if}
  <div class="log" class:still={!!left} role="log" bind:this={log} onscroll={onScroll}>
   {#if left}<span class="reach" style:top={`${left.top}px`} aria-hidden="true"></span>{/if}
+  {#if chat.truncated && !reattaching}<p class="notice">Earlier messages in this reet session are no longer shown.</p>{/if}
   {#if !first}{@render opening?.line()}{/if}
   {#if rows.length === 0}
    <div class="empty"><h3>Ask {toolName} to change this project.</h3>{#if tool === 'codex'}<p>{#if !agentModes?.length}{toolName} asks you according to its approvals mode. The modes show here once this machine reports them.{:else if codexModesPredate2x(agentModes)}{toolName} runs commands inside its sandbox. It asks only when it wants to leave the sandbox, and in the mode where it decides for itself it may not ask at all. Choose the approvals mode below.{:else}{toolName} starts read only and asks before it changes a file. In the mode where it decides for itself it may not ask at all. Choose the approvals mode below.{/if}</p>{:else}<p>It asks before it edits a file or runs a command. Allow once for one card, or allow that command or file for the rest of this session.</p>{/if}</div>
@@ -1075,7 +1070,7 @@ const promptBlocked = $derived(!!locked || reattaching || sending || uploading |
     {#if promptMenu.trigger}
      <InlinePromptMenu bind:this={promptMenu.el} prompts={promptMenu.library?.prompts ?? []} skills={promptMenu.library?.skills ?? {}} query={promptMenu.trigger.query} context={promptContext} loading={promptMenu.loading} error={promptMenu.error} oninsert={pickPrompt} onclose={() => promptMenu.close(false)} />
     {/if}
-    {#if liveControls}<ChatQueue sessionId={session.id} controls={runtime} active={!ended} reloadKey={queuePulse} />{/if}
+    {#if liveControls}<ChatQueue sessionId={session.id} controls={runtime} active={!ended} reloadKey={`${queuePulse}:${working}`} />{/if}
     {#if runtimeNote}<p class="notice" role="status">{runtimeNote}</p>{/if}
     {#if queued.length}
      <section class="queue" aria-label="Queued messages">
@@ -1156,7 +1151,7 @@ const promptBlocked = $derived(!!locked || reattaching || sending || uploading |
          {#if !currentSource}<option value="" disabled>Unconfirmed</option>{/if}
          {#each sourceList as choice (choice.id)}<option value={choice.id}>{choice.label}</option>{/each}
         </select>
-        <button type="button" class="star" class:on={sourceIsDefault} disabled={!currentSource || sourceBusy || chat.connection !== 'open'} aria-pressed={sourceIsDefault} aria-label={sourceIsDefault ? `${sourceLabel(currentSource)} is the default source. Clear it` : `Make ${sourceLabel(currentSource)} the default source`} title={sourceIsDefault ? 'New Cline sessions start on this source. Click to clear.' : 'Make this the source new Cline sessions start on'} onclick={() => void toggleSourceDefault()}>
+        <button type="button" class="star" class:on={sourceIsDefault} disabled={!currentSource || sourceBusy || chat.connection !== 'open'} aria-pressed={sourceIsDefault} aria-label={sourceIsDefault ? `${sourceLabel(currentSource)} is the default source. Clear it` : currentSource ? `Make default source: ${sourceLabel(currentSource)}` : 'Make default source'} title={sourceIsDefault ? 'New Cline sessions start on this source. Click to clear.' : 'Make this the source new Cline sessions start on'} onclick={() => void toggleSourceDefault()}>
          <svg viewBox="0 0 24 24" fill={sourceIsDefault ? 'currentColor' : 'none'} stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true"><path d="M12 3.5l2.6 5.4 5.9.8-4.3 4.1 1 5.9L12 16.9 6.8 19.7l1-5.9L3.5 9.7l5.9-.8z" /></svg>
          <span class="star-word">{sourceBusy ? 'Saving…' : sourceIsDefault ? 'Default' : 'Make default'}</span>
         </button>
@@ -1172,7 +1167,7 @@ const promptBlocked = $derived(!!locked || reattaching || sending || uploading |
      {/if}
      {#if skillsOpen}<SkillPicker data={skillData} loading={skillsLoading} error={skillsError} tool={toolName} initialQuery={skillQuery} {commands} {commandsNote} onpickcommand={command => insertInvocation(`/${command.name} `)} onrefresh={() => void loadSkills()} onpick={skill => insertInvocation(skill.invocation, skill)} onclose={() => void closeSkills()} onretry={() => void loadSkills()} />{/if}
      {#if promptPickerOpen}<PromptPicker opener={promptButton ?? null} sheet={touchModels} context={promptContext} limit={MAX_CHAT_BYTES} oninsert={usePromptFromPicker} onclose={() => { promptPickerOpen = false; void tick().then(() => composerInput?.focus()) }} />{/if}
-    {#if canAttach}<input class="vh" bind:this={fileInput} type="file" accept="image/png,image/jpeg,image/gif,image/webp" multiple onchange={picked} />{/if}
+    {#if canAttach}<input class="vh" bind:this={fileInput} type="file" tabindex="-1" aria-hidden="true" accept="image/png,image/jpeg,image/gif,image/webp" multiple onchange={picked} />{/if}
    {/snippet}
   </ChatComposer>
  {/if}
@@ -1197,14 +1192,14 @@ const promptBlocked = $derived(!!locked || reattaching || sending || uploading |
  .model-picker .chev { flex: none; color: var(--muted); font-size: 14px; }
  .model-picker:hover:not(:disabled) { border-color: var(--line); }
  .model-picker[aria-expanded='true'] { border-color: var(--accent-text); background: var(--card); color: var(--ink); }
- .model-picker:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+ .model-picker:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
  .model-picker:disabled { opacity: .6; cursor: default; }
  .star { display: inline-flex; align-items: center; gap: 4px; flex: none; height: 30px; padding: 0 8px; border: 1px solid transparent; border-radius: 8px; background: none; color: var(--muted); font: 500 14px var(--sans); cursor: pointer; transition: color .15s, background .15s, border-color .15s; }
  .star svg { width: 15px; height: 15px; }
  .star:hover:not(:disabled) { background: var(--tint); color: var(--ink); }
  .star.on { color: var(--accent-text); border-color: color-mix(in srgb, var(--accent) 35%, transparent); background: color-mix(in srgb, var(--accent) 10%, transparent); }
  .star:disabled { opacity: .5; cursor: default; }
- .star:focus-visible, .tile:focus-visible, .tile-remove:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+ .star:focus-visible, .tile:focus-visible, .tile-remove:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
  .chat-pane { display: flex; flex-direction: column; min-height: 0; min-width: 0; overflow: hidden; height: 100%; background: var(--bg); container: chat-pane / inline-size; }
  .chat-status { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 4px 12px; border-bottom: 1px solid var(--line-soft); font-size: 14px; color: var(--muted); background: var(--bg); }
  .chat-live { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; min-width: 0; }
@@ -1213,7 +1208,7 @@ const promptBlocked = $derived(!!locked || reattaching || sending || uploading |
  /* On a phone the companion has no clear floating corner over a chat; its entry sits in the status row instead. */
  .gaffer-entry { display: none; align-items: center; justify-content: center; width: 36px; height: 36px; padding: 0; border: 1px solid transparent; border-radius: 50%; background: none; cursor: pointer; }
  .gaffer-entry:hover { background: var(--tint); }
- .gaffer-entry:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+ .gaffer-entry:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
  .chat-status .detail { min-width: 0; color: var(--muted); overflow-wrap: anywhere; }
  .status-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--line-strong); flex: none; }
  .status-dot.busy { background: var(--accent-text); animation: pulse 1.6s ease-in-out infinite; }
@@ -1248,7 +1243,7 @@ const promptBlocked = $derived(!!locked || reattaching || sending || uploading |
  .notice.unlisted, .notice.kept { border: 1px solid var(--line-strong); border-radius: 8px; }
  .notice .link { display: inline; padding: 0 4px; border: 0; background: none; color: var(--accent-text); font: inherit; font-weight: 600; text-decoration: underline; cursor: pointer; }
  @media (pointer: coarse) { .notice .link { display: inline-flex; align-items: center; min-height: 44px; } }
- .notice .link:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+ .notice .link:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
  .notice.bad { border-left-color: var(--bad); color: var(--bad); }
  /* A tool: one line at rest, with the detail folded under it. */
  .tool { margin: 1px 0; border: 1px solid var(--line-soft); border-radius: 8px; background: var(--card); overflow: hidden; }
@@ -1257,7 +1252,7 @@ const promptBlocked = $derived(!!locked || reattaching || sending || uploading |
  .tool.failed { border-color: color-mix(in srgb, var(--bad) 42%, var(--line)); }
  .tool-head { display: grid; grid-template-columns: 8px 16px auto minmax(0, 1fr) auto auto 14px; align-items: center; gap: 8px; width: 100%; min-height: 38px; padding: 6px 10px; border: 0; background: none; color: inherit; text-align: left; cursor: pointer; }
  div.tool-head { cursor: default; }
- .tool-head:focus-visible, .think-head:focus-visible, .icon-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; border-radius: 8px; }
+ .tool-head:focus-visible, .think-head:focus-visible, .icon-btn:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; border-radius: 8px; }
  .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--line-strong); flex: none; }
  .dot.good { background: var(--good); }
  .dot.warn { background: var(--warn); }
@@ -1313,7 +1308,7 @@ const promptBlocked = $derived(!!locked || reattaching || sending || uploading |
  .approval.decided { border-color: var(--line); border-left-color: var(--line-strong); background: var(--card); }
  .approval-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
  button.approval-head { width: 100%; padding: 0; border: 0; background: none; color: inherit; text-align: left; cursor: pointer; }
- button.approval-head:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 6px; }
+ button.approval-head:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; border-radius: 6px; }
  .approval-head strong { font: 500 14px var(--sans); color: var(--ink); }
  .approval-head .state { margin-left: auto; color: var(--warn); }
  .approval.decided .approval-head .state { color: var(--muted); }
@@ -1360,7 +1355,7 @@ const promptBlocked = $derived(!!locked || reattaching || sending || uploading |
  .queue-actions button:hover { background: var(--tint); color: var(--ink); }
  .queue-actions .retry { color: var(--accent-text); font-weight: 600; }
  .queue-actions .remove:hover { color: var(--bad); }
- .queue-actions button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+ .queue-actions button:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
  .skill-buddy-slot { margin: 0 14px 10px; max-height: 35vh; overflow: auto; flex-shrink: 0; }
  .composer-bar { display: flex; align-items: center; gap: 10px; min-width: 0; padding: 0 2px; }
  .composer-tools { display: flex; align-items: center; gap: 6px; flex: 1; min-width: 0; }
@@ -1461,7 +1456,6 @@ const promptBlocked = $derived(!!locked || reattaching || sending || uploading |
   .approval-actions .btn { min-height: 46px; flex: 1 1 0; }
   .qoption { min-height: 44px; align-items: center; }
   .tile-remove { width: 30px; height: 30px; top: -8px; right: -8px; }
-  .star { height: 36px; }
-  .model-picker { height: 36px; }
+  .star, .model-picker { height: 44px; }
  }
 </style>

@@ -55,12 +55,12 @@ The implemented default is:
 
 ## Code map
 
-- [Shared library and automatic folder setup](../../internal/store/store_sync_library.go)
-- [Background scheduling](../../internal/store/store_sync_automation.go) and [content-aware completion](../../internal/store/store_sync.go)
+- [Shared library and automatic folder setup](https://github.com/eyupio/reet.sh/blob/33f9b3a81c6dceab4b7023b5e460dcce0a43466f/internal/store/store_sync_library.go)
+- [Background scheduling](https://github.com/eyupio/reet.sh/blob/33f9b3a81c6dceab4b7023b5e460dcce0a43466f/internal/store/store_sync_automation.go) and [content-aware completion](../../internal/store/store_sync.go)
 - [Controller endpoints](../../internal/api/sync_control.go) and [private inventory identity](../../internal/api/api.go)
-- [Primary Sync UI](../../web/src/lib/SyncSetup.svelte) and [machine connection progress](../../web/src/lib/machineJoin.ts)
+- [Primary Sync UI](https://github.com/eyupio/reet.sh/blob/33f9b3a81c6dceab4b7023b5e460dcce0a43466f/web/src/lib/SyncSetup.svelte) and [machine connection progress](../../web/src/lib/machineJoin.ts)
 - [Installer](../../scripts/install.sh), [binary enrollment and polling](../../internal/scan/agent.go), and [independent native startup](../../internal/terminalhost/service_agent.go)
-- [Two-machine integration proof](../../internal/api/sync_library_test.go) and [browser scenarios](../../web/tests/skills-sync-simple.e2e.mjs)
+- [Two-machine integration proof](https://github.com/eyupio/reet.sh/blob/33f9b3a81c6dceab4b7023b5e460dcce0a43466f/internal/api/sync_library_test.go) and [browser scenarios](https://github.com/eyupio/reet.sh/blob/33f9b3a81c6dceab4b7023b5e460dcce0a43466f/web/tests/skills-sync-simple.e2e.mjs)
 
 ## User journeys after the change
 

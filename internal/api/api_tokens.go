@@ -16,7 +16,7 @@ func (s *server) listTokens(w http.ResponseWriter, r *http.Request) {
 	}
 	tokens, err := s.st.ListAPITokens(s.uid(r))
 	if err != nil {
-		writeErr(w, 500, err.Error())
+		writeFault(w, "could not read your API tokens", err)
 		return
 	}
 	writeJSON(w, 200, map[string]any{"tokens": tokens})
@@ -41,7 +41,7 @@ func (s *server) createToken(w http.ResponseWriter, r *http.Request) {
 	token := "reet_" + raw
 	tok, err := s.st.CreateAPIToken(s.uid(r), in.Name, auth.HashToken(token))
 	if err != nil {
-		writeErr(w, 500, err.Error())
+		writeFault(w, "could not change your API tokens", err)
 		return
 	}
 	s.eventRequest(r, "token-create", "", map[string]any{"name": tok.Name})
@@ -64,7 +64,7 @@ func (s *server) revokeToken(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err != nil {
-		writeErr(w, 500, err.Error())
+		writeFault(w, "could not change your API tokens", err)
 		return
 	}
 	s.cutTokenMachines(s.uid(r))

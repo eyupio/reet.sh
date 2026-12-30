@@ -34,7 +34,13 @@ handoff entry in `log/`, a changelog fragment where a person would notice, merge
 | Follow-up: that test measures the workspace's own skeleton | LOADING-WORKSPACE-WAIT | Merged in #1300 |
 | Follow-up: `gaffer-widget-ux` waits for Gaffer to be on the session | GAFFER-WIDGET-SCOPE-WAIT | Merged in #1302 |
 | Follow-up: a commit pushed after the merge is approved is not merged unreviewed | MERGE-PIN-1 | Merged in #1324 |
-| Checkpoint C supervised trial | CHECKPOINT-C-PLAN | Planned in [checkpoint-c.md](checkpoint-c.md). Not run. Needs authorisation for a real machine, agent and repository |
+| Follow-up: a later stage that could not start waits for the person | LATER-STAGE-REFUSED-4B | #1451 |
+| Follow-up: a conflict at the merge gate goes back to the code stage | GATE-CONFLICT-4D | #1453 |
+| Follow-up: Gaffer sends back or waits on GitHub's checks after the verify stage | DELIVERY-CHECKS-4 | #1454 |
+| Follow-up: a merge GitHub keeps waiting can be sent back, and waits for the person after an hour | MERGE-WAIT-4D | #1460 |
+| Follow-up: held merges do not stop new outcomes, and a merge made by hand is noticed at Ready to merge | HELD-MERGES-4D | #1463 |
+| Follow-up: your own send-back tells the agent what GitHub holds against the work, and five other small faults | SMALL-FIXES-4 | #1465 |
+| Checkpoint C supervised trial | CHECKPOINT-C-PLAN | Run on 22 and 27 December 2026 (CHECKPOINT-C-RESULTS). Targets met after fixes, one row not run: [results](checkpoint-c.md#results) |
 
 Update this table in the pull request that lands a slice.
 
@@ -56,9 +62,8 @@ Written at the end of the session that landed 4A-2 to 4C-1b, and brought up to d
    three only the person can send a pipeline back (a fixed limit, the person's choice). ~~4D-2~~ landed
    (GATE-SENDS-BACK-4D): a merge gate that finds the worker's to put right sends the pipeline back to its work stage,
    inside the limit. ~~4D-3~~ landed (ACCEPTANCE-KEPT-4D): the latest acceptance and its evidence survive the history
-   trim. **Every planned slice of stage 4 has landed.** What is left is checkpoint C's supervised trial, which needs the
-   person's authorisation for a real machine, agent and repository; its plan is [checkpoint-c.md](checkpoint-c.md). Stage 5
-   is not to start before it.
+   trim. **Every planned slice of stage 4 has landed**, and checkpoint C's supervised trial has been run. What is
+   left is its [open findings](checkpoint-c.md#findings).
 4. **Follow-up:** the project's delivery policy held only pipelines with acceptance criteria. Holding the merge of a
    pipeline without criteria on its required checks was left out of 4C-2a by the person's choice (20 December 2026),
    and landed on 21 December 2026 at their choice (MERGE-CHECKS-NO-CRITERIA-4C): required checks only, and a failing
@@ -97,8 +102,8 @@ Written at the end of the session that landed 4A-2 to 4C-1b, and brought up to d
 
 - ~~MCP has no "stop the worker" tool (NOT-FOLLOWED-4B).~~ It is `reet_stop_pipeline_worker` (STOP-WORKER-MCP-4B,
   #1291), and "check the machine" is `reet_check_pipeline_launch` (CHECK-MACHINE-MCP-4B, #1289).
-- A check that never finishes keeps its pipeline's merge waiting, with the note naming it; other pipelines carry on
-  (MERGE-GATE-NAMES-4C).
+- ~~A check that never finishes keeps its pipeline's merge waiting, with no way out~~ (MERGE-GATE-NAMES-4C). It can be sent
+  back, and after an hour it is under Waiting for you (MERGE-WAIT-4D).
 - A named check can still be dropped by the machine's 12 KiB answer limit when the named checks alone (with long links)
   fill it; it then reads as not reported and the merge waits, without the cap note (CHECK-CAP-4C). Not seen with GitHub's
   links, which are short.
@@ -108,9 +113,8 @@ Written at the end of the session that landed 4A-2 to 4C-1b, and brought up to d
   (CHECK-HEAD-4C, #1296, the person's choice, 21 December 2026). No machine is known to reach it: a machine too old to report
   that commit also does not report the folder's, and every gate already waits for that.
 
-**Still the person's:** the supervised trial (checkpoint C) needs their authorisation for a real machine, agent and repository.
-The real-user checks for 1A and 1B, stage 2's fourth item and checkpoint A stay open until there is real evidence. On
-21 December 2026 the person asked for Stage 5's local queue before the trial, and GitHub intake after it: continue in
+**Still the person's:** the real-user checks for 1A and 1B, stage 2's fourth item and checkpoint A stay open until there is
+real evidence. On 21 December 2026 the person asked for Stage 5's local queue before the trial, and GitHub intake after it: continue in
 [stage-5.md](stage-5.md). The parked branches `claude/great-mendel-qvee45-4a3` and `claude/great-mendel-qvee45-4a4` have landed. The session
 could not delete them (the proxy refuses branch deletion), so the person deletes them.
 
@@ -212,7 +216,8 @@ Defaults the person chose (20 December 2026), for a project that has not changed
 
 - The 4A-4 fixture passes in CI.
 - **A supervised trial on a disposable repository** before unattended work is switched on. This needs a real machine, a real
-  agent and a real GitHub repository, so it needs the person's authorisation. Until then it stays open.
+  agent and a real GitHub repository, so it needs the person's authorisation. Run on 22 and 27 December 2026:
+  [results](checkpoint-c.md#results).
 
 ## Boundaries
 

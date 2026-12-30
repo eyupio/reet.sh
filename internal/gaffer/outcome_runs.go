@@ -155,6 +155,9 @@ type OutcomeInput struct {
 	// AutoMerge lets every pipeline of this outcome merge by itself once it is
 	// green, unless a pipeline says otherwise. It is the person's own choice.
 	AutoMerge bool `json:"autoMerge"`
+	// YoloMerge is that the confirmation the person gave said YOLO covers
+	// merging. A page loaded before it did sends Yolo and AutoMerge alone.
+	YoloMerge bool `json:"yoloMerge"`
 	// EachInVM has every pipeline work in a reet microVM of its own, made
 	// when its first stage starts, instead of in the project's folder.
 	EachInVM bool `json:"eachInVm"`
@@ -180,6 +183,9 @@ type OutcomeInput struct {
 	// It is for a client that may not hear back: the browser keeps one per
 	// approval, so a second click after a lost answer is the same request.
 	RequestID string `json:"requestId"`
+	// Issue is the GitHub issue of the project's repository the person started
+	// from. The repository is always the project's own.
+	Issue *store.GafferIssue `json:"issue,omitempty"`
 	// Template is the template version this plan was built from, set only by
 	// a template launch and recorded on the outcome.
 	Template *store.GafferTemplateRef `json:"-"`
@@ -474,6 +480,9 @@ func stagePrompt(o store.GafferOutcome, item store.GafferOutcomeSession, n int) 
 	} else {
 		end += "\n\nThis stage is finished when you have left " + stageDeliverable[stage.Kind] + ". Then stop and say so in one short message."
 	}
+	if stage.Kind == "pr" && o.Issue != nil {
+		end += issueLink(*o.Issue, len(o.Sessions) == 1)
+	}
 	if len(later) > 0 {
 		// Named once each: the later parts of this stage are the same kind.
 		var names []string
@@ -521,6 +530,18 @@ func stagePrompt(o store.GafferOutcome, item store.GafferOutcomeSession, n int) 
 	text += tail
 	base := text + clipTo(brief, briefRoom) + end
 	return base + outcomeImagesSuffix(base, o.Images), true
+}
+
+// issueLink has the pull request name the issue the outcome was started from.
+// It closes the issue when merged only if it is the outcome's one pipeline: the
+// first of several would close an issue that is half done. The repository is
+// named, so a pull request raised on another one never closes its own #N.
+func issueLink(issue store.GafferIssue, only bool) string {
+	name := issue.Repo + "#" + strconv.Itoa(issue.Number)
+	if only {
+		return "\n\nThis work was started from GitHub issue " + name + ". Put “Closes " + name + "” on a line of its own in the pull request's description. Write nothing on the issue itself."
+	}
+	return "\n\nThis work is one of several pipelines for GitHub issue " + name + ". Put “For " + name + "” on a line of its own in the pull request's description, and never “Closes”, “Fixes” or “Resolves” before it: merging this one must not close the issue. Write nothing on the issue itself."
 }
 
 // clipTo cuts text to at most limit bytes on a character boundary, marking
@@ -716,12 +737,20 @@ func (s *Service) planOutcome(uid int64, in OutcomeInput) (o store.GafferOutcome
 			return o, false, invalid("images", "The brief and its attached images must fit in "+strconv.Itoa(MaxOutcomePromptBytes)+" bytes together. Shorten the brief or attach fewer images.")
 		}
 	}
+	if project.Isolation == store.IsolationVM {
+		in.EachInVM = true // never on the machine itself, whoever asked
+	}
+	noRoom := "" // why a plan that takes microVMs where they fit is judged on the machine
 	if in.EachInVM {
 		if err = s.vmRoom(uid, project, sessions); err != nil {
 			return o, false, err
 		}
-	} else if in.VMIfRoom && s.vmRoom(uid, project, sessions) == nil {
-		in.EachInVM = true
+	} else if in.VMIfRoom {
+		if full := s.vmRoom(uid, project, sessions); full != nil {
+			noRoom = " These pipelines would run on the machine, not in reet microVMs: " + full.Error()
+		} else {
+			in.EachInVM = true
+		}
 	}
 	for i := range sessions {
 		sessions[i].Note = turnNote(in.EachInVM)
@@ -745,10 +774,41 @@ func (s *Service) planOutcome(uid int64, in OutcomeInput) (o store.GafferOutcome
 	if in.Yolo && !outcomeTakesYolo(in.Tool, sessions) {
 		return o, false, invalid("yolo", "One of the chosen agents has no YOLO option reet can use.")
 	}
+	if in.Yolo {
+		at := store.GafferOutcome{OwnerID: uid, AgentID: project.Host, ProjectID: project.ID, Dir: project.Dir, EachInVM: in.EachInVM}
+		if why := s.yoloRefusal(at, store.GafferOutcomeSession{}, ". Choose Ask me under Approvals.", "nothing was started"); why != "" {
+			return o, false, invalid("yolo", why)
+		}
+	}
+	if !in.EachInVM {
+		if err = s.agentsOnMachine(store.GafferOutcome{OwnerID: uid, AgentID: project.Host, Tool: in.Tool}, sessions, "Nothing was started."); err != nil {
+			var refused *Invalid
+			if noRoom != "" && errors.As(err, &refused) {
+				err = invalid(refused.Field, refused.Message+noRoom)
+			}
+			return o, false, err
+		}
+	}
 	if in.PullLatest != "" && in.PullLatest != "yes" && in.PullLatest != "no" {
 		return o, false, invalid("pullLatest", "Choose GitHub's latest code, this machine's copy, or the project's default.")
 	}
+	for i := range sessions {
+		sessions[i].YoloMergeOK = in.Yolo && in.YoloMerge && sessions[i].AutoMerge
+	}
 	o = store.GafferOutcome{ID: id, Objective: objective, AgentID: project.Host, ProjectID: project.ID, ProjectName: project.Name, Dir: project.Dir, Tool: in.Tool, Model: model, Effort: effort, Provider: providerSource, Trust: in.Trust, Yolo: in.Yolo, PullLatest: in.PullLatest, Images: append([]string(nil), in.Images...), Automation: in.Automation, ControllerID: in.ControllerID, EachInVM: in.EachInVM, BalanceBelow: balanceBelow, AutoReport: in.AutoReport, ProviderID: provider.ID, MaxReviews: in.MaxReviews, Hours: in.Hours, Sessions: sessions, UsedKeys: outcomeSessionKeys(sessions)}
+	if in.Issue != nil {
+		if in.Issue.Number < 1 || !strings.EqualFold(in.Issue.Repo, project.Repo()) {
+			return o, false, invalid("issue", "That GitHub issue is not from this project's repository.")
+		}
+		title := strings.TrimSpace(in.Issue.Title)
+		if !terminalproto.ValidIssueTitle(title) {
+			return o, false, invalid("issue", "That GitHub issue's title is not valid.")
+		}
+		if len(in.Issue.Revision) > 64 || strings.Trim(in.Issue.Revision, "0123456789abcdef") != "" {
+			return o, false, invalid("issue", "That GitHub issue's revision is not valid.")
+		}
+		o.Issue = &store.GafferIssue{Repo: project.Repo(), Number: in.Issue.Number, Title: title, Revision: in.Issue.Revision}
+	}
 	if in.Template != nil {
 		o.TemplateID, o.TemplateVersion, o.TemplateName = in.Template.ID, in.Template.Version, in.Template.Name
 	}
@@ -1018,9 +1078,16 @@ func (s *Service) outcomeView(o store.GafferOutcome) store.GafferOutcome {
 	}
 	for i := range o.Sessions {
 		piece := &o.Sessions[i]
+		if !gafferDecides(o, *piece) {
+			piece.GafferUntil = 0
+		}
+		// The merge gate's wait is the person's to look at once it has taken long; a machine that is away, a pause or a used-up plan (Place) says so itself.
+		if !HeldAtMerge(o, *piece) || piece.Place != "" || time.Since(time.UnixMilli(piece.MergeHeldSince)) < checksWait {
+			piece.MergeHeldSince = 0
+		}
 		if piece.State == "following" && piece.WorkDir != "" && piece.Stage < len(piece.Stages) {
 			stage := &piece.Stages[piece.Stage]
-			if backup := nextUsageBackup(*stage); backup != nil {
+			if backup := nextUsageBackup(*stage, laterSpares(*stage)); backup != nil {
 				stage.NextUsageBackup = agentWords(*backup)
 			}
 		}
@@ -1029,6 +1096,7 @@ func (s *Service) outcomeView(o store.GafferOutcome) store.GafferOutcome {
 }
 
 const stoppedFirstNote = "Not started: this outcome was stopped first."
+const stoppedBeforeNextNote = "Stopped before its next stage. Its session keeps running; look after it from the floor."
 
 // settleStoppedOutcome gives every pipeline of an outcome the controller is
 // no longer starting the state the person is shown for it. It is applied to
@@ -1037,14 +1105,19 @@ const stoppedFirstNote = "Not started: this outcome was stopped first."
 // starts: a pipeline that was waiting when they stopped the outcome stays
 // not started until they try that one again.
 func settleStoppedOutcome(o *store.GafferOutcome) (changed bool) {
-	if o.State == "starting" {
-		return false
-	}
 	for i := range o.Sessions {
 		item := &o.Sessions[i]
 		switch {
+		// The person's stop as saved until December 2026, which looks like a stage that could not start. Corrected also
+		// while another pipeline has set the outcome going again.
+		case item.State == "unfollowed" && item.SessionID == "" && item.Note == stoppedBeforeNextNote:
+			item.State, item.Note = "cancelled", stoppedFirstNote
+		case o.State == "starting":
+			continue
+		case item.State == "advancing" && item.SessionID == "":
+			item.State, item.Note = "cancelled", stoppedFirstNote
 		case item.State == "advancing":
-			item.State, item.Note = "unfollowed", "Stopped before its next stage. Its session keeps running; look after it from the floor."
+			item.State, item.Note = "unfollowed", stoppedBeforeNextNote
 		case (item.State == "waiting" || item.State == "starting") && item.SessionID == "":
 			item.State, item.Note = "cancelled", stoppedFirstNote
 			if item.UnsureRequest != "" {
@@ -1270,13 +1343,38 @@ func (s *Service) wakeOutcomes() {
 		default:
 		}
 	}
+	if s.outcomeReconcileWake != nil {
+		select {
+		case s.outcomeReconcileWake <- struct{}{}:
+		default:
+		}
+	}
 }
 
 // startOutcomeSupervisor runs beside the goal supervisor, under its context,
 // and is joined by Close. The caller holds s.mu.
 func (s *Service) startOutcomeSupervisor(ctx context.Context) {
 	s.outcomeWake = make(chan struct{}, 1)
+	s.outcomeReconcileWake = make(chan struct{}, 1)
 	ctx = context.WithValue(ctx, resumeUntil{}, time.Now().Add(outcomeResumeWait))
+	s.wg.Add(1)
+	go func() {
+		defer s.wg.Done()
+		for {
+			if ctx.Err() != nil {
+				return
+			}
+			s.advanceOutcomesRest(ctx)
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(10 * time.Second):
+			case <-s.outcomeWake:
+			}
+		}
+	}()
+	// Merge reconciliation reads GitHub per followed pipeline, so it runs on
+	// its own schedule rather than holding up session launches and handovers.
 	s.wg.Add(1)
 	go func() {
 		defer s.wg.Done()
@@ -1286,18 +1384,25 @@ func (s *Service) startOutcomeSupervisor(ctx context.Context) {
 			if ctx.Err() != nil {
 				return
 			}
-			s.advanceOutcomes(ctx)
+			s.reconcileMerged(ctx)
+			s.decideUndecided(ctx)
 			select {
 			case <-ctx.Done():
 				return
 			case <-ticker.C:
-			case <-s.outcomeWake:
+			case <-s.outcomeReconcileWake:
 			}
 		}
 	}()
 }
 
 func (s *Service) advanceOutcomes(ctx context.Context) {
+	s.reconcileMerged(ctx)
+	s.decideUndecided(ctx)
+	s.advanceOutcomesRest(ctx)
+}
+
+func (s *Service) advanceOutcomesRest(ctx context.Context) {
 	// A fenced controller starts nothing; the outcomes wait for the lift.
 	if s.store.Fenced() {
 		return
@@ -1434,17 +1539,22 @@ func controllerHolds(state string) bool {
 // launch or a goal setup takes a while, and the person may stop the outcome
 // meanwhile: the controller therefore writes only while the pipeline is still
 // its to move, and wrote says whether it did. What the person decided stands.
-func setOutcomeSession(key, state, note string, wrote *bool, more func(*store.GafferOutcomeSession)) func(*store.GafferOutcome) bool {
+func setOutcomeSession(item store.GafferOutcomeSession, state, note string, wrote *bool, more func(*store.GafferOutcomeSession)) func(*store.GafferOutcome) bool {
 	return func(o *store.GafferOutcome) bool {
 		*wrote = false
 		for i := range o.Sessions {
-			if o.Sessions[i].Key == key {
-				if !controllerHolds(o.Sessions[i].State) {
+			if o.Sessions[i].Key == item.Key {
+				// Sent back since item was read: what was found out about the stage it left is not written over the new one.
+				if !controllerHolds(o.Sessions[i].State) || o.Sessions[i].SendBacks != item.SendBacks {
 					return false
 				}
 				o.Sessions[i].State, o.Sessions[i].Note, o.Sessions[i].UpdatedAt = state, note, time.Now().UnixMilli()
 				if more != nil {
 					more(&o.Sessions[i])
+				}
+				// The person stopped it before the refusal arrived: it does not wait for them.
+				if o.State == "stopped" && CouldNotStart(o.Sessions[i]) {
+					o.Sessions[i].State = "cancelled"
 				}
 				*wrote = true
 				return true
@@ -1456,8 +1566,8 @@ func setOutcomeSession(key, state, note string, wrote *bool, more func(*store.Ga
 
 // setUnlessStopped is setOutcomeSession for what comes before a launch is sent: once the person has stopped the outcome
 // it writes nothing, so nothing more is started. What a launch that was sent leads to is written after a stop too.
-func setUnlessStopped(key, state, note string, wrote *bool, more func(*store.GafferOutcomeSession)) func(*store.GafferOutcome) bool {
-	change := setOutcomeSession(key, state, note, wrote, more)
+func setUnlessStopped(item store.GafferOutcomeSession, state, note string, wrote *bool, more func(*store.GafferOutcomeSession)) func(*store.GafferOutcome) bool {
+	change := setOutcomeSession(item, state, note, wrote, more)
 	return func(o *store.GafferOutcome) bool {
 		*wrote = false
 		return o.State != "stopped" && change(o)
@@ -1466,7 +1576,7 @@ func setUnlessStopped(key, state, note string, wrote *bool, more func(*store.Gaf
 
 // mergeWaitNote is what a pipeline held at its merge stage says.
 func mergeWaitNote(item store.GafferOutcomeSession) string {
-	if item.AutoMerge {
+	if item.AutoMerge && !mergeAsks(item) {
 		return "Ready to merge. This pipeline’s agent runs on YOLO, so the merge waits for you unless you confirmed it may merge by itself."
 	}
 	return "Ready to merge. Nothing merges until you approve it."
@@ -1541,6 +1651,21 @@ func (s *Service) runOutcome(ctx context.Context, uid int64, id string) {
 type mergeHolds map[string]time.Time
 
 type mergeHoldsKey struct{}
+
+// mergeAsked reports whether GitHub was asked about this held merge less than
+// checksEvery ago, and otherwise notes that it is asked now.
+func mergeAsked(ctx context.Context, item store.GafferOutcomeSession) bool {
+	held, ok := ctx.Value(mergeHoldsKey{}).(mergeHolds)
+	if !ok {
+		return false
+	}
+	at := "github " + item.Key
+	if time.Now().Before(held[at]) {
+		return true
+	}
+	held[at] = time.Now().Add(checksEvery)
+	return false
+}
 
 // pipelineStage reports whether this conversation's goal is the stage in hand
 // of a pipeline. It reads the store only.
@@ -1743,7 +1868,7 @@ func (s *Service) advancePipeline(ctx context.Context, o store.GafferOutcome, it
 	// the pipeline was still the controller's to move and so was changed.
 	wrote := false
 	set := func(state, note string, more func(*store.GafferOutcomeSession)) bool {
-		after, err := s.outcomeStep(uid, o.ID, setOutcomeSession(item.Key, state, note, &wrote, more))
+		after, err := s.outcomeStep(uid, o.ID, setOutcomeSession(item, state, note, &wrote, more))
 		if err == nil && wrote {
 			s.auditPipeline(after, item.Key)
 		}
@@ -1758,14 +1883,22 @@ func (s *Service) advancePipeline(ctx context.Context, o store.GafferOutcome, it
 	// verify stage just handed over, Gaffer then decides what its evidence allows.
 	verified := item.Stage < len(item.Stages) && item.Stages[item.Stage].Kind == "verify" && item.Stages[item.Stage].State == "done"
 	review := func(more func(*store.GafferOutcomeSession)) bool {
-		ok := set("delivery_review", deliveryWaitNote, func(row *store.GafferOutcomeSession) {
+		note, until := deliveryWaitNote, int64(0)
+		if verified && !deliveryAutomation(o, item) {
+			note = youDecideNote // The person's from its arrival, and logged as that.
+		} else if verified {
+			// Written with the arrival, so a controller that stops before it decides takes it up again.
+			note, until = deliveryLookNote, time.Now().Add(checksWait).UnixMilli()
+		}
+		ok := set("delivery_review", note, func(row *store.GafferOutcomeSession) {
 			row.ReviewRevision++
+			row.GafferUntil = until
 			if more != nil {
 				more(row)
 			}
 		})
-		if ok && wrote && verified {
-			s.verifyDecides(ctx, uid, o.ID, item.Key)
+		if ok && wrote && until > 0 {
+			s.verifyDecides(ctx, uid, o.ID, item.Key, false)
 		}
 		return ok
 	}
@@ -1813,7 +1946,10 @@ func (s *Service) advancePipeline(ctx context.Context, o store.GafferOutcome, it
 	if stage.Kind == "merge" && awaitsDelivery(item) {
 		return review(func(row *store.GafferOutcomeSession) { row.Stage = next })
 	}
-	if stage.Kind == "merge" && !item.MergeApproved && !MergesByItself(o, item) {
+	// A merge stage that already ran may have merged: its start asks GitHub
+	// first, and waits for the same approval when it has not. A pull request
+	// already merged some other way has no approval to ask for either.
+	if stage.Kind == "merge" && stage.StartedAt == 0 && !item.MergeApproved && !MergesByItself(o, item) && (item.PullNumber == 0 || s.mergedPull(ctx, o, item) == nil) {
 		return set("ready_to_merge", mergeWaitNote(item), func(row *store.GafferOutcomeSession) { row.Stage = next })
 	}
 	if _, err := s.chatPrincipal(uid); err != nil {
@@ -1824,7 +1960,7 @@ func (s *Service) advancePipeline(ctx context.Context, o store.GafferOutcome, it
 	// in the pipeline's folder. The session of the stage before is finished
 	// with and is ended once this one is followed.
 	if !set("starting", "Starting the "+stage.Label()+" stage…", func(row *store.GafferOutcomeSession) {
-		row.Stage = next
+		row.Stage, row.MergeHeldSince = next, 0
 		row.SessionID, row.ConversationID = row.Stages[next].SessionID, ""
 	}) {
 		return false
@@ -1878,8 +2014,8 @@ func (s *Service) endFinishedSession(ctx context.Context, o store.GafferOutcome,
 	if rows, err := s.store.GafferOutcomesFor(o.OwnerID); err == nil {
 		for _, other := range rows {
 			for _, piece := range other.Sessions {
-				// Still some pipeline's session in hand.
-				if piece.SessionID == sessionID && piece.State != "done" {
+				// Still another pipeline's session in hand.
+				if piece.SessionID == sessionID && piece.State != "done" && !(other.ID == o.ID && piece.Key == key) {
 					return
 				}
 			}
@@ -1904,6 +2040,15 @@ func (s *Service) runOutcomeSession(ctx context.Context, o store.GafferOutcome, 
 	}
 	// A pipeline that works in a microVM of its own gets it before its first session starts.
 	if o.EachInVM && item.SessionID == "" && item.UnsureRequest == "" {
+		// The account is read before the VM is made, as it is again before the session starts.
+		if _, err := s.chatPrincipal(uid); err != nil {
+			wrote := false
+			after, err := s.outcomeStep(uid, o.ID, setOutcomeSession(item, "failed", "Not started: this account can no longer start sessions.", &wrote, nil))
+			if err == nil && wrote {
+				s.auditPipeline(after, item.Key)
+			}
+			return err == nil
+		}
 		if needsVM(o, item) {
 			// Making a VM is the machine's work too, so it waits for the pipeline's turn.
 			placed, proceed := s.takePlace(ctx, o, item)
@@ -1921,7 +2066,7 @@ func (s *Service) runOutcomeSession(ctx context.Context, o store.GafferOutcome, 
 	agentID, projectID, dir := o.MachineFor(item)
 	wrote := false
 	fail := func(state, note string) bool {
-		after, err := s.outcomeStep(uid, o.ID, setOutcomeSession(item.Key, state, note, &wrote, nil))
+		after, err := s.outcomeStep(uid, o.ID, setOutcomeSession(item, state, note, &wrote, nil))
 		if err == nil && wrote {
 			s.auditPipeline(after, item.Key)
 		}
@@ -1942,7 +2087,7 @@ func (s *Service) runOutcomeSession(ctx context.Context, o store.GafferOutcome, 
 	// sessions, so it is read only while this one may.
 	if item.UnsureRequest != "" && item.SessionID == "" {
 		if _, err := s.chatPrincipal(uid); err == nil && !s.launchSent(uid, agentID, item.UnsureRequest) {
-			if _, err := s.outcomeStep(uid, o.ID, setOutcomeSession(item.Key, item.State, item.Note, &wrote, func(row *store.GafferOutcomeSession) { row.UnsureRequest = "" })); err != nil {
+			if _, err := s.outcomeStep(uid, o.ID, setOutcomeSession(item, item.State, item.Note, &wrote, func(row *store.GafferOutcomeSession) { row.UnsureRequest = "" })); err != nil {
 				return false
 			}
 			if !wrote {
@@ -1991,30 +2136,37 @@ func (s *Service) runOutcomeSession(ctx context.Context, o store.GafferOutcome, 
 		// a hand-over: a pipeline tried again at its merge stage, or one whose
 		// first stage is the merge, waits for the person like any other.
 		if stage.Kind == "merge" && awaitsDelivery(item) {
-			after, err := s.outcomeStep(uid, o.ID, setOutcomeSession(item.Key, "delivery_review", deliveryWaitNote, &wrote, func(row *store.GafferOutcomeSession) { row.ReviewRevision++ }))
+			after, err := s.outcomeStep(uid, o.ID, setOutcomeSession(item, "delivery_review", deliveryWaitNote, &wrote, func(row *store.GafferOutcomeSession) { row.ReviewRevision++ }))
 			if err == nil && wrote {
 				s.auditPipeline(after, item.Key)
 			}
 			return err == nil
 		}
-		if stage.Kind == "merge" && !item.MergeApproved && !MergesByItself(o, item) {
-			return fail("ready_to_merge", mergeWaitNote(item))
-		}
+		waits := stage.Kind == "merge" && !item.MergeApproved && !MergesByItself(o, item)
 		// A merge that may not start now asks GitHub nothing meanwhile.
-		if stage.Kind == "merge" && item.SessionID == "" && item.UnsureRequest == "" {
+		if stage.Kind == "merge" && !waits && item.SessionID == "" && item.UnsureRequest == "" {
 			if held, proceed := s.queueHeld(ctx, o, item); held {
 				return proceed
+			}
+			if note, resets := s.planUsedUp(o, item); note != "" {
+				return s.waitInLine(ctx, o, item, "plan", note, resets)
+			}
+			// GitHub is asked about a held merge once every checksEvery; what the person does is still seen at every look.
+			if item.MergeHeldSince > 0 && time.Since(time.UnixMilli(item.MergeHeldSince)) > checksEvery && mergeAsked(ctx, item) {
+				return passOver(ctx, item.Key, outcomeFollowEvery)
 			}
 		}
 		// A merge stage that already ran a session may have merged before it
 		// ended. A merge GitHub already has is not made again: the stage is
-		// recorded done and the pipeline moves on. A first merge asks nothing.
-		if stage.Kind == "merge" && stage.StartedAt > 0 && item.SessionID == "" && item.UnsureRequest == "" {
+		// recorded done and the pipeline moves on, with no approval to ask for.
+		// So may a person or another stage's agent have, once there is a pull
+		// request; a first merge with none known asks nothing.
+		if stage.Kind == "merge" && (stage.StartedAt > 0 || item.PullNumber > 0) && item.SessionID == "" && item.UnsureRequest == "" {
 			if pull := s.mergedPull(ctx, o, item); pull != nil {
 				// Merged at a commit nobody accepted: it is not called accepted.
 				// The person reviews what merged; nothing is merged again.
 				if !acceptedAt(item, pull.HeadOID) {
-					after, err := s.outcomeStep(uid, o.ID, setOutcomeSession(item.Key, "delivery_review", deliveryMergedUnreviewedNote, &wrote, func(row *store.GafferOutcomeSession) {
+					after, err := s.outcomeStep(uid, o.ID, setOutcomeSession(item, "delivery_review", deliveryMergedUnreviewedNote, &wrote, func(row *store.GafferOutcomeSession) {
 						row.DeliveryAccepted, row.MergeApproved = false, false
 						row.ReviewRevision++
 					}))
@@ -2028,10 +2180,10 @@ func (s *Service) runOutcomeSession(ctx context.Context, o store.GafferOutcome, 
 					merged = false
 					for i := range o.Sessions {
 						row := &o.Sessions[i]
-						if row.Key != item.Key || row.Stage != at || at >= len(row.Stages) || row.SessionID != "" || row.UnsureRequest != "" || !controllerHolds(row.State) {
+						if row.Key != item.Key || row.Stage != at || at >= len(row.Stages) || row.SessionID != "" || row.UnsureRequest != "" || !controllerHolds(row.State) || row.SendBacks != item.SendBacks {
 							continue
 						}
-						row.Stages[at].State, row.Stages[at].EndedAt, row.Stages[at].ClosedBy = "done", now, "controller"
+						row.Stages[at].State, row.Stages[at].EndedAt, row.Stages[at].ClosedBy = "done", now, "github"
 						row.Stages[at].Summary = clipBytes("Already merged on GitHub, so no merge session was started: "+pull.URL, maxHandoverBytes)
 						row.State, row.Note, row.UpdatedAt = "advancing", "Already merged on GitHub. Nothing was merged again.", now
 						merged = true
@@ -2045,24 +2197,33 @@ func (s *Service) runOutcomeSession(ctx context.Context, o store.GafferOutcome, 
 				return err == nil
 			}
 		}
+		if waits {
+			return fail("ready_to_merge", mergeWaitNote(item))
+		}
 		// What merges is what was accepted, as GitHub has it now. A commit that
 		// arrived after the acceptance, criteria reworded since, or a pull
-		// request that a check, a review thread or a reviewer now holds back:
+		// request that a conflict, a check, a review thread or a reviewer now
+		// holds back:
 		// the delivery goes back to the person, and so does the merge approval.
 		// A pipeline with no criteria is held on the required checks alone.
 		if stage.Kind == "merge" && item.SessionID == "" && item.UnsureRequest == "" {
 			if stands, note, wait, feedback := s.acceptedStillStands(ctx, o, item); wait {
 				// Checks still running: the acceptance stands and the merge waits for them.
 				// Its place on the machine goes to another pipeline meanwhile.
-				if item.Note != note || item.Place != "" {
-					if _, err := s.outcomeStep(uid, o.ID, setOutcomeSession(item.Key, item.State, note, &wrote, func(row *store.GafferOutcomeSession) { row.Place = "" })); err != nil {
+				if item.Note != note || item.Place != "" || item.MergeHeldSince == 0 {
+					if _, err := s.outcomeStep(uid, o.ID, setOutcomeSession(item, item.State, note, &wrote, func(row *store.GafferOutcomeSession) {
+						row.Place = ""
+						if row.MergeHeldSince == 0 {
+							row.MergeHeldSince = time.Now().UnixMilli()
+						}
+					})); err != nil {
 						return false
 					}
 				}
 				return passOver(ctx, item.Key, outcomeFollowEvery)
 			} else if !stands && len(item.Criteria) == 0 {
 				// No acceptance to undo: the merge goes back to the person, its approval taken back.
-				after, err := s.outcomeStep(uid, o.ID, setOutcomeSession(item.Key, "ready_to_merge", note, &wrote, func(row *store.GafferOutcomeSession) {
+				after, err := s.outcomeStep(uid, o.ID, setOutcomeSession(item, "ready_to_merge", note, &wrote, func(row *store.GafferOutcomeSession) {
 					row.MergeApproved = false
 				}))
 				if err == nil && wrote {
@@ -2078,7 +2239,7 @@ func (s *Service) runOutcomeSession(ctx context.Context, o store.GafferOutcome, 
 				if len(feedback) > 0 && item.SendBacks >= maxSendBacks {
 					note = strings.TrimSuffix(note, "Nothing merges until you accept the delivery again.") + "It has been sent back " + strconv.Itoa(item.SendBacks) + " times, the most it is sent back without you. " + sendBackHistory(item) + "Nothing merges until you accept the delivery again."
 				}
-				after, err := s.outcomeStep(uid, o.ID, setOutcomeSession(item.Key, "delivery_review", note, &wrote, func(row *store.GafferOutcomeSession) {
+				after, err := s.outcomeStep(uid, o.ID, setOutcomeSession(item, "delivery_review", note, &wrote, func(row *store.GafferOutcomeSession) {
 					row.DeliveryAccepted, row.MergeApproved = false, false
 					row.ReviewRevision++
 				}))
@@ -2092,7 +2253,7 @@ func (s *Service) runOutcomeSession(ctx context.Context, o store.GafferOutcome, 
 		// plan is running low and the backup's has more left. A launch that
 		// was asked for and not answered is left on what it was asked on.
 		if item.SessionID == "" && item.UnsureRequest == "" {
-			if next, changed := s.balanceStage(o, stage); changed {
+			if next, changed := s.balanceStage(o, item, stage); changed {
 				at := item.Stage
 				if _, err := s.outcomeStep(uid, o.ID, func(o *store.GafferOutcome) bool {
 					for i := range o.Sessions {
@@ -2145,7 +2306,11 @@ func (s *Service) runOutcomeSession(ctx context.Context, o store.GafferOutcome, 
 		if active, err := s.store.ActiveGafferGoalsFor(uid); err == nil && active >= store.MaxActiveGafferGoals {
 			note := "Waiting for room: Gaffer follows at most " + strconv.Itoa(store.MaxActiveGafferGoals) + " sessions at once. This starts when one of them is finished, stopped or paused."
 			if item.Note != note {
-				if _, err := s.outcomeStep(uid, o.ID, setOutcomeSession(item.Key, "waiting", note, &wrote, func(row *store.GafferOutcomeSession) {
+				if _, err := s.outcomeStep(uid, o.ID, setOutcomeSession(item, "waiting", note, &wrote, func(row *store.GafferOutcomeSession) {
+					if row.Place == "plan" {
+						row.Place, row.PlanResets = "waiting", 0
+					}
+					row.MergeHeldSince = 0 // Past the merge gate: it waits for room, not for GitHub.
 					// The agent of a microVM that was just made is not started yet: its step waits again, as after a stop.
 					if vm := row.VM; row.Stage == 0 && vm != nil && len(vm.Steps) > 0 {
 						vm.Steps[len(vm.Steps)-1].State = "stopped"
@@ -2164,6 +2329,10 @@ func (s *Service) runOutcomeSession(ctx context.Context, o store.GafferOutcome, 
 		if placed, proceed := s.takePlace(ctx, o, item); !placed {
 			return proceed
 		}
+		// Asked only here, past the merge gates: a merge stage that starts no agent runs nothing on YOLO.
+		if refused, proceed := s.startsOnYolo(o, item); refused {
+			return proceed
+		}
 	}
 	sessionID := item.SessionID
 	if sessionID == "" {
@@ -2174,11 +2343,22 @@ func (s *Service) runOutcomeSession(ctx context.Context, o store.GafferOutcome, 
 			// Nothing was sent yet, so a stop holds. One that was sent is taken up all the same: its session may be running.
 			inFlight, set = launch.RequestID, setUnlessStopped
 		}
-		if _, err := s.outcomeStep(uid, o.ID, set(item.Key, "starting", "Starting the session…", &wrote, func(row *store.GafferOutcomeSession) { row.UnsureRequest = inFlight })); err != nil {
+		change := set(item, "starting", "Starting the session…", &wrote, func(row *store.GafferOutcomeSession) { row.UnsureRequest, row.MergeHeldSince = inFlight, 0 })
+		if _, err := s.outcomeStep(uid, o.ID, func(o *store.GafferOutcome) bool {
+			wrote = false
+			for _, row := range o.Sessions {
+				// What is asked for now is still what the record asks for, and a merge is still wanted.
+				if row.Key == item.Key && item.UnsureRequest == "" && (launchRequest(row) != launch.RequestID ||
+					staged && item.Stages[item.Stage].Kind == "merge" && (!HeldAtMerge(*o, row) || !mergeWanted(*o, row))) {
+					return false
+				}
+			}
+			return change(o)
+		}); err != nil {
 			return false
 		}
 		if !wrote {
-			// Stopped by the person before anything was asked for.
+			// Stopped, sent back or changed by the person before anything was asked for: the record is read again.
 			return true
 		}
 		s.mu.Lock()
@@ -2244,7 +2424,7 @@ func (s *Service) runOutcomeSession(ctx context.Context, o store.GafferOutcome, 
 						if staged && item.Stage > 0 {
 							state, note = "unfollowed", "The "+item.Stages[item.Stage].Label()+" stage did start, and its session has ended since. Try again to start it afresh."
 						}
-						after, stepErr := s.outcomeStep(uid, o.ID, setOutcomeSession(item.Key, state, note, &wrote, func(row *store.GafferOutcomeSession) {
+						after, stepErr := s.outcomeStep(uid, o.ID, setOutcomeSession(item, state, note, &wrote, func(row *store.GafferOutcomeSession) {
 							row.UnsureRequest = ""
 							// Nobody can tell what an ended merge session did, so its merge is approved again.
 							if staged && item.Stages[item.Stage].Kind == "merge" {
@@ -2264,7 +2444,7 @@ func (s *Service) runOutcomeSession(ctx context.Context, o store.GafferOutcome, 
 				// That launch is known not to have started. The pipeline goes
 				// round again with nothing in flight, so the merge gate and
 				// balancing it was spared are run before anything new is sent.
-				_, stepErr := s.outcomeStep(uid, o.ID, setOutcomeSession(item.Key, "starting", "Starting the session…", &wrote, func(row *store.GafferOutcomeSession) { row.UnsureRequest = "" }))
+				_, stepErr := s.outcomeStep(uid, o.ID, setOutcomeSession(item, "starting", "Starting the session…", &wrote, func(row *store.GafferOutcomeSession) { row.UnsureRequest = "" }))
 				if stepErr == nil && !wrote {
 					stepErr = s.startedNothing(uid, o.ID, item.Key, unsure)
 				}
@@ -2322,17 +2502,24 @@ func (s *Service) runOutcomeSession(ctx context.Context, o store.GafferOutcome, 
 			if staged && item.Stage > 0 {
 				state, note = "unfollowed", "The "+item.Stages[item.Stage].Label()+" stage was not started: "+clipBytes(err.Error(), 400)
 			}
+			// A machine that is away is said to be, rather than in the words of a refusal that asks for a retry.
+			reason := clipBytes(err.Error(), 300)
+			if host := s.machineAway(o, item); host != "" {
+				reason = host + " is not connected."
+			} else if !strings.HasSuffix(reason, ".") {
+				reason += "."
+			}
 			asked := "The session"
 			if staged && item.Stage > 0 {
 				asked = "The " + item.Stages[item.Stage].Label() + " stage"
 			}
 			switch {
 			case unsure == launch.RequestID:
-				note = asked + " was asked for, and reet cannot tell whether it started: " + clipBytes(err.Error(), 300) + " Check the machine once it can be reached: a session that did start is taken up, not started twice."
+				note = asked + " was asked for, and reet cannot tell whether it started: " + reason + " Check the machine once it can be reached: a session that did start is taken up, not started twice."
 			case unsure != "":
-				note = asked + " was not asked for again: " + clipBytes(err.Error(), 300) + " reet cannot tell whether an earlier launch started it. Check the machine once it can be reached: a session that did start is taken up."
+				note = asked + " was not asked for again: " + reason + " reet cannot tell whether an earlier launch started it. Check the machine once it can be reached: a session that did start is taken up."
 			}
-			after, stepErr := s.outcomeStep(uid, o.ID, setOutcomeSession(item.Key, state, note, &wrote, func(row *store.GafferOutcomeSession) {
+			after, stepErr := s.outcomeStep(uid, o.ID, setOutcomeSession(item, state, note, &wrote, func(row *store.GafferOutcomeSession) {
 				row.UnsureRequest = unsure
 				// An approval was of the merge that was asked for. One known to
 				// have started nothing is asked again, so Try again waits at
@@ -2442,7 +2629,7 @@ func (s *Service) runOutcomeSession(ctx context.Context, o store.GafferOutcome, 
 		if staged {
 			note = "The " + item.Stages[item.Stage].Label() + " stage is under way."
 		}
-		after, err := s.outcomeStep(uid, o.ID, setOutcomeSession(item.Key, "following", note, &wrote, func(row *store.GafferOutcomeSession) {
+		after, err := s.outcomeStep(uid, o.ID, setOutcomeSession(item, "following", note, &wrote, func(row *store.GafferOutcomeSession) {
 			row.ConversationID = cid
 			if row.Stage < len(row.Stages) {
 				row.Stages[row.Stage].ConversationID = cid

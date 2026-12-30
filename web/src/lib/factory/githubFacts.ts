@@ -1,4 +1,4 @@
-import { checkTone, type InsightCheck } from '../sessionInsights'
+import { checkTone, safeInsightURL, type InsightCheck } from '../sessionInsights'
 
 // The GitHub facts a Factory pipeline's detail shows: what CI is doing, how long it ran, and how often Gaffer had to
 // put a stage right. Pure, so a node test holds the honesty rules: a fact the machine did not report is not invented.
@@ -57,4 +57,12 @@ export type FixDecision = { key: string; stage: string; choice?: string; failed?
 export function gafferFixes(decisions: readonly FixDecision[] | undefined, key: string): { count: number; stages: string[] } {
   const own = (decisions ?? []).filter(d => d.key === key && !d.failed && !!d.choice && (FIX_CHOICES as readonly string[]).includes(d.choice))
   return { count: own.length, stages: [...new Set(own.map(d => d.stage))] }
+}
+
+/** A pipeline's pull request: the one GitHub gave, else the address its handovers name, for a machine that is gone. The
+ *  handovers are an agent's words, so only github.com counts, never an address cut short, and none when they name two. */
+export function pullLink(url: string | undefined, handovers: readonly (string | undefined)[]): { url: string; label: string } | undefined {
+  const read = safeInsightURL(url)
+  const found = read ? [read] : [...new Set(handovers.join('\n').match(/https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/\d+(?![\d…])/g))]
+  return found.length === 1 ? { url: found[0], label: found[0].replace(/^https:\/\/[^/]+\/(.+)\/pull\/(\d+).*$/, '$1#$2') } : undefined
 }

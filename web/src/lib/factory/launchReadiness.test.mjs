@@ -31,6 +31,19 @@ test('a plan the machine reports on is ready', () => {
   assert.equal(s.checkedAtStart, false)
 })
 
+test('an agent only the host lacks is something to look at in a microVM, and holds nothing', () => {
+  const over = { tools: ['claude'], member: { tool: 'codex', model: 'gpt', effort: '' }, saved: { tool: 'codex', model: 'gpt' }, models: () => null }
+  assert.equal(r.launchReadiness(input(over)).level, 'blocked')
+  const s = r.launchReadiness(input({ ...over, inVM: true }))
+  assert.equal(s.level, 'look'); assert.equal(s.issue, r.vmAgentLine('Codex', 'workshop'))
+  // What the host has of that agent is beside the point: this is the one thing said.
+  assert.deepEqual(r.readinessItems(s), [{ level: 'look', text: r.vmAgentLine('Codex', 'workshop') }])
+  assert.equal(r.launchSummary([{ stage: 'Verify', crew: 'Heavy', readiness: s }]).blocker, '')
+  // No agent at all, or a host that is away, still holds it.
+  assert.equal(r.launchReadiness(input({ inVM: true, member: { tool: '', model: '' } })).level, 'blocked')
+  assert.equal(r.launchReadiness(input({ ...over, inVM: true, machine: machine({ ready: false }) })).level, 'blocked')
+})
+
 test('leaving model and effort to the agent is a choice, not something missing', () => {
   const s = r.launchReadiness(input({ member: { tool: 'claude', model: '', effort: '' }, saved: { tool: 'claude' } }))
   assert.equal(s.model.state, 'default'); assert.equal(s.model.label, 'Agent’s default model')
@@ -122,7 +135,7 @@ test('every backup is listed in order with its own eligibility', () => {
   assert.deepEqual(s.backups.map(b => [b.agent, b.eligible, b.balances]), [['Codex', true, true], ['OpenCode', false, false], ['Cline', false, false], ['Claude Code', true, false]])
   assert.match(s.backups[0].reason, /Codex’s plan figures were read 8 h ago, so it takes over without a comparison when Claude Code’s plan runs low\./)
   assert.match(s.backups[1].reason, /No sign-in found on this machine\. It is still tried after a usage limit, and is likely to be refused there\./)
-  assert.match(s.backups[2].reason, /Cline is not on workshop\. It is still tried after a usage limit/)
+  assert.match(s.backups[2].reason, /Cline is not on workshop\. A stage moves to it only if its machine has it by then\./)
   assert.equal(s.backups[3].model, 'claude-small'); assert.equal(s.backups[3].verdict, 'takes over only after a usage limit'); assert.match(s.backups[3].reason, /shares Claude Code’s plan with the first choice/)
   assert.equal(s.backups[0].verdict, 'can take over'); assert.equal(s.backups[1].verdict, 'balancing will not use it')
   assert.equal(s.level, 'look')
@@ -188,13 +201,13 @@ test('a machine that is not connected is one cause for every tier, and has no cr
 test('causes are sorted blocked, look, note and a backup that is not eligible is something to look at', () => {
   const one = r.launchReadiness(input({ member: { tool: 'claude', model: 'nope', effort: 'high' }, spares: [{ tool: 'cline', model: '' }] }))
   assert.deepEqual(r.readinessItems(one).map(item => item.level), ['look', 'note', 'look'])
-  assert.equal(r.readinessItems(one)[2].text, 'Backup 1, Cline: Cline is not on workshop. It is still tried after a usage limit, and is likely to be refused there.')
+  assert.equal(r.readinessItems(one)[2].text, 'Backup 1, Cline: Cline is not on workshop. A stage moves to it only if its machine has it by then.')
   assert.deepEqual(r.launchSummary([{ stage: 'Code', crew: 'Standard', readiness: one }]).causes.map(c => c.level), ['look', 'look', 'note'])
 })
 
 test('backups that fail for one reason are one cause, and the first choice’s own missing sign-in is not said again for them', () => {
   const two = r.launchReadiness(input({ spares: [{ tool: 'cline', model: '' }, { tool: 'codex', model: '' }, { tool: 'cline', model: 'other' }] }))
-  assert.deepEqual(r.readinessItems(two).map(item => item.text), ['Backups 1 and 3, Cline: Cline is not on workshop. It is still tried after a usage limit, and is likely to be refused there.'])
+  assert.deepEqual(r.readinessItems(two).map(item => item.text), ['Backups 1 and 3, Cline: Cline is not on workshop. A stage moves to it only if its machine has it by then.'])
   const none = r.launchReadiness(input({ accounts: read({ tool: 'claude', state: 'none', limitsState: 'not_asked' }), spares: [{ tool: 'claude', model: 'claude-big' }, { tool: 'claude', model: '' }] }))
   assert.equal(none.backups.filter(item => !item.eligible).length, 2)
   assert.deepEqual(r.readinessItems(none).map(item => item.text), [none.signIn.text])

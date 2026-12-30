@@ -327,7 +327,7 @@ try {
     expect(deleteCalls).toEqual([{tool:'claude', model:'haiku'}])
 
     await page.getByLabel('Agent for the model to star').selectOption('opencode')
-    await page.getByRole('button', {name:'Star a model for OpenCode'}).click()
+    await page.getByRole('button', {name:'Choose a model to star for OpenCode'}).click()
     await page.getByRole('listbox', {name:'Star a model for OpenCode'}).getByRole('option', {name:'Other…'}).click()
     await page.getByLabel('Model name').fill('vendor/new-model')
     await page.getByRole('button', {name:'Use', exact:true}).click()
@@ -362,7 +362,7 @@ try {
     await page.getByRole('button', {name:'Remove anthropic/claude-sonnet-4-5 for OpenCode'}).click()
     await expect(page.getByRole('button', {name:'OpenCode model: the agent decides'})).toBeVisible()
     await page.getByLabel('Agent for the model to star').selectOption('opencode')
-    await page.getByRole('button', {name:'Star a model for OpenCode'}).click()
+    await page.getByRole('button', {name:'Choose a model to star for OpenCode'}).click()
     await page.getByRole('listbox', {name:'Star a model for OpenCode'}).getByRole('option', {name:/^anthropic\/claude-sonnet-4-5/}).click()
     await expect(row.filter({hasText:'anthropic/claude-sonnet-4-5'})).toBeVisible()
 
@@ -388,7 +388,7 @@ try {
     await expect(page.getByRole('button', {name:/^Claude Code model:/})).toBeDisabled()
     await expect(page.getByLabel('Claude Code effort')).toBeDisabled()
     await expect(page.getByLabel('Cline billing source', {exact:true})).toBeDisabled()
-    await expect(page.getByRole('button', {name:'Star a model for Claude Code'})).toBeDisabled()
+    await expect(page.getByRole('button', {name:'Choose a model to star for Claude Code'})).toBeDisabled()
     await expect(page.getByRole('button', {name:'Remove sonnet for Claude Code'})).toBeDisabled()
     await expect(page.getByRole('button', {name:'Move sonnet down for Claude Code'})).toHaveCount(0)
     expect(patches).toEqual([])

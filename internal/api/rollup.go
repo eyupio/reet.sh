@@ -13,7 +13,7 @@ func (s *server) rollupIndividual() bool {
 func (s *server) rollup(w http.ResponseWriter, r *http.Request) {
 	rollup, err := s.st.RollupFor(s.rollupIndividual())
 	if err != nil {
-		writeErr(w, http.StatusInternalServerError, err.Error())
+		writeFault(w, "could not read the community figures", err)
 		return
 	}
 	writeJSON(w, http.StatusOK, rollup)

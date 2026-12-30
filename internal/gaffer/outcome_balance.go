@@ -3,6 +3,7 @@ package gaffer
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -42,7 +43,7 @@ type AccountRefresher func(ctx context.Context, uid int64, machine string) error
 func (s *Service) SetAccountRefresher(r AccountRefresher) { s.refresher.Store(&r) }
 
 // refreshStale asks for a new reading when the kept one is old or missing
-// (checkedAt 0), and ignores the answer: an error leaves the old reading in
+// (checkedAt 0), or was made before an agent there stopped at its usage limit, and ignores the answer: an error leaves the old reading in
 // use. The call runs detached with the machine call's own time limit, so a
 // slow answer is still kept for the next stage; the balancer waits at most
 // balanceRefreshWait for it. Only the slot check holds a lock. One slot is
@@ -53,32 +54,63 @@ func (s *Service) SetAccountRefresher(r AccountRefresher) { s.refresher.Store(&r
 func (s *Service) refreshStale(uid int64, machine string, checkedAt int64) bool {
 	r := s.refresher.Load()
 	now := time.Now()
-	if r == nil || *r == nil || checkedAt > 0 && now.Sub(time.UnixMilli(checkedAt)) <= balanceRefreshAfter {
+	if r == nil || *r == nil {
 		return false
 	}
 	key := strconv.FormatInt(uid, 10) + "/" + machine
 	s.refreshMu.Lock()
-	if last, ok := s.refreshed[key]; ok && now.Sub(last) < balanceRefreshEvery {
+	stopped := s.limitStops[key]
+	if checkedAt > 0 && checkedAt >= stopped && now.Sub(time.UnixMilli(checkedAt)) <= balanceRefreshAfter {
 		s.refreshMu.Unlock()
 		return false
 	}
-	if s.refreshed == nil {
-		s.refreshed = map[string]time.Time{}
+	last, asked := s.refreshed[key]
+	if asked && last.at.UnixMilli() >= stopped && now.Sub(last.at) < balanceRefreshEvery {
+		select {
+		case <-last.done:
+			s.refreshMu.Unlock()
+			return false
+		default:
+			// Another stage asked and the answer is on its way: this one waits for it too.
+		}
+	} else {
+		last = accountRefresh{at: now, done: make(chan struct{})}
+		if s.refreshed == nil {
+			s.refreshed = map[string]accountRefresh{}
+		}
+		s.refreshed[key] = last
+		go func() {
+			defer close(last.done)
+			_ = (*r)(context.Background(), uid, machine)
+		}()
 	}
-	s.refreshed[key] = now
 	s.refreshMu.Unlock()
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		_ = (*r)(context.Background(), uid, machine)
-	}()
 	wait := time.NewTimer(balanceRefreshWait)
 	defer wait.Stop()
 	select {
-	case <-done:
+	case <-last.done:
 	case <-wait.C:
 	}
 	return true
+}
+
+// accountRefresh is one ask for a machine's plan figures; done closes with its answer.
+type accountRefresh struct {
+	at   time.Time
+	done chan struct{}
+}
+
+// limitStop remembers when an agent on a machine stopped at its usage limit:
+// figures read before that may show a plan with something left. It is not kept
+// through a restart, after which figures of up to balanceRefreshAfter are used.
+func (s *Service) limitStop(uid int64, machine string, at int64) {
+	key := strconv.FormatInt(uid, 10) + "/" + machine
+	s.refreshMu.Lock()
+	defer s.refreshMu.Unlock()
+	if s.limitStops == nil {
+		s.limitStops = map[string]int64{}
+	}
+	s.limitStops[key] = max(s.limitStops[key], at)
 }
 
 // planFigure is what is known of one agent's plan for one model.
@@ -89,6 +121,11 @@ type planFigure struct {
 	// percentage.
 	known bool
 	left  int
+	// resets is when the windows with nothing left have all started again, in
+	// epoch ms; zero when none is used up or the machine did not say.
+	resets int64
+	// guess is whether left comes from windows for other models only.
+	guess bool
 	// stale is whether there are figures, but too old to act on.
 	stale bool
 }
@@ -113,7 +150,7 @@ func planLeft(accounts []terminalproto.AgentAccount, tool, model string, now tim
 		}
 		name := strings.ToLower(model)
 		tightest := 100
-		current := false
+		current, unsaid := false, false
 		// Other models counts only when no other labelled window names the model.
 		named := false
 		for _, limit := range account.Limits {
@@ -137,11 +174,17 @@ func planLeft(accounts []terminalproto.AgentAccount, tool, model string, now tim
 			if !out.known || left < out.left {
 				out.known, out.left = true, left
 			}
+			if left <= 0 {
+				out.resets, unsaid = max(out.resets, limit.ResetsAt), unsaid || limit.ResetsAt == 0
+			}
 		}
 		if !current {
 			out.stale = true
 		} else if !out.known {
-			out.known, out.left = true, tightest
+			out.known, out.left, out.guess = true, tightest, true
+		}
+		if unsaid {
+			out.resets = 0
 		}
 		return out
 	}
@@ -211,7 +254,7 @@ func planForWorker(accounts []terminalproto.AgentAccount, choice store.GafferSta
 // first choice's plan is running low, on its first choice otherwise, which
 // puts back a stage that was balanced on an earlier start. changed is whether
 // that differs from the stage as given.
-func (s *Service) balanceStage(o store.GafferOutcome, stage store.GafferOutcomeStage) (store.GafferOutcomeStage, bool) {
+func (s *Service) balanceStage(o store.GafferOutcome, item store.GafferOutcomeSession, stage store.GafferOutcomeStage) (store.GafferOutcomeStage, bool) {
 	if stage.UsageFailover {
 		return stage, false
 	}
@@ -230,18 +273,20 @@ func (s *Service) balanceStage(o store.GafferOutcome, stage store.GafferOutcomeS
 	out := stage
 	out.Tool, out.Model, out.Effort, out.Provider = first.Tool, first.Model, first.Effort, first.Provider
 	out.First, out.Balanced = nil, ""
-	kept, ok, err := s.store.MachineAccountsFor(o.OwnerID, o.AgentID)
+	// A pipeline in a microVM runs on that microVM's sign-ins, which need not be its host's.
+	machine, _, _ := o.MachineFor(item)
+	kept, ok, err := s.store.MachineAccountsFor(o.OwnerID, machine)
 	if err == nil {
-		if s.refreshStale(o.OwnerID, o.AgentID, kept.CheckedAt) {
-			if again, ok2, err2 := s.store.MachineAccountsFor(o.OwnerID, o.AgentID); err2 == nil {
+		if s.refreshStale(o.OwnerID, machine, kept.CheckedAt) {
+			if again, ok2, err2 := s.store.MachineAccountsFor(o.OwnerID, machine); err2 == nil {
 				kept, ok = again, ok2
 			}
 		}
 	}
 	if err == nil && ok {
 		// The backups are tried in the order the person gave them: the first
-		// one with more of its plan left than the first choice does the stage.
-		for _, spare := range spares {
+		// one the machine can run, with more of its plan left than the first choice, does the stage.
+		for _, spare := range s.runnable(o, item, spares) {
 			if use, why := balanceChoice(kept.Accounts, first, spare, o.BalanceBelow, time.Now()); use {
 				out.Tool, out.Model, out.Effort, out.Provider = spare.Tool, spare.Model, spare.Effort, spare.Provider
 				out.First, out.Balanced = &first, why
@@ -270,23 +315,41 @@ func differentWorker(stage store.GafferOutcomeStage, choice store.GafferStageAge
 	return choice.Tool != stage.Tool || choice.Provider != stage.Provider || choice.Model != stage.Model && choice.Model != applied
 }
 
-// nextUsageBackup returns the next configured choice after the current backup.
-// If the person picked a model outside the list, the list starts at the top.
-func nextUsageBackup(stage store.GafferOutcomeStage) *store.GafferStageAgent {
-	spares := store.Spares(stage.Backup, stage.More)
-	start := 0
-	for i, spare := range spares {
-		if spare.Tool == stage.Tool && spare.Model == stage.Model && spare.Provider == stage.Provider {
-			start = i + 1
-			break
-		}
-	}
-	for _, spare := range spares[start:] {
+// nextUsageBackup returns the first of spares, the stage's laterSpares, that is not what the stage is on.
+func nextUsageBackup(stage store.GafferOutcomeStage, spares []store.GafferStageAgent) *store.GafferStageAgent {
+	for _, spare := range spares {
 		if differentWorker(stage, spare) {
 			return &spare
 		}
 	}
 	return nil
+}
+
+// laterSpares are the configured choices after the one the stage is on.
+// If the person picked a model outside the list, the list starts at the top.
+func laterSpares(stage store.GafferOutcomeStage) []store.GafferStageAgent {
+	spares := store.Spares(stage.Backup, stage.More)
+	for i, spare := range spares {
+		if spare.Tool == stage.Tool && spare.Model == stage.Model && spare.Provider == stage.Provider {
+			return spares[i+1:]
+		}
+	}
+	return spares
+}
+
+// offeredBackup is the backup the usage-limit card names: the next one the stage's machine does not say it lacks, else the
+// next one of all. lacks names those passed over.
+func (s *Service) offeredBackup(uid int64, agentID string, stage store.GafferOutcomeStage) (offered *store.GafferStageAgent, state string, lacks []string) {
+	for _, spare := range laterSpares(stage) {
+		if !differentWorker(stage, spare) {
+			continue
+		}
+		if state = s.backupState(uid, agentID, spare); state != "unavailable" {
+			return &spare, state, lacks
+		}
+		lacks = append(lacks, agentWords(spare))
+	}
+	return nextUsageBackup(stage, laterSpares(stage)), state, nil
 }
 
 // backupState says whether the stage's machine can start the agent a backup names, from the capabilities it last
@@ -304,8 +367,106 @@ func (s *Service) backupState(uid int64, agentID string, choice store.GafferStag
 	return "unavailable"
 }
 
+// machineAgents is what the machine a pipeline's next stage starts on says it can run. ok is false when it is not to be
+// judged: it never described its chats, no session can start there until it is back and reports afresh, or it is a microVM
+// not made yet. A microVM that was shut down is woken by a start, so it is judged on its last report.
+func (s *Service) machineAgents(o store.GafferOutcome, item store.GafferOutcomeSession) (caps terminalproto.Capabilities, ok bool) {
+	agentID, _, _ := o.MachineFor(item)
+	if needsVM(o, item) || s.machineAway(o, item) != "" {
+		return caps, false
+	}
+	machine, err := s.store.RemoteCapabilitiesFor(o.OwnerID, agentID)
+	if err != nil || !machine.Capabilities.ACP && machine.Capabilities.ACPAgents == nil {
+		return caps, false
+	}
+	return machine.Capabilities, true
+}
+
+// StageMachine is the machine that says what a stage of item's pipeline can run, and whether it is to be judged on that
+// now, as the page's own change of a stage is.
+func (s *Service) StageMachine(o store.GafferOutcome, item store.GafferOutcomeSession) (agentID string, judged bool) {
+	agentID, _, _ = o.MachineFor(item)
+	_, judged = s.machineAgents(o, item)
+	return agentID, judged
+}
+
+// runnable is agents without those the pipeline's machine says it cannot run.
+func (s *Service) runnable(o store.GafferOutcome, item store.GafferOutcomeSession, agents []store.GafferStageAgent) []store.GafferStageAgent {
+	if len(agents) == 0 {
+		return nil
+	}
+	caps, ok := s.machineAgents(o, item)
+	if !ok {
+		return agents
+	}
+	return slices.DeleteFunc(slices.Clone(agents), func(a store.GafferStageAgent) bool {
+		_, runs := caps.ChatAgent(a.Tool)
+		return !runs
+	})
+}
+
+// agentsOnMachine refuses the first stage of a resolved plan whose first-choice agent its machine says it cannot run as
+// a chat (machineAgents). A pipeline with no stages runs on the outcome's own agent. A missing backup holds nothing.
+// undone says what did not happen.
+func (s *Service) agentsOnMachine(o store.GafferOutcome, sessions []store.GafferOutcomeSession, undone string) error {
+	refusal := func(caps terminalproto.Capabilities, inVM bool, what, tool, from, instead string) error {
+		if _, ok := caps.ChatAgent(tool); ok {
+			return nil
+		}
+		name := terminalproto.ToolName(tool)
+		why, fix := "which this project’s machine cannot run as a chat: it is not installed there or is out of date", "set "+name+" up there and run reet agent restart on that machine"
+		// Claude Code and Codex chat through an adapter of their own, so that is what to say is missing or old.
+		if described := caps.ACPAgents; described != nil {
+			for _, a := range *described {
+				switch {
+				case a.Tool != tool:
+				case a.State == "missing":
+					why, fix = "which this project’s machine cannot run as a chat: reet there cannot find the adapter its chat needs ("+a.Adapter+") on its PATH", "install it there and run reet agent restart on that machine"
+				case a.State == "incompatible":
+					why, fix = "which this project’s machine cannot run as a chat: its chat adapter ("+strings.TrimSpace(a.Adapter+" "+a.Version)+") is older than reet needs", "update it there and run reet agent restart on that machine"
+				}
+			}
+		}
+		if s.store.ChatOffFor(o.OwnerID, tool) {
+			why, fix = "whose chat is turned off for your account", "turn its chat on in Settings > Agents"
+		}
+		if inVM && !s.store.ChatOffFor(o.OwnerID, tool) {
+			// Its host may well have the agent, and a microVM is not the person's to set up.
+			return invalid("agent", what+" runs on "+name+from+", which this pipeline’s microVM cannot run as a chat. "+undone+" "+instead+", then try again.")
+		}
+		return invalid("agent", what+" runs on "+name+from+", "+why+". "+undone+" "+instead+", or "+fix+", then try again.")
+	}
+	for _, piece := range sessions {
+		caps, ok := s.machineAgents(o, piece)
+		if !ok {
+			continue
+		}
+		if len(piece.Stages) == 0 {
+			if err := refusal(caps, piece.VM != nil, "“"+piece.Title+"”", o.Tool, "", "Choose another agent"); err != nil {
+				return err
+			}
+		}
+		for _, stage := range piece.Stages {
+			from, instead := "", "Choose another agent for that stage"
+			if stage.FromCrew {
+				from, instead = " (your saved "+stage.Tier+" crew)", "Change your "+stage.Tier+" crew in Gaffer settings"
+			}
+			if err := refusal(caps, piece.VM != nil, "The "+stageName(stage)+" stage of “"+piece.Title+"”", stage.Tool, from, instead); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
 func (s *Service) RecoverPipelineWorker(uid int64, id, key, session string, revision int64, worker *WorkerReplacement) (store.GafferOutcome, error) {
-	return s.recoverPipelineWorker(uid, id, key, session, revision, worker, false)
+	return s.recoverPipelineWorker(uid, id, key, session, revision, worker, "", false)
+}
+
+// ContinueOnBackup is RecoverPipelineWorker on the backup the person's card named (its NextUsageBackup). That one is
+// started or nothing is, whatever the machine can run by now.
+func (s *Service) ContinueOnBackup(uid int64, id, key, session string, revision int64, named string) (store.GafferOutcome, error) {
+	return s.recoverPipelineWorker(uid, id, key, session, revision, nil, named, false)
 }
 
 // WorkerReplacement is a one-off choice for the stopped stage.
@@ -316,7 +477,7 @@ type WorkerReplacement struct {
 	Effort string `json:"effort,omitempty"`
 }
 
-func (s *Service) recoverPipelineWorker(uid int64, id, key, session string, revision int64, worker *WorkerReplacement, automatic bool) (store.GafferOutcome, error) {
+func (s *Service) recoverPipelineWorker(uid int64, id, key, session string, revision int64, worker *WorkerReplacement, named string, automatic bool) (store.GafferOutcome, error) {
 	if _, err := s.chatPrincipal(uid); err != nil {
 		return store.GafferOutcome{}, err
 	}
@@ -350,7 +511,13 @@ func (s *Service) recoverPipelineWorker(uid int64, id, key, session string, revi
 				return o, invalid("worker", "That worker is working again, so nothing was started and its session was left as it is. Look at the stage before choosing.")
 			}
 		}
-		replacement := nextUsageBackup(stage)
+		spares := laterSpares(stage)
+		if automatic {
+			spares = s.runnable(o, piece, spares)
+		} else if named != "" {
+			spares = slices.DeleteFunc(slices.Clone(spares), func(a store.GafferStageAgent) bool { return agentWords(a) != named })
+		}
+		replacement := nextUsageBackup(stage, spares)
 		if worker != nil {
 			model, effort := strings.TrimSpace(worker.Model), strings.TrimSpace(worker.Effort)
 			if !terminalproto.ReviewedChatTool(worker.Tool) || model == "" || !terminalproto.ValidModel(model) {
@@ -393,6 +560,9 @@ func (s *Service) recoverPipelineWorker(uid int64, id, key, session string, revi
 		if replacement == nil || automatic && (!stageAutomation(o, stage) || stage.UsageFailover) {
 			break
 		}
+		if err := s.againOnYolo(o, piece); err != nil {
+			return o, err
+		}
 		request, err := newChatID()
 		if err != nil {
 			return o, err
@@ -429,7 +599,7 @@ func (s *Service) recoverPipelineWorker(uid int64, id, key, session string, revi
 		s.wakeOutcomes()
 		return s.outcomeView(updated), nil
 	}
-	if moved || worker != nil {
+	if moved || worker != nil || named != "" {
 		return o, invalid("backup", "This stage has moved on since that card was drawn, so nothing was started. Look at the stage again before choosing.")
 	}
 	return o, invalid("backup", "There is no further configured backup for this stopped stage.")
@@ -460,6 +630,10 @@ func (s *Service) rebalanceStopped(ctx context.Context) {
 			if stage.Backup == nil {
 				continue
 			}
+			// Nothing can start while its machine is away, and what that machine can run is not judged: it is left until then.
+			if s.machineAway(o, piece) != "" {
+				continue
+			}
 			running := s.sessionRunning(o.OwnerID, piece.SessionID)
 			if !running {
 				s.endTried.Delete(piece.SessionID)
@@ -473,7 +647,7 @@ func (s *Service) rebalanceStopped(ctx context.Context) {
 				}
 				if status.UsageLimited() {
 					if stageAutomation(o, stage) && !stage.UsageFailover {
-						_, _ = s.recoverPipelineWorker(o.OwnerID, o.ID, piece.Key, piece.SessionID, o.Revision, nil, true)
+						_, _ = s.recoverPipelineWorker(o.OwnerID, o.ID, piece.Key, piece.SessionID, o.Revision, nil, "", true)
 					}
 					continue
 				}
@@ -481,12 +655,15 @@ func (s *Service) rebalanceStopped(ctx context.Context) {
 			if stage.Rebalanced {
 				continue
 			}
-			next, changed := s.balanceStage(o, stage)
+			next, changed := s.balanceStage(o, piece, stage)
 			if !changed || next.Balanced == "" {
 				continue
 			}
 			if _, err := s.chatPrincipal(o.OwnerID); err != nil {
 				continue
+			}
+			if s.againOnYolo(o, piece) != nil {
+				continue // left for the person, its session as it is
 			}
 			key, at, session := piece.Key, piece.Stage, piece.SessionID
 			if running {
@@ -532,7 +709,7 @@ func (s *Service) rebalanceStopped(ctx context.Context) {
 			}, ""); err != nil {
 				continue
 			}
-			s.audit(o.OwnerID, "gaffer-stage-rebalanced", map[string]any{"outcome": o.ID, "pipeline": key, "stage": stage.Label(), "from": stage.Tool, "to": next.Tool, "reason": next.Balanced})
+			s.audit(o.OwnerID, "gaffer-stage-rebalanced", map[string]any{"outcome": o.ID, "pipeline": key, "stage": stage.Label(), "from": stage.Tool, "to": next.Tool, "automatic": true, "reason": next.Balanced})
 		}
 	}
 }

@@ -200,6 +200,35 @@ try{
    expect(w.state.unexpected).toEqual([]);expect(w.errors).toEqual([])
   }finally{await w.context.close()}
  }
+ // In a project that does not allow YOLO the card's YOLO is off, with the reason; a chat already on it can go back to Ask me.
+ for(const [width,theme] of [[1440,'light'],[1440,'dark'],[390,'light'],[390,'dark']]){
+  const modes=[]
+  const w=await open(width,theme,f=>{
+   f.routes['/api/v2/folder-projects'].projects[0].noYolo=true
+   f.routes['/api/v2/terminal/machines'].machines[0].capabilities.yolo=true
+   f.routes[`/api/v2/terminal/sessions/${sid}/chat/approval-mode`]=request=>{modes.push(request.postDataJSON().mode);return{}}
+  }),page=w.page
+  try{
+   await page.getByRole('group',{name:'Home view',exact:true}).getByRole('button',{name:'List',exact:true}).click()
+   const resume=page.getByRole('region',{name:'Continue working',exact:true}),card=page.locator('.glance .session-card'),row=resume.getByRole('link',{name:/Export API · code/})
+   await row.focus()
+   const yolo=card.getByRole('group',{name:'Approvals'}).getByRole('button',{name:'YOLO',exact:true})
+   await expect(yolo).toBeDisabled()
+   await expect(yolo).toHaveAccessibleDescription('billing does not allow YOLO.')
+   await expect(card.getByText('billing does not allow YOLO.',{exact:true})).toBeVisible()
+   await page.screenshot({path:`${shots}/home-no-yolo-${width}-${theme}.png`,animations:'disabled'})
+   w.f.box.sessions[0].yolo=true
+   await page.reload()
+   await row.focus()
+   await expect(card.getByText('billing does not allow YOLO.',{exact:true})).toHaveCount(0)
+   await card.getByRole('group',{name:'Approvals'}).getByRole('button',{name:'Ask me',exact:true}).press('Enter')
+   await expect.poll(()=>modes).toEqual(['ask'])
+   // The button is now a YOLO that is off. It keeps the focus, and pressing it does nothing.
+   await expect(yolo).toBeDisabled();await expect(yolo).toBeFocused()
+   await page.keyboard.press('Enter');await expect(yolo).toBeVisible();expect(modes).toEqual(['ask'])
+   expect(w.state.unexpected).toEqual([]);expect(w.errors).toEqual([])
+  }finally{await w.context.close()}
+ }
  // Acting from Home: the decision's filled button opens the Factory page's confirmation, and confirming moves it on once.
  {
   const w=await open(1440),page=w.page
@@ -237,7 +266,7 @@ try{
    await expect(entries(page)).toHaveCount(6)
    await expect.poll(focused).toBe('Speed up the runner pool')
    // Mark seen: the next entry.
-   await entries(page).filter({hasText:'Billing tidy-up'}).getByRole('button',{name:'Mark Billing tidy-up as seen',exact:true}).click()
+   await entries(page).filter({hasText:'Billing tidy-up'}).getByRole('button',{name:'Mark seen: Billing tidy-up',exact:true}).click()
    await expect(entries(page)).toHaveCount(5)
    await expect.poll(focused).toBe('Release notes')
    // The last entry answered: the one before it.
@@ -677,7 +706,7 @@ try{
     expect(w.f.retries).toEqual([])
     // The backup is taken in place: one retry for the stopped session, no navigation.
     await backup.click()
-    await expect.poll(()=>w.f.retries).toEqual([{revision:5,stoppedSession:sid}])
+    await expect.poll(()=>w.f.retries).toEqual([{revision:5,stoppedSession:sid,backup:'OpenCode (paid/backup)'}])
     expect(new URL(page.url()).pathname).toBe('/')
    }finally{await w.context.close()}
   }
@@ -834,6 +863,31 @@ try{
   }finally{await w.context.close()}
  }
  console.log('ok - a pipeline that failed on a machine that is away waits for it, and offers Try again once it is back')
+// A later stage that could not start, its session let go: it waits as Failed with the reason, and is tried again from here.
+ for(const [width,theme] of [[1440,'light'],[390,'dark']]){
+  const note='The review stage was not started: That agent isn’t installed on that machine.'
+  const refused=f=>{
+   f.box.retried=[]
+   f.outcome.sessions.push({key:'h',title:'Payment reminders',prompt:'p',state:'unfollowed',note,updatedAt:now-70*MIN,stage:1,stages:[{kind:'code',tool:'opencode',model:'',state:'done',requestId:'r'},{kind:'review',tool:'claude',model:'',state:'pending',requestId:'r'}]})
+   f.routes[`/api/v2/gaffer/outcomes/${oid}/sessions/h/retry`]=request=>{f.box.retried.push(request.postDataJSON());Object.assign(f.outcome.sessions[4],{state:'waiting',note:'Waiting its turn.'});f.outcome.revision++;return f.outcome}
+  }
+  const w=await open(width,theme,refused),page=w.page
+  try{
+   const item=entries(page).filter({hasText:'Payment reminders'}),again=item.getByRole('button',{name:'Try again',exact:true})
+   await expect(entries(page)).toHaveCount(6)
+   await expect(item).toContainText('Failed');await expect(item).toContainText(note)
+   await expect(again).toBeVisible()
+   if(width<1000)expect((await again.boundingBox()).height).toBeGreaterThanOrEqual(44)
+   else await expect(head(page,'Waiting for you')).toContainText('2 failed')
+   expect(await noSideways(page)).toBe(true)
+   await page.screenshot({path:`${shots}/home-waiting-${width}-${theme}-refused.png`,fullPage:true})
+   await again.click()
+   await expect(entries(page)).toHaveCount(5)
+   expect(w.f.box.retried).toEqual([{revision:5}])
+   expect(w.state.unexpected).toEqual([]);expect(w.errors).toEqual([])
+  }finally{await w.context.close()}
+ }
+ console.log('ok - a later stage that could not start waits as Failed with its reason and Try again')
 // The four captures kept in docs/images/ui, at twice the pixel density and as the person sees the screen (not full page).
  // Saved only when REET_UI_SCREENSHOTS names a folder.
  if(process.env.REET_UI_SCREENSHOTS){

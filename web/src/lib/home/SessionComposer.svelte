@@ -14,7 +14,7 @@
   import { insertSkillPrompt } from '../skillPrompt'
   import { chatTrustText, machineModels, machineSkills, refreshMachineModels, structuredAgent, TerminalError, type FolderProject, type TerminalMachine } from '../terminal/api'
   import { cleanDraftOptions, draftOptionRules, ideaProblem, type StartPlace } from '../draftOptions'
-  import { vmChoice, type RunsSource } from '../vmHost'
+  import { vmChoice, yoloRule, type RunsSource } from '../vmHost'
   import RunsChoice from '../RunsChoice.svelte'
   import SlotPicker, { type SlotOption } from '../launch/SlotPicker.svelte'
   import type { DraftImage, SessionDraft } from '../sessionBoard'
@@ -22,13 +22,15 @@
   import FolderBrowser from './FolderBrowser.svelte'
   import SkillPromptPicker from './SkillPromptPicker.svelte'
   import { missingSkills } from '../terminal/skills'
+  import { isWorkOrder } from '../gafferOutcome'
+  import WorkOrderOffer from '../WorkOrderOffer.svelte'
   import PromptPicker from '../prompts/PromptPicker.svelte'
   import InlinePromptMenu from '../prompts/InlinePromptMenu.svelte'
   import { PromptMenu } from '../prompts/promptMenu.svelte'
   import type { TerminalPrompt } from '../terminal/api'
   import { suggestedAgent, suggestedOptions } from '../terminal/prompts'
 
-  let { draft = null, startNow = false, startCheck, projects, machines, profile, initialProject = '', initialPrompt = '', onsaved, onclose, onerror, onsignedout }: {
+  let { draft = null, startNow = false, startCheck, projects, machines, profile, initialProject = '', initialPrompt = '', onsaved, onclose, onerror, onsignedout, onworkorder }: {
     draft?: SessionDraft | null; projects: FolderProject[]; machines: TerminalMachine[]; profile: LaunchDefaults
     /** Refine an idea to start it: it leaves Idea behind, and saving hands it straight on to be started. */
     startNow?: boolean; startCheck?: (place: StartPlace) => string | null
@@ -37,6 +39,8 @@
     initialPrompt?: string; onsaved: (draft: SessionDraft) => void; onclose: () => void; onerror: (e: unknown) => void
     /** The sign-in has gone, as a read of the favourite models found out. */
     onsignedout?: (e: unknown) => void
+    /** A pasted work order goes to Factory's review; without this it is not offered. */
+    onworkorder?: (prompt: string, projectId: string) => void
   } = $props()
   const id = $props.id()
   let dialog: HTMLDialogElement, promptInput = $state<HTMLTextAreaElement>()
@@ -64,6 +68,8 @@
     }, 250)
     return () => { clearTimeout(timer); stop.abort() }
   })
+  // Images would not go with it, so none may be attached.
+  const offerOrder = $derived(!!onworkorder && !images.length && isWorkOrder(prompt))
   const lackingNamed = $derived(missingSkills(prompt, lacking))
   const lackingWhere = $derived(machine && tool ? `${machine.host} for ${toolName(tool)}` : '')
   const bytes = $derived(new TextEncoder().encode(prompt).length)
@@ -91,16 +97,22 @@
   const project = $derived(mode === 'project' ? projects.find(p => p.id === projectId) : undefined)
   // Where the item will run: in a fresh reet microVM unless the person says otherwise, wherever the machine offers one.
   let onMachine = $state(false), from = $state<RunsSource>('github')
-  const runs = $derived(vmChoice(machine, { repo: project?.origin || project?.remote || '', folder: !!project, project: project?.name }))
+  const runs = $derived(vmChoice(machine, { repo: project?.origin || project?.remote || '', folder: !!project, project: project?.name, agentIn: project }))
   const inVM = $derived(!!runs?.offer && (!onMachine || !!runs.only))
-  // A source that is off for this project is never the one saved.
-  const source = $derived(runs?.sources.find(s => s.id === from && !s.off) ? from : runs?.from ?? 'github')
+  // A source that is off for this project is never the one saved. When both are, it is the one that can come on: the folder
+  // copy for a project with no repository on GitHub.
+  const source = $derived(runs?.sources.find(s => s.id === from && !s.off) ? from : runs && !runs.offer && project && !(project.origin || project.remote) ? 'folder' : runs?.from ?? 'github')
   // An item saved for a VM stays one while this machine cannot say it offers one (offline, not yet read); only picking On the machine changes it.
   // A VM item moved to another machine is not kept for it: that machine is asked for a VM of its own, or the item runs on it.
-  const saveVM = $derived(inVM || !!draft?.vm && !onMachine && agentId === draft.agentId)
+  const saveVM = $derived(inVM || project?.isolation === 'vm' || !!draft?.vm && !onMachine && agentId === draft.agentId)
+  const vmCode = $derived(inVM || !draft?.vm ? source : draft.vmFrom)
   const freshRuns = () => { onMachine = false; from = 'github' }
   // An offline capability read must not turn an existing Gaffer plan into a terminal plan.
   const canPlanChat = $derived(!!structuredAgent(machine?.capabilities, tool) || !!draft?.chat && draft.agentId === agentId && draft.tool === tool)
+  // The project keeps agents to a worktree or a microVM, so this is no choice here.
+  const isolated = $derived(!!project?.isolation && !saveVM), freshTree = $derived(worktree || isolated)
+  // The project does not allow YOLO, so the item is saved on Ask me.
+  const yoloOff = $derived(yoloRule(project)), onYolo = $derived(yolo && !yoloOff)
   const rules = $derived(draftOptionRules({ tool, isRepo: !!project?.isRepo, canChat: canPlanChat, chat }))
   // Starting is only offered while the refined item could actually start; saving first would strand it half-done.
   const blocker = $derived(startNow && startCheck ? startCheck({ agentId, tool, projectId: mode === 'project' ? projectId : '', dir, imageCount: images.length, effort, chat: rules.chat }) : null)
@@ -296,7 +308,7 @@
   const promptContext = $derived({ project: project?.name, branch: project?.baseBranch || base || '', folder: project?.dir || dir || '', sessionTitle: title })
   function typedPrompt(event: Event) {
     const input = event.currentTarget as HTMLTextAreaElement
-    prompt = input.value
+    prompt = input.value; message = ''
     promptMenu.typed(input.value, input.selectionStart ?? input.value.length)
   }
   function pickPrompt(result: { prompt: TerminalPrompt; text: string; unresolved: string[] }) {
@@ -334,8 +346,8 @@
   async function save(event: SubmitEvent) {
     event.preventDefault(); if (busy || reading) return
     const why = mode === 'project' && !projectId ? 'Choose a project.' : !agentId ? 'Choose a machine.' : idea ? ideaProblem({ idea, title, prompt }) || (prompt.trim() ? validatePrompt(tool, prompt) : null) || validateModel(model) || (dir ? validateDir(dir) : null) : !prompt.trim() ? 'Describe what the agent should do.' : validatePrompt(tool, prompt) || validateModel(model) || (dir ? validateDir(dir) : null)
-    if (why) { message = why; return }
-    if (saveVM && (inVM ? source : draft?.vmFrom) === 'folder' && !(mode === 'project' && projectId)) { message = 'Copying a folder needs a project. Choose one, or choose Latest from GitHub.'; return }
+    if (why) { message = offerOrder && why === validatePrompt(tool, prompt) ? 'A work order is not a prompt, so it cannot be saved here. Choose Review the work order.' : why; return }
+    if (saveVM && vmCode === 'folder' && !(mode === 'project' && projectId)) { message = 'Copying a folder needs a project. Choose one, or choose Latest from GitHub.'; return }
     const retainedNativeEffort = !startNow && draft?.chat && rules.chat && draft.agentId === agentId && draft.tool === tool && draft.effort === effort
     if (effort && !efforts.includes(effort) && !retainedNativeEffort) { message = 'Choose an effort offered by this machine, or Agent default.'; return }
     if (blocker) { message = blocker; return }
@@ -343,7 +355,7 @@
     // The composer has no control for the source, so a saved Cline chat keeps its own; only a new item, or one whose machine, agent or chat choice changed, takes the account default.
     const provider = draft && draft.agentId === agentId && draft.tool === tool && draft.chat === true && rules.chat ? draft.provider ?? '' : launchSource(tool, rules.chat, machine?.capabilities, profile.defaultClineSource ?? '')
     try {
-      const saved = await saveDraft({ title: title.trim() || defaultTitle(prompt), prompt, idea, projectId: mode === 'project' ? projectId : '', agentId, dir, tool, model: model.trim(), effort, provider, ...cleanDraftOptions({ tool, isRepo: !!project?.isRepo, canChat: canPlanChat, chat, worktree, base, trust, yolo }), vm: saveVM, vmFrom: saveVM ? (inVM ? source : draft?.vmFrom) : undefined, images, version: draft?.version ?? 0 }, draft?.id, AbortSignal.timeout(20_000))
+      const saved = await saveDraft({ title: title.trim() || defaultTitle(prompt), prompt, idea, projectId: mode === 'project' ? projectId : '', agentId, dir, tool, model: model.trim(), effort, provider, ...cleanDraftOptions({ tool, isRepo: !!project?.isRepo, canChat: canPlanChat, chat, worktree: freshTree, base, trust, yolo: onYolo }), vm: saveVM, vmFrom: saveVM ? vmCode : undefined, images, version: draft?.version ?? 0 }, draft?.id, AbortSignal.timeout(20_000))
       onsaved(saved)
     } catch (e) { onerror(e); message = e instanceof TerminalError ? e.message : "Couldn't save this session. Your draft is still here." }
     finally { busy = false }
@@ -368,9 +380,10 @@
         <label class="field"><span>Session title <small>{idea ? 'Required if there’s no note' : 'Optional · suggested from your prompt'}</small></span><input aria-label="Session title" bind:value={title} oninput={() => titleTouched = true} maxlength="80" placeholder="A short name for this piece of work" /></label>
         <label class="field"><span>{idea ? 'Note' : 'Prompt'} <em>{idea ? 'Optional' : 'Required'}</em></span><textarea bind:this={promptInput} aria-label="Prompt" bind:value={prompt} rows="6" required={!idea} placeholder={idea ? 'A rough note is plenty. You can turn it into a full prompt later.' : 'What should the agent do? Include the context, the outcome you want, and anything it should keep in mind.'} oninput={typedPrompt} onkeydown={event => promptMenu.keys(event)} onblur={() => promptMenu.close(false)} onpaste={e => { const files = Array.from(e.clipboardData?.files ?? []); if (files.length) { e.preventDefault(); void attach(files) } }}></textarea></label>
         {#if promptMenu.trigger}<InlinePromptMenu inline bind:this={promptMenu.el} prompts={promptMenu.library?.prompts ?? []} skills={promptMenu.library?.skills ?? {}} query={promptMenu.trigger.query} context={promptContext} loading={promptMenu.loading} error={promptMenu.error} oninsert={pickPrompt} onclose={() => promptMenu.close(false)} />{/if}
+        {#if offerOrder}<div class="order"><WorkOrderOffer kept={!!draft} onreview={() => onworkorder?.(prompt, mode === 'project' ? projectId : '')} /></div>{/if}
         {#if lackingNamed.length && machine}<p class="hint missing-skills" role="status" data-missing-skills><span aria-hidden="true">!</span> {machine.host} does not have these skills for {toolName(tool)} yet: {lackingNamed.join(', ')}. The agent will not find them.</p>{/if}
         <div class="prompt-foot"><div class="prompt-actions"><label class="attach"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 5v14M5 12h14" /></svg>Attach images<input type="file" accept="image/png,image/jpeg,image/gif,image/webp" multiple disabled={reading} onchange={e => { void attach(Array.from(e.currentTarget.files ?? [])); e.currentTarget.value = '' }} /></label><button type="button" class="skill-add" bind:this={promptButton} aria-haspopup="dialog" aria-expanded={promptOpen} onclick={() => { promptMenu.close(false); promptOpen = true }}><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 5v14M5 12h14" /></svg>Use a prompt</button><button type="button" class="skill-add" bind:this={skillButton} aria-haspopup="listbox" aria-expanded={skillOpen} onclick={() => skillOpen = !skillOpen}><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 5v14M5 12h14" /></svg>Use a skill</button></div><span class="count" class:over={bytes > MAX_PROMPT_BYTES}>{bytes.toLocaleString()} / {MAX_PROMPT_BYTES.toLocaleString('en-GB')} bytes</span></div>
-        {#if images.length}<div class="images">{#each images as image, i}<div class="image"><img src={image.data} alt={image.name} /><span>{image.name}</span><button type="button" aria-label={`Remove ${image.name}`} onclick={() => images = images.filter((_, index) => index !== i)}><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 6l12 12M18 6L6 18" /></svg></button></div>{/each}</div>{/if}
+        {#if images.length}<div class="images">{#each images as image, i}<div class="image"><img src={image.data} alt={image.name} /><span>{image.name}</span><button type="button" aria-label={`Remove ${image.name}`} onclick={() => { images = images.filter((_, index) => index !== i); message = '' }}><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 6l12 12M18 6L6 18" /></svg></button></div>{/each}</div>{/if}
         <div class="section-title">Where should it work?</div>
         <div class="mode" role="group" aria-label="Session location"><button type="button" class:on={mode === 'project'} onclick={() => changeMode('project')}>In a project</button><button type="button" class:on={mode === 'folder'} onclick={() => changeMode('folder')}>Machine & folder</button></div>
         {#if mode === 'project'}
@@ -390,14 +403,14 @@
         <div class="section-title">How should it run?</div>
         <div class="options">
           <RunsChoice {id} choice={runs} host={machine?.host ?? ''} {onMachine} from={source} onchange={next => { onMachine = next.onMachine; from = next.from }} />
-          <div class="field"><span>Approvals</span><div class="mode" role="group" aria-label="Approvals"><button type="button" class:on={!yolo} aria-pressed={!yolo} onclick={() => yolo = false}>Ask me</button><button type="button" class:on={yolo} aria-pressed={yolo} onclick={() => yolo = true}>YOLO</button></div></div>
+          <div class="field"><span>Approvals</span><div class="mode" role="group" aria-label="Approvals"><button type="button" class:on={!onYolo} aria-pressed={!onYolo} onclick={() => yolo = false}>Ask me</button><button type="button" class:on={onYolo} aria-pressed={onYolo} disabled={!!yoloOff} aria-describedby={yoloOff ? `${id}-yolo-off` : undefined} onclick={() => yolo = true}>YOLO</button></div>{#if yoloOff}<p class="hint" id={`${id}-yolo-off`}>{yoloOff}</p>{/if}</div>
           {#if rules.showChat}<div class="field"><span>Opens in</span><div class="mode" role="group" aria-label="Opens in"><button use:gafferTooltip type="button" class:on={chat} aria-pressed={chat} onclick={() => chat = true}>Chat</button><button type="button" class:on={!chat} aria-pressed={!chat} onclick={() => chat = false}>{toolName(tool)} TUI</button></div></div>{/if}
-          {#if rules.showWorktree}<label class="check"><input type="checkbox" bind:checked={worktree} /> Start in a fresh worktree</label>
-            {#if worktree}<label class="field"><span>Base branch <small>Optional · leave empty for the default</small></span><input aria-label="Base branch" bind:value={base} placeholder="main" maxlength="200" /></label>{/if}{/if}
+          {#if rules.showWorktree}<label class="check"><input type="checkbox" bind:checked={() => freshTree, v => { worktree = v }} disabled={isolated} /> Start in a fresh worktree{#if isolated} <small>This project requires it</small>{/if}</label>
+            {#if freshTree}<label class="field"><span>Base branch <small>Optional · leave empty for the default</small></span><input aria-label="Base branch" bind:value={base} placeholder="main" maxlength="200" /></label>{/if}{/if}
           {#if rules.showTrust}<label class="check"><input type="checkbox" bind:checked={trust} /> {chatTrustText(tool)}</label>{/if}
         </div>
         {#if rules.chat && !structuredAgent(machine?.capabilities, tool)}<p class="hint">Gaffer is saved for this plan. Reconnect or update this machine before starting it.</p>{/if}
-        {#if yolo}<p class="hint yolo-hint" role="note">YOLO is saved as a plan only. You’ll be asked to confirm, with the account and machine checks, when you start it.</p>{/if}
+        {#if onYolo}<p class="hint yolo-hint" role="note">YOLO is saved as a plan only. You’ll be asked to confirm, with the account and machine checks, when you start it.</p>{/if}
         {#if startNow}<p class="hint">Starting saves this to your backlog first, so nothing is lost if the session can’t start.</p>
         {:else}<p class="hint">{machine && !machine.ready ? 'This machine is offline. You can save now and start when it reconnects.' : 'Saving to the backlog keeps everything ready for later.'}</p>{/if}
       </fieldset>
@@ -422,7 +435,7 @@
 </dialog>
 
 <style>
-  dialog { width: min(760px, calc(100vw - 32px)); max-height: calc(100dvh - 32px); overflow: hidden; padding: 0; border: 1px solid var(--line-strong); border-radius: 16px; background: var(--card); color: var(--ink); box-shadow: 0 24px 100px color-mix(in srgb, var(--ink) 18%, transparent); }
+  dialog { width: min(760px, calc(100vw - 32px)); max-height: calc(100dvh - 32px); overflow: hidden; padding: 0; border: 1px solid var(--line-strong); border-radius: 16px; background: var(--card); color: var(--ink); box-shadow: 0 24px 100px var(--scrim); }
   dialog[open] { display: grid; grid-template-rows: minmax(0, 1fr); }
   dialog::backdrop { background: var(--scrim); backdrop-filter: blur(3px); }
   /* Only the fields scroll. The frame and the form take the same height, so no second scrollbar appears on the dialog. */
@@ -440,16 +453,17 @@
   .field em { font-size: 14px; font-style: normal; font-weight: 400; color: var(--muted); margin-left: 8px; }
   input, textarea, select { width: 100%; box-sizing: border-box; font-size: 14px; font-weight: 400; color: var(--ink); }
   textarea { resize: vertical; min-height: 130px; line-height: 1.65; }
+  .order { margin-bottom: 8px; } /* the foot below is pulled up by as much, over the button */
   .prompt-foot { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-top: -8px; color: var(--muted); font-size: 14px; font-variant-numeric: tabular-nums; }
   .prompt-foot .count { font-variant-numeric: tabular-nums; }
   .prompt-actions { display: flex; align-items: center; gap: 16px; flex-wrap: wrap; min-width: 0; }
   .skill-add { display: inline-flex; align-items: center; gap: 6px; border: 0; background: none; padding: 8px 0; color: var(--accent-text); font: 600 14px var(--sans); cursor: pointer; }
   .skill-add svg, .attach svg { width: 14px; height: 14px; flex: none; }
   .skill-add:hover { text-decoration: underline; }
-  .skill-add:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+  .skill-add:focus-visible { outline: 2px solid var(--focus); outline-offset: 3px; }
   .attach { position: relative; display: inline-flex; align-items: center; gap: 6px; padding: 8px 0; color: var(--accent-text); font-weight: 600; cursor: pointer; }
   .attach input { position: absolute; width: 100%; height: 100%; inset: 0; opacity: 0; cursor: pointer; }
-  .attach:focus-within { outline: 2px solid var(--accent); outline-offset: 3px; }
+  .attach:focus-within { outline: 2px solid var(--focus); outline-offset: 3px; }
   .images { display: flex; gap: 8px; margin-top: 12px; flex-wrap: wrap; }
   .image { display: flex; align-items: center; gap: 8px; border: 1px solid var(--line); border-radius: 8px; padding: 4px; font-size: 14px; max-width: 220px; }
   .image img { width: 38px; height: 38px; object-fit: cover; border-radius: 4px; }
@@ -460,6 +474,7 @@
   .mode { display: inline-flex; align-self: flex-start; border: 1px solid var(--line); border-radius: 8px; padding: 3px; background: var(--bg-sunk); margin-bottom: 16px; }
   .mode button { padding: 8px 12px; border: 1px solid transparent; border-radius: 6px; background: transparent; color: var(--muted); font: 500 14px var(--sans); cursor: pointer; }
   .mode button.on { background: var(--card); color: var(--ink); border-color: var(--line); box-shadow: 0 1px 3px color-mix(in srgb, var(--ink) 6%, transparent); }
+  .mode button[disabled] { opacity: .55; cursor: default; }
   .location { font-size: 14px; color: var(--muted); overflow-wrap: anywhere; margin-top: -8px; }
   .location span { color: var(--line-strong); padding: 0 6px; }
   .folder { display: flex; gap: 8px; }
@@ -470,7 +485,7 @@
   .picker .value { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .picker .chev { flex: none; display: inline-flex; align-items: center; color: var(--muted); }
   .picker .chev svg { width: 14px; height: 14px; }
-  .hint { font-size: 14px; color: var(--muted); margin: 0; line-height: 1.6; }
+  .hint { font-size: 14px; font-weight: 400; color: var(--muted); margin: 0; line-height: 1.6; }
   .missing-skills { color: var(--warn); }
   .idea-toggle { display: flex; align-items: flex-start; gap: 8px; margin-bottom: 16px; padding: 12px 16px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg-sunk); font-size: 14px; cursor: pointer; }
   .idea-toggle input { width: auto; margin-top: 3px; }
@@ -488,4 +503,5 @@
   .discard, .blocked { margin-bottom: 16px; background: var(--card); }.discard div { display: flex; gap: 8px; margin-top: 8px; }
   .over { color: var(--bad); }
   @media (max-width: 650px) { input, textarea, select, .picker { font-size: 16px; } header, .body, footer { padding: 16px; } h2 { font-size: 23px; } .settings { grid-template-columns: 1fr; gap: 0; } .field small { display: block; margin: 2px 0 0; } footer > span { display: none; } footer { justify-content: flex-end; } .skill-add { min-height: 44px; } }
+  @media (pointer: coarse) { .mode button, .picker, .skill-add, .attach { min-height: 44px; } }
 </style>

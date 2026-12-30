@@ -201,3 +201,23 @@ func TestWorkReportPrintsLiveStatusesPerPipeline(t *testing.T) {
 		t.Fatal("no live statuses differ from none")
 	}
 }
+
+func TestWorkReportSaysWhoADeliveryWaitsFor(t *testing.T) {
+	for until, want := range map[int64]string{0: "\n### Waiting for the person\n", 1: "\n### Waiting for GitHub's checks\n"} {
+		got := WorkReport(store.GafferOutcome{ID: "x", Sessions: []store.GafferOutcomeSession{{Title: "Part", State: "delivery_review", GafferUntil: until}}}, WorkReportOptions{})
+		if strings.Count(got, "\n### Waiting") != 1 || !strings.Contains(got, want) {
+			t.Fatalf("until %d:\n%s", until, got)
+		}
+	}
+}
+
+func TestWorkReportSaysAMergeHasWaitedLong(t *testing.T) {
+	piece := store.GafferOutcomeSession{Title: "Part", State: "starting", Note: "Ready to merge. Waiting for the check “deploy” to finish."}
+	for since, want := range map[int64]int{0: 0, 1: 1} {
+		piece.MergeHeldSince = since
+		got := WorkReport(store.GafferOutcome{ID: "x", Sessions: []store.GafferOutcomeSession{piece}}, WorkReportOptions{})
+		if strings.Count(got, "\n### Waiting for the person\nMerge waiting for more than an hour. Waiting for the check “deploy” to finish.\n") != want {
+			t.Fatalf("since %d:\n%s", since, got)
+		}
+	}
+}

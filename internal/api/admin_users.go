@@ -4,6 +4,7 @@ import (
 	"errors"
 	"net/http"
 	"strconv"
+	"time"
 
 	"github.com/eyupio/reet.sh/internal/auth"
 	"github.com/eyupio/reet.sh/internal/mail"
@@ -17,7 +18,7 @@ func (s *server) adminUsers(w http.ResponseWriter, r *http.Request) {
 	}
 	users, err := s.st.ListUsersMeta()
 	if err != nil {
-		writeErr(w, 500, err.Error())
+		writeFault(w, "could not read the accounts", err)
 		return
 	}
 	writeJSON(w, 200, map[string]any{"users": users})
@@ -26,7 +27,7 @@ func (s *server) adminUsers(w http.ResponseWriter, r *http.Request) {
 func (s *server) adminTarget(w http.ResponseWriter, r *http.Request, id int64) (store.User, bool) {
 	target, ok, err := s.st.UserByID(id)
 	if err != nil {
-		writeErr(w, 500, err.Error())
+		writeFault(w, "could not read that account", err)
 		return store.User{}, false
 	}
 	if !ok {
@@ -67,6 +68,7 @@ func (s *server) adminUserUpdate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	actor := s.currentUser(r)
+	// Everything is checked before anything is saved, and both are saved together.
 	if in.Role != nil {
 		role := *in.Role
 		if role == "owner" {
@@ -82,27 +84,27 @@ func (s *server) adminUserUpdate(w http.ResponseWriter, r *http.Request) {
 			writeErr(w, 403, "only the owner can make an admin")
 			return
 		}
-		if err := s.st.UpdateUserRole(target.ID, role); err != nil {
-			writeErr(w, 500, err.Error())
-			return
+	}
+	disabling := in.Disabled != nil && *in.Disabled
+	if disabling {
+		s.stopStarts(target.ID, accountStopWait) // before, as their microVMs cannot be ended afterwards
+	}
+	ended, err := s.st.UpdateUserAccess(target.ID, in.Role, in.Disabled)
+	if err != nil {
+		writeFault(w, "could not change that account", err)
+		return
+	}
+	if in.Role != nil {
+		s.event(actor.ID, eventSource(r), "user-role", "", map[string]any{"name": target.Name, "email": target.Email, "role": *in.Role})
+		if *in.Role == "viewer" && !disabling {
+			s.stopStarts(target.ID, accountStopWait) // after, so that no other start comes; a viewer's microVMs can still be ended
 		}
-		s.event(actor.ID, eventSource(r), "user-role", "", map[string]any{"name": target.Name, "email": target.Email, "role": role})
 	}
 	if in.Disabled != nil {
-		if *in.Disabled {
-			s.stopStarts(target.ID, accountStopWait) // before, as their microVMs cannot be ended afterwards
-		}
-		if err := s.st.SetUserDisabled(target.ID, *in.Disabled); err != nil {
-			writeErr(w, 500, err.Error())
-			return
-		}
-		if *in.Disabled {
-			// Their open terminals are bound to the sessions being ended.
-			ids, _ := s.st.UserSessionIDs(target.ID)
-			_ = s.st.DeleteUserSessions(target.ID)
-			_ = s.st.RevokeUserTokens(target.ID)
+		if disabling {
+			// Their open terminals are bound to the sessions that ended.
 			s.cutTokenMachines(target.ID)
-			s.endSessions(ids)
+			s.endSessions(ended)
 			s.stopStarts(target.ID, 0) // One may have come meanwhile, and would wait for an answer that nobody can give.
 		}
 		s.event(actor.ID, eventSource(r), "user-disable", "", map[string]any{"name": target.Name, "email": target.Email, "disabled": *in.Disabled})
@@ -129,7 +131,7 @@ func (s *server) adminUserDelete(w http.ResponseWriter, r *http.Request) {
 	ids, _ := s.st.UserSessionIDs(target.ID)
 	machines, _ := s.st.SyncAgentsWithVMsFor(target.ID)
 	if err := s.st.DeleteUser(target.ID); err != nil {
-		writeErr(w, 500, err.Error())
+		writeFault(w, "could not delete that account", err)
 		return
 	}
 	s.endSessions(ids)
@@ -179,12 +181,14 @@ func (s *server) adminUserReset(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 500, "could not reset the password")
 		return
 	}
-	if err := s.st.SetUserPassword(target.ID, hash); err != nil {
-		writeErr(w, 500, err.Error())
+	ended, err := s.st.SetUserPassword(target.ID, hash)
+	if err != nil {
+		writeFault(w, "could not reset the password", err)
 		return
 	}
-	_ = s.st.RevokeUserTokens(target.ID)
 	s.cutTokenMachines(target.ID)
+	s.endSessions(ended)
+	s.emitPasswordChanged(target, time.Now())
 	s.eventRequest(r, "user-reset", "", map[string]any{"name": target.Name, "email": target.Email, "emailed": false})
 	writeJSON(w, 200, map[string]any{"password": password})
 }
@@ -205,7 +209,7 @@ func (s *server) adminUserRevoke(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := s.st.RevokeUserTokens(target.ID); err != nil {
-		writeErr(w, 500, err.Error())
+		writeFault(w, "could not revoke that account's tokens", err)
 		return
 	}
 	s.cutTokenMachines(target.ID)

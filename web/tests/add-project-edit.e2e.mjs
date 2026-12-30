@@ -48,7 +48,7 @@ try {
   await d.getByRole('combobox', {name:'Default thinking'}).selectOption('high')
   // Someone else saved a non-effort agent and a model of their own.
   version = 4
-  current = saved({version:4, defaultTool:'opencode', defaultModel:'gpt-5-codex', defaultEffort:'', worktreeDefault:'no', starterPrompt:'Read the README first'})
+  current = saved({version:4, defaultTool:'opencode', defaultModel:'gpt-5-codex', defaultEffort:'', worktreeDefault:'no', isolation:'worktree', starterPrompt:'Read the README first'})
   await d.getByRole('button', {name:'Save changes'}).click()
   await expect(d.getByRole('status')).toHaveText('Someone changed this project. Reload it, then try again.')
   // The stale version is never sent again: Save waits for the latest version.
@@ -61,6 +61,7 @@ try {
   await expect(d.getByRole('button', {name:/^Default model:/})).toContainText('gpt-5-codex')
   await expect(d.getByRole('combobox', {name:'Default thinking'})).toHaveCount(0)
   await expect(d.getByRole('combobox', {name:'Worktree for each session'})).toHaveValue('no')
+  await expect(d.getByRole('combobox', {name:'Where agents may work'})).toHaveValue('worktree')
   const mine = d.getByRole('region', {name:'Your changes'})
   await expect(mine).toContainText('Name: reet two')
   await expect(mine).toContainText('Default agent: Cline')
@@ -77,6 +78,155 @@ try {
   await expect(page.getByRole('status').filter({hasText:'Sorted.'})).toHaveText('Sorted. reet two saved.')
   expect(patches.map(p => p.match)).toEqual(['"3"', '"4"'])
   expect(patches[1].body).toEqual({name:'reet two', defaultTool:'cline', defaultModel:'openai/gpt-5', defaultEffort:'high'})
+  expect(errors).toEqual([])
+  await context.close()
+ }
+
+ // Where agents may work is its own choice on a saved repository: sent alone, explained where it is refused, and
+ // read back when the form is opened again.
+ if (run('where agents may work')) {
+  let current = saved({starterPrompt:''})
+  const patches = []
+  let answer = 'refuse'
+  const routes = {'/api/v2/folder-projects/fp1': request => {
+   if (request.method() === 'GET') return current
+   const body = request.postDataJSON()
+   patches.push(body)
+   if (answer === 'refuse') return {status:422, json:{error:'Only a git repository can have worktrees, so agents here cannot be kept to one.', code:'isolation_needs_git', field:'isolation'}}
+   current = saved({...current, ...body, version:current.version + 1, starterPrompt:''})
+   return current
+  }}
+  const {context,page,errors} = await open({query:'?edit=fp1', routes})
+  await page.getByRole('button', {name:'Edit', exact:true}).click()
+  const where = () => dialog(page).getByRole('combobox', {name:'Where agents may work'})
+  await expect(where()).toHaveValue('')
+  await expect(where()).toHaveAccessibleDescription(/not a security boundary/)
+  await where().selectOption('worktree')
+  const box = await where().boundingBox()
+  expect(box.x + box.width).toBeLessThanOrEqual(page.viewportSize().width)
+  await dialog(page).getByRole('button', {name:'Save changes'}).click()
+  await expect(dialog(page).getByRole('status')).toContainText('Only a git repository can have worktrees')
+  await expect(where()).toBeFocused()
+  answer = 'save'
+  await dialog(page).getByRole('button', {name:'Save changes'}).click()
+  await expect(page.getByRole('status').filter({hasText:'Sorted.'})).toHaveText('Sorted. reet saved.')
+  expect(patches).toEqual([{isolation:'worktree'}, {isolation:'worktree'}])
+  await page.getByRole('button', {name:'Edit', exact:true}).click()
+  await expect(where()).toHaveValue('worktree')
+  if (process.env.REET_UI_SCREENSHOTS) {
+   await where().scrollIntoViewIfNeeded()
+   await page.screenshot({path:`${process.env.REET_UI_SCREENSHOTS}/isolation.png`})
+  }
+  // Kept to microVMs, on a machine that cannot run one: it can be saved, and says that nothing can start until then.
+  await expect(dialog(page).getByText(/No agent can start in this project yet/)).toHaveCount(0)
+  await where().selectOption('vm')
+  await expect(where()).toHaveAccessibleDescription(/No agent starts on the machine itself/)
+  await expect(dialog(page).getByText(/No agent can start in this project yet\. .*microVM/)).toBeVisible()
+  if (process.env.REET_UI_SCREENSHOTS) await page.screenshot({path:`${process.env.REET_UI_SCREENSHOTS}/isolation-vm.png`})
+  await dialog(page).getByRole('button', {name:'Save changes'}).click()
+  await expect.poll(() => patches.at(-1)).toEqual({isolation:'vm'})
+  // (The browser reports the refused save itself.)
+  expect(errors.filter(e => !e.includes('422'))).toEqual([])
+  await context.close()
+ }
+
+ // No YOLO in this project: ticking it puts Approvals on Ask me and says why, and it is sent with the default it clears.
+ // Unticked again before a save, nothing has changed. Desktop light and a 390 px phone in dark.
+ if (run('no YOLO in this project')) {
+  for (const view of [{width:1440, theme:'light', touch:false}, {width:390, height:844, theme:'dark', touch:true}]) {
+   let current = saved({starterPrompt:'', defaultYolo:true})
+   const patches = []
+   const routes = {'/api/v2/folder-projects/fp1': request => {
+    if (request.method() === 'GET') return current
+    const body = request.postDataJSON()
+    patches.push(body)
+    // Someone else turned the setting on while this form was open.
+    if (body.defaultYolo && current.noYolo) return {status:422, json:{error:'This project does not allow YOLO, so its sessions cannot open with it. Choose Ask me under Approvals.', code:'yolo_conflict', field:'defaultYolo'}}
+    if (request.headers()['if-match'] !== `"${current.version}"`) return refuse(409, 'project_changed', 'Someone changed this project. Reload it, then try again.')
+    current = saved({...current, ...body, version:current.version + 1})
+    return current
+   }}
+   const {context,page,errors} = await open({query:`?edit=fp1&theme=${view.theme}`, routes, ...view})
+   const d = dialog(page)
+   const box = d.getByRole('checkbox', {name:'No YOLO in this project'})
+   const approvals = d.getByRole('combobox', {name:'Approvals'}), yolo = approvals.locator('option', {hasText:'YOLO'})
+   const more = d.locator('summary', {hasText:'More defaults'})
+   const edit = async () => { await page.getByRole('button', {name:'Edit', exact:true}).click(); await expect(d).toBeVisible() }
+   const save = () => d.getByRole('button', {name:'Save changes'}).click()
+   const shot = async (el, name) => { if (process.env.REET_UI_SCREENSHOTS) { await el.scrollIntoViewIfNeeded(); await page.screenshot({path:`${process.env.REET_UI_SCREENSHOTS}/no-yolo-${name}-${view.width}-${view.theme}.png`}) } }
+   await edit()
+   await expect(box).not.toBeChecked()
+   await expect(box).toHaveAccessibleDescription(/in its worktrees and microVMs too\..*Let Codex decide mode.*not covered\./)
+   if (view.touch) expect((await d.locator('label.check', {hasText:'No YOLO in this project'}).boundingBox()).height).toBeGreaterThanOrEqual(44)
+   await more.click()
+   await expect(approvals.locator('option:checked')).toHaveText(/^YOLO/)
+   await box.check()
+   await expect(approvals.locator('option:checked')).toHaveText(/^Ask me/)
+   await expect(yolo).toBeDisabled()
+   await expect(approvals).toBeEnabled()
+   await expect(approvals).toHaveAccessibleDescription('YOLO is off while No YOLO in this project is on.')
+   await expect(d.getByText('Sessions in this project open with YOLO selected.')).toHaveCount(0)
+   await shot(box, 'setting')
+   await shot(d.getByText('YOLO is off while No YOLO in this project is on.'), 'approvals')
+   // Unticked: the saved default is as it was.
+   await box.uncheck()
+   await expect(approvals.locator('option:checked')).toHaveText(/^YOLO/)
+   await expect(yolo).toBeEnabled()
+   await save()
+   await expect(d.getByRole('status')).toHaveText('Nothing has changed.')
+   await box.check()
+   await save()
+   await expect(page.getByRole('status').filter({hasText:'Sorted.'})).toHaveText('Sorted. reet saved.')
+   expect(patches).toEqual([{defaultYolo:false, noYolo:true}])
+   // Read back, and turned off alone: that leaves the default on Ask me.
+   await edit()
+   await expect(box).toBeChecked()
+   await box.uncheck()
+   await save()
+   await expect.poll(() => patches.length).toBe(2)
+   expect(patches[1]).toEqual({noYolo:false})
+   await expect(d).toHaveCount(0)
+   // The setting turned on by someone else meanwhile: the refusal of a YOLO default opens the fold at Approvals.
+   await edit()
+   await more.click()
+   await approvals.selectOption({label:'YOLO: run without asking'})
+   await d.getByRole('textbox', {name:/^Name/}).fill('reet two')
+   await more.click()
+   current = saved({...current, noYolo:true, version:current.version + 1})
+   await save()
+   await expect(d.getByRole('status')).toHaveText('This project does not allow YOLO, so its sessions cannot open with it. Choose Ask me under Approvals.')
+   await expect(approvals).toBeFocused()
+   await approvals.selectOption({label:'Ask me before each command or edit'})
+   await save()
+   await d.getByRole('button', {name:'Load the latest version'}).click()
+   await expect(box).toBeChecked()
+   // The person's own change of it is listed, and used again, like any other.
+   await box.uncheck()
+   current = saved({...current, version:current.version + 1})
+   await save()
+   await d.getByRole('button', {name:'Load the latest version'}).click()
+   await expect(box).toBeChecked()
+   const mine = d.getByRole('region', {name:'Your changes'})
+   await expect(mine).toContainText('No YOLO in this project: Off')
+   await mine.getByRole('button', {name:'Use my changes again'}).click()
+   await expect(box).not.toBeChecked()
+   await save()
+   await expect(d).toHaveCount(0)
+   expect(patches.at(-1)).toEqual({noYolo:false})
+   // (The browser reports the refused saves itself.)
+   expect(errors.filter(e => !/4(09|22)/.test(e))).toEqual([])
+   await context.close()
+  }
+  // A new project can have it from the start, in a folder that is no repository too.
+  const {context,page,errors,box} = await open()
+  await page.getByRole('button', {name:'Add a project', exact:true}).click()
+  const d = dialog(page)
+  await folderField(page).fill(`${HOME}/notes`)
+  await d.getByRole('checkbox', {name:'No YOLO in this project'}).check()
+  if (process.env.REET_UI_SCREENSHOTS) await page.screenshot({path:`${process.env.REET_UI_SCREENSHOTS}/no-yolo-add.png`})
+  await d.getByRole('button', {name:'Add project'}).click()
+  await expect.poll(() => box.writes.length).toBe(1)
+  expect(box.writes[0].body).toEqual({host:'a1', dir:`${HOME}/notes`, isRepo:false, worktreeDefault:'inherit', noYolo:true})
   expect(errors).toEqual([])
   await context.close()
  }
@@ -314,9 +464,15 @@ try {
    }
    await d.getByText('This loosens what a delivery is held to').scrollIntoViewIfNeeded()
    await page.screenshot({path:`${process.env.REET_UI_SCREENSHOTS ?? '/tmp'}/project-policy-${view.width}-${view.theme}.png`})
+   await d.locator('summary', {hasText:'GitHub issues'}).click()
+   const issues = d.getByRole('textbox', {name:'Show issues with this label'})
+   await expect(issues).toHaveValue('')
+   await issues.fill(' reet ')
+   await d.getByText('One project can show issues at a time.').scrollIntoViewIfNeeded()
+   await page.screenshot({path:`${process.env.REET_UI_SCREENSHOTS ?? '/tmp'}/project-issues-${view.width}-${view.theme}.png`})
    await d.getByRole('button', {name:'Save changes'}).click()
    await expect(page.getByRole('status').filter({hasText:'Sorted.'})).toHaveText('Sorted. reet saved.')
-   expect(patches).toEqual([{deliveryPolicy:{requiredChecks:'test\nlint', allowOpenThreads:true}}])
+   expect(patches).toEqual([{deliveryPolicy:{requiredChecks:'test\nlint', allowOpenThreads:true}, issueLabel:'reet'}])
    expect(errors).toEqual([])
    await context.close()
   }

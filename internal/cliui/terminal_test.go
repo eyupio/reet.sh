@@ -117,7 +117,10 @@ func TestRealHomeSearchReturnsSelectionWithTerminalReleased(t *testing.T) {
 		err  error
 	}
 	done := make(chan result, 1)
-	go func() { args, err := Choose(context.Background(), slave, slave, "fixture"); done <- result{args, err} }()
+	go func() {
+		args, err := NewHome("fixture", nil).Choose(context.Background(), slave, slave)
+		done <- result{args, err}
+	}()
 	terminalUntil(t, chunks, "Doctor")
 	if _, err = master.Write([]byte("/version\r")); err != nil {
 		t.Fatal(err)

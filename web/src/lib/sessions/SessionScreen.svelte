@@ -10,10 +10,10 @@
   import { loadMachineState, getYoloSetting, type SyncState, type YoloSetting } from '../api'
   import { copyText } from '../clipboard'
   import WorktreeDialog from '../WorktreeDialog.svelte'
-  import { fleetCards, stateWord, type FleetCard } from '../home'
+  import { fleetCards, stateWord, unreportedStatus, type FleetCard } from '../home'
   import { HELD_SENTENCE, STOPPED_LINE, heldWork, sessionStatus, stoppedWaiting } from '../sessionStatus'
   import type { RunMember } from '../projects'
-  import { vmEndWarning } from '../vmHost'
+  import { vmEndWarning, yoloRule } from '../vmHost'
   import { chatWay, headerMeta, offlineSentence, switchModeState, switchWhy, terminalWay, worktreeTargetOf } from '../sessions'
   import { toolName } from '../agentLaunch'
   import { usageUpdateNote } from '../chatUsage'
@@ -187,17 +187,20 @@
     }
   })
 
-  const host = $derived(machines.find(m => m.agentId === session.agentId)?.host || health.find(m => m.agentId === session.agentId)?.host || 'Unavailable machine')
+  const listed = $derived(machines.find(m => m.agentId === session.agentId))
+  const host = $derived(listed?.host || health.find(m => m.agentId === session.agentId)?.host || 'Unavailable machine')
   const reported = $derived(health.find(m => m.agentId === session.agentId))
   // The fleet strip's own figures for this machine: its reporting state and its skills line.
   const card = $derived.by<FleetCard | undefined>(() => {
     const entry: MachineHealth = reported ?? { agentId: session.agentId, host, state: '' }
     return sync ? fleetCards([entry], sessions, sync, now)[0] : reported ? fleetCards([entry], sessions, { environments: [] }, now)[0] : undefined
   })
-  const status = $derived(reported ? card?.status : undefined)
+  const status = $derived(reported ? card?.status : unreportedStatus(listed))
   const skills = $derived(sync === undefined ? undefined : sync === null ? null : card?.skills ?? null)
-  const away = $derived(!starting && status === 'offline')
-  const project = $derived(projects?.find(p => p.id === session.projectId)?.name ?? '')
+  // A destroyed VM's session is over: what it says is final, not last known.
+  const away = $derived(!starting && status === 'offline' && !listed?.gone)
+  const folderProject = $derived(projects?.find(p => p.id === session.projectId))
+  const project = $derived(folderProject?.name ?? '')
   // The pane's connection, read from its data-connection-state: while it is down the pill says so instead of the session's
   // state ("Running" would claim a live terminal the person cannot reach).
   let stage = $state<HTMLElement>(), connection = $state('')
@@ -223,7 +226,7 @@
   const live = $derived(!terminalClosed(session.state))
 
   // Approvals: a structured chat can switch between asking for every card and YOLO, which answers each one itself (for Codex, only in the modes that ask the person, not in "Let Codex decide").
-  // The account setting, the machine's acceptance and the agent's reviewed option are the same gates as a launch.
+  // The account setting, the project's, the machine's acceptance and the agent's reviewed option are the same gates as a launch.
   let approvalMode = $state<ApprovalMode>('ask'), modeFor = ''
   let yoloSetting = $state<YoloSetting | null | undefined>(undefined)
   let yoloOpen = $state(false), modeBusy = $state(false)
@@ -233,6 +236,7 @@
   const switchGates = $derived<YoloGate[]>([
     { label: 'Your account allows YOLO', ok: yoloSetting?.allowed === true,
       detail: yoloSetting?.allowed === true ? (yoloSetting.changedBy ? `set by ${yoloSetting.changedBy}` : 'set by an owner') : yoloSetting === null ? 'Couldn’t read the account setting. Reload the page and try again.' : yoloSetting ? 'An owner or admin can allow YOLO for this account in Settings.' : 'Reading the account setting…' },
+    ...(folderProject?.noYolo ? [{ label: `${folderProject.name} allows YOLO`, ok: false, detail: yoloRule(folderProject) }] : []),
     { label: `${host} accepts YOLO sessions`, ok: !!machineCaps?.yolo,
       detail: machineCaps?.yolo ? 'checked a moment ago' : `${host} doesn't accept YOLO sessions.` },
     { label: 'This agent has an option reet can use', ok: agentTakesYolo,
@@ -460,7 +464,7 @@
       <div class="identity-row">
       <a class="back" href="/sessions" aria-label="Back to sessions"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M15 5l-7 7 7 7" /></svg></a>
       <div class="heading">
-        <h2 class="title" title={session.title}>{session.title}</h2>
+        <h1 class="title" title={session.title}>{session.title}</h1>
         {#if factory}<a class="factory-mark" href={factory.key ? `/factory#pipeline-${factory.outcomeId}-${factory.key}` : '/factory'} title={`Part of a Factory pipeline: ${factory.pipeline}. Outcome: ${factory.objective}`}>{factoryBadge(factory)}</a>{/if}{#if sessionAgent(factory, session)}{@const agent = sessionAgent(factory, session)!}<span class="control-mark"><AgentControl name={agent.name} client={agent.client} /></span>{/if}
         <p class="sub">{headerMeta(view === 'terminal' && chatView ? { ...session, model: '' } : session, starting ? undefined : session.createdAt, now, host)}</p>
         <p class="location">{[project, host].filter(Boolean).join(' · ')}</p>
@@ -686,7 +690,7 @@
   /* A phone or tablet terminal has no corner for the floating Ask Gaffer circle (it would sit on the agent's prompt), so the header carries it. */
   .gaffer-entry { display: none; align-items: center; justify-content: center; width: 44px; height: 44px; flex: none; padding: 0; border: 1px solid transparent; border-radius: 50%; background: none; cursor: pointer; }
   .gaffer-entry:hover { background: var(--tint); }
-  .gaffer-entry:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .gaffer-entry:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
   @media (max-width: 767px), (pointer: coarse) { .gaffer-entry { display: inline-flex; } }
   .compact-label { display: none; }
   .danger-zone { padding: 14px; border: 1px solid color-mix(in srgb, var(--bad) 35%, var(--line)); border-radius: 12px; background: color-mix(in srgb, var(--bad) 5%, transparent); }
@@ -882,5 +886,5 @@
   .factory-mark { flex: none; font-size: 14px; font-weight: 600; color: var(--accent-text); border: 1px solid var(--accent); border-radius: 6px; padding: 1px 8px; text-decoration: none; white-space: nowrap; }
   .factory-mark:hover { background: var(--tint); }
   .control-mark { display: flex; flex: none; min-width: 0; }
-  .factory-mark:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .factory-mark:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 </style>

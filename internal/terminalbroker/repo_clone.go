@@ -27,6 +27,9 @@ func (b *Broker) CloneRepo(ctx context.Context, uid int64, agent string, req ter
 	if err != nil {
 		return terminalproto.RepoCloneResult{}, err
 	}
+	if !b.mayChange(uid) {
+		return terminalproto.RepoCloneResult{}, ErrReadOnly
+	}
 	if !caps.RepoClone {
 		return terminalproto.RepoCloneResult{}, ErrRepoCloneUnsupported
 	}

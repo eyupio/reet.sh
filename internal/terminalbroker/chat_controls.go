@@ -43,6 +43,16 @@ func (b *Broker) ChatControl(ctx context.Context, uid int64, session string, in 
 	if len(in.Text) > terminalproto.MaxChatPromptBytes && !caps.Capabilities.ACPLongPrompt {
 		return terminalproto.ACPControlResult{}, ErrACPLongPromptUnsupported
 	}
+	if in.Action == "steer" {
+		err := b.settleYoloRecheck(ctx, uid, session, messageNotSent)
+		if errors.Is(err, ErrACPBusy) {
+			// From a steer that error leaves open whether the agent has the message, and here it does not.
+			err = &ProjectNoYoloError{Sentence: "reet is still opening this chat again, so " + messageNotSent + ". Try again.", Unread: true}
+		}
+		if err != nil {
+			return terminalproto.ACPControlResult{}, err
+		}
+	}
 	reply, err := p.callWithin(ctx, terminalproto.Message{RequestID: ID(), SessionID: session, Body: &in}, chatCallTimeout)
 	if err != nil {
 		b.forgetLostSet(log, uid, session, in, err)

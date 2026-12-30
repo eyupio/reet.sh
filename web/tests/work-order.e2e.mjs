@@ -42,17 +42,17 @@ const second={key:'b',title:'Export UI',prompt:'p',state:'following',note:'The r
 const steerText=`---\nreet: work-order/1\ncontinues: ${oid}\n---\n\n## Send back: Export API / code\n\nThe permission check is missing.\n\n## Tell: Export UI\n\nUse the existing CSV writer in internal/export; do not add a dependency.\n`
 const steering=[{kind:'sendBack',pipelineKey:'a',pipelineTitle:'Export API',stage:'code',stageInHand:'code',stageIndex:0,text:'The permission check is missing.',line:6},{kind:'tell',pipelineKey:'b',pipelineTitle:'Export UI',stage:'',stageInHand:'review',stageIndex:1,text:'Use the existing CSV writer in internal/export; do not add a dependency.',line:10}]
 const steerWithPipeline=steerText+'\n## Pipeline: Export endpoint\n\nAdd the endpoint.\n'
-function fixture({machines=everyAgent,reportsProject=true,withOutcome=false,crew=savedCrew,crewFails=false,accountsFail=false,two=false}={}){
+function fixture({machines=everyAgent,reportsProject=true,withOutcome=false,crew=savedCrew,crewFails=false,accountsFail=false,two=false,isolation=undefined,noYolo=false,onYolo=noYolo,yoloSetting={allowed:true,changedBy:'owner@example.test'}}={}){
   const box={checks:[],approved:[],added:[],others:[],options:[],revision:3,finished:false,calls:[],refuse:{}}
-  const outcome=two?{...running,images:['/home/dev/launch-uploads/ledger.png'],sessions:[...running.sessions,second]}:running
+  const outcome=two?{...running,images:['/home/dev/launch-uploads/ledger.png'],sessions:[...running.sessions,second]}:onYolo?{...running,yolo:true}:running
   // The outcome once pipelines were added to it. `others` are somebody else's, added just before.
   const added=()=>({...outcome,revision:4,sessions:[...outcome.sessions,...box.others,...box.added.at(-1).sessions.map((s,n)=>({key:'bcd'[n+(two?1:0)],title:s.title,prompt:s.prompt,state:'waiting',note:'Waiting its turn.',updatedAt:now,stage:0,stages:[]}))]})
   const routes={
     '/api/v2/gaffer/providers':{providers:[provider],presets:[],available:true,canUseLocal:true,maxProviders:12},
     '/api/v2/gaffer/crew':crewFails?{status:500,json:{error:'The crew could not be read.'}}:{crew,saved:true,tiers:['light','standard','heavy'],defaults:{}},
     '/api/v2/gaffer/pathways':{pathways:[{id:'pw1',name:'Careful review',description:'',enabled:true,stages:[{kind:'code'},{kind:'review'}],createdAt:now,updatedAt:now},{id:'pw2',name:'Old way',description:'',enabled:false,stages:[{kind:'code'}],createdAt:now,updatedAt:now}]},
-    '/api/v2/folder-projects':{projects:reportsProject?[folder('p-billing','billing'),folder('p-reports','reports-api')]:[folder('p-billing','billing')],savedWaiting:0},
-    '/api/v2/settings/yolo':{allowed:true,changedBy:'owner@example.test'},
+    '/api/v2/folder-projects':{projects:reportsProject?[folder('p-billing','billing'),{...folder('p-reports','reports-api'),...(isolation?{isolation,origin:'acme/reports-api'}:{}),...(noYolo?{noYolo}:{})}]:[folder('p-billing','billing')],savedWaiting:0},
+    '/api/v2/settings/yolo':yoloSetting,
     '/api/v2/machines/a1/models':r=>{const tool=new URL(r.url()).searchParams.get('tool');return {tool,state:'listed',models:[{id:'opus',provider:''},{id:`${tool}-model`,provider:''}],more:false,source:'cli',version:'1',fetchedAt:now,checkedAt:now,reason:'',sentence:''}},
     '/api/v2/machines/a1/accounts':accountsFail?{status:500,json:{error:'The sign-ins could not be read.'}}:{state:'read',sentence:'',planLimits:false,checkedAt:now,accounts:[]},
     '/api/v2/gaffer/goals':()=>({goals:[],readAt:now}),
@@ -71,6 +71,8 @@ function fixture({machines=everyAgent,reportsProject=true,withOutcome=false,crew
       if(text.includes('pathway: Newer way'))return{...empty,order:{...order,pathway:'Newer way'},projectId:'p-reports',pathwayId:'pw9'}
       if(text.includes('> codex > opencode'))return{...empty,order:crewedOrder,projectId:'p-reports'}
       if(text.includes(', merge'))return{...empty,order:{...order,sessions:[{...order.sessions[0],stages:[...order.sessions[0].stages,{kind:'merge'}]}]},projectId:'p-reports'}
+      if(text.includes('after: Export API')||text.includes('after: Gone')){const {crew:_,...rest}=order;return{...empty,order:{...rest,objective:'',project:undefined,continues:oid,sessions:[{...order.sessions[0],after:text.includes('after: Gone')?'Gone':'Export API'}]}}}
+      if(text.includes('after: Export endpoint'))return{...empty,order:{...order,sessions:[...order.sessions,{...order.sessions[0],title:'Export docs',after:'Export endpoint'}]},projectId:'p-reports'}
       if(text.includes('crew: light=claude'))return{...empty,order:{...order,crew:{light:{tool:'claude'}}},projectId:'p-reports'}
       // The parser clears the objective of a continuation, and refuses crew with it.
       // A project: line is resolved as the server resolves it, for a continuation too.
@@ -87,7 +89,7 @@ function fixture({machines=everyAgent,reportsProject=true,withOutcome=false,crew
     },
     // `revision` moves as a running outcome's does; `finished` is the outcome finishing while the person reads.
     [`/api/v2/gaffer/outcomes/${'f'.repeat(32)}`]:{...running,id:'f'.repeat(32),objective:'Tidy the billing page'},
-    [`/api/v2/gaffer/outcomes/${oid}`]:()=>two?{...outcome,revision:box.revision+box.calls.length}:{...running,revision:box.revision,sessions:running.sessions.map(piece=>box.finished?{...piece,state:'done'}:piece)},
+    [`/api/v2/gaffer/outcomes/${oid}`]:()=>two?{...outcome,revision:box.revision+box.calls.length}:{...outcome,revision:box.revision,sessions:running.sessions.map(piece=>box.finished?{...piece,state:'done'}:piece)},
     // Tell and Send back as the Factory page's own buttons send them; `refuse` answers one as the server does once its pipeline moved.
     ...Object.fromEntries(['a','b'].flatMap(key=>['tell','back'].map(kind=>[`/api/v2/gaffer/outcomes/${oid}/sessions/${key}/${kind}`,r=>{const body=r.postDataJSON();box.calls.push({kind,key,body});const no=box.refuse[`${key}/${kind}`];return no?{status:409,json:{error:no}}:kind==='tell'?{message:{id:'m1',state:'queued'}}:{...outcome,revision:box.revision+box.calls.length}}]))),
     [`/api/v2/gaffer/outcomes/${oid}/sessions`]:r=>{box.calls.push({kind:'add',body:r.postDataJSON()});box.added.push(r.postDataJSON());return added()},
@@ -572,6 +574,32 @@ try{
     }finally{await w.context.close()}
   }
   console.log('ok - an outcome that finished meanwhile is not added to')
+  // Nothing is added to a run on YOLO in a project that does not allow it, and the dialog says why.
+  {
+    const {f,w,page,dialog:first}=await open(1440,'light',{withOutcome:true,noYolo:true})
+    try{
+      await paste(first,continuing)
+      await first.getByRole('button',{name:'Read the work order',exact:true}).click()
+      const dialog=page.getByRole('region',{name:'Add to an outcome',exact:true})
+      await expect(dialog.getByText('reports-api does not allow YOLO, and this run is on it. Put the run on Ask me, then add them.',{exact:true})).toBeVisible()
+      await expect(dialog.getByRole('button',{name:'Approve and add',exact:true})).toBeDisabled()
+      expect(f.box.added).toEqual([]);expect(w.errors).toEqual([])
+    }finally{await w.context.close()}
+  }
+  console.log('ok - nothing is added to a run on YOLO in a project that does not allow it')
+  // The same while Allow YOLO is off in Settings. A setting that could not be read is not off: the server answers for it.
+  for(const [setting,off] of [[{allowed:false},true],[{status:500,json:{error:'could not read the YOLO setting'}},false]]){
+    const {f,w,page,dialog:first}=await open(1440,'light',{withOutcome:true,onYolo:true,yoloSetting:setting})
+    try{
+      await paste(first,continuing)
+      await first.getByRole('button',{name:'Read the work order',exact:true}).click()
+      const dialog=page.getByRole('region',{name:'Add to an outcome',exact:true}),go=dialog.getByRole('button',{name:'Approve and add',exact:true}),why=dialog.getByText('YOLO is turned off in Settings, and this run is on it. Put the run on Ask me, then add them.',{exact:true})
+      if(off){await expect(why).toBeVisible();await expect(go).toBeDisabled()}else{await expect(go).toBeEnabled();await expect(why).toHaveCount(0)}
+      expect(f.box.added).toEqual([])
+      if(off)expect(w.errors).toEqual([])
+    }finally{await w.context.close()}
+  }
+  console.log('ok - nothing is added to a run on YOLO while Settings has it off')
   // Back from adding puts the person's own project, agent and effort back, and the dialog is a new outcome again.
   {
     const {w,page,dialog}=await open(1440,'light',{withOutcome:true})
@@ -1171,6 +1199,36 @@ try{
         await expect(dialog.getByRole('radiogroup',{name:'Runs',exact:true})).toHaveCount(0)
       }finally{await w.context.close()}
     }
+    // A project that keeps its agents to microVMs: the order's review says that they are used, and approves for them. On a
+    // machine that cannot run one, a new outcome is held with the reason, and a word to work already running is not.
+    {
+      const vm=[{...everyAgent[0],capabilities:{...everyAgent[0].capabilities,vmMake:true,vmEnd:true,vmHost:{maxVMs:2,cpus:2,memoryMiB:4096,diskGiB:20,signIns:['GH_TOKEN']}}}]
+      const {f,w,dialog}=await open(1440,'light',{isolation:'vm',machines:vm})
+      try{
+        await paste(dialog,example)
+        await readFull(dialog)
+        const runs=dialog.getByRole('radiogroup',{name:'Runs',exact:true})
+        await expect(runs.getByRole('radio',{name:'In a reet microVM',exact:true})).toBeChecked()
+        await expect(runs.getByRole('radio',{name:'On the machine',exact:true})).toHaveCount(0)
+        await dialog.getByRole('button',{name:'Review 1 pipeline',exact:true}).click()
+        await dialog.getByRole('button',{name:/^Approve and start/}).click()
+        await expect.poll(()=>f.box.approved.length).toBe(1)
+        expect(f.box.approved[0]).toMatchObject({eachInVm:true})
+      }finally{await w.context.close()}
+      const off=await open(1440,'light',{isolation:'vm'})
+      try{
+        await paste(off.dialog,example)
+        await readFull(off.dialog)
+        await expect(off.dialog.getByText(/reports-api only lets agents work in a microVM\. workshop cannot run a reet microVM from here/).first()).toBeVisible()
+        await expect(off.dialog.getByRole('button',{name:'Review 1 pipeline',exact:true})).toBeDisabled()
+      }finally{await off.w.context.close()}
+      const tell=await open(1440,'light',{isolation:'vm',withOutcome:true,two:true})
+      try{
+        await paste(tell.dialog,steerText)
+        await tell.dialog.getByRole('button',{name:'Read the work order',exact:true}).click()
+        await expect(tell.page.getByRole('button',{name:'Approve 2 actions',exact:true})).toBeEnabled()
+      }finally{await tell.w.context.close()}
+    }
     const added=[]
     for(const edit of [false,true]){
       const {f,w,page,dialog:first}=await open(1440,'light',{withOutcome:true})
@@ -1208,8 +1266,8 @@ try{
       // A saved “Gaffer decides” shows as chosen without opening anything.
       await expect(dialog.getByRole('radiogroup',{name:'When a stage stops',exact:true}).getByRole('radio',{name:'Gaffer decides',exact:true})).toBeChecked()
       const merge=dialog.getByRole('radiogroup',{name:'Merge',exact:true})
-      await expect(merge.getByRole('radio',{name:'Wait for me',exact:true})).toBeChecked()
-      await merge.getByRole('radio',{name:'By itself when green',exact:true}).check()
+      // YOLO brought the merge with it: the run goes to merged unless that is changed here.
+      await expect(merge.getByRole('radio',{name:'By itself when green',exact:true})).toBeChecked()
       await dialog.getByRole('button',{name:'Change limits, reports and trust',exact:true}).click()
       await page.keyboard.press('Escape')
       await expect(drawer).toBeHidden()
@@ -1245,7 +1303,7 @@ try{
       await merge.getByRole('radio',{name:'By itself when green',exact:true}).check()
       await dialog.getByRole('button',{name:/^Approve and start/}).click()
       await expect.poll(()=>f.box.approved.length).toBe(1)
-      expect(f.box.approved[0]).toMatchObject({yolo:true,automation:true,trust:false,autoMerge:true,maxReviews:7})
+      expect(f.box.approved[0]).toMatchObject({yolo:true,automation:true,trust:false,autoMerge:true,yoloMerge:true,maxReviews:7})
       expect(w.errors).toEqual([])
     }finally{await w.context.close()}
   }
@@ -1273,6 +1331,68 @@ try{
     }finally{await w.context.close()}
   }
   console.log('ok - the sheet steps aside, saying why')
+  // What an after: line asks for is on the sheet, in the person's hands, at Confirm, and in what is sent.
+  for(const [width,theme] of [[1440,'light'],[390,'dark']]){
+    const {f,w,page,dialog}=await open(width,theme)
+    try{
+      await paste(dialog,example+'\n## Pipeline: Export docs\n\nafter: Export endpoint\n\nWrite the docs.\n')
+      await dialog.getByRole('button',{name:'Read the work order',exact:true}).click()
+      const starts=dialog.getByRole('combobox',{name:'When pipeline 2 starts',exact:true})
+      await expect(starts.locator('option:checked')).toHaveText('After “Export endpoint”')
+      if(width<500)await targets(page)
+      await dialogFits(page)
+      await page.screenshot({path:`${sheetShots}/after-${width}-${theme}.png`})
+      await dialog.getByRole('button',{name:'Review 2 pipelines',exact:true}).click()
+      await expect(dialog.getByText('Starts after “Export endpoint” is done.',{exact:true})).toBeVisible()
+      await dialog.getByRole('button',{name:/^Approve and start/}).click()
+      await expect.poll(()=>f.box.approved.length).toBe(1)
+      expect(f.box.approved[0].sessions.map(one=>one.after??'')).toEqual(['','Export endpoint'])
+      expect(w.errors).toEqual([])
+    }finally{await w.context.close()}
+  }
+  // The plan check of pipelines added to an outcome in microVMs is of that outcome's place, not the machine's own agents.
+  {
+    const {f,w,page,dialog}=await open(1440,'light',{machines:noCodex,crew:{...savedCrew,heavy:{tool:'codex'}}})
+    try{
+      const checked=[],{crew:_,...uncrewed}=order
+      f.routes['/api/v2/gaffer/work-orders/check']={order:{...uncrewed,objective:'',project:undefined,continues:oid,pathway:'Careful review'},problems:[],projectId:'',pathwayId:'pw1',notes:[]}
+      f.routes[`/api/v2/gaffer/outcomes/${oid}`]={...running,eachInVm:true}
+      await page.route('**/api/v2/gaffer/outcomes/check',route=>{checked.push(route.request().postDataJSON());return route.fulfill({json:{pipelines:[]}})})
+      await paste(dialog,continuing)
+      await dialog.getByRole('button',{name:'Read the work order',exact:true}).click()
+      await expect.poll(()=>checked.length).toBeGreaterThan(0)
+      expect(checked.every(body=>body.eachInVm===true)).toBe(true)
+      // Nor does an agent only the machine lacks hold the add.
+      const form=page.getByRole('region',{name:'Add to an outcome',exact:true})
+      await expect(form.locator('.assignment').last()).toContainText('Check · Codex is not on workshop itself, and reet has not checked the microVM.')
+      await form.getByRole('button',{name:'Approve and add',exact:true}).click()
+      await expect.poll(()=>f.box.added.length).toBe(1)
+      expect(w.errors).toEqual([])
+    }finally{await w.context.close()}
+  }
+  // Adding, it may wait for a pipeline that is running. The plan check knows none of those, so it is not told; the add is.
+  {
+    const {f,w,page,dialog}=await open(1440,'light')
+    try{
+      const checked=[]
+      await page.route('**/api/v2/gaffer/outcomes/check',route=>{checked.push(route.request().postDataJSON());return route.fulfill({json:{pipelines:[]}})})
+      // One that went between the check and the dialog's own read of the outcome is refused, not started at once.
+      await paste(dialog,continuing.replace('stages: ','after: Gone\nstages: '))
+      await dialog.getByRole('button',{name:'Read the work order',exact:true}).click()
+      await expect(dialog.getByText('“Export endpoint” starts after “Gone”, which is no longer in this outcome. Correct its after: line, or remove it.')).toBeVisible()
+      await paste(dialog,continuing.replace('stages: ','after: Export API\nstages: '))
+      await dialog.getByRole('button',{name:'Read the work order',exact:true}).click()
+      const form=page.getByRole('region',{name:'Add to an outcome',exact:true})
+      await expect(form.getByRole('combobox',{name:'When pipeline 1 starts',exact:true}).locator('option:checked')).toHaveText('After “Export API”')
+      await expect.poll(()=>checked.length).toBeGreaterThan(0)
+      expect(checked.flatMap(body=>body.sessions).filter(one=>'after' in one)).toEqual([])
+      await form.getByRole('button',{name:'Approve and add',exact:true}).click()
+      await expect.poll(()=>f.box.added.length).toBe(1)
+      expect(f.box.added[0].sessions[0].after).toBe('Export API')
+      expect(w.errors).toEqual([])
+    }finally{await w.context.close()}
+  }
+  console.log('ok - what a pipeline starts after is on the sheet and sent')
   // A pathway the work order names is on the sheet by name, with its stages.
   {
     const {f,w,dialog}=await open(1440,'light')
@@ -1287,8 +1407,10 @@ try{
       await panel.getByLabel('Agent',{exact:true}).selectOption('claude')
       await expect(dialog.getByRole('button',{name:'Review 1 pipeline',exact:true})).toBeDisabled()
       await panel.getByRole('button',{name:'Apply to 2 stages'}).click()
-      await expect(dialog.locator('.assignment')).toHaveText([/Claude Code/,/Claude Code/])
+      await expect(dialog.locator('.assignment')).toHaveText([/Claude Code/,/Claude Code/,/Verify/]) // its criteria add the third, which is not the pathway's to assign
       await dialog.getByRole('button',{name:'Undo',exact:true}).click()
+      await dialog.locator('.assignment').last().getByRole('button').click()
+      await expect(dialog.getByText('Your criteria add this stage. It runs on your saved crew for its tier, or on this outcome’s agent where none is saved.',{exact:true})).toBeVisible()
       await dialog.getByRole('button',{name:'Review 1 pipeline',exact:true}).click()
       await dialog.getByRole('button',{name:/^Approve and start/}).click()
       await expect.poll(()=>f.box.approved.length).toBe(1)

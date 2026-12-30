@@ -104,5 +104,14 @@ try {
     await expect(page.getByText('Only an owner or admin can change the schedule.', { exact: true })).toBeVisible()
     await context.close()
   }
+  // A sign-in that ends while the page is open leads to the sign-in screen, not to a button that does nothing.
+  {
+    const f = fixture(), out = { status: 401, json: { error: 'Sign in again.' } }
+    const { context, page } = await openWorkspace(browser, { width: 1024, routes: { ...f.routes, '/api/v2/maintenance/worktrees': () => out } })
+    await page.goto(`${base}/account/maintenance`)
+    await page.getByRole('group', { name: 'Clean up worktrees automatically' }).getByRole('checkbox').click()
+    await expect(page.getByRole('heading', { name: /Sign in/ })).toBeVisible()
+    await context.close()
+  }
   console.log('account-maintenance: ok')
 } finally { await browser.close() }

@@ -13,6 +13,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/eyupio/reet.sh/internal/quote"
 )
 
 type runner func(context.Context, string, ...string) (string, error)
@@ -40,21 +42,12 @@ func unitPath() (string, error) {
 	}
 	return "", fmt.Errorf("native services support Linux systemd and macOS launchd")
 }
-func systemdQuote(v string) string {
-	v = strings.ReplaceAll(v, "%", "%%")
-	v = strings.ReplaceAll(v, "$", "$$")
-	return strconv.Quote(v)
-}
-func xmlEscape(v string) string {
-	r := strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;", "\"", "&quot;", "'", "&apos;")
-	return r.Replace(v)
-}
 func nativeUnit(d *deployment, state string) string {
 	config := filepath.Join(state, "deployment.json")
 	if runtime.GOOS == "darwin" {
-		return `<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd"><plist version="1.0"><dict><key>Label</key><string>sh.reet.server</string><key>ProgramArguments</key><array><string>` + xmlEscape(d.Binary) + `</string><string>serve</string><string>--config</string><string>` + xmlEscape(config) + `</string></array><key>RunAtLoad</key><true/><key>KeepAlive</key><true/><key>StandardOutPath</key><string>` + xmlEscape(filepath.Join(state, "server.log")) + `</string><key>StandardErrorPath</key><string>` + xmlEscape(filepath.Join(state, "server.log")) + `</string></dict></plist>`
+		return `<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd"><plist version="1.0"><dict><key>Label</key><string>sh.reet.server</string><key>ProgramArguments</key><array><string>` + quote.XML(d.Binary) + `</string><string>serve</string><string>--config</string><string>` + quote.XML(config) + `</string></array><key>RunAtLoad</key><true/><key>KeepAlive</key><true/><key>StandardOutPath</key><string>` + quote.XML(filepath.Join(state, "server.log")) + `</string><key>StandardErrorPath</key><string>` + quote.XML(filepath.Join(state, "server.log")) + `</string></dict></plist>`
 	}
-	return "[Unit]\nDescription=reet personal skills server\nAfter=network.target\n\n[Service]\nType=simple\nExecStart=" + systemdQuote(d.Binary) + " serve --config " + systemdQuote(config) + "\nRestart=on-failure\nRestartSec=5\nUMask=0077\n\n[Install]\nWantedBy=default.target\n"
+	return "[Unit]\nDescription=reet personal skills server\nAfter=network.target\n\n[Service]\nType=simple\nExecStart=" + quote.Systemd(d.Binary) + " serve --config " + quote.Systemd(config) + "\nRestart=on-failure\nRestartSec=5\nUMask=0077\n\n[Install]\nWantedBy=default.target\n"
 }
 func (a *App) native(ctx context.Context, action string) (string, error) {
 	if runtime.GOOS == "linux" {

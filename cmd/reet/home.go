@@ -14,7 +14,9 @@ import (
 	"strings"
 	"syscall"
 
+	"github.com/eyupio/reet.sh/internal/clientconfig"
 	"github.com/eyupio/reet.sh/internal/cliui"
+	"github.com/eyupio/reet.sh/internal/scan"
 )
 
 const homeReturnEnv = "REET_RETURN_HOME"
@@ -71,6 +73,12 @@ type homeActions struct {
 	pause  func(int) (bool, error)
 }
 
+// machineStatus is what home says about this machine.
+func machineStatus() cliui.Status {
+	good, text, next := scan.HomeStatus(scan.AgentConfigPath())
+	return cliui.Status{Good: good, Text: text, Next: next}
+}
+
 func homeLoop(a homeActions, initial []string, resumed *homeResult) (int, error) {
 	if resumed != nil {
 		quit, err := a.pause(resumed.Code)
@@ -108,8 +116,9 @@ func runHome(initial []string, resumed *homeResult) (int, error) {
 		return 1, err
 	}
 	ctx := context.Background()
+	home := cliui.NewHome(version, machineStatus)
 	return homeLoop(homeActions{
-		choose: func() ([]string, error) { return cliui.Choose(ctx, os.Stdin, os.Stdout, version) },
+		choose: func() ([]string, error) { return home.Choose(ctx, os.Stdin, os.Stdout) },
 		// A resumed upgrade re-executed inside the frame its first half opened.
 		pause: func(code int) (bool, error) {
 			defer cliui.LeaveFrame(os.Stdout)
@@ -121,7 +130,7 @@ func runHome(initial []string, resumed *homeResult) (int, error) {
 			// run under the output view. Neither leaves reet for the shell's
 			// scrollback.
 			label := strings.Join(append([]string{"reet"}, args...), " ")
-			if ownsTerminal(args) {
+			inTerminal := func() (homeRun, error) {
 				cliui.EnterFrame(os.Stdout, label)
 				defer cliui.LeaveFrame(os.Stdout)
 				code, err := runHomeSelection(path, args, func(args []string) int { return runHomeCommand(ctx, path, args) }, reexecBinary)
@@ -131,11 +140,17 @@ func runHome(initial []string, resumed *homeResult) (int, error) {
 				quit, err := cliui.Pause(ctx, os.Stdin, os.Stdout, code)
 				return homeRun{code: code, quit: quit}, err
 			}
-			code, quit, err := cliui.RunOutput(ctx, os.Stdin, os.Stdout, label, func(ctx context.Context, out io.Writer) (int, error) {
+			if ownsTerminal(args) {
+				return inTerminal()
+			}
+			code, quit, again, err := cliui.RunOutput(ctx, os.Stdin, os.Stdout, label, mayAsk(args), func(ctx context.Context, out io.Writer) (int, error) {
 				return runHomeCaptured(ctx, path, args, out), nil
 			})
 			if err != nil {
 				return homeRun{}, err
+			}
+			if again {
+				return inTerminal()
 			}
 			return homeRun{code: code, quit: quit}, nil
 		},
@@ -163,26 +178,82 @@ func ownsTerminal(args []string) bool {
 	if len(args) == 0 {
 		return true
 	}
+	if slices.Contains(args, "--help") || slices.Contains(args, "-h") {
+		return false // help never prompts, and the output view scrolls
+	}
 	action := ""
 	if len(args) > 1 && !strings.HasPrefix(args[1], "-") {
 		action = args[1]
 	}
 	switch args[0] {
-	case "configure", "install", "init", "upgrade", "update", "serve":
+	case "scan", "doctor":
+		return mayAsk(args) && connectionMissing(args)
+	case "configure", "install", "init", "upgrade", "update", "serve", "healthcheck":
 		return true
 	case "terminal":
 		return action == "start" || action == "restart"
 	case "setup":
-		return action == "profile" || action == "restore" || action == "rollback"
+		// Reading a profile asks nothing.
+		return action == "profile" && !(len(args) > 2 && (args[2] == "list" || args[2] == "show")) || action == "restore" || action == "rollback" ||
+			(action == "verify" || action == "backup" && !slices.Contains(args, "--preview")) && !passphraseInFile(args)
 	case "backup":
 		return action == "restore" || action == "open" || action == "escrow" ||
 			action == "unescrow" || action == "keygen"
 	case "branches":
 		return action == "prune"
 	case "agent":
-		return action == "enroll"
+		if len(args) > 2 && (action == "vm" && (args[2] == "setup" || args[2] == "signin") || action == "terminal" && args[2] == "setup") {
+			return true
+		}
+		return action == "enroll" || action == "skill" && slices.Contains(args, "--upload") && !slices.Contains(args, "--yes")
 	}
 	return false
+}
+
+// mayAsk is whether a command that reports can also ask for a server or a token. Whether it has to is sometimes only
+// known once the controller has answered, so its output offers to run it again where it can.
+func mayAsk(args []string) bool {
+	return (args[0] == "scan" || args[0] == "doctor") && !structuredArgs(args) && !slices.Contains(args, "--dry-run") &&
+		!slices.Contains(args, "--help") && !slices.Contains(args, "-h")
+}
+
+// connectionMissing is whether scan or doctor would ask for a server or a token before anything else. An enrolled
+// machine is not asked for a personal token, which it does not need.
+func connectionMissing(args []string) bool {
+	found := clientconfig.Discover(argValue(args, "server"), "", argValue(args, "env-file"))
+	server, token := found.Server != "", found.TokenFrom != "" || argValue(args, "token") != ""
+	if args[0] == "doctor" && os.Getenv("REET_CONTROLLER_URL") != "" {
+		server, token = true, token || os.Getenv("REET_CONTROLLER_TOKEN") != ""
+	}
+	if !token {
+		config := argValue(args, "agent-config")
+		if config == "" {
+			config = scan.AgentConfigPath()
+		}
+		return !scan.Enrolled(config)
+	}
+	return !server
+}
+
+// argValue is the value given to a flag, as --name value or --name=value.
+func argValue(args []string, name string) string {
+	for i, arg := range args {
+		flag, value, given := strings.Cut(arg, "=")
+		if flag != "--"+name && flag != "-"+name {
+			continue
+		}
+		if !given && i+1 < len(args) {
+			value = args[i+1]
+		}
+		return value
+	}
+	return ""
+}
+
+// passphraseInFile is whether a setup command is told which file holds its passphrase, so it asks for none.
+func passphraseInFile(args []string) bool {
+	file := argValue(args, "password-file")
+	return file != "" && file != "-"
 }
 
 // The launcher is fully stopped before the child starts. Inheriting the real

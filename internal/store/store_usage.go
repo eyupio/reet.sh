@@ -150,6 +150,7 @@ func (s *Store) migrateUsageEvents() error {
 		tool TEXT NOT NULL, model TEXT NOT NULL, structured INTEGER NOT NULL, at INTEGER NOT NULL,
 		input_tokens INTEGER NOT NULL, output_tokens INTEGER NOT NULL, cached_tokens INTEGER NOT NULL);
 	CREATE INDEX IF NOT EXISTS terminal_usage_events_when ON terminal_usage_events(user_id, at);
+	CREATE INDEX IF NOT EXISTS terminal_usage_events_session ON terminal_usage_events(user_id, session_id);
 	CREATE TABLE IF NOT EXISTS terminal_usage_sessions(
 		user_id INTEGER NOT NULL, session_id TEXT NOT NULL, title TEXT NOT NULL, host TEXT NOT NULL,
 		project_id TEXT, updated_at INTEGER NOT NULL, PRIMARY KEY(user_id, session_id));

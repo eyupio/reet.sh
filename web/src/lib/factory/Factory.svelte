@@ -40,6 +40,7 @@
   import { addOnYoloWhy, askMeInstead, askMeNote, couldNotStart, factoryItems, inSection, machineOf, uncertain, unwatched, sectionSummary, yoloOwners as yoloOwnersOf, type FactoryItem, type FactorySection } from './factoryList'
   import { yoloRule } from '../vmHost'
   import { pipelineStart } from './pipelineStart'
+  import { dropForm } from '../startBack.svelte'
   import { readSections, writeSections } from './sectionMemory'
 
   // onread hands each fresh read to the app shell, whose bell would otherwise read the same outcomes and goals again.
@@ -277,6 +278,7 @@
   }
   // The form goes, and its entry in the history is the page's own from here on.
   function dropOutcomeForm() {
+    dropForm()
     openedHere = false
     outcomeOpen = false; outcomeTemplate = undefined; outcomeAddTo = undefined; outcomeOpener = null; floorKey++
     const state = { ...history.state }

@@ -23,6 +23,8 @@
   import { rememberUpload } from '../terminal/thumbs'
   import type { LaunchDefaults } from '../launchBar'
   import SessionComposer from './SessionComposer.svelte'
+  import WorkOrderOffer from '../WorkOrderOffer.svelte'
+  import { isWorkOrder } from '../gafferOutcome'
   import BoardIcon from './BoardIcon.svelte'
   import DraftImagePreview from './DraftImagePreview.svelte'
   import ImageLightbox from '../terminal/ImageLightbox.svelte'
@@ -459,6 +461,7 @@
                     <span class="status" title={heldWork(session) ? HELD_SENTENCE : word.source}>{#if sessionStatus(session) === 'finished' && !stoppedWaiting(session)}<span class="status-tick" aria-hidden="true"></span>{:else if heldWork(session)}<span class="status-ring" aria-hidden="true"></span>{:else if stoppedWaiting(session)}<span class="status-mark" aria-hidden="true"></span>{:else}<i></i>{/if}{heldWork(session) ? statusLabel('working', true) : word.word}{#if heldWork(session)}<span class="vh">. {HELD_SENTENCE}</span>{:else if stoppedWaiting(session)}<span class="vh">. {STOPPED_LINE}</span>{/if}{offline.has(item.agentId) ? ' · last known' : ''}</span>{#if sessionStatus(session) === 'finished' && session.changedSinceSeen}<span class="unseen">Not seen yet</span>{/if}<span class="age session-age" title={new Date(item.updatedAt).toLocaleString()}>{shortAge(Math.max(0, now - item.updatedAt))} ago</span><a class="open-session" href={sessionHref(session)}>{stage.id === 'finished' ? 'Review' : 'Open'}<BoardIcon name="arrow" size={13}/></a>
                   {/if}
                 </footer>
+                {#if draft && !draft.starting && !draft.imageCount && onworkorder && isWorkOrder(draft.prompt)}<div class="order"><WorkOrderOffer kept onreview={() => onworkorder(draft.prompt, draft.projectId)} /></div>{/if}
                 {#if draft && reason}<p class="start-note"><Sentence text={reason} /></p>{:else if draft?.starting}<p class="start-note">Start was requested. Retry checks the same request.</p>{/if}
               </article>
             {/each}
@@ -574,7 +577,8 @@
   .compact .session-card:not(.expanded) .card-foot { grid-column: 2; grid-row: 2; flex-wrap: wrap; max-width: 260px; border: 0; padding: 0; gap: 8px; }
   .compact .session-card:not(.expanded) .item-metadata, .compact .session-card:not(.expanded) .details { display: none; }
   .compact .session-card:not(.expanded) .card-actions .edit, .compact .session-card:not(.expanded) .card-actions .delete, .compact .session-card:not(.expanded) .open-session { display: none; }
-  .compact .session-card:not(.expanded) .start-note { grid-column: 1 / -1; }
+  .order { border-top: 1px solid var(--line-soft); margin-top: 8px; padding-top: 8px; }
+  .compact .session-card:not(.expanded) :is(.start-note, .order) { grid-column: 1 / -1; }
   /* In a stage of the three (each stage is a container, in workspace.css), a card is a column of its own: the title, on two
      lines where it needs them, then its state and age, then where it runs. */
   @container (max-width: 480px) {

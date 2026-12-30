@@ -37,6 +37,7 @@
   import PageHeader from './lib/PageHeader.svelte'
   import ThemePicker from './lib/ThemePicker.svelte'
   import Toast from './lib/Toast.svelte'
+  import { dropForm, formBack } from './lib/startBack.svelte'
   import { ssoErrorFromSearch, ssoErrorMessage, withoutSsoError, type SsoStatus } from './lib/sso'
   import Tools from './lib/Tools.svelte'
   import { skillsExport } from './lib/skills/exportFilters.svelte'
@@ -140,7 +141,8 @@
     brief = { user: currentUser?.id ?? 0, text: objective }
     const params = new URLSearchParams({ outcome: '1' })
     if (project) params.set('project', project)
-    history.pushState({ fromHome: true }, '', '/factory?' + params)
+    // The browser's Forward is already on the outcome's own entry, which then takes the words that the form has now.
+    history[location.pathname === '/factory' ? 'replaceState' : 'pushState']({ fromHome: true }, '', '/factory?' + params)
     workspacePath = location.pathname
   }
   onMount(() => {
@@ -152,7 +154,8 @@
         if (enteredOnFactory && location.pathname !== '/factory') { location.reload(); return }
         const left = isFactory && location.pathname !== '/factory'
         workspacePath = location.pathname
-        if (left) void tick().then(() => (returnFocus?.isConnected ? returnFocus : document.getElementById('main-content'))?.focus())
+        // Start an agent comes back as it was filled in, and has the focus once it is there.
+        if (left) { formBack(); void tick().then(() => document.activeElement?.closest('.launch-page') || (returnFocus?.isConnected ? returnFocus : document.getElementById('main-content'))?.focus()) }
       })
     }
     window.addEventListener('popstate', moved)
@@ -224,7 +227,7 @@
   const signedIn = $derived(token !== '')
   const authenticated = $derived(authMode === 'none' || (authMode === 'token' && token !== '') || (authMode === 'accounts' && currentUser !== null))
   // Kept drafts belong to whoever is signed in; before the panes below mount, so they restore under the right account.
-  $effect.pre(() => setDraftOwner(authenticated ? (currentUser?.id ?? 0) : null))
+  $effect.pre(() => { setDraftOwner(authenticated ? (currentUser?.id ?? 0) : null); if (!authenticated) dropForm() })
   const canLoad = $derived(authChecked && authenticated && !needsAuth && !isCommunity && !isPublicList)
   const role = $derived(currentUser?.role ?? (authMode === 'accounts' ? 'viewer' : 'owner'))
   const canWrite = $derived(authMode !== 'accounts' || role !== 'viewer')
@@ -237,7 +240,7 @@
   // Sessions and Machines stay in view on a tablet or phone and the rest
   // move into More. Sessions and the bell are for a writer in accounts mode only (R16), as Terminals and Projects were.
   const sessionsAccess = $derived(authMode === 'accounts' && canWrite)
-  // A work order pasted in Start an agent away from Home goes to Factory's review, where the account has Factory.
+  // The words in Start an agent away from Home go to Factory's review, where the account has Factory.
   const reviewOrder = $derived(sessionsAccess ? (prompt: string, projectId: string) => startOutcome(projectId, prompt) : undefined)
   // What waits for the person, by the one rule Home uses (whatWaits): the bell lists it, and its badge and the title
   // count it, so the three always agree. Home reports its own reading; every other page reads it here.

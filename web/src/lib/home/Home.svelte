@@ -20,6 +20,8 @@
   import { clampRailWidth, RAIL_DEFAULT, readWidth } from '../shell/workspaceLayout'
   import type { LaunchDefaults } from '../launchBar'
   import StartAgentDialog from '../StartAgentDialog.svelte'
+  import { takeForm } from '../startBack.svelte'
+  import type { StartAgain } from '../terminal/actOnStart.svelte'
   import LaunchPage from '../LaunchPage.svelte'
   import FleetStrip from './FleetStrip.svelte'
   import InFlight from './InFlight.svelte'
@@ -140,7 +142,12 @@
   // The launch bar's modal, for Select and an address that hands Home projects.
   let launchOpen = $state(false)
   // The standard Start an agent dialog, opened from the rail's + or a machine's New session.
-  let agentStart = $state<{ opener: HTMLElement | null; project?: FolderProject; agentId?: string; prompt?: string } | null>(null)
+  let agentStart = $state<{ opener: HTMLElement | null; project?: FolderProject; agentId?: string; prompt?: string; again?: StartAgain } | null>(null)
+  // Back from Factory opens the form as it was left.
+  $effect(() => {
+    const form = terminals && projects ? takeForm() : undefined
+    if (form) agentStart = { opener: form.opener, again: form.again }
+  })
   let board = $state<SessionBoard>(), planningButton = $state<HTMLButtonElement>()
   let backlogCount = $state<number | undefined>()
   let now = $state(Date.now())
@@ -882,7 +889,7 @@
       {/if}
       {#if agentStart && terminals}
         <StartAgentDialog machines={terminals} snapshot={sync?.machines ?? []} projects={projects ?? []}
-          initialAgent={agentStart.project?.host ?? agentStart.agentId ?? ''} projectId={agentStart.project?.id ?? ''} initialPrompt={agentStart.prompt ?? ''} delivery={!!accounts} onhandoff={handOn}
+          initialAgent={agentStart.project?.host ?? agentStart.agentId ?? ''} projectId={agentStart.project?.id ?? ''} initialPrompt={agentStart.prompt ?? ''} again={agentStart.again} delivery={!!accounts} onhandoff={handOn}
           opener={agentStart.opener} onstarted={agentStarted} onleavefailed={agentLeaveFailed}
           onaddmachine={() => location.assign(machinesAt(accounts ? 'add-machine' : 'connect-machine'))}
           onsignedout={() => { life.abort(); onsignedout(new UnauthorizedError()) }}

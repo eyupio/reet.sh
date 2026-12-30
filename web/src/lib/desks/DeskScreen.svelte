@@ -8,6 +8,7 @@
   import { projectColourHex, type ProjectColour } from '../projectColour'
   import { sessionStatus } from '../sessionStatus'
   import { createTerminal, endTerminal, listFolderProjects, markSessionSeen, renameTerminal, SESSIONS_PER_ACCOUNT, SESSIONS_PER_MACHINE, sessionHref, startHref, TerminalError, terminalClosed, terminalInventory, validTerminalTitle, type FolderProject, type HealthResponse, type SessionStart, type TerminalMachine, type TerminalSession } from '../terminal/api'
+  import { takeForm } from '../startBack.svelte'
   import { followStart, machinesFor, pressRefusal, pressStart, setupFor, setupOf, toDraft, Writing, type StartAgain } from '../terminal/actOnStart.svelte'
   import { restoreDraft } from '../terminal/drafts'
   import { letGo, newerView, projectName, sessionRuns, startActions, startHeading, startRefusal, type StartAction, type StartForm, wholeOf } from '../terminal/starts'
@@ -543,6 +544,15 @@
     agentStart = { host, projects, projectId: projects.find(p => p.host === host && !!dir && p.dir === dir)?.id ?? '' }
     startProjects = projects
   }
+  // Back from Factory opens the form as it was left.
+  $effect(() => {
+    const form = desk && ready && !template ? takeForm() : undefined
+    if (form) void folderProjects().then(list => {
+      if (!desk || agentStart || stepsOf) return
+      startProjects = list ?? []
+      agentStart = { host: '', projects: startProjects, projectId: '', again: form.again }
+    })
+  })
   // The server starts it, so its session comes later than the press. Its steps have the form's place until then, and once they
   // are left a line says how it stands, with the way to it. `seen` is when it was last read, and `lost` why the read after that
   // failed. `said` is why one that has ended has no tab, `href` its session, and `restarted` that a restart of reet ended it. `unsent`

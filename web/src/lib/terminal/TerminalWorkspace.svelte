@@ -33,6 +33,7 @@
   import StartReady from './StartReady.svelte'
   import StartView from './StartView.svelte'
   import { addedTo, letGo, newerView, projectName, reached, sentAs, sessionRuns, showsSteps, standIn, startRefusal, startRows, startTone, startVMs, startWord, type StartAction, type StartForm, type StartLeft, type StartWriting, wholeOf } from './starts'
+  import { takeForm } from '../startBack.svelte'
   import { followStart, machinesFor, pressRefusal, pressStart, retries, setupFor, setupOf, toDraft, Writing, type StartAgain } from './actOnStart.svelte'
   import StatusBar from './StatusBar.svelte'
   import CommandPalette from './CommandPalette.svelte'
@@ -706,6 +707,11 @@
     const read=++folderRead
     void getSyncState().then(state=>{if(!disposed&&read===folderRead)agentFolders=state.machines??[]}).catch(()=>{/* the home folder and a typed path still work */})
   }
+  // Back from Factory opens the form as it was left.
+  $effect(()=>{
+    const form=!loading&&machines.length&&!accessDenied?takeForm():undefined
+    if(form)untrack(()=>{openAgentStart('',null);agentStart={agent:'',opener:form.opener,again:form.again}})
+  })
   function closeAgentStart(){agentStart=null;folderRead++}
   // A project's + opens Start an agent in that project's folder: same machine, folder and project, so the new session
   // belongs to the project from its first frame. (Home's New session here sets the launch bar's project instead.)

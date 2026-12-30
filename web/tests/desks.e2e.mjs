@@ -3818,6 +3818,32 @@ async function startsPart() {
     await openDesk()
     await quiet()
   }
+  // Reviewing a work order in Factory takes the desk down and Back builds it again: its shells run on, on the same
+  // sessions, and the desk stands as it did, with the form over it.
+  {
+    await agentDesk()
+    await tab('logs').click()
+    await attached(['sess-logs'])
+    const before = structuredClone(desks.get('desk-prod').doc), saves = patches.length
+    await openForm()
+    await startForm.getByRole('textbox', { name: /Opening prompt/ }).fill('---\nreet: work-order/1\ntitle: Retry test\n---\nFix the failing retry test.')
+    await startForm.getByRole('button', { name: 'Review the work order', exact: true }).click()
+    await expect(page.getByRole('region', { name: 'New Factory outcome', exact: true })).toBeVisible()
+    await expect.poll(() => sockets.get('sess-logs').closed).toBe(true)
+    await page.goBack()
+    await expect(startForm.getByRole('textbox', { name: /Opening prompt/ })).toHaveValue(/^---\nreet: work-order/)
+    await startForm.getByRole('button', { name: 'Cancel', exact: true }).click()
+    expect(await tabNames()).toEqual(['deploy', 'logs', 'db'])
+    await expect(tab('logs')).toHaveAttribute('aria-selected', 'true')
+    await attached(['sess-logs'])
+    await quiet()
+    await pane('pane-logs').locator('.xterm-screen').click()
+    await page.keyboard.type('uptime')
+    await expect.poll(() => sent('sess-logs')).toBe('uptime')
+    expect({ ends, creates, reopens, saves: patches.length }).toEqual({ ends: [], creates: [], reopens: [], saves })
+    expect(desks.get('desk-prod').doc).toEqual(before)
+    console.log('ok - Back from Factory brings the desk as it was, on the same running shells')
+  }
   {
     await agentDesk()
     await openForm()

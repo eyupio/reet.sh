@@ -147,7 +147,17 @@ project: start in a folder**; a project supplies its own folder.
 
 A work order from another agent pasted as the opening prompt is offered to Factory as **Review the work order**, from every
 page that opens **Start an agent**. It goes there word for word, with the project you chose, and nothing starts until you
-approve. Back returns to the page you came from. While images are attached it is not offered, as they would not go with it.
+approve. While images are attached it is not offered, as they would not go with it.
+
+Any other prompt has two ways on besides **Start**, on the same pages: **Save for later** opens the backlog's planning
+composer with your words and project, and **deliver it as a reviewed change** opens New Factory outcome with them. What you
+save is on the [board on Home](session-board.md).
+
+Back from New Factory outcome opens **Start an agent** again as you left it: the project, machine, agent, model, effort and
+prompt. What you had not chosen is still a default, so another project brings its own. Approvals are on **Ask me** again. The
+browser's Forward then takes the words and project the form has by that time to Factory. The form is kept in the open page
+only, never in its address or in browser storage, so a reload of New Factory outcome loses it, with what you wrote there;
+the browser asks first when anything is written.
 
 ## On Home: the launch bar
 

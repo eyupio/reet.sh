@@ -1872,7 +1872,10 @@ async function tabsPart() {
     await expect(pp.locator('.site-header')).toBeHidden()
     const ends = () => pp.evaluate(() => ({ desk: Math.round(document.querySelector('.desk-screen').getBoundingClientRect().bottom), area: Math.round(document.querySelector('.area').getBoundingClientRect().bottom) }))
     expect(await ends(), 'the desk reaches the keyboard, with no band above it').toEqual({ desk: 480, area: 480 })
+    // Forgotten, or /desks opens the last desk again once its list is read, and that asks for it once more.
+    await pp.evaluate(() => localStorage.removeItem('reet.desks.last.1'))
     await pp.goto(`${base}/desks`)
+    await expect(pp.getByRole('link', { name: 'prod deploy' })).toBeVisible()
     await expect(pp.locator('meta[name="viewport"]')).not.toHaveAttribute('content', /interactive-widget/)
     await phone.close()
   }

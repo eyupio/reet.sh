@@ -134,7 +134,22 @@ try {
     await expect(labels(page).first()).toHaveText('New shell on studio')
     // A session opens here, on the page it is on, without a new read of it.
     await page.evaluate(() => { window.__same = true })
-    await page.keyboard.type('fix split'); await page.keyboard.press('Enter')
+    // Enter before the places are read is not lost: it opens what was typed once they are. Typing on takes it back.
+    let answer
+    const held = new Promise(resolve => { answer = resolve })
+    await page.keyboard.press('Escape')
+    await page.route('**/api/v2/terminal/commands', async route => { await held; await route.fallback() })
+    await summon(page)
+    await page.keyboard.type('split the arc'); await expect(palette(page).getByRole('status')).toHaveText('Looking…')
+    await page.keyboard.press('Enter'); await page.keyboard.type('h')
+    answer(); await expect(option(page, /^Split the archive/)).toBeVisible()
+    await page.keyboard.press('Escape')
+    let answerAgain
+    const heldAgain = new Promise(resolve => { answerAgain = resolve })
+    await page.route('**/api/v2/terminal/commands', async route => { await heldAgain; await route.fallback() })
+    await summon(page)
+    await page.keyboard.type('fix split'); await expect(palette(page).getByRole('status')).toHaveText('Looking…')
+    await page.keyboard.press('Enter'); answerAgain()
     await expect(page.getByRole('heading', { name: 'Fix the split layout' })).toBeVisible()
     expect(await page.evaluate(() => window.__same)).toBe(true)
     await live(page); await summon(page)

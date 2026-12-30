@@ -15,6 +15,10 @@ Merged in the last session, newest first:
 
 | Pull request | What |
 | --- | --- |
+| #1471 | Start an agent keeps its form while its words are in Factory, and offers the same ways on everywhere |
+| #1470 | more merges made on GitHub are noticed, and a sent-back agent is told what holds the merge |
+| #1469 | the card names the first backup a machine can run, and says why a stage kept its tier |
+| #1468 | a chat says Ask me as soon as its machine brings it back asking |
 | #1466 | a work order pasted in Start an agent goes to Factory's review from every page (ORDER-EVERYWHERE-2) |
 | #1465 | six small faults: send-back words, several projects, old issues, two YOLO rules, one MCP answer (SMALL-FIXES-4) |
 | #1464 | no route puts a stage on an agent the machine says it cannot run (BACKUP-MACHINE-3B) |
@@ -31,8 +35,10 @@ Merged in the last session, newest first:
 | #1451, #1450 | a later stage that could not start waits for the person; a stopped merge approval is asked for again |
 | #1448, #1447 | No YOLO in this project |
 
-- main was green at `eacfbcdd` (#1464) on 29 December 2026, image and binary release included. See what dev.reet.sh runs with
-  `curl https://dev.reet.sh/api/version`; it can move to `eacfbcdd`.
+- main was green at `ea8e71d5` (#1471) on 30 December 2026, image and binary release included, and dev.reet.sh ran it. See
+  what it runs now with `curl https://dev.reet.sh/api/version`.
+- The unstable tests were gone through on 30 December 2026: [log/UNSTABLE-TESTS-1.md](log/UNSTABLE-TESTS-1.md). What is
+  left is in [flaky-tests.md](flaky-tests.md).
 - #1393 ("Leave microVM projects out of start choices") is open, conflicts with main, and is not ours. Look at it
   before changing the start dialog.
 

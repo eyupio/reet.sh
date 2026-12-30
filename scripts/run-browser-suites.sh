@@ -16,7 +16,8 @@
 # default, where `timeout` exists): a suite that runs past it fails by name, prints what it had written, and the rest
 # still run. The slowest suite took 451 s on the pool, and the pool's runners have about one and a half CPUs. A suite
 # prints little until it ends, so Playwright's own record of each browser call goes to a file, and the last calls are
-# printed when a suite fails, times out or is cancelled: the call still waiting is where it hung. The preview server and
+# printed when a suite fails, times out or is cancelled: the call still waiting is where it hung. 200 of them, because 25
+# did not reach back to the start of a 5 s wait, where a slow page lost its time. The preview server and
 # REET_UI_URL are the caller's to set up, as they are for running a suite by hand.
 set -u
 
@@ -50,7 +51,7 @@ trap 'rm -f "$out" "$calls"' EXIT
 last_calls() {
 	[ -s "$calls" ] || return 0
 	echo "The last browser calls web/tests/$current.e2e.mjs made (a call that started and never ended is where it waited):"
-	tail -n 25 "$calls"
+	tail -n 200 "$calls"
 }
 cancelled() {
 	[ -n "$child" ] && kill "$child" 2>/dev/null

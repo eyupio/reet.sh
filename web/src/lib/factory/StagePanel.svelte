@@ -219,6 +219,7 @@ function close() { onclose() }
           <div><dt>Effort</dt><dd>{stage.effort || 'The agent’s default'}</dd></div>
           <div><dt>Tier</dt><dd>{tier}</dd></div>
           {#if stage.tierWhy}<div><dt>{stage.tierWhyFrom === 'work-order' ? 'The work order’s reason' : 'Why this tier'}</dt><dd>{stage.tierWhy}</dd></div>{/if}
+          {#if stage.tierHeld}<div><dt>When sent back</dt><dd>{stage.tierHeld}</dd></div>{/if}
           {#if applied}<div><dt>Applied</dt><dd class:low={applied.tone === 'bad'}><strong>{applied.label}.</strong> {applied.text}</dd></div>{/if}
           {#if stage.effortNotOffered}<div><dt>Effort asked</dt><dd>{stage.effortNotOffered} was not offered, so the stage starts on {stage.effort || 'the agent’s default effort'}.</dd></div>{/if}
         </dl>

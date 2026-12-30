@@ -5,7 +5,7 @@
   import { onMount, tick } from 'svelte'
   import { addGafferPipelines, pauseGafferQueue, readGafferFactory, readGafferIssue, hideGafferIssue, type FactoryIssue, type FactoryIssues, getWorkReport, listGafferOutcomeHistory, type Event as ActivityEvent, sendGafferPipelineBack, setGafferPipelineAutoMerge, getGafferSettings, getProfile, getYoloSetting, archiveGafferOutcome, restoreGafferOutcome, deleteGafferOutcome, archiveGafferPipeline, restoreGafferPipeline, deleteGafferPipeline, listGafferGoals, reviewGafferOutcome, setGafferOutcomeAutomation, setGafferOutcomeYolo, answerGafferApproval, stopGafferOutcome, type GafferGoalOverview, type GafferOutcome as Outcome, type GafferOutcomeSession, type YoloSetting } from '../api'
   import { CATALOGUE } from '../catalogue'
-  import { chatAnswer, chatToolName, folderProjectList, listFolderProjects, listProjectGroups, machineHealth, terminalMachines, terminalSessions, TerminalError, type FolderProject, type ProjectGroup, type SessionStart, type TerminalSession } from '../terminal/api'
+  import { chatAnswer, chatToolName, folderProjectList, listFolderProjects, listProjectGroups, machineHealth, terminalFleet, terminalMachines, terminalSessions, TerminalError, type FolderProject, type ProjectGroup, type SessionStart, type TerminalSession } from '../terminal/api'
   import { UnauthorizedError } from '../api'
   import { approvalOf, projectRunning, projectWorktrees } from '../home'
   import { clampRailWidth, RAIL_DEFAULT, readWidth } from '../shell/workspaceLayout'
@@ -37,7 +37,7 @@
   import PipelineDetail, { type DetailActions, type DetailHelpers } from './PipelineDetail.svelte'
   import StagePanel from './StagePanel.svelte'
   import PipelineChoices, { mergesByItself, sessionHref, short, usable } from './PipelineChoices.svelte'
-  import { addOnYoloWhy, askMeInstead, askMeNote, couldNotStart, factoryItems, inSection, uncertain, unwatched, sectionSummary, yoloOwners as yoloOwnersOf, type FactoryItem, type FactorySection } from './factoryList'
+  import { addOnYoloWhy, askMeInstead, askMeNote, couldNotStart, factoryItems, inSection, machineOf, uncertain, unwatched, sectionSummary, yoloOwners as yoloOwnersOf, type FactoryItem, type FactorySection } from './factoryList'
   import { yoloRule } from '../vmHost'
   import { pipelineStart } from './pipelineStart'
   import { readSections, writeSections } from './sectionMemory'
@@ -136,7 +136,7 @@
     const mine = ++railGeneration
     railLoading = true
     try {
-      const [p, g, s, h, m] = await Promise.allSettled([folderProjectList(bounded()), listProjectGroups(bounded()), terminalSessions(bounded()), machineHealth(bounded()), terminalMachines(bounded())])
+      const [p, g, s, h, m] = await Promise.allSettled([folderProjectList(bounded()), listProjectGroups(bounded()), terminalSessions(bounded()), machineHealth(bounded()), terminalFleet(bounded())])
       if (life.signal.aborted || mine !== railGeneration) return
       if ([p, g, s, h, m].some(r => r.status === 'rejected' && signedOut(r.reason))) { life.abort(); onsignedout?.(new UnauthorizedError()); return }
       if (p.status === 'fulfilled') { projects = p.value.projects; savedWaiting = p.value.savedWaiting ?? 0; projectsFailed = false } else projectsFailed = projects === undefined
@@ -146,9 +146,9 @@
       if (h.status === 'fulfilled') machineReporting = new Map((h.value.machines ?? []).map(item => [item.agentId, item.state === 'connected']))
       // Only the health report says a machine is not connected: without it nothing is taken to be away.
       if (h.status === 'fulfilled') machinesAway = new Map((h.value.machines ?? []).filter(item => item.state !== 'connected').map(item => [item.agentId, item.host]))
-      else if (m.status === 'fulfilled') machineReporting = new Map(m.value.map(item => [item.agentId, item.ready]))
-      if (m.status === 'fulfilled') machineHosts = new Map(m.value.map(item => [item.agentId, item.host]))
-      if (m.status === 'fulfilled') planMachines = new Map(m.value.filter(item => item.capabilities?.agentAccounts === true).map(item => [item.agentId, item.host]))
+      else if (m.status === 'fulfilled') machineReporting = new Map(m.value.machines.map(item => [item.agentId, item.ready]))
+      if (m.status === 'fulfilled') machineHosts = new Map(m.value.machines.map(item => [item.agentId, item.host]))
+      if (m.status === 'fulfilled') planMachines = new Map([...m.value.machines, ...m.value.vms.filter(vm => !vm.gone)].filter(item => item.capabilities?.agentAccounts === true).map(item => [item.agentId, item.host]))
     } finally { if (mine === railGeneration) railLoading = false }
   }
   function settle(next: FolderProject[]) { railGeneration++; railLoading = false; projects = next; void loadSetup() }
@@ -566,11 +566,11 @@
     await load()
   }
   const when = (at: number) => formatWhen(at, timeZone, dateFormat)
-  // What is left of the plan of the agent doing a pipeline's stage in hand, where the outcome's machine reads sign-ins.
+  // What is left of the plan of the agent doing a pipeline's stage in hand, where the pipeline's machine, or its microVM, reads sign-ins.
   // The same figures as the machine's settings; nothing is asked of the machine.
   let plans = $state<Record<string, MachineAccounts>>({}), planClock = $state(Date.now())
   let planMachines = $state<Map<string, string>>(new Map())
-  const planAgents = $derived([...new Set(records.map(o => o.agentId).filter(id => id && planMachines.has(id)))].sort().join(','))
+  const planAgents = $derived([...new Set(records.flatMap(o => [o.agentId, ...o.sessions.filter(piece => piece.state !== 'done').map(piece => machineOf(o, piece))]).filter(id => id && planMachines.has(id)))].sort().join(','))
   $effect(() => {
     const ids = planAgents ? planAgents.split(',') : []
     if (!ids.length) return
@@ -581,7 +581,7 @@
     return () => { live = false; clearInterval(timer) }
   })
   // The windows that apply to the stage's model, as the controller judges them when it balances a stage.
-  const planFor = (record: Outcome, piece: GafferOutcomeSession) => { const stage = piece.stages?.[piece.stage ?? 0], tool = stage?.tool ?? record.tool; return planEntries([{ host: planMachines.get(record.agentId) ?? '', answer: plans[record.agentId] }], planClock, stage?.model ?? record.model ?? '').filter(entry => entry.tool === tool) }
+  const planFor = (record: Outcome, piece: GafferOutcomeSession) => { const stage = piece.stages?.[piece.stage ?? 0], tool = stage?.tool ?? record.tool, on = machineOf(record, piece); return planEntries([{ host: planMachines.get(on) ?? '', answer: plans[on] }], planClock, stage?.model ?? record.model ?? '').filter(entry => entry.tool === tool) }
   const crew = (piece: GafferOutcomeSession, record: Outcome) => {
     const stage = piece.stages?.[piece.stage ?? 0]
     const tool = stage?.tool ?? record.tool, model = stage?.model ?? record.model ?? ''

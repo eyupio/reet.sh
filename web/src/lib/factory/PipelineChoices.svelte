@@ -197,7 +197,7 @@
     if (busy) return
     busy = true; onnotice('')
     try {
-      if (backup && piece.sessionId) await recoverGafferPipeline(latest(record), piece.key, piece.sessionId)
+      if (backup && piece.sessionId) await recoverGafferPipeline(latest(record), piece.key, piece.sessionId, { backup: piece.stages?.[piece.stage ?? 0]?.nextUsageBackup })
       else if (end && piece.sessionId) await restartGafferPipeline(latest(record), piece.key, piece.sessionId)
       else await retryGafferPipeline(latest(record), piece.key)
       signalAttentionChanged()

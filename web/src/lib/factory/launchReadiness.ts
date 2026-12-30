@@ -59,6 +59,8 @@ export type ReadinessInput = {
   machine: TerminalMachine | null | undefined
   /** The agents this machine runs for chats. */
   tools: readonly string[]
+  /** The stage works in a microVM of its own: an agent this machine lacks is said, and holds nothing, as on the server. */
+  inVM?: boolean
   /** The effort levels the machine reports for an agent; the first is always '' (the agent's default). */
   efforts: (tool: string) => string[]
   models: (tool: string) => ModelsRead
@@ -87,6 +89,9 @@ export const MODELS_STALE_MS = 24 * 3_600_000
 /** The sentence GafferModelSelect already uses for a model the machine's list does not confirm. */
 export const MODEL_LATER = 'Not checked against this machine. If the agent does not offer this model, the stage stops when it starts; otherwise its Applied line says what it is running on.'
 export const EFFORT_LATER = 'Not checked against this machine. If the agent does not offer this effort, the stage starts on the nearest lower level the agent offers, or on its default effort; its Applied line says what it is running on.'
+
+/** An agent the host lacks, for a pipeline in a microVM not made yet. */
+export const vmAgentLine = (agent: string, host: string) => `${agent} is not on ${host} itself, and reet has not checked the microVM. If the microVM does not have it, the stage stops when it starts.`
 
 const name = (tool: string) => tool ? agentDisplayName(tool) : 'No agent'
 const fact = (state: FactState, label: string, text = label, flags: Pick<Fact, 'pending' | 'later' | 'quiet'> = {}): Fact => ({ state, label, text, ...flags })
@@ -210,15 +215,16 @@ export function launchReadiness(input: ReadinessInput): StageReadiness {
   const connected = gone ? fact('unavailable', locked ? 'Waiting to be unlocked' : 'Machine not connected', gone) : fact('ready', 'Connected', `${machine?.host} is connected.`)
   const agent = !member.tool ? fact('missing', 'No agent', 'No agent is chosen for this tier.')
     : input.tools.includes(member.tool) ? fact('ready', name(member.tool), `${name(member.tool)} is on ${machine?.host || 'this machine'}.`)
+    : input.inVM ? fact('unavailable', 'Not checked in the microVM', vmAgentLine(name(member.tool), machine?.host || 'this machine'))
     : fact('unavailable', 'Not on this machine', `${name(member.tool)} is not on ${machine?.host || 'this machine'} now.`)
   const model = modelFact(input), effort = effortFact(input), signIn = signInFact(input)
   const source = agentSource(input), sourceF = sourceFact(source, input)
   const first = accountFor({ accounts: kept(input.accounts) }, member.tool)
   const backups = input.spares.filter(spare => spare.tool).map(spare => spareReadiness(spare, first, input))
-  const blocked = connected.state !== 'ready' ? connected : agent.state !== 'ready' ? agent : undefined
+  const blocked = connected.state !== 'ready' ? connected : agent.state !== 'ready' && !(input.inVM && member.tool) ? agent : undefined
   // Things to read, in the order a person would fix them. A default is a choice, a source that is simply the outcome's is
   // not news, and something still being read or never reported is not a problem.
-  const notes = [signIn, model, effort, sourceF].filter(item => !item.pending && !item.quiet && (item.state === 'missing' || item.state === 'stale' || item.state === 'unavailable'))
+  const notes = [agent, signIn, model, effort, sourceF].filter(item => !item.pending && !item.quiet && (item.state === 'missing' || item.state === 'stale' || item.state === 'unavailable'))
   const spareNote = backups.find(item => !item.pending && !item.eligible)
   const issue = blocked?.text ?? notes[0]?.text ?? spareNote?.reason ?? ''
   const wholeDefault = !member.model.trim() && effort.state === 'default' && !effort.quiet
@@ -240,7 +246,7 @@ export type ReadinessItem = { level: 'blocked' | 'look' | 'note'; text: string; 
 export function readinessItems(ready: StageReadiness): ReadinessItem[] {
   if (ready.connected.state !== 'ready') return [{ level: 'blocked', text: ready.connected.text, machine: true, ...(ready.locked ? { waiting: true as const } : {}) }]
   if (ready.source === 'unknown') return [{ level: 'blocked', text: ready.sourceFact.text }]
-  if (ready.agent.state !== 'ready') return [{ level: 'blocked', text: ready.agent.text }]
+  if (ready.agent.state !== 'ready') return [{ level: ready.level === 'blocked' ? 'blocked' : 'look', text: ready.agent.text }]
   const facts = [ready.signIn, ready.model, ready.effort, ready.sourceFact].filter(item => !item.pending && item.state !== 'ready' && item.state !== 'default')
   const later = [...new Set([ready.model.later, ready.effort.later].filter((text): text is string => !!text))]
   // Backups that share an agent and a reason are one cause, and a backup on the first choice's own agent adds nothing

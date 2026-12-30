@@ -192,4 +192,20 @@ func TestAnIssueWhoseOutcomeIsDroppedIsHiddenNotNew(t *testing.T) {
 		t.Fatal(err)
 	}
 	start(MaxGafferOutcomes+2, issue)
+	// Its label is off when that outcome is dropped, so it is not listed. Labelled again, it is hidden and not new.
+	if err := s.SaveGitHubIssuesFor(uid, "acme/site", "reet", []terminalproto.RepoIssue{{Number: 8, Title: "Import"}}); err != nil {
+		t.Fatal(err)
+	}
+	for n := MaxGafferOutcomes + 3; n <= 2*MaxGafferOutcomes+2; n++ {
+		start(n, nil)
+	}
+	if shown, hidden := issueNumbers(t, s, uid, "acme/site", "reet"); len(shown) != 1 || len(hidden) != 0 {
+		t.Fatal("while its label is off:", shown, hidden)
+	}
+	if err := s.SaveGitHubIssuesFor(uid, "acme/site", "reet", []terminalproto.RepoIssue{{Number: 9, Title: "Export"}, {Number: 8, Title: "Import"}}); err != nil {
+		t.Fatal(err)
+	}
+	if shown, hidden := issueNumbers(t, s, uid, "acme/site", "reet"); len(shown) != 1 || shown[0] != 8 || len(hidden) != 1 || hidden[0] != 9 {
+		t.Fatal("labelled again:", shown, hidden)
+	}
 }

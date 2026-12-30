@@ -327,7 +327,8 @@ done again by the next tier's agent, model and effort, and its tier reads
 above heavy, and only when its first choice is still your crew's for its tier;
 a stage you picked an agent for, or one an outcome's own crew chose, keeps it,
 and so does one whose next tier's agent could not start under the outcome's
-folder trust or approval mode.
+folder trust or approval mode, or is not on its machine. For the last, the stage
+says that it was not moved up and which agent the machine lacks.
 **Try again** after a failed start does not move it.
 
 A session that is part of a pipeline is marked **Factory · stage n of m** on

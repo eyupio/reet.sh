@@ -1283,16 +1283,27 @@ func (s *server) mcpSetPipelineStage(uid int64, id, key string, args map[string]
 	if err != nil {
 		return cur, nil, err
 	}
-	options, _, _, err := s.crewOptions(uid, cur.ProjectID)
-	if err != nil {
-		return cur, nil, err
-	}
-	if len(options) == 0 {
-		return cur, nil, errors.New("This outcome's machine has not said which agents it can run, so no stage can be changed to one now. Nothing was changed.")
-	}
 	worker := gaffer.WorkOrderMember{Tool: str("agent"), Model: str("model"), Effort: str("effort")}
-	if problems := crewMemberProblems(worker, "this stage", options); len(problems) > 0 {
-		return cur, nil, errors.New("The stage cannot be changed to that: " + strings.Join(problems, " ") + " reet_list_crew_options lists what this machine can run. Nothing was changed.")
+	// A machine that is away or never described its agents is not judged: the stage's start checks the choice again.
+	if machine, judged := s.gafferProviders.StageMachine(cur, piece); judged {
+		options, _, err := s.crewOptionsOn(uid, machine)
+		if err != nil {
+			return cur, nil, err
+		}
+		if len(options) == 0 {
+			where := "This outcome's machine"
+			if machine != cur.AgentID {
+				where = "This pipeline's microVM"
+			}
+			return cur, nil, errors.New(where + " can run no agent as a Factory chat now, so the stage cannot be changed to one. Nothing was changed.")
+		}
+		if problems := crewMemberProblems(worker, "this stage", options); len(problems) > 0 {
+			lists := " reet_list_crew_options lists what this machine can run."
+			if machine != cur.AgentID {
+				lists = " This pipeline works in a microVM, so it is judged on what that microVM can run."
+			}
+			return cur, nil, errors.New("The stage cannot be changed to that: " + strings.Join(problems, " ") + lists + " Nothing was changed.")
+		}
 	}
 	o, err := s.gafferProviders.SetPipelineStage(uid, id, key, at, gaffer.StageWorker{Tool: worker.Tool, Model: worker.Model, Effort: worker.Effort}, cur.Revision)
 	var refused *gaffer.Invalid

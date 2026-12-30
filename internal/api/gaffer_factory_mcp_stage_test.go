@@ -122,6 +122,7 @@ func TestMCPSetPipelineStageIsOfThePipelineAsItWasRead(t *testing.T) {
 func TestMCPSetPipelineStageIsRefusedWhenTheMachineCannotTakeIt(t *testing.T) {
 	t.Parallel()
 	m := newCrewMachine(t)
+	m.s.gafferProviders.SetSessionStarter(machinesAway{outcomeStarter{m.s}, ""})
 	o := stagePipeline(t, m, "c", threeStages(), "following", 0, nil)
 	for name, c := range map[string]struct {
 		with map[string]any
@@ -301,5 +302,85 @@ func TestMCPSetPipelineStageChangesOnePartOfASplitStage(t *testing.T) {
 	got, _ := m.s.st.GafferOutcomeFor(m.user.ID, o.ID)
 	if got.Sessions[0].Stages[0].Tool != "opencode" || got.Sessions[0].Stages[0].Model != "mid" || got.Sessions[0].Stages[1].Tool != "claude" {
 		t.Fatalf("stages: %+v", got.Sessions[0].Stages)
+	}
+}
+
+// machinesAway has every machine of the account not connected, or with away empty, connected.
+type machinesAway struct {
+	outcomeStarter
+	away string
+}
+
+func (m machinesAway) OutcomeMachineAway(int64, string) string { return m.away }
+
+// A machine is judged as the Factory page judges it: not while it is away, and a pipeline in a microVM on what that
+// microVM can run, never its host.
+func TestMCPSetPipelineStageJudgesTheMachineAsThePageDoes(t *testing.T) {
+	t.Parallel()
+	m := newCrewMachine(t)
+	vm, _, err := m.s.st.EnrollSyncAgent(m.user.ID, "crew-vm", "linux")
+	if err != nil {
+		t.Fatal(err)
+	}
+	reported, err := m.s.st.RemoteCapabilitiesFor(m.user.ID, m.agent)
+	if err != nil {
+		t.Fatal(err)
+	}
+	caps := reported.Capabilities
+	caps.Tools, caps.ACPAgents = []string{"cline", "opencode"}, &[]terminalproto.ACPAgent{{Tool: "cline", Adapter: "cline", State: "available", MinimumVersion: "1"}, {Tool: "opencode", Adapter: "opencode", State: "available", MinimumVersion: "1.19.5"}}
+	if _, err = m.s.st.BeginRemoteConnectionFor(m.user.ID, vm.ID, strings.Repeat("4", 32), caps); err != nil {
+		t.Fatal(err)
+	}
+	m.s.gafferProviders.SetSessionStarter(machinesAway{outcomeStarter{m.s}, ""})
+	inVM := stagePipeline(t, m, "a", threeStages(), "following", 0, func(o *store.GafferOutcome) {
+		o.EachInVM = true
+		o.Sessions[0].VM = &store.GafferPipelineVM{Host: m.agent, Name: "vm-1", AgentID: vm.ID, ProjectID: "gone", Dir: "/vm/crew", State: "ready"}
+	})
+	change := func(o store.GafferOutcome, agent string) error {
+		_, err := m.s.executeMCPFactory(context.Background(), m.write, "reet_set_pipeline_stage", stageArgs(o, "test", map[string]any{"agent": agent}))
+		return err
+	}
+	if err = change(inVM, "claude"); err == nil || !strings.Contains(err.Error(), "judged on what that microVM can run. Nothing was changed.") {
+		t.Fatalf("an agent only the host runs: %v", err)
+	}
+	unchanged(t, m, inVM, "an agent only the host runs")
+	if err = change(inVM, "cline"); err != nil {
+		t.Fatalf("an agent only the microVM runs: %v", err)
+	}
+	onHost := stagePipeline(t, m, "b", threeStages(), "following", 0, nil)
+	m.s.gafferProviders.SetSessionStarter(machinesAway{outcomeStarter{m.s}, "crew-machine"})
+	if err = change(onHost, "cline"); err != nil {
+		t.Fatalf("while the machine is away: %v", err)
+	}
+}
+
+// A machine, or a microVM, that is judged and can run no agent as a chat is said to be so: there is no crew to leave out
+// and no list to choose from.
+func TestMCPSetPipelineStageSaysWhenTheMachineRunsNoAgent(t *testing.T) {
+	t.Parallel()
+	m := newCrewMachine(t)
+	vm, _, err := m.s.st.EnrollSyncAgent(m.user.ID, "crew-vm", "linux")
+	if err != nil {
+		t.Fatal(err)
+	}
+	caps := launchCaps("claude")
+	caps.ACP, caps.ACPAgents = false, &[]terminalproto.ACPAgent{{Tool: "claude", Adapter: "claude-agent-acp", State: "missing", MinimumVersion: "1"}}
+	for id, connection := range map[string]string{m.agent: "4", vm.ID: "5"} {
+		if _, err = m.s.st.BeginRemoteConnectionFor(m.user.ID, id, strings.Repeat(connection, 32), caps); err != nil {
+			t.Fatal(err)
+		}
+	}
+	m.s.gafferProviders.SetSessionStarter(machinesAway{outcomeStarter{m.s}, ""})
+	onHost := stagePipeline(t, m, "a", threeStages(), "following", 0, nil)
+	inVM := stagePipeline(t, m, "b", threeStages(), "following", 0, func(o *store.GafferOutcome) {
+		o.EachInVM = true
+		o.Sessions[0].VM = &store.GafferPipelineVM{Host: m.agent, Name: "vm-1", AgentID: vm.ID, ProjectID: "gone", Dir: "/vm/crew", State: "ready"}
+	})
+	for where, o := range map[string]store.GafferOutcome{"This outcome's machine": onHost, "This pipeline's microVM": inVM} {
+		_, err = m.s.executeMCPFactory(context.Background(), m.write, "reet_set_pipeline_stage", stageArgs(o, "test", nil))
+		if want := where + " can run no agent as a Factory chat now, so the stage cannot be changed to one. Nothing was changed."; err == nil || err.Error() != want {
+			t.Fatalf("got %v, want %s", err, want)
+		}
+		unchanged(t, m, o, where)
 	}
 }

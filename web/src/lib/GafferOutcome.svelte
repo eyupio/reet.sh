@@ -39,7 +39,7 @@
   import TemplatePlan from './factory/TemplatePlan.svelte'
   import Templates from './factory/Templates.svelte'
   import PathwayChoice, { stageLine } from './factory/pathways/PathwayChoice.svelte'
-  import { resolvePathwayRuns, stageTitle } from './factory/pathways'
+  import { resolvePathwayRuns, stageTitle, withPathwayVerify } from './factory/pathways'
   import { attemptIds, mayHaveArrived, newRequestId } from './factory/delivery'
   import { changesSince, changesWords, conflictWords, mergeLine, refusedGaps, skippedKeys, tierCrew } from './factory/templates'
   import { reveal } from './dialogShell'
@@ -298,6 +298,8 @@
   const runs = $derived(!addTo && !adding && (route === 'gaffer' && !pastedOrder && !template || (project ?? ghKnown)?.isolation === 'vm')
     ? vmChoice(machine ?? undefined, { repo: github ? 'github' : projectRepo, folder: false, pipelines: true, project: project?.name, agentIn: project ?? ghKnown }) : undefined)
   const inVM = $derived(!!runs?.offer && (!onMachine || !!runs.only))
+  // The pipelines work in microVMs, whose agents are their own: the machine's hold nothing.
+  const inVMs = $derived(adding ? adding.eachInVm === true : inVM)
   const hasMerge = $derived(pathway ? pathway.stages.some(stage => stage.kind === 'merge') : sessions.some(item => item.stages?.includes('merge')))
   // The host's VMs that take a place, as the controller counts them: a kept one is shut down and takes none.
   const hostVMs = $derived(machine ? vms.filter(vm => vm.parentId === machine!.agentId && !vm.gone && !vm.kept) : [])
@@ -538,7 +540,7 @@
     return Object.fromEntries(CREW_TIERS.map(({ tier }) => {
       const one = sentFor(tier), asked = one.effort || (chosenRoles[tier] ? droppedEffort[tier] : '') || ''
       const spares = [one.backup, ...(one.moreBackups ?? [])].flatMap(spare => spare ? [{ tool: spare.tool, model: spare.model ?? '', effort: spare.effort ?? '', provider: spare.provider }] : [])
-      return [tier, launchReadiness({ machine, tools, efforts, models: modelsFor, accounts: machine ? accounts[machine.agentId] : undefined, now, member: { tool: one.tool, model: one.model, effort: asked, provider: one.provider }, spares, saved: savedFor(tier), edited: !!chosenRoles[tier], suggested: orderFrom[tier] })]
+      return [tier, launchReadiness({ machine, tools, inVM: inVMs, efforts, models: modelsFor, accounts: machine ? accounts[machine.agentId] : undefined, now, member: { tool: one.tool, model: one.model, effort: asked, provider: one.provider }, spares, saved: savedFor(tier), edited: !!chosenRoles[tier], suggested: orderFrom[tier] })]
     })) as Record<'heavy' | 'standard' | 'light', ReturnType<typeof launchReadiness>>
   })
   // Skills shelf for per-stage skill customisation, loaded lazily when the person opens any stage customiser.
@@ -557,7 +559,7 @@
   }
   // Per-stage custom worker readiness, computed identically to tier readiness but with no tier backups and source 'stage'.
   const workerReady = (worker: PlanStageWorker) => launchReadiness({
-    machine, tools, efforts, models: modelsFor,
+    machine, tools, inVM: inVMs, efforts, models: modelsFor,
     accounts: machine ? accounts[machine.agentId] : undefined,
     now: Date.now(),
     member: { tool: worker.tool, model: worker.model, effort: worker.effort ?? '', provider: worker.source },
@@ -565,7 +567,10 @@
   })
   // With a pathway, what each stage of a pipeline runs on, taking any per-stage worker overrides into account.
   const crewKnown = $derived(crewRead === 'saved' || crewRead === 'empty')
-  const pathwayRunsOf = (item: PlanSession) => !pathway ? [] : resolvePathwayRuns(pathway, savedCrew, { tool, model, effort }, crewKnown, item.pathwayOverrides)
+  // The Verify stage a pipeline's criteria add is one of them. It is not the pathway's own, so it cannot be customised.
+  const pathwayOf = (item: PlanSession) => withPathwayVerify(pathway!, cleanCriteria(item.criteria).length > 0)
+  const criteriaAdded = (stage: { kind: string }) => stage.kind === 'verify' && !pathway?.stages.some(one => one.kind === 'verify')
+  const pathwayRunsOf = (item: PlanSession) => !pathway ? [] : resolvePathwayRuns(pathwayOf(item), savedCrew, { tool, model, effort }, crewKnown, item.pathwayOverrides)
   const pathwayRuns = $derived(!pathway ? [] : resolvePathwayRuns(pathway, savedCrew, { tool, model, effort }, crewKnown))
   const pathwayRunsByPipeline = $derived(!pathway ? [] : sessions.map(item => pathwayRunsOf(item)))
   // The stages each pipeline sends under standard stages; the start's body is built from these.
@@ -582,7 +587,7 @@
   const pathwayReadinessByPipeline = $derived.by(() => {
     if (!pathway) return []
     const now = Date.now(), held = machine ? accounts[machine.agentId] : undefined
-    return pathwayRunsByPipeline.map(runs => runs.map(run => launchReadiness({ machine, tools, efforts, models: modelsFor, accounts: held, now, member: run.member, spares: run.spares, saved: run.tier ? savedFor(run.tier) : undefined, edited: run.origin === 'stage', origin: run.origin })))
+    return pathwayRunsByPipeline.map(runs => runs.map(run => launchReadiness({ machine, tools, inVM: inVMs, efforts, models: modelsFor, accounts: held, now, member: run.member, spares: run.spares, saved: run.tier ? savedFor(run.tier) : undefined, edited: run.origin === 'stage', origin: run.origin })))
   })
   const pathwayLaunch = $derived.by(() => {
     if (!pathway) return null
@@ -998,13 +1003,14 @@
     const prefix = sessions.length > 1 ? (index + 1) + ' · ' + item.title + ' / ' : ''
     if (pathway) {
       const id = pathway.id
-      return pathwayRunsByPipeline[index].map((run, at) => {
+      return pathwayRunsByPipeline[index].flatMap((run, at) => {
+        if (criteriaAdded(run.stage)) return []
         const key = pathwayStageKey(id, run.stage)
-        return {
+        return [{
           id: item.key + ':pw:' + key, name: prefix + stageTitle(run.stage),
           tier: run.tier ? tierLabel(run.tier) : '', ready: pathwayReadinessByPipeline[index][at],
           apply: (worker: PlanStageWorker) => { item.pathwayOverrides = withPathwayOverride(item.pathwayOverrides, key, { worker }) },
-        }
+        }]
       })
     }
     return sentStages[index].map(({ kind, tier }, at) => {
@@ -1104,6 +1110,7 @@
       provider: adding.provider ?? '',
       trust: !!adding.trust,
       yolo: !!adding.yolo,
+      ...(adding.eachInVm ? { eachInVm: true } : {}),
       maxReviews: adding.maxReviews,
       hours: adding.hours,
       autoMerge: false,
@@ -1610,7 +1617,7 @@
           {#if pathway}
           {@const pipeRuns = pathwayRunsByPipeline[index] ?? pathwayRuns}
           {@const pipeReadiness = pathwayReadinessByPipeline[index] ?? []}
-          {@render stageLine(pathway.name, pathway.stages)}
+          {@render stageLine(pathway.name, pathwayOf(item).stages)}
           <p class="hint">Each pipeline follows this pathway. Its stages, models, skills and prompts come from it.</p>
           <p class="hint">A stage with its own agent runs on it. Otherwise a stage runs on your saved crew for its tier; the agent chosen here is used only where no crew is saved for that tier. Use Customise on any stage to override its agent, model, effort or skills for this run.</p>
           {#if crewRead === 'reading'}<p class="hint" role="status">Reading your saved Factory crew, to see which agents these stages run on…</p>{:else}
@@ -1624,7 +1631,8 @@
               <li class:changed={!!override?.worker || override?.skills !== undefined}>
                 <div class="pathway-stage-head">
                   <span class="pathway-stage"><strong>{stageTitle(run.stage)}</strong><span>{override?.worker ? 'Custom' : run.tier ? tierLabel(run.tier) : 'Pathway agent'}</span></span>
-                  <button class="link stage-action" type="button" disabled={busy} aria-expanded={open} aria-label={`Customise ${stageTitle(run.stage)} in pipeline ${index + 1}`} onclick={() => toggleEditor(editorKey)}>{open ? 'Done' : 'Customise'}</button>
+                  {#if criteriaAdded(run.stage)}<span class="skills-muted">Added by your criteria</span>
+                  {:else}<button class="link stage-action" type="button" disabled={busy} aria-expanded={open} aria-label={`Customise ${stageTitle(run.stage)} in pipeline ${index + 1}`} onclick={() => toggleEditor(editorKey)}>{open ? 'Done' : 'Customise'}</button>{/if}
                 </div>
                 {#if pipeReadiness[at]}<LaunchReadiness ready={pipeReadiness[at]} label={`${stageTitle(run.stage)} in pipeline ${index + 1}`}/>{/if}
                 <div class="stage-skills">
@@ -1797,7 +1805,7 @@
     {@const run = pathwayRunsByPipeline[index][at]}
     {@const pwKey = pathwayStageKey(pathway.id, run.stage)}
     {@const override = item.pathwayOverrides?.[pwKey]}
-    {@const defaultRun = pathwayRuns[at] ?? run}
+    {@const defaultRun = pathwayRuns.find(one => pathwayStageKey(pathway.id, one.stage) === pwKey) ?? run}
     {@const stageSkills = stageSkillsView(index, run.stage.kind === 'custom' && run.stage.name ? run.stage.name : run.stage.kind, override?.skills, undefined, run.stage, at)}
     <StagePlanEditor
       stageName={stageTitle(run.stage)}
@@ -1962,7 +1970,8 @@
               </select></label>
             {/if}
             {#if ready.backups.length}<p>Backups · {ready.backups.map(b => b.agent + (b.model ? ' / ' + b.model : '')).join(', then ')}</p>{/if}
-            {#if run}{@render pathEditor(item, index, at)}
+            {#if run && criteriaAdded(run.stage)}<p class="hint">Your criteria add this stage. It runs on your saved crew for its tier, or on this outcome’s agent where none is saved.</p>
+            {:else if run}{@render pathEditor(item, index, at)}
             {:else if part}{@render partEditor(item, index, kind, partAt)}
             {:else}{@render standardEditor(item, index, kind)}{/if}
           </div>

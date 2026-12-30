@@ -706,7 +706,7 @@ try{
     expect(w.f.retries).toEqual([])
     // The backup is taken in place: one retry for the stopped session, no navigation.
     await backup.click()
-    await expect.poll(()=>w.f.retries).toEqual([{revision:5,stoppedSession:sid}])
+    await expect.poll(()=>w.f.retries).toEqual([{revision:5,stoppedSession:sid,backup:'OpenCode (paid/backup)'}])
     expect(new URL(page.url()).pathname).toBe('/')
    }finally{await w.context.close()}
   }

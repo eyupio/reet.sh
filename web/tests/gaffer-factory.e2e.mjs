@@ -19,7 +19,7 @@ const st=(kind,tool,model,state,extra={})=>({kind,tool,model,state,requestId:'r'
 const kinds=['plan','design','code','review','test','pr','babysit','merge']
 const line=(doneUpTo,cur)=>kinds.map((k,i)=>st(k,['plan','design','review'].includes(k)?'claude':['code','test'].includes(k)?'codex':'claude',['plan','design','review'].includes(k)?'opus':['code','test'].includes(k)?'':'haiku',i<doneUpTo?'done':i===doneUpTo&&cur?'running':'pending',i<doneUpTo?{summary:'Handed over.'}:{}))
 const outcomes=[{id:'e'.repeat(32),revision:5,objective:'Ship CSV export for billing: an endpoint, a button and tests.',state:'settled',note:'',agentId:'a1',projectId:'p1',projectName:'billing',dir:'/work/billing',tool:'claude',providerId:pid,maxReviews:12,hours:24,createdAt:now-7200000,updatedAt:now,sessions:[
- {key:'a',title:'Export API',prompt:'p',state:'following',note:'The review stage is under way.',sessionId:'s1',conversationId:'1'.repeat(32),updatedAt:now,stage:3,stages:line(3,true).map(s=>s.kind==='code'?{...s,tier:'heavy',tierWhy:'The export reads the billing ledger while it is being written.'}:s.kind==='merge'?{...s,tier:'light'}:s)},
+ {key:'a',title:'Export API',prompt:'p',state:'following',note:'The review stage is under way.',sessionId:'s1',conversationId:'1'.repeat(32),updatedAt:now,stage:3,stages:line(3,true).map(s=>s.kind==='code'?{...s,tier:'heavy',tierWhy:'The export reads the billing ledger while it is being written.',tierHeld:'Not moved up to heavy when it was sent back, because its machine could not run Codex, that tier’s agent.'}:s.kind==='merge'?{...s,tier:'light'}:s)},
  {key:'b',title:'Export button',prompt:'p',state:'following',note:'The code stage is under way.',sessionId:'s2',conversationId:'2'.repeat(32),updatedAt:now,stage:2,stages:line(2,true)},
  {key:'c',title:'Export docs',prompt:'p',state:'ready_to_merge',note:'Ready to merge. Nothing merges until you approve it.',sessionId:'s3',conversationId:'3'.repeat(32),updatedAt:now,stage:7,stages:line(7,false)},
 ]},{id:'d'.repeat(32),revision:2,objective:'Fix the flaky importer test.',state:'settled',note:'',agentId:'a1',projectId:'p1',projectName:'importer',dir:'/work/importer',tool:'claude',providerId:pid,maxReviews:12,hours:24,createdAt:now-86400000,updatedAt:now,sessions:[
@@ -272,6 +272,7 @@ try {
       await pickStage(2)
       const coded=api.getByRole('region',{name:'Code stage',exact:true})
       await expect(coded).toContainText('Heavy stage');await expect(coded).toContainText('Gaffer’s assessment: The export reads the billing ledger while it is being written.')
+      await expect(coded).toContainText('Not moved up to heavy when it was sent back, because its machine could not run Codex, that tier’s agent.')
       await pickStage(7)
       const later=api.getByRole('region',{name:'Merge stage',exact:true})
       await expect(later).toContainText('Light stage');await expect(later).toContainText('will do this stage');await expect(later).not.toContainText('Gaffer’s assessment')

@@ -11,8 +11,8 @@
   import StageParts from './StageParts.svelte'
   import CriteriaEditor from './CriteriaEditor.svelte'
   import PathwayChoice, { stageLine } from './pathways/PathwayChoice.svelte'
-  import { stageTitle } from './pathways'
-  import { inWords, missingCrewLine } from './launchReadiness'
+  import { stageTitle, withPathwayVerify } from './pathways'
+  import { inWords, missingCrewLine, vmAgentLine } from './launchReadiness'
   import type { MachineModels, ModelFavourite } from '../models'
   import { START_EFFORTS, reportedEfforts } from '../terminal/launchOptions'
 
@@ -89,7 +89,9 @@
   // With a pathway, each stage runs as the controller resolves it (outcomePieces): on its own agent, else on its tier's
   // saved crew member and that member's backups whether or not this machine has them, else (a tier not saved) on the
   // outcome's own agent. Nothing chosen in this dialog is sent.
-  const pathwayRuns = $derived(!pathway ? [] : pathway.stages.map(stage => {
+  // The Verify stage a pipeline's criteria add is one of them; the runs are every pipeline's, each stage once.
+  const pathwayOf = (at: number) => withPathwayVerify(pathway!, cleanCriteria(criteria[at]).length > 0)
+  const pathwayRuns = $derived(!pathway ? [] : withPathwayVerify(pathway, proposals.some((_, at) => cleanCriteria(criteria[at]).length > 0)).stages.map(stage => {
     if (stage.agent) return { stage, tier: '', tool: stage.agent.tool, all: [stage.agent.tool] }
     const tier = stage.tier ?? defaultTier(stage.kind), member = savedCrew?.[tier as keyof Crew]
     if (!member?.tool) return { stage, tier: '', tool: record.tool, all: [record.tool] }
@@ -108,13 +110,14 @@
   const shown = (id: string, chosen: string | undefined) => !known && chosen && !efforts(id).includes(chosen) ? [...efforts(id), chosen] : efforts(id)
   const effortLabel = (id: string, level: string) => level ? `${level[0].toUpperCase()}${level.slice(1)}` : efforts(id).length < 2 ? 'No effort setting' : 'Default effort'
   // The plan each added pipeline would send, and every agent in it this machine reports it does not offer. Approving is
-  // refused while one is missing: its stage could only fail at its start.
+  // refused while one is missing: its stage could only fail at its start. In microVMs it is only said, as they have their own.
   const plans = $derived(proposals.map((item, at) => ({
     title: item.title, prompt: item.prompt,
     ...(cleanCriteria(criteria[at]).length ? { criteria: cleanCriteria(criteria[at]) } : {}),
     ...(pathway ? {} : { stages: withReportedEfforts(stagePlan(kinds(item, at), crewSent(item.title), true, ratingsOf(item.title)), known ? efforts : null) }),
   })))
-  const unoffered = $derived(known ? [...new Set(pathway ? pathwayRuns.map(run => run.tool) : plans.flatMap(({ stages }) => (stages ?? []).flatMap(stage => [stage.tool, stage.backup?.tool, ...(stage.moreBackups ?? []).map(one => one.tool)])))].filter((id): id is string => !!id && !tools.includes(id)) : [])
+  const notHere = $derived(known ? [...new Set(pathway ? pathwayRuns.map(run => run.tool) : plans.flatMap(({ stages }) => (stages ?? []).flatMap(stage => [stage.tool, stage.backup?.tool, ...(stage.moreBackups ?? []).map(one => one.tool)])))].filter((id): id is string => !!id && !tools.includes(id)) : [])
+  const unoffered = $derived(record.eachInVm ? [] : notHere)
   const needsTrust = $derived(!record.trust && proposals.some(item => usedTools(item.title).some(id => id === 'opencode')))
   // Antigravity never starts in a folder that was not trusted, and trust is given when an outcome is approved.
   const refused = $derived(!record.trust && proposals.some(item => usedTools(item.title).includes('antigravity')))
@@ -180,8 +183,8 @@
     <ul class="rows" aria-label="Pipelines to add">
       {#each proposals as item, at (item.title)}{@const who = choice(item.title)}<li role="group" aria-label={item.title}>
         {#if pathway}
-        <div class="what"><strong>{item.title}</strong>{@render stageLine(pathway.name, pathway.stages)}</div>
-        <p class="hint">Each pipeline follows this pathway. Its stages, models, skills and prompts come from it.</p>
+        <div class="what"><strong>{item.title}</strong>{@render stageLine(pathway.name, pathwayOf(at).stages)}</div>
+        <p class="hint">Each pipeline follows this pathway. Its stages, models, skills and prompts come from it.{pathwayOf(at) !== pathway ? ' Your criteria add the Verify stage.' : ''}</p>
         {:else}
         <div class="what"><strong>{item.title}</strong><span>{kinds(item, at).map(stageLabel).join(' → ')}</span></div>
         <div class="who">
@@ -232,7 +235,8 @@
     {#if refused}<p class="warning" role="alert">Google Antigravity starts only in a folder you have trusted, and this outcome was approved without folder trust. {pathway ? crewRunsOn('antigravity').length ? `This pathway’s ${inWords(runsOn('antigravity'))} ${runsOn('antigravity').length === 1 ? 'stage' : 'stages'} can run on it from your saved ${inWords(crewRunsOn('antigravity'))} ${crewRunsOn('antigravity').length === 1 ? 'crew' : 'crews'}: change that crew in Gaffer settings, change the stage in the pathway, or choose standard stages.` : `This pathway’s ${inWords(runsOn('antigravity'))} ${runsOn('antigravity').length === 1 ? 'stage runs' : 'stages run'} on it: change ${runsOn('antigravity').length === 1 ? 'that stage' : 'them'} in the pathway, or choose standard stages.` : 'Choose another agent here, or give Gaffer a new outcome with folder trust ticked.'}</p>
     {:else if needsTrust}<p class="warning" role="status">This outcome was approved without folder trust. OpenCode is refused in a folder that has plugins of its own.</p>{/if}
     {#if !pathway && proposals.some(item => usedTools(item.title).includes('cline'))}<p class="hint">{record.tool === 'cline' && record.provider ? 'Cline stages keep this outcome’s billing source.' : 'Cline stages run on the billing source Cline has saved on that machine. To choose another, give Gaffer a new outcome.'}</p>{/if}
-    {#if known && !tools.length}<p class="warning" role="alert">This machine reports no agent that can run as a chat. Update reet on the machine, or choose another project for a new outcome.</p>
+    {#if record.eachInVm}{#if notHere.length}<p class="hint" role="status">{notHere.map(id => vmAgentLine(chatToolName(id), machine?.host || 'this machine')).join(' ')}</p>{/if}
+    {:else if known && !tools.length}<p class="warning" role="alert">This machine reports no agent that can run as a chat. Update reet on the machine, or choose another project for a new outcome.</p>
     {:else if unoffered.length}<p class="warning" role="alert">{#if pathway}{#each unoffered as id (id)}{@const runs = firstOn(id)}{@const crew = runs.find(run => run.tier)}{#if crew}{missingCrewLine(tierLabel(crew.tier), chatToolName(id), runs.filter(run => run.tier === crew.tier).map(run => stageTitle(run.stage)), machine?.host || 'this machine')} {/if}{#if runs.some(run => !run.tier)}This pathway’s {inWords(runs.filter(run => !run.tier).map(run => stageTitle(run.stage)))} {runs.filter(run => !run.tier).length === 1 ? 'stage runs' : 'stages run'} on {chatToolName(id)}, which is not on {machine?.host || 'this machine'} now. Install it there, or change the stage in the pathway. {/if}{/each}{:else}{unoffered.map(chatToolName).join(' and ')} {unoffered.length === 1 ? 'is' : 'are'} not on this machine now. Choose another agent for the pipeline.{/if}</p>{/if}
     {#if blocked}<p class="warning" role="status">{blocked}</p>{/if}
     {#if error}<p class="warning" role="alert">{error}</p>{/if}

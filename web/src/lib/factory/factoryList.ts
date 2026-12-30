@@ -65,7 +65,7 @@ export const couldNotStart = (piece: { state: string; sessionId?: string; unsure
   !uncertain(piece) && (piece.state === 'failed' || piece.state === 'unfollowed' && !piece.sessionId)
 
 /** The machine a pipeline's next stage starts on: its microVM's once that is ready, else its outcome's. As the controller's `MachineFor`. */
-const machineOf = (record: { agentId?: string }, piece: { vm?: { agentId?: string; state: string } }) => piece.vm?.state === 'ready' && piece.vm.agentId ? piece.vm.agentId : record.agentId ?? ''
+export const machineOf = (record: { agentId?: string }, piece: { vm?: { agentId?: string; state: string } }) => piece.vm?.state === 'ready' && piece.vm.agentId ? piece.vm.agentId : record.agentId ?? ''
 
 /** Whether nothing follows a pipeline whose worker's session is still running. */
 export const unwatched = (piece: { state: string; sessionId?: string; sessionState?: string; unsureRequest?: string }) => piece.state === 'unfollowed' && !!piece.sessionId && piece.sessionState === 'running' && !piece.unsureRequest

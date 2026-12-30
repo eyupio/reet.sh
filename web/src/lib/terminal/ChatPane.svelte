@@ -12,7 +12,7 @@
  import { addModelFavourite, ApiError, getProfile, listModelFavourites, saveProfile, setModelFavouriteDefault, setModelFavouriteDefaultEffort } from '../api'
  import { creditGuidance, sourceChoices, sourceLabel } from '../clineSource'
  import { CATALOGUE } from '../catalogue'
- import { defaultLabel, effortChoices, modelLabel, modelOptions, modelStatus, type MachineModels, type ModelFavourite } from '../models'
+ import { defaultLabel, effortChoices, modelLabel, modelOptions, modelStatus, providerOf, type MachineModels, type ModelFavourite } from '../models'
  import { modelSuggestions, validateModel } from '../agentLaunch'
  import SlotPicker, { type SlotOption } from '../launch/SlotPicker.svelte'
  import { codexModesPredate2x } from '../launch/yoloWording'
@@ -185,12 +185,18 @@ import { offersContinueAfterReattach, offersTrustedReattach, reattachDetail, rea
   const savedEffort = $derived(favourites.find(f => f.tool === tool && f.agentDefault)?.effort ?? '')
   const selectedIsDefault = $derived(!!selectedModel.trim() && selectedModel.trim() === agentDefault && (!savableEffort || savableEffort === savedEffort))
   const selectedIsFavourite = $derived(favourites.some(f => f.tool === tool && f.model === selectedModel.trim()))
+  // What the running agent reports is its own list, and wins over the machine's: that one only names the models here.
+  const liveList = $derived.by<MachineModels | null>(() => liveModel?.values.length ? {
+   tool, state: 'listed', more: false, source: '', version: '', fetchedAt: null, checkedAt: null, reason: '', sentence: `Models ${toolName} offers in this session.`,
+   models: liveModel.values.map(id => modelMachine?.models?.find(entry => entry.id === id) ?? { id, provider: providerOf(id) }),
+  } : null)
   const modelChoices = $derived<SlotOption[]>(modelOptions({
-   tool, current: currentModel, machine: modelMachine, favourites, recent: [],
-   suggestions: [...new Set([...modelSuggestions(tool), ...(liveModel?.values ?? [])])],
-   selectedModel, agentName: toolName,
+   tool, current: currentModel, machine: liveList ?? modelMachine, favourites, recent: [],
+   suggestions: liveList ? [] : modelSuggestions(tool),
+   selectedModel, agentName: toolName, ...(liveList ? {} : { source: currentSource, sourceName: sourceLabel(currentSource) }),
   }).filter(option => option.value !== '' || !selectedModel.trim()))
   const modelStatusLine = $derived.by(() => {
+   if (liveList) return liveList.sentence
    if (modelNote) return modelNote
    if (!modelMachine) return ''
    const info = modelStatus(modelMachine, '')

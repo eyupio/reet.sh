@@ -1077,7 +1077,8 @@ try{
   {
     const {f,w,page,dialog}=await open(390,'light')
     try{
-      const model='provider/'+ 'long-model-id-'.repeat(8)
+      // As long as a name may be: reet passes on up to 100 characters.
+      const model='provider/'+ 'long-model-id-'.repeat(6)+'longest'
       await page.emulateMedia({reducedMotion:'reduce'})
       await page.route('**/api/v2/gaffer/work-orders/check',route=>route.fulfill({json:{
         order:{...order,sessions:[...order.sessions,{...order.sessions[0],title:'Export UI'}]},
@@ -1103,6 +1104,34 @@ try{
       await dialogFits(page)
       expect(f.box.approved).toHaveLength(0)
       expect(w.errors).toEqual([])
+    }finally{await w.context.close()}
+  }
+
+  // A model list that is short says why, and a level the chosen model does not take is not kept.
+  for(const [answer,why] of [
+    [{status:500,json:{error:'no'}},/^reet could not read Claude Code’s models/],
+    [{json:{tool:'claude',state:'failed',reason:'signed_out',sentence:'Sign in to Claude Code on this machine to see its models.',models:[],more:false,fetchedAt:0}},/^Sign in to Claude Code/],
+    [{json:{tool:'claude',state:'listed',models:[{id:'opus',provider:'',efforts:['high']},{id:'haiku',provider:'',efforts:[]}],more:false,fetchedAt:now}},null],
+  ]){
+    const {w,page,dialog}=await open(1440,'light')
+    try{
+      await page.route('**/api/v2/machines/a1/models?**',route=>route.fulfill(answer))
+      await paste(dialog,example)
+      await dialog.getByRole('button',{name:'Read the work order',exact:true}).click()
+      await dialog.getByRole('button',{name:'Edit multiple stages'}).click()
+      const panel=dialog.getByRole('group',{name:'Change assignments'})
+      await panel.getByLabel('Agent',{exact:true}).selectOption('claude')
+      const model=panel.getByLabel('Model',{exact:true}),effort=panel.getByLabel('Effort',{exact:true})
+      if(why){
+        await expect(model).toHaveAccessibleDescription(why)
+        continue
+      }
+      await model.selectOption('opus')
+      await expect(effort.locator('option')).toHaveText(['Agent’s default effort','high'])
+      await effort.selectOption('high')
+      await model.selectOption('haiku')
+      await expect(effort).toHaveValue('')
+      await expect(effort).toBeDisabled()
     }finally{await w.context.close()}
   }
 

@@ -12,7 +12,7 @@ import { defaultTier, runMode, runModeLabel, stageChoice, stageName, tierLabel }
 import { shell } from '../dialogShell'
 import GafferModelSelect from '../GafferModelSelect.svelte'
 import ClineSourceSelect from '../ClineSourceSelect.svelte'
-import type { MachineModels, ModelFavourite } from '../models'
+import { modelEfforts, type MachineModels, type ModelFavourite } from '../models'
 import { addableStages, stageChangeBlocker, stageRemoveBlocker } from './stageEdit'
 import { mergesByItself } from './PipelineChoices.svelte'
 
@@ -75,9 +75,12 @@ $effect(() => {
 const liveLevels = $derived(here && tool === (stage?.tool ?? '') ? effortUnion([liveEfforts ?? [], ...(stage?.appliedEffort ? [[stage.appliedEffort]] : [])]) : [])
 // A stage still to come has no session to ask, and some agents (OpenCode) list their levels per model only once one runs. An empty report
 // for it is then unknown rather than none, so the start levels are offered; the controller starts the stage on the nearest level offered.
-const offered = (tool: string): readonly string[] | null | undefined => {
-  const levels = offeredEfforts(machineEfforts(tool), liveLevels)
-  return levels && !levels.length && !here ? null : levels
+// What the machines say of the chosen model narrows both, except the session's own levels on the model it is running.
+const offered = (tool: string, model: string): readonly string[] | null | undefined => {
+  const of = (levels: readonly string[]) => modelEfforts(levels, models[tool], model.trim())
+  const reported = machineEfforts(tool)
+  if (reported && !reported.length && !liveLevels.length && !here) return null
+  return offeredEfforts(reported && of(reported), model === (stage?.model ?? '') ? liveLevels : of(liveLevels))
 }
 
 let busy = $state(false), notice = $state(''), bad = $state(false)
@@ -102,7 +105,7 @@ $effect(() => {
   provider = row.provider ?? ''
 })
 
-const efforts = $derived(crewEffortChoices({ offered: offered(tool), saved: effort }))
+const efforts = $derived(crewEffortChoices({ offered: offered(tool, model), saved: effort }))
 const changeBlocked = $derived(piece ? stageChangeBlocker(piece, selected, !!outcome.archivedAt) : 'That pipeline is not part of this outcome.')
 const removeBlocked = $derived(piece ? stageRemoveBlocker(piece, selected, !!outcome.archivedAt) : 'That pipeline is not part of this outcome.')
 const addable = $derived(piece ? addableStages(piece, !!outcome.archivedAt) : [])
@@ -250,14 +253,14 @@ function close() { onclose() }
           {#if here}<p class="note"><strong>This stage is in hand.</strong> A change applies when this stage next starts, after a retry, restart or send back.{#if onrestart} <button type="button" class="inline" disabled={busy} onclick={() => { onrestart(); close() }}>Restart this stage</button>{/if}</p>{/if}
           <div class="fields">
             <label class="field"><span class="label">Agent</span>
-              <select value={tool} onchange={event => { tool = (event.currentTarget as HTMLSelectElement).value; provider = '' }}>
+              <select value={tool} onchange={event => { tool = (event.currentTarget as HTMLSelectElement).value; model = ''; effort = ''; provider = '' }}>
                 {#each CHAT_AGENTS as id (id)}<option value={id}>{agentOptionLabel(chatToolName(id), onMachines(id))}</option>{/each}
               </select>
             </label>
             <div class="field"><span class="label">Model</span>
-              <GafferModelSelect label="Model" {tool} value={model} machine={models[tool] ?? null} {favourites} everywhere
+              {#key selected}<GafferModelSelect label="Model" {tool} value={model} machine={modelsFailed[tool] ? null : modelsRead[tool] ? models[tool] : 'reading'} source={provider} {favourites} everywhere
                 note={crewModelNote({ failed: !!modelsFailed[tool], read: !!modelsRead[tool], listed: !!models[tool]?.models?.length })}
-                onchange={next => model = next} />
+                onchange={next => { model = next; const levels = offered(tool, next); if (effort && levels && !levels.includes(effort)) effort = '' }} />{/key}
             </div>
             <label class="field"><span class="label">Effort</span>
               <select value={effort} disabled={efforts.disabled} onchange={event => effort = (event.currentTarget as HTMLSelectElement).value}>

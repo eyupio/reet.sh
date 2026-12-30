@@ -10,7 +10,7 @@ const asURL = text => `data:text/javascript;base64,${Buffer.from(text).toString(
 const catalogue = asURL(compile('./catalogue.ts'))
 const modelSource = compile('./models.ts').replace("from './catalogue'", `from '${catalogue}'`)
 const {
-  providerOf, dedupeModels, recentModels, modelOptions, resolveLaunchDefaults, agentDefaults,
+  providerOf, dedupeModels, recentModels, modelOptions, filterOptions, modelEfforts, resolveLaunchDefaults, agentDefaults,
   modelStatus, formatAge, effortChoices, moveFavourite, favouriteKey, starLabel, defaultLabel,
 } = await import(asURL(modelSource))
 const { CATALOGUE } = await import(catalogue)
@@ -83,6 +83,43 @@ test('levels beyond high are offered only by a machine with effort-levels-v1, an
  // A saved default has no machine in view, so it offers every level the agent takes.
  assert.deepEqual(effortChoices('claude', true), ['', 'low', 'medium', 'high', 'xhigh', 'max'])
  assert.deepEqual(effortChoices('opencode', true), [''])
+})
+
+test('a filter matches every word typed, by name or id, and a short form only when nothing else does', () => {
+  const options = [
+    { value: '', label: 'Agent default', detail: 'the agent decides' },
+    { value: 'deepseek/deepseek-v4-pro', label: 'DeepSeek V4 Pro', detail: 'deepseek/deepseek-v4-pro' },
+    { value: 'deepseek/deepseek-v3', label: 'DeepSeek V3', detail: 'deepseek/deepseek-v3' },
+    { value: 'dsx/v4', label: 'DSX', detail: 'dsx/v4' },
+    { value: 'opus', label: 'opus' },
+  ]
+  const found = (text, list = options) => filterOptions(list, text).map(o => o.value)
+  assert.equal(found('  ').length, options.length)
+  assert.deepEqual(found('pro deep'), ['deepseek/deepseek-v4-pro'])
+  assert.deepEqual(found('ds v4'), ['dsx/v4'])
+  assert.deepEqual(found('ds v4', options.filter(o => o.value !== 'dsx/v4')), ['deepseek/deepseek-v4-pro'])
+  // The empty choice's detail names the agent, not a model.
+  assert.deepEqual(found('decides'), [])
+  assert.deepEqual(found('nothing'), [])
+})
+
+test('a list names its models, keeps to the source in force and gives each model its own efforts', () => {
+  const listed = { tool: 'cline', state: 'listed', more: false, source: '', version: '', fetchedAt: 1, checkedAt: 1, reason: '', sentence: '', models: [
+    { id: 'deepseek/flash', provider: 'deepseek', name: 'Flash', efforts: ['high'], sources: ['cline'] },
+    { id: 'cline-pass/flash', provider: 'cline-pass', name: 'Flash', efforts: [], sources: ['cline-pass'] },
+    { id: 'older', provider: '' },
+  ] }
+  const options = modelOptions({ tool: 'cline', current: 'deepseek/flash', machine: listed, favourites: [], recent: [], suggestions: [], everywhere: true, source: 'cline-pass', sourceName: 'ClinePass' })
+  assert.deepEqual(options.slice(1).map(o => [o.value, o.label, o.detail, o.group]), [
+    ['cline-pass/flash', 'Flash', 'cline-pass/flash', 'On your machines · cline-pass'],
+    ['older', 'older', undefined, 'On your machines'],
+    ['deepseek/flash', 'Flash', 'deepseek/flash · not offered by ClinePass', 'Current'],
+  ])
+  const levels = ['', 'low', 'high']
+  assert.deepEqual(modelEfforts(levels, listed, 'deepseek/flash'), ['', 'high'])
+  assert.deepEqual(modelEfforts(levels, listed, 'cline-pass/flash'), [''])
+  assert.deepEqual(modelEfforts(levels, listed, 'older'), levels)
+  assert.deepEqual(modelEfforts(levels, null, 'any'), levels)
 })
 
 test('providers, deduplication and recent models', () => {
@@ -298,11 +335,13 @@ test('launch defaults follow the precedence chain and never take a mismatched de
     favouriteDefault: { tool: 'claude', model: 'favourite-model', effort: '' },
     availableAgents: ['claude'],
   }), { agent: 'claude', model: 'favourite-model', effort: 'high' })
-  // An agent that takes no effort never carries one.
+  // An agent whose chat takes an effort keeps it; the launch drops it where it starts as a terminal.
   assert.deepEqual(resolveLaunchDefaults({
     favouriteDefault: { tool: 'opencode', model: 'favourite-model', effort: 'high' },
     availableAgents: ['opencode'],
-  }), { agent: 'opencode', model: 'favourite-model', effort: '' })
+  }), { agent: 'opencode', model: 'favourite-model', effort: 'high' })
+  // An agent that takes no effort anywhere never carries one.
+  assert.equal(resolveLaunchDefaults({ explicitAgent: 'cursor', favouriteDefault: { tool: 'cursor', model: '', effort: 'high' } }).effort, '')
 
   assert.deepEqual(resolveLaunchDefaults({
     project: { defaultTool: 'claude', defaultModel: 'project-model', defaultEffort: 'high' },

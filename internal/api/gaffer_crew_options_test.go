@@ -97,6 +97,15 @@ func crewMachineOn(t *testing.T, s *server, user store.User, write mcpAccess) cr
 	return crewMachine{s: s, user: user, write: on, off: write, project: project.ID, agent: machine.ID}
 }
 
+// listOpenCodeModels gives the machine a whole list of one model for OpenCode, the only agent whose list is
+// every name it takes, so the only one a model is refused for.
+func listOpenCodeModels(t *testing.T, m crewMachine) {
+	t.Helper()
+	if err := m.s.st.UpsertMachineModelsFor(m.user.ID, store.MachineModels{AgentID: m.agent, Tool: "opencode", State: store.MachineModelsListed, Models: []terminalproto.ModelEntry{{ID: "listed"}}, FetchedAt: 1, CheckedAt: 1}); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestCrewOptionsListWhatTheMachineCanRun(t *testing.T) {
 	t.Parallel()
 	m := newCrewMachine(t)
@@ -509,10 +518,11 @@ func TestMCPCrewChecksModelsWithSlashes(t *testing.T) {
 func TestMCPCrewRefusals(t *testing.T) {
 	t.Parallel()
 	m := newCrewMachine(t)
+	listOpenCodeModels(t, m)
 	for _, tc := range []struct{ name, crew, want string }{
 		{"not on the machine", "heavy=cline", "Cline"},
 		{"not on the machine, as a backup", "heavy=claude > cline", "Cline"},
-		{"model not listed", "heavy=claude/model-99", "model-99"},
+		{"model not listed", "heavy=opencode/model-99", "model-99"},
 		{"effort not offered", "heavy=claude/model-01/max", "max"},
 	} {
 		_, err := crewStart(m, m.write, "crew: "+tc.crew+"\n")
@@ -531,6 +541,35 @@ func TestMCPCrewRefusals(t *testing.T) {
 	_, err = crewStart(m, m.write, "crew: heavy=cline/x/ultra\n")
 	if err == nil || !strings.Contains(err.Error(), "Claude Code (claude), Codex (codex), OpenCode (opencode)") {
 		t.Fatalf("agents to choose from: %v", err)
+	}
+}
+
+// Claude Code takes an alias its list does not hold: the list is partial, refuses nothing, and leaves a starred
+// alias on offer. A list a failed read left behind is treated the same.
+func TestMCPCrewTakesANameTheAgentsListDoesNotHold(t *testing.T) {
+	t.Parallel()
+	m := newCrewMachine(t)
+	if _, _, err := m.s.st.AddModelFavouriteFor(m.user.ID, "claude", "opus"); err != nil {
+		t.Fatal(err)
+	}
+	listOpenCodeModels(t, m)
+	if err := m.s.st.UpsertMachineModelsFor(m.user.ID, store.MachineModels{AgentID: m.agent, Tool: "opencode", State: store.MachineModelsFailed, Reason: terminalproto.ModelsTimedOut, CheckedAt: 2}); err != nil {
+		t.Fatal(err)
+	}
+	options, _, note, err := m.s.crewOptions(m.user.ID, m.project)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, o := range options {
+		if o.Tool == "claude" && (!o.ModelsListed || !o.ModelsPartial || !slices.Contains(o.Models, "opus") || slices.Contains(o.all, "opus") || !strings.Contains(note, "partial")) {
+			t.Fatalf("claude: %+v %q", o, note)
+		}
+		if o.Tool == "opencode" && (!o.ModelsListed || !o.ModelsPartial || !reflect.DeepEqual(o.Models, []string{"listed"})) {
+			t.Fatalf("opencode: %+v", o)
+		}
+	}
+	if _, err := crewStart(m, m.write, "crew: heavy=claude/opus/high > opencode/unlisted\n"); err != nil {
+		t.Fatal(err)
 	}
 }
 
@@ -591,7 +630,7 @@ func TestMCPCheckValidatesTheCrewForAProject(t *testing.T) {
 	if got := check(m.write, "heavy=codex"); len(got["problems"].([]string)) != 0 {
 		t.Fatalf("no sign-in found is not a problem: %v", got)
 	}
-	if got := check(m.write, "heavy=claude/model-99 > cline"); len(got["problems"].([]string)) != 2 {
+	if got := check(m.write, "heavy=claude/model-99/max > cline"); len(got["problems"].([]string)) != 2 {
 		t.Fatalf("two problems: %v", got)
 	}
 	_ = gaffer.MaxWorkOrderBackups

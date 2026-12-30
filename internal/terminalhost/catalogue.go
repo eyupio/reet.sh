@@ -8,12 +8,24 @@ import (
 )
 
 // ModelList is the connector-owned command that lists a preset's models.
-// Argv is appended to the resolved binary; Env adds fixed opt-outs to the
-// minimal listing environment. No controller-supplied argument is ever used.
+// Argv is appended to the resolved binary (for Cline, to node: see
+// clineCatalogue); Env adds fixed opt-outs to the minimal listing environment.
+// Stdin is the one fixed request the command reads, if any. Fallback replaces
+// Argv for one more try, inside the same deadline, when the command exits with
+// an error or prints something unreadable. No controller-supplied argument is
+// ever used, and none of these commands sends a prompt.
 type ModelList struct {
-	Argv []string
-	Env  []string
+	Argv     []string
+	Fallback []string
+	Stdin    string
+	Env      []string
 }
+
+// clineModelScript prints the model catalogue Cline's own npm package carries.
+// The cline command has no listing: `cline models` would be read as a prompt.
+const clineModelScript = `import{getModelsForProvider as g}from"@cline/llms/browser";const o=[];` +
+	`for(const s of["cline-pass","cline"])o.push({provider:s,models:Object.values(await g(s,{filter:"chat"})).map(m=>({id:m.id,name:m.name,reasoningOptions:m.reasoningOptions}))});` +
+	`console.log(JSON.stringify(o))`
 
 // Preset is connector-owned data. No controller-supplied command line is used.
 // DisabledReason keeps unconfirmed commands unavailable even when installed.
@@ -68,15 +80,22 @@ type Preset struct {
 // arguments: its --continue only prefers the launch folder's session, and a
 // resumed session keeps the allow-all state it had, which a machine with YOLO
 // switched off must not be handed.
+//
+// The model listings were measured on Claude Code 2.1.358, Codex 0.180.0,
+// OpenCode 1.19.6, Cline 3.0.77, Antigravity 1.6.6 and Copilot 1.0.129.
+// Claude's --bare keeps the person's hooks, MCP servers and key helper from
+// running, so it is never retried without it. Codex's --bundled list needs
+// neither a readable config.toml nor a network. An OpenCode without --verbose
+// still prints the ids. Antigravity and Copilot answer only when signed in.
 var Catalogue = []Preset{
-	{ID: "claude", Name: "Claude Code", Binary: "claude", AddDirFlag: "--add-dir", ModelFlag: "--model", PromptPositional: true, YoloArgs: []string{"--dangerously-skip-permissions"}, ResumeArgs: []string{"--continue"}, SessionArgs: []string{"--resume"}, EffortArgs: map[string][]string{"low": {"--effort", "low"}, "medium": {"--effort", "medium"}, "high": {"--effort", "high"}, "xhigh": {"--effort", "xhigh"}, "max": {"--effort", "max"}}, ACP: "adapter"},
-	{ID: "codex", Name: "Codex", Binary: "codex", ModelFlag: "--model", PromptPositional: true, YoloArgs: []string{"--ask-for-approval", "never", "--sandbox", "danger-full-access"}, ResumeArgs: []string{"resume", "--last"}, SessionArgs: []string{"resume"}, EffortArgs: map[string][]string{"low": {"-c", "model_reasoning_effort=low"}, "medium": {"-c", "model_reasoning_effort=medium"}, "high": {"-c", "model_reasoning_effort=high"}, "xhigh": {"-c", "model_reasoning_effort=xhigh"}, "max": {"-c", "model_reasoning_effort=max"}}, OptionsFloor: "0.156.1", ACP: "adapter"},
-	{ID: "opencode", Name: "OpenCode", Binary: "opencode", ModelFlag: "--model", PromptFlag: "--prompt", YoloArgs: []string{"--auto"}, ResumeArgs: []string{"--continue"}, SessionArgs: []string{"--session"}, ACP: "native", ModelList: &ModelList{Argv: []string{"models"}, Env: []string{"OPENCODE_DISABLE_AUTOUPDATE=1", "NO_COLOR=1", "LANG=C.UTF-8", "CI=1"}}},
+	{ID: "claude", Name: "Claude Code", Binary: "claude", AddDirFlag: "--add-dir", ModelFlag: "--model", PromptPositional: true, YoloArgs: []string{"--dangerously-skip-permissions"}, ResumeArgs: []string{"--continue"}, SessionArgs: []string{"--resume"}, EffortArgs: map[string][]string{"low": {"--effort", "low"}, "medium": {"--effort", "medium"}, "high": {"--effort", "high"}, "xhigh": {"--effort", "xhigh"}, "max": {"--effort", "max"}}, ACP: "adapter", ModelList: &ModelList{Argv: []string{"--bare", "-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--no-session-persistence"}, Stdin: `{"type":"control_request","request_id":"reet-models","request":{"subtype":"initialize"}}` + "\n", Env: []string{"DISABLE_AUTOUPDATER=1", "DISABLE_TELEMETRY=1", "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1"}}},
+	{ID: "codex", Name: "Codex", Binary: "codex", ModelFlag: "--model", PromptPositional: true, YoloArgs: []string{"--ask-for-approval", "never", "--sandbox", "danger-full-access"}, ResumeArgs: []string{"resume", "--last"}, SessionArgs: []string{"resume"}, EffortArgs: map[string][]string{"low": {"-c", "model_reasoning_effort=low"}, "medium": {"-c", "model_reasoning_effort=medium"}, "high": {"-c", "model_reasoning_effort=high"}, "xhigh": {"-c", "model_reasoning_effort=xhigh"}, "max": {"-c", "model_reasoning_effort=max"}}, OptionsFloor: "0.156.1", ACP: "adapter", ModelList: &ModelList{Argv: []string{"debug", "models"}, Fallback: []string{"debug", "models", "--bundled"}}},
+	{ID: "opencode", Name: "OpenCode", Binary: "opencode", ModelFlag: "--model", PromptFlag: "--prompt", YoloArgs: []string{"--auto"}, ResumeArgs: []string{"--continue"}, SessionArgs: []string{"--session"}, ACP: "native", ModelList: &ModelList{Argv: []string{"models", "--verbose"}, Fallback: []string{"models"}, Env: []string{"OPENCODE_DISABLE_AUTOUPDATE=1", "NO_COLOR=1", "LANG=C.UTF-8", "CI=1"}}},
 	{ID: "pi", Name: "Pi", Binary: "pi", DisabledReason: "This CLI has no built-in approval policy for tool execution."},
 	{ID: "cursor", Name: "Cursor Agent", Binary: "cursor-agent", DisabledReason: "CLI help and permission defaults have not been confirmed."},
-	{ID: "cline", Name: "Cline", Binary: "cline", ModelFlag: "--model", ProviderFlag: "--provider", PromptPositional: true, YoloArgs: []string{"--yolo", "--tui"}, SafeArgs: []string{"--auto-approve", "false", "--tui"}, SessionArgs: []string{"--id"}, EffortArgs: map[string][]string{"low": {"--thinking", "low"}, "medium": {"--thinking", "medium"}, "high": {"--thinking", "high"}, "xhigh": {"--thinking", "xhigh"}}, ACP: "native"},
-	{ID: "antigravity", Name: "Google Antigravity (AGY)", Binary: "agy", ModelFlag: "--model", PromptFlag: "--prompt-interactive", YoloArgs: []string{"--dangerously-skip-permissions"}, SessionArgs: []string{"--conversation"}, EffortArgs: map[string][]string{"low": {"--effort", "low"}, "medium": {"--effort", "medium"}, "high": {"--effort", "high"}, "xhigh": {"--effort", "xhigh"}, "max": {"--effort", "max"}}, ACP: "native"},
-	{ID: "copilot", Name: "GitHub Copilot", Binary: "copilot", ModelFlag: "--model", PromptFlag: "--interactive", SafeArgs: []string{"--no-auto-update"}, YoloArgs: []string{"--allow-all", "--no-auto-update"}, EffortArgs: map[string][]string{"low": {"--reasoning-effort", "low"}, "medium": {"--reasoning-effort", "medium"}, "high": {"--reasoning-effort", "high"}, "xhigh": {"--reasoning-effort", "xhigh"}, "max": {"--reasoning-effort", "max"}}},
+	{ID: "cline", Name: "Cline", Binary: "cline", ModelFlag: "--model", ProviderFlag: "--provider", PromptPositional: true, YoloArgs: []string{"--yolo", "--tui"}, SafeArgs: []string{"--auto-approve", "false", "--tui"}, SessionArgs: []string{"--id"}, EffortArgs: map[string][]string{"low": {"--thinking", "low"}, "medium": {"--thinking", "medium"}, "high": {"--thinking", "high"}, "xhigh": {"--thinking", "xhigh"}}, ACP: "native", ModelList: &ModelList{Argv: []string{"--input-type=module", "-e", clineModelScript}}},
+	{ID: "antigravity", Name: "Google Antigravity (AGY)", Binary: "agy", ModelFlag: "--model", PromptFlag: "--prompt-interactive", YoloArgs: []string{"--dangerously-skip-permissions"}, SessionArgs: []string{"--conversation"}, EffortArgs: map[string][]string{"low": {"--effort", "low"}, "medium": {"--effort", "medium"}, "high": {"--effort", "high"}, "xhigh": {"--effort", "xhigh"}, "max": {"--effort", "max"}}, ACP: "native", ModelList: &ModelList{Argv: []string{"models"}, Env: []string{"AGY_CLI_DISABLE_AUTO_UPDATE=true"}}},
+	{ID: "copilot", Name: "GitHub Copilot", Binary: "copilot", ModelFlag: "--model", PromptFlag: "--interactive", SafeArgs: []string{"--no-auto-update"}, YoloArgs: []string{"--allow-all", "--no-auto-update"}, EffortArgs: map[string][]string{"low": {"--reasoning-effort", "low"}, "medium": {"--reasoning-effort", "medium"}, "high": {"--reasoning-effort", "high"}, "xhigh": {"--reasoning-effort", "xhigh"}, "max": {"--reasoning-effort", "max"}}, ModelList: &ModelList{Argv: []string{"--headless", "--stdio", "--no-auto-update"}, Stdin: `{"jsonrpc":"2.0","id":1,"method":"models.list","params":{}}`, Env: []string{"COPILOT_AUTO_UPDATE=false", "COPILOT_TELEMETRY_DISABLED=true"}}},
 }
 
 // launchPreset is a private execution view of the confirmed catalogue rows.

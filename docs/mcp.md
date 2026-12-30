@@ -392,8 +392,8 @@ agent the project's machine can run as a Factory chat, with `tool`, `name`, `sig
 read the places the agent keeps a sign-in and found none (it may be signed in another way, such as an API key, and a
 start does not ask, so it is still listed; its stage fails when it starts if it is not signed in), up to 12
 `models` (favourites first; `more_models` counts the rest, `models_listed` is false when the machine has not listed them,
-`models_partial` is true when the machine's own list is not whole) and the `efforts` it offers (`efforts_listed` is false
-when the machine names none); `saved_tiers`, the tiers with a saved crew; and a `note`. A model the list does not hold is
+`models_partial` is true when the list is not every name the agent takes: always, except for a whole OpenCode list) and the `efforts` it offers (`efforts_listed` is false when the
+machine names none); `saved_tiers`, the tiers with a saved crew; and a `note`. A model the list does not hold is
 refused on start only when the list is listed and whole; an effort only when efforts are listed. A crew member is
 `agent[/model[/effort]]`, and a model may hold slashes (`opencode/anthropic/claude-sonnet-4-5/high`): with three or more
 parts the last is the effort only when it is one of the efforts agents offer (`low`, `medium`, `high`, `xhigh`, `max`,

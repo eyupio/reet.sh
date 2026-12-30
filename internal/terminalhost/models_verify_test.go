@@ -2,7 +2,13 @@
 
 package terminalhost
 
-import "testing"
+import (
+	"context"
+	"os"
+	"testing"
+
+	"github.com/eyupio/reet.sh/internal/terminalproto"
+)
 
 // fakeOpenCode answers `models` with a list and `acp` with a session that starts on the
 // configured model unless it is named gone, which falls back to opencode/big-pickle as the real one does.
@@ -64,11 +70,10 @@ func TestListModelsChecksWithCachedAndFreshModelsTogether(t *testing.T) {
 }
 
 func TestListModelsCheckStaysWithinTheListingDeadline(t *testing.T) {
-	old := modelListOverall
-	modelListOverall = 0
-	defer func() { modelListOverall = old }()
-	r := listModelsForTest(t, fakeOpenCode)
-	if len(r.Models) != 4 {
+	spent, cancel := context.WithCancel(t.Context())
+	cancel()
+	listed := terminalproto.ModelsResult{Tool: "opencode", Models: []terminalproto.ModelEntry{{ID: "opencode/gone-free", Provider: "opencode"}}}
+	if r := verifyOpenCodeModels(spent, fakeModelBinary(t, fakeOpenCode), os.Environ(), listed); len(r.Models) != 1 {
 		t.Fatalf("no time left to check, so nothing may be dropped: %+v", r.Models)
 	}
 }

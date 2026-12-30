@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -165,7 +166,7 @@ func TestCopilotHasNoResumeArguments(t *testing.T) {
 		t.Fatal("copilot session id reached argv", argv, err)
 	}
 	for _, p := range Catalogue {
-		if p.ID == "copilot" && (len(p.ResumeArgs) > 0 || len(p.SessionArgs) > 0 || p.PromptPositional || len(p.SafeArgs) != 1 || p.SafeArgs[0] != "--no-auto-update" || p.ModelList != nil) {
+		if p.ID == "copilot" && (len(p.ResumeArgs) > 0 || len(p.SessionArgs) > 0 || p.PromptPositional || len(p.SafeArgs) != 1 || p.SafeArgs[0] != "--no-auto-update") {
 			t.Fatalf("copilot preset gained an unmeasured argument: %#v", p)
 		}
 	}
@@ -655,32 +656,35 @@ func TestControllerOptionTableMatchesCatalogue(t *testing.T) {
 	}
 }
 
-func TestOnlyOpenCodeHasAConfirmedModelListing(t *testing.T) {
-	if !ListsModels("opencode") {
-		t.Fatal("OpenCode should list models")
+// The measured commands. An argument that starts a session, sends a prompt or runs the person's hooks must not slip in.
+func TestModelListingCommands(t *testing.T) {
+	want := map[string][]string{
+		"claude":      {"--bare", "-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--no-session-persistence"},
+		"codex":       {"debug", "models"},
+		"opencode":    {"models", "--verbose"},
+		"cline":       {"--input-type=module", "-e", clineModelScript},
+		"antigravity": {"models"},
+		"copilot":     {"--headless", "--stdio", "--no-auto-update"},
 	}
-	for _, tool := range []string{"claude", "codex", "cline", "antigravity", "copilot", "pi", "cursor", "unknown"} {
-		if ListsModels(tool) {
-			t.Fatalf("%s should not run a model listing", tool)
-		}
-	}
+	fallback := map[string][]string{"codex": {"debug", "models", "--bundled"}, "opencode": {"models"}}
+	env := map[string]string{"claude": "DISABLE_AUTOUPDATER=1", "opencode": "OPENCODE_DISABLE_AUTOUPDATE=1", "antigravity": "AGY_CLI_DISABLE_AUTO_UPDATE=true", "copilot": "COPILOT_AUTO_UPDATE=false"}
 	for _, p := range Catalogue {
-		if p.ID != "opencode" || p.ModelList == nil {
+		if ListsModels(p.ID) != (p.DisabledReason == "") {
+			t.Fatalf("%s: lists models %v, disabled %q", p.ID, ListsModels(p.ID), p.DisabledReason)
+		}
+		if p.DisabledReason != "" {
 			continue
 		}
-		if len(p.ModelList.Argv) != 1 || p.ModelList.Argv[0] != "models" {
-			t.Fatalf("OpenCode argv drifted: %#v", p.ModelList.Argv)
+		if !reflect.DeepEqual(p.ModelList.Argv, want[p.ID]) || !reflect.DeepEqual(p.ModelList.Fallback, fallback[p.ID]) {
+			t.Errorf("%s listing drifted: %#v", p.ID, p.ModelList)
 		}
-		want := map[string]bool{"OPENCODE_DISABLE_AUTOUPDATE=1": true, "NO_COLOR=1": true, "LANG=C.UTF-8": true, "CI=1": true}
-		for _, env := range p.ModelList.Env {
-			delete(want, env)
+		if e := env[p.ID]; e != "" && !slices.Contains(p.ModelList.Env, e) {
+			t.Errorf("%s listing env lacks %s: %q", p.ID, e, p.ModelList.Env)
 		}
-		if len(want) != 0 {
-			t.Fatalf("OpenCode listing env missing %v", want)
-		}
-		return
 	}
-	t.Fatal("OpenCode has no model listing row")
+	if ListsModels("unknown") {
+		t.Fatal("an unknown tool lists models")
+	}
 }
 
 func TestLaunchArgvPrefersAManagedBinary(t *testing.T) {

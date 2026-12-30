@@ -90,6 +90,7 @@ type AgentConfig struct {
 	uploadsAllowed     bool
 	models             bool
 	modelsRefresh      bool
+	modelsDetail       bool
 	modelsAllowed      bool
 	software           bool
 	softwareApply      bool
@@ -1317,6 +1318,7 @@ func negotiateFeatures(cfg *AgentConfig, advertised string) {
 	cfg.uploads = terminalproto.SupportsUpload(advertised)
 	cfg.models = terminalproto.SupportsModels(advertised)
 	cfg.modelsRefresh = terminalproto.SupportsModelsRefresh(advertised) && cfg.models
+	cfg.modelsDetail = terminalproto.SupportsModelsDetail(advertised) && cfg.models
 	cfg.software = terminalproto.SupportsSoftware(advertised)
 	cfg.softwareApply = terminalproto.SupportsSoftwareApply(advertised)
 	cfg.diskCleanup = cfg.softwareApply && runtime.GOOS == "linux" && runtime.GOARCH == "amd64" && terminalproto.ParseFeatures(advertised).Has(terminalproto.DiskCleanupFeature)
@@ -1501,6 +1503,9 @@ func terminalFeatures(cfg AgentConfig) string {
 	}
 	if cfg.modelsRefresh {
 		features = append(features, terminalproto.ModelsRefreshFeature)
+	}
+	if cfg.modelsDetail {
+		features = append(features, terminalproto.ModelsDetailFeature)
 	}
 	if cfg.acp {
 		features = append(features, terminalproto.ACPFeature)
@@ -1867,6 +1872,7 @@ func capabilitiesFor(cfg AgentConfig, enabled bool, readiness terminalproto.Read
 		Models:          cfg.models && control && enabled && cfg.modelsAllowed,
 		ModelsOff:       cfg.models && control && enabled && !cfg.modelsAllowed,
 		ModelsRefresh:   cfg.models && cfg.modelsRefresh && control && enabled && cfg.modelsAllowed,
+		ModelsDetail:    cfg.models && cfg.modelsDetail && control && enabled && cfg.modelsAllowed,
 		ACP:             acp,
 		ACPWorktree:     acp && worktree && cfg.acpWorktree,
 		ACPHistory:      acp && cfg.acpHistory,

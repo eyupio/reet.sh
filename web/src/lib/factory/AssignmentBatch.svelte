@@ -1,15 +1,19 @@
 <script lang="ts">
   import { onDestroy } from 'svelte'
   import type { PlanStageWorker } from '../gafferOutcome'
-  import type { MachineModels } from '../models'
+  import type { ModelFavourite } from '../models'
+  import { validateModel } from '../agentLaunch'
+  import GafferModelSelect from '../GafferModelSelect.svelte'
   import { chatToolName } from '../terminal/api'
-  import type { StageReadiness } from './launchReadiness'
+  import type { ModelsRead, StageReadiness } from './launchReadiness'
 
-  let { rows, tools, efforts, offeredFor, check, onapply, busy, candidate = $bindable('') }: {
+  let { rows, tools, efforts, modelsFor, favourites, host, check, onapply, busy, candidate = $bindable('') }: {
     rows: { id: string; name: string; tier: string; ready: StageReadiness }[]
     tools: readonly string[]
-    efforts: (tool: string) => string[]
-    offeredFor: (tool: string) => MachineModels | null
+    efforts: (tool: string, model?: string) => string[]
+    modelsFor: (tool: string) => ModelsRead
+    favourites: ModelFavourite[]
+    host: string
     check: (worker: PlanStageWorker) => StageReadiness
     onapply: (ids: string[], worker: PlanStageWorker) => void
     busy: boolean
@@ -20,13 +24,12 @@
   let ids = $state<string[]>([])
   let model = $state(''), effort = $state('')
   const selected = $derived(rows.filter(row => ids.includes(row.id)))
-  const catalogue = $derived(offeredFor(candidate))
-  const models = $derived(catalogue?.state === 'listed' ? catalogue.models : [])
-  const levels = $derived(candidate ? efforts(candidate).filter(Boolean) : [])
-  const worker = $derived({ tool: candidate, model, effort })
+  const levels = $derived(candidate ? efforts(candidate, model).filter(Boolean) : [])
+  $effect(() => { if (effort && !levels.includes(effort)) effort = '' })
+  const worker = $derived({ tool: candidate, model: model.trim(), effort })
   const result = $derived(candidate ? check(worker) : null)
-  const valid = $derived(tools.includes(candidate) && (!model || models.some(m => m.id === model))
-    && (!effort || levels.includes(effort)) && (!model || result?.model.state === 'ready') && result?.level !== 'blocked' && !result?.pending)
+  const valid = $derived(tools.includes(candidate) && !validateModel(model)
+    && (!effort || levels.includes(effort)) && result?.level !== 'blocked' && !result?.pending)
 
   const affected = $derived(rows.filter(({ ready }) => ready.level === 'blocked' && ready.agent.state !== 'ready'
     || ready.model.state === 'missing' || (ready.effort.state === 'unavailable' && !ready.effort.later)))
@@ -72,12 +75,9 @@
         <option value="">Choose agent</option>
         {#each tools as tool}<option value={tool}>{chatToolName(tool)}</option>{/each}
       </select></label>
-      <label>Model<select aria-label="Model" bind:value={model} disabled={!models.length}>
-        <option value="">Agent default</option>
-        {#each models as m}<option value={m.id}>{m.id}</option>{/each}
-      </select></label>
+      <div class="field">Model<GafferModelSelect label="Model" tool={candidate} bind:value={model} machine={modelsFor(candidate)} {favourites} {host} disabled={!candidate}/></div>
       <label>Effort<select aria-label="Effort" bind:value={effort} disabled={!levels.length}>
-        <option value="">{candidate && !levels.length ? 'Not offered' : 'Agent default'}</option>
+        <option value="">{candidate && !levels.length ? 'Not offered' : 'Agent’s default effort'}</option>
         {#each levels as level}<option value={level}>{level}</option>{/each}
       </select></label>
     </div>
@@ -113,8 +113,8 @@
   .bar,.choices{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
   .bar strong{margin-right:auto}
   @media(max-width:520px){.bar strong{flex-basis:100%}.bar button{flex:auto;padding-inline:9px}}
-  .choices{margin:14px 0}
-  .choices label{display:grid;gap:5px;flex:1 1 135px;min-width:0;font-weight:600}
+  .choices{margin:14px 0;align-items:flex-start}
+  .choices label,.field{display:grid;gap:5px;flex:1 1 135px;min-width:0;font-weight:600}
   select{min-width:0;width:100%;text-overflow:ellipsis}
   .target{display:flex;gap:12px;border-top:1px solid var(--line);padding:10px;align-items:center;cursor:pointer}
   small{display:inline-block;margin-left:8px;color:var(--muted);font-size:.875rem;letter-spacing:.03em}

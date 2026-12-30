@@ -27,8 +27,9 @@ type crewOption struct {
 	// Models are the machine's list, favourites first, cut to crewModelCap;
 	// MoreModels counts the rest. ModelsListed is false when the machine has
 	// not listed this agent's models, so a model named for it is not checked.
-	// ModelsPartial is true when the machine's own list says it is not
-	// whole: a model not in it is then checked only when the stage starts.
+	// ModelsPartial is true when the list is not every name the agent takes:
+	// a model not in it is then checked only when the stage starts. Only
+	// OpenCode's list can be whole: Claude Code takes `opus` and full ids alike.
 	Models        []string `json:"models"`
 	MoreModels    int      `json:"moreModels"`
 	ModelsListed  bool     `json:"modelsListed"`
@@ -120,14 +121,16 @@ func (s *server) crewOptionsOn(uid int64, agentID string) (options []crewOption,
 		if err != nil {
 			return nil, "", err
 		}
-		if found && row.State == store.MachineModelsListed {
-			opt.ModelsListed, opt.ModelsPartial = true, row.More
+		// A read that failed keeps the last good list, which then refuses nothing.
+		listed := row.State == store.MachineModelsListed
+		if found && (listed || row.State == store.MachineModelsFailed && len(row.Models) > 0) {
+			opt.ModelsListed, opt.ModelsPartial = true, row.More || !listed || tool != "opencode"
 			for _, m := range row.Models {
 				opt.all = append(opt.all, m.ID)
 			}
 			var first, rest []string
 			for _, f := range favourites.Favourites {
-				if f.Tool == tool && slices.Contains(opt.all, f.Model) && !slices.Contains(first, f.Model) {
+				if f.Tool == tool && (opt.ModelsPartial || slices.Contains(opt.all, f.Model)) && !slices.Contains(first, f.Model) {
 					first = append(first, f.Model)
 				}
 			}

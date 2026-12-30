@@ -58,6 +58,9 @@ try {
  // The context figure is shown, and goes with a model change although no turn runs.
  await expect(page.locator('[data-chat-usage]')).toContainText('Context 80% left')
  await model.click()
+ // The running agent's own list, said to be that: no suggestion of reet's among it.
+ await expect(page.getByRole('listbox', { name: 'Model', exact: true }).getByRole('group', { name: /suggestions/ })).toHaveCount(0)
+ await expect(page.getByText('Models OpenCode offers in this session.', { exact: true })).toBeVisible()
  await page.getByRole('listbox', { name: 'Model', exact: true }).getByRole('option', { name: 'provider/two', exact: true }).click()
  await expect.poll(() => controls.model).toBe('provider/two')
  await expect(page.getByRole('button', { name: 'Model: provider/two', exact: true })).toBeVisible()

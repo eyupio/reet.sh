@@ -139,17 +139,17 @@ test pins the ordinary flags to `--model`, `--prompt`,
 ## Models read from the machine
 
 A connector that negotiated `models-v1` can list the models its agent reports.
-In v1 only OpenCode has a confirmed listing (`opencode models`); the other
-agents answer `unsupported` and the browser keeps its suggestions plus Other….
+With `models-detail-v1` it lists those of every agent reet can launch, with each
+model's name and the efforts it takes; an older connector lists only OpenCode's, and the
+browser says to update reet there and keeps its suggestions plus Other….
 A listed name is a suggestion, not proof that the model works: the launch path
 still sends the explicit `Create.Model` under the existing rule and never reads
 the list. The machine's local switch is
 `reet terminal models on|off|status` (on by default, refused while terminal
 access is off). The shared picker in the launch bar, Start an agent and Add project/Project
 settings reads this cached list, with favourites, reet's suggestions and
-Other… when it cannot. The account-default picker in Settings › Agents has no
-single machine, so it uses favourites, suggestions and Other; the Add a model
-picker there reads the cached lists of every machine. A machine's
+Other… when it cannot. Settings › Agents has no single machine, so its pickers
+read the lists of every machine. A machine's
 **Settings → Agents** shows each installed agent's state last read (“42 read
 3 h ago”, “not supported”, “couldn't read: timed out”, “off”, “offline” or
 “update”) and offers Refresh only while the machine is online and
@@ -639,8 +639,8 @@ official Linux archive in an isolated home and project. The checksum matches the
 Homebrew `antigravity-cli` cask. The connector resolves only `agy`, reports the
 `antigravity` tool id only after both `agents-v2` and `antigravity-cli-v1` are negotiated, and passes an opening prompt through
 `--prompt-interactive` as one argument. No print, approval-bypass or mode flag is
-sent for an ordinary launch. Terminal model listing and terminal resume remain
-unreviewed. The separate native Gaffer integration requires `antigravity-acp-v1`;
+sent for an ordinary launch. Its models are listed with `agy models`
+(see [agent models](agent-models.md)); terminal resume remains unreviewed. The separate native Gaffer integration requires `antigravity-acp-v1`;
 see [AGY in Gaffer](https://github.com/eyupio/reet.sh/blob/main/docs/structured-sessions.md#google-antigravity-agy-in-gaffer).
 
 GitHub Copilot CLI 1.0.112 is enabled after capturing only version and help from the
@@ -656,8 +656,8 @@ current branch, repository or directory", which may be a conversation from anoth
 folder, and that "A resumed session keeps its conversation, model, agent mode and
 allow-all state", which a machine with YOLO switched off must not be handed. A
 session id is not mapped either: nothing in reet supplies one for Copilot. Its
-`--acp` server, a Gaffer chat and a model listing are not enabled, and nothing was
-run signed in: how the interactive session behaves with these arguments is not
+`--acp` server and a Gaffer chat are not enabled (its models are listed: see
+[agent models](agent-models.md)), and nothing was run signed in: how the interactive session behaves with these arguments is not
 verified.
 
 The session listing retains tool, model and effort; it never includes the opening

@@ -14,17 +14,15 @@ const providerOf = (id: string): string => { const slash = id.indexOf('/'); retu
  *  list them. Null when no machine has read this agent's models. */
 export function mergeMachineModels(tool: string, rows: readonly ModelsRow[]): MachineModels | null {
   if (!rows.length) return null
-  const seen = new Set<string>()
-  const models: ModelEntry[] = []
+  const seen = new Map<string, ModelEntry>()
+  // A machine on an older reet names a model without its name, efforts and sources: another machine's words fill them in.
   for (const one of rows) for (const entry of one.models ?? []) {
-    if (!entry?.id || seen.has(entry.id)) continue
-    seen.add(entry.id)
-    models.push({ ...entry, provider: entry.provider ?? providerOf(entry.id) })
+    if (entry?.id) seen.set(entry.id, { ...entry, provider: entry.provider ?? providerOf(entry.id), ...seen.get(entry.id) })
   }
   const listed = rows.find(one => one.state === 'listed')
   const lead = listed ?? rows[0]
   return {
-    tool, state: (lead.state as MachineModels['state']), models, more: rows.some(one => !!one.more), source: lead.source ?? '', version: lead.version ?? '',
+    tool, state: (lead.state as MachineModels['state']), models: [...seen.values()], more: rows.some(one => !!one.more), source: lead.source ?? '', version: lead.version ?? '',
     fetchedAt: lead.fetchedAt ?? null, checkedAt: lead.checkedAt ?? null, reason: lead.reason ?? '', sentence: lead.sentence ?? '',
   }
 }

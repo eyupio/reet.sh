@@ -94,8 +94,8 @@ try {
   await form.getByLabel('API key',{exact:true}).fill('synthetic-browser-key')
   await form.getByLabel('API key',{exact:true}).blur()
   await expect(form.getByRole('status')).toContainText('Read 3 models')
-  await form.getByLabel('Filter provider models').fill('beta')
-  await expect(form.getByLabel('Model',{exact:true}).getByRole('option',{name:'model-alpha',exact:true})).toHaveCount(0)
+  // The model list has its own search; there is no second box beside it.
+  await expect(form.getByLabel('Filter provider models')).toHaveCount(0)
   await form.getByLabel('Model',{exact:true}).selectOption('model-beta')
   await form.getByRole('button',{name:'Save provider'}).click()
   await expect(form).toHaveCount(0)

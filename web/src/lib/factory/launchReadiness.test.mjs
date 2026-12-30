@@ -67,6 +67,10 @@ test('missing, stale, unavailable and default stay distinct for the model', () =
 test('an effort the agent does not offer starts on its default, and is unavailable, not missing', () => {
   const s = r.launchReadiness(input({ member: { tool: 'claude', model: 'claude-big', effort: 'max' } }))
   assert.equal(s.effort.state, 'unavailable'); assert.match(s.effort.text, /Max effort is not offered by Claude Code here, so the stage starts on the nearest lower level the agent offers, or on its default effort/)
+  // An effort the agent offers and the chosen model does not is the model's, and a model with none has nothing to choose.
+  const efforts = (_, model = '') => model === 'small' ? [''] : ['', 'high']
+  assert.match(r.launchReadiness(input({ efforts, member: { tool: 'claude', model: 'small', effort: 'high' } })).effort.text, /^High effort is not offered by small here/)
+  assert.match(r.launchReadiness(input({ efforts, member: { tool: 'claude', model: 'small' } })).effort.text, /^The model has no effort setting/)
   const unknown = r.launchReadiness(input({ machine: machine({ capabilities: { terminalControl: true, terminalEnabled: true, readiness: 'ready' } }) }))
   assert.equal(unknown.effort.state, 'unavailable'); assert.equal(unknown.checkedAtStart, true)
 })

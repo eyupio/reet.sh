@@ -227,6 +227,8 @@ try {
    const pickBar=page.getByRole('dialog',{name:'Start a session',exact:true})
    await changing(pickBar,async where=>{
     await chooseIn(where,'Agent','Claude Code')
+    // The mouse stands in for a finger on the phone, which leaves nothing hovered: move it off the row now under it.
+    if(!wide)await page.mouse.move(0,0)
     await where.getByRole('button',{name:/^Project: /}).click()
     await page.getByRole('listbox',{name:'Project',exact:true}).getByRole('option',{name:/^Claude project/}).click()
     await expect(where.getByRole('button',{name:/^Agent: /})).toHaveAccessibleName('Agent: Claude Code')

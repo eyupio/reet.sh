@@ -66,6 +66,13 @@ func SupportsModelsDetail(features string) bool {
 	return false
 }
 
+// ListsModels reports whether the machine can be asked for this agent's models.
+// A connector without models-detail-v1 lists only OpenCode's, and its strict
+// decoder ends the connection over an agent id it does not know.
+func (c Capabilities) ListsModels(tool string) bool {
+	return c.Models && ToolListsModels(tool) && (tool == "opencode" || c.ModelsDetail)
+}
+
 // Models asks the connector to run its own listing for one tool. Refresh asks
 // for a fresh listing even when the connector's short cache would answer the
 // last result; it is sent only to a connector that negotiated

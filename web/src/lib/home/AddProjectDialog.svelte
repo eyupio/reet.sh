@@ -6,10 +6,10 @@
   import { canAutoFocus } from '../focus'
   import { MAX_PROMPT_BYTES, cleanModel, modelSuggestions, toolChoices, toolName, validateModel, validatePrompt } from '../agentLaunch'
   import { createFavouriteModels } from '../favouriteModels'
-  import { defaultLabel, effortChoices, modelOptions, modelStatus, starLabel, type MachineModels, type ModelFavourite } from '../models'
+  import { defaultLabel, effortChoices, modelEfforts, modelOptions, modelStatus, starLabel, type MachineModels, type ModelFavourite } from '../models'
   import SlotPicker, { type SlotOption } from '../launch/SlotPicker.svelte'
   import { repoMessage, topFolder, validateFolderInput } from '../folderBrowser'
-  import { browseFolder, createFolderProject, getFolderProject, listBranches, machineModels, readiness, refusalSentence, updateFolderProject, TerminalError,
+  import { browseFolder, createFolderProject, getFolderProject, listBranches, machineModels, readiness, refreshMachineModels, refusalSentence, updateFolderProject, TerminalError,
     type BrowseRepo, type BrowseResult, type FolderProject, type FolderProjectInput, type ProjectIsolation, type PullLatest, type TerminalMachine, type WorktreeDefault } from '../terminal/api'
   import { cleanPath } from '../projects'
   import { vmChoice } from '../vmHost'
@@ -91,8 +91,9 @@
     }
     return available
   })
-  const effortOptions = $derived(effortChoices(defaultTool, true))
-  const takesEffort = $derived(effortOptions.length > 1)
+  const takesEffort = $derived(effortChoices(defaultTool, true).length > 1)
+  // The levels the default model takes, where the machine says which.
+  const effortOptions = $derived.by(() => modelEfforts(effortChoices(defaultTool, true), modelMachine, defaultModel.trim()))
   // A project read without its prompt (only the single read carries it) keeps its saved prompt as it is.
   const promptKnown = $derived(!editing || editing.starterPrompt !== undefined || !editing.hasStarterPrompt)
   const machine = $derived(machineFor(host))
@@ -257,23 +258,28 @@
     void readBranches()
   }
 
-  // A new agent that does not take thinking drops a level chosen for the one before; an empty choice has no agent to
-  // carry it either. The saved value loaded with an edit is left for the save check to refuse, rather than changed unseen.
+  // The model and level chosen for the agent before mean nothing to a new one. The saved value loaded with an edit is left
+  // for the save check to refuse, rather than changed unseen.
   function toolChanged() {
-    if (!takesEffort && defaultEffort) defaultEffort = ''
+    defaultModel = ''; defaultEffort = ''
   }
 
-  async function readModels(agentId: string, tool: string, key: string) {
-    modelList = { key, loading: true, machine: modelList.key === key ? modelList.machine : null, error: '' }
+  async function readModels(agentId: string, tool: string, key: string, refresh = false) {
+    const before = modelList.key === key ? modelList.machine : null
+    modelList = { key, loading: true, machine: before, error: '' }
     try {
-      const next = await machineModels(agentId, tool, life.signal)
+      const next = await (refresh ? refreshMachineModels : machineModels)(agentId, tool, life.signal)
       if (life.signal.aborted || modelList.key !== key) return
-      modelList = { key, loading: false, machine: next, error: '' }
+      // An offline answer keeps the last list on screen; the status line says the machine is offline.
+      modelList = { key, loading: false, machine: next.state === 'offline' && before ? { ...next, models: before.models, fetchedAt: before.fetchedAt } : next, error: '' }
     } catch (e) {
       if (life.signal.aborted || modelList.key !== key) return
       if (e instanceof TerminalError && e.status === 401) { onsignedout?.(e); return }
-      const sentence = `Couldn’t read ${machine?.host || 'the machine'}’s models just now. Favourites, suggestions and Other still work.`
-      modelList = { key, loading: false, machine: null, error: sentence }
+      const sentence = !refresh ? `Couldn’t read ${machine?.host || 'the machine'}’s models just now. Favourites, suggestions and Other still work.`
+        : e instanceof TerminalError && e.status === 429 ? 'Slow down a moment, then try again. The last list is still here.'
+        : e instanceof TerminalError && e.status === 409 ? 'Another read is already running. Try again in a moment. The last list is still here.'
+        : `Couldn’t refresh ${machine?.host || 'the machine'}’s models. The last list is still here.`
+      modelList = { key, loading: false, machine: before, error: sentence }
     }
   }
   $effect(() => {
@@ -294,8 +300,10 @@
       defaultLabel: defaultLabel(defaultTool, o.value, !!o.isDefault), ondefault: () => { void favs.setDefault(defaultTool, o.value, !!o.isDefault) },
     })
   }
+  const modelStatusAction = $derived(modelKey && modelCapable && (modelReadError || modelStatus(modelMachine, '').canRefresh)
+    ? { label: 'Refresh', onclick: () => { if (machine && !modelLoading) void readModels(machine.agentId, defaultTool, modelKey, true) }, disabled: modelLoading } : undefined)
   function openPicker() { if (busy || !defaultTool) return; pickerOpen = true }
-  function pickModel(value: string) { defaultModel = value; edited() }
+  function pickModel(value: string) { defaultModel = value; if (!effortOptions.includes(defaultEffort)) defaultEffort = ''; edited() }
 
   // Adding offers two ways in: a folder on a machine (the default) or a repository from GitHub that a machine clones.
   type Way = 'folder' | 'github'
@@ -754,6 +762,7 @@
                 <div class="select-wrap">
                   <select id={`${id}-effort`} bind:value={defaultEffort}>
                     {#each effortOptions as value (value || 'default')}<option value={value}>{value || 'default'}</option>{/each}
+                    {#if !effortOptions.includes(defaultEffort)}<option value={defaultEffort}>{defaultEffort} (not taken by this model)</option>{/if}
                   </select>
                   <svg class="chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M6 9l6 6 6-6" /></svg>
                 </div>
@@ -817,7 +826,7 @@
   {/if}
   {#if pickerOpen}
     <SlotPicker label="Default model" options={modelOptionsFor()} value={defaultModel} sheet={touch} opener={modelButton}
-      filter="Filter models" status={modelStatusLine}
+      filter="Filter models" status={modelStatusLine} statusAction={modelStatusAction}
       other={{ label: 'Other…', field: 'Model name', validate: validateModel }}
       onpick={pickModel} onclose={() => { pickerOpen = false }} />
   {/if}

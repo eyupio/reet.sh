@@ -30,6 +30,9 @@ test('the models of every machine merge into one list, each model once with its 
   assert.deepEqual(c.mergeMachineModels('opencode', [{ ...row('a', 'listed', []), models: [{ id: 'acme/four' }] }]).models, [{ id: 'acme/four', provider: 'acme' }])
   // No machine has read this agent's models: nothing to merge.
   assert.equal(c.mergeMachineModels('claude', []), null)
+  // A machine on an older reet lists the bare id: another machine's name and efforts fill it in, whichever is read first.
+  const bare = { state: 'listed', models: [{ id: 'acme/one', provider: 'acme' }] }, full = { state: 'listed', models: [{ id: 'acme/one', provider: 'acme', name: 'One', efforts: [] }] }
+  for (const rows of [[bare, full], [full, bare]]) assert.deepEqual(c.mergeMachineModels('cline', rows).models, [{ id: 'acme/one', provider: 'acme', name: 'One', efforts: [] }])
   assert.equal(c.mergeMachineModels('claude', [{ ...row('a', 'off', []), models: null }]).models.length, 0)
 })
 

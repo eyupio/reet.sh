@@ -18,12 +18,11 @@
   let name = $state(''), kind = $state('openai'), baseUrl = $state(''), model = $state(''), effort = $state('')
   let key = $state(''), clearKey = $state(false), localOnly = $state(false), enabled = $state(true), makeDefault = $state(false)
   let allowStatus = $state(false), allowSessions = $state(false), allowCode = $state(false)
-  let models = $state<string[]>([]), modelsLoading = $state(false), modelsError = $state(''), modelFilter = $state(''), manual = $state(false)
+  let models = $state<string[]>([]), modelsLoading = $state(false), modelsError = $state(''), manual = $state(false)
   let dialog = $state<HTMLDialogElement>(), nameInput = $state<HTMLInputElement>()
   const life = new AbortController()
   let modelRequest: AbortController | undefined, actionRequest: AbortController | undefined, epoch = 0, loadEpoch = 0
   const selectedPreset = $derived(data?.presets.find(p => p.id === preset))
-  const filteredModels = $derived(models.filter(id => id.toLowerCase().includes(modelFilter.toLowerCase())))
   const savedKey = $derived(!!editing?.hasKey && editing.kind === kind && editing.baseUrl === baseUrl && !clearKey)
   const active = $derived(data?.providers.filter(p => p.enabled).length ?? 0)
 
@@ -62,7 +61,7 @@
     catch (e) { if (!life.signal.aborted && mine === loadEpoch) error = fail(e) }
     finally { if (!life.signal.aborted && mine === loadEpoch) loading = false }
   }
-  function invalidateModels() { epoch++; modelRequest?.abort(); modelsLoading = false; models = []; modelsError = ''; modelFilter = '' }
+  function invalidateModels() { epoch++; modelRequest?.abort(); modelsLoading = false; models = []; modelsError = '' }
   const efforts = () => gafferEfforts(kind)
   function choosePreset(id: string) {
     const p = data?.presets.find(p => p.id === id); if (!p) return
@@ -194,11 +193,10 @@
           <label class="check"><input type="checkbox" bind:checked={localOnly} disabled={!data?.canUseLocal} onchange={invalidateModels} />Local network only</label>
           <p class="field-help">{data?.canUseLocal ? 'For local servers and private networks reachable from the controller. Hosted providers use HTTPS.' : 'An owner or administrator can configure providers on the controller’s local network.'}</p>
           <div class="model-section"><div class="field-head"><label for="gaffer-model">Model</label><button type="button" class="btn quiet" onclick={() => void fetchModels()} disabled={modelsLoading || !name || !baseUrl}>{modelsLoading ? 'Reading models…' : models.length ? 'Refresh models' : 'Fetch models'}</button></div>
-            {#if models.length}<input class="model-filter" aria-label="Filter provider models" type="search" bind:value={modelFilter} onkeydown={event => { if (event.key === 'Enter') event.preventDefault() }} placeholder={`Search ${models.length} models…`} />{/if}
             <select id="gaffer-model" value={manual ? '__manual__' : model} onchange={event => { const value = event.currentTarget.value; manual = value === '__manual__'; if (!manual) model = value }}>
               <option value="" disabled>Choose a model</option>
-              {#if model && !filteredModels.includes(model)}<option value={model}>{model} · current selection</option>{/if}
-              {#each filteredModels as id}<option value={id}>{id}</option>{/each}
+              {#if model && !models.includes(model)}<option value={model}>{model} · current selection</option>{/if}
+              {#each models as id}<option value={id}>{id}</option>{/each}
               <option value="__manual__">Enter a model name…</option>
             </select>
             {#if manual}<label>Exact model name<input bind:value={model} required maxlength="256" autocomplete="off" spellcheck="false" /></label>{/if}

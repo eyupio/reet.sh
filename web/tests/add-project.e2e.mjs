@@ -333,7 +333,9 @@ try {
   await expect.poll(() => box.modelReads).toEqual(['cline'])
   await modelField(page).click()
   const list = modelList(page)
-  await expect(list.getByRole('group', {name:'Agent default'})).toBeVisible()
+  await expect(list.getByRole('option', {name:/^Agent default/})).toBeVisible()
+  // The list can be asked for again from here, as in Start an agent.
+  await expect(page.getByRole('button', {name:'Refresh', exact:true})).toBeEnabled()
   await expect(list.getByRole('group', {name:'Favourites'}).getByRole('option', {name:/^anthropic\/claude-opus-4-1/})).toBeVisible()
   await expect(list.getByRole('group', {name:'On studio · anthropic'}).getByRole('option', {name:'anthropic/claude-sonnet-4-5'})).toBeVisible()
   await expect(list.getByRole('group', {name:'On studio · openai'}).getByRole('option', {name:'openai/gpt-5'})).toBeVisible()
@@ -384,13 +386,27 @@ try {
   await pickModel(page, 'sonnet')
   await row(page, 'reet, git repository').click()
   await d.getByRole('button', {name:'Use this folder'}).click()
+  // Another agent, or none, takes the model chosen for the one before with it.
+  await agentField(page).selectOption('codex')
+  await expect(modelField(page)).toHaveAccessibleName('Default model: Agent default')
+  await pickModel(page, 'gpt-5-codex')
   await agentField(page).selectOption('')
-  await d.getByRole('button', {name:'Add project', exact:true}).click()
-  await expect(d.locator('.status')).toHaveText('Choose a default agent before setting a default model.')
-  await expect(agentField(page)).toBeFocused()
+  await expect(modelField(page)).toHaveAccessibleName('Default model: Agent default')
   expect(box.writes).toEqual([])
   await page.keyboard.press('Escape')
   await context.close()
+
+  // A saved row can still carry a model with no agent.
+  const orphan = await open({query:'?edit=fp1', routes:{'/api/v2/folder-projects/fp1': saved({defaultTool:'', defaultModel:'sonnet', starterPrompt:''})}})
+  await orphan.page.getByRole('button', {name:'Edit', exact:true}).click()
+  d = orphan.page.getByRole('dialog')
+  await d.locator('summary', {hasText:'More defaults'}).click()
+  await d.getByRole('textbox', {name:/^Name/}).fill('reet two')
+  await d.getByRole('button', {name:'Save changes'}).click()
+  await expect(d.locator('.status')).toHaveText('Choose a default agent before setting a default model.')
+  await expect(agentField(orphan.page)).toBeFocused()
+  expect(orphan.box.writes).toEqual([])
+  await orphan.context.close()
 
   const routes = {'/api/v2/folder-projects/fp1': request => request.method() === 'GET'
    ? saved({defaultTool:'opencode', defaultEffort:'high', starterPrompt:''})

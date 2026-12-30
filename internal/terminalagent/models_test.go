@@ -5,6 +5,7 @@ package terminalagent
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"os"
 	"os/exec"
@@ -131,19 +132,83 @@ func TestModelsSwitchOff(t *testing.T) {
 	}
 }
 
-func TestModelsUnsupportedToolNeverRuns(t *testing.T) {
-	replaceListModels(t, func(*terminalhost.Manager, context.Context, string) terminalproto.ModelsResult {
-		t.Fatal("ran a tool with no listing")
-		return terminalproto.ModelsResult{}
+// A controller without models-detail-v1 ends the connection over the fields it
+// adds, so both the fresh answer and the kept one go without them.
+func TestModelsDetailsAreOnlyForAControllerThatNegotiatedThem(t *testing.T) {
+	requireTmux(t)
+	replaceListModels(t, func(_ *terminalhost.Manager, _ context.Context, tool string) terminalproto.ModelsResult {
+		if tool == "codex" {
+			return terminalproto.ModelsResult{Tool: tool, Reason: terminalproto.ModelsSignedOut}
+		}
+		return terminalproto.ModelsResult{Tool: tool, Models: []terminalproto.ModelEntry{{ID: "a/b", Provider: "a", Name: "B", Efforts: []string{}, Sources: []string{"a"}}}}
 	})
-	handle, got := modelsConnector(t, modelsFeatures, nil)
-	if err := handle(t.Context(), message("models-claude-00001", &terminalproto.Models{Tool: "claude"})); err != nil {
-		t.Fatal(err)
+	for features, want := range map[string]struct {
+		entry  terminalproto.ModelEntry
+		reason terminalproto.ModelsReason
+	}{
+		modelsFeatures: {terminalproto.ModelEntry{ID: "a/b", Provider: "a"}, terminalproto.ModelsExited},
+		modelsFeatures + "," + terminalproto.ModelsDetailFeature: {terminalproto.ModelEntry{ID: "a/b", Provider: "a", Name: "B", Efforts: []string{}, Sources: []string{"a"}}, terminalproto.ModelsSignedOut},
+	} {
+		handle, got := modelsConnector(t, features, nil)
+		for _, id := range []string{"models-detail-00001", "models-detail-00002"} {
+			if err := handle(t.Context(), message(id, &terminalproto.Models{Tool: "opencode"})); err != nil {
+				t.Fatal(err)
+			}
+			if body := next(t, got, id).Body.(terminalproto.ModelsResult); !reflect.DeepEqual(body.Models, []terminalproto.ModelEntry{want.entry}) {
+				t.Fatalf("%s %s: %+v", features, id, body)
+			}
+		}
+		if err := handle(t.Context(), message("models-signed-00001", &terminalproto.Models{Tool: "codex"})); err != nil {
+			t.Fatal(err)
+		}
+		if body := next(t, got, "models-signed-00001").Body.(terminalproto.ModelsResult); body.Reason != want.reason {
+			t.Fatalf("%s: %+v", features, body)
+		}
 	}
-	want := terminalproto.ModelsResult{Tool: "claude", Reason: terminalproto.ModelsUnsupported}
-	if body := next(t, got, "models-claude-00001").Body; !reflect.DeepEqual(body, want) {
-		t.Fatalf("body: %+v", body)
+	waitModelsIdle(t)
+}
+
+// A page asks for every agent's list at once: each runs beside the others.
+func TestModelsListsEveryAgentAtOnce(t *testing.T) {
+	requireTmux(t)
+	waitModelsIdle(t)
+	tools := terminalproto.LaunchTools()
+	started := make(chan string, len(tools))
+	release := make(chan struct{})
+	replaceListModels(t, func(_ *terminalhost.Manager, _ context.Context, tool string) terminalproto.ModelsResult {
+		started <- tool
+		<-release
+		return terminalproto.ModelsResult{Tool: tool, Models: []terminalproto.ModelEntry{{ID: tool + "-model"}}}
+	})
+	handle, got := modelsConnector(t, modelsFeatures+","+terminalproto.ModelsDetailFeature, nil)
+	for i, tool := range tools {
+		if err := handle(t.Context(), message(fmt.Sprintf("models-every-%06d", i), &terminalproto.Models{Tool: tool})); err != nil {
+			t.Fatal(err)
+		}
 	}
+	for range tools {
+		select {
+		case <-started:
+		case <-time.After(5 * time.Second):
+			t.Fatal("the listings did not all run at once")
+		}
+	}
+	close(release)
+	listed := map[string]bool{}
+	for range tools {
+		select {
+		case m := <-got:
+			if r, ok := m.Body.(terminalproto.ModelsResult); ok && r.Reason == "" {
+				listed[r.Tool] = true
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatal("an answer is missing", listed)
+		}
+	}
+	if len(listed) != len(tools) {
+		t.Fatal(listed)
+	}
+	waitModelsIdle(t)
 }
 
 func TestModelsOneAtATime(t *testing.T) {

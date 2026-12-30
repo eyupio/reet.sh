@@ -6,7 +6,6 @@ import (
 	"context"
 	"time"
 
-	"github.com/eyupio/reet.sh/internal/terminalhost"
 	"github.com/eyupio/reet.sh/internal/terminalproto"
 )
 
@@ -17,10 +16,6 @@ func (r *agentReq) handleModels(op *terminalproto.Models) error {
 	}
 	if !allowed(opts.Consent) || !allowed(opts.ModelsConsent) {
 		r.reply.Body = terminalproto.ModelsResult{Tool: op.Tool, Reason: terminalproto.ModelsOff}
-		return r.send(callCtx, r.reply)
-	}
-	if !terminalhost.ListsModels(op.Tool) {
-		r.reply.Body = terminalproto.ModelsResult{Tool: op.Tool, Reason: terminalproto.ModelsUnsupported}
 		return r.send(callCtx, r.reply)
 	}
 	if r.managerErr != nil || m == nil {
@@ -40,12 +35,16 @@ func (r *agentReq) handleModels(op *terminalproto.Models) error {
 		r.reply.Body = cached.result
 		return r.send(callCtx, r.reply)
 	}
-	tool, fn := op.Tool, listModels
-	return r.aside(callCtx, r.reply, r.modelsSlot, &modelsRunning, modelsAnswerAfter,
+	tool, fn, detail := op.Tool, listModels, r.features.Has(terminalproto.ModelsDetailFeature)
+	return r.aside(callCtx, r.reply, r.modelsSlots[tool], &modelsRunning, modelsAnswerAfter,
 		terminalproto.ModelsResult{Tool: op.Tool, Reason: terminalproto.ModelsConflict},
 		terminalproto.ModelsResult{Tool: op.Tool, Reason: terminalproto.ModelsTimedOut},
 		func(ctx context.Context) terminalproto.Body {
 			res := fn(m, ctx, tool)
+			if !detail {
+				// Before it is kept, so the short cache never answers with what the controller refuses.
+				res = terminalproto.StripModelsDetail(res)
+			}
 			r.modelsMu.Lock()
 			r.modelsLast[tool] = modelListCacheEntry{result: res, at: time.Now()}
 			r.modelsMu.Unlock()

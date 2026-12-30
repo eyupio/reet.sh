@@ -5,7 +5,7 @@
   import { allModels, chatToolName, structuredAgent, terminalMachines, type TerminalMachine, type TerminalPrompt } from '../../terminal/api'
   import { reportedEfforts } from '../../terminal/launchOptions'
   import { effortUnion, mergeMachineModels } from '../../crewChoices'
-  import type { MachineModels, ModelFavourite } from '../../models'
+  import { modelEfforts, type MachineModels, type ModelFavourite } from '../../models'
   import { shell } from '../../dialogShell'
   import ConfirmDialog from '../../ConfirmDialog.svelte'
   import Skeleton from '../../Skeleton.svelte'
@@ -154,7 +154,7 @@
     }
   })
   const onMachines = (tool: string): boolean | null => machines ? machines.some(m => !!structuredAgent(m.capabilities, tool)) : null
-  const offered = (tool: string): string[] | null | undefined => machinesFailed ? null : !machines ? undefined : onMachines(tool) ? effortUnion(machines.map(m => reportedEfforts(tool, m.capabilities))) : null
+  const offered = (tool: string, model = ''): string[] | null | undefined => machinesFailed ? null : !machines ? undefined : onMachines(tool) ? modelEfforts(effortUnion(machines.map(m => reportedEfforts(tool, m.capabilities))), models[tool], model.trim()) : null
 
   // The edits. Each goes through pathways.ts; refusals are said in the live region and returned to the caller.
   // Cleared first, so the same sentence twice is still read out twice.

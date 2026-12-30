@@ -171,6 +171,7 @@
     not_installed: 'not installed', unsupported: 'not supported', timed_out: 'timed out',
     too_large: 'the list was too large', exited: 'the command exited', unreadable: 'the output was unreadable',
     denied: 'the machine refused', conflict: 'another read was running', off: 'reads are off',
+    signed_out: 'the agent is not signed in on this machine',
   }
 
   function modelLine(read: ModelRead | undefined): string {

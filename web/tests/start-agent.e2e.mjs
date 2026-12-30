@@ -298,7 +298,7 @@ try{
  await expect(p.machine.locator(`option[value="${C}"]`)).toBeDisabled()
  // Model: the shared picker, with the agent default, the machine's list by provider, reet's suggestions and Other….
  let list=await openModel(d)
- await expect(list.getByRole('group',{name:'Agent default'}).getByRole('option',{name:/^Agent default/})).toBeVisible()
+ await expect(list.getByRole('option',{name:/^Agent default/})).toBeVisible()
  await expect(list.getByRole('group',{name:'On dev-laptop · anthropic'}).getByRole('option',{name:'anthropic/claude-sonnet-4-5'})).toBeVisible()
  await expect(list.getByRole('group',{name:'On dev-laptop · openai'}).getByRole('option',{name:'openai/gpt-5'})).toBeVisible()
  await expect(list.getByRole('group',{name:'reet’s suggestions'}).getByRole('option',{name:/^sonnet/})).toBeVisible()

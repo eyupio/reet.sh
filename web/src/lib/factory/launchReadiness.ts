@@ -55,14 +55,15 @@ export type StageReadiness = {
 }
 /** What the machine lists for an agent: 'reading' while it is being read, null when it could not be. */
 export type ModelsRead = MachineModels | null | 'reading'
+export const listOf = (read: ModelsRead | undefined): MachineModels | null => read && read !== 'reading' ? read : null
 export type ReadinessInput = {
   machine: TerminalMachine | null | undefined
   /** The agents this machine runs for chats. */
   tools: readonly string[]
   /** The stage works in a microVM of its own: an agent this machine lacks is said, and holds nothing, as on the server. */
   inVM?: boolean
-  /** The effort levels the machine reports for an agent; the first is always '' (the agent's default). */
-  efforts: (tool: string) => string[]
+  /** The effort levels the machine reports for an agent on a model; the first is always '' (the agent's default). */
+  efforts: (tool: string, model?: string) => string[]
   models: (tool: string) => ModelsRead
   /** The machine's sign-ins: undefined while being read, null when they could not be. An answer that is not "read" still
    *  carries what the controller kept, and balancing goes by that. */
@@ -166,13 +167,13 @@ function modelFact(input: ReadinessInput): Fact {
 }
 
 function effortFact(input: ReadinessInput): Fact {
-  const { member, machine } = input, effort = member.effort ?? ''
+  const { member, machine } = input, effort = member.effort ?? '', model = member.model.trim(), levels = input.efforts(member.tool, model)
   if (!effort) {
     // An agent with no effort setting has nothing to choose: that is not the person's choice to repeat back to them.
-    return input.efforts(member.tool).length < 2 && machine?.capabilities ? fact('default', 'No effort setting', 'The agent has no effort setting here, so it uses its own.', { quiet: true }) : fact('default', 'Agent’s default effort', 'The agent’s default effort, as you chose.')
+    return levels.length < 2 && machine?.capabilities ? fact('default', 'No effort setting', `The ${model && input.efforts(member.tool).length > 1 ? 'model' : 'agent'} has no effort setting here, so it uses its own.`, { quiet: true }) : fact('default', 'Agent’s default effort', 'The agent’s default effort, as you chose.')
   }
   if (!machine?.capabilities?.acpStartOptions) return fact('unavailable', 'Effort not checked', 'This machine has not reported effort levels.', { later: EFFORT_LATER })
-  if (!input.efforts(member.tool).includes(effort)) return fact('unavailable', 'Effort not offered', `${capital(effort)} effort is not offered by ${name(member.tool)} here, so the stage starts on the nearest lower level the agent offers, or on its default effort.`)
+  if (!levels.includes(effort)) return fact('unavailable', 'Effort not offered', `${capital(effort)} effort is not offered by ${input.efforts(member.tool).includes(effort) ? model : name(member.tool)} here, so the stage starts on the nearest lower level the agent offers, or on its default effort.`)
   return fact('ready', `${capital(effort)} effort`, `${capital(effort)} effort is one the machine reports for ${name(member.tool)}.`)
 }
 

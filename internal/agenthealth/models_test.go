@@ -210,11 +210,13 @@ func TestModelsRefreshCapabilityFollowsTheControllerAdvertisement(t *testing.T) 
 		advertised string
 		models     bool
 		refresh    bool
+		detail     bool
 	}{
-		{"", false, false},
-		{terminalproto.ModelsRefreshFeature, false, false},
-		{terminalproto.ModelsFeature, true, false},
-		{terminalproto.ModelsFeature + "," + terminalproto.ModelsRefreshFeature, true, true},
+		{"", false, false, false},
+		{terminalproto.ModelsRefreshFeature + "," + terminalproto.ModelsDetailFeature, false, false, false},
+		{terminalproto.ModelsFeature, true, false, false},
+		{terminalproto.ModelsFeature + "," + terminalproto.ModelsRefreshFeature, true, true, false},
+		{terminalproto.ModelsFeature + "," + terminalproto.ModelsRefreshFeature + "," + terminalproto.ModelsDetailFeature, true, true, true},
 	} {
 		cfg := AgentConfig{TerminalSession: factory, TerminalEnabled: true, TerminalReadiness: terminalproto.Ready, modelsAllowed: true}
 		negotiateFeatures(&cfg, tc.advertised)
@@ -227,11 +229,14 @@ func TestModelsRefreshCapabilityFollowsTheControllerAdvertisement(t *testing.T) 
 		if err := caps.ValidateFor(terminalFeatures(cfg)); err != nil {
 			t.Fatal(tc.advertised, "the machine's own capabilities:", err)
 		}
-		if caps.Models != tc.models || caps.ModelsRefresh != tc.refresh {
-			t.Fatalf("%q: models=%v refresh=%v", tc.advertised, caps.Models, caps.ModelsRefresh)
+		if caps.Models != tc.models || caps.ModelsRefresh != tc.refresh || caps.ModelsDetail != tc.detail {
+			t.Fatalf("%q: models=%v refresh=%v detail=%v", tc.advertised, caps.Models, caps.ModelsRefresh, caps.ModelsDetail)
 		}
 		data, _ := json.Marshal(caps)
-		if strings.Contains(string(data), `"modelsRefresh":`) != tc.refresh {
+		if terminalproto.ParseFeatures(terminalFeatures(cfg)).Has(terminalproto.ModelsDetailFeature) != tc.detail {
+			t.Fatalf("%q: the dispatcher was told otherwise", tc.advertised)
+		}
+		if strings.Contains(string(data), `"modelsRefresh":`) != tc.refresh || strings.Contains(string(data), `"modelsDetail":`) != tc.detail {
 			t.Fatalf("%q: encoded %s", tc.advertised, data)
 		}
 	}

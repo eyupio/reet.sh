@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"os"
+	"reflect"
 	"strings"
 	"sync"
 	"testing"
@@ -31,6 +32,7 @@ type modelsAPI struct {
 	mu     sync.Mutex
 	asked  []terminalproto.Body
 	answer func(terminalproto.Body) terminalproto.Body
+	silent string // a machine that never answers
 }
 
 func modelsCaps() terminalproto.Capabilities {
@@ -43,6 +45,19 @@ func modelsRefreshCaps() terminalproto.Capabilities {
 	caps := modelsCaps()
 	caps.ModelsRefresh = true
 	return caps
+}
+
+func modelsDetailCaps() terminalproto.Capabilities {
+	caps := modelsRefreshCaps()
+	caps.ModelsDetail = true
+	return caps
+}
+
+// answerNamed lists one model with every detail, for whichever agent was asked.
+func answerNamed(body terminalproto.Body) terminalproto.Body {
+	return terminalproto.ModelsResult{Tool: body.(terminalproto.Models).Tool, Models: []terminalproto.ModelEntry{
+		{ID: "new", Name: "New", Efforts: []string{"low", "high"}},
+	}}
 }
 
 func modelsAPIFixture(t *testing.T, caps terminalproto.Capabilities) *modelsAPI {
@@ -83,9 +98,9 @@ func (f *modelsAPI) addMachine(t *testing.T, host string, caps terminalproto.Cap
 		case terminalproto.Models, terminalproto.Accounts:
 			f.mu.Lock()
 			f.asked = append(f.asked, op)
-			answer := f.answer
+			answer, silent := f.answer, f.silent
 			f.mu.Unlock()
-			if answer == nil {
+			if answer == nil || silent == agent.ID {
 				return nil
 			}
 			reply.Body = answer(op)
@@ -186,10 +201,11 @@ func modelsField(t *testing.T, out map[string]any, name string) []any {
 
 func TestMachineModelsCacheHitNeedsNoMachineRead(t *testing.T) {
 	f := modelsAPIFixture(t, modelsCaps())
+	at := time.Now().Add(-time.Hour).UnixMilli()
 	if err := f.st.UpsertMachineModelsFor(f.uid, store.MachineModels{
 		AgentID: f.agent, Tool: "opencode", State: store.MachineModelsListed,
 		Models: []terminalproto.ModelEntry{{ID: "cached/model", Provider: "cached"}},
-		More:   true, Source: "opencode models", AgentVersion: "1.0.0", FetchedAt: 1000, CheckedAt: 1100,
+		More:   true, Source: "opencode models", AgentVersion: "1.0.0", FetchedAt: at, CheckedAt: at + 100,
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -204,7 +220,7 @@ func TestMachineModelsCacheHitNeedsNoMachineRead(t *testing.T) {
 	if len(models) != 1 || models[0].(map[string]any)["id"] != "cached/model" {
 		t.Fatal(raw)
 	}
-	if out["fetchedAt"] != float64(1000) || out["checkedAt"] != float64(1100) || out["version"] != "1.0.0" || out["more"] != true {
+	if out["fetchedAt"] != float64(at) || out["checkedAt"] != float64(at+100) || out["version"] != "1.0.0" || out["more"] != true {
 		t.Fatal(raw)
 	}
 	if out["sentence"] != "Models read from studio." {
@@ -412,6 +428,19 @@ func TestMachineModelsRefreshKeepsLastGoodOnFailure(t *testing.T) {
 	}
 }
 
+// A person may refresh every agent's list at once: each agent has its own allowance.
+func TestMachineModelsRefreshLimitIsPerAgent(t *testing.T) {
+	f := modelsAPIFixture(t, modelsDetailCaps())
+	f.answering(answerNamed)
+	for range 2 {
+		for _, tool := range terminalproto.LaunchTools() {
+			if code, _, raw := f.refresh(t, f.cookie, f.agent, `{"tool":"`+tool+`"}`); code != 200 {
+				t.Fatal(tool, code, raw)
+			}
+		}
+	}
+}
+
 func TestMachineModelsRefreshRateLimit(t *testing.T) {
 	f := modelsAPIFixture(t, modelsCaps())
 	for i := 0; i < 6; i++ {
@@ -492,9 +521,10 @@ func TestModelsListRefusesCrossSiteReads(t *testing.T) {
 	}
 }
 
-func TestModelsListIsCacheOnlyAndMapsHosts(t *testing.T) {
+func TestModelsListServesCurrentRowsAndMapsHosts(t *testing.T) {
 	f := modelsAPIFixture(t, modelsCaps())
 	second := f.addMachine(t, "laptop", modelsCaps())
+	at := time.Now().UnixMilli()
 	for _, row := range []struct {
 		agent string
 		host  string
@@ -505,7 +535,7 @@ func TestModelsListIsCacheOnlyAndMapsHosts(t *testing.T) {
 		if err := f.st.UpsertMachineModelsFor(f.uid, store.MachineModels{
 			AgentID: row.agent, Tool: "opencode", State: store.MachineModelsListed,
 			Models: []terminalproto.ModelEntry{{ID: "provider/model", Provider: "provider"}},
-			Source: "opencode models", FetchedAt: 1000, CheckedAt: 1000,
+			Source: "opencode models", FetchedAt: at, CheckedAt: at,
 		}); err != nil {
 			t.Fatal(err)
 		}
@@ -539,7 +569,7 @@ func TestModelsListIsCacheOnlyAndMapsHosts(t *testing.T) {
 		if m["agentId"] != f.agent && m["agentId"] != second {
 			t.Fatal("another account's row leaked", raw)
 		}
-		if m["state"] != store.MachineModelsListed || m["fetchedAt"] != float64(1000) || m["sentence"] == "" {
+		if m["state"] != store.MachineModelsListed || m["fetchedAt"] != float64(at) || m["sentence"] == "" {
 			t.Fatal(raw)
 		}
 	}
@@ -629,6 +659,158 @@ func TestModelsAuditIsRefreshOnlyAndMetadataOnly(t *testing.T) {
 	}
 	if events := worktreeEvents(t, f.st, f.uid, "machine-models-read"); len(events) != 1 {
 		t.Fatal("a cache read was audited", events)
+	}
+}
+
+// Which cached rows are answered as they are, and which are read again.
+func TestMachineModelsReadsAgainWhatIsNotCurrent(t *testing.T) {
+	ago := func(d time.Duration) int64 { return time.Now().Add(-d).UnixMilli() }
+	old := []terminalproto.ModelEntry{{ID: "old"}}
+	const listed, failed, unsupported, off = store.MachineModelsListed, store.MachineModelsFailed, store.MachineModelsUnsupported, store.MachineModelsOff
+	own, before := modelsSource("codex", true), modelsSource("opencode", false)
+	for name, tc := range map[string]struct {
+		caps    terminalproto.Capabilities
+		offline bool
+		row     store.MachineModels
+		asked   bool
+		state   string
+		model   string
+	}{
+		"fresh":                         {caps: modelsDetailCaps(), row: store.MachineModels{Tool: "codex", State: listed, Models: old, Source: own, FetchedAt: ago(time.Hour)}, state: listed, model: "old"},
+		"a day old":                     {caps: modelsDetailCaps(), row: store.MachineModels{Tool: "codex", State: listed, Models: old, Source: own, FetchedAt: ago(25 * time.Hour)}, asked: true, state: listed, model: "new"},
+		"a day old, offline":            {caps: modelsDetailCaps(), offline: true, row: store.MachineModels{Tool: "codex", State: listed, Models: old, Source: own, FetchedAt: ago(25 * time.Hour)}, state: listed, model: "old"},
+		"unsupported before the update": {caps: modelsDetailCaps(), row: store.MachineModels{Tool: "codex", State: unsupported, Reason: terminalproto.ModelsUnsupported, CheckedAt: ago(time.Second)}, asked: true, state: listed, model: "new"},
+		"unsupported, not updated yet":  {caps: modelsCaps(), row: store.MachineModels{Tool: "codex", State: unsupported, Reason: terminalproto.ModelsUnsupported, CheckedAt: ago(time.Second)}, state: "update"},
+		"switched back on":              {caps: modelsDetailCaps(), row: store.MachineModels{Tool: "codex", State: off, Reason: terminalproto.ModelsOff, CheckedAt: ago(time.Second)}, asked: true, state: listed, model: "new"},
+		"opencode, before details":      {caps: modelsDetailCaps(), row: store.MachineModels{Tool: "opencode", State: listed, Models: old, Source: before, FetchedAt: ago(time.Hour)}, asked: true, state: listed, model: "new"},
+		"opencode, not updated yet":     {caps: modelsCaps(), row: store.MachineModels{Tool: "opencode", State: listed, Models: old, Source: before, FetchedAt: ago(time.Hour)}, state: listed, model: "old"},
+		"failed just now":               {caps: modelsDetailCaps(), row: store.MachineModels{Tool: "codex", State: failed, Reason: terminalproto.ModelsTimedOut, CheckedAt: ago(time.Minute)}, state: failed},
+		"failed a while ago":            {caps: modelsDetailCaps(), row: store.MachineModels{Tool: "codex", State: failed, Reason: terminalproto.ModelsTimedOut, CheckedAt: ago(10 * time.Minute)}, asked: true, state: listed, model: "new"},
+		"signed out just now":           {caps: modelsDetailCaps(), row: store.MachineModels{Tool: "codex", State: failed, Reason: terminalproto.ModelsSignedOut, CheckedAt: ago(time.Second)}, asked: true, state: listed, model: "new"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			// One machine and both routes: each is asked on its own server.
+			for _, route := range []string{"machine", "account"} {
+				f := modelsAPIFixture(t, tc.caps)
+				f.answering(answerNamed)
+				if tc.offline {
+					f.peers[f.agent].Close()
+				}
+				row := tc.row
+				row.AgentID = f.agent
+				if err := f.st.UpsertMachineModelsFor(f.uid, row); err != nil {
+					t.Fatal(err)
+				}
+				path := modelsPath(f.agent, row.Tool)
+				if route == "account" {
+					path = "/api/v2/models?tool=" + row.Tool
+				}
+				code, out, raw := f.get(t, f.cookie, path)
+				if route == "account" {
+					out = modelsField(t, out, "machines")[0].(map[string]any)
+					if out["agentId"] != f.agent {
+						t.Fatal("agentId", raw)
+					}
+				}
+				if code != 200 || out["state"] != tc.state || (len(f.sentRequests()) == 1) != tc.asked {
+					t.Fatal(route, code, raw, f.sentRequests())
+				}
+				models := modelsField(t, out, "models")
+				if tc.model == "" && len(models) != 0 || tc.model != "" && (len(models) != 1 || models[0].(map[string]any)["id"] != tc.model) {
+					t.Fatal(route, raw)
+				}
+				if tc.model == "new" && (models[0].(map[string]any)["name"] != "New" || len(models[0].(map[string]any)["efforts"].([]any)) != 2) {
+					t.Fatal("details lost", route, raw)
+				}
+			}
+		})
+	}
+}
+
+// A stale list outlives the read that failed to replace it, and a busy machine changes nothing.
+func TestMachineModelsNeverLosesAGoodList(t *testing.T) {
+	for _, reason := range []terminalproto.ModelsReason{terminalproto.ModelsTimedOut, terminalproto.ModelsConflict} {
+		f := modelsAPIFixture(t, modelsDetailCaps())
+		f.answering(func(terminalproto.Body) terminalproto.Body {
+			return terminalproto.ModelsResult{Tool: "codex", Reason: reason}
+		})
+		kept := store.MachineModels{AgentID: f.agent, Tool: "codex", State: store.MachineModelsListed, Models: []terminalproto.ModelEntry{{ID: "old"}}, Source: modelsSource("codex", true), FetchedAt: 1000, CheckedAt: 1000}
+		if err := f.st.UpsertMachineModelsFor(f.uid, kept); err != nil {
+			t.Fatal(err)
+		}
+		code, out, raw := f.get(t, f.cookie, modelsPath(f.agent, "codex"))
+		want := store.MachineModelsFailed
+		if reason == terminalproto.ModelsConflict {
+			want = store.MachineModelsListed
+		}
+		if code != 200 || out["state"] != want || len(modelsField(t, out, "models")) != 1 || out["fetchedAt"] != float64(1000) {
+			t.Fatal(reason, code, raw)
+		}
+		row, _, err := f.st.MachineModelsFor(f.uid, f.agent, "codex")
+		if err != nil || row.State != want || len(row.Models) != 1 {
+			t.Fatal(reason, "stored", row, err)
+		}
+	}
+}
+
+func TestMachineModelsConflictIsNotStored(t *testing.T) {
+	f := modelsAPIFixture(t, modelsDetailCaps())
+	f.answering(func(terminalproto.Body) terminalproto.Body {
+		return terminalproto.ModelsResult{Tool: "codex", Reason: terminalproto.ModelsConflict}
+	})
+	code, out, raw := f.get(t, f.cookie, modelsPath(f.agent, "codex"))
+	if code != 200 || out["sentence"] != sentenceModelsBusy {
+		t.Fatal(code, raw)
+	}
+	if _, found, err := f.st.MachineModelsFor(f.uid, f.agent, "codex"); found || err != nil {
+		t.Fatal("busy was stored", err)
+	}
+}
+
+func TestMachineModelsSignedOutNamesTheAgent(t *testing.T) {
+	f := modelsAPIFixture(t, modelsDetailCaps())
+	f.answering(func(body terminalproto.Body) terminalproto.Body {
+		return terminalproto.ModelsResult{Tool: body.(terminalproto.Models).Tool, Reason: terminalproto.ModelsSignedOut}
+	})
+	for tool, want := range map[string]string{
+		"codex":   "Sign in to Codex on that machine to read its models.",
+		"copilot": "Sign in to GitHub Copilot on that machine to read its models.",
+	} {
+		if code, out, raw := f.get(t, f.cookie, modelsPath(f.agent, tool)); code != 200 || out["reason"] != "signed_out" || out["sentence"] != want {
+			t.Fatal(code, raw)
+		}
+	}
+}
+
+// Machines are read side by side, each answer names its machine, and one that
+// holds up its answer does not take the others' lists with it.
+func TestModelsListNamesEveryMachine(t *testing.T) {
+	old := terminalbroker.ModelsCallTimeout
+	terminalbroker.ModelsCallTimeout = 300 * time.Millisecond
+	t.Cleanup(func() { terminalbroker.ModelsCallTimeout = old })
+	f := modelsAPIFixture(t, modelsDetailCaps())
+	older, gone := f.addMachine(t, "older", modelsCaps()), f.addMachine(t, "gone", modelsDetailCaps())
+	f.peers[gone].Close()
+	switchedOff := modelsCaps()
+	switchedOff.Models, switchedOff.ModelsOff = false, true
+	off := f.addMachine(t, "off", switchedOff)
+	silent := f.addMachine(t, "silent", modelsDetailCaps())
+	f.mu.Lock()
+	f.silent = silent
+	f.mu.Unlock()
+	f.answering(answerNamed)
+	code, out, raw := f.get(t, f.cookie, "/api/v2/models?tool=codex")
+	if code != 200 {
+		t.Fatal(code, raw)
+	}
+	got := map[string]any{}
+	for _, one := range modelsField(t, out, "machines") {
+		m := one.(map[string]any)
+		got[m["agentId"].(string)] = m["state"]
+	}
+	want := map[string]any{f.agent: "listed", older: "update", gone: "offline", off: "off", silent: "failed"}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatal(raw)
 	}
 }
 

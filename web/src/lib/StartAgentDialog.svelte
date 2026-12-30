@@ -17,11 +17,11 @@
  import { accountFor, startHint, type MachineAccounts } from './agentAccounts'
  import { machineAccounts, machineSkills } from './terminal/api'
  import { missingSkills } from './terminal/skills'
- import { resolveStartSource, sourceOptions } from './clineSource'
+ import { resolveStartSource, sourceLabel, sourceOptions } from './clineSource'
  import Sentence from './Sentence.svelte'
  import ClineSourceSelect from './ClineSourceSelect.svelte'
  import { createFavouriteModels } from './favouriteModels'
- import { agentDefaults, defaultLabel, modelOptions, modelStatus, resolveLaunchDefaults, starLabel, type MachineModels, type ModelFavourite } from './models'
+ import { agentDefaults, defaultLabel, modelEfforts, modelOptions, modelStatus, resolveLaunchDefaults, starLabel, type MachineModels, type ModelFavourite } from './models'
  import { dismissStart, getFolderProject, listFolderProjects, machineModels, messageStart, newStartId, postStart, putStartImage, readiness, refreshMachineModels, TerminalError, type FolderProject, type LaunchRequest, type SessionStart, type StartAsk, type TerminalMachine } from './terminal/api'
  import { addedTo, definite, keptGone, startRefusal, VM_GONE, type StartForm } from './terminal/starts'
  import { keepDraft } from './terminal/drafts'
@@ -303,16 +303,15 @@
   untrack(() => {
    if (key !== choiceKey) return
    if (!explicitModel && modelChoice !== OTHER && modelChoice !== defaults.model) modelChoice = defaults.model
-   if (!explicitEffort && effort !== defaults.effort) effort = defaults.effort
   })
  })
  // Any model value the picker gives is sent as chosen; a project/account default needs no static hint.
  const model = $derived(modelChoice === OTHER ? cleanModel(modelOther) : cleanModel(modelChoice))
  const signInHint = $derived(machine && signIns?.agentId === machine.agentId && chosenTool ? startHint(accountFor(signIns.answer, chosenTool), toolName(chosenTool), machine.host, model) : '')
- const effortOptions = $derived(launchEfforts(chosenTool, machine?.capabilities, structured))
- const effortError = $derived(effort && !effortOptions.includes(effort) ? 'Choose an effort offered by this machine, or Agent default.' : '')
+ const effortOptions = $derived.by(() => modelEfforts(launchEfforts(chosenTool, machine?.capabilities, structured), modelMachine, model))
+ const effortError = $derived(effort && !effortOptions.includes(effort) ? `Choose an effort ${launchEfforts(chosenTool, machine?.capabilities, structured).includes(effort) ? 'this model takes' : 'offered by this machine'}, or Agent default.` : '')
  // Said when there is something to say: an effort was chosen, or none can be.
- const effortWhy = $derived(structured && (effort || effortOptions.length === 1) ? effortHelp(chosenTool, machine?.capabilities, true) : '')
+ const effortWhy = $derived(structured && (effort || effortOptions.length === 1) ? effortHelp(chosenTool, machine?.capabilities, true, effortOptions) : '')
  // A chat takes an effort only when this agent's descriptor offers it. Cline's chat offers no effort, so switching to Gaffer
  // clears its terminal thinking choice rather than blocking Start with an option the chat does not have. The level is held
  // aside, and comes back when the person switches to the TUI again, unless they chose another effort or agent meanwhile.
@@ -323,15 +322,12 @@
   heldEffort = next.held
   if (next.effort !== effort) effort = next.effort
  })
- // An agent whose chat alone takes an effort (OpenCode) has none in the resolved defaults, which follow the terminal.
- // Its own default effort fills here once the chat offers that level, and goes again when the start is not a chat.
+ // An effort that is still the default fills only where this start and model take it, and comes back when they do again.
  $effect(() => {
-  if (explicitEffort || operation || CATALOGUE.find(agent => agent.id === chosenTool)?.effort) return
-  const own = agentDefaults(favourites, efforts).find(f => f.tool === chosenTool)?.effort ?? ''
-  if (!own) return
-  const offered = structured && effortOptions.includes(own)
-  if (offered && !effort) effort = own
-  else if (!offered && effort === own) { effort = ''; heldEffort = '' }
+  if (explicitEffort || operation || !chosenTool) return
+  const next = effortOptions.includes(resolvedDefaults.effort) ? resolvedDefaults.effort : ''
+  if (effort !== next) effort = next
+  if (!next) heldEffort = ''
  })
  const chatCapable = $derived(!!structuredAgent(machine?.capabilities, chosenTool))
  // OpenCode is a chat by default when the machine offers ACP; the checkbox is
@@ -572,14 +568,14 @@
   if (!chosenTool) return []
   return modelOptions({
    tool: chosenTool, current: model, machine: modelMachine, favourites, recent: [], suggestions: modelSuggestions(chosenTool),
-   selectedModel: model, host: machine?.host ?? '', agentName: toolName(chosenTool),
+   selectedModel: model, host: machine?.host ?? '', agentName: toolName(chosenTool), ...(sourceShown ? { source: chosenSource, sourceName: sourceLabel(chosenSource) } : {}),
   }).map(o => o.value === '' ? o : {
    ...o, starLabel: starLabel(chosenTool, o.value, !!o.starred), onstar: () => { void favs.star(chosenTool, o.value, !!o.starred) },
    defaultLabel: defaultLabel(chosenTool, o.value, !!o.isDefault), ondefault: () => { void favs.setDefault(chosenTool, o.value, !!o.isDefault) },
   })
  }
  function openPicker() { if (locked || !chosenTool) return; pickerOpen = true }
- function pickModel(value: string) { explicitModel = true; modelChoice = value; modelOther = ''; edited() }
+ function pickModel(value: string) { explicitModel = true; modelChoice = value; modelOther = ''; if (effort && !effortOptions.includes(effort)) { explicitEffort = false; effort = '' } edited() }
  // Choosing a project moves to its machine and borrows its defaults. "No project" is an explicit choice that keeps the
  // machine as it is and reveals the folder fields. A machine change leaves a project that belongs elsewhere, so the
  // project is chosen again rather than silently starting on the wrong one.

@@ -5,11 +5,12 @@
   import { launchEfforts, effortHelp, launchSource } from '../terminal/launchOptions'
   import { MAX_PROMPT_BYTES, cleanModel, modelSuggestions, toolName, validateDir, validateModel, validatePrompt } from '../agentLaunch'
   import { CATALOGUE } from '../catalogue'
+  import { sourceLabel } from '../clineSource'
   import { shell } from '../dialogShell'
   import { useSkillPrompt } from '../install'
   import { defaultTitle } from '../launchBar'
   import { createFavouriteModels } from '../favouriteModels'
-  import { agentDefaults, modelOptions, modelStatus, resolveLaunchDefaults, starLabel, type MachineModels, type ModelFavourite } from '../models'
+  import { agentDefaults, modelEfforts, modelOptions, modelStatus, resolveLaunchDefaults, starLabel, type MachineModels, type ModelFavourite } from '../models'
   import { saveDraft } from '../sessionBacklog'
   import { insertSkillPrompt } from '../skillPrompt'
   import { chatTrustText, machineModels, machineSkills, refreshMachineModels, structuredAgent, TerminalError, type FolderProject, type TerminalMachine } from '../terminal/api'
@@ -75,22 +76,18 @@
   const bytes = $derived(new TextEncoder().encode(prompt).length)
   const modelTargetKey = $derived(agentId && tool ? `${agentId}\u0000${tool}` : '')
   const modelMachine = $derived(modelKey === modelTargetKey ? modelRead : null)
-  const efforts = $derived.by(() => launchEfforts(tool, machine?.capabilities, rules.chat))
+  const efforts = $derived.by(() => modelEfforts(launchEfforts(tool, machine?.capabilities, rules.chat), modelMachine, cleanModel(model)))
   const takesEffort = $derived(efforts.length > 1)
-  // An agent whose chat alone takes an effort (OpenCode) has none in the resolved defaults, which follow the terminal.
-  // Its own default effort fills here once the chat offers that level, and goes again when the start is not a chat. An
-  // untouched form stays untouched.
+  // The default effort fills only where this start and model take it, and comes back when they do again. An untouched
+  // form stays untouched.
   $effect(() => {
-    const own = agentDefaults(favourites, agentEfforts).find(f => f.tool === tool)?.effort ?? ''
-    if (!own || draft || CATALOGUE.find(agent => agent.id === tool)?.effort) return
-    const offered = rules.chat && efforts.includes(own)
-    const next = offered && !effort ? own : !offered && effort === own ? '' : effort
-    if (next === effort) return
+    const offered = efforts, now = effort
     untrack(() => {
-      if (chosen.effort) return
+      if (draft || chosen.effort || !applied || tool !== applied.tool) return
+      const next = offered.includes(applied.wanted) ? applied.wanted : ''
+      if (next === now) return
       const untouched = original === initial()
-      effort = next
-      if (applied) applied.effort = next
+      effort = next; applied.effort = next
       if (untouched) original = initial()
     })
   })
@@ -142,7 +139,7 @@
   let original = '', confirmClose = $state(false)
 
   // What defaults() last set, so a late favourites list can tell whether the person has chosen since.
-  let applied: { project: FolderProject | undefined; explicitAgent: string; tool: string; model: string; effort: string } | null = null
+  let applied: { project: FolderProject | undefined; explicitAgent: string; tool: string; model: string; effort: string; /** The default effort, whether or not this start takes it. */ wanted: string } | null = null
   // What the person has picked since defaults() last ran: a saved prompt's suggestions leave those alone.
   let chosen = { agent: false, model: false, effort: false }
   function defaults(project?: FolderProject, explicitAgent = '') {
@@ -151,7 +148,7 @@
     const favouriteDefault = agentDefaults(favourites, agentEfforts).find(f => f.tool === resolveLaunchDefaults(input).agent) ?? null
     const resolved = resolveLaunchDefaults({ ...input, favouriteDefault })
     tool = resolved.agent; model = resolved.model; effort = resolved.effort
-    applied = { project, explicitAgent, tool, model, effort }
+    applied = { project, explicitAgent, tool, model, effort, wanted: effort }
   }
   function chooseProject() {
     const p = projects.find(p => p.id === projectId)
@@ -251,11 +248,13 @@
       if (!life.signal.aborted && modelTargetKey === key) modelLoading = false
     }
   }
+  // The billing source the item is saved with (Cline).
+  const modelSource = $derived(draft && draft.agentId === agentId && draft.tool === tool && draft.chat === true && rules.chat ? draft.provider ?? '' : launchSource(tool, rules.chat, machine?.capabilities, profile.defaultClineSource ?? ''))
   function modelOptionsFor(): SlotOption[] {
     if (!tool) return []
     return modelOptions({
       tool, current: cleanModel(model), machine: modelMachine, favourites, recent: [], suggestions: modelSuggestions(tool),
-      selectedModel: cleanModel(model), host: machine?.host ?? '', agentName: toolName(tool),
+      selectedModel: cleanModel(model), host: machine?.host ?? '', agentName: toolName(tool), source: modelSource, sourceName: sourceLabel(modelSource),
     }).map(option => option.value === '' ? option : {
       ...option, starLabel: starLabel(tool, option.value, !!option.starred), onstar: () => { void favs.star(tool, option.value, !!option.starred) },
     })
@@ -353,7 +352,7 @@
     if (blocker) { message = blocker; return }
     busy = true; message = ''
     // The composer has no control for the source, so a saved Cline chat keeps its own; only a new item, or one whose machine, agent or chat choice changed, takes the account default.
-    const provider = draft && draft.agentId === agentId && draft.tool === tool && draft.chat === true && rules.chat ? draft.provider ?? '' : launchSource(tool, rules.chat, machine?.capabilities, profile.defaultClineSource ?? '')
+    const provider = modelSource
     try {
       const saved = await saveDraft({ title: title.trim() || defaultTitle(prompt), prompt, idea, projectId: mode === 'project' ? projectId : '', agentId, dir, tool, model: model.trim(), effort, provider, ...cleanDraftOptions({ tool, isRepo: !!project?.isRepo, canChat: canPlanChat, chat, worktree: freshTree, base, trust, yolo: onYolo }), vm: saveVM, vmFrom: saveVM ? vmCode : undefined, images, version: draft?.version ?? 0 }, draft?.id, AbortSignal.timeout(20_000))
       onsaved(saved)
@@ -398,8 +397,8 @@
         <div class="section-title">Who’s on the job?</div>
         <div class="settings"><label class="field"><span>Agent</span><select aria-label="Agent" bind:value={tool} onchange={() => defaults(project, tool)}>{#each enabled as agent}<option value={agent.id}>{agent.name}</option>{/each}</select></label>
         <div class="field"><span>Model</span><button type="button" class="picker" bind:this={modelButton} aria-label={`Model: ${model || 'Agent default'}`} aria-haspopup="listbox" aria-expanded={modelOpen} disabled={busy || reading || !tool} onclick={() => modelOpen = !modelOpen}><span class="value">{model || 'Agent default'}</span><span class="chev" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 9l6 6 6-6" /></svg></span></button></div>
-        <div class="field"><span>Effort</span><button type="button" class="picker" bind:this={effortButton} aria-label={`Effort: ${effort || 'Agent default'}`} aria-haspopup="listbox" aria-expanded={effortOpen} disabled={busy || reading || !takesEffort && !effort} title={effortHelp(tool, machine?.capabilities, rules.chat)} onclick={() => effortOpen = !effortOpen}><span class="value">{effort || 'Agent default'}</span>{#if takesEffort}<span class="chev" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 9l6 6 6-6" /></svg></span>{/if}</button></div></div>
-        <p class="hint effort-hint">{effortHelp(tool, machine?.capabilities, rules.chat)}</p>
+        <div class="field"><span>Effort</span><button type="button" class="picker" bind:this={effortButton} aria-label={`Effort: ${effort || 'Agent default'}`} aria-haspopup="listbox" aria-expanded={effortOpen} disabled={busy || reading || !takesEffort && !effort} title={effortHelp(tool, machine?.capabilities, rules.chat, efforts)} onclick={() => effortOpen = !effortOpen}><span class="value">{effort || 'Agent default'}</span>{#if takesEffort}<span class="chev" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 9l6 6 6-6" /></svg></span>{/if}</button></div></div>
+        <p class="hint effort-hint">{effortHelp(tool, machine?.capabilities, rules.chat, efforts)}</p>
         <div class="section-title">How should it run?</div>
         <div class="options">
           <RunsChoice {id} choice={runs} host={machine?.host ?? ''} {onMachine} from={source} onchange={next => { onMachine = next.onMachine; from = next.from }} />
@@ -422,7 +421,7 @@
     <SlotPicker label="Model" options={modelOptionsFor()} value={model} sheet={touch} opener={modelButton ?? null}
       filter="Filter models" status={modelStatusLine} statusAction={modelStatusAction}
       other={{ label: 'Other…', field: 'Model name', validate: validateModel }}
-      onpick={value => { model = value; chosen.model = true; modelOpen = false }} onclose={() => modelOpen = false} />
+      onpick={value => { model = value; chosen.model = true; modelOpen = false; if (!efforts.includes(effort)) { effort = ''; chosen.effort = false } }} onclose={() => modelOpen = false} />
   {/if}
   {#if effortOpen}
     <SlotPicker label="Effort" options={effortOptionsFor()} value={effort} sheet={touch} opener={effortButton ?? null}

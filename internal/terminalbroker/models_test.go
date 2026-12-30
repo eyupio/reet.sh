@@ -309,35 +309,49 @@ func TestModelsRequiresTheCurrentCapabilityGeneration(t *testing.T) {
 	}
 }
 
-// An agent with no list command is answered here with the empty list and the
-// unsupported state (the web shows reet's suggestions), and nothing is sent.
-// That also keeps a tool id an older connector's strict decoder refuses off
-// its wire. An agent that can list is asked as usual.
-func TestModelsRequestIsNotSentForAnAgentWithNoListCommand(t *testing.T) {
+// A machine without models-detail-v1 lists only OpenCode's models. Asked for
+// another agent it is out of date, and nothing is sent: an older connector's
+// strict decoder ends the connection over a tool id it does not know.
+func TestModelsAsksAnOlderMachineForOpenCodeOnly(t *testing.T) {
 	older := launchCapabilities("antigravity", "claude", "cline", "codex", "opencode")
 	older.AgentsV2, older.Models, older.ModelsRefresh = true, true, true
 	f := modelsFixture(t, older)
 	f.answering(func(terminalproto.Body) terminalproto.Body { return listedModels() })
-	for _, tool := range []string{"antigravity", "copilot"} {
+	for _, tool := range terminalproto.LaunchTools() {
+		if tool == "opencode" {
+			continue
+		}
 		for name, ask := range map[string]func(context.Context, int64, string, string) (terminalproto.ModelsResult, error){"read": f.b.Models, "refresh": f.b.ModelsRefresh} {
-			got, err := ask(t.Context(), f.uid, f.agent, tool)
-			if err != nil || got.Tool != tool || got.Reason != terminalproto.ModelsUnsupported || len(got.Models) != 0 {
-				t.Fatal(tool, name, got, err)
+			if _, err := ask(t.Context(), f.uid, f.agent, tool); !errors.Is(err, ErrModelsUnsupported) {
+				t.Fatal(tool, name, err)
 			}
 		}
 	}
 	if sent := f.sentRequests(); len(sent) != 0 {
-		t.Fatal("a tool with no list command reached the machine", sent)
-	}
-	select {
-	case <-f.peer.Done():
-		t.Fatal("answering for the machine ended its connection")
-	default:
+		t.Fatal("an older machine was asked for another agent", sent)
 	}
 	if _, err := f.b.Models(t.Context(), f.uid, f.agent, "opencode"); err != nil {
 		t.Fatal(err)
 	}
 	if sent := f.sentRequests(); len(sent) != 1 || sent[0] != (terminalproto.Models{Tool: "opencode"}) {
-		t.Fatal("an agent that lists models was not asked", sent)
+		t.Fatal("OpenCode was not asked", sent)
+	}
+}
+
+func TestModelsAsksAMachineWithDetailsForEveryAgent(t *testing.T) {
+	caps := modelsRefreshCapabilities()
+	caps.ModelsDetail = true
+	f := modelsFixture(t, caps)
+	f.answering(func(body terminalproto.Body) terminalproto.Body {
+		return terminalproto.ModelsResult{Tool: body.(terminalproto.Models).Tool, Reason: terminalproto.ModelsSignedOut}
+	})
+	for _, tool := range terminalproto.LaunchTools() {
+		got, err := f.b.Models(t.Context(), f.uid, f.agent, tool)
+		if err != nil || got.Tool != tool || got.Reason != terminalproto.ModelsSignedOut {
+			t.Fatal(tool, got, err)
+		}
+	}
+	if sent := f.sentRequests(); len(sent) != len(terminalproto.LaunchTools()) {
+		t.Fatal("sent", sent)
 	}
 }

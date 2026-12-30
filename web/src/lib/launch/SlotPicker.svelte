@@ -8,11 +8,13 @@ export type SlotOption = { value: string; label: string; description?: string; d
   import { gafferTooltip } from '../gafferTooltip'
   import { onMount, tick, untrack } from 'svelte'
   import { shell } from '../dialogShell'
+  import { filterOptions } from '../models'
 
-  // One slot of the launch sentence: a listbox in a popover above its button with a mouse, or in a bottom sheet on touch.
-  // Arrow keys, Home and End move through the options, Enter or Space chooses, Escape (or Close) closes and gives focus back
-  // to the slot's button; Tab from the popover closes it and moves on from the slot. A filter, when there is one, narrows the
-  // list as it is typed (or asks the page to, for a list read from a machine). `other` adds a typed value (the model's Other…).
+  // One slot of the launch sentence: a listbox in a popover beside its button with a mouse, or in a bottom sheet on touch.
+  // Arrow keys, Home and End move through the options, Enter or Space chooses, Right goes to a row's own buttons and Left
+  // back, Escape (or Close) closes and gives focus back to the slot's button; Tab from the popover closes it and moves on
+  // from the slot. A filter, when there is one, narrows the list as it is typed (or asks the page to, for a list read from a
+  // machine), and typing on a row goes on filtering. `other` adds a typed value (the model's Other…).
   let { label, options, value, sheet, opener, filter, onfilter, other, status = '', statusAction, onpick, onclose }: {
     label: string
     options: SlotOption[]
@@ -22,7 +24,7 @@ export type SlotOption = { value: string; label: string; description?: string; d
     opener: HTMLElement | null
     /** The filter field's label; no filter when absent. */
     filter?: string
-    /** Filters by asking the page (the list is read again); without it the options are filtered here by their label. */
+    /** Filters by asking the page (the list is read again); without it the options are filtered here by their words. */
     onfilter?: (text: string) => void
     other?: { label: string; field: string; validate: (text: string) => string | null }
     /** A line under the list: reading, or why the list is short. */
@@ -39,11 +41,22 @@ export type SlotOption = { value: string; label: string; description?: string; d
   const OTHER = '\u0000other'
   let text = $state(''), typed = $state(''), typing = $state(false), tried = $state(false), announcement = $state('')
   let dialog = $state<HTMLDialogElement>(), pop = $state<HTMLDivElement>(), list = $state<HTMLDivElement>(), filterInput = $state<HTMLInputElement>(), otherInput = $state<HTMLInputElement>()
-  let place = $state({ bottom: 0, left: 0, width: 0, max: 320 })
+  let place = $state({ top: 'auto', bottom: 'auto', left: 0, width: 0, max: 320 })
+  // The height held while a filter narrows a list anchored at its foot, so the field being typed in stays where it is.
+  let held = $state(0)
+  // Set once the person moves through the list: from then on it is no longer scrolled to the current choice.
+  let moved = false
 
-  const shown = $derived(onfilter || !text.trim() ? options : options.filter(o => o.label.toLowerCase().includes(text.trim().toLowerCase())))
-  const typedOther = $derived(other && text.trim() && !shown.some(o => o.label.toLowerCase() === text.trim().toLowerCase()) ? `Use ‘${text.trim()}’` : '')
-  const all = $derived(other ? [...shown, { value: OTHER, label: typedOther || other.label }] : shown)
+  const words = $derived(text.trim())
+  const shown = $derived(onfilter ? options : filterOptions(options, words))
+  const listed = $derived(shown.some(o => [o.label, o.value].some(name => name.toLowerCase() === words.toLowerCase())))
+  // Words that could not be a name are a search while something matches them; only then does the row say what is wrong.
+  const refused = $derived(other && words ? other.validate(words) ?? '' : '')
+  const using = $derived(!!other && !!words && !listed && !(refused && shown.length))
+  const typedOther = $derived<SlotOption>(using ? { value: OTHER, label: `Use ‘${words}’`, reason: refused || undefined, disabled: !!refused } : { value: OTHER, label: other?.label ?? '' })
+  const all = $derived(other ? [...shown, typedOther] : shown)
+  // What Enter in the filter chooses: the first match once something is typed, and the choice there already is until then.
+  const target = $derived(words ? all.find(o => !o.disabled) : options.find(o => o.value === value))
   // Groups in the order they first appear; options without a group are drawn without a heading.
   const groups = $derived(all.reduce<{ name: string; items: SlotOption[] }[]>((out, o) => {
     const name = o.group ?? ''
@@ -61,14 +74,17 @@ export type SlotOption = { value: string; label: string; description?: string; d
   }
   function choose(o: SlotOption) {
     if (o.disabled) return
-    if (o.value === OTHER) {
-      if (text.trim()) typed = text.trim()
+    if (o.value === OTHER && !using) {
       typing = true
       void tick().then(() => otherInput?.focus())
       return
     }
-    onpick(o.value)
+    onpick(o.value === OTHER ? words : o.value)
     close()
+  }
+  function backToList() {
+    typing = false; tried = false; typed = ''; text = ''
+    void tick().then(() => (filterInput ?? list)?.focus())
   }
   function useTyped() {
     tried = true
@@ -102,8 +118,14 @@ export type SlotOption = { value: string; label: string; description?: string; d
     list?.focus()
   }
   function keys(event: KeyboardEvent) {
-    if ((event.target as HTMLElement)?.closest('.star')) {
+    moved = true
+    // One of a row's own buttons: Right and Left move along the row, and the rest are the button's own keys.
+    const own = (event.target as HTMLElement)?.closest('button')
+    if (own) {
+      const to = event.key === 'ArrowRight' ? own.nextElementSibling : event.key === 'ArrowLeft' ? own.previousElementSibling : null
       if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); close() }
+      else if (to) { event.preventDefault(); (to as HTMLElement).focus() }
+      else if (event.key === 'Tab' && !sheet) tabOut()
       return
     }
     const all = items(), at = all.indexOf(document.activeElement as HTMLElement)
@@ -114,18 +136,16 @@ export type SlotOption = { value: string; label: string; description?: string; d
     else if (event.key === 'Home' && at >= 0) move(0)
     else if (event.key === 'End' && at >= 0) move(all.length - 1)
     else if ((event.key === 'Enter' || event.key === ' ') && at >= 0) { event.preventDefault(); all[at].click() }
-    else if ((event.key.toLowerCase() === 's' || event.key === 'S') && at >= 0) {
-      const star = all[at].parentElement?.querySelector<HTMLButtonElement>('button.star')
-      if (star) { event.preventDefault(); star.click() }
-    }
-    else if ((event.key.toLowerCase() === 'd' || event.key === 'D') && at >= 0) {
-      const setDefault = all[at].parentElement?.querySelector<HTMLButtonElement>('button.make-default')
-      if (setDefault) { event.preventDefault(); setDefault.click() }
+    else if (event.key === 'ArrowRight' && at >= 0) {
+      const button = all[at].parentElement?.querySelector<HTMLElement>('button')
+      if (button) { event.preventDefault(); button.focus() }
     }
     else if ((event.key === 'Delete' || event.key === 'Backspace') && at >= 0) {
       const remove = all[at].parentElement?.querySelector<HTMLButtonElement>('button.remove')
-      if (remove) { event.preventDefault(); remove.click() }
+      if (remove) { event.preventDefault(); remove.click() } else if (event.key === 'Backspace') filterInput?.focus()
     }
+    // Any other character goes on filtering: the field takes focus before the key is typed.
+    else if (event.key.length === 1 && !event.ctrlKey && !event.metaKey && !event.altKey) filterInput?.focus()
     else if (event.key === 'Tab' && !sheet) tabOut()
   }
   // Tab from the popover (drawn at the end of the page) gives focus back to the slot first, so the browser's own Tab move
@@ -134,24 +154,43 @@ export type SlotOption = { value: string; label: string; description?: string; d
   function filterKeys(event: KeyboardEvent) {
     if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); close() }
     else if (event.key === 'Tab' && !sheet) tabOut()
-    else if (event.key === 'ArrowDown') { event.preventDefault(); items()[0]?.focus() }
-    else if (event.key === 'Enter') { event.preventDefault(); const first = all.find(o => !o.disabled); if (first) choose(first) }
+    else if (event.key === 'ArrowDown') { event.preventDefault(); moved = true; (list?.querySelector<HTMLElement>('.target [role=option]') ?? items()[0])?.focus() }
+    else if (event.key === 'Enter') {
+      event.preventDefault()
+      if (words && target) choose(target)
+      else if (!words && target) close()
+    }
   }
   let timer: ReturnType<typeof setTimeout> | undefined
   function filtered() {
+    if (!words) held = 0
+    else if (!held) held = (pop ?? list?.parentElement)?.offsetHeight ?? 0
+    void tick().then(() => { if (words && list) list.scrollTop = 0 })
     if (!onfilter) return
     clearTimeout(timer)
     const ask = onfilter
     timer = setTimeout(() => ask(text.trim()), 250)
   }
 
-  // The popover opens above its button (the bar is at the foot of the page), as wide as it needs within the window.
+  // The popover opens below its button, or above it when there is more room there, and stays inside the window.
   function measure() {
     if (sheet || !from) return
-    const r = from.getBoundingClientRect()
-    const width = Math.min(Math.max(420, r.width), innerWidth - 16)
-    place = { bottom: innerHeight - r.top + 6, left: Math.max(8, Math.min(r.left, innerWidth - width - 8)), width, max: Math.max(160, r.top - 16) }
+    const r = from.getBoundingClientRect(), vw = document.documentElement.clientWidth, vh = document.documentElement.clientHeight
+    const width = Math.min(Math.max(420, r.width), vw - 16)
+    const below = vh - r.bottom - 14, above = r.top - 14, down = below >= 360 || below >= above
+    const max = Math.min(440, Math.max(160, down ? below : above))
+    const edge = `${Math.max(8, Math.min((down ? r.bottom : vh - r.top) + 6, vh - max - 8))}px`
+    place = { top: down ? edge : 'auto', bottom: down ? 'auto' : edge, left: Math.max(8, Math.min(r.left, vw - width - 8)), width, max }
   }
+  function scrolled(event: Event) { if (!pop?.contains(event.target as Node)) measure() }
+  function showCurrent() {
+    const row = list?.querySelector('[aria-selected=true]')
+    if (!list || !row || moved || words) return
+    const box = list.getBoundingClientRect(), at = row.getBoundingClientRect()
+    list.scrollTop += at.top - box.top - (box.height - at.height) / 2
+  }
+  // The rows can arrive after the list has opened, and the current choice with them.
+  $effect(() => { void options; void place; void tick().then(showCurrent) })
   function outside(event: PointerEvent) {
     if (sheet) return
     const target = event.target as Node
@@ -167,35 +206,36 @@ export type SlotOption = { value: string; label: string; description?: string; d
       ;(filterInput ?? selected ?? list)?.focus()
     })
     addEventListener('resize', measure)
-    return () => { clearTimeout(timer); removeEventListener('resize', measure); if (sheet) dialog?.close() }
+    addEventListener('scroll', scrolled, true)
+    return () => { clearTimeout(timer); removeEventListener('resize', measure); removeEventListener('scroll', scrolled, true); if (sheet) dialog?.close() }
   })
 </script>
 
 <svelte:document onpointerdown={outside} />
 
 {#snippet row(o: SlotOption)}
-  <div class="option-row">
-    <div use:gafferTooltip={o.label === 'Chat'} class="option" role="option" tabindex="-1" data-value={o.value} aria-selected={o.value === value && o.value !== OTHER}
+  <div class="option-row" class:target={o === target} class:typed={!!words && o === target} class:apart={o.value === OTHER && shown.length > 0}>
+    <div use:gafferTooltip={o.label === 'Chat'} class="option" role="option" tabindex="-1" id={o === target ? `${id}-target` : undefined} data-value={o.value} aria-selected={o.value === value && o.value !== OTHER}
       aria-disabled={o.disabled ? 'true' : undefined} onclick={() => choose(o)} onkeydown={() => {}}>
       <span class="name">{o.label}</span>
       {#if o.description}<span class="description">{o.description}</span>{/if}
       {#if o.detail}<span class="detail">{o.detail}</span>{/if}
       {#if o.reason}<span class="reason"><Sentence text={o.reason} /></span>{/if}
     </div>
-    {#if o.onstar}
-      <button type="button" class="star" aria-pressed={o.starred ? 'true' : 'false'}
-        aria-label={o.starLabel ?? (o.starred ? `Unstar ${o.label}` : `Star ${o.label}`)}
-        title={o.starLabel ?? (o.starred ? `Unstar ${o.label}` : `Star ${o.label}`)}
-        onclick={(event) => { event.stopPropagation(); void star(o) }}>
-        <span aria-hidden="true">{o.starred ? '★' : '☆'}</span>
-      </button>
-    {/if}
     {#if o.ondefault}
       <button type="button" class="make-default" aria-pressed={o.isDefault ? 'true' : 'false'}
         aria-label={o.defaultLabel ?? (o.isDefault ? `Clear ${o.label} as the default` : `Make default: ${o.label}`)}
         title={o.defaultLabel ?? (o.isDefault ? `Clear ${o.label} as the default` : `Make default: ${o.label}`)}
         onclick={(event) => { event.stopPropagation(); void makeDefault(o) }}>
         <span aria-hidden="true">{o.isDefault ? 'Default' : 'Make default'}</span>
+      </button>
+    {/if}
+    {#if o.onstar}
+      <button type="button" class="star" aria-pressed={o.starred ? 'true' : 'false'}
+        aria-label={o.starLabel ?? (o.starred ? `Unstar ${o.label}` : `Star ${o.label}`)}
+        title={o.starLabel ?? (o.starred ? `Unstar ${o.label}` : `Star ${o.label}`)}
+        onclick={(event) => { event.stopPropagation(); void star(o) }}>
+        <span aria-hidden="true">{o.starred ? '★' : '☆'}</span>
       </button>
     {/if}
     {#if o.onremove}
@@ -210,24 +250,6 @@ export type SlotOption = { value: string; label: string; description?: string; d
 {/snippet}
 
 {#snippet body()}
-  {#if filter}
-    <input class="filter" type="search" bind:this={filterInput} bind:value={text} aria-label={filter} placeholder={filter} autocomplete="off" spellcheck="false"
-      aria-controls={`${id}-list`} oninput={filtered} onkeydown={filterKeys} />
-  {/if}
-  <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
-  <div class="list" id={`${id}-list`} role="listbox" aria-label={label} tabindex="-1" bind:this={list} onkeydown={keys}>
-    {#each groups as g, gi (g.name)}
-      {#if g.name}
-        <div class="group" role="group" aria-labelledby={`${id}-g-${gi}`}>
-          <div class="heading" id={`${id}-g-${gi}`} role="presentation">{g.name}</div>
-          {#each g.items as o (o.value)}{@render row(o)}{/each}
-        </div>
-      {:else}
-        {#each g.items as o (o.value)}{@render row(o)}{/each}
-      {/if}
-    {/each}
-    {#if all.length === 0}<p class="empty">Nothing matches.</p>{/if}
-  </div>
   {#if typing && other}
     <form class="other" onsubmit={(e) => { e.preventDefault(); useTyped() }}>
       <label for={`${id}-other`}>{other.field}</label>
@@ -238,10 +260,32 @@ export type SlotOption = { value: string; label: string; description?: string; d
         <button type="submit" class="use">Use</button>
       </span>
       {#if otherError}<p class="error" id={`${id}-other-error`}>{otherError}</p>{/if}
+      <button type="button" class="back" onclick={backToList}>Back to the list</button>
     </form>
+  {:else}
+    {#if filter}
+      <div class="find">
+        <input class="filter" type="search" bind:this={filterInput} bind:value={text} aria-label={filter} placeholder={filter} autocomplete="off" spellcheck="false"
+          aria-controls={`${id}-list`} aria-activedescendant={target ? `${id}-target` : undefined} oninput={filtered} onkeydown={filterKeys} />
+        {#if words && !onfilter}<span class="count" aria-live="polite">{shown.length} of {options.length}</span>{/if}
+      </div>
+    {/if}
+    <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
+    <div class="list" id={`${id}-list`} role="listbox" aria-label={label} tabindex="-1" bind:this={list} onkeydown={keys}
+      onwheel={() => { moved = true }} onpointerdown={() => { moved = true }}>
+      {#if shown.length === 0 && (words || !other)}<p class="empty">Nothing matches.</p>{/if}
+      {#each groups as g, gi (g.name)}
+        <!-- A group of one row with the same words needs no heading of its own: Agent default. -->
+        {@const heading = !!g.name && !(g.items.length === 1 && g.items[0].label === g.name)}
+        <div class="group" role={g.name ? 'group' : 'presentation'} aria-label={g.name && !heading ? g.name : undefined} aria-labelledby={heading ? `${id}-g-${gi}` : undefined}>
+          {#if heading}<div class="heading" id={`${id}-g-${gi}`} role="presentation">{g.name}</div>{/if}
+          {#each g.items as o (o.value)}{@render row(o)}{/each}
+        </div>
+      {/each}
+    </div>
   {/if}
   <p class="sr-only" aria-live="polite">{announcement}</p>
-  {#if status || statusAction}
+  {#if !typing && (status || statusAction)}
     <p class="status" role="status" aria-live="polite">
       {#if status}{status}{/if}
       {#if statusAction}<button type="button" class="status-action" disabled={statusAction.disabled} onclick={statusAction.onclick}>{statusAction.label}</button>{/if}
@@ -259,11 +303,12 @@ export type SlotOption = { value: string; label: string; description?: string; d
           <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M6 6l12 12M18 6L6 18" /></svg>
         </button>
       </header>
-      <div class="body" data-shell-body>{@render body()}</div>
+      <div class="body" data-shell-body style:flex-basis={held && !typing ? `${held}px` : undefined}>{@render body()}</div>
     </div>
   </dialog>
 {:else}
-  <div class="pop" bind:this={pop} style:bottom={`${place.bottom}px`} style:left={`${place.left}px`} style:width={`${place.width}px`} style:max-height={`${place.max}px`}>
+  <div class="pop" bind:this={pop} style:top={place.top} style:bottom={place.bottom} style:left={`${place.left}px`} style:width={`${place.width}px`} style:max-height={`${place.max}px`}
+    style:height={held && !typing && place.top === 'auto' ? `${held}px` : undefined}>
     {@render body()}
   </div>
 {/if}
@@ -274,65 +319,70 @@ export type SlotOption = { value: string; label: string; description?: string; d
     border: 1px solid var(--line-strong); border-radius: 12px; background: var(--card-raised); box-shadow: 0 12px 30px var(--scrim);
     color: var(--ink); font-size: 14px; line-height: 1.3;
   }
-  .list { display: flex; flex-direction: column; gap: 2px; min-height: 0; overflow: auto; outline: none; }
-  .group { display: flex; flex-direction: column; gap: 2px; }
-  .group + .group { margin-top: 6px; }
-  .heading { padding: 4px 10px 2px; font-size: 14px; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); }
+  .list { container-type: inline-size; display: flex; flex-direction: column; flex: 1 1 auto; min-height: 0; overflow: auto; overscroll-behavior: contain; outline: none; scrollbar-width: thin; scrollbar-color: var(--line-strong) transparent; }
+  .group { display: flex; flex: none; flex-direction: column; }
+  .heading { position: sticky; top: 0; z-index: 1; padding: 10px 10px 4px 32px; background: var(--card-raised); color: var(--muted); font-size: 14px; font-weight: 600; pointer-events: none; }
   .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
-  .option-row { display: flex; align-items: stretch; gap: 4px; scroll-margin-top: 36px; }
-  .option-row + .option-row { margin-top: 2px; }
-  .option-row > .option { flex: 1; min-width: 0; }
-  .star {
-    flex-shrink: 0; display: grid; place-items: center; min-width: 34px; min-height: 34px; padding: 4px;
-    border: 1px solid transparent; border-radius: 8px; background: transparent; color: var(--muted); font-size: 15px; cursor: pointer;
-  }
-  .star[aria-pressed=true] { color: var(--accent-text); border-color: var(--line); }
-  .star:hover { background: var(--tint); border-color: var(--line); }
-  .make-default {
-    flex-shrink: 0; min-height: 34px; padding: 4px 8px; border: 1px solid transparent; border-radius: 8px;
-    background: transparent; color: var(--muted); font: inherit; font-size: 14px; white-space: nowrap; cursor: pointer;
-  }
-  .make-default[aria-pressed=true] { color: var(--accent-text); border-color: var(--line); font-weight: 600; }
-  .make-default:hover { background: var(--tint); border-color: var(--line); }
-  .remove {
-    flex-shrink: 0; display: grid; place-items: center; min-width: 34px; min-height: 34px; padding: 4px;
-    border: 1px solid transparent; border-radius: 8px; background: transparent; color: var(--muted); font-size: 18px; line-height: 1; cursor: pointer;
-  }
-  .remove:hover { background: var(--tint); border-color: var(--line); color: var(--bad); }
-  .remove:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
-  .status-action {
-    margin-left: 8px; padding: 2px 8px; border: 1px solid var(--line); border-radius: 6px;
-    background: var(--card); color: var(--accent-text); font: inherit; font-size: 0.875rem; cursor: pointer;
-  }
-  .status-action:disabled { opacity: .45; cursor: default; }
-  .heading { position: sticky; top: 0; z-index: 1; background: var(--card-raised); pointer-events: none; }
-  .list { flex: 1 1 auto; }
+  .option-row { position: relative; display: flex; align-items: center; flex: none; border-radius: 8px; scroll-margin-top: 36px; }
+  .option-row:focus-within, .typed { background: var(--line-soft); }
+  @media (hover: hover) { .option-row:hover { background: var(--line-soft); } }
+  .apart { margin-top: 6px; }
+  .apart::before { content: ''; position: absolute; inset: -4px 0 auto; border-top: 1px solid var(--line); }
   .option {
-    display: flex; flex-direction: column; gap: 1px; min-height: 34px; justify-content: center; padding: 6px 10px; border-radius: 8px;
+    position: relative; display: flex; flex: 1; flex-direction: column; gap: 1px; min-width: 0; min-height: 36px; justify-content: center; padding: 6px 10px 6px 32px; border-radius: 8px;
     color: var(--ink); cursor: pointer;
   }
-  .option:hover, .option:focus-visible { background: var(--line-soft); }
   .option:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
-  .option[aria-selected='true'] { box-shadow: inset 3px 0 0 var(--accent-text); font-weight: 600; }
+  .option[aria-selected='true'] .name { font-weight: 600; }
+  .option[aria-selected='true'] .name::before { content: '✓' / ''; position: absolute; left: 10px; color: var(--accent-text); }
   .option[aria-disabled='true'] { cursor: default; }
   .option[aria-disabled='true'] .name { color: var(--muted); }
   .description { font-size: 14px; line-height: 1.35; color: var(--ink-soft); overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 2; line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
-  .detail { font: 14px/1.3 var(--mono); color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .reason { font-size: 14px; color: var(--ink-soft); font-weight: 400; overflow-wrap: anywhere; }
+  .detail { font-size: 14px; color: var(--muted); overflow-wrap: anywhere; }
+  .reason { font-size: 14px; color: var(--ink-soft); overflow-wrap: anywhere; }
   .name { overflow-wrap: anywhere; }
+  /* With the width for it, a name and its detail share a line, so twice as many models are in view. */
+  @container (min-width: 560px) {
+    .option:not(:has(.description, .reason)) { flex-direction: row; align-items: center; justify-content: space-between; gap: 16px; }
+    .option .detail { text-align: right; }
+  }
+  .star, .make-default, .remove {
+    flex: none; display: grid; place-items: center; min-width: 34px; min-height: 34px; padding: 4px 8px; border: 0; border-radius: 8px;
+    background: transparent; color: var(--muted); font: inherit; font-size: 14px; white-space: nowrap; cursor: pointer;
+  }
+  .star { font-size: 16px; }
+  .remove { font-size: 18px; line-height: 1; }
+  .star[aria-pressed=true], .make-default[aria-pressed=true] { color: var(--accent-text); }
+  .star:hover, .make-default:hover, .remove:hover { background: var(--line); color: var(--ink); }
+  .remove:hover { color: var(--bad); }
+  :is(.star, .make-default, .remove):focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
+  /* With a mouse a row's own buttons wait for the row, over its end, so the names keep the width. */
+  @media (pointer: fine) {
+    :is(.star, .make-default)[aria-pressed=false], .remove { opacity: 0; }
+    .option-row:is(:hover, :focus-within) :is(.star, .make-default, .remove) { opacity: 1; }
+    .make-default[aria-pressed=false] { position: absolute; right: 34px; background: var(--line-soft); }
+    .make-default[aria-pressed=false]:hover { background: var(--line); }
+  }
+  .find { position: relative; flex: none; }
+  .count { position: absolute; right: 34px; top: 50%; transform: translateY(-50%); color: var(--muted); font-size: 14px; font-variant-numeric: tabular-nums; pointer-events: none; }
   .filter, .other input {
-    width: 100%; min-width: 0; min-height: 36px; padding: 6px 10px; font: inherit; font-size: 14px; color: var(--ink);
+    width: 100%; min-width: 0; min-height: 40px; padding: 8px 12px; font: inherit; font-size: 14px; color: var(--ink);
     background: var(--bg); border: 1px solid var(--line); border-radius: 8px;
   }
-  .filter { flex: none; }
-  .heading { top: 0; }
-  .other { display: grid; gap: 4px; padding: 4px; }
-  .other label { font-size: 14px; font-weight: 600; color: var(--muted); }
-  .other-row { display: flex; gap: 6px; }
-  .use { flex: none; min-height: 36px; padding: 0 14px; border: 1px solid var(--line-strong); border-radius: 8px; background: transparent; color: var(--ink); font: inherit; font-weight: 600; cursor: pointer; }
+  .filter::-webkit-search-cancel-button { filter: grayscale(1); opacity: .6; cursor: pointer; }
+  .other { display: grid; justify-items: start; gap: 6px; padding: 6px; }
+  .other label { font-size: 14px; font-weight: 600; }
+  .other-row { display: flex; gap: 6px; width: 100%; }
+  .use { flex: none; min-height: 40px; padding: 0 16px; border: 1px solid var(--line-strong); border-radius: 8px; background: transparent; color: var(--ink); font: inherit; font-weight: 600; cursor: pointer; }
+  .use:hover { background: var(--line-soft); }
+  .back, .status-action { padding: 4px 0; border: 0; background: none; color: var(--accent-text); font: inherit; font-size: 14px; cursor: pointer; }
+  .back:hover, .status-action:hover:not(:disabled) { text-decoration: underline; }
+  .status-action { margin-left: 4px; padding: 0 4px; }
+  .status-action:disabled { opacity: .45; cursor: default; }
   .error { margin: 0; font-size: 14px; color: var(--bad); }
   [aria-invalid='true'] { border-color: var(--bad); }
-  .status, .empty { margin: 0; padding: 4px 10px; font-size: 14px; color: var(--muted); }
+  .status, .empty { flex: none; margin: 0; padding: 4px 10px; font-size: 14px; color: var(--muted); }
+  .status { max-height: 6.5em; padding-top: 8px; overflow: auto; border-top: 1px solid var(--line); }
 
   dialog { width: min(420px, calc(100vw - 32px)); max-height: calc(100dvh - 32px); padding: 0; border: 0; overflow: hidden; background: transparent; color: var(--ink); }
   dialog::backdrop { background: var(--scrim); }
@@ -342,13 +392,13 @@ export type SlotOption = { value: string; label: string; description?: string; d
   .close { display: grid; place-items: center; width: 44px; height: 44px; padding: 0; border: 0; border-radius: 10px; background: none; color: var(--muted); cursor: pointer; }
   .close:hover { background: var(--tint); color: var(--ink); }
   .close svg { width: 20px; height: 20px; }
-  .body { display: flex; flex-direction: column; gap: 8px; min-height: 0; flex: 1; overflow: auto; padding: 4px; }
+  .body { display: flex; flex-direction: column; gap: 8px; min-height: 0; flex: 1 1 auto; overflow: auto; padding: 4px; }
   /* On touch every row is a thumb-sized target, and fields are 16 px so focusing never zooms. */
   /* At phone width typed fields are 16 px whatever the pointer, so focusing never zooms. */
   @media (max-width: 650px) { .filter, .other input { font-size: 16px; } }
   @media (pointer: coarse) {
-    .option { min-height: 48px; padding: 8px 12px; font-size: 15px; }
+    .option { min-height: 48px; padding-block: 8px; font-size: 15px; }
     .filter, .other input { min-height: 44px; font-size: 16px; }
-    .use, .star, .make-default, .remove, .status-action { min-width: 44px; min-height: 44px; }
+    .use, .star, .make-default, .remove, .status-action, .back { min-width: 44px; min-height: 44px; }
   }
 </style>

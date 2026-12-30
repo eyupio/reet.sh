@@ -1,4 +1,4 @@
-import { CATALOGUE, agentDisplayName } from './catalogue'
+import { CATALOGUE, CHAT_AGENTS, agentDisplayName } from './catalogue'
 
 export type ModelState = 'listed' | 'unsupported' | 'failed' | 'off' | 'offline' | 'update'
 /** `efforts` are the levels this model takes: absent when the agent does not say, empty when it takes none. `sources` are
@@ -83,6 +83,23 @@ export function dedupeModels(entries: readonly ModelEntry[]): ModelEntry[] {
   return out
 }
 
+/** The options that hold every word typed, in any order, by name or detail (a model's id). When none does, a word may also be
+ *  short for one that starts with the same letter: "ds" finds "deepseek". The empty choice is known by its name alone. */
+export function filterOptions<T extends { value: string; label: string; detail?: string }>(options: readonly T[], text: string): T[] {
+  const typed = text.toLowerCase().split(/\s+/).filter(Boolean)
+  const said = (o: T) => (o.value ? `${o.label} ${o.detail ?? ''}` : o.label).toLowerCase()
+  const short = (word: string, all: string) => all.split(/[^a-z0-9.]+/).some(one => {
+    let at = 0
+    if (one[0] === word[0]) for (const letter of one) if (letter === word[at]) at++
+    return at === word.length
+  })
+  const found = options.filter(o => typed.every(word => said(o).includes(word)))
+  return found.length ? found : options.filter(o => typed.every(word => said(o).includes(word) || short(word, said(o))))
+}
+
+/** Whether a billing source offers a model: every one does when the model names none, or no source is in force. */
+export const onSource = (entry: ModelEntry, source: string): boolean => !source || !entry.sources?.length || entry.sources.includes(source)
+
 export function recentModels(sessions: readonly RecentSession[], tool: string, limit = 3): string[] {
   const count = Number.isFinite(limit) ? Math.max(0, Math.floor(limit)) : 0
   if (count === 0) return []
@@ -115,11 +132,10 @@ export function modelOptions({
   const agent = agentName || agentNameOf(tool)
   const machineName = everywhere ? 'your machines' : host || 'this machine'
   const known = new Map((machine?.models ?? []).map(entry => [entry.id, entry]))
-  const onSource = (entry: ModelEntry) => !source || !entry.sources?.length || entry.sources.includes(source)
   // What a row says of its model: the agent's own name for it with the id beneath, or why the list does not have it.
   const words = (id: string): { label: string; detail?: string } => {
     const entry = known.get(id)
-    if (entry && !onSource(entry)) return { label: entry.name || id, detail: `${id} · not offered by ${sourceName || source}` }
+    if (entry && !onSource(entry, source)) return { label: entry.name || id, detail: `${id} · not offered by ${sourceName || source}` }
     if (entry?.name && entry.name.toLowerCase() !== id.toLowerCase()) return { label: entry.name, detail: id }
     if (known.size && !entry) return { label: id, detail: everywhere ? 'not on your machines' : `not in ${machineName}’s list` }
     return { label: id }
@@ -144,7 +160,7 @@ export function modelOptions({
     add({ value, ...words(value), group: 'Recent' })
   }
 
-  const machineList = machine?.models?.length ? dedupeModels(machine.models).filter(onSource) : []
+  const machineList = machine?.models?.length ? dedupeModels(machine.models).filter(entry => onSource(entry, source)) : []
   const providers = [...new Set(machineList.map(entry => entry.provider ?? providerOf(entry.id)))]
   for (const provider of providers) {
     const group = provider ? `On ${machineName} · ${provider}` : `On ${machineName}`
@@ -204,7 +220,9 @@ export function resolveLaunchDefaults({
   if (agent && project?.defaultTool === agent && project.defaultEffort) effort = project.defaultEffort
   else if (favouriteEffort) effort = favouriteEffort
   else if (agent && account?.defaultTool === agent && account.defaultEffort) effort = account.defaultEffort
-  if (!CATALOGUE.find(entry => entry.id === agent)?.effort) effort = ''
+  // Kept for an agent whose chat alone takes one (OpenCode): the launch drops it where it starts as a terminal.
+  const entry = CATALOGUE.find(entry => entry.id === agent)
+  if (!entry?.effort && (entry?.chatEffort === false || !CHAT_AGENTS.includes(agent))) effort = ''
 
   return { agent, model, effort }
 }

@@ -120,9 +120,9 @@ export function isolationRule(project: AgentPlace | undefined): string {
   return !project?.isolation ? '' : `${project.name} only lets agents work in ${project.isolation === 'vm' ? 'a microVM' : 'a worktree or a microVM'}.`
 }
 
-/** What a project's setting says of reet's YOLO, for a choice it takes away; '' when it allows it. */
-export function yoloRule(project: { name: string; noYolo?: boolean } | undefined): string {
-  return project?.noYolo ? `${project.name} does not allow YOLO.` : ''
+/** What a project's setting, or Allow YOLO in Settings (`allowed`, absent when not asked or not known), says of reet's YOLO, for a choice it takes away; '' when it allows it. */
+export function yoloRule(project: { name: string; noYolo?: boolean } | undefined, allowed?: boolean): string {
+  return project?.noYolo ? `${project.name} does not allow YOLO.` : allowed === false ? 'An owner or admin can allow YOLO for this account in Settings.' : ''
 }
 
 export type RunsSource = 'github' | 'folder'

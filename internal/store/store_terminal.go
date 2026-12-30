@@ -301,6 +301,14 @@ func (s *Store) BeginRemoteConnectionFor(uid int64, agentID, instanceID string, 
 			if _, err := tx.Exec(`UPDATE terminal_sessions SET yolo_recheck=1 WHERE user_id=? AND agent_id=? AND yolo=1`, uid, agentID); err != nil {
 				return err
 			}
+			// With its own YOLO switch off it brings its chats back asking, so they say so from now on, whatever the switch
+			// is by the next message. The mark stays: that message still has the machine confirm it. A locked or disabled
+			// machine reports YOLO off whatever its switch is, and brings no chat back.
+			if caps.Launch && caps.AgentsV2 && caps.TerminalEnabled && !caps.Locked && !caps.Yolo {
+				if _, err := tx.Exec(`UPDATE terminal_sessions SET yolo=0 WHERE user_id=? AND agent_id=? AND yolo=1 AND structured=1 AND state NOT IN ('ended','exited')`, uid, agentID); err != nil {
+					return err
+				}
+			}
 		}
 		c = RemoteAgentCapabilities{agentID, generation + 1, instanceID, caps, now()}
 		raw, _ := json.Marshal(caps)
@@ -404,7 +412,7 @@ type TerminalSession struct {
 	Provider  string  `json:"provider"`
 	Yolo      bool    `json:"yolo"`
 	ProjectID *string `json:"projectId"`
-	// YoloRecheck marks a session on YOLO whose machine has restarted reet since: Settings and its project are asked again
+	// YoloRecheck marks a session that was on YOLO as its machine restarted reet: Settings and its project are asked again
 	// whether they allow that before the agent is told anything more.
 	YoloRecheck bool `json:"-"`
 	// OnDesk marks a session held in a desk pane. The listing carries it so Home, Sessions and the session panel can
@@ -1369,9 +1377,10 @@ func (s *Store) SetTerminalYoloFor(uid int64, sessionID string, yolo bool) error
 	return nil
 }
 
-// ClearYoloRecheckFor takes the mark off a session that may still be on YOLO.
-func (s *Store) ClearYoloRecheckFor(uid int64, sessionID string) error {
-	_, err := s.db.Exec(`UPDATE terminal_sessions SET yolo_recheck=0 WHERE id=? AND user_id=?`, sessionID, uid)
+// ClearYoloRecheckFor takes the mark off a session settled as it was read, with yolo. One that its machine's restart took
+// off YOLO since keeps the mark.
+func (s *Store) ClearYoloRecheckFor(uid int64, sessionID string, yolo bool) error {
+	_, err := s.db.Exec(`UPDATE terminal_sessions SET yolo_recheck=0 WHERE id=? AND user_id=? AND yolo=?`, sessionID, uid, yolo)
 	return err
 }
 

@@ -528,7 +528,7 @@ The route answers 204, or an error with one of these codes:
 | `chat_reattach_yolo_not_allowed` | 409 | "An owner or admin can allow YOLO for this account in Settings." | no |
 | `chat_reattach_yolo_refused` | 409 | "YOLO is turned off on this machine, so this YOLO chat cannot be reconnected." | no |
 | `project_no_yolo` | 409 | "Site does not allow YOLO, and this chat was on it. Continue it on Ask me as a new session." (with the project's name) | no; **Continue on Ask me** is offered |
-| `project_no_yolo_unread` | 409 | "reet could not read whether this project allows YOLO, so nothing was changed. Try again." | yes |
+| `project_no_yolo_unread` | 409 | "reet could not read whether this project allows YOLO, so nothing was changed. Try again." (or "whether Settings allows YOLO") | yes |
 | `chat_reattach_capacity` | 409 | "This machine has reached its session limit." | no |
 | `chat_reattach_trust` | 409 | "This folder has agent plugins, which run as code on this machine, so reet did not reconnect automatically. Reconnect only if you trust it." with a `detail` naming the plugin files | no; **Trust this folder and reconnect** and Continue with history are offered |
 | `chat_reattach_failed` | 502 | "The machine did not bring this chat back. Try again, or start a new chat." | yes |
@@ -623,7 +623,7 @@ command or file for the session. The agent's completion update and the person's 
 
 A structured session's header shows **Ask me** and **YOLO** for a live chat on a machine that negotiated
 `acp-approval-v1`. Switching to YOLO asks for the same per-session confirmation as a launch and passes the same gates:
-the account's Allow YOLO setting, the project's `noYolo` (409 `project_no_yolo`, or `project_no_yolo_unread` when it
+the account's Allow YOLO setting, the project's `noYolo` (409 `project_no_yolo`, or `project_no_yolo_unread` when either
 cannot be read), the machine's `yolo` capability and the agent's reviewed YOLO option. The controller
 then sends `acp_mode`; the connector sets its own auto-answer for this chat and answers any card already waiting (a Codex chat is answered only in the modes that ask the person, and a card in "Let Codex decide" is left to you). The
 store's `yolo` flag, the YOLO badge and the audit (`yolo-mode`, then one `yolo-allow` row per turn that counts the answers given in it) follow. Switching back
@@ -724,15 +724,17 @@ lost, so a session survives an upgrade or a reboot rather than asking for a new 
   running when the connector stopped was stopped; the chat starts idle and can be prompted again.
 - **The gates still apply.** The folder trust recorded at launch is re-checked, so a folder that gained `.opencode`
   plugins is not reopened without a confirmation. YOLO is re-checked against the machine's local switch: when that
-  is off, the chat reopens on Ask me. The setting and the project are asked before the next message, below. A missing or broken OpenCode installation, an unresolvable
+  is off, the chat reopens on Ask me, and reet shows it on Ask me as soon as that machine connects. The setting and the project are asked before the next message, below. A missing or broken OpenCode installation, an unresolvable
   folder, or a disabled machine environment drops the record.
 - **Allow YOLO in Settings, the project's `noYolo` and the machine's local switch are asked before a restored YOLO chat works again.** A machine that connects as a new reet
   process has its YOLO sessions marked (`terminal_sessions.yolo_recheck`); a dropped connection marks none. The next
   message, queued message, steer or shared terminal view settles the mark first (`settleYoloRecheck`). When all
   allow YOLO it is only cleared. When one does not, the chat is put on Ask me, with a notice in the chat that names the
   project, else Settings, else the machine, and what was asked then goes ahead. When one cannot be read, or the machine does not confirm the change, nothing is sent and the
-  reason is given. The machine's switch is read as it is then, so one turned off for the restart and on again before the
-  next message leaves the chat saying YOLO while its agent asks first. A chat whose machine did not restart goes on as it was.
+  reason is given. A machine that connects as a new process with its own switch off has brought its chats back asking:
+  they stop saying YOLO at once (`terminal_sessions.yolo`), and the next message still has the machine confirm Ask me,
+  even if the switch is on again by then, and even after **Reconnect**, which a machine may answer without applying Ask me. For a Codex chat outside its two modes that ask you, the notice says that Codex
+  still decides. A chat whose machine did not restart goes on as it was.
 - **Bounded and forgetful.** Records older than seven days are dropped, and a record that fails to reopen is retried at
   most three connector starts. A failed restore retains its conversation id so the person can explicitly try
   **Continue with history** (or **Reconnect**, on a machine with `chat-reattach-v1`) without restarting the connector. A connector that stops does not leave its chats in the controller's quota: the controller marks a

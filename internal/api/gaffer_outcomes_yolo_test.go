@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -40,5 +41,17 @@ func TestOutcomesSayWhetherSettingsAllowsYolo(t *testing.T) {
 	}
 	if got := said(); got != nil {
 		t.Fatalf("unread reads as %v", got)
+	}
+	// YOLO is not refused as if an owner had it off, either: trying again can help.
+	id := strings.Repeat("a", 32)
+	for path, body := range map[string]string{
+		"/yolo":                     `{"revision":1,"on":true,"confirmed":true}`,
+		"/approval":                 `{"revision":1,"approve":true}`,
+		"/sessions/a/stages/0/mode": `{"revision":1,"mode":"yolo","confirmed":true}`,
+	} {
+		code, answer := gafferClient(t, owner, srv, "POST", "/api/v2/gaffer/outcomes/"+id+path, body)
+		if code != 409 || !strings.Contains(answer, `"project_no_yolo_unread"`) || !strings.Contains(answer, "reet could not read whether Settings allows YOLO, so nothing was changed. Try again.") {
+			t.Errorf("%s: %d %s", path, code, answer)
+		}
 	}
 }

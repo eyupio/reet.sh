@@ -1112,10 +1112,14 @@ var (
 	ErrPromptUnsupported = errors.New("opening prompt must be at least two words for that agent")
 )
 
-// yoloAllowed reads the account-wide Allow YOLO setting; absent is off.
-func (b *Broker) yoloAllowed() bool {
-	v, err := b.st.GetSetting("terminal_allow_yolo")
-	return err == nil && v == "1"
+// yoloAllowed is why the Allow YOLO setting refuses YOLO, or nil; absent is off. undone is what did not happen when it
+// could not be read.
+func (b *Broker) yoloAllowed(undone string) error {
+	off, err := b.yoloSettingOff(undone)
+	if err == nil && off {
+		return ErrYoloNotAllowed
+	}
+	return err
 }
 
 // auditYoloLaunch records the one successful YOLO launch for a session,
@@ -1174,8 +1178,10 @@ func (b *Broker) CheckLaunch(in terminalproto.Create) error {
 	if err := checkLaunchShape(in); err != nil {
 		return err
 	}
-	if in.Yolo && !b.yoloAllowed() {
-		return ErrYoloNotAllowed
+	if in.Yolo {
+		if err := b.yoloAllowed("nothing was started"); err != nil {
+			return err
+		}
 	}
 	if in.Yolo && !terminalproto.ToolTakesYolo(in.Tool) {
 		return ErrLaunchOptionUnsupported
@@ -1204,8 +1210,8 @@ func (b *Broker) checkCreate(uid int64, agent, request string, in terminalproto.
 		_, lookupErr := b.st.TerminalOperationFor(uid, agent, "create", request)
 		switch {
 		case errors.Is(lookupErr, store.ErrRemoteNotFound):
-			if !b.yoloAllowed() {
-				return nil, in, ErrYoloNotAllowed
+			if err := b.yoloAllowed("nothing was started"); err != nil {
+				return nil, in, err
 			}
 			with, _ := terminalproto.ParseWith(in.With) // checked with the launch's shape above
 			if err := b.CheckProjectYolo(uid, agent, in.ProjectID, in.Dir, with); err != nil {

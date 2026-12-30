@@ -85,8 +85,11 @@ export const askMeNote = (piece: { stage?: number; stages?: { kind?: string }[] 
   return !stage ? 'This puts the whole run on Ask me first.' : stage.kind === 'merge' ? 'The merge then waits for you.' : ''
 }
 
-/** Why no pipeline can be added to an outcome on YOLO, from what its project's setting says (`yoloRule`); '' when one can. */
-export const addOnYoloWhy = (record: { yolo?: boolean }, rule: string): string => record.yolo && rule ? `${rule.slice(0, -1)}, and this run is on it. Put the run on Ask me, then add them.` : ''
+/** Why no pipeline can be added to an outcome on YOLO, from what its project's setting says (`yoloRule`) and Allow YOLO in Settings (absent when not known); '' when one can. */
+export const addOnYoloWhy = (record: { yolo?: boolean }, project: string, yoloAllowed?: boolean): string => {
+  const rule = project || (yoloAllowed === false ? 'YOLO is turned off in Settings.' : '')
+  return record.yolo && rule ? `${rule.slice(0, -1)}, and this run is on it. Put the run on Ask me, then add them.` : ''
+}
 
 /** Whether a pipeline waits for one of its outcome that stopped short, or is gone: it will not start by itself. */
 export const blocked = (record: { sessions: { key: string; state: string }[] }, piece: { state: string; after?: string; place?: string }) =>

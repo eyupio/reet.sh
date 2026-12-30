@@ -21,7 +21,7 @@
     /** The account's machines, for the effort levels the stage's agent offers. */
     machines?: TerminalMachine[]
     now: number
-    /** What its project's setting says of YOLO (`yoloRule`); empty when it allows it. */
+    /** Why YOLO cannot be chosen, from its project or Settings (`yoloRule`); empty when it can. */
     noYolo?: string
     onchanged?: (next: GafferOutcome) => void | Promise<void>
   } = $props()
@@ -36,7 +36,7 @@
   const model = $derived(stage?.appliedModel ?? stage?.model ?? '')
   const inStage = $derived(stage?.startedAt ? shortAge(Math.max(0, now - stage.startedAt)) : '')
   const mode = $derived(stage?.stageMode ?? '')
-  // A stage on YOLO can always be put on Ask me. Where its project allows no YOLO that counts one that follows a run on it.
+  // A stage on YOLO can always be put on Ask me. Where YOLO is not allowed that counts one that follows a run on it.
   const offersAsk = $derived(mode === 'yolo' || !!noYolo && stageOnYolo(record, stage))
   const session = $derived(piece.sessionId && piece.sessionState !== 'gone' ? sessionHref({ agentId: record.agentId, id: piece.sessionId }) : '')
   const pipeline = $derived(`/factory?pipeline=${encodeURIComponent(item.id)}`)

@@ -233,7 +233,7 @@
   let offerFailed = $state<Record<string, boolean>>({})
   let offered = $state<Record<string, MachineModels | null>>({}), favourites = $state<ModelFavourite[]>([]), agentEfforts = $state<Record<string, string>>({})
   // YOLO: the account setting, and whether the person confirmed it for this outcome. It is never remembered.
-  let yoloSetting = $state<YoloSetting | null>(null), yolo = $state(false), yoloOpen = $state(false)
+  let yoloSetting = $state<YoloSetting | null>(null), yoloUnread = $state(false), yolo = $state(false), yoloOpen = $state(false)
   // The crew: which agent and model does the thinking, the building and the shipping stages of every pipeline.
   let crew = $state<Crew>({ heavy: { tool: '', model: '' }, standard: { tool: '', model: '' }, light: { tool: '', model: '' } })
   // Each tier's backup: who does its stages when the first choice's plan is running low. An empty agent is no backup.
@@ -612,7 +612,7 @@
     return [{ stage, crew: tierLabel(tier), readiness: tierReady[tier] }]
   }))))
   const unknownCrew = $derived(crewRead === 'failed' && (pathwayRunsByPipeline.length ? pathwayRunsByPipeline.some(runs => runs.some(run => run.origin === 'unknown-crew')) : pathwayRuns.some(run => run.origin === 'unknown-crew')) ? 'Your saved Factory crew could not be read, so reet cannot tell which agent this pathway’s stages run on. Nothing can start until the crew can be read.' : '')
-  const approveBlocker = $derived(batchAgent ? 'Apply or cancel the proposed assignments before review.' : crewRead === 'reading' ? 'Reading your saved Factory crew…' : (adding && sessions.length > 0 && addOnYoloWhy(adding, yoloRule(projects.find(item => item.id === adding?.projectId)))) || ((template || (order && !adding)) && blocker) || (steering.length && !sessions.length ? (ticked.length ? '' : 'Tick at least one action to apply it, or go back.') : pathway ? planBlocker(sessions.map(item => ({ ...item, stages: undefined })), room) : planBlocker(sessions, room) || partsBlocker(sessions)) || unknownCrew || launch.blocker || vmBlocker || (template && gaps.length && !skipOk ? 'Tick “Start without these skills” to go on, or choose another version.' : '') || (!adding && runTools.includes('antigravity') && !trust ? `Google Antigravity starts only in a folder you trust. Tick the folder trust box below, or ${pathway ? 'change the stage in the pathway' : 'choose another agent'}.` : ''))
+  const approveBlocker = $derived(batchAgent ? 'Apply or cancel the proposed assignments before review.' : crewRead === 'reading' ? 'Reading your saved Factory crew…' : (adding && sessions.length > 0 && addOnYoloWhy(adding, yoloRule(projects.find(item => item.id === adding?.projectId)), yoloUnread ? undefined : yoloSetting?.allowed)) || ((template || (order && !adding)) && blocker) || (steering.length && !sessions.length ? (ticked.length ? '' : 'Tick at least one action to apply it, or go back.') : pathway ? planBlocker(sessions.map(item => ({ ...item, stages: undefined })), room) : planBlocker(sessions, room) || partsBlocker(sessions)) || unknownCrew || launch.blocker || vmBlocker || (template && gaps.length && !skipOk ? 'Tick “Start without these skills” to go on, or choose another version.' : '') || (!adding && runTools.includes('antigravity') && !trust ? `Google Antigravity starts only in a folder you trust. Tick the folder trust box below, or ${pathway ? 'change the stage in the pathway' : 'choose another agent'}.` : ''))
   // A machine that is only locked is waiting, not failing: the hold is said quietly.
   const waitOnly = $derived(!!approveBlocker && approveBlocker === launch.blocker && launch.waiting === launch.blocked)
   // Why the short sheet gives way to the full review: something there needs the person's choice, or what the sheet would
@@ -653,7 +653,7 @@
     const rule = yoloRule(project ?? ghKnown)
     const without = [...new Set(runTools.filter(id => id && !CATALOGUE.find(agent => agent.id === id)?.yolo))].map(chatToolName)
     return [
-      { label: 'Your account allows YOLO', ok: account, detail: account ? (yoloSetting?.changedBy ? `set by ${yoloSetting.changedBy}` : 'set by an owner') : yoloSetting ? 'An owner or admin can allow YOLO for this account in Settings.' : 'Reading the account setting…' },
+      { label: 'Your account allows YOLO', ok: account, detail: account ? (yoloSetting?.changedBy ? `set by ${yoloSetting.changedBy}` : 'set by an owner') : yoloUnread ? 'Couldn’t read the account setting. Reload the page and try again.' : yoloSetting ? 'An owner or admin can allow YOLO for this account in Settings.' : 'Reading the account setting…' },
       ...(rule ? [{ label: `${(project ?? ghKnown)!.name} allows YOLO`, ok: false, detail: rule }] : []),
       { label: `${host} accepts YOLO sessions`, ok: !!machine?.capabilities?.yolo, detail: machine?.capabilities?.yolo ? (inVM ? 'reported by the machine; its microVMs follow its YOLO setting' : 'reported by the machine') : `${host} doesn’t accept YOLO sessions.` },
       { label: pathway ? 'Every agent this pathway uses has a YOLO option' : 'Every agent this start can use has a YOLO option', ok: !without.length, detail: without.length ? `${without.join(' and ')} has no option reet can use for that.` : runTools.filter(Boolean).length ? [...new Set(runTools.filter(Boolean))].map(chatToolName).join(', ') : 'No agent chosen' },
@@ -681,7 +681,7 @@
     const saved = readFloorDefaults(userId, BUILT_IN_GOAL_PROMPTS[0].text)
     maxReviews = saved.maxReviews; hours = saved.hours
     autoMerge = $gafferAutoMerge
-    void getYoloSetting().then(found => { yoloSetting = found }).catch(() => { yoloSetting = { allowed: false } })
+    void getYoloSetting().then(found => { yoloSetting = found }).catch(() => { yoloSetting = { allowed: false }; yoloUnread = true })
     void getProfile().then(answer => { if (!life.signal.aborted) { savedSource = answer.profile.defaultClineSource ?? ''; accountLatest = answer.profile.pullLatestByDefault === true } }).catch(() => { /* Cline’s own choice */ })
     void listModelFavourites(life.signal).then(found => { favourites = found.favourites; agentEfforts = found.efforts ?? {} }).catch(() => { /* a helper only */ })
     // A plan that came back before the list is followed once the list is here, unless the person has chosen since.

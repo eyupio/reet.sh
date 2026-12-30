@@ -169,8 +169,8 @@
   const mergeOpen = $derived(hasMerge && !piece.mergeApproved && !['done', 'ready_to_merge', 'unfollowed', 'cancelled', 'failed'].includes(piece.state))
   // Why YOLO cannot be chosen, where it cannot.
   const yoloWhy = $derived(helpers.noYolo(record) || (controller ? `Take control first: ${controller} decides on this run.` : helpers.yoloWhy(record)))
-  // Only the project's rule holds back a yes to YOLO that was asked for: the page's read of the account can be old or have
-  // failed, so the server answers for that.
+  // Only what the page has read for certain holds back a yes to YOLO that was asked for: its project's rule, and the
+  // setting that came with the outcomes. Where that is not known the server answers.
   const approveWhy = $derived(helpers.noYolo(record))
   const tone = $derived(item.section === 'waiting' ? 'you' : item.kind === 'starting' ? 'starting' : item.kind === 'running' || item.kind === 'controller' ? 'good' : 'plain')
 

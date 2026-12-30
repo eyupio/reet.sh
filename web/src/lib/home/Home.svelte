@@ -737,7 +737,7 @@
               </a>
               {#if pair && workingGlance?.id === item.id}
                 <Glance anchor={workingGlance.anchor} onkeep={keepGlance} onclose={() => (workingGlance = null)}>
-                  <StageGlance item={item} record={pair.record} piece={pair.piece} machines={terminals} now={now} noYolo={yoloRule(projects?.find(p => p.id === pair.record.projectId))} onchanged={outcomeChanged}/>
+                  <StageGlance item={item} record={pair.record} piece={pair.piece} machines={terminals} now={now} noYolo={yoloRule(projects?.find(p => p.id === pair.record.projectId), yoloAllowed)} onchanged={outcomeChanged}/>
                 </Glance>
               {/if}
             </li>

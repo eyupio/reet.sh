@@ -427,7 +427,11 @@ func TestARestartedMachineMarksItsYoloSessions(t *testing.T) {
 	marked("the same process", false, false, false, false)
 	connect(syncID())
 	marked("another process", true, true, false, false)
-	if err := s.ClearYoloRecheckFor(uid, first); err != nil {
+	if err := s.ClearYoloRecheckFor(uid, first, false); err != nil {
+		t.Fatal(err)
+	}
+	marked("settled as it no longer is", true, true, false, false)
+	if err := s.ClearYoloRecheckFor(uid, first, true); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.SetTerminalYoloFor(uid, second, false); err != nil {
@@ -437,4 +441,57 @@ func TestARestartedMachineMarksItsYoloSessions(t *testing.T) {
 	if got, err := s.TerminalSessionFor(uid, first); err != nil || !got.Yolo {
 		t.Error("clearing the mark took the chat off YOLO", err)
 	}
+}
+
+// A restarted machine that brings chats back with its own YOLO switch off brings them back asking, so they stop saying
+// YOLO at once and for good. An agent in its own terminal was not restarted, and a machine that is locked, or that
+// starts nothing, has said nothing of its switch.
+func TestAMachineBackWithYoloOffTakesItsChatsOffIt(t *testing.T) {
+	s, uid, a, _ := terminalFixture(t)
+	b, cb := terminalAgent(t, s, uid, "server")
+	on := terminalproto.Capabilities{ProtocolVersion: 1, OS: "linux", OSUser: "tester", TerminalEnabled: true, TerminalControl: true, HealthEnabled: true, Launch: true, AgentsV2: true, Yolo: true, Tools: []string{"opencode"}, Readiness: terminalproto.Ready}
+	connect := func(change func(*terminalproto.Capabilities)) RemoteAgentCapabilities {
+		t.Helper()
+		caps := on
+		change(&caps)
+		c, err := s.BeginRemoteConnectionFor(uid, a.ID, syncID(), caps)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return c
+	}
+	same := func(*terminalproto.Capabilities) {}
+	start := func(a SyncAgent, c RemoteAgentCapabilities, chat bool) string {
+		t.Helper()
+		got, _, err := s.ReserveTerminalCreateFor(uid, a.ID, syncID(), c.Generation, terminalproto.Create{Title: "Chat", Cols: 100, Rows: 30, Tool: "opencode", Structured: chat, Trust: chat, Yolo: true, Dir: "/tmp"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return got.ID
+	}
+	c := connect(same)
+	chat, terminal, ended, elsewhere := start(a, c, true), start(a, c, false), start(a, c, true), start(b, cb, true)
+	if _, err := s.db.Exec(`UPDATE terminal_sessions SET state='ended' WHERE id=?`, ended); err != nil {
+		t.Fatal(err)
+	}
+	says := func(what string, chatOn bool) {
+		t.Helper()
+		for id, want := range map[string]bool{chat: chatOn, terminal: true, ended: true, elsewhere: true} {
+			if got, err := s.TerminalSessionFor(uid, id); err != nil || got.Yolo != want || got.YoloRecheck != (id != elsewhere) {
+				t.Errorf("%s: chat %v terminal %v: YOLO %v, marked %v (%v)", what, id == chat, id == terminal, got.Yolo, got.YoloRecheck, err)
+			}
+		}
+	}
+	connect(same)
+	says("switch on", true)
+	connect(func(c *terminalproto.Capabilities) { c.Yolo, c.Launch, c.Tools = false, false, nil })
+	says("starts nothing", true)
+	connect(func(c *terminalproto.Capabilities) {
+		c.Yolo, c.TerminalEnabled, c.Readiness = false, false, terminalproto.DisabledLocally
+	})
+	says("terminals off", true)
+	connect(func(c *terminalproto.Capabilities) { c.Yolo = false })
+	says("switch off", false)
+	connect(same)
+	says("switch on again", false)
 }

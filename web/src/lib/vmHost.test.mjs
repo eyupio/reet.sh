@@ -164,6 +164,11 @@ test('a project that keeps its agents to microVMs leaves the machine itself no c
 test('a project that does not allow YOLO is named as why, and any other says nothing', () => {
   assert.equal(yoloRule({ name: 'Site', noYolo: true }), 'Site does not allow YOLO.')
   for (const project of [{ name: 'Site', noYolo: false }, { name: 'Site' }, undefined]) assert.equal(yoloRule(project), '')
+  // With Allow YOLO off in Settings no project allows it; not known is not off.
+  assert.equal(yoloRule({ name: 'Site', noYolo: true }, false), 'Site does not allow YOLO.')
+  assert.equal(yoloRule({ name: 'Site' }, false), 'An owner or admin can allow YOLO for this account in Settings.')
+  assert.equal(yoloRule(undefined, false), 'An owner or admin can allow YOLO for this account in Settings.')
+  for (const allowed of [true, undefined]) assert.equal(yoloRule({ name: 'Site' }, allowed), '')
 })
 
 test('a VM is offered only when there is a source for its code', () => {

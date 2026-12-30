@@ -374,6 +374,10 @@ test('nothing is added to a run on YOLO in a project that does not allow it', ()
   assert.equal(f.addOnYoloWhy({ yolo: true }, 'Site does not allow YOLO.'), 'Site does not allow YOLO, and this run is on it. Put the run on Ask me, then add them.')
   assert.equal(f.addOnYoloWhy({}, 'Site does not allow YOLO.'), '')
   assert.equal(f.addOnYoloWhy({ yolo: true }, ''), '')
+  // Nor while Settings has YOLO off, which is only known when the list said so.
+  assert.equal(f.addOnYoloWhy({ yolo: true }, '', false), 'YOLO is turned off in Settings, and this run is on it. Put the run on Ask me, then add them.')
+  assert.equal(f.addOnYoloWhy({ yolo: true }, 'Site does not allow YOLO.', false), 'Site does not allow YOLO, and this run is on it. Put the run on Ask me, then add them.')
+  for (const [record, allowed] of [[{}, false], [{ yolo: true }, true], [{ yolo: true }, undefined]]) assert.equal(f.addOnYoloWhy(record, '', allowed), '')
 })
 
 test('a merge held for over an hour waits for the person, says why, and offers no filled button', () => {

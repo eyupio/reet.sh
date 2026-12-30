@@ -1,9 +1,12 @@
 package api
 
 import (
+	"errors"
 	"net/http"
 	"strconv"
 	"time"
+
+	"github.com/eyupio/reet.sh/internal/terminalbroker"
 )
 
 // yoloSettingKey is the account-wide Allow YOLO switch; absent or "0" is off.
@@ -31,6 +34,27 @@ func (s *server) yoloSetting() (yoloSettingView, error) {
 	at, _ := s.st.GetSetting(yoloSettingAtKey)
 	out.ChangedAt, _ = strconv.ParseInt(at, 10, 64)
 	return out, nil
+}
+
+// yoloRefusal is why Settings does not allow YOLO, or nil. One that could not be read is not taken for off.
+func (s *server) yoloRefusal() error {
+	setting, err := s.yoloSetting()
+	if err != nil {
+		return &terminalbroker.ProjectNoYoloError{Sentence: "reet could not read whether Settings allows YOLO, so nothing was changed. Try again.", Unread: true}
+	}
+	if !setting.Allowed {
+		return errors.New(sentenceYoloNotAllowed)
+	}
+	return nil
+}
+
+// yoloRefused answers a request for YOLO that Settings does not allow, and reports whether it did.
+func (s *server) yoloRefused(w http.ResponseWriter) bool {
+	err := s.yoloRefusal()
+	if err != nil && !projectNoYolo(w, err) {
+		writeErrCode(w, http.StatusForbidden, "yolo_not_allowed", "", err.Error(), "")
+	}
+	return err != nil
 }
 
 // yoloSettingGet is readable by writers, because the launch bar needs the

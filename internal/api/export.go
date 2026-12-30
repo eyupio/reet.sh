@@ -316,7 +316,7 @@ func csvExport(skills []store.Skill) string {
 
 func (s *server) restore(w http.ResponseWriter, r *http.Request) {
 	var in store.Snapshot
-	if !decode(w, r, &in) {
+	if !decodeLenientJSON(w, r, &in) {
 		return
 	}
 	if in.Skills == nil {

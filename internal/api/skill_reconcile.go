@@ -100,7 +100,7 @@ func (s *server) removeOwnCopy(w http.ResponseWriter, r *http.Request) {
 		Name    string `json:"name"`
 		Force   bool   `json:"force"`
 	}
-	if !decode(w, r, &in) {
+	if !decodeLenientJSON(w, r, &in) {
 		return
 	}
 	if !ownfolders.Has(in.Folder) {
@@ -171,7 +171,7 @@ func (s *server) retrySyncSkills(w http.ResponseWriter, r *http.Request) {
 		AgentID string   `json:"agentId"`
 		Names   []string `json:"names"`
 	}
-	if !decode(w, r, &in) {
+	if !decodeLenientJSON(w, r, &in) {
 		return
 	}
 	names, err := s.st.RequestSkillRetryFor(s.uid(r), in.AgentID, in.Names, time.Now())

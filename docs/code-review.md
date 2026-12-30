@@ -389,11 +389,10 @@ otherwise similar endpoints.
 route-appropriate limits (or rename the permissive helper and document why a
 route needs it), and add a test that trailing JSON is rejected.
 
-**Outcome: fixed in part.** `decode` now refuses anything after the first JSON
-value. It still accepts unknown fields, by choice: machines and pages from
-another version send fields that this one does not know, and refusing them would
-break an upgrade. Its comment says so and points new routes to
-`decodeStrictJSON`.
+**Outcome: fixed.** The permissive helper is now `decodeLenientJSON`, which
+says in its name and comment that it accepts unknown fields for older clients
+and points new routes to `decodeStrictJSON`; it also refuses anything after the
+first JSON value. Every remaining caller was renamed to the explicit helper.
 
 #### 12. Security-sensitive quoting and escaping helpers are duplicated
 
@@ -451,10 +450,11 @@ embedded `mcp_tools.json` plus a small exceptions table. Split `runMCPFactory`
 into per-tool or per-group handlers, and add a test that every name in
 `mcp_tools.json` has exactly one classification.
 
-**Outcome: fixed in part.** A test checks that every tool in `mcp_tools.json` is
-classified exactly once and as its own annotation says. **Not done:** describing
-the tools in one table and splitting `runMCPFactory`, which is a restructuring
-for a pull request of its own.
+**Outcome: fixed.** `mcpFactorySpecs` describes each Factory tool once (read or
+write, confirmation, YOLO refusal, controller act, decision, crew change, Gaffer
+group and session text), and the old maps are derived from it. The tests that
+check `mcp_tools.json` still hold. `runMCPFactory` is now a thin dispatcher:
+reads are separate helpers and each control is a method on `mcpFactoryControl`.
 
 #### 14. Several core orchestration functions are 300 to 600 lines long
 
@@ -479,9 +479,13 @@ persist, report/rollback) into helpers on the same package type, keeping the
 existing tests running throughout, and add focused tests for each extracted
 phase before changing behaviour.
 
-**Outcome: not done.** Splitting these functions changes no behaviour and
-touches the busiest code in the repository, so it is left for pull requests of
-their own.
+**Outcome: fixed.** Each function was split into named phases with its
+behaviour unchanged: `runOutcomeSession` into VM prep, launch prep, staged merge
+gates, session launch and follow; `agentVM` into command parsing, local config
+changes, status printing and start/prepare; `runAgentInput` into command
+parsing, enrollment, status and the run loop; and `acpagent.Start` into option
+validation, binary resolution, process start, initialize, open and configure.
+The existing package tests pass.
 
 #### 15. `GafferOutcome.svelte` has grown into a 2,500-line multi-feature component
 
@@ -507,8 +511,12 @@ options, crew editor, results), passing state and callbacks; move pure
 derivations into `gafferOutcome.ts`-style modules covered by the existing
 node unit tests.
 
-**Outcome: not done.** As with finding 14, splitting the component is left for a
-pull request of its own.
+**Outcome: fixed.** `OutcomeResult.svelte`, `PlanProgress.svelte` and
+`SteeringRows.svelte` are child components under `web/src/lib/factory/`, with
+their own styles and props/callbacks. The phase path, plan-step mark and text,
+and clock formatting moved to `factory/outcomeProgress.ts`, covered by
+`outcomeProgress.test.mjs`; Svelte checks, unit tests and the production build
+pass.
 
 #### 16. Fifteen of the sixteen email templates have no render test
 

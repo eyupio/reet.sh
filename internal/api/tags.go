@@ -23,7 +23,7 @@ func (s *server) skillTags(w http.ResponseWriter, r *http.Request) {
 		Add    []string `json:"add"`
 		Remove []int64  `json:"remove"`
 	}
-	if !decode(w, r, &in) {
+	if !decodeLenientJSON(w, r, &in) {
 		return
 	}
 	if in.ID == "" {
@@ -69,7 +69,7 @@ func (s *server) tagMany(w http.ResponseWriter, r *http.Request) {
 		Add    []string `json:"add"`
 		Remove []int64  `json:"remove"`
 	}
-	if !decode(w, r, &in) {
+	if !decodeLenientJSON(w, r, &in) {
 		return
 	}
 	if !validIDs(in.IDs) {
@@ -90,7 +90,7 @@ func (s *server) renameTag(w http.ResponseWriter, r *http.Request) {
 		ID   int64  `json:"id"`
 		Name string `json:"name"`
 	}
-	if !decode(w, r, &in) {
+	if !decodeLenientJSON(w, r, &in) {
 		return
 	}
 	if strings.TrimSpace(in.Name) == "" {
@@ -119,7 +119,7 @@ func (s *server) mergeTags(w http.ResponseWriter, r *http.Request) {
 		From int64 `json:"from"`
 		Into int64 `json:"into"`
 	}
-	if !decode(w, r, &in) {
+	if !decodeLenientJSON(w, r, &in) {
 		return
 	}
 	if err := s.st.MergeTags(in.From, in.Into); err != nil {

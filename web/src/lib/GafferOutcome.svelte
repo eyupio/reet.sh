@@ -15,7 +15,6 @@
   import ClineSourceSelect from './ClineSourceSelect.svelte'
   import { resolveStartSource, sourceOptions } from './clineSource'
   import GafferProse from './GafferProse.svelte'
-  import GafferCompanionAvatar from './GafferCompanionAvatar.svelte'
   import ConfirmDialog from './ConfirmDialog.svelte'
   import YoloDialog from './launch/YoloDialog.svelte'
   import { startsFromLatest, yoloCanStart, type YoloGate } from './launchBar'
@@ -28,7 +27,7 @@
   import WorkspaceDialog from './terminal/WorkspaceDialog.svelte'
   import { readFloorDefaults, writeFloorDefaults } from './gafferFloor'
   import { BUILT_IN_GOAL_PROMPTS } from './gafferPrompts'
-  import { CREW_TIERS, DEFAULT_STAGES, defaultTier, stillYours, MAX_OUTCOME_REPLY_BYTES, MAX_OUTCOME_SESSIONS, STAGES, afterChoices, afterTitle, carryAfter, carryCriteria, cleanCriteria, cleanPrompt, objectiveBlocker, orderStages, outcomeSummary, outcomeLaunchPhase, outcomeLaunchTone, outcomeLaunchTrail, type OutcomeLaunchPhase, planBlocker, previousPlan, replyBlocker, stagePlan, withVerify, stageLabel, stageTier, tierLabel, planRatings, withTier, startingProgress, wholeBetween, withReportedEfforts, type Crew, type PlanSession, type PlanStageWorker, type PlanTurn, BALANCE_LOW_PERCENT, BALANCE_MIN_PERCENT, BALANCE_MAX_PERCENT, balancePercent, stageParts, withPart, withoutParts, withNewPart, partsBlocker, stageTakesParts, outcomeFinished, short, MAX_BACKUPS, savedCrewRows, isWorkOrder, workOrderSessions, workOrderCrew, outsideAgentPrompt, controllerPrompt, withTask, workOrderKind, workOrderSummary, privateHost, sheetSummary, tierReasons, steerLabel, steerOrder, continuesOf, headerValue, withContinues, stageInSentence, withStageWorker, withStageSkills, pathwayStageKey, withPathwayOverride, pathwayStageOverridesPayload, matchedStageSkills, checkedStage, startsOn, type CrewOptions, type CrewTier, type WorkOrder } from './gafferOutcome'
+  import { CREW_TIERS, DEFAULT_STAGES, defaultTier, stillYours, MAX_OUTCOME_REPLY_BYTES, MAX_OUTCOME_SESSIONS, STAGES, afterChoices, afterTitle, carryAfter, carryCriteria, cleanCriteria, cleanPrompt, objectiveBlocker, orderStages, outcomeLaunchTrail, planBlocker, previousPlan, replyBlocker, stagePlan, withVerify, stageLabel, stageTier, tierLabel, planRatings, withTier, wholeBetween, withReportedEfforts, type Crew, type PlanSession, type PlanStageWorker, type PlanTurn, BALANCE_LOW_PERCENT, BALANCE_MIN_PERCENT, BALANCE_MAX_PERCENT, balancePercent, stageParts, withPart, withoutParts, withNewPart, partsBlocker, stageTakesParts, outcomeFinished, short, MAX_BACKUPS, savedCrewRows, isWorkOrder, workOrderSessions, workOrderCrew, outsideAgentPrompt, controllerPrompt, withTask, workOrderKind, workOrderSummary, privateHost, sheetSummary, tierReasons, steerLabel, steerOrder, continuesOf, headerValue, withContinues, stageInSentence, withStageWorker, withStageSkills, pathwayStageKey, withPathwayOverride, pathwayStageOverridesPayload, matchedStageSkills, checkedStage, startsOn, type CrewOptions, type CrewTier, type WorkOrder } from './gafferOutcome'
   import { copyLater } from './clipboard'
   import { dropForm } from './startBack.svelte'
   import StageParts from './factory/StageParts.svelte'
@@ -55,6 +54,10 @@
   import { vmChoice, yoloRule } from './vmHost'
   import { addOnYoloWhy } from './factory/factoryList'
   import RunsChoice from './RunsChoice.svelte'
+  import OutcomeResult from './factory/OutcomeResult.svelte'
+  import PlanProgress from './factory/PlanProgress.svelte'
+  import SteeringRows from './factory/SteeringRows.svelte'
+  import { phasePath, type PlanStep } from './factory/outcomeProgress'
 
   let { page = false, room, userId = 0, projectId: wantedProject = '', initialObjective = '', issue, template: initialTemplate, addTo, timeZone = '', dateFormat = 'locale', onclose, onstarted, onopen }: { page?: boolean; room: number; userId?: number; timeZone?: string; dateFormat?: string;
     /** The outcome the dialog was opened on to paste a work order for: one without continues: adds to it, and one that
@@ -184,7 +187,6 @@
   const PLAN_STEPS: GafferPlanPhase[] = ['sending', 'writing', 'checking']
   // A repository from GitHub is cloned before anything is planned, so that is then the first step, and the only one when
   // no plan is asked for.
-  type PlanStep = 'cloning' | GafferPlanPhase
   let planSteps = $state<PlanStep[]>(PLAN_STEPS), cloneOf = $state({ repo: '', host: '' })
   let planPhase = $state<PlanStep | ''>(''), planSeconds = $state(0), planStop: AbortController | undefined, planDone = () => {}
   function planClock() {
@@ -200,9 +202,6 @@
     return signal
   }
   const stopPlanning = () => { planStop?.abort(); planPhase = '' }
-  const planMark = (at: number) => { const now = planSteps.indexOf(planPhase as PlanStep); return at < now ? '✓' : at > now ? '·' : planning || cloning ? '…' : '✕' }
-  const planStepText = (step: PlanStep) => step === 'cloning' ? planPhase === 'cloning' ? `Cloning ${cloneOf.repo} on ${cloneOf.host}` : `${cloneOf.repo} is ready on ${cloneOf.host}` : step === 'sending' ? `${planPhase === 'sending' || planPhase === 'cloning' ? 'Sending' : 'Sent'} to ${provider?.name ?? 'the provider'}` : step === 'writing' ? `${provider?.model || 'The model'} is writing the plan` : 'Checking the plan'
-  const clock = (seconds: number) => `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`
   let batchAgent = $state('')
   let planning = $state(false), planError = $state(''), summary = $state(''), sessions = $state<PlanSession[]>([])
   // The reply a person sends to a proposal, and the exchange it belongs to. A declined proposal starts nothing.
@@ -352,13 +351,6 @@
   const limitsOk = $derived(wholeBetween(maxReviews, 1, 48) && wholeBetween(hours, 1, 168))
   const done = $derived(!!record && record.state !== 'starting')
   // Each launch phase is drawn from the same one-stroke SVG set, never a unicode glyph.
-  const phasePath = (phase: OutcomeLaunchPhase) => phase === 'vm' || phase === 'vm-wait' ? 'M4 6.5h12v7H4zM7 4.5v2M10 4.5v2M13 4.5v2M7 13.5v2M10 13.5v2M13 13.5v2M8 10h4'
-    : phase === 'session' ? 'M3.5 5.5h13v9h-13zM7 8.5l2.6 1.5L7 11.5'
-    : phase === 'stage' ? 'M10.6 3.3 5.4 10.9h4.1l-.7 5.8 5.6-7.9h-4.2z'
-    : phase === 'done' ? 'M4.5 10.4 8.2 14l7.3-7.8'
-    : phase === 'failed' ? 'M6 6l8 8M14 6l-8 8'
-    : phase === 'unfollowed' ? 'M10 4.3a5.7 5.7 0 1 0 0 11.4 5.7 5.7 0 0 0 0-11.4zM10 7.5v3M10 13.1h.01'
-    : 'M10 4.3a5.7 5.7 0 1 0 0 11.4 5.7 5.7 0 0 0 0-11.4zM10 6.9v3.2l2.1 1.3'
   const launchStarted = $derived(record ? record.sessions.filter(item => item.state !== 'waiting').length : 0)
   const launchPercent = $derived(record && record.sessions.length ? Math.round((launchStarted / record.sessions.length) * 100) : 0)
   const resultTone = $derived(record
@@ -1332,14 +1324,6 @@
       event.returnValue = true
     }
   }
-  let handoffCopied = $state(false)
-  let handoffBox = $state<HTMLTextAreaElement>()
-  async function copyHandoff() {
-    if (!handoffBox) return
-    const result = await copyLater(Promise.resolve(handoffBox.value))
-    handoffCopied = result.ok
-    if (!result.ok) { handoffBox?.focus(); handoffBox?.select() }
-  }
   export function keepDraft() {
     if (picking) { picking = false; return true }
     if (busy || planning || reading) return true
@@ -1524,7 +1508,7 @@
           <div class="foot launch-foot">
           {#if route !== 'controller'}
           <div class="launch-say">
-          {@render planProgress()}
+          <PlanProgress phase={planPhase} steps={planSteps} seconds={planSeconds} {cloning} {planning} providerName={provider?.name ?? ''} providerModel={provider?.model ?? ''} {cloneOf} onstop={stopPlanning}/>
           {#if bring}<p class="hint">reet reads it itself: no model is asked, and nothing starts until you approve the plan.</p>
           {:else if provider}<p class="hint">Gaffer plans with {provider.name} · {provider.model || 'model not chosen'}. It is sent only what you type here and the project’s name, and may use provider credits.</p>{/if}
           </div>
@@ -1616,7 +1600,7 @@
       {@render readinessPanel()}
       {@render batchControls()}
       {#if order?.notes.length}<ul class="order-notes" aria-label="Notes on the work order">{#each order.notes as note, at (at)}<li><span aria-hidden="true">!</span> {note}</li>{/each}</ul>{/if}
-      {@render steeringRows()}
+      <SteeringRows {formId} bind:steering {busy} sessionsLength={sessions.length}/>
       {#if sessions.length || !steering.length}<ol class="plan" aria-label="Planned sessions">
         {#each sessions as item, index (item.key)}<li>
           <div class="plan-head"><label for={`${formId}-${item.key}-title`}>Pipeline {index + 1}</label><button class="link" type="button" aria-label={`Remove pipeline ${index + 1}`} onclick={() => removeSession(item.key)}>Remove</button></div>
@@ -1721,7 +1705,7 @@
         <p class="hint">Gaffer reads this as an answer to the proposal above. Use it when the split or the scope is wrong; the rows are still yours to edit. Up to {MAX_OUTCOME_REPLY_BYTES.toLocaleString('en-GB')} bytes, sent only when you choose.</p>
         {#if replyProblem && reply.trim()}<p class="warning" role="status">{replyProblem}</p>{/if}
         <div class="actions"><button class="btn" type="button" disabled={planning || !!replyProblem} onclick={() => void sendReply()}>{planning ? 'Gaffer is reading your reply…' : 'Send reply'}</button></div>
-        {@render planProgress()}
+        <PlanProgress phase={planPhase} steps={planSteps} seconds={planSeconds} {cloning} {planning} providerName={provider?.name ?? ''} providerModel={provider?.model ?? ''} {cloneOf} onstop={stopPlanning}/>
         {#if planError}<p class="warning" role="alert">{planError}</p>{/if}
       </section>{/if}
       </div>
@@ -1754,41 +1738,7 @@
         {#if !record}<div class="actions"><button class="btn primary" type="button" onclick={() => onclose()}>Back to the Factory</button></div>{/if}
       {/if}
       {#if record}
-      <div class="launch-result" class:done={done} data-status={resultTone}>
-        <header class="result-head">
-          <GafferCompanionAvatar size={46} mood={record.state === 'stopped' ? 'worried' : done ? '' : 'focused'} lively={!done}/>
-          <p class="objective"><span class="eyebrow">Outcome</span>{record.objective}</p>
-        </header>
-        <ol class="launch-trail" aria-label="Launch path">
-          <li class="done"><span class="trail-node" aria-hidden="true"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d={phasePath('done')}/></svg></span><span class="trail-label">Plan</span></li>
-          {#if launchTrail.vm !== 'skip'}<li class={launchTrail.vm}><span class="trail-node" aria-hidden="true"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d={phasePath('vm')}/></svg></span><span class="trail-label">microVM</span></li>{/if}
-          <li class={launchTrail.start}><span class="trail-node" aria-hidden="true"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d={phasePath('session')}/></svg></span><span class="trail-label">Sessions</span></li>
-        </ol>
-        {#if record.controllerId && record.state !== 'stopped'}
-          {@const base = controllerPrompt(location.origin, { project: record.projectName, crew: false })}
-          <div class="mcp-handoff">
-            <p><strong>MCP control · {record.controllerName || 'Your agent'}</strong></p>
-            <p>Give this prompt to the selected agent so it can follow the existing outcome. You can take control in Factory.</p>
-            <textarea readonly rows="3" aria-label="Controller prompt" bind:this={handoffBox} value={withTask(base, `Carry on as the controller of outcome ${record.id}. It is already running. Do not start another one.`)}></textarea>
-            <div class="actions"><button class="btn" type="button" onclick={copyHandoff}>{handoffCopied ? '✓ Controller prompt copied' : 'Copy controller prompt'}</button></div>
-          </div>
-        {/if}
-        <div class="result-status">
-          <p role="status" class="result-line">{done ? outcomeSummary(record.sessions) : startingProgress(record.sessions)}</p>
-          <div class="launch-meter" aria-hidden="true"><i style={`--launch-progress:${launchPercent}%`}></i></div>
-        </div>
-        {#if (record.images ?? []).length}<ul class="outcome-images" aria-label="Images attached to the outcome">
-          {#each record.images ?? [] as path (path)}<li title={path}>{path.split('/').filter(Boolean).at(-1) || path}</li>{/each}
-        </ul>{/if}
-        {#if record.state === 'stopped' && record.note}<p class="hint">{record.note}</p>{/if}
-        {#if watchError}<p class="warning" role="alert">{watchError}</p>{/if}
-        <ul class="results" aria-label="Outcome sessions">
-          {#each record.sessions as item, index (item.key)}{@const phase = outcomeLaunchPhase(item)}<li class:failed={item.state === 'failed' || item.state === 'unfollowed' || item.state === 'cancelled'} data-phase={phase} data-status={outcomeLaunchTone(item, phase)} style={`--i:${index}`}><span class="phase-mark" aria-hidden="true"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d={phasePath(phase)}/></svg></span><div class="result-text"><strong>{item.title}</strong>{' '}<span>{item.note}</span></div>{#if item.sessionId}{' '}<a href={`/sessions?agent=${encodeURIComponent(record.agentId)}&session=${encodeURIComponent(item.sessionId)}`}>Open session<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.5 10h10M10.5 6l4 4-4 4"/></svg></a>{/if}<span class="journey" aria-hidden="true"><i></i><i></i><i></i></span></li>{/each}
-        </ul>
-        {#if done}<p class="hint">Each session has its own goal naming this outcome, and its own budget. The floor groups them under the outcome; only you mark a goal complete.</p>
-          <div class="actions"><button class="btn primary" type="button" onclick={() => onclose()}>Back to the Factory</button></div>
-        {:else}<div class="actions"><button class="btn" type="button" onclick={() => onclose()}>Close and let it run</button><button class="btn quiet" type="button" disabled={busy} onclick={() => void stop()}>Stop starting sessions</button></div>{/if}
-      </div>
+      <OutcomeResult record={record} {done} {resultTone} {launchTrail} {launchPercent} {watchError} {busy} {onclose} onstop={() => void stop()}/>
       {/if}
     {/if}
     </div>
@@ -2012,7 +1962,7 @@
         {#if criteria.length}<details class="sheet-criteria"><summary>{criteria.length} acceptance {criteria.length === 1 ? 'criterion' : 'criteria'}</summary><ul>{#each criteria as one, at (at)}<li>{one}</li>{/each}</ul></details>
         {:else}<p class="hint">No acceptance criteria</p>{/if}
       </li>{/each}</ul></section>{/if}
-      {@render steeringRows()}
+      <SteeringRows {formId} bind:steering {busy} sessionsLength={sessions.length}/>
       </div>
       <aside class="work-side" aria-label="Launch choices">
       {#if sessions.length && (vmBlocker || launch.ready + launch.look + launch.blocked + launch.reading)}<section class="sheet-row" aria-labelledby={`${formId}-sheet-ready`}><h4 id={`${formId}-sheet-ready`}>Ready</h4><div>
@@ -2045,37 +1995,6 @@
         <button class="btn quiet" type="button" disabled={busy} onclick={returnToSource}>Back</button>
       </div>
       </div>
-{/snippet}
-<!-- A continuation's Tell and Send back sections: each applies only if it is ticked, and only to the stage shown. -->
-{#snippet steeringRows()}
-      {#if steering.length}<fieldset class="steering"><legend>{steering.length === 1 ? 'An action on a running pipeline' : 'Actions on running pipelines'}</legend>
-        <ul>{#each steering as one, at (at)}<li>
-          <input type="checkbox" id={`${formId}-steer-${at}`} bind:checked={one.on} disabled={busy} aria-describedby={`${formId}-steer-${at}-text`}/>
-          <label for={`${formId}-steer-${at}`}><strong>{steerLabel(one)}</strong> <span class="hint">· {one.stageInHand ? `at ${stageInSentence(one.stageInHand)} now` : 'no stage in hand'}</span></label>
-          <p class="steer-text" id={`${formId}-steer-${at}-text`}>{one.text}</p>
-        </li>{/each}</ul>
-        <p class="hint">Each ticked action is applied only if its pipeline is still at the stage shown. Send backs go first, then tells{sessions.length ? ', then the new pipelines' : ''}.</p>
-      </fieldset>{/if}
-{/snippet}
-<!-- Where the work runs and which agent starts it. A template's launch has no session count, and no repository to clone first. -->
-{#snippet planProgress()}
-  {#if planPhase}
-    {@const planFailed = !planning && !cloning}
-    <div class="plan-progress" class:failed={planFailed} {@attach node => node.scrollIntoView({ block: 'nearest' })}>
-      <div class="plan-aura" aria-hidden="true"><GafferCompanionAvatar size={38} mood={planFailed ? 'worried' : 'thinking'} lively={!planFailed}/></div>
-      <div class="plan-body">
-        <div class="plan-rail" aria-hidden="true">{#each planSteps as item, at (item)}<i class:done={planMark(at) === '✓'} class:now={item === planPhase}></i>{/each}</div>
-        <ol role="status" aria-label="Gaffer’s progress on the plan">
-          {#each planSteps as item, at (item)}
-            {@const mark = planMark(at)}
-            <li class:done={mark === '✓'} class:failed={mark === '✕'} aria-current={mark === '…' ? 'step' : undefined}><span class="mark" aria-hidden="true">{mark}</span><span>{planStepText(item)}{#if mark === '✓'}<span class="sr-only">, done</span>{:else if mark === '✕'}<span class="sr-only">, failed</span>{/if}</span></li>
-          {/each}
-        </ol>
-        {#if cloning}<div class="plan-foot"><span>{clock(planSeconds)} · A large repository can take a few minutes</span></div>
-        {:else if planning}<div class="plan-foot"><span>{clock(planSeconds)} · at most 1:30</span><button class="btn quiet" type="button" onclick={stopPlanning}>Stop</button></div>{/if}
-      </div>
-    </div>
-  {/if}
 {/snippet}
 <!-- The outcome's text, or the work order: one box, so what is typed or pasted is kept when the way to start changes. -->
 {#snippet box(label: string, placeholder: string, templates = false)}
@@ -2359,93 +2278,8 @@
   .approvals{border:0;margin:0;padding:0;display:grid;gap:6px;min-width:0}.approvals legend{font-weight:600;padding:0;margin-bottom:6px}
   .choice{display:inline-flex;border:1px solid var(--line);border-radius:10px;overflow:hidden;justify-self:start}.choice label{display:flex;align-items:center;gap:8px;min-height:44px;padding:0 16px;font-weight:600;cursor:pointer;color:var(--muted)}.choice label+label{border-left:1px solid var(--line)}.choice label.on{background:var(--tint);color:var(--ink)}.choice label.off{cursor:not-allowed;opacity:.6}.choice input{width:18px;height:18px;min-height:0;margin:0;padding:0;accent-color:var(--accent)}
   .hint.warn{color:var(--warn)}
-  .launch-result{display:grid;gap:14px;min-width:0}
-  .result-head{display:grid;grid-template-columns:auto minmax(0,1fr);align-items:center;gap:12px;padding:14px 16px;border:1px solid color-mix(in srgb,var(--status,var(--accent)) 32%,var(--line));border-radius:14px;background:linear-gradient(135deg,color-mix(in srgb,var(--status,var(--accent)) 9%,var(--card)),var(--card) 68%)}
-  .result-head .objective{font:500 clamp(1.15rem,1.8vw,1.45rem)/1.3 var(--serif);overflow-wrap:anywhere}
-  .result-head .eyebrow{font:600 0.875rem/1.2 var(--sans);color:var(--muted);margin-bottom:4px}
-  .launch-trail{list-style:none;margin:0;padding:0 4px;display:flex;align-items:center;flex-wrap:wrap;gap:4px 0;font-size:0.875rem;color:var(--muted)}
-  .launch-trail li{display:inline-flex;align-items:center;gap:7px;color:var(--muted)}
-  .launch-trail li+li::before{content:'';width:28px;height:2px;margin:0 9px;border-radius:2px;background:var(--line)}
-  .launch-trail .trail-node{display:grid;place-items:center;width:24px;height:24px;border:1px solid var(--line);border-radius:50%;background:var(--card);color:var(--muted)}
-  .launch-trail .trail-node svg{width:14px;height:14px;display:block}
-  .launch-trail .trail-label{font-weight:600}
-  .launch-trail li.done{color:var(--ink-soft)}.launch-trail li.done .trail-node{border-color:var(--good);color:var(--good);background:color-mix(in srgb,var(--good) 14%,var(--card))}.launch-trail li.done+li::before{background:color-mix(in srgb,var(--good) 55%,var(--line))}
-  .launch-trail li.active{color:var(--ink)}.launch-trail li.active .trail-node{border-color:var(--accent);color:var(--accent-ink);background:var(--accent)}
-  .launch-trail li.waiting .trail-node{border-color:var(--warn);color:var(--warn);background:color-mix(in srgb,var(--warn) 14%,var(--card))}
-  .launch-trail li.failed{color:var(--bad)}.launch-trail li.failed .trail-node{border-color:var(--bad);color:var(--bad);background:color-mix(in srgb,var(--bad) 14%,var(--card))}
-  .mcp-handoff{display:grid;gap:10px;padding:14px 16px;border:1px solid color-mix(in srgb,var(--info) 40%,var(--line));border-radius:12px;background:color-mix(in srgb,var(--info) 8%,var(--card))}
-  .result-status{display:grid;gap:8px}
-  .result-line{position:relative;display:flex;align-items:center;gap:10px;margin:0;padding:12px 16px;border:1px solid color-mix(in srgb,var(--status,var(--accent)) 42%,var(--line));border-radius:12px;background:color-mix(in srgb,var(--status,var(--accent)) 11%,var(--card));color:var(--ink);font-weight:600;overflow-wrap:anywhere}
-  .result-line::before{content:'';flex:none;width:10px;height:10px;border-radius:50%;background:var(--status,var(--accent))}
-  .launch-meter{position:relative;height:6px;border-radius:999px;background:color-mix(in srgb,var(--status,var(--accent)) 16%,var(--line-soft));overflow:hidden}
-  .launch-meter i{display:block;height:100%;width:var(--launch-progress,0%);min-width:6px;border-radius:inherit;background:linear-gradient(90deg,color-mix(in srgb,var(--status,var(--accent)) 72%,var(--ink)),var(--status,var(--accent)));transition:width .7s var(--ease-out)}
-  .launch-result:not(.done) .launch-meter::after{content:'';position:absolute;inset:0;pointer-events:none;background:linear-gradient(105deg,transparent 25%,color-mix(in srgb,var(--ink) 35%,transparent) 50%,transparent 75%);transform:translateX(-100%)}
   .merging{margin:0;font-weight:600;color:var(--ink);overflow-wrap:anywhere}.trust{display:flex;align-items:flex-start;gap:10px;font-weight:400;min-height:44px}.trust input{width:20px;height:20px;min-height:0;margin:2px 0 0;flex:none;padding:0;accent-color:var(--accent)}
-  .outcome-images{list-style:none;margin:0;padding:0;display:flex;flex-wrap:wrap;gap:6px}.outcome-images li{display:inline-flex;align-items:center;gap:6px;padding:4px 11px;border:1px solid color-mix(in srgb,var(--accent) 34%,var(--line));border-radius:999px;background:var(--accent-wash);color:var(--ink-soft);font-size:0.875rem;overflow-wrap:anywhere}.outcome-images li::before{content:'';flex:none;width:6px;height:6px;border-radius:50%;background:var(--accent-text)}
-  .results{list-style:none;margin:0;padding:0;display:grid;gap:10px}
-  .results li{position:relative;display:grid;grid-template-columns:42px minmax(0,1fr) auto;align-items:start;gap:4px 14px;padding:14px 16px;min-width:0;overflow-wrap:anywhere;border:1px solid var(--status-edge);border-radius:14px;background:linear-gradient(135deg,color-mix(in srgb,var(--status) 11%,var(--card)),var(--card) 62%);box-shadow:0 12px 26px -24px var(--scrim);transition:border-color .3s var(--ease-out),box-shadow .3s var(--ease-out),transform .3s var(--ease-out)}
-  .phase-mark{grid-column:1;grid-row:1/span 2;align-self:start;position:relative;display:grid;place-items:center;width:42px;height:42px;border:1px solid var(--status-edge);border-radius:50%;background:color-mix(in srgb,var(--status) 12%,var(--card));color:var(--status)}
-  .phase-mark svg{width:20px;height:20px;display:block}
-  .result-text{grid-column:2;grid-row:1;display:grid;gap:2px;min-width:0}
-  .result-text strong{font-size:1rem;line-height:1.35;color:var(--ink);font-weight:600}
-  .result-text span{font-size:0.875rem;line-height:1.45;color:var(--ink-soft)}
-  .results a{grid-column:3;grid-row:1;align-self:start;display:inline-flex;align-items:center;gap:6px;min-height:44px;padding:8px 12px;border:1px solid color-mix(in srgb,var(--accent) 36%,var(--line));border-radius:999px;background:var(--card);color:var(--accent-text);font-weight:600;text-decoration:none;white-space:nowrap;transition:background-color .2s var(--ease-out),border-color .2s var(--ease-out)}
-  .results a svg{width:16px;height:16px;flex:none;transition:transform .2s var(--ease-out)}
-  .results a:hover{background:var(--accent-wash);border-color:var(--accent)}.results a:hover svg{transform:translateX(2px)}
-  .journey{grid-column:2/-1;grid-row:2;display:flex;gap:5px;margin-top:6px;min-width:0}
-  .journey i{flex:1 1 0;height:4px;border-radius:999px;background:color-mix(in srgb,var(--ink) 12%,transparent)}
-  .results li[data-phase='vm'] .journey i:nth-child(1),.results li[data-phase='session'] .journey i:nth-child(1),.results li[data-phase='session'] .journey i:nth-child(2),.results li[data-phase='stage'] .journey i:nth-child(1),.results li[data-phase='stage'] .journey i:nth-child(2),.results li[data-phase='done'] .journey i,.results li[data-phase='unfollowed'] .journey i:nth-child(1),.results li[data-phase='unfollowed'] .journey i:nth-child(2),.results li[data-phase='failed'] .journey i:nth-child(1){background:var(--status)}
-  .results li[data-phase='vm'] .journey i:nth-child(1),.results li[data-phase='vm-wait'] .journey i:nth-child(1),.results li[data-phase='session'] .journey i:nth-child(2),.results li[data-phase='stage'] .journey i:nth-child(3){background:linear-gradient(90deg,var(--status),color-mix(in srgb,var(--status) 45%,var(--ink)),var(--status));background-size:220% 100%}
-  .results li[data-phase='failed'] .journey i{background:color-mix(in srgb,var(--status) 26%,transparent)}.results li[data-phase='failed'] .journey i:nth-child(1){background:var(--status)}
-  @media(max-width:599px){.results li{grid-template-columns:38px minmax(0,1fr);gap:4px 12px;padding:12px}.phase-mark{width:38px;height:38px;grid-row:1/span 3}.results a{grid-column:2;grid-row:2;justify-self:start;margin-top:4px;white-space:normal}.journey{grid-column:2;grid-row:3;margin-top:8px}}
-  @media(hover:hover) and (prefers-reduced-motion:no-preference){.results li:hover{border-color:color-mix(in srgb,var(--status) 62%,var(--line));box-shadow:0 16px 32px -24px var(--scrim);transform:translateY(-1px)}}
-  @media(prefers-reduced-motion:no-preference){
-    .results li{animation:result-in .5s var(--ease-out) both;animation-delay:calc(var(--i,0) * 70ms)}
-    .results li[data-status='starting'] .phase-mark::after{content:'';position:absolute;inset:-1px;border:1.5px solid transparent;border-top-color:var(--status);border-right-color:var(--status);border-radius:50%;animation:phase-spin 1.4s linear infinite}
-    .results li[data-phase='stage'] .phase-mark svg{animation:phase-breathe 2.2s ease-in-out infinite}
-    .results li[data-phase='vm'] .journey i:nth-child(1),.results li[data-phase='vm-wait'] .journey i:nth-child(1),.results li[data-phase='session'] .journey i:nth-child(2),.results li[data-phase='stage'] .journey i:nth-child(3){animation:journey-flow 1.6s linear infinite}
-    .launch-result:not(.done) .launch-meter::after{animation:meter-sheen 1.9s linear infinite}
-    .launch-trail li.active .trail-node{animation:trail-pulse 1.8s ease-in-out infinite}
-    @keyframes result-in{from{transform:translateY(8px) scale(.985)}}
-    @keyframes phase-spin{to{transform:rotate(360deg)}}
-    @keyframes phase-breathe{50%{transform:scale(1.08)}}
-    @keyframes journey-flow{to{background-position:-220% 0}}
-    @keyframes meter-sheen{to{transform:translateX(100%)}}
-    @keyframes trail-pulse{50%{transform:scale(.9);opacity:.8}}
-  }
-  @media(max-width:599px){.result-head{gap:10px;padding:12px}.result-head .objective{font-size:1.15rem}}
-  @media(prefers-reduced-motion:reduce){.steps li,.steps .n,.results li,.results a,.results a svg,.launch-meter i,.plan-rail > i::after{transition:none}.results a:hover svg{transform:none}}
-  .plan-progress{position:relative;display:grid;grid-template-columns:auto minmax(0,1fr);gap:10px 12px;padding:14px 16px;border:1px solid color-mix(in srgb,var(--accent) 36%,var(--line));border-radius:14px;background:linear-gradient(135deg,color-mix(in srgb,var(--accent) 9%,var(--card)),var(--card) 68%);overflow:hidden}
-  .plan-progress::after{content:'';position:absolute;inset:0;pointer-events:none;background:linear-gradient(105deg,transparent 30%,color-mix(in srgb,var(--accent) 14%,transparent) 50%,transparent 70%);transform:translateX(-100%)}
-  .plan-progress.failed{border-color:color-mix(in srgb,var(--bad) 45%,var(--line));background:linear-gradient(135deg,color-mix(in srgb,var(--bad) 8%,var(--card)),var(--card) 68%)}
-  .plan-progress.failed::after{display:none}
-  .plan-aura{position:relative;z-index:1;align-self:start;line-height:0}
-  .plan-body{position:relative;z-index:1;display:grid;gap:10px;min-width:0}
-  .plan-rail{display:grid;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);gap:6px}
-  .plan-rail > i{height:4px;border-radius:999px;background:color-mix(in srgb,var(--ink) 12%,transparent);overflow:hidden;position:relative}
-  .plan-rail > i::after{content:'';position:absolute;inset:0;border-radius:inherit;background:var(--accent);transform:scaleX(0);transform-origin:left;transition:transform .45s var(--ease-out)}
-  .plan-rail > i.done::after{background:var(--good);transform:scaleX(1)}
-  .plan-rail > i.now::after{background:linear-gradient(90deg,var(--accent),color-mix(in srgb,var(--accent) 55%,var(--warn)),var(--accent));background-size:220% 100%;transform:scaleX(1)}
-  .plan-progress.failed .plan-rail > i:not(.done)::after{background:color-mix(in srgb,var(--bad) 45%,transparent);transform:scaleX(1)}
-  .plan-progress.failed .plan-rail > i.now::after{background:var(--bad)}
-  .plan-progress ol{list-style:none;margin:0;padding:0;display:grid;gap:6px}
-  .plan-progress li{position:relative;display:grid;grid-template-columns:24px minmax(0,1fr);gap:8px;align-items:start;color:var(--muted);overflow-wrap:anywhere}
-  .plan-progress li:not(:last-child)::before{content:'';position:absolute;left:11px;top:24px;bottom:-6px;width:2px;border-radius:2px;background:var(--line)}
-  .plan-progress li.done{color:var(--ink)}.plan-progress li.done:not(:last-child)::before{background:color-mix(in srgb,var(--good) 55%,var(--line))}
-  .plan-progress li[aria-current]{color:var(--ink);font-weight:600}.plan-progress li.failed{color:var(--bad);font-weight:600}
-  .plan-progress .mark{display:grid;place-items:center;width:24px;height:24px;border:1px solid var(--line-strong);border-radius:50%;background:var(--card);font-size:0.875rem;line-height:1;font-variant-numeric:tabular-nums}
-  .plan-progress li.done .mark{border-color:var(--good);color:var(--good);background:color-mix(in srgb,var(--good) 14%,var(--card))}
-  .plan-progress li[aria-current] .mark{border-color:var(--accent);color:var(--accent-ink);background:var(--accent)}
-  .plan-progress li.failed .mark{border-color:var(--bad);color:var(--bad);background:color-mix(in srgb,var(--bad) 14%,var(--card))}
-  .plan-foot{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px;color:var(--muted);font-variant-numeric:tabular-nums}
-  @media(prefers-reduced-motion:no-preference){
-    .plan-progress::after{animation:plan-sweep 2.6s var(--ease-out) infinite}
-    .plan-progress:not(.failed) .plan-rail > i.now::after{animation:plan-flow 1.4s linear infinite}
-    .plan-progress li[aria-current] .mark{animation:plan-wait 1.4s ease-in-out infinite}
-    @keyframes plan-sweep{to{transform:translateX(100%)}}
-    @keyframes plan-flow{to{background-position:-220% 0}}
-    @keyframes plan-wait{50%{transform:scale(.88);opacity:.72}}
-  }
+  @media(prefers-reduced-motion:reduce){.steps li,.steps .n{transition:none}}
   .actions{display:flex;flex-wrap:wrap;gap:8px}.btn{min-height:44px}
   .aside{padding:10px 14px;border:1px solid var(--warn);border-radius:10px;color:var(--ink)}.aside .mark{color:var(--warn);font-weight:700}.aside:focus-visible,.applied:focus-visible{outline:2px solid var(--focus);outline-offset:2px}
   .control-mode{display:flex;gap:4px 12px;flex-wrap:wrap;align-items:baseline;color:var(--ink-soft)}
@@ -2487,12 +2321,6 @@
   @media(min-width:720px){.sheet-row{grid-template-columns:96px minmax(0,1fr)}}
   .sheet-access{display:flex;flex-wrap:wrap;gap:4px 12px;align-items:baseline;color:var(--ink-soft)}.sheet-access .link{min-height:28px}@media(pointer:coarse){.sheet-access .link{min-height:44px}}
   .access-head{display:flex;justify-content:space-between;align-items:center;gap:12px}.access-head h4{margin:0;font-family:var(--serif);font-size:18px}
-  .steering{border:0;margin:0;padding:0;display:grid;gap:6px;min-width:0}.steering legend{font-weight:600;padding:0;margin-bottom:6px}
-  .steering ul{list-style:none;margin:0;padding:0;display:grid;gap:8px}
-  .steering li{display:grid;grid-template-columns:20px minmax(0,1fr);gap:2px 10px;align-items:start;padding:10px 14px;border:1px solid var(--line);border-radius:12px;min-width:0}
-  .steering input{width:20px;height:20px;min-height:0;margin:12px 0 0;padding:0;accent-color:var(--accent)}
-  .steering label{display:block;min-height:44px;align-content:center;font-weight:400;cursor:pointer;overflow-wrap:anywhere}.steering label strong{font-weight:600}
-  .steer-text{grid-column:2;white-space:pre-wrap;color:var(--ink-soft)}
   .applied{display:grid;gap:8px;padding:14px 16px;border:1px solid color-mix(in srgb,var(--good) 35%,var(--line));border-radius:14px;background:linear-gradient(135deg,color-mix(in srgb,var(--good) 9%,var(--card)),var(--card) 68%)}.applied h3{margin:0;font:600 16px/1.4 var(--sans)}.applied ul{list-style:none;margin:0;padding:0;display:grid;gap:6px}
   .applied li{display:grid;grid-template-columns:20px minmax(0,1fr);gap:8px;overflow-wrap:anywhere}.applied .mark{font-weight:700;color:var(--good);text-align:center}.applied li.missed .mark{color:var(--warn)}
   button:focus-visible,a:focus-visible,summary:focus-visible,select:focus-visible,textarea:focus-visible,input:focus-visible{outline:2px solid var(--focus);outline-offset:2px}

@@ -53,7 +53,7 @@ func (s *server) mcpBrowserCall(w http.ResponseWriter, r *http.Request, api http
 		Name      string         `json:"name"`
 		Arguments map[string]any `json:"arguments"`
 	}
-	if !decode(w, r, &in) {
+	if !decodeLenientJSON(w, r, &in) {
 		return
 	}
 	if in.Arguments == nil {

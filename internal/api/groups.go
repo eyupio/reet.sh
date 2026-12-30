@@ -24,7 +24,7 @@ func (s *server) createGroup(w http.ResponseWriter, r *http.Request) {
 		Kind     string `json:"kind"`
 		ParentID int64  `json:"parentId"`
 	}
-	if !decode(w, r, &in) {
+	if !decodeLenientJSON(w, r, &in) {
 		return
 	}
 	g, err := s.st.CreateGroup(s.uid(r), s.role(r), in.Name, in.Kind, in.ParentID)
@@ -46,7 +46,7 @@ func (s *server) groupMember(w http.ResponseWriter, r *http.Request) {
 		Role   string `json:"role"`
 		Remove bool   `json:"remove"`
 	}
-	if !decode(w, r, &in) {
+	if !decodeLenientJSON(w, r, &in) {
 		return
 	}
 	// Read the group and person first: the notice says what actually changed,
@@ -109,7 +109,7 @@ func (s *server) updateGroup(w http.ResponseWriter, r *http.Request) {
 		Name   string `json:"name"`
 		Remove bool   `json:"remove"`
 	}
-	if !decode(w, r, &in) {
+	if !decodeLenientJSON(w, r, &in) {
 		return
 	}
 	if err := s.st.UpdateGroup(s.uid(r), s.role(r), id, in.Name, in.Remove); err != nil {

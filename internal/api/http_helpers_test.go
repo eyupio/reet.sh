@@ -25,7 +25,7 @@ func TestDecodeReadsExactlyOneValue(t *testing.T) {
 			ID int `json:"id"`
 		}
 		w := httptest.NewRecorder()
-		if got := decode(w, httptest.NewRequest("POST", "/", strings.NewReader(body)), &in); got != want || !want && w.Code != http.StatusBadRequest {
+		if got := decodeLenientJSON(w, httptest.NewRequest("POST", "/", strings.NewReader(body)), &in); got != want || !want && w.Code != http.StatusBadRequest {
 			t.Errorf("%q: %v, status %d", body, got, w.Code)
 		}
 	}

@@ -80,7 +80,7 @@ func (s *server) createList(w http.ResponseWriter, r *http.Request) {
 		Visibility  string         `json:"visibility"`
 		Audience    store.Audience `json:"audience"`
 	}
-	if !decode(w, r, &in) {
+	if !decodeLenientJSON(w, r, &in) {
 		return
 	}
 	visibility := strings.TrimSpace(in.Visibility)
@@ -126,7 +126,7 @@ func (s *server) updateList(w http.ResponseWriter, r *http.Request) {
 		Visibility  *string         `json:"visibility"`
 		Audience    *store.Audience `json:"audience"`
 	}
-	if !decode(w, r, &in) {
+	if !decodeLenientJSON(w, r, &in) {
 		return
 	}
 	name, description, visibility := access.List.Name, access.List.Description, access.List.Visibility
@@ -206,7 +206,7 @@ func (s *server) addListSkill(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var in listSkillInput
-	if !decode(w, r, &in) {
+	if !decodeLenientJSON(w, r, &in) {
 		return
 	}
 	sk, resolveErr := s.resolveListSkill(r, access.List, in)
@@ -239,7 +239,7 @@ func (s *server) updateListSkill(w http.ResponseWriter, r *http.Request) {
 		ID   string `json:"id"`
 		Note string `json:"note"`
 	}
-	if !decode(w, r, &in) {
+	if !decodeLenientJSON(w, r, &in) {
 		return
 	}
 	if err := s.st.UpdateListSkillNote(access.List.ID, strings.TrimSpace(in.ID), in.Note); err != nil {
@@ -303,7 +303,7 @@ func (s *server) setListOrder(w http.ResponseWriter, r *http.Request) {
 	var in struct {
 		IDs []string `json:"ids"`
 	}
-	if !decode(w, r, &in) {
+	if !decodeLenientJSON(w, r, &in) {
 		return
 	}
 	// No count limit: the ids must be exactly the list's own, however long it is.
@@ -331,7 +331,7 @@ func (s *server) addListMember(w http.ResponseWriter, r *http.Request) {
 		Email string `json:"email"`
 		Role  string `json:"role"`
 	}
-	if !decode(w, r, &in) {
+	if !decodeLenientJSON(w, r, &in) {
 		return
 	}
 	user, ok, err := s.st.UserByEmail(store.NormalizeListEmail(in.Email))
@@ -372,7 +372,7 @@ func (s *server) updateListMember(w http.ResponseWriter, r *http.Request) {
 		UserID int64  `json:"userId"`
 		Role   string `json:"role"`
 	}
-	if !decode(w, r, &in) {
+	if !decodeLenientJSON(w, r, &in) {
 		return
 	}
 	user, ok, err := s.st.UserByID(in.UserID)
@@ -436,7 +436,7 @@ func (s *server) transferList(w http.ResponseWriter, r *http.Request) {
 	var in struct {
 		UserID int64 `json:"userId"`
 	}
-	if !decode(w, r, &in) {
+	if !decodeLenientJSON(w, r, &in) {
 		return
 	}
 	user, ok, err := s.st.UserByID(in.UserID)
@@ -475,7 +475,7 @@ func (s *server) addListToShelf(w http.ResponseWriter, r *http.Request) {
 		Status string   `json:"status"`
 		IDs    []string `json:"ids"`
 	}
-	if !decode(w, r, &in) {
+	if !decodeLenientJSON(w, r, &in) {
 		return
 	}
 	if in.Status == "" {

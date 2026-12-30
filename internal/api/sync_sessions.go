@@ -22,7 +22,7 @@ func (s *server) machineSessionStart(w http.ResponseWriter, r *http.Request) {
 		RequestID, Project, Folder, Repo, Agent, Prompt, From string
 		OnMachine, Again                                      bool // Again: the command asking after its first post
 	}
-	if !decode(w, r, &in) {
+	if !decodeLenientJSON(w, r, &in) {
 		return
 	}
 	uid := s.uid(r)
@@ -97,7 +97,7 @@ func (s *server) machineSessionEnd(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var in struct{ ID string }
-	if !decode(w, r, &in) {
+	if !decodeLenientJSON(w, r, &in) {
 		return
 	}
 	uid := s.uid(r)

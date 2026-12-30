@@ -72,7 +72,7 @@ func (s *server) yoloSettingPut(w http.ResponseWriter, r *http.Request) {
 	var in struct {
 		Allowed *bool `json:"allowed"`
 	}
-	if !decode(w, r, &in) {
+	if !decodeLenientJSON(w, r, &in) {
 		return
 	}
 	if in.Allowed == nil {

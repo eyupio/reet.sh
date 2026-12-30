@@ -285,7 +285,7 @@ func (s *server) add(w http.ResponseWriter, r *http.Request) {
 		Status string `json:"status"`
 		store.Patch
 	}
-	if !decode(w, r, &in) {
+	if !decodeLenientJSON(w, r, &in) {
 		return
 	}
 	if stageFlagsRetired(w, in.Patch) {
@@ -343,7 +343,7 @@ func (s *server) patch(w http.ResponseWriter, r *http.Request) {
 		ID string `json:"id"`
 		store.Patch
 	}
-	if !decode(w, r, &in) || stageFlagsRetired(w, in.Patch) || noteTooLong(w, in.Patch) {
+	if !decodeLenientJSON(w, r, &in) || stageFlagsRetired(w, in.Patch) || noteTooLong(w, in.Patch) {
 		return
 	}
 	sk, err := s.st.PatchFor(s.uid(r), in.ID, in.Patch)

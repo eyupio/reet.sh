@@ -32,7 +32,7 @@ func (s *server) deleteEnvironments(w http.ResponseWriter, r *http.Request) {
 		Confirm bool     `json:"confirm"`
 		DryRun  bool     `json:"dry_run"`
 	}
-	if !decode(w, r, &in) {
+	if !decodeLenientJSON(w, r, &in) {
 		return
 	}
 	ids := uniqueStrings([]string{in.ID}, in.IDs)
@@ -99,7 +99,7 @@ func (s *server) mergeEnvironments(w http.ResponseWriter, r *http.Request) {
 		Confirm bool   `json:"confirm"`
 		DryRun  bool   `json:"dry_run"`
 	}
-	if !decode(w, r, &in) {
+	if !decodeLenientJSON(w, r, &in) {
 		return
 	}
 	from, to := strings.TrimSpace(in.FromID), strings.TrimSpace(in.ToID)
@@ -231,7 +231,7 @@ func (s *server) addListSkills(w http.ResponseWriter, r *http.Request) {
 	var in struct {
 		Inputs []listSkillInput `json:"inputs"`
 	}
-	if !decode(w, r, &in) {
+	if !decodeLenientJSON(w, r, &in) {
 		return
 	}
 	if len(in.Inputs) == 0 || len(in.Inputs) > 100 {
@@ -274,7 +274,7 @@ func (s *server) deleteListConfirmed(w http.ResponseWriter, r *http.Request) {
 		Confirm bool `json:"confirm"`
 		DryRun  bool `json:"dry_run"`
 	}
-	if !decode(w, r, &in) {
+	if !decodeLenientJSON(w, r, &in) {
 		return
 	}
 	if in.DryRun {
@@ -297,7 +297,7 @@ func (s *server) createTag(w http.ResponseWriter, r *http.Request) {
 	var in struct {
 		Name string `json:"name"`
 	}
-	if !decode(w, r, &in) {
+	if !decodeLenientJSON(w, r, &in) {
 		return
 	}
 	tag, err := s.st.CreateTag(in.Name)
@@ -318,7 +318,7 @@ func (s *server) renameTagScoped(w http.ResponseWriter, r *http.Request) {
 	var in struct {
 		Name string `json:"name"`
 	}
-	if !decode(w, r, &in) {
+	if !decodeLenientJSON(w, r, &in) {
 		return
 	}
 	affected, err := s.st.TagUsageFor(s.uid(r), id)
@@ -361,7 +361,7 @@ func (s *server) deleteTag(w http.ResponseWriter, r *http.Request) {
 		Confirm bool `json:"confirm"`
 		DryRun  bool `json:"dry_run"`
 	}
-	if !decode(w, r, &in) {
+	if !decodeLenientJSON(w, r, &in) {
 		return
 	}
 	affected, err := s.st.TagUsageFor(s.uid(r), id)
@@ -418,7 +418,7 @@ func (s *server) bulkUpdateSkills(w http.ResponseWriter, r *http.Request) {
 		AddToListID int64  `json:"add_to_list_id"`
 		DryRun      bool   `json:"dry_run"`
 	}
-	if !decode(w, r, &in) {
+	if !decodeLenientJSON(w, r, &in) {
 		return
 	}
 	if in.Filter.Status != "" {

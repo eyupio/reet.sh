@@ -362,7 +362,10 @@ func (s *server) terminalSessionModeError(w http.ResponseWriter, err error) {
 	}
 	var trust *terminalbroker.ACPTrustError
 	var unavailable *terminalbroker.ACPUnavailableError
+	var isolation *terminalbroker.IsolationRequiredError
 	switch {
+	case errors.As(err, &isolation):
+		writeErrCode(w, http.StatusConflict, isolationCode(isolation), "", isolation.Sentence, "")
 	case errors.As(err, &unavailable):
 		// The machine's own sentence (a switch it could not record, an agent that could not start), as a create shows it.
 		writeJSON(w, http.StatusUnprocessableEntity, map[string]string{"error": unavailable.Detail, "code": "acp_unavailable", "detail": unavailable.Detail})

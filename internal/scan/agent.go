@@ -289,29 +289,111 @@ func runAgentInput(args []string, in io.Reader, out io.Writer, version string) e
 			fmt.Fprintln(out, "reet could not restart with the fence's proxy settings, so some requests may fail: "+err.Error())
 		}
 	}
-	if action == "disk-housekeeping" {
-		return runAgentDiskHousekeeping(args[1:], out)
+	if handled, err := runAgentSubcommand(action, args, in, out, version); handled {
+		return err
 	}
-	if action == "vm" {
-		if len(args) > 1 && args[1] == "setup" {
-			return runVMSetup(args[2:], in, out, version)
+	cmd, err := parseAgentCommand(action, args, out)
+	if err != nil {
+		return err
+	}
+	if cmd == nil {
+		return nil
+	}
+	if cmd.endSessions && action != "lock" {
+		return errors.New("--end-sessions goes with reet agent lock only")
+	}
+	switch action {
+	case "enroll":
+		return runAgentEnroll(cmd, in, out, version)
+	case "allow-apply":
+		c, err := loadAgentConfig(cmd.config)
+		if err != nil {
+			return err
 		}
-		return runAgentVM(args[1:], out, version)
+		return runAgentAllowApply(c, cmd.config, cmd.applyMode, out)
+	case "lock", "unlock":
+		c, err := loadAgentConfig(cmd.config)
+		if err != nil {
+			return err
+		}
+		return runAgentLock(c, cmd.config, cmd.lockMode, cmd.endSessions, out)
+	case "status":
+		return runAgentStatus(cmd, out, version)
+	case "start", "stop", "restart":
+		if _, err := loadAgentConfig(cmd.config); err != nil {
+			return err
+		}
+		return controlAgent(action, cmd.config, cmd.servicePrefix, out)
+	case "run":
+	default:
+		return errors.New("unknown agent command " + action + ". " + agentUsage)
 	}
-	if action == "session" {
-		return runAgentSession(args[1:], out, version)
+	return runAgentMain(cmd, out, version)
+}
+
+// runAgentSubcommand handles the commands that take no agent flags of their own.
+func runAgentSubcommand(action string, args []string, in io.Reader, out io.Writer, version string) (bool, error) {
+	switch action {
+	case "disk-housekeeping":
+		return true, runAgentDiskHousekeeping(args[1:], out)
+	case "vm":
+		if len(args) > 1 && args[1] == "setup" {
+			return true, runVMSetup(args[2:], in, out, version)
+		}
+		return true, runAgentVM(args[1:], out, version)
+	case "session":
+		return true, runAgentSession(args[1:], out, version)
+	case "library-import":
+		return true, ErrLibraryImportRemoved
+	case "skill":
+		return true, runAgentSkillImport(args[1:], in, out, version)
+	case "terminal":
+		return true, runAgentTerminalInput(args[1:], in, out, version)
+	case "set-server":
+		return true, runAgentSetServer(args[1:], out, version)
+	case "follow-moves":
+		return true, runAgentFollowMoves(args[1:], out)
+	case "restore":
+		return true, runAgentRestore(args[1:], out)
+	case "service":
+		return true, runAgentService(args[1:], out)
 	}
-	if action == "library-import" {
-		return ErrLibraryImportRemoved
-	}
+	return false, nil
+}
+
+type agentCommand struct {
+	action            string
+	config            string
+	server            string
+	code              string
+	token             string
+	tokenFile         string
+	host              string
+	once              bool
+	foreground        bool
+	supervised        bool
+	servicePrefix     string
+	remoteStatus      bool
+	skipTerminalSetup bool
+	allow             bool
+	ifNeeded          bool
+	endSessions       bool
+	again             bool
+	againKept         []string
+	projects          multi
+	applyMode         string
+	lockMode          string
+}
+
+func parseAgentCommand(action string, args []string, out io.Writer) (*agentCommand, error) {
 	applyMode := ""
 	if action == "allow-apply" {
 		mode, rest, err := parseAgentApply(args[1:], out)
 		if errors.Is(err, flag.ErrHelp) {
-			return nil
+			return nil, nil
 		}
 		if err != nil {
-			return err
+			return nil, err
 		}
 		applyMode, args = mode, rest
 	}
@@ -319,30 +401,12 @@ func runAgentInput(args []string, in io.Reader, out io.Writer, version string) e
 	if action == "lock" || action == "unlock" {
 		mode, rest, err := parseAgentLock(args, out)
 		if errors.Is(err, flag.ErrHelp) {
-			return nil
+			return nil, nil
 		}
 		if err != nil {
-			return err
+			return nil, err
 		}
 		lockMode, args = mode, rest
-	}
-	if action == "skill" {
-		return runAgentSkillImport(args[1:], in, out, version)
-	}
-	if action == "terminal" {
-		return runAgentTerminalInput(args[1:], in, out, version)
-	}
-	if action == "set-server" {
-		return runAgentSetServer(args[1:], out, version)
-	}
-	if action == "follow-moves" {
-		return runAgentFollowMoves(args[1:], out)
-	}
-	if action == "restore" {
-		return runAgentRestore(args[1:], out)
-	}
-	if action == "service" {
-		return runAgentService(args[1:], out)
 	}
 	fs := flag.NewFlagSet("agent "+action, flag.ContinueOnError)
 	fs.SetOutput(out)
@@ -366,220 +430,208 @@ func runAgentInput(args []string, in io.Reader, out io.Writer, version string) e
 	fs.Var(&projects, "project", "absolute project directory to track (repeatable at enrollment)")
 	if err := fs.Parse(args[1:]); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
-			return nil
+			return nil, nil
 		}
-		return err
+		return nil, err
 	}
 	if fs.NArg() != 0 {
-		return errors.New("unexpected positional arguments")
+		return nil, errors.New("unexpected positional arguments")
 	}
+	var againKept []string
+	fs.Visit(func(f *flag.Flag) {
+		switch f.Name {
+		case "server", "env", "project", "allow-apply", "if-needed":
+			againKept = append(againKept, "--"+f.Name)
+		}
+	})
 	absoluteConfig, err := filepath.Abs(*config)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	*config = absoluteConfig
-	if *endSessions && action != "lock" {
-		return errors.New("--end-sessions goes with reet agent lock only")
-	}
-	switch action {
-	case "enroll":
-		if *again {
-			for _, name := range []string{"token", "env-file"} {
-				if f := fs.Lookup(name); f.Value.String() != "" {
-					return errors.New("reet agent enroll --again takes an enrolment code, never a personal token: it exists to leave the token behind. Make a code under Machines, Add a machine")
-				}
+	return &agentCommand{
+		action: action, config: absoluteConfig, server: *server, code: *code, token: *token, tokenFile: *tokenFile,
+		host: *host, once: *once, foreground: *foreground, supervised: *supervised, servicePrefix: *servicePrefix,
+		remoteStatus: *remoteStatus, skipTerminalSetup: *skipTerminalSetup, allow: *allow, ifNeeded: *ifNeeded,
+		endSessions: *endSessions, again: *again, againKept: againKept, projects: projects, applyMode: applyMode, lockMode: lockMode,
+	}, nil
+}
+
+func runAgentEnroll(cmd *agentCommand, in io.Reader, out io.Writer, version string) error {
+	config, server, host, projects := cmd.config, cmd.server, cmd.host, cmd.projects
+	if cmd.again {
+		for _, name := range []string{"token", "env-file"} {
+			if (name == "token" && cmd.token != "") || (name == "env-file" && cmd.tokenFile != "") {
+				return errors.New("reet agent enroll --again takes an enrolment code, never a personal token: it exists to leave the token behind. Make a code under Machines, Add a machine")
 			}
-			var kept []string
-			fs.Visit(func(f *flag.Flag) {
-				switch f.Name {
-				case "server", "env", "project", "allow-apply", "if-needed":
-					kept = append(kept, "--"+f.Name)
-				}
-			})
-			if len(kept) != 0 {
-				return fmt.Errorf("reet agent enroll --again keeps this machine's settings as they are; leave out %s", strings.Join(kept, ", "))
-			}
-			return enrolAgain(*config, *code, *servicePrefix, in, out, version)
 		}
-		if _, err := os.Stat(*config); err == nil {
-			if *ifNeeded {
-				c, err := loadAgentConfig(*config)
-				if err != nil {
+		if len(cmd.againKept) != 0 {
+			return fmt.Errorf("reet agent enroll --again keeps this machine's settings as they are; leave out %s", strings.Join(cmd.againKept, ", "))
+		}
+		return enrolAgain(config, cmd.code, cmd.servicePrefix, in, out, version)
+	}
+	if _, err := os.Stat(config); err == nil {
+		if cmd.ifNeeded {
+			c, err := loadAgentConfig(config)
+			if err != nil {
+				return err
+			}
+			if c.Server != strings.TrimRight(server, "/") || !strings.EqualFold(c.Host, host) || len(projects) != 0 {
+				return errors.New("existing enrollment is for another site, machine or project selection; inspect reet agent status before reconnecting")
+			}
+			if cmd.allow {
+				c.AllowApply = true
+				if err = os.MkdirAll(filepath.Join(c.Home, ".agents", "skills"), 0755); err != nil {
 					return err
 				}
-				if c.Server != strings.TrimRight(*server, "/") || !strings.EqualFold(c.Host, *host) || len(projects) != 0 {
-					return errors.New("existing enrollment is for another site, machine or project selection; inspect reet agent status before reconnecting")
+				if err = editAgentConfig(config, func(s *agentConfig) error { s.AllowApply = true; return nil }); err != nil {
+					return err
 				}
-				if *allow {
-					c.AllowApply = true
-					if err = os.MkdirAll(filepath.Join(c.Home, ".agents", "skills"), 0755); err != nil {
-						return err
-					}
-					if err = editAgentConfig(*config, func(s *agentConfig) error { s.AllowApply = true; return nil }); err != nil {
-						return err
-					}
-				}
-				fmt.Fprintf(out, "Already enrolled as %s. Reusing this machine's connection.\n", c.Host)
-				return nil
 			}
-			if c, err := loadAgentConfig(*config); err == nil {
-				return fmt.Errorf("this machine is already connected to %s as %s. Check it with reet agent status. To give it a new credential and keep its settings, run reet agent enroll --again with a new enrolment code (enrolment file %s)", c.Server, c.Host, *config)
-			}
-			return errors.New("configuration already exists; keep it or revoke the enrollment before replacing it")
-		}
-		if *server == "" {
-			value, err := clientconfig.ResolveURL("", in, os.Stderr)
-			if err != nil {
-				return err
-			}
-			*server = value
-		}
-		if _, err := controllerOrigin(*server); err != nil {
-			return err
-		}
-		hostname, err := os.Hostname()
-		if err != nil {
-			return err
-		}
-		if *host == "" {
-			*host = hostname
-		}
-		home, err := os.UserHomeDir()
-		if err != nil {
-			return err
-		}
-		for i, p := range projects {
-			if !filepath.IsAbs(p) {
-				return errors.New("project paths must be absolute")
-			}
-			p, err = filepath.EvalSymlinks(p)
-			if err != nil {
-				return err
-			}
-			st, e := os.Stat(p)
-			if e != nil || !st.IsDir() {
-				return errors.New("project directory unavailable")
-			}
-			projects[i] = p
-		}
-		cred, err := clientconfig.ResolveEnrolment(*code, *token, *tokenFile, strings.TrimRight(*server, "/"), in, os.Stderr)
-		if err != nil {
-			return err
-		}
-		c := agentConfig{Server: strings.TrimRight(*server, "/"), Token: cred.Code + cred.Token, Host: *host, Hostname: hostname, Home: home, Projects: projects, AllowApply: *allow}
-		var result struct {
-			Agent  store.SyncAgent
-			Secret string
-		}
-		if err = agentRequest(c, "/api/v2/sync/agents", map[string]string{"host": *host, "version": version, "commit": buildCommit}, &result, version); err != nil {
-			var refused controllerError
-			if cred.Code != "" && errors.As(err, &refused) && refused.Status == http.StatusUnauthorized {
-				return errors.New("the enrolment code was not accepted: it may be mistyped, used already or expired. Make a new one under Machines, Add a machine, and run this again")
-			}
-			if cred.Token != "" && errors.As(err, &refused) && refused.Status == http.StatusUnauthorized {
-				return fmt.Errorf("the personal API token from %s was not accepted; enrol with an enrolment code from Machines, Add a machine, instead: %w", cred.Source, err)
-			}
-			if cred.Code != "" && errors.As(err, &refused) && refused.Status == http.StatusConflict {
-				return errors.New(refused.Message)
-			}
-			return err
-		}
-		c.ID = result.Agent.ID
-		c.Secret = result.Secret
-		c.Host = result.Agent.Host
-		// A code is spent; a personal token is kept, because a machine
-		// enrolled with one keeps needing it, and stops when it is revoked.
-		c.Token = cred.Token
-		if cred.Token != "" {
-			fmt.Fprintln(out, "This machine keeps the personal API token and stops working if it is revoked. To give it its own credential and keep its settings, make an enrolment code under Machines, Add a machine, and run reet agent enroll --again.")
-		}
-		if err = writePrivate(*config, c); err != nil {
-			return fmt.Errorf("enrolled but could not save configuration; revoke enrollment in Machines before retrying: %w", err)
-		}
-		if c.AllowApply {
-			if err = os.MkdirAll(filepath.Join(c.Home, ".agents", "skills"), 0755); err != nil {
-				return fmt.Errorf("enrolled but could not prepare the shared skills folder: %w", err)
-			}
-		}
-		fmt.Fprintf(out, "Enrolled %s. Private configuration: %s\nRun reet agent run --config %q to report this machine's skills. Remote apply enabled: %t\n", c.Host, *config, *config, c.AllowApply)
-		fmt.Fprint(out, "A new machine starts in Scan only, so no skills change yet. To have it follow your library, choose Follow library on its Skills tab in Machines.")
-		if !c.AllowApply {
-			fmt.Fprintf(out, " Then run reet agent allow-apply on --config %q here.", *config)
-		}
-		fmt.Fprintln(out)
-		if !*skipTerminalSetup {
-			OfferTerminalHostSetup(TerminalSetupOptions{Config: *config, Version: version}, in, out)
-			// A second local opt-in, asked only where the first was given.
-			OfferVMHostSetup(*config, version, in, out)
-		}
-		return nil
-	case "allow-apply":
-		c, err := loadAgentConfig(*config)
-		if err != nil {
-			return err
-		}
-		return runAgentAllowApply(c, *config, applyMode, out)
-	case "lock", "unlock":
-		c, err := loadAgentConfig(*config)
-		if err != nil {
-			return err
-		}
-		return runAgentLock(c, *config, lockMode, *endSessions, out)
-	case "status":
-		c, err := loadAgentConfig(*config)
-		if err != nil {
-			return err
-		}
-		if err = printAgentStatus(*config, out); err != nil {
-			return err
-		}
-		fmt.Fprintf(out, "Locked on this machine: %s\n", onOff(c.Locked))
-		if !*remoteStatus {
+			fmt.Fprintf(out, "Already enrolled as %s. Reusing this machine's connection.\n", c.Host)
 			return nil
 		}
-		var a store.SyncAgent
-		if err = agentRequest(c, "/api/v2/sync/identity", map[string]string{}, &a, version); err != nil {
-			return err
+		if c, err := loadAgentConfig(config); err == nil {
+			return fmt.Errorf("this machine is already connected to %s as %s. Check it with reet agent status. To give it a new credential and keep its settings, run reet agent enroll --again with a new enrolment code (enrolment file %s)", c.Server, c.Host, config)
 		}
-		fmt.Fprintf(out, "Machine: %s\nController: %s\nPaused: %t\nRemote apply enabled: %t\nTerminal access enabled locally: %t\n", a.Host, c.Server, a.Paused, c.AllowApply, c.TerminalEnabled)
-		return nil
-	case "start", "stop", "restart":
-		if _, err := loadAgentConfig(*config); err != nil {
-			return err
-		}
-		return controlAgent(action, *config, *servicePrefix, out)
-	case "run":
-	default:
-		return errors.New("unknown agent command " + action + ". " + agentUsage)
+		return errors.New("configuration already exists; keep it or revoke the enrollment before replacing it")
 	}
-	c, err := loadAgentConfig(*config)
+	if server == "" {
+		value, err := clientconfig.ResolveURL("", in, os.Stderr)
+		if err != nil {
+			return err
+		}
+		server = value
+	}
+	if _, err := controllerOrigin(server); err != nil {
+		return err
+	}
+	hostname, err := os.Hostname()
 	if err != nil {
 		return err
 	}
-	if !*once && !*foreground {
-		return controlAgent("start", *config, *servicePrefix, out)
+	if host == "" {
+		host = hostname
 	}
-	lock, err := filelock.Acquire(*config + ".lock")
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return err
+	}
+	for i, p := range projects {
+		if !filepath.IsAbs(p) {
+			return errors.New("project paths must be absolute")
+		}
+		p, err = filepath.EvalSymlinks(p)
+		if err != nil {
+			return err
+		}
+		st, e := os.Stat(p)
+		if e != nil || !st.IsDir() {
+			return errors.New("project directory unavailable")
+		}
+		projects[i] = p
+	}
+	cred, err := clientconfig.ResolveEnrolment(cmd.code, cmd.token, cmd.tokenFile, strings.TrimRight(server, "/"), in, os.Stderr)
+	if err != nil {
+		return err
+	}
+	c := agentConfig{Server: strings.TrimRight(server, "/"), Token: cred.Code + cred.Token, Host: host, Hostname: hostname, Home: home, Projects: projects, AllowApply: cmd.allow}
+	var result struct {
+		Agent  store.SyncAgent
+		Secret string
+	}
+	if err = agentRequest(c, "/api/v2/sync/agents", map[string]string{"host": host, "version": version, "commit": buildCommit}, &result, version); err != nil {
+		var refused controllerError
+		if cred.Code != "" && errors.As(err, &refused) && refused.Status == http.StatusUnauthorized {
+			return errors.New("the enrolment code was not accepted: it may be mistyped, used already or expired. Make a new one under Machines, Add a machine, and run this again")
+		}
+		if cred.Token != "" && errors.As(err, &refused) && refused.Status == http.StatusUnauthorized {
+			return fmt.Errorf("the personal API token from %s was not accepted; enrol with an enrolment code from Machines, Add a machine, instead: %w", cred.Source, err)
+		}
+		if cred.Code != "" && errors.As(err, &refused) && refused.Status == http.StatusConflict {
+			return errors.New(refused.Message)
+		}
+		return err
+	}
+	c.ID = result.Agent.ID
+	c.Secret = result.Secret
+	c.Host = result.Agent.Host
+	// A code is spent; a personal token is kept, because a machine
+	// enrolled with one keeps needing it, and stops when it is revoked.
+	c.Token = cred.Token
+	if cred.Token != "" {
+		fmt.Fprintln(out, "This machine keeps the personal API token and stops working if it is revoked. To give it its own credential and keep its settings, make an enrolment code under Machines, Add a machine, and run reet agent enroll --again.")
+	}
+	if err = writePrivate(config, c); err != nil {
+		return fmt.Errorf("enrolled but could not save configuration; revoke enrollment in Machines before retrying: %w", err)
+	}
+	if c.AllowApply {
+		if err = os.MkdirAll(filepath.Join(c.Home, ".agents", "skills"), 0755); err != nil {
+			return fmt.Errorf("enrolled but could not prepare the shared skills folder: %w", err)
+		}
+	}
+	fmt.Fprintf(out, "Enrolled %s. Private configuration: %s\nRun reet agent run --config %q to report this machine's skills. Remote apply enabled: %t\n", c.Host, config, config, c.AllowApply)
+	fmt.Fprint(out, "A new machine starts in Scan only, so no skills change yet. To have it follow your library, choose Follow library on its Skills tab in Machines.")
+	if !c.AllowApply {
+		fmt.Fprintf(out, " Then run reet agent allow-apply on --config %q here.", config)
+	}
+	fmt.Fprintln(out)
+	if !cmd.skipTerminalSetup {
+		OfferTerminalHostSetup(TerminalSetupOptions{Config: config, Version: version}, in, out)
+		// A second local opt-in, asked only where the first was given.
+		OfferVMHostSetup(config, version, in, out)
+	}
+	return nil
+}
+
+func runAgentStatus(cmd *agentCommand, out io.Writer, version string) error {
+	c, err := loadAgentConfig(cmd.config)
+	if err != nil {
+		return err
+	}
+	if err = printAgentStatus(cmd.config, out); err != nil {
+		return err
+	}
+	fmt.Fprintf(out, "Locked on this machine: %s\n", onOff(c.Locked))
+	if !cmd.remoteStatus {
+		return nil
+	}
+	var a store.SyncAgent
+	if err = agentRequest(c, "/api/v2/sync/identity", map[string]string{}, &a, version); err != nil {
+		return err
+	}
+	fmt.Fprintf(out, "Machine: %s\nController: %s\nPaused: %t\nRemote apply enabled: %t\nTerminal access enabled locally: %t\n", a.Host, c.Server, a.Paused, c.AllowApply, c.TerminalEnabled)
+	return nil
+}
+
+func runAgentMain(cmd *agentCommand, out io.Writer, version string) error {
+	c, err := loadAgentConfig(cmd.config)
+	if err != nil {
+		return err
+	}
+	if !cmd.once && !cmd.foreground {
+		return controlAgent("start", cmd.config, cmd.servicePrefix, out)
+	}
+	lock, err := filelock.Acquire(cmd.config + ".lock")
 	if err != nil {
 		return fmt.Errorf("cannot lock agent enrollment: %w", err)
 	}
 	defer lock.Close()
-	if !*once {
+	if !cmd.once {
 		// First of all: a new build that crashes later in its start must
 		// already have been counted.
-		noteAgentStart(*config)
+		noteAgentStart(cmd.config)
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	ctx, cancelAgent := context.WithCancel(ctx)
 	defer cancelAgent()
-	state := &agentRuntime{started: time.Now().UnixMilli(), version: version, supervised: *supervised, servicePrefix: *servicePrefix}
+	state := &agentRuntime{started: time.Now().UnixMilli(), version: version, supervised: cmd.supervised, servicePrefix: cmd.servicePrefix}
 	if err := agentsoftware.RecoverManaged(c.Home, agentsoftware.OpenCodeTool); err != nil && !errors.Is(err, agentsoftware.ErrNotManaged) {
 		log.Printf("managed software recovery: %v", err)
 	}
-	if !*once {
-		trimOwnAgentLog(*config, c.ID)
-		closeControl, err := serveAgentControl(*config, state, cancelAgent)
+	if !cmd.once {
+		trimOwnAgentLog(cmd.config, c.ID)
+		closeControl, err := serveAgentControl(cmd.config, state, cancelAgent)
 		if err != nil {
 			return err
 		}
@@ -588,13 +640,13 @@ func runAgentInput(args []string, in io.Reader, out io.Writer, version string) e
 			return err
 		}
 	}
-	if !*once {
+	if !cmd.once {
 		fmt.Fprintf(out, "Agent running in the foreground for %s. Press Ctrl+C to stop.\n", c.Host)
-		fmt.Fprintf(out, "Inventory scans repeat every minute; monitoring continues between scans.\nFor a single upload and exit: reet agent run --once --config %q\n", *config)
+		fmt.Fprintf(out, "Inventory scans repeat every minute; monitoring continues between scans.\nFor a single upload and exit: reet agent run --once --config %q\n", cmd.config)
 	}
-	if !*once {
+	if !cmd.once {
 		if diskHousekeepingSupported() {
-			go watchDiskHousekeeping(ctx, *config, c)
+			go watchDiskHousekeeping(ctx, cmd.config, c)
 		}
 		instance, err := agenthealth.NewInstanceID()
 		if err != nil {
@@ -605,30 +657,30 @@ func runAgentInput(args []string, in io.Reader, out io.Writer, version string) e
 		go func() {
 			defer close(monitorDone)
 			if err := agenthealth.RunAgent(ctx, agenthealth.AgentConfig{
-				Home: c.Home, DataDir: filepath.Dir(*config),
-				TerminalSession:  terminalControl(ctx, *config, c, version),
+				Home: c.Home, DataDir: filepath.Dir(cmd.config),
+				TerminalSession:  terminalControl(ctx, cmd.config, c, version),
 				LaunchTools:      func() []string { return launchTools(c.Home) },
 				StructuredAgents: func() []terminalproto.ACPAgent { return structuredAgents(c.Home) },
 				Software:         func() []terminalproto.SoftwareEntry { return softwareInventory(c.Home) },
 				GitAvailable:     gitAvailable,
 				GHAvailable:      ghAvailable,
-				BrowseAllowed:    browseAllowed(*config, c),
-				ClipboardAllowed: clipboardAllowed(*config, c),
-				UploadsAllowed:   uploadsAllowed(*config, c),
-				ModelsAllowed:    modelsAllowed(*config, c),
-				YoloAllowed:      yoloAllowed(*config, c),
-				TerminalAllowed:  terminalAllowed(*config, c),
-				Locked:           lockedNow(*config),
-				LockedAt:         lockedSince(*config),
-				VMHost:           vmHostReport(*config),
+				BrowseAllowed:    browseAllowed(cmd.config, c),
+				ClipboardAllowed: clipboardAllowed(cmd.config, c),
+				UploadsAllowed:   uploadsAllowed(cmd.config, c),
+				ModelsAllowed:    modelsAllowed(cmd.config, c),
+				YoloAllowed:      yoloAllowed(cmd.config, c),
+				TerminalAllowed:  terminalAllowed(cmd.config, c),
+				Locked:           lockedNow(cmd.config),
+				LockedAt:         lockedSince(cmd.config),
+				VMHost:           vmHostReport(cmd.config),
 				ProjectWork:      projectWorkWired,
 				OnConnection:     state.connected.Store,
 				OnError:          func(message string) { state.note(&state.privateError, message) },
 				ServerURL:        c.Server, Token: c.Token, AgentID: c.ID, Secret: c.Secret,
 				Version: version, InstanceID: instance,
-				TerminalEnabled: c.TerminalEnabled, TerminalReadiness: terminalReadiness(*config, c.ID, c.TerminalEnabled),
+				TerminalEnabled: c.TerminalEnabled, TerminalReadiness: terminalReadiness(cmd.config, c.ID, c.TerminalEnabled),
 				Consent: func() (bool, terminalproto.Readiness, error) {
-					current, err := loadAgentConfig(*config)
+					current, err := loadAgentConfig(cmd.config)
 					if err != nil {
 						return false, terminalproto.Unsupported, err
 					}
@@ -636,7 +688,7 @@ func runAgentInput(args []string, in io.Reader, out io.Writer, version string) e
 					if !same {
 						return false, terminalproto.DisabledLocally, errors.New("local enrollment changed; restart the agent")
 					}
-					return current.TerminalEnabled, terminalReadiness(*config, current.ID, current.TerminalEnabled), nil
+					return current.TerminalEnabled, terminalReadiness(cmd.config, current.ID, current.TerminalEnabled), nil
 				},
 			}); err != nil {
 				log.Printf("private monitoring: %v", err)
@@ -651,16 +703,16 @@ func runAgentInput(args []string, in io.Reader, out io.Writer, version string) e
 	departure := &departureReport{}
 	waiting := &movedEcho{}
 	for {
-		departure.report(ctx, *config, version)
-		err = agentCycle(ctx, c, *config, out, version, &lastScan, !*once)
-		if err != nil && follower.follow(ctx, err, c, *config, out, version) {
-			if *once {
+		departure.report(ctx, cmd.config, version)
+		err = agentCycle(ctx, c, cmd.config, out, version, &lastScan, !cmd.once)
+		if err != nil && follower.follow(ctx, err, c, cmd.config, out, version) {
+			if cmd.once {
 				// A single run has nothing else holding the old address, so
 				// it carries on against the new one.
-				if c, err = loadAgentConfig(*config); err != nil {
+				if c, err = loadAgentConfig(cmd.config); err != nil {
 					return err
 				}
-				return agentCycle(ctx, c, *config, out, version, &lastScan, false)
+				return agentCycle(ctx, c, cmd.config, out, version, &lastScan, false)
 			}
 			// The monitoring connection and every setting read at start hold
 			// the old address, so the process starts again from the file.
@@ -672,24 +724,24 @@ func runAgentInput(args []string, in io.Reader, out io.Writer, version string) e
 			return nil
 		}
 		if err != nil {
-			if *once {
+			if cmd.once {
 				return err
 			}
 			if waiting.worthSaying(err) {
 				fmt.Fprintf(out, "Agent: %v\n", err)
 			}
 			state.note(&state.cycleError, err.Error())
-		} else if !*once && !announcedWaiting {
+		} else if !cmd.once && !announcedWaiting {
 			fmt.Fprintln(out, "Agent cycle complete. Still running: waiting for updates and the next inventory scan.")
 			announcedWaiting = true
 		}
 		if err == nil {
-			follower.settled(*config, c, out)
+			follower.settled(cmd.config, c, out)
 			waiting.worthSaying(nil)
 			state.lastCycle.Store(time.Now().UnixMilli())
 			state.note(&state.cycleError, "")
 		}
-		if *once {
+		if cmd.once {
 			return nil
 		}
 		select {

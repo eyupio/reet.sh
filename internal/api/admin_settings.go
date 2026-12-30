@@ -100,7 +100,7 @@ func (s *server) adminSettings(w http.ResponseWriter, r *http.Request) {
 		PruneDays        *int    `json:"pruneServerEnvironmentsDays"`
 		InstanceName     *string `json:"instanceName"`
 	}
-	if !decode(w, r, &in) {
+	if !decodeLenientJSON(w, r, &in) {
 		return
 	}
 	// Checked before anything is saved: a refused save changes nothing.

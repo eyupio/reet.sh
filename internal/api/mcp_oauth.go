@@ -130,7 +130,7 @@ func (s *server) oauthRegister(w http.ResponseWriter, r *http.Request) {
 		GrantTypes    []string `json:"grant_types"`
 		ResponseTypes []string `json:"response_types"`
 	}
-	if !decode(w, r, &in) {
+	if !decodeLenientJSON(w, r, &in) {
 		return
 	}
 	if in.Method != "" && in.Method != "none" {
@@ -260,7 +260,7 @@ func (s *server) oauthConsent(w http.ResponseWriter, r *http.Request) {
 		Approve bool   `json:"approve"`
 		Scope   string `json:"scope"`
 	}
-	if !decode(w, r, &in) {
+	if !decodeLenientJSON(w, r, &in) {
 		return
 	}
 	if len(in.Query) > 8192 {

@@ -1421,12 +1421,80 @@ func agentVM(args []string, out io.Writer, version string, next bool) error {
 		}
 		return runVMBridge(ctx, args[1:])
 	}
+	cmd, err := parseVMCommand(args, out)
+	if err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			return nil
+		}
+		return err
+	}
+	if cmd == nil {
+		return nil
+	}
+	path := cmd.path
+	handled, live, replaced, err := applyVMLocalCommand(cmd, path, out)
+	if err != nil || handled {
+		return err
+	}
+	c, err := loadAgentConfig(path)
+	if err != nil {
+		return err
+	}
+	h, err := vmHostFor(c)
+	if err != nil {
+		return err
+	}
+	on := c.VMs != nil && c.VMs.On
+	refuseLocked := vmRefuseLocked(path)
+	switch cmd.mode {
+	case "status":
+		return printVMStatus(c, h, path, out, next)
+	case "on", "off", "only", "limits", "allow", "fence", "signin":
+		return printVMChange(cmd, c, h, path, out, version, next, live, replaced)
+	case "prepare":
+		return runVMCommandPrepare(cmd, c, h, path, out, next)
+	case "start":
+		return runVMCommandStart(cmd, c, h, path, out, version, on, refuseLocked)
+	case "stop":
+		if err := h.Stop(cmd.name, vmStopGrace); err != nil {
+			return err
+		}
+		fmt.Fprintf(out, "Stopped %s. Its disk is kept.\n", cmd.name)
+	case "destroy":
+		if !cmd.confirm {
+			return errors.New("destroy deletes the VM's disk and whatever on it exists nowhere else; add --confirm")
+		}
+		if err := h.Destroy(cmd.name); err != nil {
+			return err
+		}
+		fmt.Fprintf(out, "Destroyed %s.\n", cmd.name)
+	}
+	return nil
+}
+
+type vmCommand struct {
+	mode, verb, name             string
+	config, setup, image         string
+	confirm, unfencedOnce, plain bool
+	given                        vmhost.Limits
+	to                           repeated
+	projectCap                   int
+	agents                       repeated
+	set                          map[string]bool
+	limitGiven, prepareGiven     bool
+	capGiven                     bool
+	path                         string
+}
+
+func parseVMCommand(args []string, out io.Writer) (*vmCommand, error) {
+	usage := errors.New("usage: " + agentVMUsage)
+	cmd := &vmCommand{mode: args[0], set: map[string]bool{}}
 	mode, verb, name, rest := args[0], "", "", args[1:]
 	switch mode {
 	case "status", "on", "off", "limits", "prepare":
 	case "only":
 		if len(rest) == 0 || (rest[0] != "on" && rest[0] != "off") {
-			return usage
+			return nil, usage
 		}
 		verb, rest = rest[0], rest[1:]
 	case "signin":
@@ -1435,12 +1503,12 @@ func agentVM(args []string, out io.Writer, version string, next bool) error {
 			break
 		}
 		if len(rest) < 2 || (rest[0] != "set" && rest[0] != "remove") || strings.HasPrefix(rest[1], "-") {
-			return usage
+			return nil, usage
 		}
 		verb, name, rest = rest[0], rest[1], rest[2:]
 	case "fence":
 		if len(rest) == 0 || (rest[0] != "on" && rest[0] != "off") {
-			return usage
+			return nil, usage
 		}
 		verb, rest = rest[0], rest[1:]
 	case "allow":
@@ -1452,121 +1520,126 @@ func agentVM(args []string, out io.Writer, version string, next bool) error {
 		}
 	case "start", "stop", "destroy":
 		if len(rest) == 0 || strings.HasPrefix(rest[0], "-") {
-			return usage
+			return nil, usage
 		}
 		name, rest = rest[0], rest[1:]
 	default:
 		// A near miss gets its correction, not the whole usage.
 		for _, known := range []string{"status", "on", "off", "only", "limits", "prepare", "setup", "signin", "fence", "allow", "start", "stop", "destroy"} {
 			if mode != "" && (strings.HasPrefix(known, mode) || strings.HasPrefix(mode, known)) {
-				return fmt.Errorf("reet agent vm has no %q. Did you mean %s? reet agent vm help lists every command.", mode, known)
+				return nil, fmt.Errorf("reet agent vm has no %q. Did you mean %s? reet agent vm help lists every command.", mode, known)
 			}
 		}
-		return fmt.Errorf("reet agent vm has no %q. reet agent vm help lists every command.", mode)
+		return nil, fmt.Errorf("reet agent vm has no %q. reet agent vm help lists every command.", mode)
 	}
+	cmd.mode, cmd.verb, cmd.name = mode, verb, name
 	f := flag.NewFlagSet("agent vm "+mode, flag.ContinueOnError)
 	f.SetOutput(out)
 	config := f.String("config", agentConfigPath(), "private machine enrolment file")
 	confirm := f.Bool("confirm", false, "with destroy: delete the VM's disk")
 	unfencedOnce := f.Bool("unfenced-once", false, "with start: start a VM unfenced this once, with the real sign-ins")
-	var given vmhost.Limits
-	f.IntVar(&given.MaxVMs, "vms", 0, "with limits: VMs running at once (1–16)")
-	f.IntVar(&given.CPUs, "cpus", 0, "with limits: CPUs for each VM (1–32)")
-	f.IntVar(&given.MemoryMiB, "memory-mib", 0, "with limits: memory for each VM, in MiB (512–65536)")
-	f.IntVar(&given.DiskGiB, "disk-gib", 0, "with limits: the most a new VM's disk can grow to, in GiB (5–500)")
-	var to repeated
-	f.Var(&to, "to", "with signin set: a host a key may be swapped for its real value at, as host[:port][/path][?header=NAME&query=NAME]; may repeat")
+	f.IntVar(&cmd.given.MaxVMs, "vms", 0, "with limits: VMs running at once (1–16)")
+	f.IntVar(&cmd.given.CPUs, "cpus", 0, "with limits: CPUs for each VM (1–32)")
+	f.IntVar(&cmd.given.MemoryMiB, "memory-mib", 0, "with limits: memory for each VM, in MiB (512–65536)")
+	f.IntVar(&cmd.given.DiskGiB, "disk-gib", 0, "with limits: the most a new VM's disk can grow to, in GiB (5–500)")
+	f.Var(&cmd.to, "to", "with signin set: a host a key may be swapped for its real value at, as host[:port][/path][?header=NAME&query=NAME]; may repeat")
 	plain := f.Bool("plain", false, "with signin set: hand the value as it is, with no stand-in")
 	projectCap := f.Int("project-cap", 0, "with allow: the most hosts a project may add (0 is the default, 20)")
-	var agents repeated
-	f.Var(&agents, "agent", "with prepare: an agent to install, in place of this machine's")
+	f.Var(&cmd.agents, "agent", "with prepare: an agent to install, in place of this machine's")
 	setup := f.String("setup", "", "with prepare: a script run in the template as its user, to install anything else")
 	image := f.String("image", "", "with prepare: a stock cloud image on this machine, used as it is instead of the one reet fetches")
 	if err := f.Parse(rest); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
-			return nil
+			return nil, nil
 		}
-		return err
+		return nil, err
 	}
-	set := map[string]bool{}
-	f.Visit(func(v *flag.Flag) { set[v.Name] = true })
-	limitGiven := set["vms"] || set["cpus"] || set["memory-mib"] || set["disk-gib"]
-	prepareGiven := set["agent"] || set["setup"] || set["image"]
-	capGiven := set["project-cap"]
+	cmd.confirm, cmd.unfencedOnce, cmd.plain = *confirm, *unfencedOnce, *plain
+	cmd.projectCap, cmd.setup, cmd.image = *projectCap, *setup, *image
+	f.Visit(func(v *flag.Flag) { cmd.set[v.Name] = true })
+	cmd.limitGiven = cmd.set["vms"] || cmd.set["cpus"] || cmd.set["memory-mib"] || cmd.set["disk-gib"]
+	cmd.prepareGiven = cmd.set["agent"] || cmd.set["setup"] || cmd.set["image"]
+	cmd.capGiven = cmd.set["project-cap"]
+	set := cmd.set
 	if (set["to"] || set["plain"]) && !(mode == "signin" && verb == "set") || (set["to"] && set["plain"]) ||
-		capGiven && (mode != "allow" || verb != "") || mode == "allow" && verb == "" && !capGiven {
-		return usage
+		cmd.capGiven && (mode != "allow" || verb != "") || mode == "allow" && verb == "" && !cmd.capGiven {
+		return nil, usage
 	}
-	if f.NArg() != 0 || (set["confirm"] && mode != "destroy") || (set["unfenced-once"] && mode != "start") || (limitGiven && mode != "limits") || (prepareGiven && mode != "prepare") {
-		return usage
+	if f.NArg() != 0 || (set["confirm"] && mode != "destroy") || (set["unfenced-once"] && mode != "start") || (cmd.limitGiven && mode != "limits") || (cmd.prepareGiven && mode != "prepare") {
+		return nil, usage
 	}
-	for _, agent := range agents {
+	for _, agent := range cmd.agents {
 		if !vmInstallable(agent) {
-			return fmt.Errorf("reet cannot install %s in a VM; it installs %s. Install anything else with --setup FILE.", agent, vmAgentIDs())
+			return nil, fmt.Errorf("reet cannot install %s in a VM; it installs %s. Install anything else with --setup FILE.", agent, vmAgentIDs())
 		}
 	}
 	if set["setup"] {
-		if err := vmFile("setup", *setup, vmSetupLimit); err != nil {
-			return err
+		if err := vmFile("setup", cmd.setup, vmSetupLimit); err != nil {
+			return nil, err
 		}
 	}
 	if set["image"] {
-		if err := vmFile("image", *image, 0); err != nil {
-			return err
+		if err := vmFile("image", cmd.image, 0); err != nil {
+			return nil, err
 		}
 	}
 	path, err := filepath.Abs(*config)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	live := false     // the Claude sign-in made here is what signin remove takes away
-	replaced := false // signin set changed a value VMs may be running with
+	cmd.path = path
+	return cmd, nil
+}
+
+func applyVMLocalCommand(cmd *vmCommand, path string, out io.Writer) (handled, live, replaced bool, err error) {
+	mode, verb, name := cmd.mode, cmd.verb, cmd.name
 	switch mode {
 	case "signin":
 		if verb == "claude" {
-			return vmClaudeSignIn(path, out)
+			return true, false, false, vmClaudeSignIn(path, out)
 		}
 		// The name first: a value is not asked for under a name that cannot be kept,
 		// and what is no name (NAME=value, typed by mistake) is never repeated.
 		if err := vmhost.ValidSignIn(name, "x"); err != nil {
-			return err
+			return false, false, false, err
 		}
 		if verb == "set" && strings.HasPrefix(name, "REET_") {
-			return fmt.Errorf("Names starting REET_ are reserved for reet's own values. Choose another name for %s.", name)
+			return false, false, false, fmt.Errorf("Names starting REET_ are reserved for reet's own values. Choose another name for %s.", name)
 		}
-		for _, r := range to {
+		for _, r := range cmd.to {
 			if _, err := vmegress.ParseRoute(r); err != nil {
-				return err
+				return false, false, false, err
 			}
 		}
-		if verb == "set" && !*plain && len(to) == 0 {
+		if verb == "set" && !cmd.plain && len(cmd.to) == 0 {
 			// A fenced machine never has a key with no route.
 			if c, err := loadAgentConfig(path); err == nil && c.VMs != nil && c.VMs.Fence &&
 				!c.VMs.isPlain(name) && len(c.VMs.routesOf(name)) == 0 {
-				return fmt.Errorf("%s has no route. Give it one with reet agent vm signin set %s --to HOST, or --plain.", name, name)
+				return false, false, false, fmt.Errorf("%s has no route. Give it one with reet agent vm signin set %s --to HOST, or --plain.", name, name)
 			}
 		}
 		// Its proxy reads this one on each request, so unlike the others it goes from running VMs too.
 		live = verb == "remove" && otherClaudeSignIn[name] != "" && vmClaudeSignedIn(path)
 		value, fromGH := "", false
+		var setupErr error
 		if verb == "set" {
 			if value, fromGH, err = vmSecret(name, out); err != nil {
-				return err
+				return false, false, false, err
 			}
 			if err := vmhost.ValidSignIn(name, value); err != nil {
-				return err
+				return false, false, false, err
 			}
 			if what, want := misnamedAnthropic(name, value); want != "" {
-				return fmt.Errorf("That value is %s, which Claude Code reads from %s. Hand it with reet agent vm signin set %s. Nothing was kept.", what, want, want)
+				return false, false, false, fmt.Errorf("That value is %s, which Claude Code reads from %s. Hand it with reet agent vm signin set %s. Nothing was kept.", what, want, want)
 			}
 			// Kept, it would stop every VM on a fenced machine from starting.
-			if c, err := loadAgentConfig(path); err == nil && c.VMs != nil && c.VMs.Fence && !*plain && (len(to) > 0 || !c.VMs.isPlain(name)) {
+			if c, err := loadAgentConfig(path); err == nil && c.VMs != nil && c.VMs.Fence && !cmd.plain && (len(cmd.to) > 0 || !c.VMs.isPlain(name)) {
 				if err := vmegress.CanFake(value); err != nil {
-					return fmt.Errorf("%s cannot be swapped for a stand-in, which a fenced VM needs: %v. Nothing was kept. reet agent vm signin set %s --plain hands it as it is.", name, err, name)
+					return false, false, false, fmt.Errorf("%s cannot be swapped for a stand-in, which a fenced VM needs: %v. Nothing was kept. reet agent vm signin set %s --plain hands it as it is.", name, err, name)
 				}
 			}
 		}
-		if err := editAgentConfig(path, func(s *agentConfig) error {
+		if setupErr = editAgentConfig(path, func(s *agentConfig) error {
 			if s.VMs == nil {
 				s.VMs = &vmSettings{}
 			}
@@ -1588,7 +1661,7 @@ func agentVM(args []string, out io.Writer, version string, next bool) error {
 					s.VMs.SignIns = map[string]string{}
 				}
 				was := s.VMs.routesOf(name)
-				replaced = s.VMs.SignIns[name] != "" && (len(to) == 0 || slices.Equal(to, was))
+				replaced = s.VMs.SignIns[name] != "" && (len(cmd.to) == 0 || slices.Equal(cmd.to, was))
 				s.VMs.SignIns[name] = value
 				if name == "GH_TOKEN" {
 					s.VMs.GHLogin = fromGH
@@ -1602,14 +1675,14 @@ func agentVM(args []string, out io.Writer, version string, next bool) error {
 						fmt.Fprintf(out, "%s is no longer handed to VMs: Claude Code in a VM is signed in one way at a time.\n", other)
 					}
 				}
-				if len(to) > 0 {
+				if len(cmd.to) > 0 {
 					if s.VMs.Routes == nil {
 						s.VMs.Routes = map[string][]string{}
 					}
-					s.VMs.Routes[name] = slices.Clone(to)
+					s.VMs.Routes[name] = slices.Clone(cmd.to)
 					delete(s.VMs.Plain, name)
 				}
-				if *plain {
+				if cmd.plain {
 					if s.VMs.Plain == nil {
 						s.VMs.Plain = map[string]bool{}
 					}
@@ -1618,41 +1691,41 @@ func agentVM(args []string, out io.Writer, version string, next bool) error {
 				}
 			}
 			return nil
-		}); err != nil {
-			return err
+		}); setupErr != nil {
+			return false, false, false, setupErr
 		}
 		if otherClaudeSignIn[name] != "" {
 			if err := vmClaudeSignOut(path, out); err != nil {
-				return err
+				return false, false, false, err
 			}
 		}
 	case "fence":
 		if verb == "on" {
 			if err := vmFenceOn(path, out); err != nil {
-				return err
+				return false, false, false, err
 			}
 		} else if err := vmFenceOff(path); err != nil {
-			return err
+			return false, false, false, err
 		}
 	case "allow":
 		if verb == "list" {
 			c, err := loadAgentConfig(path)
 			if err != nil {
-				return err
+				return false, false, false, err
 			}
 			if c.VMs != nil {
 				for _, a := range c.VMs.Allow {
 					fmt.Fprintln(out, a)
 				}
 			}
-			return nil
+			return true, false, false, nil
 		}
-		if err := vmAllow(path, verb, name, *projectCap, capGiven); err != nil {
-			return err
+		if err := vmAllow(path, verb, name, cmd.projectCap, cmd.capGiven); err != nil {
+			return false, false, false, err
 		}
 	case "on", "off":
 		if err := vmSetOn(path, mode == "on"); err != nil {
-			return err
+			return false, false, false, err
 		}
 	case "only":
 		if err := editAgentConfig(path, func(s *agentConfig) error {
@@ -1665,86 +1738,85 @@ func agentVM(args []string, out io.Writer, version string, next bool) error {
 			s.VMs.Only = verb == "on"
 			return nil
 		}); err != nil {
-			return err
+			return false, false, false, err
 		}
 	case "limits":
-		for flag, value := range map[string]int{"vms": given.MaxVMs, "cpus": given.CPUs, "memory-mib": given.MemoryMiB, "disk-gib": given.DiskGiB} {
-			if set[flag] && value == 0 { // stored, a zero would quietly mean the default
-				return fmt.Errorf("--%s 0 is not a limit; leave the flag out to keep the limit as it is", flag)
+		for flag, value := range map[string]int{"vms": cmd.given.MaxVMs, "cpus": cmd.given.CPUs, "memory-mib": cmd.given.MemoryMiB, "disk-gib": cmd.given.DiskGiB} {
+			if cmd.set[flag] && value == 0 { // stored, a zero would quietly mean the default
+				return false, false, false, fmt.Errorf("--%s 0 is not a limit; leave the flag out to keep the limit as it is", flag)
 			}
 		}
-		if err := vmSetLimits(path, given); err != nil {
-			return err
+		if err := vmSetLimits(path, cmd.given); err != nil {
+			return false, false, false, err
 		}
 	}
-	c, err := loadAgentConfig(path)
-	if err != nil {
-		return err
-	}
-	h, err := vmHostFor(c)
-	if err != nil {
-		return err
-	}
+	return false, live, replaced, nil
+}
+
+func printVMStatus(c agentConfig, h *vmhost.Host, path string, out io.Writer, next bool) error {
 	on := c.VMs != nil && c.VMs.On
-	refuseLocked := vmRefuseLocked(path)
+	fmt.Fprintf(out, "VMs on this machine: %s\n", onOff(on))
+	if c.VMs != nil && c.VMs.Only {
+		fmt.Fprintln(out, "VM only: on")
+	}
+	missing := vmCheck(h, c, true)
+	printVMCheck(out, missing)
+	fmt.Fprintln(out, vmLimitsLine(c.VMs.limits()))
+	if on {
+		vmFenceStatus(out, c.VMs)
+	}
+	if info, err := os.Stat(h.Template()); err == nil {
+		fmt.Fprintf(out, "Template: made %s%s\n", info.ModTime().Local().Format("2006-01-02 15:04"), vmTemplateHas(c.VMs, vmReetVersion()))
+	}
+	handed := "none"
+	names := vmHandedNames(path, c.VMs)
+	for i, name := range names {
+		_, given := c.VMs.SignIns[name]
+		switch {
+		case !given:
+			names[i] += " (signed in here)"
+		case name == "GH_TOKEN" && c.VMs.GHLogin:
+			names[i] += " (this machine's gh sign-in)"
+		}
+	}
+	if len(names) > 0 {
+		handed = strings.Join(names, ", ")
+	}
+	fmt.Fprintf(out, "Sign-ins handed to each VM: %s\n", handed)
+	if c.VMs != nil && !c.VMs.Fence && vmClaudeSignedIn(path) {
+		fmt.Fprintln(out, vmClaudeUnfenced)
+	}
+	if c.VMs != nil && c.VMs.GHLogin && vmGHToken() == "" {
+		fmt.Fprintln(out, "gh gives no sign-in on this machine now, so each VM is handed the token it gave before. gh auth login signs in again.")
+	}
+	vms, err := h.List()
+	if err != nil {
+		return err
+	}
+	for _, vm := range vms {
+		state := "stopped"
+		if vm.Running {
+			state = "running since " + vm.StartedAt.Local().Format("2006-01-02 15:04")
+		}
+		fmt.Fprintf(out, "%s  %s  %d MiB\n", vm.Name, state, vm.DiskBytes>>20)
+		if vm.Running {
+			if h.Stuck(vm.Name) {
+				fmt.Fprintln(out, "  ! paused: this machine's disk could not take what it wrote. Free some room, then stop it and start it again.")
+			}
+			for _, k := range vmRefusedKeys(filepath.Join(h.Dir, vm.Name)) {
+				fmt.Fprintf(out, "  ! %s refused %s (%d, %s)\n", k.Host, k.Key, k.Status, k.At.Local().Format("2006-01-02 15:04"))
+			}
+		}
+	}
+	if next {
+		vmNext(out, path, c, missing)
+	}
+	return nil
+}
+
+func printVMChange(cmd *vmCommand, c agentConfig, h *vmhost.Host, path string, out io.Writer, version string, next, live, replaced bool) error {
+	mode, verb, name := cmd.mode, cmd.verb, cmd.name
 	switch mode {
-	case "status":
-		fmt.Fprintf(out, "VMs on this machine: %s\n", onOff(on))
-		if c.VMs != nil && c.VMs.Only {
-			fmt.Fprintln(out, "VM only: on")
-		}
-		missing := vmCheck(h, c, true)
-		printVMCheck(out, missing)
-		fmt.Fprintln(out, vmLimitsLine(c.VMs.limits()))
-		if on {
-			vmFenceStatus(out, c.VMs)
-		}
-		if info, err := os.Stat(h.Template()); err == nil {
-			fmt.Fprintf(out, "Template: made %s%s\n", info.ModTime().Local().Format("2006-01-02 15:04"), vmTemplateHas(c.VMs, vmReetVersion()))
-		}
-		handed := "none"
-		names := vmHandedNames(path, c.VMs)
-		for i, name := range names {
-			_, given := c.VMs.SignIns[name]
-			switch {
-			case !given:
-				names[i] += " (signed in here)"
-			case name == "GH_TOKEN" && c.VMs.GHLogin:
-				names[i] += " (this machine's gh sign-in)"
-			}
-		}
-		if len(names) > 0 {
-			handed = strings.Join(names, ", ")
-		}
-		fmt.Fprintf(out, "Sign-ins handed to each VM: %s\n", handed)
-		if c.VMs != nil && !c.VMs.Fence && vmClaudeSignedIn(path) {
-			fmt.Fprintln(out, vmClaudeUnfenced)
-		}
-		if c.VMs != nil && c.VMs.GHLogin && vmGHToken() == "" {
-			fmt.Fprintln(out, "gh gives no sign-in on this machine now, so each VM is handed the token it gave before. gh auth login signs in again.")
-		}
-		vms, err := h.List()
-		if err != nil {
-			return err
-		}
-		for _, vm := range vms {
-			state := "stopped"
-			if vm.Running {
-				state = "running since " + vm.StartedAt.Local().Format("2006-01-02 15:04")
-			}
-			fmt.Fprintf(out, "%s  %s  %d MiB\n", vm.Name, state, vm.DiskBytes>>20)
-			if vm.Running {
-				if h.Stuck(vm.Name) {
-					fmt.Fprintln(out, "  ! paused: this machine's disk could not take what it wrote. Free some room, then stop it and start it again.")
-				}
-				for _, k := range vmRefusedKeys(filepath.Join(h.Dir, vm.Name)) {
-					fmt.Fprintf(out, "  ! %s refused %s (%d, %s)\n", k.Host, k.Key, k.Status, k.At.Local().Format("2006-01-02 15:04"))
-				}
-			}
-		}
-		if next {
-			vmNext(out, path, c, missing)
-		}
 	case "on":
 		fmt.Fprintf(out, "VMs are on for %s.\n", c.Host)
 		missing := vmCheck(h, c, true)
@@ -1767,12 +1839,12 @@ func agentVM(args []string, out io.Writer, version string, next bool) error {
 		}
 	case "limits":
 		fmt.Fprintln(out, vmLimitsLine(c.VMs.limits()))
-		if limitGiven {
+		if cmd.limitGiven {
 			fmt.Fprintln(out, "A VM takes its CPUs and memory from them each time it starts, and its disk size when it is made. Running VMs keep what they have.")
 		}
 	case "allow":
 		switch {
-		case capGiven:
+		case cmd.capGiven:
 			fmt.Fprintln(out, "Kept. Projects cannot add hosts of their own yet, so it changes nothing for now.")
 		case verb == "add":
 			fmt.Fprintf(out, "VMs started from now on may reach %s. Running VMs keep the list they started with.\n", name)
@@ -1808,178 +1880,176 @@ func agentVM(args []string, out io.Writer, version string, next bool) error {
 		} else {
 			fmt.Fprintf(out, "%s is no longer handed to VMs. VMs that are running keep it until they stop.\n", name)
 		}
-	case "prepare":
-		// Now, before anything is fetched, and again when the build VM is
-		// about to boot: the fetch and the copy take minutes.
-		if err := refuseLocked(); err != nil {
-			return err
-		}
-		h.Refuse = refuseLocked
-		if missing := vmCheck(h, c, false); len(missing) > 0 {
-			return errors.New("This machine cannot make a template yet. " + strings.Join(missing, " "))
-		}
-		o := vmhost.PrepareOptions{Image: *image, Packages: vmPackages, Progress: out}
-		if o.Reet, err = os.Executable(); err != nil {
-			return err
-		}
-		// With no --agent, the agents this machine has, and those the template has already: none is taken away.
-		if !set["agent"] {
-			agents = repeated(vmMachineAgents())
-			for _, a := range vmTemplateAgents(c.VMs) {
-				if !slices.Contains(agents, a) {
-					agents = append(agents, a)
-				}
+	}
+	return nil
+}
+
+func runVMCommandPrepare(cmd *vmCommand, c agentConfig, h *vmhost.Host, path string, out io.Writer, next bool) error {
+	refuseLocked := vmRefuseLocked(path)
+	// Now, before anything is fetched, and again when the build VM is
+	// about to boot: the fetch and the copy take minutes.
+	if err := refuseLocked(); err != nil {
+		return err
+	}
+	h.Refuse = refuseLocked
+	if missing := vmCheck(h, c, false); len(missing) > 0 {
+		return errors.New("This machine cannot make a template yet. " + strings.Join(missing, " "))
+	}
+	o := vmhost.PrepareOptions{Image: cmd.image, Packages: vmPackages, Progress: out}
+	var err error
+	if o.Reet, err = os.Executable(); err != nil {
+		return err
+	}
+	agents := cmd.agents
+	// With no --agent, the agents this machine has, and those the template has already: none is taken away.
+	if !cmd.set["agent"] {
+		agents = repeated(vmMachineAgents())
+		for _, a := range vmTemplateAgents(c.VMs) {
+			if !slices.Contains(agents, a) {
+				agents = append(agents, a)
 			}
 		}
-		o.Setup = append(o.Setup, vmAgentScripts(agents)...)
-		if len(agents) > 0 {
-			fmt.Fprintf(out, "Installing %s in it.\n", vmAgentNames(vmInOrder(agents)))
-		}
-		if set["setup"] {
-			script, err := os.ReadFile(*setup)
-			if err != nil {
-				return err
-			}
-			o.Setup = append(o.Setup, script)
-		}
-		// Ctrl-C, a closed terminal and a stop all end the build VM with the command.
-		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGHUP, syscall.SIGTERM)
-		defer stop()
-		if !set["image"] {
-			fmt.Fprintln(out, "Fetching the stock image.")
-			arriving := &vmDownload{out: out, total: vmhost.StockImage.Size, inPlace: cliui.Terminal(out) && os.Getenv("TERM") != "dumb"}
-			o.Image, err = vmFetchImage(ctx, h.Dir, vmhost.StockImage, arriving)
-			arriving.end()
-			if err != nil {
-				return err
-			}
-		}
-		fmt.Fprintln(out, "Starting the build VM. This takes several minutes.")
-		// Read before the build copies the binary: one an update puts in place meanwhile is not what the template holds.
-		reet := vmReetVersion()
-		if err := vmPrepare(ctx, h, o); err != nil {
-			return err
-		}
-		fmt.Fprintln(out, "The template is ready. VMs started from now on are made from it.")
-		// What reet put in it is kept, so that status and the set-up can say.
-		if err := editAgentConfig(path, func(s *agentConfig) error {
-			if s.VMs == nil {
-				s.VMs = &vmSettings{}
-			}
-			// It has the bridge and reet-work.service.
-			s.VMs.TemplateAgent, s.VMs.TemplateFenceable, s.VMs.TemplateCopies = "none", true, true
-			s.VMs.TemplateSetup, s.VMs.TemplateImage, s.VMs.TemplateReet = set["setup"], new(set["image"]), reet
-			s.VMs.TemplateAgents = vmInOrder(agents)
-			if slices.Contains(agents, "claude") {
-				s.VMs.TemplateAgent = "claude"
-			}
-			return nil
-		}); err != nil {
-			return err
-		}
-		if c, err = loadAgentConfig(path); err != nil {
-			return err
-		}
-		if next {
-			vmNext(out, path, c, vmCheck(h, c, true))
-		}
-	case "start":
-		if !on {
-			return errors.New("VMs are off on this machine. Turn them on with reet agent vm on.")
-		}
-		if missing := vmCheck(h, c, true); len(missing) > 0 {
-			return errors.New("This machine cannot host VMs yet. " + strings.Join(missing, " "))
-		}
-		// Asked when the start has its turn, not now: a lock taken while it
-		// waited behind another start or a destroy, or a bring, still refuses it.
-		h.Refuse = func() error {
-			if _, err := os.Lstat(vmBringing(h, name)); err == nil {
-				return fmt.Errorf("%s is bringing its work back to its folder. Start it once that has finished.", name)
-			}
-			return refuseLocked()
-		}
-		made := true // a VM started again is enrolled already, or was told why not
-		if vms, err := h.List(); err == nil {
-			for _, vm := range vms {
-				made = made && vm.Name != name
-			}
-		}
-		values, err := vmStart(context.Background(), path, version, c, h, name, *unfencedOnce, vmhost.StartOptions{})
-		if errors.Is(err, vmhost.ErrNotFenceable) && !made {
-			return errors.New(vmNotFenceable(name))
-		}
+	}
+	o.Setup = append(o.Setup, vmAgentScripts(agents)...)
+	if len(agents) > 0 {
+		fmt.Fprintf(out, "Installing %s in it.\n", vmAgentNames(vmInOrder(agents)))
+	}
+	if cmd.set["setup"] {
+		script, err := os.ReadFile(cmd.setup)
 		if err != nil {
 			return err
 		}
-		if *unfencedOnce {
-			fmt.Fprintf(out, "Started %s unfenced, this once.\n", name)
-			if vmClaudeSignedIn(path) {
-				fmt.Fprintln(out, vmClaudeUnfenced)
-			}
-		} else {
-			fmt.Fprintf(out, "Started %s.\n", name)
-		}
-		names, _ := c.VMs.signIns()
-		if _, ok := values[claudeLoginName]; ok && !slices.Contains(names, claudeLoginName) {
-			names = append(names, claudeLoginName)
-		}
-		// The VM runs either way: a guest that does not answer, and an owner
-		// who stops waiting, leave it as it is.
-		stopped, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGHUP, syscall.SIGTERM)
-		limited, cancel := context.WithTimeout(stopped, vmSignInWait)
-		// The controller is asked for a code only when the guest asks to enrol:
-		// a VM started again is enrolled already, and spends none.
-		var enrolledAs atomic.Pointer[string] // the asking can outlive the wait by a moment
-		served, err := vmServe(limited, h, name, values, vmEnrolment(limited, c, name, version, &enrolledAs))
-		interrupted := stopped.Err() != nil // read before stop, which ends it too
-		cancel()
-		stop()
-		switch as := enrolledAs.Load(); {
-		case served.Refused != nil:
-			fmt.Fprintf(out, "%s was not enrolled: %v\n", name, served.Refused)
-		case served.Enrolled && served.Unfinished && as != nil:
-			fmt.Fprintf(out, "%s is enrolled as %s, and did not finish setting itself up: its agent may not be running. Its console says why: %s\n", name, *as, filepath.Join(h.Dir, name, "console.log"))
-		case served.Enrolled && as != nil:
-			fmt.Fprintf(out, "%s is enrolled as %s.\n", name, *as)
-		case as != nil:
-			fmt.Fprintf(out, "%s was handed an enrolment and did not enrol. Its console says why: %s\n", name, filepath.Join(h.Dir, name, "console.log"))
-		case made && err == nil && !served.Asked:
-			// It answered and asked for nothing: the sign-in unit of a template that cannot enrol.
-			fmt.Fprintf(out, "%s did not ask to enrol, so reet will not list it. Its template was made before this reet could enrol VMs; reet agent vm prepare makes a new one.\n", name)
-		}
-		without := ""
-		if len(names) > 0 {
-			without = " without its sign-ins"
-		}
-		switch {
-		case err == nil && len(names) > 0:
-			fmt.Fprintf(out, "Handed over: %s.\n", strings.Join(names, ", "))
-		case err == nil:
-		case interrupted:
-			fmt.Fprintf(out, "Stopped waiting. %s is running%s.\n", name, without)
-		case errors.Is(err, context.DeadlineExceeded) && len(names) > 0:
-			fmt.Fprintf(out, "%s did not take its sign-ins in %s. It is running without them; was its template made before this reet?\n", name, vmSignInWait)
-		case errors.Is(err, context.DeadlineExceeded) && !served.Asked:
-			fmt.Fprintf(out, "%s did not answer in %s. It is running, not enrolled; was its template made before this reet?\n", name, vmSignInWait)
-		case errors.Is(err, context.DeadlineExceeded):
-		case len(names) > 0:
-			fmt.Fprintf(out, "%s was not handed its sign-ins: %v. It is running without them.\n", name, err)
-		default:
-			fmt.Fprintf(out, "%s stopped answering: %v. It is running.\n", name, err)
-		}
-	case "stop":
-		if err := h.Stop(name, vmStopGrace); err != nil {
+		o.Setup = append(o.Setup, script)
+	}
+	// Ctrl-C, a closed terminal and a stop all end the build VM with the command.
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGHUP, syscall.SIGTERM)
+	defer stop()
+	if !cmd.set["image"] {
+		fmt.Fprintln(out, "Fetching the stock image.")
+		arriving := &vmDownload{out: out, total: vmhost.StockImage.Size, inPlace: cliui.Terminal(out) && os.Getenv("TERM") != "dumb"}
+		o.Image, err = vmFetchImage(ctx, h.Dir, vmhost.StockImage, arriving)
+		arriving.end()
+		if err != nil {
 			return err
 		}
-		fmt.Fprintf(out, "Stopped %s. Its disk is kept.\n", name)
-	case "destroy":
-		if !*confirm {
-			return errors.New("destroy deletes the VM's disk and whatever on it exists nowhere else; add --confirm")
+	}
+	fmt.Fprintln(out, "Starting the build VM. This takes several minutes.")
+	// Read before the build copies the binary: one an update puts in place meanwhile is not what the template holds.
+	reet := vmReetVersion()
+	if err := vmPrepare(ctx, h, o); err != nil {
+		return err
+	}
+	fmt.Fprintln(out, "The template is ready. VMs started from now on are made from it.")
+	// What reet put in it is kept, so that status and the set-up can say.
+	if err := editAgentConfig(path, func(s *agentConfig) error {
+		if s.VMs == nil {
+			s.VMs = &vmSettings{}
 		}
-		if err := h.Destroy(name); err != nil {
-			return err
+		// It has the bridge and reet-work.service.
+		s.VMs.TemplateAgent, s.VMs.TemplateFenceable, s.VMs.TemplateCopies = "none", true, true
+		s.VMs.TemplateSetup, s.VMs.TemplateImage, s.VMs.TemplateReet = cmd.set["setup"], new(cmd.set["image"]), reet
+		s.VMs.TemplateAgents = vmInOrder(agents)
+		if slices.Contains(agents, "claude") {
+			s.VMs.TemplateAgent = "claude"
 		}
-		fmt.Fprintf(out, "Destroyed %s.\n", name)
+		return nil
+	}); err != nil {
+		return err
+	}
+	c, err = loadAgentConfig(path)
+	if err != nil {
+		return err
+	}
+	if next {
+		vmNext(out, path, c, vmCheck(h, c, true))
+	}
+	return nil
+}
+
+func runVMCommandStart(cmd *vmCommand, c agentConfig, h *vmhost.Host, path string, out io.Writer, version string, on bool, refuseLocked func() error) error {
+	name := cmd.name
+	if !on {
+		return errors.New("VMs are off on this machine. Turn them on with reet agent vm on.")
+	}
+	if missing := vmCheck(h, c, true); len(missing) > 0 {
+		return errors.New("This machine cannot host VMs yet. " + strings.Join(missing, " "))
+	}
+	// Asked when the start has its turn, not now: a lock taken while it
+	// waited behind another start or a destroy, or a bring, still refuses it.
+	h.Refuse = func() error {
+		if _, err := os.Lstat(vmBringing(h, name)); err == nil {
+			return fmt.Errorf("%s is bringing its work back to its folder. Start it once that has finished.", name)
+		}
+		return refuseLocked()
+	}
+	made := true // a VM started again is enrolled already, or was told why not
+	if vms, err := h.List(); err == nil {
+		for _, vm := range vms {
+			made = made && vm.Name != name
+		}
+	}
+	values, err := vmStart(context.Background(), path, version, c, h, name, cmd.unfencedOnce, vmhost.StartOptions{})
+	if errors.Is(err, vmhost.ErrNotFenceable) && !made {
+		return errors.New(vmNotFenceable(name))
+	}
+	if err != nil {
+		return err
+	}
+	if cmd.unfencedOnce {
+		fmt.Fprintf(out, "Started %s unfenced, this once.\n", name)
+		if vmClaudeSignedIn(path) {
+			fmt.Fprintln(out, vmClaudeUnfenced)
+		}
+	} else {
+		fmt.Fprintf(out, "Started %s.\n", name)
+	}
+	names, _ := c.VMs.signIns()
+	if _, ok := values[claudeLoginName]; ok && !slices.Contains(names, claudeLoginName) {
+		names = append(names, claudeLoginName)
+	}
+	// The VM runs either way: a guest that does not answer, and an owner
+	// who stops waiting, leave it as it is.
+	stopped, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGHUP, syscall.SIGTERM)
+	limited, cancel := context.WithTimeout(stopped, vmSignInWait)
+	// The controller is asked for a code only when the guest asks to enrol:
+	// a VM started again is enrolled already, and spends none.
+	var enrolledAs atomic.Pointer[string] // the asking can outlive the wait by a moment
+	served, err := vmServe(limited, h, name, values, vmEnrolment(limited, c, name, version, &enrolledAs))
+	interrupted := stopped.Err() != nil // read before stop, which ends it too
+	cancel()
+	stop()
+	switch as := enrolledAs.Load(); {
+	case served.Refused != nil:
+		fmt.Fprintf(out, "%s was not enrolled: %v\n", name, served.Refused)
+	case served.Enrolled && served.Unfinished && as != nil:
+		fmt.Fprintf(out, "%s is enrolled as %s, and did not finish setting itself up: its agent may not be running. Its console says why: %s\n", name, *as, filepath.Join(h.Dir, name, "console.log"))
+	case served.Enrolled && as != nil:
+		fmt.Fprintf(out, "%s is enrolled as %s.\n", name, *as)
+	case as != nil:
+		fmt.Fprintf(out, "%s was handed an enrolment and did not enrol. Its console says why: %s\n", name, filepath.Join(h.Dir, name, "console.log"))
+	case made && err == nil && !served.Asked:
+		// It answered and asked for nothing: the sign-in unit of a template that cannot enrol.
+		fmt.Fprintf(out, "%s did not ask to enrol, so reet will not list it. Its template was made before this reet could enrol VMs; reet agent vm prepare makes a new one.\n", name)
+	}
+	without := ""
+	if len(names) > 0 {
+		without = " without its sign-ins"
+	}
+	switch {
+	case err == nil && len(names) > 0:
+		fmt.Fprintf(out, "Handed over: %s.\n", strings.Join(names, ", "))
+	case err == nil:
+	case interrupted:
+		fmt.Fprintf(out, "Stopped waiting. %s is running%s.\n", name, without)
+	case errors.Is(err, context.DeadlineExceeded) && len(names) > 0:
+		fmt.Fprintf(out, "%s did not take its sign-ins in %s. It is running without them; was its template made before this reet?\n", name, vmSignInWait)
+	case errors.Is(err, context.DeadlineExceeded) && !served.Asked:
+		fmt.Fprintf(out, "%s did not answer in %s. It is running, not enrolled; was its template made before this reet?\n", name, vmSignInWait)
+	case errors.Is(err, context.DeadlineExceeded):
+	case len(names) > 0:
+		fmt.Fprintf(out, "%s was not handed its sign-ins: %v. It is running without them.\n", name, err)
+	default:
+		fmt.Fprintf(out, "%s stopped answering: %v. It is running.\n", name, err)
 	}
 	return nil
 }

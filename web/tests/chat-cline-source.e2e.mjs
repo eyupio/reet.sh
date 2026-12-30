@@ -26,6 +26,7 @@ const { page, context, errors } = await openWorkspace(browser, {
  width: 1360, height: 900, terminalStatus: active, terminalMachines: [machine],
  routes: {
   '/api/v2/terminal/sessions': { sessions: [session] },
+  [`/api/v2/machines/${A}/models`]: { tool: 'cline', state: 'listed', models: [{ id: 'cline-pass/deepseek-v4', provider: '', name: 'DeepSeek V4' }], more: false, fetchedAt: now, checkedAt: now, sentence: '' },
   '/api/v2/profile': req => {
    if (req.method() === 'PATCH') { const body = req.postDataJSON(); patches.push(body); if ('defaultClineSource' in body) savedSource = body.defaultClineSource }
    return profile()
@@ -69,8 +70,8 @@ try {
  await source().selectOption('cline-pass')
  await expect.poll(() => changes.some(c => c.action === 'set' && c.configId === 'provider' && c.value === 'cline-pass')).toBe(true)
  await expect(source()).toHaveValue('cline-pass')
- // The model picker now offers the new source's catalogue.
- await expect(page.getByRole('button', { name: 'Model: cline-pass/deepseek-v4', exact: true })).toBeVisible()
+ // The model picker now offers the new source's catalogue, and names the model as the machine does.
+ await expect(page.getByRole('button', { name: 'Model: DeepSeek V4, cline-pass/deepseek-v4', exact: true })).toBeVisible()
 
  // Make default saves the source on the profile; pressing it again clears it.
  await page.getByRole('button', { name: 'Make default source: ClinePass', exact: true }).click()

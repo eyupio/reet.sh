@@ -3,6 +3,7 @@ package store
 import (
 	"errors"
 	"fmt"
+	"reflect"
 	"testing"
 
 	"github.com/eyupio/reet.sh/internal/terminalproto"
@@ -75,7 +76,7 @@ func TestMachineModelsListsRoundTripAndAllRows(t *testing.T) {
 	if got.State != MachineModelsListed || got.Reason != "" || got.Source != "opencode models" || got.AgentVersion != "1.19.5" || !got.More || got.FetchedAt != 1000 || got.CheckedAt != 1000 {
 		t.Fatal(got)
 	}
-	if len(got.Models) != 2 || got.Models[0] != first.Models[0] || got.Models[1] != first.Models[1] {
+	if !reflect.DeepEqual(got.Models, first.Models) {
 		t.Fatal("models round trip", got.Models)
 	}
 	all, err := s.MachineModelsAllFor(uid, "opencode")
@@ -118,7 +119,7 @@ func TestMachineModelsFailedRefreshKeepsTheLastGoodList(t *testing.T) {
 	if got.State != MachineModelsFailed || got.Reason != terminalproto.ModelsTimedOut || got.CheckedAt != 2000 {
 		t.Fatal("state not updated", got)
 	}
-	if len(got.Models) != 2 || got.Models[0] != good.Models[0] || got.Models[1] != good.Models[1] {
+	if !reflect.DeepEqual(got.Models, good.Models) {
 		t.Fatal("failed refresh replaced the last good models", got.Models)
 	}
 	if !got.More || got.Source != good.Source || got.AgentVersion != good.AgentVersion || got.FetchedAt != good.FetchedAt {
@@ -200,6 +201,22 @@ func TestMachineModelsRejectsBadInput(t *testing.T) {
 		if err := s.UpsertMachineModelsFor(uid, row); !errors.Is(err, terminalproto.ErrInvalid) {
 			t.Fatal(name, err)
 		}
+	}
+}
+
+// A row a newer reet saved with a reason this one does not know keeps its
+// list: the reason is left out, and the machine's options still read.
+func TestMachineModelsReadARowWithAReasonOfANewerReet(t *testing.T) {
+	s, uid, a, _ := terminalFixture(t)
+	if err := s.UpsertMachineModelsFor(uid, listedModelsRow(a.ID, "opencode")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.db.Exec(`UPDATE machine_agent_models SET state='failed',reason='from_a_newer_reet'`); err != nil {
+		t.Fatal(err)
+	}
+	got, ok, err := s.MachineModelsFor(uid, a.ID, "opencode")
+	if err != nil || !ok || got.State != MachineModelsFailed || got.Reason != "" || len(got.Models) == 0 {
+		t.Fatalf("%+v %v %v", got, ok, err)
 	}
 }
 

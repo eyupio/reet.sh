@@ -1,10 +1,12 @@
 <script lang="ts">
   import { onMount, untrack } from 'svelte'
   import { getGafferOutcome, listModelFavourites, recoverGafferPipeline, type GafferOutcome, type GafferOutcomeSession } from '../api'
-  import { CATALOGUE } from '../catalogue'
+  import { CATALOGUE, effortLabel } from '../catalogue'
   import GafferModelSelect from '../GafferModelSelect.svelte'
   import { stageInSentence } from '../gafferOutcome'
-  import type { MachineModels, ModelFavourite } from '../models'
+  import { modelEfforts, type ModelFavourite } from '../models'
+  import { validateModel } from '../agentLaunch'
+  import { listOf, type ModelsRead } from './launchReadiness'
   import { chatToolName, machineModels, structuredAgent, terminalFleet, type TerminalMachine } from '../terminal/api'
   import { reportedEfforts } from '../terminal/launchOptions'
   import { machineOf } from './factoryList'
@@ -24,15 +26,15 @@
   const stoppedModel = $derived(stage?.appliedModel || stage?.model || '')
   let tool = $state(untrack(() => stoppedTool)), model = $state(''), effort = $state('')
   let machine = $state<TerminalMachine | undefined>(), favourites = $state<ModelFavourite[]>([])
-  let offered = $state<Record<string, MachineModels | null>>({})
+  let offered = $state<Record<string, ModelsRead>>({})
   let busy = $state(false), error = $state('')
   const life = new AbortController()
   const tools = $derived(CATALOGUE.filter(agent =>
     agent.id === stoppedTool || structuredAgent(machine?.capabilities, agent.id) && (!record.yolo || agent.yolo) && (record.trust || agent.id !== 'antigravity')))
-  // A chat's levels as this machine reports them; one it does not report is never offered.
-  const efforts = $derived(reportedEfforts(tool, machine?.capabilities))
+  // A chat's levels as this machine reports them, for the chosen model; one it does not report is never offered.
+  const efforts = $derived(modelEfforts(reportedEfforts(tool, machine?.capabilities), listOf(offered[tool]), model.trim(), true))
   $effect(() => { if (!efforts.includes(effort)) effort = '' })
-  const ready = $derived(!!model.trim() && !(tool === stoppedTool && model.trim() === stoppedModel))
+  const ready = $derived(!!model.trim() && !validateModel(model) && !(tool === stoppedTool && model.trim() === stoppedModel))
 
   onMount(() => {
     void terminalFleet(life.signal).then(found => { machine = [...found.machines, ...found.vms].find(host => host.agentId === where) }).catch(() => {})
@@ -42,8 +44,8 @@
   $effect(() => {
     const agent = tool
     if (agent in offered) return
-    offered[agent] = null
-    void machineModels(where, agent, life.signal).then(found => { offered[agent] = found }).catch(() => {})
+    offered[agent] = 'reading'
+    void machineModels(where, agent, life.signal).then(found => { offered[agent] = found }).catch(() => { offered[agent] = null })
   })
 
   async function recover(event: SubmitEvent) {
@@ -74,7 +76,7 @@
     <label>Model<GafferModelSelect label="Replacement model" {tool} bind:value={model} machine={offered[tool] ?? null}
       {favourites} host={machine?.host ?? ''} disabled={busy} onchange={() => error = ''}/></label>
     <label>Effort<select bind:value={effort} disabled={busy || efforts.length < 2}>
-      {#each efforts as level (level)}<option value={level}>{level ? level[0].toUpperCase() + level.slice(1) : efforts.length < 2 ? 'Not offered by this agent' : 'Agent’s default effort'}</option>{/each}
+      {#each efforts as level (level)}<option value={level}>{level ? effortLabel(level) : efforts.length < 2 ? `Not offered by this ${model.trim() && reportedEfforts(tool, machine?.capabilities).length > 1 ? 'model' : 'agent'}` : 'Agent’s default effort'}</option>{/each}
     </select></label>
     {#if tool === stoppedTool && model && !ready}<p role="status">Choose a different model.</p>{/if}
     {#if error}<p class="error" role="alert">{error}</p>{/if}

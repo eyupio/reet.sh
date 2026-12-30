@@ -1,4 +1,5 @@
 import { STAGES, defaultTier, pathwayStageKey, stageLabel, type CrewTier } from '../gafferOutcome'
+import { effortWord } from '../catalogue'
 import type { GafferCrew, Pathway, PathwayAgent, PathwaySkill, PathwayStage } from '../api'
 
 // A pathway is a person's saved line of stages. These are the rules the server holds it to (internal/gaffer/pathways.go),
@@ -135,7 +136,7 @@ export function pathwayProblems(p: Pathway, shelf: PathwaySkill[] | null): { pat
 export const stageTitle = (stage: PathwayStage): string => stage.kind === CUSTOM ? stage.name ?? '' : stageLabel(stage.kind)
 /** Who does the stage: its crew tier, or the model and effort it is pinned to. */
 export function stageWho(stage: PathwayStage): string {
-  if (stage.agent) return [stage.agent.model || stage.agent.tool, stage.agent.effort].filter(Boolean).join(' · ')
+  if (stage.agent) return [stage.agent.model || stage.agent.tool, effortWord(stage.agent.effort ?? '')].filter(Boolean).join(' · ')
   return `${(stage.tier ?? defaultTier(stage.kind)).toLowerCase()} · crew`
 }
 

@@ -122,6 +122,7 @@ func TestMCPSetPipelineStageIsOfThePipelineAsItWasRead(t *testing.T) {
 func TestMCPSetPipelineStageIsRefusedWhenTheMachineCannotTakeIt(t *testing.T) {
 	t.Parallel()
 	m := newCrewMachine(t)
+	listOpenCodeModels(t, m)
 	m.s.gafferProviders.SetSessionStarter(machinesAway{outcomeStarter{m.s}, ""})
 	o := stagePipeline(t, m, "c", threeStages(), "following", 0, nil)
 	for name, c := range map[string]struct {
@@ -129,7 +130,7 @@ func TestMCPSetPipelineStageIsRefusedWhenTheMachineCannotTakeIt(t *testing.T) {
 		said string
 	}{
 		"an agent it cannot run":      {map[string]any{"agent": "cline"}, "is not an agent this project's machine can run"},
-		"a model it does not list":    {map[string]any{"model": "no-such-model"}, "is not in the machine's list for Claude Code"},
+		"a model it does not list":    {map[string]any{"agent": "opencode", "model": "no-such-model"}, "is not in the machine's list for OpenCode"},
 		"an effort it does not offer": {map[string]any{"model": "model-03", "effort": "max"}, "does not offer max effort"},
 	} {
 		_, err := m.s.executeMCPFactory(context.Background(), m.write, "reet_set_pipeline_stage", stageArgs(o, "test", c.with))

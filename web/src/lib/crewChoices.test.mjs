@@ -3,10 +3,11 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import ts from 'typescript'
 
-const compiled = ts.transpileModule(readFileSync(new URL('./crewChoices.ts', import.meta.url), 'utf8'), {
+const compile = name => ts.transpileModule(readFileSync(new URL(name, import.meta.url), 'utf8'), {
   compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 },
 }).outputText
-const c = await import(`data:text/javascript;base64,${Buffer.from(compiled).toString('base64')}`)
+const asURL = text => `data:text/javascript;base64,${Buffer.from(text).toString('base64')}`
+const c = await import(asURL(compile('./crewChoices.ts').replace("'./catalogue'", `'${asURL(compile('./catalogue.ts'))}'`)))
 
 const row = (host, state, ids, over = {}) => ({
   agentId: host, host, state, models: ids.map(id => ({ id, provider: id.includes('/') ? id.slice(0, id.indexOf('/')) : '' })),
@@ -30,7 +31,21 @@ test('the models of every machine merge into one list, each model once with its 
   assert.deepEqual(c.mergeMachineModels('opencode', [{ ...row('a', 'listed', []), models: [{ id: 'acme/four' }] }]).models, [{ id: 'acme/four', provider: 'acme' }])
   // No machine has read this agent's models: nothing to merge.
   assert.equal(c.mergeMachineModels('claude', []), null)
+  // A machine on an older reet lists the bare id: another machine's name and efforts fill it in, whichever is read first.
+  const bare = { state: 'listed', models: [{ id: 'acme/one', provider: 'acme' }] }, full = { state: 'listed', models: [{ id: 'acme/one', provider: 'acme', name: 'One', efforts: [] }] }
+  for (const rows of [[bare, full], [full, bare]]) assert.deepEqual(c.mergeMachineModels('cline', rows).models, [{ id: 'acme/one', provider: 'acme', name: 'One', efforts: [] }])
   assert.equal(c.mergeMachineModels('claude', [{ ...row('a', 'off', []), models: null }]).models.length, 0)
+})
+
+test('a model two machines list takes the efforts and billing sources of both', () => {
+  const says = (host, over) => row(host, 'listed', [], { models: [{ id: 'opus', provider: '', ...over }] })
+  const merged = (...rows) => c.mergeMachineModels('claude', rows).models[0]
+  assert.deepEqual(merged(says('studio', { name: 'Opus', efforts: ['low', 'high'], sources: ['cline'] }), says('den', { efforts: ['low', 'max', 'xhigh', 'high'], sources: ['cline', 'cline-pass'] })),
+    { id: 'opus', provider: '', name: 'Opus', efforts: ['low', 'high', 'xhigh', 'max'], sources: ['cline', 'cline-pass'] })
+  // One that takes none on this machine and some on that one takes some; one that says nothing leaves the other's word.
+  assert.deepEqual(merged(says('studio', { efforts: [] }), says('den', { efforts: ['low'] })).efforts, ['low'])
+  assert.deepEqual(merged(says('studio', {}), says('den', { efforts: ['low'], sources: ['cline'] })), { id: 'opus', provider: '', efforts: ['low'], sources: ['cline'] })
+  assert.deepEqual(merged(says('studio', {}), says('den', {})), { id: 'opus', provider: '' })
 })
 
 test('the efforts offered are every machine’s levels for the agent, low to high first, then the rest as reported', () => {
@@ -39,10 +54,7 @@ test('the efforts offered are every machine’s levels for the agent, low to hig
   assert.deepEqual(c.effortUnion([]), [])
 })
 
-test('an effort reads as a word with a capital, and an agent no machine runs says so', () => {
-  assert.equal(c.effortLabel('high'), 'High')
-  assert.equal(c.effortLabel('xhigh'), 'Xhigh')
-  assert.equal(c.effortLabel(''), '')
+test('an agent no machine runs says so', () => {
   assert.equal(c.agentOptionLabel('OpenCode', true), 'OpenCode')
   assert.equal(c.agentOptionLabel('OpenCode', false), 'OpenCode (not on your machines)')
   // Machines not read: nothing is claimed either way.
@@ -58,6 +70,9 @@ test('a tier’s effort choices come from the machines, keep a saved level they 
     options: [{ value: '', label: 'Default effort' }, { value: 'low', label: 'Low' }, { value: 'high', label: 'High' }, { value: 'medium', label: 'Medium (not offered by your machines)' }],
     disabled: false, unoffered: true,
   })
+  // The agent takes the level and the chosen model does not: the machines are not what is missing it.
+  assert.equal(c.crewEffortChoices({ offered: ['low'], agent: ['low', 'xhigh'], saved: 'xhigh' }).options.at(-1).label, 'Extra high (not offered by this model)')
+  assert.equal(c.crewEffortChoices({ offered: ['low'], agent: ['low'], saved: 'xhigh' }).options.at(-1).label, 'Extra high (not offered by your machines)')
   // No machine reports a level for this agent: nothing to choose and nothing saved.
   assert.deepEqual(c.crewEffortChoices({ offered: [], saved: '' }), { options: [{ value: '', label: 'No effort setting' }], disabled: true, unoffered: false })
   // …unless a level was saved before, which stays until it is changed.

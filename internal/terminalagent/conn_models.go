@@ -6,7 +6,6 @@ import (
 	"context"
 	"time"
 
-	"github.com/eyupio/reet.sh/internal/terminalhost"
 	"github.com/eyupio/reet.sh/internal/terminalproto"
 )
 
@@ -17,10 +16,6 @@ func (r *agentReq) handleModels(op *terminalproto.Models) error {
 	}
 	if !allowed(opts.Consent) || !allowed(opts.ModelsConsent) {
 		r.reply.Body = terminalproto.ModelsResult{Tool: op.Tool, Reason: terminalproto.ModelsOff}
-		return r.send(callCtx, r.reply)
-	}
-	if !terminalhost.ListsModels(op.Tool) {
-		r.reply.Body = terminalproto.ModelsResult{Tool: op.Tool, Reason: terminalproto.ModelsUnsupported}
 		return r.send(callCtx, r.reply)
 	}
 	if r.managerErr != nil || m == nil {
@@ -34,20 +29,31 @@ func (r *agentReq) handleModels(op *terminalproto.Models) error {
 	cached, seen := r.modelsLast[op.Tool]
 	r.modelsMu.Unlock()
 	// The floor answers the previous result instead of running the
-	// listing again, whether that result was a list or a failure. A
-	// refresh is a person asking now, so it always runs.
+	// listing again, whether that result was a list or a failure, except
+	// signed out and not installed (below). A refresh is a person asking
+	// now, so it always runs.
 	if !op.Refresh && seen && time.Since(cached.at) < modelListFloor {
 		r.reply.Body = cached.result
 		return r.send(callCtx, r.reply)
 	}
-	tool, fn := op.Tool, listModels
-	return r.aside(callCtx, r.reply, r.modelsSlot, &modelsRunning, modelsAnswerAfter,
+	tool, fn, detail := op.Tool, listModels, r.features.Has(terminalproto.ModelsDetailFeature)
+	return r.aside(callCtx, r.reply, r.modelsSlots[tool], &modelsRunning, modelsAnswerAfter,
 		terminalproto.ModelsResult{Tool: op.Tool, Reason: terminalproto.ModelsConflict},
 		terminalproto.ModelsResult{Tool: op.Tool, Reason: terminalproto.ModelsTimedOut},
 		func(ctx context.Context) terminalproto.Body {
 			res := fn(m, ctx, tool)
+			// A person puts either right between two reads, so neither is held. Read before the detail is taken off.
+			fixable := res.Reason == terminalproto.ModelsSignedOut || res.Reason == terminalproto.ModelsNotInstalled
+			if !detail {
+				// Before it is kept, so the short cache never answers with what the controller refuses.
+				res = terminalproto.StripModelsDetail(res)
+			}
 			r.modelsMu.Lock()
-			r.modelsLast[tool] = modelListCacheEntry{result: res, at: time.Now()}
+			if fixable {
+				delete(r.modelsLast, tool)
+			} else {
+				r.modelsLast[tool] = modelListCacheEntry{result: res, at: time.Now()}
+			}
 			r.modelsMu.Unlock()
 			return res
 		})

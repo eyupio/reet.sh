@@ -41,7 +41,9 @@ export function terminalSource(tool: string, structured: boolean, caps: Capabili
  return tool === 'cline' && !structured && caps?.terminalProvider === true ? source : ''
 }
 
-export function effortHelp(tool: string, caps: Capabilities | undefined, chat: boolean): string {
+/** `levels` are the ones left once the chosen model has narrowed them (`modelEfforts`). */
+export function effortHelp(tool: string, caps: Capabilities | undefined, chat: boolean, levels?: readonly string[]): string {
+ if (levels?.length === 1 && launchEfforts(tool, caps, chat).length > 1) return 'This model has no effort setting.'
  if (!chat) return effortChoices(tool).length > 1 ? 'Use the agent default, or choose its thinking effort.' : 'This agent’s terminal interface uses its own effort.'
  if (!caps?.acpStartOptions) return 'Update reet on this machine to choose Gaffer effort before starting.'
  if (launchEfforts(tool, caps, true).length === 1) return 'This agent reports effort choices after it starts. Agent default is used here.'

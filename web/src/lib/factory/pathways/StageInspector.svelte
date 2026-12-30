@@ -20,7 +20,7 @@
   }: {
     stages: PathwayStage[]; at: number; shelf: PathwaySkill[] | null; shelfFailed?: boolean; onretryshelf?: () => void; crew: GafferCrew | null; favourites: ModelFavourite[]
     models: Record<string, MachineModels | null>; modelsRead: Record<string, boolean>; modelsFailed: Record<string, boolean>
-    onMachines: (tool: string) => boolean | null; offered: (tool: string) => string[] | null | undefined
+    onMachines: (tool: string) => boolean | null; offered: (tool: string, model?: string) => string[] | null | undefined
     problems: StageProblem[]; sheet?: boolean
     onpatch: (patch: Partial<PathwayStage>) => void; onmove: (to: number) => void; onremove: () => void
     onaddskill: (id: string) => void; onremoveskill: (id: string) => void; onpickskill?: () => void; onclose?: () => void
@@ -52,6 +52,12 @@
     onpatch({ agent })
   }
 
+  // An effort the new model does not take goes back to its default.
+  function setModel(model: string) {
+    const agent = stage.agent!, levels = offered(agent.tool, model)
+    setAgent({ model, ...(agent.effort && levels && !levels.includes(agent.effort) ? { effort: '' } : {}) })
+  }
+
   const skills = $derived(stage.skills ?? [])
   const guidance = $derived(skills.reduce((sum, id) => sum + (shelf?.find(s => s.id === id)?.bytes ?? 0), 0))
   const missing = (id: string) => !!shelf && !shelf.some(s => s.id === id)
@@ -76,7 +82,7 @@
 {/snippet}
 
 {#snippet named(agent: PathwayAgent)}
-  {@const effort = crewEffortChoices({ offered: offered(agent.tool), saved: agent.effort ?? '' })}
+  {@const effort = crewEffortChoices({ offered: offered(agent.tool, agent.model), agent: offered(agent.tool, ''), saved: agent.effort ?? '' })}
   <div class="named" data-inspector-model>
     <label class="field"><span class="label">Agent</span>
       <select value={agent.tool} onchange={e => onpatch({ agent: { tool: (e.currentTarget as HTMLSelectElement).value } })}>
@@ -84,9 +90,9 @@
       </select>
     </label>
     <div class="field"><span class="label" aria-hidden="true">Model</span>
-      <GafferModelSelect label="Model" tool={agent.tool} value={agent.model ?? ''} machine={models[agent.tool] ?? null} {favourites} everywhere
+      {#key at}<GafferModelSelect label="Model" tool={agent.tool} value={agent.model ?? ''} machine={modelsFailed[agent.tool] ? null : modelsRead[agent.tool] ? models[agent.tool] : 'reading'} source={agent.provider ?? ''} {favourites} everywhere
         note={crewModelNote({ failed: !!modelsFailed[agent.tool], read: !!modelsRead[agent.tool], listed: !!models[agent.tool]?.models?.length })}
-        onchange={model => setAgent({ model })} />
+        onchange={setModel} />{/key}
     </div>
     <label class="field"><span class="label">Effort</span>
       <select value={agent.effort ?? ''} disabled={effort.disabled} onchange={e => setAgent({ effort: (e.currentTarget as HTMLSelectElement).value })}>

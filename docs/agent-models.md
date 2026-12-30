@@ -9,42 +9,51 @@ chosen; a list is a suggestion and never changes the launch path.
 
 ## What a machine can list
 
-Only **OpenCode** has a connector-owned listing in v1: `opencode models`, one
-`provider/model` per line. The connector runs it with:
+Every agent reet can launch has a connector-owned listing. None of them sends a prompt or starts a session of yours:
 
-- a fresh 0700 temporary working directory, so no project `opencode.json` is read;
-- the launch allowlist minus `TERM` and `SHELL`, plus
-  `OPENCODE_DISABLE_AUTOUPDATE=1`, `NO_COLOR=1`, `LANG=C.UTF-8` and `CI=1`; no provider
-  keys, SSH agent or tokens are passed;
-- stdin as `/dev/null`, a 10 s deadline, its own process group killed on timeout,
-  64 KiB of stdout and 4 KiB of discarded stderr;
-- no controller-supplied argument at all. The argv is a catalogue row.
+| Agent | What the connector runs | Needs a sign-in |
+| --- | --- | --- |
+| Claude Code | `claude --bare -p` with one fixed `initialize` request on stdin; `--bare` keeps hooks, MCP servers and key helpers from running, so it is never retried without it | no |
+| Codex | `codex debug models`, then `codex debug models --bundled` if that fails | no |
+| OpenCode | `opencode models --verbose`, then plain `opencode models` if that fails | no |
+| Cline | `node`, reading the model catalogue in Cline's own npm package (`cline` has no listing command) | no |
+| Google Antigravity | `agy models` | yes |
+| GitHub Copilot | `copilot --headless --stdio` with one fixed `models.list` request | yes |
 
-Other enabled agents answer `unsupported` without running anything: Claude Code,
-Codex, Google Antigravity and GitHub Copilot have no reviewed listing integration, and Cline's `config`
-command is not run because it may print provider settings. A request for GitHub Copilot's
-models is sent only to a machine that lists the tool; any other machine is answered
-`not_installed` by the controller, because a connector that predates the `copilot`
-id would refuse the request and drop its connection. Disabled presets (Pi,
-Cursor Agent) never list. A machine with the token but not an installed binary answers
+An agent that lists only once signed in answers `signed_out`, and the page says to sign in to it on that machine. A
+Cline that was not installed as an npm package answers `unsupported`. The commands were measured on the versions named
+in `internal/terminalhost/catalogue.go`. Each runs with:
+
+- a fresh 0700 temporary working directory, so no project settings are read;
+- the launch allowlist minus `TERM` and `SHELL`, plus the row's own opt-outs of updates and telemetry; no
+  provider keys, SSH agent or tokens are passed (on a microVM, also what a session there is handed: its sign-ins
+  and proxy);
+- one 10 s deadline for every step, and its own process group killed on timeout;
+- at most 8 MiB of output, of which only the fields below are kept, and 4 KiB of stderr that is never forwarded;
+- no controller-supplied argument at all. The argv and stdin are a catalogue row.
+
+Disabled presets (Pi, Cursor Agent) never list. A machine with the capability but not an installed binary answers
 `not_installed`.
 
-The parser rejects the whole output if it contains a control byte or ESC, drops
-lines that fail the model-name rule, de-duplicates, caps at 500 entries, and
-trims the encoded answer to 12 KiB (inside the 64 KiB control frame) with `more`
-set. The provider is the text before the first `/`. A listed name is a
-suggestion: the launch path still validates the explicit `Create.Model` and never
-reads the cache.
+Each entry has the model's `id` and `provider` (the text before the first `/`), and where the agent says so its
+`name`, the `efforts` it takes and the billing `sources` that offer it (Cline). `efforts` absent means that the agent
+does not say, and an empty list that the model takes none. Efforts reet cannot start an
+agent on (`none`, `minimal`) and names that fail the model-name rule are dropped, the list is de-duplicated and capped at 500 entries, and an answer over 48 KiB (inside the 64 KiB control frame) loses its
+names first, then its efforts, and only then its last models, with `more` set.
 
-`opencode models` is documented by OpenCode; the capture in
-`internal/terminalhost/testdata/help/opencode.txt` and
-`opencode-models.txt` is the 1.19.5 probe's verbatim output with a fresh HOME and
-`OPENCODE_DISABLE_MODELS_FETCH=1`. reet does not set that variable, and the probe
-saw `opencode models` contact `models.opencode.ai` without it, so listing may make an
-outbound call. With the user's HOME the command may list providers that OpenCode's own
-auth makes visible; env-only providers that the allowlist removes will be
-missing, which the UI must state honestly. `--refresh` is never used: it ignores
-the fetch opt-out and contacts the catalogue.
+A listed name is a suggestion: the launch path still validates the explicit `Create.Model` and never reads the
+cache, and an effort a model does not list is never a refusal. Before a Factory stage starts, the controller reads the
+cache for the efforts of the chosen model: a level the model takes is asked for even where the agent's chat describes
+fewer (Antigravity's says low to high), and one it does not take steps down to the nearest lower level it takes, with
+a note. A model whose efforts are not listed goes by the agent's chat, as before. The live session has the last word: it
+takes only a level it lists for that model itself, and a refused stage is asked for again on the nearest lower level
+the chat describes, then on the agent's default. Only OpenCode's list is every name the agent takes.
+The others also take names that they do not list (Claude Code takes `opus` and full ids alike), so a work order's
+crew treats their lists as partial and refuses no model for not being in one.
+
+`opencode models` may contact `models.opencode.ai`, and a signed-in Codex, Antigravity or Copilot may contact its own
+service. With the user's HOME a command may list providers that the agent's own auth makes visible; env-only
+providers that the allowlist removes will be missing, which the UI must state honestly.
 
 ## Capability, switch and request
 
@@ -59,18 +68,28 @@ reet terminal models on|off|status        # also: reet agent terminal models …
 ```
 
 It is on by default and refused while terminal access is off. A request is
-`Models{tool}`; the reply is `ModelsResult{tool, models:[{id,provider}], more,
-version, reason}`. The reason set is `not_installed`, `unsupported`, `timed_out`,
-`too_large`, `exited`, `unreadable`, `denied`, `conflict` and `off`. One listing
-runs at a time per connection (a second answers `conflict`); the connector
-answers its last result for 60 s per tool instead of running again. stderr is
-never forwarded.
+`Models{tool}`; the reply is `ModelsResult{tool, models:[{id,provider,name,efforts,sources}],
+more, version, reason}`. The reason set is `not_installed`, `unsupported`, `timed_out`,
+`too_large`, `exited`, `unreadable`, `denied`, `conflict`, `off` and `signed_out`. One
+listing per agent runs at a time on a connection (a second answers `conflict`), and at
+most six in the connector's process; the connector answers its last result for 60 s per
+agent instead of running again, unless a person asked for a refresh (`models-refresh-v1`).
+`signed_out` and `not_installed` are not held, because a person puts them right between two reads.
+
+`models-detail-v1` covers everything past OpenCode's ids: the other agents, `name`,
+`efforts`, `sources`, `signed_out` and an answer over 12 KiB. Both ends decode strictly,
+so none of it is sent to a peer that did not agree to it, whose connection it would end:
+
+- a connector whose controller is older sends `id` and `provider` only, trimmed to
+  12 KiB, and `exited` for `signed_out`;
+- a controller asks a machine without the `modelsDetail` capability for OpenCode's list
+  only, and answers `update` for any other agent without sending anything.
 
 ## Controller cache and API
 
 The controller keeps one row per account, machine and tool in
 `machine_agent_models`. A listed answer replaces the models, provider metadata,
-source (`opencode models`), version and `fetched_at`. Any other answer changes
+source (the agent, and whether it was read before `models-detail-v1`), version and `fetched_at`. Any other answer changes
 only the state, reason and `checked_at`, so a failed refresh keeps the last good
 list and its age. Forgetting a machine deletes its rows. The cache is derived
 state and is not part of a reviewed backup.
@@ -80,15 +99,21 @@ All routes are account-scoped and behind the terminal wrapper:
 ```
 GET  /api/v2/machines/{agentId}/models?tool=opencode
 POST /api/v2/machines/{agentId}/models/refresh   {"tool":"opencode"}
-GET  /api/v2/models?tool=opencode                # cache only, every machine
+GET  /api/v2/models?tool=opencode                # the same, for every machine
 ```
 
-The read is cache first. If no row exists and the machine is online with the
-`models` capability, the controller reads once synchronously (12 s) and stores
-the answer; an offline machine, an old connector, a local off switch, an
-unsupported tool or a failed read are returned as `offline`, `update`, `off`,
-`unsupported` or `failed`, with the last good list where there is one. A refresh
-is rate limited to 6 per minute per account and machine, answers 409
+The read is cache first. A listed row is served for 24 hours. After that, or where
+there is no list, a machine that can be asked is read once, synchronously (14 s at
+most), and the answer is stored: a list read from an older reet, or `unsupported` or
+`off` from before an update or a switch, is therefore replaced on the next view. A
+failed read is not tried again by a page view for 5 minutes, except after `signed_out` and
+`not_installed`, which a person puts right on the machine. `conflict` is never stored.
+An offline machine, an old connector, a local off switch, an agent with no listing or a
+failed read are returned as `offline`, `update`, `off`, `unsupported` or `failed`; a
+machine that cannot be asked answers with its last good list instead where it has one,
+and a failed read keeps it. The list for every machine reads them side by side, so it
+waits for the slowest, and one machine's failure leaves the others' lists whole. A
+refresh is rate limited to 6 per minute per account, machine and agent, answers 409
 `models_busy` when the machine is already listing, and writes the
 `machine-models-read` audit row (machine, tool, state, count) only for a
 person-pressed refresh. A cache hit never contacts a machine. The response
@@ -109,7 +134,7 @@ reason, sentence}`; the browser adds the relative age.
   the default favourite repeats it as `effort`). It needs no default model, and it stays when the default model changes
   or is cleared. **Settings › Agents** sets both in one row an agent. A live chat's **Make default** saves the effort
   the chat is running along with the model, and clearing that star clears both. Only a level the agent's launches or
-  chats take is saved (Claude Code up to max, Codex low to high). The Start dialog and launch bar open on it, and a chat
+  chats take is saved (Claude Code and Codex up to max, for example). The Start dialog and launch bar open on it, and a chat
   keeps it only where the agent offers that level.
 - Cline also has a **default source**: the billing source a new Cline session starts on (Usage-Billing, ClinePass
   or Cline's own choice). The account profile stores it as `defaultClineSource`, a provider id Cline reports
@@ -128,7 +153,8 @@ reason, sentence}`; the browser adds the relative age.
   unrelated profile edit is not blocked by that legacy pairing.
 - A folder project gains `defaultEffort`, and its `defaultTool` now accepts
   Cline (`ValidToolV2`), which fixes the old four-agent check. A project model
-  needs its project agent; an effort needs an agent that takes one.
+  needs its project agent; an effort needs an agent that takes that level in a terminal or
+  has a chat with an effort setting. A level only the chat takes (OpenCode) is not sent to a terminal.
 - The **browser** resolves the precedence, nearest first: an explicit choice,
   then the project's default for that agent, then the person's default for the
   agent (Settings › Agents), then the older account default, then whatever the
@@ -140,7 +166,8 @@ reason, sentence}`; the browser adds the relative age.
   Factory page, a work order or MCP, an added pipeline, a stage changed later)
   that names no model or effort: the server gives it the favourite marked as its
   agent's default, and the agent's default effort only where the machine's last
-  report lists that effort for the agent's chat. What a stage names wins. A Cline
+  report lists that effort for the model or, where it does not say what the model
+  takes, for the agent's chat. What a stage names wins. A Cline
   model belongs to a billing source, so with a source saved the starred model is
   filled only for a stage that runs on that source (an MCP start names none). A
   stage that already has a recorded model is not rewritten; a stage changed later
@@ -181,7 +208,7 @@ The models UI now exists wherever a model or a default is chosen:
   Cline), model and thinking with the picker for that project's machine.
 - **Settings › Agents** has one row an agent with its default model and default effort (Cline's row also has its
   billing source), then how a new session opens (the agent, the base branch and the worktree choices), then the
-  starred models (order, removal, add from any machine's cached list). Every control saves as it changes. Choosing a
+  starred models (order, removal, add from any machine's list). Every control saves as it changes. Choosing a
   model in a row stars it and makes it the agent's default; the list marks which starred model that is.
 - **A live Cline chat's Source control** sits beside Chat model when the session reports more than one billing source. It switches the source, the model list follows, and its star saves the default source. It is disabled while a turn runs.
 - **A live chat's model controls** sit beside Change model: typing or choosing a
@@ -200,8 +227,8 @@ The models UI now exists wherever a model or a default is chosen:
   card on Home's In flight shows its agent and model, and the workspace panel's
   session row tooltip names it too.
 
-Only OpenCode has a machine list; other agents show favourites, suggestions and
-Other…, and say so. A per-machine default stays deferred. The next stage is
+An agent whose list could not be read shows favourites, suggestions and
+Other…, and says so. A per-machine default stays deferred. The next stage is
 Program 2 (structured OpenCode sessions), not more model UI. See
 [terminal layout](https://github.com/eyupio/reet.sh/blob/main/docs/ui-verification.md) for the size/touch evidence.
 

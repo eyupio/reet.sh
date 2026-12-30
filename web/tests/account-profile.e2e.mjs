@@ -125,6 +125,118 @@ try {
     expect(errors).toEqual([])
     await context.close()
   }
+  if (run('models by name, source and effort')) {
+    const entry = (id, name, efforts, sources) => ({ id, provider: id.split('/')[0], name, efforts, sources })
+    const many = Array.from({ length: 60 }, (_, i) => entry(`acme/model-${i}`, `Model ${i}`, ['low']))
+    const row = (agentId, host, over) => ({ ...modelList({ models: [], ...over }), agentId, host })
+    const refreshed = []
+    const lists = {
+      cline: [row('a1', 'studio', { models: [entry('deepseek/deepseek-v4.1-flash-1017', 'DeepSeek V4.1 Flash', ['high'], ['cline']), entry('cline-pass/deepseek-v4.1-flash-1017', 'DeepSeek V4.1 Flash', ['low', 'high'], ['cline-pass'])] })],
+      opencode: [row('a1', 'studio', { models: [...many, entry('acme/plain', 'Plain', [])] }), row('a2', 'den', { state: 'offline', sentence: 'den is offline.' })],
+      codex: [row('a1', 'studio', { state: 'failed', sentence: "That machine couldn't read its models." }), row('a2', 'den', { state: 'offline', sentence: 'den is offline.' })],
+    }
+    const { context, page, stars, errors } = await open({ height: 900, saved: { defaultClineSource: 'cline-pass' }, routes: {
+      '/api/v2/models': request => ({ machines: lists[new URL(request.url()).searchParams.get('tool')] ?? [] }),
+      '/api/v2/machines/a1/models/refresh': request => { refreshed.push(request.postDataJSON().tool); return modelList({ tool: 'codex', models: [entry('gpt-9', 'GPT-9', ['low'])] }) },
+    } })
+    stars.favourites.push({ tool: 'cline', model: 'deepseek/deepseek-v4.1-flash-1017', agentDefault: true }, { tool: 'opencode', model: 'acme/model-50', agentDefault: false })
+    stars.efforts.cline = 'xhigh'
+    await page.goto(`${base}/account/agents`)
+    // A saved model is shown by name with its id; its source not offering it is said, with that source's own id for it.
+    const cline = page.locator('[data-agent=cline]'), clineModel = page.locator('#agents-model-cline')
+    await expect(clineModel).toHaveAccessibleName('Cline model: DeepSeek V4.1 Flash, deepseek/deepseek-v4.1-flash-1017')
+    await expect(cline).toContainText('ClinePass does not offer deepseek/deepseek-v4.1-flash-1017.')
+    // The effort offers what the model takes and keeps a saved level it does not.
+    expect(await page.locator('#agents-effort-cline option').allTextContents()).toEqual(['The agent decides', 'High', 'Extra high (not offered by this model)'])
+    await cline.getByRole('button', { name: 'Use cline-pass/deepseek-v4.1-flash-1017' }).click()
+    await expect(clineModel).toContainText('cline-pass/deepseek-v4.1-flash-1017')
+    await expect(cline).not.toContainText('does not offer')
+    // Only the chosen source's models are listed, beside the star of the model that was the default.
+    await clineModel.click()
+    const list = page.getByRole('listbox', { name: 'Cline model' }), filter = page.getByLabel('Filter models')
+    await expect(list.getByRole('option', { name: /not offered by ClinePass/ })).toHaveCount(1)
+    // Enter on an untouched filter changes nothing: the first row is the agent's own choice.
+    const before = stars.calls.length
+    await page.keyboard.press('Enter')
+    await expect(list).toBeHidden()
+    expect(stars.calls).toHaveLength(before)
+
+    // The list opens on the side with room, whole, for a button near the top of the window and one near its foot.
+    const button = page.locator('#agents-model-opencode'), pop = page.locator('.pop')
+    for (const [y, side] of [[70, 'below'], [820, 'above']]) {
+      await button.evaluate((el, y) => { document.body.style.paddingBlock = '900px'; scrollBy(0, el.getBoundingClientRect().top - y) }, y)
+      await button.click()
+      await expect(page.getByRole('listbox', { name: 'OpenCode model' }).getByRole('option', { name: 'Model 50' })).toHaveCount(1) // the list is read when it first opens
+      const box = await pop.boundingBox(), at = await button.boundingBox()
+      expect(box.height, side).toBeGreaterThan(400)
+      expect(box.y, side).toBeGreaterThanOrEqual(0)
+      expect(box.y + box.height, side).toBeLessThanOrEqual(900)
+      if (side === 'below') expect(box.y).toBeGreaterThan(at.y + at.height); else expect(box.y + box.height).toBeLessThan(at.y)
+      // The field being typed in stays where it is while the list narrows, and the list follows the page.
+      const field = await filter.boundingBox()
+      await filter.fill('5 model')
+      await expect(page.locator('.count')).toHaveText('15 of 62')
+      expect((await filter.boundingBox()).y, side).toBe(field.y)
+      await page.evaluate(() => scrollBy(0, 30))
+      await expect.poll(async () => (await filter.boundingBox()).y).toBeCloseTo(field.y - 30, 0)
+      await page.keyboard.press('Escape')
+    }
+    // A model that takes no effort says so.
+    await button.click()
+    await filter.fill('plain')
+    await page.keyboard.press('Enter')
+    await expect(page.locator('[data-agent=opencode]')).toContainText('No effort setting')
+
+    // Without a list, each machine says why, and Refresh asks the one that can answer.
+    await page.locator('#agents-model-codex').click()
+    const status = page.locator('.pop').getByRole('status')
+    await expect(status).toContainText("studio: That machine couldn't read its models. den is offline.")
+    await status.getByRole('button', { name: 'Refresh' }).click()
+    await expect(page.locator('[role=option][data-value="gpt-9"]')).toBeVisible()
+    await expect(status).toContainText('Read from studio. den is offline.')
+    expect(refreshed).toEqual(['codex'])
+    expect(errors).toEqual([])
+    await context.close()
+  }
+  if (run('finding a model')) {
+    const entry = (id, name, efforts) => ({ id, provider: '', name, efforts })
+    const row = (agentId, host, models) => ({ ...modelList({ tool: 'codex', models }), agentId, host })
+    const names = [entry('gpt-5-codex', 'GPT-5 Codex', ['low']), entry('gpt-5-mini', 'GPT-5 Mini', ['low']), entry('gpt-5', 'GPT-5', ['low', 'high']), entry('zed', 'Zed', ['low']), ...Array.from({ length: 20 }, (_, i) => entry(`gpt-4-${i}`, `GPT-4 number ${i}`, ['low']))]
+    for (const [width, height] of [[1440, 900], [390, 844], [1440, 420]]) {
+      const { context, page, errors } = await open({ width, height, touch: width < 600, routes: { '/api/v2/models': { machines: [row('a1', 'studio', names), row('a2', 'den', [entry('gpt-5', 'GPT-5', ['low', 'max'])])] } } })
+      await page.goto(`${base}/account/agents`)
+      const button = page.locator('#agents-model-codex'), filter = page.getByLabel('Filter models'), list = page.getByRole('listbox', { name: 'Codex model' })
+      await button.click()
+      // A machine's whole list leaves no room for reet's own guesses.
+      await expect(list).not.toContainText('Suggestions')
+      // Several rows show, however short the window.
+      if (width > 600) {
+        const seen = await list.evaluate(el => [...el.querySelectorAll('[role=option]')].filter(o => { const r = o.getBoundingClientRect(), l = el.getBoundingClientRect(); return r.top >= l.top - 1 && r.bottom <= l.bottom + 1 }).length)
+        expect(seen, `${height} px`).toBeGreaterThanOrEqual(3)
+      }
+      // The first letter typed can leave one model (and the row that takes the text as it is): the field stays where it was.
+      const at = (await filter.boundingBox()).y
+      await filter.pressSequentially('z')
+      await expect(list.getByRole('option')).toHaveCount(2)
+      expect((await filter.boundingBox()).y, `${width} x ${height}`).toBeCloseTo(at, 0)
+      // A name typed in full is the one Enter takes, though others contain it.
+      await filter.fill('gpt-5')
+      await expect(list.getByRole('option').first()).toHaveAccessibleName(/^GPT-5(?! )/)
+      if (width > 600) {
+        // The keyboard reaches Refresh, and Shift+Tab comes back.
+        await page.keyboard.press('Tab')
+        await expect(page.locator('.pop').getByRole('button', { name: 'Refresh' })).toBeFocused()
+        await page.keyboard.press('Shift+Tab')
+        await expect(filter).toBeFocused()
+      }
+      await filter.press('Enter')
+      await expect(button).toHaveAccessibleName('Codex model: GPT-5')
+      // What either machine says the model takes is offered.
+      expect(await page.locator('#agents-effort-codex option').allTextContents()).toEqual(['The agent decides', 'Low', 'High', 'Max'])
+      expect(errors).toEqual([])
+      await context.close()
+    }
+  }
   if (run('panel and save')) {
     const { context, page, errors, patches } = await open({})
     await page.goto(`${base}/account/profile`)

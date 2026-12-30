@@ -259,13 +259,16 @@ func TestFolderProjectEffortAndCline(t *testing.T) {
 	for name, p := range map[string]FolderProject{
 		"model without a tool":  {Host: "laptop", Dir: "/a", DefaultModel: "model-one"},
 		"effort without a tool": {Host: "laptop", Dir: "/b", DefaultEffort: "high"},
-		"effort on opencode":    {Host: "laptop", Dir: "/c", DefaultTool: "opencode", DefaultEffort: "high"},
 		"unknown effort":        {Host: "laptop", Dir: "/d", DefaultTool: "cline", DefaultEffort: "max"},
 		"unknown tool":          {Host: "laptop", Dir: "/e", DefaultTool: "bash"},
 	} {
 		if _, err := s.CreateFolderProjectFor(uid, p); !errors.Is(err, ErrFolderProjectInvalid) {
 			t.Fatalf("%s: %v", name, err)
 		}
+	}
+	// OpenCode takes an effort in a chat only, and a project keeps one for it.
+	if p, err := s.CreateFolderProjectFor(uid, FolderProject{Host: "laptop", Dir: "/c", DefaultTool: "opencode", DefaultEffort: "high"}); err != nil || p.DefaultEffort != "high" {
+		t.Fatalf("effort on opencode: %+v %v", p, err)
 	}
 }
 

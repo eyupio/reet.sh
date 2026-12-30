@@ -3,7 +3,9 @@
   // Cline billing source (instead of following its crew tier or pathway), and add, remove or reset the skills it carries.
   import type { PathwaySkill } from '../api'
   import type { PlanStageWorker } from '../gafferOutcome'
-  import type { MachineModels, ModelFavourite } from '../models'
+  import type { ModelFavourite } from '../models'
+  import type { ModelsRead } from './launchReadiness'
+  import { effortLabel } from '../catalogue'
   import { chatToolName } from '../terminal/api'
   import GafferModelSelect from '../GafferModelSelect.svelte'
   import ClineSourceSelect from '../ClineSourceSelect.svelte'
@@ -26,7 +28,7 @@
     onretryshelf,
     tools,
     efforts,
-    offeredFor,
+    modelsFor,
     favourites,
     host,
     clineSourceSupported,
@@ -52,8 +54,8 @@
     shelfFailed?: boolean
     onretryshelf?: () => void
     tools: readonly string[]
-    efforts: (tool: string) => string[]
-    offeredFor: (tool: string) => MachineModels | null
+    efforts: (tool: string, model?: string) => string[]
+    modelsFor: (tool: string) => ModelsRead
     favourites: ModelFavourite[]
     host: string
     clineSourceSupported: boolean
@@ -83,7 +85,7 @@
 
   const effortLevels = $derived.by(() => {
     if (!worker) return ['']
-    const list = efforts(worker.tool)
+    const list = efforts(worker.tool, worker.model)
     return worker.effort && !list.includes(worker.effort) ? [...list, worker.effort] : list
   })
 
@@ -100,6 +102,11 @@
   function updateWorker(patch: Partial<PlanStageWorker>) {
     if (!worker) return
     onworker({ ...worker, ...patch })
+  }
+
+  // A level the new model does not take goes back to its default; what is shown is what will be sent.
+  function pickModel(model: string) {
+    updateWorker({ model, ...(worker?.effort && !efforts(worker.tool, model).includes(worker.effort) ? { effort: '' } : {}) })
   }
 
   function pickAgent(nextTool: string) {
@@ -149,13 +156,13 @@
         </label>
         <div class="ed-field">
           <span class="ed-field-label">Model</span>
-          <GafferModelSelect label={`${stageName} model in ${where}`} tool={worker.tool} value={worker.model} machine={offeredFor(worker.tool)} {favourites} {host} disabled={busy || !worker.tool} onchange={next => updateWorker({ model: next })} />
+          <GafferModelSelect label={`${stageName} model in ${where}`} tool={worker.tool} value={worker.model} machine={modelsFor(worker.tool)} source={clineSourceSupported ? worker.source ?? '' : ''} {favourites} {host} disabled={busy || !worker.tool} onchange={pickModel} />
         </div>
         <label class="ed-field">
           <span class="ed-field-label">Effort</span>
           <select aria-label={`${stageName} effort in ${where}`} value={worker.effort ?? ''} disabled={busy || effortLevels.length < 2} onchange={e => updateWorker({ effort: e.currentTarget.value })}>
             {#each effortLevels as level (level)}
-              <option value={level}>{level ? `${level[0].toUpperCase()}${level.slice(1)} effort` : effortLevels.length < 2 ? 'No effort setting' : 'Default effort'}</option>
+              <option value={level}>{level ? `${effortLabel(level)} effort${efforts(worker.tool, worker.model).includes(level) ? '' : ' (not offered)'}` : effortLevels.length < 2 ? 'No effort setting' : 'Default effort'}</option>
             {/each}
           </select>
         </label>

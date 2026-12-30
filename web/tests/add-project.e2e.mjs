@@ -4,6 +4,7 @@
 import { chromium, expect } from '@playwright/test'
 import { HOME, openFixture, refuse, saved } from './helpers/folders.mjs'
 import { startHarness } from './helpers/harness.mjs'
+import { modelList as machineList } from './helpers/workspace.mjs'
 const browser = await chromium.launch({headless:true, executablePath:process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH || '/usr/bin/chromium', args:['--no-sandbox']})
 const harness = await startHarness()
 // REET_E2E_ONLY=<section> runs one section, so each can be watched failing before its fix.
@@ -21,15 +22,7 @@ const folderField = page => dialog(page).getByRole('textbox', {name:'Folder', ex
 const agentField = page => dialog(page).getByRole('combobox', {name:'Default agent', exact:true})
 const effortField = page => dialog(page).getByRole('combobox', {name:'Default thinking', exact:true})
 const modelField = page => dialog(page).getByRole('button', {name:/^Default model:/})
-const escapeRe = text => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 const modelList = page => page.getByRole('listbox', {name:'Default model'})
-async function pickModel(page, label) {
- await modelField(page).click()
- const list = modelList(page)
- await expect(list).toBeVisible()
- await list.getByRole('option', {name:new RegExp('^' + escapeRe(label))}).click()
- await expect(list).toBeHidden()
-}
 async function pickOtherModel(page, value) {
  await modelField(page).click()
  const list = modelList(page)
@@ -333,7 +326,9 @@ try {
   await expect.poll(() => box.modelReads).toEqual(['cline'])
   await modelField(page).click()
   const list = modelList(page)
-  await expect(list.getByRole('group', {name:'Agent default'})).toBeVisible()
+  await expect(list.getByRole('option', {name:/^Agent default/})).toBeVisible()
+  // The list can be asked for again from here, as in Start an agent.
+  await expect(page.getByRole('button', {name:'Refresh', exact:true})).toBeEnabled()
   await expect(list.getByRole('group', {name:'Favourites'}).getByRole('option', {name:/^anthropic\/claude-opus-4-1/})).toBeVisible()
   await expect(list.getByRole('group', {name:'On studio · anthropic'}).getByRole('option', {name:'anthropic/claude-sonnet-4-5'})).toBeVisible()
   await expect(list.getByRole('group', {name:'On studio · openai'}).getByRole('option', {name:'openai/gpt-5'})).toBeVisible()
@@ -350,17 +345,46 @@ try {
   await context.close()
  }
 
- // A model the machine did not list is still allowed through Other; a non-effort agent has no thinking field.
+ // Cline's models are those of the billing source new sessions start on; the chosen one is named, with its id.
+ if (run('Cline models follow the saved source')) {
+  const entry = (id, source) => ({id, provider:'', name:'DeepSeek V4', efforts:['low'], sources:[source]})
+  const {context,page,errors,box} = await open({routes:{
+   '/api/v2/profile': {user:{id:1, name:'Sam', role:'owner'}, sessionCount:1, accounts:true, profile:{theme:'light', timezone:'', dateFormat:'locale', shelfView:'list', cardsExpanded:false, hostedPrefix:'reet-', updatedAt:1, defaultClineSource:'cline-pass'}},
+   '/api/v2/machines/a1/models': machineList({tool:'cline', models:[entry('deepseek/v4', 'cline'), entry('cline-pass/v4', 'cline-pass')]}),
+  }})
+  await openDialog(page)
+  const d = dialog(page)
+  await d.locator('summary', {hasText:'More defaults'}).click()
+  await agentField(page).selectOption('cline')
+  await modelField(page).click()
+  const list = page.getByRole('listbox', {name:'Default model'})
+  await expect(list.getByRole('option', {name:/cline-pass\/v4/})).toBeVisible()
+  await expect(list.getByRole('option', {name:/deepseek\/v4/})).toHaveCount(0)
+  await list.getByRole('option', {name:/cline-pass\/v4/}).click()
+  await expect(modelField(page)).toHaveAccessibleName('Default model: DeepSeek V4, cline-pass/v4')
+  await pickOtherModel(page, 'deepseek/v4')
+  await expect(d).toContainText('ClinePass does not offer deepseek/v4.')
+  await d.getByRole('button', {name:'Use cline-pass/v4'}).click()
+  await expect(d).not.toContainText('does not offer')
+  expect(box.writes).toEqual([])
+  expect(errors).toEqual([])
+  await context.close()
+ }
+
+ // A model the machine did not list is still allowed through Other; OpenCode takes a thinking level in its chats.
  if (run('a model not in the list through Other')) {
   const {context,page,errors,box} = await open()
   await openDialog(page)
   const d = dialog(page)
   await d.locator('summary', {hasText:'More defaults'}).click()
-  // Thinking is for the agents that take it: choosing one without it (OpenCode) clears the level rather than sending one it cannot take.
+  // Another agent starts on its own default again.
   await agentField(page).selectOption('cline')
   await effortField(page).selectOption('high')
   await agentField(page).selectOption('opencode')
-  await expect(effortField(page)).toHaveCount(0)
+  await expect(effortField(page)).toHaveValue('')
+  await expect(effortField(page).locator('option')).toHaveText(['Agent default', 'Low', 'Medium', 'High'])
+  await expect(d).toContainText('Effort reaches chats only.')
+  await effortField(page).selectOption('medium')
   await pickOtherModel(page, 'custom/model-1')
   await expect(modelField(page)).toContainText('custom/model-1')
   await row(page, 'reet, git repository').click()
@@ -368,7 +392,7 @@ try {
   await d.getByRole('button', {name:'Add project', exact:true}).click()
   await expect(d).toBeHidden()
   expect(box.writes[0].body).toEqual({host:'a1', dir:`${HOME}/reet`, isRepo:true, worktreeDefault:'inherit',
-   defaultTool:'opencode', defaultModel:'custom/model-1'})
+   defaultTool:'opencode', defaultModel:'custom/model-1', defaultEffort:'medium'})
   expect(errors).toEqual([])
   await context.close()
  }
@@ -381,19 +405,33 @@ try {
   let d = dialog(page)
   await d.locator('summary', {hasText:'More defaults'}).click()
   await agentField(page).selectOption('claude')
-  await pickModel(page, 'sonnet')
+  await pickOtherModel(page, 'sonnet')
   await row(page, 'reet, git repository').click()
   await d.getByRole('button', {name:'Use this folder'}).click()
+  // Another agent, or none, takes the model chosen for the one before with it.
+  await agentField(page).selectOption('codex')
+  await expect(modelField(page)).toHaveAccessibleName('Default model: Agent default')
+  await pickOtherModel(page, 'gpt-5-codex')
   await agentField(page).selectOption('')
-  await d.getByRole('button', {name:'Add project', exact:true}).click()
-  await expect(d.locator('.status')).toHaveText('Choose a default agent before setting a default model.')
-  await expect(agentField(page)).toBeFocused()
+  await expect(modelField(page)).toHaveAccessibleName('Default model: Agent default')
   expect(box.writes).toEqual([])
   await page.keyboard.press('Escape')
   await context.close()
 
+  // A saved row can still carry a model with no agent.
+  const orphan = await open({query:'?edit=fp1', routes:{'/api/v2/folder-projects/fp1': saved({defaultTool:'', defaultModel:'sonnet', starterPrompt:''})}})
+  await orphan.page.getByRole('button', {name:'Edit', exact:true}).click()
+  d = orphan.page.getByRole('dialog')
+  await d.locator('summary', {hasText:'More defaults'}).click()
+  await d.getByRole('textbox', {name:/^Name/}).fill('reet two')
+  await d.getByRole('button', {name:'Save changes'}).click()
+  await expect(d.locator('.status')).toHaveText('Choose a default agent before setting a default model.')
+  await expect(agentField(orphan.page)).toBeFocused()
+  expect(orphan.box.writes).toEqual([])
+  await orphan.context.close()
+
   const routes = {'/api/v2/folder-projects/fp1': request => request.method() === 'GET'
-   ? saved({defaultTool:'opencode', defaultEffort:'high', starterPrompt:''})
+   ? saved({defaultTool:'', defaultEffort:'high', starterPrompt:''})
    : refuse(422, 'invalid_effort', 'A default effort needs a default agent that takes one.')}
   const second = await open({query:'?edit=fp1', routes})
   await second.page.getByRole('button', {name:'Edit', exact:true}).click()

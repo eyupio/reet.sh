@@ -6,10 +6,15 @@
   import { canAutoFocus } from '../focus'
   import { MAX_PROMPT_BYTES, cleanModel, modelSuggestions, toolChoices, toolName, validateModel, validatePrompt } from '../agentLaunch'
   import { createFavouriteModels } from '../favouriteModels'
-  import { defaultLabel, effortChoices, modelOptions, modelStatus, starLabel, type MachineModels, type ModelFavourite } from '../models'
+  import { defaultEfforts, defaultLabel, effortReach, modelNamed, modelOptions, modelSaid, modelStatus, starLabel, type MachineModels, type ModelFavourite } from '../models'
+  import { effortLabel } from '../catalogue'
+  import { getProfile } from '../api'
+  import { sourceLabel } from '../clineSource'
+  import ClineMismatch from '../ClineMismatch.svelte'
+  import ModelValue from '../ModelValue.svelte'
   import SlotPicker, { type SlotOption } from '../launch/SlotPicker.svelte'
   import { repoMessage, topFolder, validateFolderInput } from '../folderBrowser'
-  import { browseFolder, createFolderProject, getFolderProject, listBranches, machineModels, readiness, refusalSentence, updateFolderProject, TerminalError,
+  import { browseFolder, createFolderProject, getFolderProject, listBranches, machineModels, readiness, refreshMachineModels, refusalSentence, updateFolderProject, TerminalError,
     type BrowseRepo, type BrowseResult, type FolderProject, type FolderProjectInput, type ProjectIsolation, type PullLatest, type TerminalMachine, type WorktreeDefault } from '../terminal/api'
   import { cleanPath } from '../projects'
   import { vmChoice } from '../vmHost'
@@ -91,8 +96,9 @@
     }
     return available
   })
-  const effortOptions = $derived(effortChoices(defaultTool, true))
-  const takesEffort = $derived(effortOptions.length > 1)
+  const takesEffort = $derived(defaultEfforts(defaultTool, null, '').length > 1)
+  // The levels the default model takes, where the machine says which.
+  const effortOptions = $derived.by(() => defaultEfforts(defaultTool, modelMachine, defaultModel.trim()))
   // A project read without its prompt (only the single read carries it) keeps its saved prompt as it is.
   const promptKnown = $derived(!editing || editing.starterPrompt !== undefined || !editing.hasStarterPrompt)
   const machine = $derived(machineFor(host))
@@ -143,7 +149,16 @@
   const modelLoading = $derived(!!modelKey && modelList.key === modelKey && modelList.loading)
   const modelReadError = $derived(modelList.key === modelKey ? modelList.error : '')
   const modelCapable = $derived(!!machine?.ready && !!machine.capabilities?.models && !machine.capabilities?.modelsOff)
-  const modelLabel = $derived(defaultModel || 'Agent default')
+  const modelShown = $derived(defaultModel ? modelNamed(modelMachine, defaultModel) : { name: 'Agent default', id: '' })
+  // The billing source new Cline sessions start on (Account, Agents): the models offered are the ones it has. Read once Cline
+  // is the default agent; a failed read marks nothing.
+  let savedSource = $state(''), sourceRead = false
+  const modelSource = $derived(defaultTool === 'cline' ? savedSource : '')
+  $effect(() => {
+    if (defaultTool !== 'cline' || sourceRead) return
+    sourceRead = true
+    void getProfile().then(answer => { savedSource = answer.profile.defaultClineSource ?? '' }).catch(() => { /* a helper only */ })
+  })
   const modelStatusLine = $derived.by(() => {
     if (!defaultTool) return ''
     const parts: string[] = []
@@ -257,23 +272,28 @@
     void readBranches()
   }
 
-  // A new agent that does not take thinking drops a level chosen for the one before; an empty choice has no agent to
-  // carry it either. The saved value loaded with an edit is left for the save check to refuse, rather than changed unseen.
+  // The model and level chosen for the agent before mean nothing to a new one. The saved value loaded with an edit is left
+  // for the save check to refuse, rather than changed unseen.
   function toolChanged() {
-    if (!takesEffort && defaultEffort) defaultEffort = ''
+    defaultModel = ''; defaultEffort = ''
   }
 
-  async function readModels(agentId: string, tool: string, key: string) {
-    modelList = { key, loading: true, machine: modelList.key === key ? modelList.machine : null, error: '' }
+  async function readModels(agentId: string, tool: string, key: string, refresh = false) {
+    const before = modelList.key === key ? modelList.machine : null
+    modelList = { key, loading: true, machine: before, error: '' }
     try {
-      const next = await machineModels(agentId, tool, life.signal)
+      const next = await (refresh ? refreshMachineModels : machineModels)(agentId, tool, life.signal)
       if (life.signal.aborted || modelList.key !== key) return
-      modelList = { key, loading: false, machine: next, error: '' }
+      // An offline answer keeps the last list on screen; the status line says the machine is offline.
+      modelList = { key, loading: false, machine: next.state === 'offline' && before ? { ...next, models: before.models, fetchedAt: before.fetchedAt } : next, error: '' }
     } catch (e) {
       if (life.signal.aborted || modelList.key !== key) return
       if (e instanceof TerminalError && e.status === 401) { onsignedout?.(e); return }
-      const sentence = `Couldn’t read ${machine?.host || 'the machine'}’s models just now. Favourites, suggestions and Other still work.`
-      modelList = { key, loading: false, machine: null, error: sentence }
+      const sentence = !refresh ? `Couldn’t read ${machine?.host || 'the machine'}’s models just now. Favourites, suggestions and Other still work.`
+        : e instanceof TerminalError && e.status === 429 ? 'Slow down a moment, then try again. The last list is still here.'
+        : e instanceof TerminalError && e.status === 409 ? 'Another read is already running. Try again in a moment. The last list is still here.'
+        : `Couldn’t refresh ${machine?.host || 'the machine'}’s models. The last list is still here.`
+      modelList = { key, loading: false, machine: before, error: sentence }
     }
   }
   $effect(() => {
@@ -287,15 +307,17 @@
     return modelOptions({
       tool: defaultTool, current: defaultModel, machine: modelMachine, favourites, recent: [],
       suggestions: modelSuggestions(defaultTool), selectedModel: defaultModel,
-      host: machine?.host ?? '', agentName: toolName(defaultTool),
+      host: machine?.host ?? '', agentName: toolName(defaultTool), source: modelSource, sourceName: sourceLabel(modelSource),
     }).map(o => o.value === '' ? o : {
       ...o, starLabel: starLabel(defaultTool, o.value, !!o.starred),
       onstar: () => { if (!busy) void favs.star(defaultTool, o.value, !!o.starred) },
       defaultLabel: defaultLabel(defaultTool, o.value, !!o.isDefault), ondefault: () => { void favs.setDefault(defaultTool, o.value, !!o.isDefault) },
     })
   }
+  const modelStatusAction = $derived(modelKey && modelCapable && (modelReadError || modelStatus(modelMachine, '').canRefresh)
+    ? { label: 'Refresh', onclick: () => { if (machine && !modelLoading) void readModels(machine.agentId, defaultTool, modelKey, true) }, disabled: modelLoading } : undefined)
   function openPicker() { if (busy || !defaultTool) return; pickerOpen = true }
-  function pickModel(value: string) { defaultModel = value; edited() }
+  function pickModel(value: string) { defaultModel = value; if (!effortOptions.includes(defaultEffort)) defaultEffort = ''; edited() }
 
   // Adding offers two ways in: a folder on a machine (the default) or a repository from GitHub that a machine clones.
   type Way = 'folder' | 'github'
@@ -505,7 +527,7 @@
     if (m.baseBranch !== undefined) out.push({ label: 'Default base branch', value: shown(m.baseBranch) })
     if (m.defaultTool !== undefined) out.push({ label: 'Default agent', value: m.defaultTool ? toolName(m.defaultTool) : "The launch bar's choice" })
     if (m.defaultModel !== undefined) out.push({ label: 'Default model', value: shown(m.defaultModel) })
-    if (m.defaultEffort !== undefined) out.push({ label: 'Default thinking', value: shown(m.defaultEffort) })
+    if (m.defaultEffort !== undefined) out.push({ label: 'Default thinking', value: shown(effortLabel(m.defaultEffort)) })
     if (m.defaultYolo !== undefined) out.push({ label: 'Approvals', value: m.defaultYolo ? 'YOLO' : 'Ask me' })
     if (m.deliveryPolicy !== undefined) out.push({ label: 'Delivery policy', value: policyWords(m.deliveryPolicy) })
     if (m.issueLabel !== undefined) out.push({ label: 'GitHub issues with the label', value: shown(m.issueLabel) })
@@ -742,10 +764,11 @@
             <div class="field">
               <span class="label">Default model</span>
               <button id={`${id}-model`} type="button" class="picker" bind:this={modelButton} disabled={!defaultTool}
-                aria-haspopup="dialog" aria-label={`Default model: ${modelLabel}`} onclick={openPicker}>
-                <span class="value">{modelLabel}</span><span class="chev" aria-hidden="true">⌄</span>
+                aria-haspopup="dialog" aria-label={`Default model: ${modelSaid(modelShown)}`} onclick={openPicker}>
+                <ModelValue {...modelShown} /><span class="chev" aria-hidden="true">⌄</span>
               </button>
               {#if !defaultTool}<p class="hint">Choose a default agent before setting a default model.</p>{/if}
+              <ClineMismatch list={modelMachine} source={modelSource} model={defaultModel} disabled={busy} onuse={pickModel} />
               {#if modelStatusLine}<p class="hint model-status">{modelStatusLine}</p>{/if}
             </div>
             {#if takesEffort}
@@ -753,10 +776,12 @@
                 <label class="label" for={`${id}-effort`}>Default thinking</label>
                 <div class="select-wrap">
                   <select id={`${id}-effort`} bind:value={defaultEffort}>
-                    {#each effortOptions as value (value || 'default')}<option value={value}>{value || 'default'}</option>{/each}
+                    {#each effortOptions as value (value || 'default')}<option value={value}>{effortLabel(value) || 'Agent default'}</option>{/each}
+                    {#if !effortOptions.includes(defaultEffort)}<option value={defaultEffort}>{effortLabel(defaultEffort)} (not taken by this model)</option>{/if}
                   </select>
                   <svg class="chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M6 9l6 6 6-6" /></svg>
                 </div>
+                {#if effortReach(defaultTool)}<p class="hint">{effortReach(defaultTool)}</p>{/if}
               </div>
             {/if}
             <div class="field">
@@ -817,7 +842,7 @@
   {/if}
   {#if pickerOpen}
     <SlotPicker label="Default model" options={modelOptionsFor()} value={defaultModel} sheet={touch} opener={modelButton}
-      filter="Filter models" status={modelStatusLine}
+      filter="Filter models" status={modelStatusLine} statusAction={modelStatusAction}
       other={{ label: 'Other…', field: 'Model name', validate: validateModel }}
       onpick={pickModel} onclose={() => { pickerOpen = false }} />
   {/if}
@@ -894,9 +919,8 @@
   .yolo-hint { color: var(--warn); }
   .check { display: flex; align-items: center; gap: 8px; color: var(--ink); font-size: 14px; line-height: 1.45; cursor: pointer; }
   .check input { flex: none; min-height: 0; margin: 0; }
-  .picker { display: flex; align-items: center; justify-content: space-between; gap: 10px; width: 100%; min-width: 0; height: 42px; padding: 0 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); color: var(--ink); font: 14px var(--sans); text-align: left; cursor: pointer; }
+  .picker { display: flex; align-items: center; justify-content: space-between; gap: 10px; width: 100%; min-width: 0; height: 42px; padding: 0 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); color: var(--ink); font: 14px var(--sans); text-align: left; white-space: nowrap; cursor: pointer; }
   .picker:disabled { opacity: .55; cursor: default; }
-  .picker .value { min-width: 0; overflow-wrap: anywhere; }
   .picker .chev { flex: none; color: var(--muted); }
   .model-status { overflow-wrap: anywhere; }
   .over { color: var(--bad); }

@@ -86,6 +86,25 @@ test('non-repository hides branch and worktree', () => {
   assert.deepEqual(create.launch, { tool: 'claude', model: 'sonnet', dir: '/home/u/notes', projectId: 'p-notes', titleOrigin: 'fallback' })
 })
 
+test('the effort follows the chosen model, and an OpenCode default survives into a chat', () => {
+  const list = { models: [{ id: 'sonnet', provider: '', efforts: ['low', 'high'] }, { id: 'haiku', provider: '', efforts: [] }, { id: 'opus', provider: '' }] }
+  assert.deepEqual(effortsFor(choice({ model: 'sonnet' }), ['m-studio'], machines, list), ['', 'low', 'high'])
+  assert.deepEqual(effortsFor(choice({ model: 'haiku' }), ['m-studio'], machines, list), [''])
+  // A model the list says nothing of, or no list, keeps every level.
+  assert.deepEqual(effortsFor(choice({ model: 'opus' }), ['m-studio'], machines, list), ['', 'low', 'medium', 'high'])
+  assert.equal(chatEffort(choice({ model: 'sonnet', effort: 'medium' }), 'm-studio', machines, list), '')
+  assert.equal(chatEffort(choice({ model: 'sonnet', effort: 'high' }), 'm-studio', machines, list), 'high')
+  assert.ok(!slots(sentence(choice({ model: 'haiku' }), projects, machines, '', list)).includes('effort'))
+  // OpenCode takes an effort in its chat alone: the saved default is kept there and dropped in a terminal.
+  const oc = machine('m-studio', 'studio', { tools: ['opencode'], acp: true, acpStartOptions: true,
+    acpAgents: [{ tool: 'opencode', adapter: 'opencode', state: 'available', modes: ['act', 'plan'] }] })
+  const favourites = [{ tool: 'opencode', model: '', agentDefault: true, effort: 'high' }], own = { ...reet, defaultTool: 'opencode' }
+  assert.equal(initialChoice([own], profile, { machines: [oc], favourites }).effort, 'high')
+  assert.equal(withHome(choice({ agent: 'opencode', chat: true, effort: '' }), 'm-studio', profile, { machines: [oc], favourites }).effort, 'high')
+  const terminal = withProject(choice({ agent: 'opencode', chat: false }), own, profile, { machines: [oc], favourites })
+  assert.deepEqual([terminal.chat, terminal.effort], [false, ''])
+})
+
 test('thinking shows only for an agent that takes effort', () => {
   assert.equal(words(sentence(choice({ agent: 'cline', model: '', effort: 'high' }), projects, machines)), 'Run Cline with default on reet at studio from main in a fresh worktree · thinking high')
   assert.equal(words(sentence(choice({ agent: 'cline', model: '' }), projects, machines)).endsWith('· thinking default'), true)

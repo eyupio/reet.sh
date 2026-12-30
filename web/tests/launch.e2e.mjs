@@ -77,7 +77,10 @@ async function launch(options={}) {
    if (method === 'POST') return modelFavourites([...(options.favourites ?? []), request.postDataJSON()])
    return modelFavourites(options.favourites ?? [])
   },
-  '/api/v2/machines/a1/models': request => modelList({tool:new URL(request.url()).searchParams.get('tool') ?? 'opencode'}),
+  '/api/v2/machines/a1/models': request => {
+   const tool = new URL(request.url()).searchParams.get('tool') ?? 'opencode', list = modelList({tool})
+   return tool === 'codex' ? {...list, models:[{id:'gpt-5-codex', provider:''}, ...list.models]} : list
+  },
   '/api/v2/machines/a1/models/refresh': request => modelList({tool:request.postDataJSON()?.tool ?? 'opencode'}),
   '/api/v2/machines/a2/models': () => modelList({state:'offline', models:[], fetchedAt:null, sentence:'desk is offline.'}),
   '/api/v2/machines/a1/branches': request => {
@@ -973,47 +976,97 @@ try {
   }
  }
 
- // Typing a model that is not in the list offers Use ‘x’, which opens Other prefilled.
- if (run('a typed model offers Use and prefills Other')) {
+ // Typing a model that is not in the list offers Use ‘x’, which uses it in one step; a name reet cannot pass on says why.
+ if (run('a typed model is used in one step')) {
   const {context,page,errors} = await launch()
   await page.goto(base); await openQuick(page)
   await slot(page,'Model').click()
   const list = page.getByRole('listbox',{name:'Model'})
+  await page.getByLabel('Filter models').fill('no such model')
+  const refused = list.getByRole('option',{name:/^Use ‘no such model’/})
+  await expect(refused).toHaveAttribute('aria-disabled','true')
+  await expect(refused).toContainText('That model name isn\'t one reet can pass on.')
+  await expect(list.getByText('Nothing matches.')).toBeVisible()
+  await page.keyboard.press('Enter')
+  await expect(list).toBeVisible()
   await page.getByLabel('Filter models').fill('acme/custom-model')
   const use = list.getByRole('option',{name:/^Use ‘acme\/custom-model’$/})
   await expect(use).toBeVisible()
   await use.click()
-  await expect(page.getByRole('textbox',{name:'Model name'})).toHaveValue('acme/custom-model')
-  await page.getByRole('button',{name:'Use'}).click()
+  await expect(slot(page,'Model')).toHaveAccessibleName('Model: acme/custom-model')
+  // Opening the list again and pressing Enter leaves the choice as it is, and shows it marked.
+  await slot(page,'Model').click()
+  await expect(list.getByRole('option',{name:/^acme\/custom-model/})).toHaveAttribute('aria-selected','true')
+  await page.keyboard.press('Enter')
+  await expect(list).toBeHidden()
   await expect(slot(page,'Model')).toHaveAccessibleName('Model: acme/custom-model')
   expect(errors).toEqual([])
   await context.close()
  }
 
- // S on a focused model stars it, the row keeps focus when it moves to Favourites, and the change is announced.
+ // Right from a focused model goes along its own buttons to the star, and Enter presses it: the row keeps focus when it moves to Favourites, and the change is announced.
  if (run('starring by keyboard keeps focus and announces')) {
   const {context,page,errors} = await launch()
   await page.goto(base); await openQuick(page)
   await slot(page,'Model').click()
   const list = page.getByRole('listbox',{name:'Model'})
   await list.getByRole('option',{name:'anthropic/claude-sonnet-4-5'}).focus()
-  await page.keyboard.press('s')
+  await page.keyboard.press('ArrowRight')
+  await page.keyboard.press('ArrowRight')
+  await page.keyboard.press('Enter')
   await expect(list.getByRole('button',{name:'Unstar anthropic/claude-sonnet-4-5 for Claude Code'})).toHaveAttribute('aria-pressed','true')
   expect(await page.evaluate(() => document.activeElement?.getAttribute('data-value'))).toBe('anthropic/claude-sonnet-4-5')
   await expect(list.locator('..').locator('.sr-only')).toHaveText('Starred anthropic/claude-sonnet-4-5')
+  // A letter typed on a row goes on filtering: it changes nothing saved.
   await page.keyboard.press('s')
+  await expect(page.getByLabel('Filter models')).toBeFocused()
+  await expect(page.getByLabel('Filter models')).toHaveValue('s')
+  await expect(list.getByRole('button',{name:'Unstar anthropic/claude-sonnet-4-5 for Claude Code'})).toHaveAttribute('aria-pressed','true')
+  await page.keyboard.press('ArrowDown')
+  await page.keyboard.press('ArrowRight')
+  await page.keyboard.press('ArrowRight')
+  await page.keyboard.press('Enter')
   await expect(list.getByRole('button',{name:'Star anthropic/claude-sonnet-4-5 for Claude Code'})).toHaveAttribute('aria-pressed','false')
   expect(errors).toEqual([])
   await context.close()
  }
 
- // A failed favourites read leaves suggestions and Start working.
+ // The sentence names the model, with its id under the pointer and to a screen reader; a Cline model the billing source in
+ // force does not offer is said, with that source's id for it one click away.
+ if (run('a Cline model its source does not offer')) {
+  const entry = (id, source) => ({id, provider:'', name:'DeepSeek V4', efforts:['low','xhigh'], sources:[source]})
+  for (const width of [1440, 390]) {
+   const {context,page,errors} = await launch({width, height:844, touch:width < 600,
+    projects:[fproject('fp3','Site','a1','/home/dev/site',{defaultTool:'cline',defaultModel:'cline-pass/v4'})],
+    routes:{
+     '/api/v2/profile': accountProfile({defaultClineSource:'cline'}),
+     '/api/v2/terminal/machines': {machines:[{...tmachines()[0], capabilities:caps({acp:true, acpModel:true, acpProvider:true, acpAgents:[{tool:'cline', adapter:'cline', state:'available', model:true, approval:true}]})}]},
+     '/api/v2/machines/a1/models': modelList({tool:'cline', models:[entry('deepseek/v4','cline'), entry('cline-pass/v4','cline-pass')]}),
+    }})
+   await page.goto(`${base}/?project=fp3`); await openQuick(page)
+   if (width > 600) {
+    await expect(slot(page,'Model')).toHaveText('DeepSeek V4')
+    await expect(slot(page,'Model')).toHaveAccessibleName('Model: DeepSeek V4, cline-pass/v4')
+   }
+   await expect(bar(page).getByText('Usage-Billing does not offer cline-pass/v4.')).toBeVisible()
+   await bar(page).getByRole('button',{name:'Use deepseek/v4'}).click()
+   await expect(bar(page).getByText('does not offer')).toHaveCount(0)
+   if (width > 600) {
+    await expect(slot(page,'Model')).toHaveAccessibleName('Model: DeepSeek V4, deepseek/v4')
+   }
+   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
+   expect(errors).toEqual([])
+   await context.close()
+  }
+ }
+
+ // A failed favourites read leaves the machine's models and Start working.
  if (run('a failed favourites read never blocks the bar')) {
   const {context,page,errors,box} = await launch({routes:{'/api/v2/profile/model-favourites': () => ({status:500, json:{error:'down'}})}})
   await page.goto(base); await openQuick(page)
   await slot(page,'Model').click()
   const list = page.getByRole('listbox',{name:'Model'})
-  await expect(list.getByRole('group',{name:'reet’s suggestions'}).getByRole('option',{name:/^sonnet/})).toBeVisible()
+  await expect(list.getByRole('option',{name:'anthropic/claude-sonnet-4-5',exact:true})).toBeVisible()
   // The picker says so, as every model picker does when the favourites cannot be read.
   await expect(page.getByRole('status').filter({hasText:'Couldn’t read your favourite models just now.'})).toBeVisible()
   await page.keyboard.press('Escape')

@@ -83,11 +83,12 @@ Suggest only what the person's machine can run. The list comes with the work:
 - **Paste.** The prompt the person copies from reet for you ends with a **Crew you can suggest** block: one line per
   agent, with its id in backticks (write that id in `crew:`), the models it lists (at most 12, then `and N more`) and
   the efforts it offers. `models: any the agent accepts` and `efforts: any the agent accepts` mean the machine keeps
-  no list, so reet checks what you name only when the stage starts. A model list marked partial is not whole: a model
-  not in it is also checked only when the stage starts.
+  no list, so reet checks what you name only when the stage starts. A model list marked partial is not every name the
+  agent takes (only OpenCode's can be whole): a model not in it is also checked only when the stage starts.
 - **MCP.** `reet_list_crew_options` with `project_id` answers the same list as data: `agents` (each with `tool`,
-  `name`, `models`, `more_models`, `models_listed`, `models_partial`, `efforts`, `efforts_listed`), `saved_tiers` and a
-  `note`. `models_listed` or `efforts_listed` false, or `models_partial` true, means what you name there that the list
+  `name`, `models`, `more_models`, `models_listed`, `models_partial`, `efforts`, `efforts_listed`, and `model_efforts`
+  for the models that take other efforts than the agent's), `saved_tiers` and a `note`. Add `agent` to page through
+  every model of one agent. `models_listed` or `efforts_listed` false, or `models_partial` true, means what you name there that the list
   does not hold is checked only when the stage starts.
 
 If you have no list, or it is empty, or the person did not ask for particular agents, leave `crew:` out. Then the
@@ -103,7 +104,7 @@ A crew line is a suggestion for this outcome only. It never changes the person's
 - **MCP, for a connection the person has allowed.** Under Account → MCP access the account's owner can switch on
   **May choose the crew for Factory work** for one connection. Then `reet_start_outcome` applies the crew to the
   stages of the tiers it names. First it checks every first choice and backup: an agent the project's machine can run
-  (one with no sign-in found is still accepted), a model in its list when it keeps one, an effort it offers. Anything else refuses the
+  (one with no sign-in found is still accepted), a model in its list when it keeps a whole one, an effort it or the chosen model offers. Anything else refuses the
   start, naming the item and what to choose from, and nothing is started. The note says the crew was applied.
 - **MCP, otherwise.** It is not applied. The note says so, and that the owner can allow it for this connection. The
   tiers and the person's saved crew decide.

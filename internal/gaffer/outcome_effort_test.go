@@ -434,10 +434,10 @@ func TestBalancingTreatsADroppedEffortAsTheOneAskedFor(t *testing.T) {
 func TestAnEffortIsKeptWhenTheMachineDoesNotSay(t *testing.T) {
 	thought := terminalproto.ACPAgentOption{ID: "effort", Category: terminalproto.AgentOptionThoughtLevel, Values: []string{"low"}}
 	r := outcomeFixture(t)
-	if n, _ := r.s.effortNotReported(r.p.UserID, strings.Repeat("9", 48), "opencode", "high"); n {
+	if n, _ := r.s.effortNotReported(r.p.UserID, strings.Repeat("9", 48), "opencode", "", "high"); n {
 		t.Error("a machine with nothing stored")
 	}
-	if n, _ := r.s.effortNotReported(r.p.UserID, r.project.Host, "opencode", ""); n {
+	if n, _ := r.s.effortNotReported(r.p.UserID, r.project.Host, "opencode", "", ""); n {
 		t.Error("no effort asked for")
 	}
 	noChats := terminalproto.Capabilities{ProtocolVersion: 1, OS: "linux", OSUser: "test", TerminalEnabled: true, TerminalControl: true, Readiness: terminalproto.Ready}
@@ -454,12 +454,12 @@ func TestAnEffortIsKeptWhenTheMachineDoesNotSay(t *testing.T) {
 		"options not given": {effortCaps(true), "opencode"},
 	} {
 		r.reconnect(t, c.caps)
-		if n, _ := r.s.effortNotReported(r.p.UserID, r.project.Host, c.tool, "high"); n {
+		if n, _ := r.s.effortNotReported(r.p.UserID, r.project.Host, c.tool, "", "high"); n {
 			t.Errorf("%s: the effort was dropped", name)
 		}
 	}
 	r.reconnect(t, effortCaps(true, thought))
-	if n, instead := r.s.effortNotReported(r.p.UserID, r.project.Host, "opencode", "high"); !n || instead != "low" {
+	if n, instead := r.s.effortNotReported(r.p.UserID, r.project.Host, "opencode", "", "high"); !n || instead != "low" {
 		t.Error("a listed thought level without this one did not drop it for the nearest lower one", n, instead)
 	}
 }
@@ -570,7 +570,7 @@ func TestStageChoiceCheckSaysWhenTheEffortWasNotOffered(t *testing.T) {
 // reported, so a stage on it starts on the agent's default.
 func TestAClineChatDropsItsEffortOnAnUnreportedMachine(t *testing.T) {
 	r := outcomeFixture(t)
-	if n, instead := r.s.effortNotReported(r.p.UserID, strings.Repeat("9", 48), "cline", "high"); !n || instead != "" {
+	if n, instead := r.s.effortNotReported(r.p.UserID, strings.Repeat("9", 48), "cline", "", "high"); !n || instead != "" {
 		t.Error("the effort was not dropped for a chat that has none", n, instead)
 	}
 }
@@ -581,5 +581,66 @@ func TestEffortLadderOrdersUltraAboveMax(t *testing.T) {
 	}
 	if got := nearestEffort("ultra", []string{"high", "max"}); got != "max" {
 		t.Fatal(got)
+	}
+}
+
+// listEfforts has the machine's model list say the levels cheap/coder takes, as OpenCode's own list does.
+func (r *outcomeRig) listEfforts(t *testing.T, efforts ...string) {
+	t.Helper()
+	if err := r.st.UpsertMachineModelsFor(r.p.UserID, store.MachineModels{AgentID: r.project.Host, Tool: "opencode", State: store.MachineModelsListed, FetchedAt: 1, CheckedAt: 1,
+		Models: []terminalproto.ModelEntry{{ID: "cheap/coder", Provider: "cheap", Efforts: efforts}, {ID: "strong/reviewer", Provider: "strong"}}}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// The chosen model's own levels win over the one list the agent's chat
+// describes: a level the model takes is asked for though the chat's list lacks
+// it, and one it does not take steps down to the nearest the model takes.
+func TestAStageAsksForTheLevelsItsModelTakes(t *testing.T) {
+	for name, c := range map[string]struct {
+		chat, model []string
+		effort      string
+		refused     []string // what the live chat does not take
+		asked       []string
+	}{
+		"only the model lists it":                  {[]string{"low", "medium"}, []string{"low", "high"}, "high", nil, []string{"high"}},
+		"only the chat lists it":                   {[]string{"low", "high"}, []string{"low"}, "high", nil, []string{"low"}},
+		"a level the list never carries":           {[]string{"minimal", "low"}, []string{"low", "high"}, "minimal", nil, []string{"minimal"}},
+		"a model that takes none":                  {[]string{"low", "high"}, []string{}, "high", nil, []string{""}},
+		"a model the list says nothing of":         {[]string{"low", "medium"}, nil, "high", nil, []string{"medium"}},
+		"the live chat takes what its list says":   {[]string{"low", "medium"}, []string{"low", "medium", "high", "xhigh"}, "xhigh", []string{"high", "xhigh"}, []string{"xhigh", "medium"}},
+		"the live chat takes none of these levels": {[]string{"low", "medium"}, []string{"low", "medium", "high"}, "high", []string{"low", "medium", "high"}, []string{"high", "medium", ""}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := outcomeFixture(t)
+			r.reconnect(t, effortCaps(true, levels(c.chat...)...))
+			r.listEfforts(t, c.model...)
+			r.starter.refusal = func(_ int, in OutcomeLaunch) error {
+				if slices.Contains(c.refused, in.Effort) {
+					return effortRefusal
+				}
+				return nil
+			}
+			r.s.StartGoalSupervisor()
+			in := effortInput(r)
+			in.Sessions[0].Stages[0].Effort = c.effort
+			created, err := r.s.CreateOutcome(r.p.UserID, in)
+			if err != nil {
+				t.Fatal(err)
+			}
+			stage := r.checked(t, created.ID, 0)
+			var asked []string
+			for _, launch := range r.starter.asked() {
+				asked = append(asked, launch.Effort)
+			}
+			last := c.asked[len(c.asked)-1]
+			dropped := c.effort
+			if last == c.effort {
+				dropped = ""
+			}
+			if !slices.Equal(asked, c.asked) || stage.Effort != last || stage.EffortNotOffered != dropped || r.starter.sessions() != 1 {
+				t.Fatalf("asked for %q, want %q; stage %+v", asked, c.asked, stage)
+			}
+		})
 	}
 }

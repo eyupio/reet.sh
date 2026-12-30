@@ -10,10 +10,10 @@ const asURL = text => `data:text/javascript;base64,${Buffer.from(text).toString(
 const catalogue = asURL(compile('./catalogue.ts'))
 const modelSource = compile('./models.ts').replace("from './catalogue'", `from '${catalogue}'`)
 const {
-  providerOf, dedupeModels, recentModels, modelOptions, resolveLaunchDefaults, agentDefaults,
+  providerOf, dedupeModels, recentModels, modelOptions, filterOptions, modelEfforts, resolveLaunchDefaults, agentDefaults, clineMismatch, defaultEfforts, modelNamed,
   modelStatus, formatAge, effortChoices, moveFavourite, favouriteKey, starLabel, defaultLabel,
 } = await import(asURL(modelSource))
-const { CATALOGUE } = await import(catalogue)
+const { CATALOGUE, effortLabel, effortWord } = await import(catalogue)
 const terminal = await import(asURL(compile('./terminal/api.ts').replace("from '../projects'", `from '${asURL('export {}')}'`)))
 const api = await import(asURL(compile('./api.ts').replace("from './inflight'", `from '${asURL(compile('./inflight.ts'))}'`)))
 const launchOptions = await import(asURL(compile('./terminal/launchOptions.ts')
@@ -85,6 +85,99 @@ test('levels beyond high are offered only by a machine with effort-levels-v1, an
  assert.deepEqual(effortChoices('opencode', true), [''])
 })
 
+test('a filter matches every word typed, by name or id, and a short form only when nothing else does', () => {
+  const options = [
+    { value: '', label: 'Agent default', detail: 'the agent decides' },
+    { value: 'deepseek/deepseek-v4-pro', label: 'DeepSeek V4 Pro', detail: 'deepseek/deepseek-v4-pro' },
+    { value: 'deepseek/deepseek-v3', label: 'DeepSeek V3', detail: 'deepseek/deepseek-v3' },
+    { value: 'dsx/v4', label: 'DSX', detail: 'dsx/v4' },
+    { value: 'opus', label: 'opus' },
+  ]
+  const found = (text, list = options) => filterOptions(list, text).map(o => o.value)
+  assert.equal(found('  ').length, options.length)
+  assert.deepEqual(found('pro deep'), ['deepseek/deepseek-v4-pro'])
+  assert.deepEqual(found('ds v4'), ['dsx/v4'])
+  assert.deepEqual(found('ds v4', options.filter(o => o.value !== 'dsx/v4')), ['deepseek/deepseek-v4-pro'])
+  // The empty choice's detail names the agent, not a model.
+  assert.deepEqual(found('decides'), [])
+  assert.deepEqual(found('nothing'), [])
+})
+
+test('the option named exactly by what was typed comes first, with its group', () => {
+  const options = [
+    { value: 'gpt-5-codex', label: 'gpt-5-codex', group: 'Favourites' }, { value: 'gpt-5-mini', label: 'gpt-5-mini', group: 'On studio' },
+    { value: 'gpt-5', label: 'GPT-5', detail: 'gpt-5', group: 'On studio' }, { value: 'x', label: 'Fast', detail: 'x', group: 'On studio' },
+  ]
+  assert.deepEqual(filterOptions(options, ' GPT-5 ').map(o => o.value), ['gpt-5', 'gpt-5-mini', 'gpt-5-codex'])
+  assert.deepEqual(filterOptions(options, 'gpt').map(o => o.value), ['gpt-5-codex', 'gpt-5-mini', 'gpt-5'])
+  // By its value too, where the label does not say it.
+  assert.deepEqual(filterOptions([{ value: 'xhigh', label: 'Extra high' }], 'xhigh').map(o => o.value), ['xhigh'])
+})
+
+test('a Cline model its billing source does not offer is named, with the same model on that source', () => {
+  const list = { more: false, models: [
+    { id: 'deepseek/flash', provider: 'deepseek', sources: ['cline'] }, { id: 'cline-pass/flash', provider: 'cline-pass', sources: ['cline-pass'] },
+    { id: 'kimi/k', provider: 'kimi', sources: ['cline'] }, { id: 'older', provider: '' },
+  ] }
+  assert.deepEqual(clineMismatch(list, 'cline-pass', 'deepseek/flash'), { same: 'cline-pass/flash' })
+  assert.deepEqual(clineMismatch(list, 'cline-pass', 'kimi/k'), { same: '' })
+  assert.deepEqual(clineMismatch(list, 'cline-pass', 'typed/name'), { same: '' })
+  for (const [read, source, model] of [[list, 'cline', 'deepseek/flash'], [list, '', 'deepseek/flash'], [list, 'cline-pass', ''], [list, 'cline-pass', 'older'], [null, 'cline-pass', 'deepseek/flash'],
+    // A source no listed model names, and a name a cut-short list does not have, prove nothing.
+    [list, 'other', 'deepseek/flash'], [{ ...list, more: true }, 'cline-pass', 'typed/name']]) assert.equal(clineMismatch(read, source, model), null)
+})
+
+test('a chosen model goes by its name, with its id beside it only when that says more', () => {
+  const list = { models: [{ id: 'cline-pass/k', provider: 'cline-pass', name: 'Kimi' }, { id: 'opus', provider: '', name: 'Opus' }, { id: 'bare', provider: '' }] }
+  assert.deepEqual(modelNamed(list, 'cline-pass/k'), { name: 'Kimi', id: 'cline-pass/k' })
+  assert.deepEqual(modelNamed(list, 'opus'), { name: 'Opus', id: '' })
+  assert.deepEqual(modelNamed(list, 'bare'), { name: 'bare', id: '' })
+  assert.deepEqual(modelNamed(null, 'typed'), { name: 'typed', id: '' })
+  assert.deepEqual(modelNamed(list, ''), { name: '', id: '' })
+})
+
+test('a saved default can name the levels the agent takes in a terminal, or in its chat where only that takes one', () => {
+  const list = { models: [{ id: 'a/deep', provider: 'a', efforts: ['low', 'high', 'max'] }, { id: 'a/plain', provider: 'a', efforts: [] }] }
+  assert.deepEqual(defaultEfforts('claude', null, ''), ['', 'low', 'medium', 'high', 'xhigh', 'max'])
+  assert.deepEqual(defaultEfforts('opencode', null, ''), ['', 'low', 'medium', 'high'])
+  assert.deepEqual(defaultEfforts('opencode', list, 'a/deep'), ['', 'low', 'high', 'max'])
+  assert.deepEqual(defaultEfforts('opencode', list, 'a/plain'), [''])
+  assert.deepEqual(defaultEfforts('', null, ''), [''])
+})
+
+test('an effort reads as words', () => {
+  assert.deepEqual(['', 'low', 'xhigh', 'max'].map(effortLabel), ['', 'Low', 'Extra high', 'Max'])
+  assert.deepEqual(['', 'low', 'xhigh', 'max'].map(effortWord), ['', 'low', 'extra high', 'max'])
+})
+
+test('a list names its models, keeps to the source in force and gives each model its own efforts', () => {
+  const listed = { tool: 'cline', state: 'listed', more: false, source: '', version: '', fetchedAt: 1, checkedAt: 1, reason: '', sentence: '', models: [
+    { id: 'deepseek/flash', provider: 'deepseek', name: 'Flash', efforts: ['high'], sources: ['cline'] },
+    { id: 'cline-pass/flash', provider: 'cline-pass', name: 'Flash', efforts: [], sources: ['cline-pass'] },
+    { id: 'older', provider: '' },
+  ] }
+  const options = modelOptions({ tool: 'cline', current: 'deepseek/flash', machine: listed, favourites: [], recent: [], suggestions: [], everywhere: true, source: 'cline-pass', sourceName: 'ClinePass' })
+  assert.deepEqual(options.slice(1).map(o => [o.value, o.label, o.detail, o.group]), [
+    ['cline-pass/flash', 'Flash', 'cline-pass/flash', 'On your machines · cline-pass'],
+    ['older', 'older', undefined, 'On your machines'],
+    ['deepseek/flash', 'Flash', 'deepseek/flash · not offered by ClinePass', 'Current'],
+  ])
+  const levels = ['', 'low', 'high']
+  assert.deepEqual(modelEfforts(levels, listed, 'deepseek/flash'), ['', 'high'])
+  assert.deepEqual(modelEfforts(levels, listed, 'cline-pass/flash'), [''])
+  assert.deepEqual(modelEfforts(levels, listed, 'older'), levels)
+  assert.deepEqual(modelEfforts(levels, null, 'any'), levels)
+  // A chat offers what the model lists, though the chat describes one shorter list for every model.
+  const deep = { ...listed, models: [{ id: 'deep', provider: '', efforts: ['low', 'max'] }, { id: 'plain', provider: '', efforts: [] }] }
+  assert.deepEqual(modelEfforts(['', 'low', 'medium', 'high'], deep, 'deep', true), ['', 'low', 'max'])
+  assert.deepEqual(modelEfforts(['low', 'medium', 'high'], deep, 'deep', true), ['low', 'max'])
+  assert.deepEqual(modelEfforts(['', 'low', 'medium', 'high'], deep, 'deep'), ['', 'low'])
+  assert.deepEqual(modelEfforts(['', 'low'], deep, 'plain', true), [''])
+  assert.deepEqual(modelEfforts(['', 'low'], deep, 'unlisted', true), ['', 'low'])
+  // A chat with no effort setting, or on a machine that cannot start on one, still has none.
+  assert.deepEqual(modelEfforts([''], deep, 'deep', true), [''])
+})
+
 test('providers, deduplication and recent models', () => {
   assert.equal(providerOf('anthropic/claude-sonnet-4-5'), 'anthropic')
   assert.equal(providerOf('local-model'), '')
@@ -147,7 +240,7 @@ test('model options keep the documented group order and deduplicate across group
   })
   assert.deepEqual(options[0], { value: '', label: 'Agent default', detail: 'studio’s OpenCode decides', group: 'Agent default' })
   assert.deepEqual([...new Set(options.map(o => o.group))], [
-    'Agent default', 'Favourites', 'Recent', 'On studio · anthropic', 'On studio', 'reet’s suggestions', 'Current',
+    'Agent default', 'Favourites', 'Recent', 'On studio · anthropic', 'On studio', 'Current',
   ])
   const values = options.map(o => o.value)
   assert.equal(new Set(values).size, values.length)
@@ -165,9 +258,12 @@ test('model options keep the documented group order and deduplicate across group
     { value: 'anthropic/claude-sonnet-4-5', group: 'On studio · anthropic' },
     { value: 'local-model', group: 'On studio' },
   ])
-  assert.deepEqual(options.filter(o => o.group === 'reet’s suggestions').map(o => ({ value: o.value, detail: o.detail })), [
-    { value: 'suggest-a', detail: 'not in studio’s list' },
-  ])
+  // The machine has given its whole list, so reet's own guesses add nothing; a list cut short, failed or empty keeps them.
+  for (const partial of [{ ...machine, more: true }, { ...machine, state: 'failed' }]) {
+    const kept = modelOptions({ tool: 'opencode', machine: partial, favourites: [], recent: [], suggestions: ['suggest-a', 'anthropic/claude-sonnet-4-5'], host: 'studio' })
+    assert.deepEqual(kept.filter(o => o.group === 'reet’s suggestions').map(o => ({ value: o.value, detail: o.detail })), [{ value: 'suggest-a', detail: 'not in studio’s list' }])
+  }
+  assert.deepEqual(modelOptions({ tool: 'opencode', machine: { ...machine, models: [] }, favourites: [], recent: [], suggestions: ['suggest-a'] }).map(o => o.value), ['', 'suggest-a'])
   assert.deepEqual(options.filter(o => o.group === 'Current').map(o => o.value), ['current-model'])
 })
 
@@ -178,9 +274,8 @@ test('model options for every machine at once name the account’s machines, not
     recent: [], suggestions: ['suggest-a'], everywhere: true,
   })
   assert.equal(options[0].detail, 'the agent decides')
-  assert.deepEqual([...new Set(options.map(o => o.group))], ['Agent default', 'Favourites', 'On your machines · acme', 'On your machines', 'reet’s suggestions'])
+  assert.deepEqual([...new Set(options.map(o => o.group))], ['Agent default', 'Favourites', 'On your machines · acme', 'On your machines'])
   assert.equal(options.find(o => o.value === 'fav-missing').detail, 'not on your machines')
-  assert.equal(options.find(o => o.value === 'suggest-a').detail, 'not on your machines')
 })
 
 test('a whole agent catalogue reaches the picker instead of the first sixteen', () => {
@@ -298,11 +393,13 @@ test('launch defaults follow the precedence chain and never take a mismatched de
     favouriteDefault: { tool: 'claude', model: 'favourite-model', effort: '' },
     availableAgents: ['claude'],
   }), { agent: 'claude', model: 'favourite-model', effort: 'high' })
-  // An agent that takes no effort never carries one.
+  // An agent whose chat takes an effort keeps it; the launch drops it where it starts as a terminal.
   assert.deepEqual(resolveLaunchDefaults({
     favouriteDefault: { tool: 'opencode', model: 'favourite-model', effort: 'high' },
     availableAgents: ['opencode'],
-  }), { agent: 'opencode', model: 'favourite-model', effort: '' })
+  }), { agent: 'opencode', model: 'favourite-model', effort: 'high' })
+  // An agent that takes no effort anywhere never carries one.
+  assert.equal(resolveLaunchDefaults({ explicitAgent: 'cursor', favouriteDefault: { tool: 'cursor', model: '', effort: 'high' } }).effort, '')
 
   assert.deepEqual(resolveLaunchDefaults({
     project: { defaultTool: 'claude', defaultModel: 'project-model', defaultEffort: 'high' },

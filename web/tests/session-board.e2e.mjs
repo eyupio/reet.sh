@@ -134,7 +134,7 @@ try {
       await composer.getByLabel('Agent', { exact: true }).selectOption(agent)
       if (agent === 'codex') {
         await expect(composer.getByRole('button', { name: 'Model: gpt-5.5', exact: true })).toBeVisible()
-        await expect(composer.getByRole('button', { name: 'Effort: high', exact: true })).toBeVisible()
+        await expect(composer.getByRole('button', { name: 'Effort: High', exact: true })).toBeVisible()
       } else await expect(composer.getByRole('button', { name: 'Model: sonnet', exact: true })).toBeVisible()
     }
     await context.close()
@@ -169,7 +169,7 @@ try {
       await expect(composer.getByRole('button', { name: 'Model: sonnet', exact: true })).toBeVisible()
       await expect(composer.getByRole('button', { name: 'Effort: Agent default', exact: true })).toBeVisible()
     } else {
-      const [model, effort] = variant === 'agent chosen' ? ['gpt-5.5', 'high'] : ['opus', 'high']
+      const [model, effort] = variant === 'agent chosen' ? ['gpt-5.5', 'High'] : ['opus', 'High']
       await expect(composer.getByRole('button', { name: `Model: ${model}`, exact: true })).toBeVisible()
       await expect(composer.getByRole('button', { name: `Effort: ${effort}`, exact: true })).toBeVisible()
       await composer.getByRole('button', { name: 'Cancel', exact: true }).click()
@@ -225,6 +225,26 @@ try {
         await expect(edit).toHaveCount(0)
         expect(box.saves.at(-1)).toMatchObject({ tool: 'cline', chat: true, provider: 'cline-free' })
       }
+      await context.close()
+    }
+    // The model reads by its name, and one the account's source does not offer is said, with that source's own id for it.
+    {
+      const entry = (id, source) => ({ id, provider: '', name: 'DeepSeek V4', efforts: ['low'], sources: [source] })
+      const { page, context } = await workspace(1440, 'light', false, '/', { ...profile, '/api/v2/machines/m1/models': { tool: 'cline', state: 'listed', models: [entry('cline-pass/deepseek-v4', 'cline-pass'), entry('cline-free/deepseek-v4', 'cline-free')], more: false, fetchedAt: now, checkedAt: now, sentence: '' } }, { drafts: [], machines: known })
+      await openComposer(page)
+      const composer = page.getByRole('dialog')
+      await composer.getByLabel('Project', { exact: true }).selectOption('p1')
+      await composer.getByLabel('Agent', { exact: true }).selectOption('cline')
+      await composer.getByRole('button', { name: 'Chat', exact: true }).click()
+      const model = composer.getByRole('button', { name: /^Model: / })
+      await model.click()
+      await page.getByLabel('Filter models').fill('cline-pass/deepseek-v4')
+      await page.keyboard.press('Enter')
+      await expect(model).toHaveAccessibleName('Model: DeepSeek V4, cline-pass/deepseek-v4')
+      await expect(composer.getByText('does not offer')).toBeVisible()
+      await composer.getByRole('button', { name: 'Use cline-free/deepseek-v4' }).click()
+      await expect(model).toHaveAccessibleName('Model: DeepSeek V4, cline-free/deepseek-v4')
+      await expect(composer.getByText('does not offer')).toHaveCount(0)
       await context.close()
     }
     // Moving a saved Cline chat to another machine is a change of where it starts, so the source follows that machine: none
@@ -381,8 +401,8 @@ try {
   await expect(composer.getByRole('button', { name: 'Model: opus', exact: true })).toBeVisible()
   await composer.getByRole('button', { name: 'Effort: Agent default', exact: true }).click()
   const effortList = page.getByRole('listbox', { name: 'Effort' })
-  await effortList.getByRole('option', { name: 'high', exact: true }).click()
-  await expect(composer.getByRole('button', { name: 'Effort: high', exact: true })).toBeVisible()
+  await effortList.getByRole('option', { name: 'High', exact: true }).click()
+  await expect(composer.getByRole('button', { name: 'Effort: High', exact: true })).toBeVisible()
   await composer.getByRole('button', { name: 'Machine & folder', exact: true }).click()
   await composer.getByLabel('Machine', { exact: true }).selectOption('m2')
   await composer.getByLabel('Folder', { exact: false }).fill('/Users/sam/notes')

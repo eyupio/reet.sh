@@ -6,7 +6,7 @@
   import { projectColourHex } from '../projectColour'
   import { toolName } from '../agentLaunch'
   import { modelLabel } from '../models'
-  import { effortLabel } from '../crewChoices'
+  import { effortLabel, effortWord } from '../catalogue'
   import { CATALOGUE } from '../catalogue'
   import InterfaceMark from '../sessions/InterfaceMark.svelte'
   import { vmUse } from '../vmHost'
@@ -123,7 +123,7 @@
   <p class="where">{project ? `${project} · ` : ''}{host}{#if session.worktreeBranch}{' · '}<code>{session.worktreeBranch}</code>{/if}</p>
   <p class="age">{live ? `Running for ${shortAge(Math.max(0, serverNow - session.createdAt))}` : `Changed ${shortAge(Math.max(0, serverNow - session.updatedAt))} ago`}</p>
   {#if session.tool || session.model || session.effort}
-    <p class="agent">{toolName(session.tool)}{session.model ? ` · ${modelLabel(session.model)}` : ''}{session.effort ? ` · ${session.effort} effort` : ''}{' '}<InterfaceMark {session} /></p>
+    <p class="agent">{toolName(session.tool)}{session.model ? ` · ${modelLabel(session.model)}` : ''}{session.effort ? ` · ${effortWord(session.effort)} effort` : ''}{' '}<InterfaceMark {session} /></p>
   {/if}
   {#if usage}<p class="usage" class:low={usage.low}>Usage: {usage.label}</p>{/if}
   <dl class="resources">

@@ -11,6 +11,7 @@ const launchURL = asURL(compile('./agentLaunch.ts')
 const noticeURL = asURL(compile('./baseNotice.ts'))
 const { eventLabel, eventCategory, eventRemedy } = await import(asURL(compile('./events.ts')
   .replace("from './agentLaunch'", `from '${launchURL}'`)
+  .replace("from './catalogue'", `from '${asURL(compile('./catalogue.ts'))}'`)
   .replace("from './baseNotice'", `from '${noticeURL}'`)))
 const event = (action, detail) => ({ id: 1, at: 0, source: 'ui', action, ...(detail ? { detail: JSON.stringify(detail) } : {}) })
 test('ownership receipt events read as plain sentences from their metadata', () => {

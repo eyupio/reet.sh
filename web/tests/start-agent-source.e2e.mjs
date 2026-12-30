@@ -12,14 +12,14 @@ const now = Date.now()
 const session = { id: S, agentId: A, title: 'Cline · site', state: 'running', createdAt: now, updatedAt: now, exitCode: null, tool: 'cline', model: '', effort: '', yolo: false, projectId: null, dir: SITE, structured: true, agentMode: 'act' }
 const clineChat = { tool: 'cline', adapter: 'cline', state: 'available', minimumVersion: '3.0.74', history: true, images: true, model: true, approval: true, modes: ['act', 'plan'] }
 const machine = { agentId: A, host: 'dev-laptop', ready: true, serverEnabled: true, capabilities: { protocolVersion: 1, terminalControl: true, os: 'linux', osUser: 'dev', terminalEnabled: true, healthEnabled: true, readiness: 'ready', launch: true, agentsV2: true, models: true, acp: true, acpHistory: true, acpImages: true, acpModel: true, acpApproval: true, acpAgentMode: true, acpLiveControls: true, acpProvider: true, tools: ['cline'], acpAgents: [clineChat] } }
-let savedSource = '', favourites = [], patches = []
+let listed = null, savedSource = '', favourites = [], patches = []
 
 const browser = await chromium.launch({ headless: true, executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH || '/usr/bin/chromium', args: ['--no-sandbox'] })
 const { context, page, errors } = await openWorkspace(browser, {
   width: 1360, height: 900, touch: false, terminalStatus: active, terminalMachines: [machine],
   routes: {
     '/api/v2/folder-projects': { projects: [], savedWaiting: 0 },
-    [`/api/v2/machines/${A}/models`]: { tool: 'cline', state: 'unavailable', models: [], more: false, source: '', version: '', fetchedAt: now, checkedAt: now, reason: 'no list', sentence: 'Model list unavailable.' },
+    [`/api/v2/machines/${A}/models`]: () => listed ?? { tool: 'cline', state: 'unavailable', models: [], more: false, source: '', version: '', fetchedAt: now, checkedAt: now, reason: 'no list', sentence: 'Model list unavailable.' },
     '/api/v2/profile/model-favourites': () => ({ version: 1, favourites }),
     '/api/v2/profile': req => {
       if (req.method() === 'PATCH') { const body = req.postDataJSON(); patches.push(body); if ('defaultClineSource' in body) savedSource = body.defaultClineSource }
@@ -112,6 +112,23 @@ try {
   await expect(dialog.getByRole('button', { name: /^Model:/ })).toHaveAccessibleName('Model: Cline’s configured model')
   await sourceOf(dialog).selectOption('cline-pass')
   await expect(dialog.getByRole('button', { name: /^Model:/ })).toHaveAccessibleName('Model: cline-pass/deepseek-v4')
+
+  // The machine's own list says which source has which model: a default the chosen source lacks is said, with that source's
+  // id for the same model one click away, and the button names the model with its id beside it.
+  const entry = (id, source) => ({ id, provider: '', name: 'DeepSeek V4', efforts: ['low'], sources: [source] })
+  listed = { tool: 'cline', state: 'listed', models: [entry('deepseek/deepseek-v4', 'cline'), entry('cline-pass/deepseek-v4', 'cline-pass')], more: false, source: 'cline', version: '', fetchedAt: now, checkedAt: now, reason: '', sentence: '' }
+  dialog = await openDialog()
+  const model = dialog.getByRole('button', { name: /^Model:/ })
+  await expect(model).toHaveAccessibleName('Model: DeepSeek V4, cline-pass/deepseek-v4')
+  await model.click()
+  await page.getByRole('option', { name: /DeepSeek V4.*cline-pass/ }).click()
+  await expect(dialog.getByText('does not offer')).toHaveCount(0)
+  await sourceOf(dialog).selectOption('cline')
+  await expect(dialog.getByText('Usage-Billing does not offer cline-pass/deepseek-v4.')).toBeVisible()
+  await dialog.getByRole('button', { name: 'Use deepseek/deepseek-v4' }).click()
+  await expect(model).toHaveAccessibleName('Model: DeepSeek V4, deepseek/deepseek-v4')
+  await expect(dialog.getByText('does not offer')).toHaveCount(0)
+  listed = null
   favourites = []
 
   savedSource = ''

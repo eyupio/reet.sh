@@ -182,6 +182,9 @@ type Capabilities struct {
 	// models-refresh-v1: a refresh may then ask for a listing that ignores the
 	// connector's short cache.
 	ModelsRefresh bool `json:"modelsRefresh,omitempty"`
+	// ModelsDetail is sent only on a connection that negotiated
+	// models-detail-v1: the machine can list every launchable agent's models.
+	ModelsDetail bool `json:"modelsDetail,omitempty"`
 	// ACP is sent only on a connection that negotiated acp-v1.
 	ACP bool `json:"acp,omitempty"`
 	// ACPAgents is present only after acp-agents-v1 negotiation.
@@ -371,6 +374,9 @@ func (c Capabilities) Validate() error {
 	}
 	if c.ModelsRefresh {
 		features = append(features, ModelsRefreshFeature)
+	}
+	if c.ModelsDetail {
+		features = append(features, ModelsDetailFeature)
 	}
 	if c.InspectRequired {
 		features = append(features, InspectRequiredFeature)
@@ -665,7 +671,8 @@ func (c Capabilities) ValidateFor(features string) error {
 	modelRule := c.Models && !c.TerminalControl
 	modelOffRule := c.ModelsOff && (c.Models || !c.TerminalControl)
 	modelRefreshRule := c.ModelsRefresh && (!c.Models || !SupportsModelsRefresh(features))
-	if modelRule || modelOffRule || modelRefreshRule {
+	modelDetailRule := c.ModelsDetail && (!c.Models || !SupportsModelsDetail(features))
+	if modelRule || modelOffRule || modelRefreshRule || modelDetailRule {
 		return ErrInvalid
 	}
 	acpExtras := c.ACPHistory || c.ACPImages || c.ACPLongPrompt || c.ACPApproval || c.ACPQuestions ||

@@ -7,7 +7,7 @@ only says which tool to use when.
 | Tool | Use it to |
 | --- | --- |
 | `reet_check_work_order` | Check a work order without starting anything. Pass `work_order`, and `project_id` to check its crew against that project's machine; add `agent` (and `model`) to see who would run each stage and whether a start would be refused. Any connection on a writer account may call it. |
-| `reet_list_crew_options` | See which agents, models and efforts a `crew:` line may name for a project. Pass `project_id`. |
+| `reet_list_crew_options` | See which agents, models and efforts a `crew:` line may name for a project. Pass `project_id`; add `agent` to page through every model that agent has. |
 | `reet_start_outcome` | Start the outcome from a checked work order. Pass `work_order`, `project_id`, `agent` (the agent that runs the stages, such as `opencode`), `request_id` and `confirm: true` (see [Starting](#starting)). |
 | `reet_add_pipelines` | Add the pipelines of a `continues` work order to that outcome. Pass `work_order`, `outcome_id` and `confirm: true`. |
 | `reet_get_work_report` | Read an outcome as a work report. Pass `outcome_id`. |

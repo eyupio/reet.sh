@@ -87,7 +87,8 @@ var (
 	repoCloneAnswerAfter = 10*time.Minute + 15*time.Second
 	// modelsAnswerAfter is when a model listing that has not returned is
 	// answered timed_out and its slot freed. ListModels kills its process at
-	// 10 s; this leaves room for the reply and process reaping.
+	// 10 s; this leaves room for the reply and process reaping, and is under
+	// the controller's wait (terminalbroker.ModelsCallTimeout).
 	modelsAnswerAfter = 12 * time.Second
 	// accountsAnswerAfter is when a sign-in read that has not returned is
 	// answered timed_out. A read takes agentaccounts.ReadTakesAtMost (11 s:
@@ -211,6 +212,10 @@ type modelListCacheEntry struct {
 // alive in this process. While that many are stuck a new one is refused as
 // conflict, even though its connection's slot is free, until one finishes.
 const maxAsideRunning = 4
+
+// maxModelsRunning is the same bound for model listings: one per launchable
+// agent, so a page that asks for them all at once is not refused.
+const maxModelsRunning = 6
 
 func Factory(opts terminalhost.ManagerOptions) agenthealth.TerminalFactory {
 	return FactoryWithChats(opts, nil)

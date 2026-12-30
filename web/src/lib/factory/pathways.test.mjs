@@ -5,7 +5,7 @@ import ts from 'typescript'
 
 const asURL = text => `data:text/javascript;base64,${Buffer.from(text).toString('base64')}`
 const compile = file => ts.transpileModule(readFileSync(new URL(file, import.meta.url), 'utf8'), { compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 } }).outputText
-const p = await import(asURL(compile('./pathways.ts').replace("from '../gafferOutcome'", `from '${asURL(compile('../gafferOutcome.ts'))}'`)))
+const p = await import(asURL(compile('./pathways.ts').replace("from '../catalogue'", `from '${asURL(compile('../catalogue.ts'))}'`).replace("from '../gafferOutcome'", `from '${asURL(compile('../gafferOutcome.ts'))}'`)))
 
 const freeze = v => { if (v && typeof v === 'object') { Object.values(v).forEach(freeze); Object.freeze(v) } return v }
 const kinds = stages => stages.map(s => s.kind)

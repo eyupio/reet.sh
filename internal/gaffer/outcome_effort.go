@@ -13,11 +13,13 @@ import (
 // A stage's effort is one of its agent's own thinking levels, and the machine
 // refuses a start whose effort the agent does not confirm for the model, with
 // no prompt sent. A wrong effort is not worth stopping a pipeline for. The
-// machine's last report is read first: a level it says the agent lacks is not
-// asked for, and the stage starts on the nearest lower level the agent lists,
-// or on its default when it lists none below, and says so. A start refused for
-// the effort all the same is asked for once more on the agent's default. A
-// wrong model still stops the stage.
+// machine's last report is read first: the levels its model list gives the
+// chosen model, or else the one list of the agent's chat. A level that is
+// lacking is not asked for, and the stage starts on the nearest lower level
+// listed, or on the agent's default when none is below, and says so. A start
+// refused for the effort all the same is asked for again: on the nearest lower
+// level of the agent's chat when the chat does not list the refused one, and
+// then on the agent's default. A wrong model still stops the stage.
 
 // effortLadder orders the thinking levels agents name, lightest first. "none"
 // is left out: stepping down never turns thinking off.
@@ -75,11 +77,32 @@ func reportedEffort(caps terminalproto.Capabilities, tool, effort string) (said 
 	return effortUnsaid, ""
 }
 
-// effortNotReported reports whether the machine's last report of its
-// capabilities shows that the agent does not offer effort for a chat: it
-// describes the agent's options and lists no thought level, or not this one.
-// instead is the nearest lower level it lists, or "" for the agent's default.
-func (s *Service) effortNotReported(uid int64, agentID, tool, effort string) (notOffered bool, instead string) {
+// modelEfforts is the levels the machine's own model list gives one model of
+// an agent. said is false when the list does not name the model or does not say
+// what it takes; said with no levels is a model that takes none. The live
+// session has the last word: it checks a level against its own options.
+func (s *Service) modelEfforts(uid int64, agentID, tool, model string) (levels []string, said bool) {
+	if model == "" {
+		return nil, false
+	}
+	row, _, err := s.store.MachineModelsFor(uid, agentID, tool)
+	if err != nil {
+		return nil, false
+	}
+	for _, m := range row.Models {
+		if m.ID == model {
+			return m.Efforts, m.Efforts != nil
+		}
+	}
+	return nil, false
+}
+
+// effortNotReported reports whether the machine's last report shows that the
+// agent does not offer effort for a chat on model: the model's own levels lack
+// it or, where the machine does not say what the model takes, the agent's
+// options are described and their thought level lacks it. instead is the
+// nearest lower level listed, or "" for the agent's default.
+func (s *Service) effortNotReported(uid int64, agentID, tool, model, effort string) (notOffered bool, instead string) {
 	if effort == "" {
 		return false, ""
 	}
@@ -88,6 +111,20 @@ func (s *Service) effortNotReported(uid int64, agentID, tool, effort string) (no
 	if !terminalproto.ChatTakesEffort(tool) {
 		return true, ""
 	}
+	if levels, said := s.modelEfforts(uid, agentID, tool, model); said {
+		if slices.Contains(levels, effort) {
+			return false, ""
+		}
+		// The machine's list carries only the levels reet starts an agent on, so its silence on another ("minimal") says nothing.
+		if terminalproto.CrewEffortWord(effort) {
+			return true, nearestEffort(effort, levels)
+		}
+	}
+	return s.chatLacksEffort(uid, agentID, tool, effort)
+}
+
+// chatLacksEffort is effortNotReported by the agent's chat alone, whatever the model.
+func (s *Service) chatLacksEffort(uid int64, agentID, tool, effort string) (lacks bool, instead string) {
 	reported, err := s.store.RemoteCapabilitiesFor(uid, agentID)
 	if err != nil {
 		return false, ""

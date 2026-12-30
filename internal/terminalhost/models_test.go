@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"strconv"
 	"strings"
 	"syscall"
@@ -57,7 +58,7 @@ func TestListModelsNormalAndProvider(t *testing.T) {
 		t.Fatalf("models: %+v", r.Models)
 	}
 	for i := range want {
-		if r.Models[i] != want[i] {
+		if !reflect.DeepEqual(r.Models[i], want[i]) {
 			t.Fatalf("model %d: %+v, want %+v", i, r.Models[i], want[i])
 		}
 	}
@@ -91,16 +92,14 @@ func TestListModelsRejectsEscAndControlOutput(t *testing.T) {
 }
 
 func TestListModelsTooLarge(t *testing.T) {
-	// `yes` never stops, and the listing keeps draining an overflowing child
-	// until its deadline kills it, so the deadline is what this test costs. The
-	// output cap fills in milliseconds and the overflow is checked before the
-	// timeout, so a short deadline still reports "too large".
-	original := modelListTimeout
-	modelListTimeout = 500 * time.Millisecond
-	t.Cleanup(func() { modelListTimeout = original })
+	// `yes` never stops: the output is watched and the listing killed at the cap, long before the deadline.
+	original := modelListOutputLimit
+	modelListOutputLimit = 64 << 10
+	t.Cleanup(func() { modelListOutputLimit = original })
+	start := time.Now()
 	r := listModelsForTest(t, "yes aaaa\n")
-	if r.Reason != terminalproto.ModelsTooLarge {
-		t.Fatalf("result: %+v", r)
+	if r.Reason != terminalproto.ModelsTooLarge || time.Since(start) >= modelListTimeout {
+		t.Fatalf("result after %s: %+v", time.Since(start), r)
 	}
 }
 
@@ -150,7 +149,7 @@ func TestListModelsNeverRunsUnsupportedOrDisabledTools(t *testing.T) {
 	marker := filepath.Join(dir, "ran")
 	path := fakeModelBinary(t, "touch '"+marker+"'\nprintf 'a/b\\n'\n")
 	home := shortTempDir(t)
-	for _, tool := range []string{"claude", "pi"} {
+	for _, tool := range []string{"cursor", "pi", "unknown"} {
 		if r := ListModels(t.Context(), tool, modelLookPath(path), home); r.Reason != terminalproto.ModelsUnsupported {
 			t.Fatalf("%s: result: %+v", tool, r)
 		}
@@ -238,18 +237,15 @@ func TestListModelsNotInstalledAndDuplicateLines(t *testing.T) {
 }
 
 func TestListModelsCapsAtFiveHundred(t *testing.T) {
-	// 501 entries are read; the list is capped at MaxModels before the encoded
-	// answer is trimmed to MaxModelsReplyBytes (which is smaller than 500
-	// minimum entries), so More is set either way.
 	r := listModelsForTest(t, "i=0\nwhile [ $i -lt 501 ]; do printf 'model%04d\\n' $i; i=$((i+1)); done\n")
-	if r.Reason != "" || len(r.Models) > terminalproto.MaxModels || len(r.Models) == 0 || !r.More {
+	if r.Reason != "" || len(r.Models) != terminalproto.MaxModels || !r.More {
 		t.Fatalf("result: %+v more=%t len=%d", r.Reason, r.More, len(r.Models))
 	}
 }
 
 func TestListModelsTrimsToTheReplyLimit(t *testing.T) {
 	names := strings.Repeat("a", 80)
-	script := "i=0\nwhile [ $i -lt 400 ]; do printf 'm%04d%s\\n' $i '" + names + "'; i=$((i+1)); done\n"
+	script := "i=0\nwhile [ $i -lt 490 ]; do printf 'm%04d%s\\n' $i '" + names + "'; i=$((i+1)); done\n"
 	r := listModelsForTest(t, script)
 	if r.Reason != "" || !r.More {
 		t.Fatalf("result: %+v", r)
@@ -261,7 +257,7 @@ func TestListModelsTrimsToTheReplyLimit(t *testing.T) {
 	if len(data) > terminalproto.MaxModelsReplyBytes {
 		t.Fatalf("encoded result is %d bytes, limit %d", len(data), terminalproto.MaxModelsReplyBytes)
 	}
-	if len(r.Models) == 0 || len(r.Models) >= 400 {
+	if len(r.Models) == 0 || len(r.Models) >= 490 {
 		t.Fatalf("trimmed to %d entries", len(r.Models))
 	}
 }

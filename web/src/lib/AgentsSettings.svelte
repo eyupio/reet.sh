@@ -6,19 +6,19 @@
     reorderModelFavourites, saveProfile, setModelFavouriteDefault, setModelFavouriteDefaultEffort, UnauthorizedError,
     type ModelFavourites,
   } from './api'
-  import { CATALOGUE } from './catalogue'
+  import { CATALOGUE, effortLabel, effortWord } from './catalogue'
+  import ClineMismatch from './ClineMismatch.svelte'
   import ClineSourceSelect from './ClineSourceSelect.svelte'
   import { CHAT_GATE_HELP, chatToggles, chatTogglePatch } from './chatAgents'
   import { PLAN_LIMITS_HELP } from './agentAccounts'
   import { AGENT_ACCOUNTS_DOC_URL } from './links'
   import { cleanModel, modelSuggestions, toolName, validateModel } from './agentLaunch'
   import { createFavouriteModels } from './favouriteModels'
-  import {
-    dedupeModels, effortChoices, favouriteKey, modelOptions, starLabel,
-    type MachineModels, type ModelFavourite,
-  } from './models'
+  import { sourceLabel } from './clineSource'
+  import { mergeMachineModels } from './crewChoices'
+  import { defaultEfforts, effortReach, favouriteKey, modelNamed, modelOptions, modelSaid, modelStatus, starLabel, type ModelFavourite } from './models'
   import SlotPicker, { type SlotOption } from './launch/SlotPicker.svelte'
-  import { allModels, type AllModels } from './terminal/api'
+  import { allModels, refreshMachineModels, TerminalError, type AllModels } from './terminal/api'
 
   let { canWrite, onerror }: { canWrite: boolean; onerror?: (e: unknown) => void } = $props()
 
@@ -54,41 +54,34 @@
   const modelButtons: Record<string, HTMLButtonElement | undefined> = {}
   let addTool = $state(agents[0]?.id ?? '')
   let addButton = $state<HTMLButtonElement | null>(null)
-  let machines = $state<AllModels['machines']>([])
-  let machinesLoading = $state(false), machinesError = $state('')
+  // What each agent's machines last answered, kept once read: the picker, a model's name and the levels it takes come from it.
+  type Lists = { rows: AllModels['machines']; reading: boolean; error: string }
+  let lists = $state<Record<string, Lists>>({})
+  const merged = $derived(Object.fromEntries(Object.entries(lists).map(([tool, one]) => [tool, mergeMachineModels(tool, one.rows)])))
 
   const defaultModelOf = (tool: string) => favourites.find(f => f.tool === tool && f.agentDefault)?.model ?? ''
-  // The levels an agent's default can name: its terminal's, or low to high for an agent whose chat alone takes one.
-  function levelsFor(tool: string): string[] {
-    const own = effortChoices(tool, true)
-    if (own.length > 1) return own
-    return CATALOGUE.find(agent => agent.id === tool)?.chatEffort === false ? [''] : ['', 'low', 'medium', 'high']
-  }
-  /** Where an agent's effort does not reach, said under its name. */
-  function effortReach(tool: string): string {
-    const agent = CATALOGUE.find(entry => entry.id === tool)
-    if (agent?.chatEffort === false) return 'Effort reaches terminals only.'
-    if (!agent?.effort) return 'Effort reaches chats only.'
-    return ''
-  }
-  const word = (level: string) => level[0].toUpperCase() + level.slice(1)
+  const levelsFor = (tool: string, model = ''): string[] => defaultEfforts(tool, merged[tool], model)
 
-  const machineList = $derived.by(() => {
-    const models = dedupeModels(machines.flatMap(machine => machine.models ?? []))
-    const list: MachineModels = {
-      tool: picker?.tool ?? '', state: models.length ? 'listed' : 'unsupported', models,
-      more: machines.some(machine => machine.more), source: '', version: '',
-      fetchedAt: null, checkedAt: null, reason: '', sentence: '',
-    }
-    return list
-  })
-  const machineHost = $derived(machines.length === 1 ? machines[0].host : machines.length ? 'any machine' : '')
   const pickerStatus = $derived.by(() => {
-    if (machinesLoading) return 'Reading your machines’ saved model lists…'
-    if (machinesError) return machinesError
-    if (!machines.length) return 'No machine has a saved model list for this agent yet; starred models, suggestions and Other still work.'
-    if (!machineList.models.length) return 'The saved lists have no models for this agent; starred models, suggestions and Other still work.'
-    return `Read from ${machines.length === 1 ? machineHost : `${machines.length} machines`}.`
+    const read = lists[picker?.tool ?? '']
+    if (!read || (read.reading && !read.rows.length)) return 'Reading your machines’ models…'
+    if (read.reading) return 'Reading your machines again…'
+    if (read.error) return read.error
+    if (!read.rows.length) return 'No machine has listed this agent’s models yet. Connect one, or type a name.'
+    const has = read.rows.filter(row => row.models?.length)
+    const from = has.length === 1 ? `Read from ${has[0].host}.` : has.length ? `Read from ${has.length} machines.` : ''
+    // Every machine with no list says why in its own words, named when its sentence does not name it.
+    const without = read.rows.filter(row => !row.models?.length).map(row => {
+      const { sentence } = modelStatus({ ...row, tool: picker?.tool ?? '' }, row.host)
+      return sentence.includes(row.host) ? sentence : `${row.host}: ${sentence}`
+    })
+    return [from, ...without].filter(Boolean).join(' ')
+  })
+  // Off, offline and out of date are put right on the machine itself; asking it again changes nothing.
+  const canAsk = (row: AllModels['machines'][number]) => !['off', 'offline', 'update'].includes(row.state)
+  const pickerAction = $derived.by(() => {
+    const read = lists[picker?.tool ?? '']
+    return read?.error || read?.rows.some(canAsk) ? { label: 'Refresh', onclick: () => void refreshModels(), disabled: read.reading } : undefined
   })
 
   type Group = { tool: string; name: string; items: { fav: ModelFavourite; inGroup: number; count: number }[] }
@@ -122,7 +115,7 @@
 
   function fail(e: unknown) {
     if (e instanceof UnauthorizedError) onerror?.(e)
-    else if (e instanceof ApiError && e.status === 401) onerror?.(new UnauthorizedError())
+    else if ((e instanceof ApiError || e instanceof TerminalError) && e.status === 401) onerror?.(new UnauthorizedError())
   }
 
   function fillProfile(profile: Awaited<ReturnType<typeof getProfile>>['profile']) {
@@ -268,7 +261,7 @@
     return change('defaults', 'effort',
       () => { efforts = { ...efforts, [tool]: effort } },
       () => setModelFavouriteDefaultEffort(tool, effort),
-      effort ? `${name} starts on ${effort} effort. A model that does not offer it starts on the nearest level it has.` : `${name} chooses its own effort.`)
+      effort ? `${name} starts on ${effortWord(effort)} effort. A model that does not offer it starts on the nearest level it has.` : `${name} chooses its own effort.`)
   }
 
   function star(tool: string, value: string) {
@@ -315,8 +308,9 @@
     const { tool, star: starring } = picker
     const current = starring ? '' : defaultModelOf(tool)
     const options = modelOptions({
-      tool, current, machine: machineList.models.length ? machineList : null, favourites, recent: [],
-      suggestions: modelSuggestions(tool), selectedModel: current, host: machineHost, agentName: toolName(tool),
+      tool, current, machine: merged[tool] ?? null, favourites, recent: [],
+      suggestions: modelSuggestions(tool), selectedModel: current, agentName: toolName(tool), everywhere: true,
+      ...(tool === 'cline' && saved.source ? { source: saved.source, sourceName: sourceLabel(saved.source) } : {}),
     })
     // Starring from the picker that adds a star would be the same act twice; a row's picker stars without choosing.
     return options.filter(option => !starring || option.value !== '').map(option => option.value === '' || starring ? option : {
@@ -329,23 +323,36 @@
     })
   }
 
-  // A slower answer for an agent no longer chosen is dropped, so the picker only lists the chosen agent's models.
-  let read = 0
   async function readModels(tool: string) {
-    machines = []
-    const mine = ++read
-    machinesLoading = true; machinesError = ''
+    if (lists[tool]?.reading) return
+    lists[tool] = { rows: lists[tool]?.rows ?? [], reading: true, error: '' }
     try {
       const answer = await allModels(tool, life.signal)
-      if (life.signal.aborted || mine !== read) return
-      machines = answer.machines ?? []
+      if (!life.signal.aborted) lists[tool] = { rows: answer.machines ?? [], reading: false, error: '' }
     } catch (e) {
-      if (life.signal.aborted || mine !== read) return
-      machinesError = "Couldn't read your machines' saved models just now. Starred models, suggestions and Other still work."
+      if (life.signal.aborted) return
+      lists[tool] = { ...lists[tool], reading: false, error: "Couldn't read your machines' models just now. Starred models and typed names still work." }
       fail(e)
-    } finally {
-      if (!life.signal.aborted && mine === read) machinesLoading = false
     }
+  }
+
+  /** Asks every machine that can answer to list its models again; one that fails keeps the list it had. */
+  async function refreshModels() {
+    const tool = picker?.tool ?? '', rows = lists[tool]?.rows.filter(canAsk) ?? []
+    if (!rows.length) return readModels(tool)
+    lists[tool] = { ...lists[tool], reading: true, error: '' }
+    const failed: string[] = []
+    await Promise.all(rows.map(async row => {
+      try {
+        const answer = await refreshMachineModels(row.agentId, tool, life.signal)
+        lists[tool].rows = lists[tool].rows.map(one => one.agentId === row.agentId ? { ...answer, agentId: row.agentId, host: row.host } : one)
+      } catch (e) {
+        if (life.signal.aborted) return
+        fail(e)
+        failed.push(`${row.host}: ${e instanceof TerminalError && e.message ? e.message : "Couldn't read its models just now."}`)
+      }
+    }))
+    if (!life.signal.aborted) lists[tool] = { ...lists[tool], reading: false, error: failed.join(' ') }
   }
 
   function openPicker(tool: string, starring: boolean) {
@@ -385,7 +392,12 @@
     readPointer()
     coarse.addEventListener?.('change', readPointer)
     void loadProfile()
-    void favs.load().then(() => { if (!life.signal.aborted) favouritesLoading = false })
+    void favs.load().then(() => {
+      if (life.signal.aborted) return
+      favouritesLoading = false
+      // A saved model's name and its levels are its machines' to say: read behind the page, for those agents alone.
+      for (const agent of agents) if (defaultModelOf(agent.id)) void readModels(agent.id)
+    })
     return () => { life.abort(); coarse.removeEventListener?.('change', readPointer) }
   })
 </script>
@@ -411,7 +423,7 @@
   {#if legacy}
     <div class="legacy" data-legacy>
       <div>
-        <strong>An older default is still saved: {legacy.name}{saved.model ? ` on ${saved.model}` : ''}{saved.effort ? `, ${saved.effort} effort` : ''}</strong>
+        <strong>An older default is still saved: {legacy.name}{saved.model ? ` on ${saved.model}` : ''}{saved.effort ? `, ${effortWord(saved.effort)} effort` : ''}</strong>
         <p>It was set before each agent had its own default, and only reaches sessions without a project. {legacy.movable ? `Move it to ${legacy.name}’s default so it applies everywhere, or discard it.` : `${legacy.name}’s default below already comes first, so it can go.`}</p>
       </div>
       <div class="legacyacts">
@@ -427,7 +439,8 @@
     </div>
     {#each agents as agent (agent.id)}
       {@const model = defaultModelOf(agent.id)}
-      {@const levels = levelsFor(agent.id)}
+      {@const levels = levelsFor(agent.id, model)}
+      {@const named = modelNamed(merged[agent.id], model)}
       {@const effort = efforts[agent.id] ?? ''}
       <div class="row" role="row" data-agent={agent.id}>
         <div class="who" role="rowheader">
@@ -438,19 +451,19 @@
           <span class="mini" aria-hidden="true">Model</span>
           <button id={`agents-model-${agent.id}`} type="button" class="picker" class:unset={!model} bind:this={modelButtons[agent.id]}
             disabled={!canWrite || favouritesLoading || !!favBusy} aria-haspopup="dialog"
-            aria-label={`${agent.name} model: ${model || 'the agent decides'}`} onclick={() => openPicker(agent.id, false)}>
-            <span class="value">{model || 'The agent decides'}</span><span class="chev" aria-hidden="true">⌄</span>
+            aria-label={`${agent.name} model: ${modelSaid(named) || 'the agent decides'}`} onclick={() => openPicker(agent.id, false)}>
+            <span class="value">{named.name || 'The agent decides'}{#if named.id}<small>{named.id}</small>{/if}</span><span class="chev" aria-hidden="true">⌄</span>
           </button>
         </div>
         <div class="cell" role="cell">
           <span class="mini" aria-hidden="true">Effort</span>
-          {#if levels.length > 1}
+          {#if levels.length > 1 || effort}
             {#key redraw}
               <select id={`agents-effort-${agent.id}`} class:unset={!effort} aria-label={`${agent.name} effort`} value={effort}
                 disabled={!canWrite || favouritesLoading || !!favBusy} onchange={event => void setAgentEffort(agent.id, event.currentTarget.value)}>
                 <option value="">The agent decides</option>
-                {#each levels.filter(Boolean) as level (level)}<option value={level}>{word(level)}</option>{/each}
-                {#if effort && !levels.includes(effort)}<option value={effort}>{word(effort)}</option>{/if}
+                {#each levels.filter(Boolean) as level (level)}<option value={level}>{effortLabel(level)}</option>{/each}
+                {#if effort && !levels.includes(effort)}<option value={effort}>{effortLabel(effort)} (not offered by this {model ? 'model' : 'agent'})</option>{/if}
               </select>
             {/key}
           {:else}
@@ -459,6 +472,7 @@
         </div>
         {#if agent.id === 'cline'}
           <div class="extra" role="cell" aria-colspan="3">
+            <div class="mismatched"><ClineMismatch list={merged.cline} source={saved.source} {model} disabled={!canWrite || !!favBusy} onuse={same => void setAgentModel('cline', same)} /></div>
             {#key redraw}
               <ClineSourceSelect label="Cline billing source" value={saved.source} saved={saved.source} disabled={!canWrite || loading || busy} star={false}
                 note="The source new Cline sessions bill to. A default model is only used on this source."
@@ -556,7 +570,7 @@
         <span class="value">Choose a model</span><span class="chev" aria-hidden="true">⌄</span>
       </button>
     </div>
-    <p class="muted">The picker lists the models your machines have saved, then reet's suggestions. Other takes any name the agent accepts.</p>
+    <p class="muted">The picker lists the models on your machines, then reet's suggestions. You can also type any name the agent accepts.</p>
   </div>
 
   <fieldset class="chatgate" disabled={!canWrite || loading || !profileLoaded || busy}>
@@ -578,7 +592,7 @@
 {#if picker}
   <SlotPicker label={picker.star ? `Star a model for ${toolName(picker.tool)}` : `${toolName(picker.tool)} model`} options={pickerOptions()}
     value={picker.star ? '' : defaultModelOf(picker.tool)} sheet={touch} opener={picker.star ? addButton : modelButtons[picker.tool] ?? null}
-    filter="Filter models" status={pickerStatus}
+    filter="Filter models" status={pickerStatus} statusAction={pickerAction}
     other={{ label: 'Other…', field: 'Model name', validate: validateModel }}
     onpick={picked} onclose={() => { picker = null }} />
 {/if}
@@ -615,6 +629,7 @@
   .cell { min-width: 0; }
   .mini { display: none; color: var(--muted); font-size: 0.875rem; }
   .extra { grid-column: 2 / -1; min-width: 0; }
+  .mismatched:not(:empty) { margin-bottom: 10px; }
   /* A value left to the agent reads quieter than one you set, so the rows you changed stand out. */
   .unset, .unset .value { color: var(--muted); }
 
@@ -626,7 +641,9 @@
   select:disabled, input:disabled { opacity: .6; }
   .picker { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-width: 0; width: 100%; min-height: 42px; padding: 8px 12px; font: inherit; color: var(--ink); text-align: left; background: var(--bg); border: 1px solid var(--line); border-radius: 8px; cursor: pointer; }
   .picker:disabled { opacity: .55; cursor: default; }
-  .picker .value { min-width: 0; overflow-wrap: anywhere; }
+  .picker:hover:not(:disabled) { border-color: var(--line-strong); }
+  .picker .value { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 10px; min-width: 0; overflow-wrap: anywhere; line-height: 1.35; }
+  .picker small { color: var(--muted); font-size: .875rem; }
   .picker .chev { flex: none; color: var(--muted); }
   select:focus-visible, input:focus-visible, .picker:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
   .retry { margin: 12px 0 0; }

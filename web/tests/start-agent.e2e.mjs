@@ -296,19 +296,19 @@ try{
  // Machines: every machine listed; the one not ready cannot be chosen.
  await expect(p.machine.locator('option')).toHaveText(['dev-laptop','old-box','spare-box · not ready'])
  await expect(p.machine.locator(`option[value="${C}"]`)).toBeDisabled()
- // Model: the shared picker, with the agent default, the machine's list by provider, reet's suggestions and Other….
+ // Model: the shared picker, with the agent default, the machine's list by provider and Other…: a whole list leaves no room for reet's suggestions.
  let list=await openModel(d)
- await expect(list.getByRole('group',{name:'Agent default'}).getByRole('option',{name:/^Agent default/})).toBeVisible()
+ await expect(list.getByRole('option',{name:/^Agent default/})).toBeVisible()
  await expect(list.getByRole('group',{name:'On dev-laptop · anthropic'}).getByRole('option',{name:'anthropic/claude-sonnet-4-5'})).toBeVisible()
  await expect(list.getByRole('group',{name:'On dev-laptop · openai'}).getByRole('option',{name:'openai/gpt-5'})).toBeVisible()
- await expect(list.getByRole('group',{name:'reet’s suggestions'}).getByRole('option',{name:/^sonnet/})).toBeVisible()
+ await expect(list.getByRole('group',{name:'reet’s suggestions'})).toHaveCount(0)
  await expect(list.getByRole('option',{name:'Other…',exact:true})).toBeVisible()
  await page.keyboard.press('Escape')
  await expect(list).toBeHidden()
  await expect(p.model).toBeFocused()
  await p.pick('Codex')
  list=await openModel(d)
- await expect(list.getByRole('group',{name:'reet’s suggestions'}).getByRole('option',{name:/^gpt-5-codex/})).toBeVisible()
+ await expect(list.getByRole('option',{name:'openai/gpt-5',exact:true})).toBeVisible()
  await page.keyboard.press('Escape')
  await p.pick('Claude Code')
  // Folders: home first, each reported project once, never a relative path or another machine's.
@@ -467,7 +467,7 @@ try{
  // ── A lost reply: plain words, Retry focused, the same request id and body; nothing changes while it is in flight. ──
  d=await openFromSidebar();p=parts(d)
  await p.pick('Codex')
- await pickModel(d,'gpt-5-codex')
+ await pickOtherModel(d,'gpt-5-codex')
  await p.prompt.fill('tidy the readme')
  server.lose('post')
  await p.start.click()

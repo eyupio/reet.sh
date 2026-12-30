@@ -12,7 +12,7 @@
   import { CHAT_AGENTS } from './catalogue'
   import { reportedEfforts } from './terminal/launchOptions'
   import { agentOptionLabel, crewEffortChoices, crewModelNote, effortUnion, mergeMachineModels } from './crewChoices'
-  import type { MachineModels, ModelFavourite } from './models'
+  import { modelEfforts, type MachineModels, type ModelFavourite } from './models'
   import GafferModelSelect from './GafferModelSelect.svelte'
   import ClineSourceSelect from './ClineSourceSelect.svelte'
 
@@ -83,7 +83,8 @@
   const onMachines = (id: string): boolean | null => machines ? machines.some(one => !!structuredAgent(one.capabilities, id)) : null
   // The levels the machines report for the agent: undefined while they are being read, null when nothing is known for
   // it (the read failed, or no machine runs it, the account having none included), so the start levels are offered.
-  const offeredEfforts = (id: string): string[] | null | undefined => machinesFailed ? null : !machines ? undefined : onMachines(id) ? effortUnion(machines.map(one => reportedEfforts(id, one.capabilities))) : null
+  // Narrowed to the levels the chosen model takes, where a machine says which.
+  const offeredEfforts = (id: string, model: string): string[] | null | undefined => machinesFailed ? null : !machines ? undefined : onMachines(id) ? modelEfforts(effortUnion(machines.map(one => reportedEfforts(id, one.capabilities))), models[id], model.trim(), true) : null
   const failedLine = $derived(machinesFailed && used.some(id => modelsFailed[id])
     ? 'Your machines and their models could not be read: efforts are not checked against them, and Other… takes a model’s name. You can still save your crew.'
     : machinesFailed ? 'Your machines could not be read, so efforts are not checked against them. You can still save your crew.'
@@ -113,16 +114,17 @@
 
 {#snippet agents()}{#each CHAT_AGENTS as id (id)}<option value={id}>{agentOptionLabel(chatToolName(id), onMachines(id))}</option>{/each}{/snippet}
 {#snippet fields(row: Row, label: string)}
-  {@const effort = crewEffortChoices({ offered: offeredEfforts(row.tool), saved: row.effort })}
+  {@const effort = crewEffortChoices({ offered: offeredEfforts(row.tool, row.model), agent: offeredEfforts(row.tool, ''), saved: row.effort })}
   {@const why = effort.unoffered ? idOf(label, 'effort-hint') : effort.disabled ? idOf(label, 'effort-none') : undefined}
-  <GafferModelSelect label={`${label} model`} tool={row.tool} value={row.model} onchange={next => { row.model = next }} machine={models[row.tool] ?? null} {favourites} everywhere disabled={busy}
+  <GafferModelSelect label={`${label} model`} tool={row.tool} value={row.model} onchange={next => { row.model = next; const levels = offeredEfforts(row.tool, next); if (row.effort && levels && !levels.includes(row.effort)) row.effort = '' }}
+    machine={modelsFailed[row.tool] ? null : modelsRead[row.tool] ? models[row.tool] : 'reading'} source={row.source ?? ''} {favourites} everywhere disabled={busy}
     note={crewModelNote({ failed: !!modelsFailed[row.tool], read: !!modelsRead[row.tool], listed: !!models[row.tool]?.models?.length })}/>
   <span class="effort">
     <select aria-label={`${label} effort`} aria-describedby={why} value={row.effort} disabled={busy || effort.disabled} onchange={event => { row.effort = (event.currentTarget as HTMLSelectElement).value }}>
       {#each effort.options as option (option.value)}<option value={option.value}>{option.label}</option>{/each}
     </select>
     {#if effort.unoffered}<span class="caveat" id={idOf(label, 'effort-hint')}>If the agent does not offer this effort, the stage starts on the nearest lower level the agent offers, or on its default effort.</span>{/if}
-    {#if effort.disabled}<span class="sr-only" id={idOf(label, 'effort-none')}>{chatToolName(row.tool)} has no effort setting</span>{/if}
+    {#if effort.disabled}<span class="sr-only" id={idOf(label, 'effort-none')}>{row.model.trim() && offeredEfforts(row.tool, '')?.length ? row.model.trim() : chatToolName(row.tool)} has no effort setting</span>{/if}
   </span>
   {#if row.tool === 'cline'}<div class="source"><ClineSourceSelect label={`${label} Cline billing source`} showLabel={false} star={false} value={row.source ?? ''} saved={row.source ?? ''} disabled={busy} onchange={next => { row.source = next }} /></div>{/if}
 {/snippet}

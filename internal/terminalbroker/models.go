@@ -9,12 +9,13 @@ import (
 )
 
 // ModelsCallTimeout bounds one controller-initiated model listing. The
-// connector's own listing deadline is shorter, so its answer arrives in time.
-var ModelsCallTimeout = 12 * time.Second
+// connector answers timed_out at 12 s, so that answer arrives in time.
+var ModelsCallTimeout = 14 * time.Second
 
 var (
-	// ErrModelsUnsupported means the machine did not negotiate models-v1 (an
-	// older reet there); nothing was sent.
+	// ErrModelsUnsupported means an older reet on the machine: it did not
+	// negotiate models-v1, or not models-detail-v1 for an agent other than
+	// OpenCode. Nothing was sent.
 	ErrModelsUnsupported = errors.New("machine does not support reading its models")
 	// ErrModelsOff means a current machine has model listing switched off.
 	ErrModelsOff = errors.New("model listing is switched off on the machine")
@@ -49,19 +50,13 @@ func (b *Broker) models(ctx context.Context, uid int64, agentID, tool string, re
 	if err != nil || caps.Generation != p.Generation {
 		return terminalproto.ModelsResult{}, ErrOffline
 	}
-	if !caps.Capabilities.Models {
+	if !caps.Capabilities.ListsModels(tool) {
 		// A connector that negotiated models-v1 but has it switched off says
 		// so; without either it is an older reet.
 		if caps.Capabilities.ModelsOff {
 			return terminalproto.ModelsResult{}, ErrModelsOff
 		}
 		return terminalproto.ModelsResult{}, ErrModelsUnsupported
-	}
-	// An agent with no list command is answered here and nothing is sent: a
-	// machine would only say unsupported, and an older connector's strict
-	// decoder refuses a tool id it does not know and ends its connection.
-	if !terminalproto.ToolListsModels(tool) {
-		return terminalproto.ModelsResult{Tool: tool, Reason: terminalproto.ModelsUnsupported}, nil
 	}
 	// An older machine's strict decoder refuses the refresh field, so only ask
 	// a machine that advertised the capability; a refresh against one that did

@@ -6,6 +6,8 @@
 //
 // Opt a select out with data-native. Multi-selects and list boxes (size > 1) are left alone.
 
+import { filterOptions } from './models'
+
 type Item = { label: string; value: string; index: number; group: string; disabled: boolean; selected: boolean }
 type Open = {
   anchor: HTMLSelectElement | HTMLInputElement
@@ -56,7 +58,9 @@ function matching(items: Item[], text: string, allWhenExact: boolean): Item[] {
   const q = text.trim().toLowerCase()
   if (!q) return items
   if (allWhenExact && items.some(i => i.value.toLowerCase() === q)) return items
-  return items.filter(i => i.label.toLowerCase().includes(q) || i.value.toLowerCase().includes(q))
+  // The same word matching as the launch and account pickers; a value's own text finds it only when no label does.
+  const found = filterOptions(items, q)
+  return found.length ? found : items.filter(i => i.value.toLowerCase().includes(q))
 }
 
 function place(o: Open) {
@@ -240,7 +244,9 @@ function open(anchor: HTMLSelectElement | HTMLInputElement, seed = '', passive =
     }
   }
   const typed = () => { o.passive = false; refresh(true) }
-  const keyTarget: HTMLElement = filter ?? anchor
+  // On touch the list opens with nothing focused (so no keyboard comes up): its keys are read from the page, or Escape would
+  // close the dialog around it instead.
+  const keyTarget: Pick<HTMLElement, 'addEventListener' | 'removeEventListener'> = filter && !fine() ? document : filter ?? anchor
   keyTarget.addEventListener('keydown', keys, true)
   ;(filter ?? anchor).addEventListener('input', typed)
   const outside = (e: Event) => {

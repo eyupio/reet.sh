@@ -125,9 +125,9 @@ func scanMachineModels(row interface{ Scan(...any) error }) (MachineModels, erro
 	if err := row.Scan(&out.AgentID, &out.Tool, &out.State, &reason, &raw, &out.More, &out.Source, &out.AgentVersion, &out.FetchedAt, &out.CheckedAt); err != nil {
 		return out, err
 	}
-	out.Reason = terminalproto.ModelsReason(reason)
-	if out.Reason != "" && !out.Reason.Valid() {
-		return out, terminalproto.ErrInvalid
+	// A newer reet's reason is left out, so a controller rolled back still reads its lists.
+	if known := terminalproto.ModelsReason(reason); known.Valid() {
+		out.Reason = known
 	}
 	if raw != "" && raw != "null" {
 		if err := json.Unmarshal([]byte(raw), &out.Models); err != nil || len(out.Models) > terminalproto.MaxModels {

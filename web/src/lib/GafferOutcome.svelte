@@ -20,8 +20,8 @@
   import YoloDialog from './launch/YoloDialog.svelte'
   import { startsFromLatest, yoloCanStart, type YoloGate } from './launchBar'
   import LatestCodeChoice, { type LatestChoice } from './launch/LatestCodeChoice.svelte'
-  import { CATALOGUE, CHAT_AGENTS } from './catalogue'
-  import type { MachineModels, ModelFavourite } from './models'
+  import { CATALOGUE, CHAT_AGENTS, effortLabel, effortWord } from './catalogue'
+  import { modelEfforts, type ModelFavourite } from './models'
   import { reportedEfforts } from './terminal/launchOptions'
   import LaunchPage from './LaunchPage.svelte'
   import AgentPrompt from './factory/AgentPrompt.svelte'
@@ -44,7 +44,7 @@
   import { attemptIds, mayHaveArrived, newRequestId } from './factory/delivery'
   import { changesSince, changesWords, conflictWords, mergeLine, refusedGaps, skippedKeys, tierCrew } from './factory/templates'
   import { reveal } from './dialogShell'
-  import { inWords, launchReadiness, missingCrewLine, launchSummary, type ModelsRead } from './factory/launchReadiness'
+  import { inWords, launchReadiness, listOf, missingCrewLine, launchSummary, type ModelsRead } from './factory/launchReadiness'
   import type { MachineAccounts } from './agentAccounts'
   import CriteriaEditor from './factory/CriteriaEditor.svelte'
   import { issueUrl } from './factory/issues'
@@ -231,8 +231,7 @@
   let savedSource = $state(''), explicitSource = $state(false), source = $state('')
   let crewSourceExplicit = $state<Record<string, boolean>>({ heavy: false, standard: false, light: false })
   // What each agent offers on the project's machine, read once per agent. A failed read leaves favourites, suggestions and Other.
-  let offerFailed = $state<Record<string, boolean>>({})
-  let offered = $state<Record<string, MachineModels | null>>({}), favourites = $state<ModelFavourite[]>([]), agentEfforts = $state<Record<string, string>>({})
+  let offered = $state<Record<string, ModelsRead>>({}), favourites = $state<ModelFavourite[]>([]), agentEfforts = $state<Record<string, string>>({})
   // YOLO: the account setting, and whether the person confirmed it for this outcome. It is never remembered.
   let yoloSetting = $state<YoloSetting | null>(null), yoloUnread = $state(false), yolo = $state(false), yoloOpen = $state(false)
   // The crew: which agent and model does the thinking, the building and the shipping stages of every pipeline.
@@ -486,13 +485,15 @@
     for (const id of new Set([tool, batchAgent, ...crewTools, ...spareTools, ...runTools])) {
       const slot = `${agentId}:${id}`
       if (!id || slot in offered) continue
-      offered[slot] = null
-      void machineModels(agentId, id, life.signal).then(found => { offered[slot] = found }).catch(() => { offerFailed[slot] = true /* suggestions and Other still work */ })
+      offered[slot] = 'reading'
+      void machineModels(agentId, id, life.signal).then(found => { offered[slot] = found }).catch(() => { offered[slot] = null /* suggestions and Other still work */ })
     }
   })
   // Every session here is a chat, so the efforts are the agent's own thinking levels as this machine reports them.
   // A level this machine does not report is never carried: the controller starts the stage on the agent's default effort.
-  const efforts = (id: string) => reportedEfforts(id, machine?.capabilities)
+  const efforts = (id: string, model = '') => modelEfforts(reportedEfforts(id, machine?.capabilities), listOf(modelsFor(id)), model.trim(), true)
+  // The billing source a role's model is chosen for: only where the machine carries one.
+  const sourceOf = (one: { source?: string }) => machine?.capabilities?.acpProvider ? one.source ?? '' : ''
   // The effort a crew role asked for (saved, or typed) and the machine does not report: it is cleared above, and kept here so the plan can say so.
   let droppedEffort = $state<Record<string, string>>({})
   const edit = (tier: 'heavy' | 'standard' | 'light') => { chosenRoles[tier] = true; editedRoles[tier] = true; droppedEffort[tier] = ''; orderFrom[tier] = false }
@@ -501,13 +502,13 @@
   // Nothing is cleared while the machine's capabilities are not known: a guess would only lose the person's choice.
   $effect(() => {
     if (!machine?.capabilities) return
-    if (effort && !efforts(tool).includes(effort)) effort = ''
+    if (effort && !efforts(tool, model).includes(effort)) effort = ''
     for (const item of CREW_TIERS) {
       const role = crew[item.tier]
-      if (role.effort && !efforts(role.tool).includes(role.effort)) { droppedEffort[item.tier] = role.effort; crew[item.tier] = { ...role, effort: '' } }
+      if (role.effort && !efforts(role.tool, role.model).includes(role.effort)) { droppedEffort[item.tier] = role.effort; crew[item.tier] = { ...role, effort: '' } }
+      for (const one of [backups[item.tier], ...more[item.tier]]) if (one.tool && one.effort && !efforts(one.tool, one.model).includes(one.effort)) one.effort = ''
     }
   })
-  const offeredFor = (id: string) => machine ? offered[`${machine.agentId}:${id}`] ?? null : null
   // What each tier will run on this machine, before the person approves: the saved crew's entry, what the machine reports
   // and its sign-ins (read once per machine when the plan opens; a failed read is a state, not an error).
   // The machine list is read again when the plan opens: the person may have taken a while, and a machine that went away
@@ -533,7 +534,7 @@
     askAccounts(id, true)
   })
   const savedFor = (tier: 'heavy' | 'standard' | 'light') => crewRead === 'failed' || crewRead === 'reading' ? undefined : crewRead === 'saved' && savedCrew?.[tier]?.tool ? savedCrew[tier] : null
-  const modelsFor = (id: string): ModelsRead => { const slot = machine ? `${machine.agentId}:${id}` : ''; return !slot ? null : offered[slot] ?? (offerFailed[slot] ? null : 'reading') }
+  const modelsFor = (id: string): ModelsRead => { const read = machine ? offered[`${machine.agentId}:${id}`] : null; return read === undefined ? 'reading' : read }
   // A tier as the payload will carry it: the same dedupe and the same effort strip, so a row never lists a backup or an effort that is not sent.
   const sentFor = (tier: 'heavy' | 'standard' | 'light') => withReportedEfforts(stagePlan(['code'], crewSent, machine?.capabilities?.acpProvider === true, { tiers: { code: tier } }), machine?.capabilities ? efforts : null)[0]
   const tierReady = $derived.by(() => {
@@ -623,7 +624,7 @@
   const waitOnly = $derived(!!approveBlocker && approveBlocker === launch.blocker && launch.waiting === launch.blocked)
   // Why the short sheet gives way to the full review: something there needs the person's choice, or what the sheet would
   // say could not be read. Once it has stepped aside the full review stays.
-  const readFailed = $derived(!!machine && (accounts[machine.agentId] === null || runTools.some(id => offerFailed[`${machine.agentId}:${id}`])))
+  const readFailed = $derived(!!machine && (accounts[machine.agentId] === null || runTools.some(id => offered[`${machine.agentId}:${id}`] === null)))
   const asideReason = $derived(step !== 'plan' || view !== 'sheet' ? ''
     : crewRead === 'failed' ? 'Your saved Factory crew could not be read, so the full plan is open. Check who does each stage before you approve.'
     : launch.blocked > launch.waiting ? `A stage cannot start on ${machine?.host || 'this machine'}, so the full plan is open to change who does it.`
@@ -1178,10 +1179,10 @@
   }
   const tierSummary = (tier: CrewTier) => {
     const m = crew[tier]
-    return `${tierLabel(tier)} tier · ${m.tool ? chatToolName(m.tool) : 'No agent'}${m.model.trim() ? ` · ${m.model.trim()}` : ''}${m.effort ? ` · ${m.effort} effort` : ''}`
+    return `${tierLabel(tier)} tier · ${m.tool ? chatToolName(m.tool) : 'No agent'}${m.model.trim() ? ` · ${m.model.trim()}` : ''}${m.effort ? ` · ${effortWord(m.effort)} effort` : ''}`
   }
   const pathwayDefaultSummary = (run: { tier: CrewTier | null; member: { tool: string; model: string; effort: string } }) =>
-    `${run.tier ? `${tierLabel(run.tier)} tier` : 'Pathway agent'} · ${run.member.tool ? chatToolName(run.member.tool) : 'No agent'}${run.member.model ? ` · ${run.member.model}` : ''}${run.member.effort ? ` · ${run.member.effort} effort` : ''}`
+    `${run.tier ? `${tierLabel(run.tier)} tier` : 'Pathway agent'} · ${run.member.tool ? chatToolName(run.member.tool) : 'No agent'}${run.member.model ? ` · ${run.member.model}` : ''}${run.member.effort ? ` · ${effortWord(run.member.effort)} effort` : ''}`
   async function approve() {
     if (busy || approveBlocker || !limitsOk || !provider || !project || !tool) return
     busy = true; startError = ''; imageError = ''
@@ -1672,7 +1673,7 @@
               skillsOf={(_at, part) => stageSkillsView(index, kind, part.skills, part.title.trim())}
               editorOpen={at => !!openEditors[`${item.key}:${kind}:${at}`]}
               ontoggleeditor={at => toggleEditor(`${item.key}:${kind}:${at}`)}
-              who={tier => { const one = crew[tier]; return `${one.tool ? chatToolName(one.tool) : 'No agent'}${one.model.trim() ? ` · ${one.model.trim()}` : ' · Agent’s default model'}${one.effort ? ` · ${one.effort} effort` : ''}` }}
+              who={tier => { const one = crew[tier]; return `${one.tool ? chatToolName(one.tool) : 'No agent'}${one.model.trim() ? ` · ${one.model.trim()}` : ' · Agent’s default model'}${one.effort ? ` · ${effortWord(one.effort)} effort` : ''}` }}
               onchange={(at, next) => item.parts = withPart(item, kind, at, next)} onadd={() => item.parts = withNewPart(item, kind)} onjoin={() => item.parts = withoutParts(item, kind)}>
               {#snippet editor(partAt)}
                 {@render partEditor(item, index, kind, partAt)}
@@ -1831,7 +1832,7 @@
       onretryshelf={() => loadShelf(true)}
       {tools}
       {efforts}
-      {offeredFor}
+      {modelsFor}
       {favourites}
       host={machine?.host ?? ''}
       clineSourceSupported={machine?.capabilities?.acpProvider === true}
@@ -1864,7 +1865,7 @@
       onretryshelf={() => loadShelf(true)}
       {tools}
       {efforts}
-      {offeredFor}
+      {modelsFor}
       {favourites}
       host={machine?.host ?? ''}
       clineSourceSupported={machine?.capabilities?.acpProvider === true}
@@ -1898,7 +1899,7 @@
       onretryshelf={() => loadShelf(true)}
       {tools}
       {efforts}
-      {offeredFor}
+      {modelsFor}
       {favourites}
       host={machine?.host ?? ''}
       clineSourceSupported={machine?.capabilities?.acpProvider === true}
@@ -1916,7 +1917,7 @@
     <div class="batch-controls" bind:this={batchToolbar}>
       {#if batchRows.length}
         {#key pipelineSnapshot + pathwayId + machine?.agentId}
-          <AssignmentBatch rows={batchRows} {tools} {efforts} {offeredFor} check={workerReady}
+          <AssignmentBatch rows={batchRows} {tools} {efforts} {modelsFor} {favourites} host={machine?.host ?? ''} check={workerReady}
             onapply={applyBatch} busy={busy || planning} bind:candidate={batchAgent}/>
         {/key}
       {/if}
@@ -1956,7 +1957,7 @@
           <span class="stage"><span class="number">{at+1}</span><span><strong>{label}</strong><small>{entry.tier ? tierLabel(entry.tier) + ' · ' : ''}{ready.sourceFact.label}</small></span></span>
           <span><span class="sr-only">Agent </span>{run?.origin === 'unknown-crew' ? 'Unknown' : shown.tool ? chatToolName(shown.tool) : 'Choose agent'}</span>
           <span><span class="sr-only">Model </span>{shown.model ? shown.model + (shown.filled.model ? ' (your default)' : '') : 'Default'}</span>
-          <span><span class="sr-only">Effort </span>{shown.filled.effort ? `${shown.effort} (your default)` : shown.effort || (efforts(shown.tool).includes(agentEfforts[shown.tool] ?? '-') ? `${agentEfforts[shown.tool]} (your default)` : efforts(shown.tool).length > 1 ? 'Default' : 'Not offered')}</span>
+          <span><span class="sr-only">Effort </span>{shown.filled.effort ? `${effortLabel(shown.effort)} (your default)` : effortLabel(shown.effort) || (efforts(shown.tool, shown.model).includes(agentEfforts[shown.tool] ?? '-') ? `${effortLabel(agentEfforts[shown.tool])} (your default)` : efforts(shown.tool, shown.model).length > 1 ? 'Default' : 'Not offered')}</span>
           {#if !readonly}<span class="edit">{open ? 'Done' : 'Edit'}</span>{/if}
         </button>
         {#if shown.changed}<p class="issue">Check · {shown.changed}</p>{/if}
@@ -2133,9 +2134,9 @@
               {#if !tools.length}<option value="">{project ? 'None available' : 'Choose a project first'}</option>{/if}
               {#each tools as id (id)}<option value={id}>{chatToolName(id)}</option>{/each}
             </select></label>
-            <label>Model<GafferModelSelect label="Model" {tool} bind:value={model} machine={offeredFor(tool)} {favourites} host={machine?.host ?? ''} disabled={planning || !tool}/></label>
-            <label>Effort<select aria-label="Effort" bind:value={effort} disabled={planning || efforts(tool).length < 2}>
-              {#each efforts(tool) as level (level)}<option value={level}>{level ? level[0].toUpperCase() + level.slice(1) : efforts(tool).length < 2 ? 'Not offered by this agent' : 'Agent’s default effort'}</option>{/each}
+            <label>Model<GafferModelSelect label="Model" {tool} bind:value={model} machine={modelsFor(tool)} source={sourceShown ? chosenSource : ''} {favourites} host={machine?.host ?? ''} disabled={planning || !tool}/></label>
+            <label>Effort<select aria-label="Effort" bind:value={effort} disabled={planning || efforts(tool, model).length < 2}>
+              {#each efforts(tool, model) as level (level)}<option value={level}>{level ? effortLabel(level) : efforts(tool, model).length < 2 ? `Not offered by this ${efforts(tool).length > 1 ? 'model' : 'agent'}` : 'Agent’s default effort'}</option>{/each}
             </select></label>
             {#if part === 'rest'}{@render sessionsField()}{/if}
             {#if sourceShown}<div class="source-field"><ClineSourceSelect label="Source" value={chosenSource} saved={savedSource} offered={sourceOffered} note={startSource.note} disabled={planning} onchange={pickSource} onsaved={next => savedSource = next} /></div>{/if}{/if}
@@ -2237,21 +2238,21 @@
                 <div class="crew-role"><strong>{item.label}</strong><span>{item.does}</span>{#if orderFrom[item.tier]}<span class="crew-from">Suggested by the work order</span>{/if}{#if editedRoles[item.tier]}<button class="link crew-reset" type="button" disabled={planning || busy} aria-label={`Put the ${item.label} crew back to ${savedHere(item.tier) ? 'your saved crew' : 'the outcome’s agent'}`} onclick={() => startTier(item.tier)}>{savedHere(item.tier) ? 'Back to your saved crew' : 'Back to the outcome’s agent'}</button>{/if}</div>
                 <span class="crew-slot">First choice</span>
                 <select aria-label={`${item.label} agent`} bind:value={crew[item.tier].tool} disabled={planning || busy || !tools.length} onchange={() => { edit(item.tier); const same = crew[item.tier].tool === tool; crew[item.tier].model = same ? model : ''; crew[item.tier].effort = same ? effort : ''; crew[item.tier].source = same ? chosenSource : ''; crewSourceExplicit[item.tier] = false }}>{@render awayAgent(crew[item.tier].tool)}{#each tools as id (id)}<option value={id}>{chatToolName(id)}</option>{/each}</select>
-                <GafferModelSelect label={`${item.label} model`} tool={crew[item.tier].tool} bind:value={crew[item.tier].model} machine={offeredFor(crew[item.tier].tool)} {favourites} host={machine?.host ?? ''} disabled={planning || busy} onchange={() => edit(item.tier)}/>
-                <select aria-label={`${item.label} effort`} bind:value={crew[item.tier].effort} onchange={() => edit(item.tier)} disabled={planning || busy || efforts(crew[item.tier].tool).length < 2}>{#each efforts(crew[item.tier].tool) as level (level)}<option value={level}>{level ? `${level[0].toUpperCase()}${level.slice(1)} effort` : efforts(crew[item.tier].tool).length < 2 ? 'No effort setting' : 'Default effort'}</option>{/each}</select>
+                <GafferModelSelect label={`${item.label} model`} tool={crew[item.tier].tool} bind:value={crew[item.tier].model} machine={modelsFor(crew[item.tier].tool)} source={sourceOf(crew[item.tier])} {favourites} host={machine?.host ?? ''} disabled={planning || busy} onchange={() => edit(item.tier)}/>
+                <select aria-label={`${item.label} effort`} bind:value={crew[item.tier].effort} onchange={() => edit(item.tier)} disabled={planning || busy || efforts(crew[item.tier].tool, crew[item.tier].model).length < 2}>{#each efforts(crew[item.tier].tool, crew[item.tier].model) as level (level)}<option value={level}>{level ? `${effortLabel(level)} effort` : efforts(crew[item.tier].tool, crew[item.tier].model).length < 2 ? 'No effort setting' : 'Default effort'}</option>{/each}</select>
                 {#if crew[item.tier].tool === 'cline' && machine?.capabilities?.acpProvider}<div class="crew-source"><ClineSourceSelect label={`${item.label} source`} value={crew[item.tier].source ?? ''} saved={crew[item.tier].source || savedSource} offered={sourceOffered} disabled={planning || busy} onchange={next => pickCrewSource(item.tier, next)} onsaved={next => savedSource = next} /></div>{/if}
                 <div class="crew-backup" role="group" aria-label={`${item.label} backup`}>
                   <span class="crew-slot">Backup</span>
                   <select aria-label={`${item.label} backup agent`} bind:value={backups[item.tier].tool} disabled={planning || busy || !tools.length} onchange={() => { orderSpares[item.tier] = ''; backups[item.tier].model = ''; backups[item.tier].effort = ''; backups[item.tier].source = ''; if (!backups[item.tier].tool) more[item.tier] = [] }}><option value="">No backup</option>{@render awayAgent(backups[item.tier].tool)}{#each tools as id (id)}<option value={id}>{chatToolName(id)}</option>{/each}</select>
                   {#if backups[item.tier].tool}
-                    <GafferModelSelect label={`${item.label} backup model`} tool={backups[item.tier].tool} bind:value={backups[item.tier].model} machine={offeredFor(backups[item.tier].tool)} {favourites} host={machine?.host ?? ''} disabled={planning || busy}/>
-                    <select aria-label={`${item.label} backup effort`} bind:value={backups[item.tier].effort} disabled={planning || busy || efforts(backups[item.tier].tool).length < 2}>{#each efforts(backups[item.tier].tool) as level (level)}<option value={level}>{level ? `${level[0].toUpperCase()}${level.slice(1)} effort` : efforts(backups[item.tier].tool).length < 2 ? 'No effort setting' : 'Default effort'}</option>{/each}</select>
+                    <GafferModelSelect label={`${item.label} backup model`} tool={backups[item.tier].tool} bind:value={backups[item.tier].model} machine={modelsFor(backups[item.tier].tool)} source={sourceOf(backups[item.tier])} {favourites} host={machine?.host ?? ''} disabled={planning || busy}/>
+                    <select aria-label={`${item.label} backup effort`} bind:value={backups[item.tier].effort} disabled={planning || busy || efforts(backups[item.tier].tool, backups[item.tier].model).length < 2}>{#each efforts(backups[item.tier].tool, backups[item.tier].model) as level (level)}<option value={level}>{level ? `${effortLabel(level)} effort` : efforts(backups[item.tier].tool, backups[item.tier].model).length < 2 ? 'No effort setting' : 'Default effort'}</option>{/each}</select>
                     {#if backups[item.tier].tool === 'cline' && machine?.capabilities?.acpProvider}<div class="crew-source"><ClineSourceSelect label={`${item.label} backup source`} value={backups[item.tier].source ?? ''} saved={backups[item.tier].source || savedSource} offered={sourceOffered} disabled={planning || busy} onchange={next => backups[item.tier].source = next} onsaved={next => savedSource = next} /></div>{/if}
                     {#each more[item.tier] as extra, n (n)}
                       <span class="crew-slot">Then</span>
                       <select aria-label={`${item.label} backup ${n + 2} agent`} bind:value={extra.tool} disabled={planning || busy} onchange={() => { orderSpares[item.tier] = ''; if (!extra.tool) more[item.tier] = more[item.tier].filter((_, at) => at !== n); else { extra.model = ''; extra.effort = ''; extra.source = '' } }}><option value="">Remove this backup</option>{@render awayAgent(extra.tool)}{#each tools as id (id)}<option value={id}>{chatToolName(id)}</option>{/each}</select>
-                      <GafferModelSelect label={`${item.label} backup ${n + 2} model`} tool={extra.tool} bind:value={extra.model} machine={offeredFor(extra.tool)} {favourites} host={machine?.host ?? ''} disabled={planning || busy}/>
-                      <select aria-label={`${item.label} backup ${n + 2} effort`} bind:value={extra.effort} disabled={planning || busy || efforts(extra.tool).length < 2}>{#each efforts(extra.tool) as level (level)}<option value={level}>{level ? `${level[0].toUpperCase()}${level.slice(1)} effort` : efforts(extra.tool).length < 2 ? 'No effort setting' : 'Default effort'}</option>{/each}</select>
+                      <GafferModelSelect label={`${item.label} backup ${n + 2} model`} tool={extra.tool} bind:value={extra.model} machine={modelsFor(extra.tool)} source={sourceOf(extra)} {favourites} host={machine?.host ?? ''} disabled={planning || busy}/>
+                      <select aria-label={`${item.label} backup ${n + 2} effort`} bind:value={extra.effort} disabled={planning || busy || efforts(extra.tool, extra.model).length < 2}>{#each efforts(extra.tool, extra.model) as level (level)}<option value={level}>{level ? `${effortLabel(level)} effort` : efforts(extra.tool, extra.model).length < 2 ? 'No effort setting' : 'Default effort'}</option>{/each}</select>
                       {#if extra.tool === 'cline' && machine?.capabilities?.acpProvider}<div class="crew-source"><ClineSourceSelect label={`${item.label} backup ${n + 2} source`} value={extra.source ?? ''} saved={extra.source || savedSource} offered={sourceOffered} disabled={planning || busy} onchange={next => extra.source = next} onsaved={next => savedSource = next} /></div>{/if}
                     {/each}
                     {#if orderSpares[item.tier]}<span class="crew-spares-from">{orderSpares[item.tier] === 'order' ? 'Backups named by the work order, for this outcome only.' : 'Your saved backups for this tier are kept.'}</span>{/if}

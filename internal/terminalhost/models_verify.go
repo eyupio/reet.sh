@@ -24,9 +24,6 @@ var (
 	modelVerifyTimeout  = 6 * time.Second
 	modelVerifyEach     = 4 * time.Second
 	modelVerifyParallel = 4
-	// modelListOverall is when the whole listing, the check included, must be done: inside the 12 seconds
-	// the controller waits for an answer.
-	modelListOverall = 11 * time.Second
 	// modelVerdictFor is how long an answer is kept, so a refresh does not start a session per model again.
 	modelVerdictFor = 10 * time.Minute
 )
@@ -44,7 +41,8 @@ var (
 // verifyOpenCodeModels drops the opencode-provider models that OpenCode will not
 // start on. A model whose try is inconclusive (the program did not answer, or
 // the deadline passed) stays listed: only a clear "started on another model" removes one.
-func verifyOpenCodeModels(ctx context.Context, started time.Time, binary string, env []string, result terminalproto.ModelsResult) terminalproto.ModelsResult {
+// ctx carries the listing's own deadline.
+func verifyOpenCodeModels(ctx context.Context, binary string, env []string, result terminalproto.ModelsResult) terminalproto.ModelsResult {
 	var toTry []string
 	for _, m := range result.Models {
 		if m.Provider == "opencode" {
@@ -54,11 +52,7 @@ func verifyOpenCodeModels(ctx context.Context, started time.Time, binary string,
 	if len(toTry) == 0 {
 		return result
 	}
-	deadline := time.Now().Add(modelVerifyTimeout)
-	if end := started.Add(modelListOverall); end.Before(deadline) {
-		deadline = end
-	}
-	ctx, cancel := context.WithDeadline(ctx, deadline)
+	ctx, cancel := context.WithTimeout(ctx, modelVerifyTimeout)
 	defer cancel()
 	unusable := map[string]bool{}
 	var mu sync.Mutex

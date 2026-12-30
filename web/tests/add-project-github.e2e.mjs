@@ -110,7 +110,7 @@ async function scene(options={}) {
    return {id:`new-${box.posts.length}`,agentId:body.agentId,title:body.title,state:'running',createdAt:now,updatedAt:now,exitCode:null}
   },
   '/api/v2/profile/model-favourites': () => modelFavourites([]),
-  '/api/v2/machines/a1/models': () => modelList({tool:'claude'}),
+  '/api/v2/machines/a1/models': () => modelList({models:[{id:'gpt-5-codex',provider:''},{id:'anthropic/claude-sonnet-4-5',provider:'anthropic'}]}),
   // Folder on a machine opens its browser on studio's home first.
   '/api/v2/machines/a1/browse': () => ({path:'/home/dev', home:'/home/dev', parent:'', repo:'none', repoTop:'', entries:[], more:false, partial:false, scanned:0, omitted:0}),
   '/api/v2/machines/a1/branches': () => ({current:'main', default:'main', branches:['main'], more:false}),

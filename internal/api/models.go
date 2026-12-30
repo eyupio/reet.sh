@@ -18,9 +18,13 @@ import (
 // A read is never allowed to block a launch: there is no launch path here.
 
 const (
-	modelsSource        = "opencode models"
 	modelsRefreshLimit  = 6
 	modelsRefreshWindow = time.Minute
+	// modelsFreshFor is how long a listed answer is served before a page view reads the machine again.
+	modelsFreshFor = 24 * time.Hour
+	// modelsRetryAfter is how long a failed read is served before a page view tries again: a listing that
+	// times out would otherwise hold up every one.
+	modelsRetryAfter = 5 * time.Minute
 )
 
 const (
@@ -42,7 +46,7 @@ func (s *server) registerModelRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/v2/models", s.terminal(s.sameOriginRead(s.modelsList)))
 }
 
-// modelLimits bounds person-pressed refreshes per account and machine. Allow
+// modelLimits bounds person-pressed refreshes per account, machine and agent. Allow
 // and Hit run under one lock, so concurrent requests cannot both take the
 // last slot.
 type modelLimits struct {
@@ -94,7 +98,32 @@ type modelsListEntry struct {
 	Sentence  string                     `json:"sentence"`
 }
 
-func modelsSentence(state string, reason terminalproto.ModelsReason, host string) string {
+// modelsSource says where a list came from. A list read before models-detail-v1 keeps the old words, which is
+// how modelsCurrent knows it has no names or efforts.
+func modelsSource(tool string, detail bool) string {
+	if !detail {
+		return "opencode models"
+	}
+	return terminalproto.ToolName(tool) + "’s own list"
+}
+
+// modelsCurrent reports whether a cached row still answers for a machine that can be asked.
+func modelsCurrent(row store.MachineModels, detail bool, now time.Time) bool {
+	switch row.State {
+	case store.MachineModelsListed:
+		return now.Sub(time.UnixMilli(row.FetchedAt)) < modelsFreshFor && row.Source == modelsSource(row.Tool, detail)
+	case store.MachineModelsFailed:
+		// Signing in or installing the agent puts these right, and asking again costs the machine little.
+		if row.Reason == terminalproto.ModelsSignedOut || row.Reason == terminalproto.ModelsNotInstalled {
+			return false
+		}
+		return now.Sub(time.UnixMilli(row.CheckedAt)) < modelsRetryAfter
+	}
+	// "unsupported" and "off" may be from before the machine's reet or its switch changed.
+	return false
+}
+
+func modelsSentence(tool, state string, reason terminalproto.ModelsReason, host string) string {
 	switch state {
 	case "update":
 		return sentenceModelsUpdate
@@ -117,6 +146,8 @@ func modelsSentence(state string, reason terminalproto.ModelsReason, host string
 		return sentenceMachineTimeout
 	case terminalproto.ModelsConflict:
 		return sentenceModelsBusy
+	case terminalproto.ModelsSignedOut:
+		return "Sign in to " + terminalproto.ToolName(tool) + " on that machine to read its models."
 	}
 	return sentenceModelsFailed
 }
@@ -129,7 +160,7 @@ func machineModelsView(row store.MachineModels, host string) modelView {
 	v := modelView{
 		Tool: row.Tool, State: row.State, Models: models, More: row.More,
 		Source: row.Source, Version: row.AgentVersion, Reason: string(row.Reason),
-		Sentence: modelsSentence(row.State, row.Reason, host),
+		Sentence: modelsSentence(row.Tool, row.State, row.Reason, host),
 	}
 	if row.FetchedAt != 0 {
 		at := row.FetchedAt
@@ -175,14 +206,14 @@ func modelsQuery(r *http.Request) (string, bool) {
 	return tool, terminalproto.ValidToolV2(tool)
 }
 
-func machineModelsRow(tool string, result terminalproto.ModelsResult, now int64) store.MachineModels {
+func machineModelsRow(tool string, detail bool, result terminalproto.ModelsResult, now int64) store.MachineModels {
 	row := store.MachineModels{Tool: tool, Reason: result.Reason, CheckedAt: now}
 	switch result.Reason {
 	case "":
 		row.State = store.MachineModelsListed
 		row.Models = result.Models
 		row.More = result.More
-		row.Source = modelsSource
+		row.Source = modelsSource(tool, detail)
 		row.AgentVersion = result.Version
 		row.FetchedAt = now
 	case terminalproto.ModelsOff:
@@ -197,8 +228,9 @@ func machineModelsRow(tool string, result terminalproto.ModelsResult, now int64)
 
 // readMachineModels makes one bounded read and records its outcome. A listed
 // answer replaces the cache; any other answer keeps the last good list. The
-// row is read back so the caller reports what was actually stored.
-func (s *server) readMachineModels(ctx context.Context, uid int64, agent, tool string, refresh bool) (store.MachineModels, error) {
+// row is read back so the caller reports what was actually stored. "Busy" says
+// nothing about the list, so it is answered and not recorded.
+func (s *server) readMachineModels(ctx context.Context, uid int64, agent, tool string, detail, refresh bool) (store.MachineModels, error) {
 	callCtx, cancel := context.WithTimeout(ctx, terminalbroker.ModelsCallTimeout)
 	defer cancel()
 	var result terminalproto.ModelsResult
@@ -230,9 +262,12 @@ func (s *server) readMachineModels(ctx context.Context, uid int64, agent, tool s
 			row = store.MachineModels{Tool: tool, State: store.MachineModelsFailed, CheckedAt: now}
 		}
 	} else {
-		row = machineModelsRow(tool, result, now)
+		row = machineModelsRow(tool, detail, result, now)
 	}
 	row.AgentID = agent
+	if row.Reason == terminalproto.ModelsConflict {
+		return row, nil
+	}
 	if err := s.st.UpsertMachineModelsFor(uid, row); err != nil {
 		return store.MachineModels{}, err
 	}
@@ -246,39 +281,51 @@ func (s *server) readMachineModels(ctx context.Context, uid int64, agent, tool s
 	return stored, nil
 }
 
-// machineModelsFirstRead answers a machine with no cached row for this tool.
-// Only a machine that is online and advertises the models capability is asked,
-// once, synchronously; off, update and offline answers are not stored.
-func (s *server) machineModelsFirstRead(ctx context.Context, uid int64, agent, tool string) (store.MachineModels, error) {
+// currentMachineModels answers from kept, the cached row if found, while it is
+// current. Otherwise a machine that can be asked is read once, synchronously.
+// One that cannot, or is busy, answers with its last good list where it has
+// one, and else with why there is none, which is not stored.
+func (s *server) currentMachineModels(ctx context.Context, uid int64, agent, tool string, kept store.MachineModels, found bool) (store.MachineModels, error) {
+	without := func(state string, reason terminalproto.ModelsReason) store.MachineModels {
+		if found && (kept.State == store.MachineModelsListed || len(kept.Models) > 0) {
+			return kept
+		}
+		return store.MachineModels{AgentID: agent, Tool: tool, State: state, Reason: reason}
+	}
 	caps, err := s.st.RemoteCapabilitiesFor(uid, agent)
 	if errors.Is(err, store.ErrRemoteNotFound) {
-		return store.MachineModels{Tool: tool, State: "update"}, nil
+		return without("update", ""), nil
 	}
 	if err != nil {
 		return store.MachineModels{}, err
 	}
+	detail := caps.Capabilities.ModelsDetail
 	switch {
 	case caps.Capabilities.ModelsOff:
-		return store.MachineModels{Tool: tool, State: store.MachineModelsOff, Reason: terminalproto.ModelsOff}, nil
-	case !caps.Capabilities.Models:
-		return store.MachineModels{Tool: tool, State: "update"}, nil
+		return without(store.MachineModelsOff, terminalproto.ModelsOff), nil
+	case !caps.Capabilities.ListsModels(tool):
+		return without("update", ""), nil
+	case found && modelsCurrent(kept, detail, time.Now()):
+		return kept, nil
 	case !s.terminals.Ready(uid, agent):
-		return store.MachineModels{Tool: tool, State: "offline"}, nil
+		return without("offline", ""), nil
 	}
-	row, err := s.readMachineModels(ctx, uid, agent, tool, false)
+	row, err := s.readMachineModels(ctx, uid, agent, tool, detail, false)
 	switch {
 	case errors.Is(err, errModelsUpdate):
-		return store.MachineModels{Tool: tool, State: "update"}, nil
+		return without("update", ""), nil
 	case errors.Is(err, terminalbroker.ErrOffline):
-		return store.MachineModels{Tool: tool, State: "offline"}, nil
+		return without("offline", ""), nil
 	case err != nil:
 		return store.MachineModels{}, err
+	case row.Reason == terminalproto.ModelsConflict:
+		return without(row.State, row.Reason), nil
 	}
 	return row, nil
 }
 
-// machineModels serves the cache first. Only a machine that a first read finds
-// online with the models capability is asked once, synchronously.
+// machineModels serves the cache while it is current, and otherwise asks a
+// machine that can be asked.
 func (s *server) machineModels(w http.ResponseWriter, r *http.Request) {
 	tool, ok := modelsQuery(r)
 	agent := r.PathValue("agentId")
@@ -287,22 +334,18 @@ func (s *server) machineModels(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	uid := s.uid(r)
-	row, found, err := s.st.MachineModelsFor(uid, agent, tool)
-	if err != nil {
-		terminalError(w, err)
-		return
-	}
 	host := s.machineHost(uid, agent)
-	if found {
-		writeJSON(w, http.StatusOK, machineModelsView(row, host))
-		return
-	}
 	if host == "" {
 		// Another account's id is answered as an offline machine.
 		writeJSON(w, http.StatusOK, machineModelsStatus(tool, "offline", "", host))
 		return
 	}
-	row, err = s.machineModelsFirstRead(r.Context(), uid, agent, tool)
+	row, found, err := s.st.MachineModelsFor(uid, agent, tool)
+	if err != nil {
+		terminalError(w, err)
+		return
+	}
+	row, err = s.currentMachineModels(r.Context(), uid, agent, tool, row, found)
 	if err != nil {
 		terminalError(w, err)
 		return
@@ -311,7 +354,7 @@ func (s *server) machineModels(w http.ResponseWriter, r *http.Request) {
 }
 
 // machineModelsRefresh is the person-pressed read. It is rate limited per
-// account and machine and is the only path that audits.
+// account, machine and agent, and is the only path that audits.
 func (s *server) machineModelsRefresh(w http.ResponseWriter, r *http.Request) {
 	var in struct {
 		Tool string `json:"tool"`
@@ -343,18 +386,18 @@ func (s *server) machineModelsRefresh(w http.ResponseWriter, r *http.Request) {
 	case caps.Capabilities.ModelsOff:
 		writeJSON(w, http.StatusOK, s.cachedModelsStatus(uid, agent, in.Tool, "off", terminalproto.ModelsOff, host))
 		return
-	case !caps.Capabilities.Models:
+	case !caps.Capabilities.ListsModels(in.Tool):
 		writeJSON(w, http.StatusOK, s.cachedModelsStatus(uid, agent, in.Tool, "update", "", host))
 		return
 	case !s.terminals.Ready(uid, agent):
 		writeJSON(w, http.StatusOK, s.cachedModelsStatus(uid, agent, in.Tool, "offline", "", host))
 		return
 	}
-	if !s.modelLimitState().take(strconv.FormatInt(uid, 10) + "/" + agent) {
+	if !s.modelLimitState().take(strconv.FormatInt(uid, 10) + "/" + agent + "/" + in.Tool) {
 		writeErrCode(w, http.StatusTooManyRequests, "models_rate_limited", "", sentenceSlowDown, "")
 		return
 	}
-	row, err := s.readMachineModels(r.Context(), uid, agent, in.Tool, true)
+	row, err := s.readMachineModels(r.Context(), uid, agent, in.Tool, caps.Capabilities.ModelsDetail, true)
 	switch {
 	case errors.Is(err, errModelsUpdate):
 		writeJSON(w, http.StatusOK, machineModelsStatus(in.Tool, "update", "", host))
@@ -380,9 +423,11 @@ func (s *server) machineModelsRefresh(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, machineModelsView(row, host))
 }
 
-// modelsList reports cached rows and reads machines with no row for this tool
-// once, so a picker opened before any machine list read still gets the lists.
-// Unknown hosts are omitted, so no other account's row can appear.
+// modelsList reports every machine's list for one agent, as machineModels does
+// for one machine. The machines are read side by side, so the answer waits for
+// the slowest (at most terminalbroker.ModelsCallTimeout), and one that cannot
+// be read leaves the others' lists whole. Unknown hosts are omitted, so no
+// other account's row can appear.
 func (s *server) modelsList(w http.ResponseWriter, r *http.Request) {
 	tool, ok := modelsQuery(r)
 	if !ok {
@@ -400,45 +445,24 @@ func (s *server) modelsList(w http.ResponseWriter, r *http.Request) {
 		terminalError(w, err)
 		return
 	}
-	hosts := make(map[string]string, len(agents))
-	for _, a := range agents {
-		hosts[a.ID] = a.Host
-	}
-	cached := make(map[string]bool, len(rows))
-	out := []modelsListEntry{}
+	cached := make(map[string]store.MachineModels, len(rows))
 	for _, row := range rows {
-		host, ok := hosts[row.AgentID]
-		if !ok {
-			continue
-		}
-		cached[row.AgentID] = true
-		out = append(out, modelsListEntryFor(row, host))
+		cached[row.AgentID] = row
 	}
-	missing := []store.SyncAgent{}
-	for _, a := range agents {
-		if !cached[a.ID] {
-			missing = append(missing, a)
-		}
-	}
-	if len(missing) > 0 {
-		var wg sync.WaitGroup
-		read := make([]store.MachineModels, len(missing))
-		readErr := make([]error, len(missing))
-		for i, a := range missing {
-			wg.Add(1)
-			go func(i int, a store.SyncAgent) {
-				defer wg.Done()
-				read[i], readErr[i] = s.machineModelsFirstRead(r.Context(), uid, a.ID, tool)
-			}(i, a)
-		}
-		wg.Wait()
-		for i, a := range missing {
-			if readErr[i] != nil {
-				terminalError(w, readErr[i])
-				return
+	out := make([]modelsListEntry, len(agents))
+	var wg sync.WaitGroup
+	for i, a := range agents {
+		wg.Go(func() {
+			kept, found := cached[a.ID]
+			row, err := s.currentMachineModels(r.Context(), uid, a.ID, tool, kept, found)
+			if err != nil {
+				if row = kept; !found {
+					row = store.MachineModels{AgentID: a.ID, Tool: tool, State: store.MachineModelsFailed}
+				}
 			}
-			out = append(out, modelsListEntryFor(read[i], a.Host))
-		}
+			out[i] = modelsListEntryFor(row, a.Host)
+		})
 	}
+	wg.Wait()
 	writeJSON(w, http.StatusOK, map[string]any{"machines": out})
 }

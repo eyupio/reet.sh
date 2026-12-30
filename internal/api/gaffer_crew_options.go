@@ -1,6 +1,7 @@
 package api
 
 import (
+	"cmp"
 	"errors"
 	"net/http"
 	"slices"
@@ -27,8 +28,9 @@ type crewOption struct {
 	// Models are the machine's list, favourites first, cut to crewModelCap;
 	// MoreModels counts the rest. ModelsListed is false when the machine has
 	// not listed this agent's models, so a model named for it is not checked.
-	// ModelsPartial is true when the machine's own list says it is not
-	// whole: a model not in it is then checked only when the stage starts.
+	// ModelsPartial is true when the list is not every name the agent takes:
+	// a model not in it is then checked only when the stage starts. Only
+	// OpenCode's list can be whole: Claude Code takes `opus` and full ids alike.
 	Models        []string `json:"models"`
 	MoreModels    int      `json:"moreModels"`
 	ModelsListed  bool     `json:"modelsListed"`
@@ -39,12 +41,18 @@ type crewOption struct {
 	// here, and the stage starts on the agent's default if it is not offered.
 	Efforts       []string `json:"efforts"`
 	EffortsListed bool     `json:"effortsListed"`
+	// ModelEfforts are the levels of each of Models whose own differ from
+	// Efforts, by the machine's list; an empty list is a model that takes none.
+	ModelEfforts map[string][]string `json:"modelEfforts,omitempty"`
 	// SignInNotFound is that the machine read the places the agent keeps a
 	// sign-in and found none. It does not mean signed out: the agent may be
 	// signed in another way. It is told to an MCP client and not to the page
 	// or the outside-agent prompt, which say nothing about sign-ins.
 	SignInNotFound bool     `json:"-"`
 	all            []string // every model the list holds
+	ordered        []string // Models without the cap
+	// levels are the efforts of every model whose list says which it takes.
+	levels map[string][]string
 }
 
 // errCrewProject is a project that is not the account's.
@@ -120,14 +128,20 @@ func (s *server) crewOptionsOn(uid int64, agentID string) (options []crewOption,
 		if err != nil {
 			return nil, "", err
 		}
-		if found && row.State == store.MachineModelsListed {
-			opt.ModelsListed, opt.ModelsPartial = true, row.More
+		// A read that failed keeps the last good list, which then refuses nothing.
+		listed := row.State == store.MachineModelsListed
+		if found && (listed || row.State == store.MachineModelsFailed && len(row.Models) > 0) {
+			opt.ModelsListed, opt.ModelsPartial = true, row.More || !listed || tool != "opencode"
+			opt.levels = map[string][]string{}
 			for _, m := range row.Models {
 				opt.all = append(opt.all, m.ID)
+				if m.Efforts != nil {
+					opt.levels[m.ID] = m.Efforts
+				}
 			}
 			var first, rest []string
 			for _, f := range favourites.Favourites {
-				if f.Tool == tool && slices.Contains(opt.all, f.Model) && !slices.Contains(first, f.Model) {
+				if f.Tool == tool && (opt.ModelsPartial || slices.Contains(opt.all, f.Model)) && !slices.Contains(first, f.Model) {
 					first = append(first, f.Model)
 				}
 			}
@@ -136,9 +150,17 @@ func (s *server) crewOptionsOn(uid int64, agentID string) (options []crewOption,
 					rest = append(rest, m)
 				}
 			}
-			ordered := append(first, rest...)
-			opt.Models = ordered[:min(len(ordered), crewModelCap)]
-			opt.MoreModels = len(ordered) - len(opt.Models)
+			opt.ordered = append(first, rest...)
+			opt.Models = opt.ordered[:min(len(opt.ordered), crewModelCap)]
+			opt.MoreModels = len(opt.ordered) - len(opt.Models)
+			for _, m := range opt.Models {
+				if own, differs := opt.ownEfforts(m); differs {
+					if opt.ModelEfforts == nil {
+						opt.ModelEfforts = map[string][]string{}
+					}
+					opt.ModelEfforts[m] = own
+				}
+			}
 		} else {
 			unlisted = true
 		}
@@ -150,6 +172,13 @@ func (s *server) crewOptionsOn(uid int64, agentID string) (options []crewOption,
 		note = "Where an agent's models or efforts are not listed, or its model list is partial, the machine has not listed them all: one named for that agent that is not listed is checked only when the stage starts."
 	}
 	return options, note, nil
+}
+
+// ownEfforts is the levels the machine's list gives model, and whether they
+// differ from the agent's: false too when the list does not say.
+func (o crewOption) ownEfforts(model string) (levels []string, differs bool) {
+	levels, said := o.levels[model]
+	return levels, said && !slices.Equal(levels, o.Efforts)
 }
 
 // crewProblems checks every first choice and backup of a work order's crew
@@ -179,7 +208,8 @@ func crewProblems(crew map[string]gaffer.WorkOrderMember, options []crewOption) 
 var slashModelTools = []string{"opencode", "cline"}
 
 // crewNotes is advice, never a problem: for each first choice or backup that names an effort for an agent that
-// lists none, it says the effort is not checked. For each one whose
+// lists none, it says the effort is not checked, and for one whose model the machine's list says does not take the
+// effort, that the stage starts on another. For each one whose
 // model holds a slash on an agent that lists its efforts, where the last part
 // is not one of them, it says that part was read as part of the model name. A
 // mistyped effort ("gpt-6.1-sol/extreme") is read that way, and an agent whose
@@ -198,7 +228,21 @@ func crewNotes(crew map[string]gaffer.WorkOrderMember, options []crewOption, lin
 			if n > 0 {
 				who += " backup " + strconv.Itoa(n)
 			}
-			if at >= 0 && one.Effort != "" && !options[at].EffortsListed {
+			var levels []string
+			said := false
+			if at >= 0 {
+				levels, said = options[at].levels[one.Model]
+			}
+			if said && terminalproto.CrewEffortWord(one.Effort) && !slices.Contains(levels, one.Effort) {
+				// An effort the agent does not offer either is a problem already (crewMemberProblems).
+				if !options[at].EffortsListed || slices.Contains(options[at].Efforts, one.Effort) {
+					note := "the machine's list gives " + one.Model + " these efforts: " + strings.Join(levels, ", ") + ". “" + one.Effort + "” is not one, so the stage starts on the nearest lower level, or on the agent's default."
+					if len(levels) == 0 {
+						note = "the machine's list says " + one.Model + " takes no effort, so the stage starts on the agent's default, not “" + one.Effort + "”."
+					}
+					notes = append(notes, "Line "+strconv.Itoa(line)+", "+who+": "+note)
+				}
+			} else if at >= 0 && !said && one.Effort != "" && !options[at].EffortsListed {
 				notes = append(notes, "Line "+strconv.Itoa(line)+", "+who+": "+options[at].Name+" lists no efforts on this machine, so “"+one.Effort+"” is not checked. The stage starts on the nearest level the agent offers, or on its own default.")
 			}
 			cut := strings.LastIndex(one.Model, "/")
@@ -240,8 +284,20 @@ func crewMemberProblems(one gaffer.WorkOrderMember, place string, options []crew
 		}
 		problems = append(problems, "The model "+one.Model+" for "+place+" is not in the machine's list for "+opt.Name+". Choose one of: "+list+", or leave the model out.")
 	}
-	if one.Effort != "" && opt.EffortsListed && !slices.Contains(opt.Efforts, one.Effort) {
-		problems = append(problems, opt.Name+" does not offer "+one.Effort+" effort on this machine, for "+place+". Choose one of: "+strings.Join(opt.Efforts, ", ")+", or leave the effort out.")
+	// The chosen model's own levels are read too: it can take one the agent's list lacks.
+	levels, said := opt.levels[one.Model]
+	if one.Effort != "" && opt.EffortsListed && !slices.Contains(opt.Efforts, one.Effort) && !slices.Contains(levels, one.Effort) {
+		model := ""
+		if said {
+			model = " for " + one.Model
+		} else {
+			levels = opt.Efforts
+		}
+		choose := "Choose one of: " + strings.Join(levels, ", ") + ", or leave the effort out."
+		if len(levels) == 0 {
+			choose = "Leave the effort out."
+		}
+		problems = append(problems, opt.Name+" does not offer "+one.Effort+" effort"+model+" on this machine, for "+place+". "+choose)
 	}
 	return problems
 }
@@ -280,20 +336,47 @@ func applyWorkOrderCrew(pipelines []gaffer.OutcomeSession, crew map[string]gaffe
 // crewNoSignInNote says what sign_in_not_found means and does not. Said once, however many agents have it.
 const crewNoSignInNote = "sign_in_not_found means the machine read the places the agent keeps a sign-in and no sign-in was found. The agent may be signed in another way, such as an API key, and a start does not ask, so it is still offered. If it is not signed in, its stage fails when it starts."
 
-// mcpCrewOptions is the crew options as an MCP client reads them.
-func (s *server) mcpCrewOptions(uid int64, projectID string) (map[string]any, error) {
+// mcpCrewOptions is the crew options as an MCP client reads them. With agent
+// it is that one agent's, with every model the list holds as a page of items.
+func (s *server) mcpCrewOptions(uid int64, projectID, agent string, args map[string]any) (map[string]any, error) {
 	options, saved, note, err := s.crewOptions(uid, projectID)
 	if err != nil {
 		return nil, err
 	}
-	agents := []map[string]any{}
+	agents, tools := []map[string]any{}, []string{}
 	anyNoSignIn := false
 	for _, o := range options {
-		row := map[string]any{"tool": o.Tool, "name": o.Name, "models": o.Models, "more_models": o.MoreModels, "models_listed": o.ModelsListed, "models_partial": o.ModelsPartial, "efforts": o.Efforts, "efforts_listed": o.EffortsListed}
+		tools = append(tools, o.Tool)
+		if agent != "" && agent != o.Tool {
+			continue
+		}
+		row := map[string]any{"tool": o.Tool, "name": o.Name, "models_listed": o.ModelsListed, "models_partial": o.ModelsPartial, "efforts": o.Efforts, "efforts_listed": o.EffortsListed}
 		if o.SignInNotFound {
 			row["sign_in_not_found"], anyNoSignIn = true, true
 		}
+		if agent != "" {
+			items := []any{}
+			for _, m := range o.ordered {
+				item := map[string]any{"model": m}
+				if own, differs := o.ownEfforts(m); differs {
+					item["efforts"] = own
+				}
+				items = append(items, item)
+			}
+			row["note"] = note
+			if o.SignInNotFound {
+				row["note"] = strings.TrimSpace(note + " " + crewNoSignInNote)
+			}
+			return mcpPage(items, args, row)
+		}
+		row["models"], row["more_models"] = o.Models, o.MoreModels
+		if len(o.ModelEfforts) > 0 {
+			row["model_efforts"] = o.ModelEfforts
+		}
 		agents = append(agents, row)
+	}
+	if agent != "" {
+		return nil, errors.New("This project's machine cannot run " + agent + " as a Factory chat now. Agents it can run: " + cmp.Or(strings.Join(tools, ", "), "none") + ".")
 	}
 	if anyNoSignIn {
 		note = strings.TrimSpace(note + " " + crewNoSignInNote)

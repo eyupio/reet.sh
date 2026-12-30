@@ -2,6 +2,7 @@
   import { onMount, tick, untrack } from 'svelte'
   import { shell } from '../dialogShell'
   import { toolName } from '../agentLaunch'
+  import { effortWord } from '../catalogue'
   import { resolvePrompt, searchPrompts, suggestionLine, type PromptContext } from '../terminal/prompts'
   import type { TerminalPrompt } from '../terminal/api'
   import { readPromptLibrary, type PromptLibrary } from './library'
@@ -29,7 +30,7 @@
   const selected = $derived(filtered[Math.min(active, Math.max(0, filtered.length - 1))])
   const resolution = $derived(selected && library ? resolvePrompt(selected.body, context, library.skills) : { text: '', unresolved: [] })
   const tooLong = $derived(new TextEncoder().encode(resolution.text).length > limit)
-  const suggestion = $derived(selected ? suggestionLine(selected, toolName) : '')
+  const suggestion = $derived(selected ? suggestionLine({ ...selected, effort: effortWord(selected.effort) }, toolName) : '')
   const status = $derived(loading ? 'Reading your prompts…' : error ? error : filtered.length === 0 ? (query ? 'No prompts match.' : 'No prompts yet.') : `${filtered.length} ${filtered.length === 1 ? 'prompt' : 'prompts'}`)
 
   $effect(() => { if (filtered.length && active >= filtered.length) active = 0 })

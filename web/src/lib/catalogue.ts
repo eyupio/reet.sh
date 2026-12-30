@@ -22,6 +22,13 @@ export const RETIRED_AGENTS: Record<string, string> = { gemini: 'Gemini CLI' }
 export function agentDisplayName(id: string): string {
   return CATALOGUE.find(agent => agent.id === id)?.name ?? RETIRED_AGENTS[id] ?? id
 }
+/** An effort in words, the same on every page: the agents' own "xhigh" reads "extra high". */
+export const effortWord = (level: string): string => level === 'xhigh' ? 'extra high' : level
+/** The same as a label, with a capital. */
+export function effortLabel(level: string): string {
+  const word = effortWord(level)
+  return word && word[0].toUpperCase() + word.slice(1)
+}
 export function agentChoices(machine: TerminalMachine): { agent: CatalogueAgent; available: boolean; reason?: string }[] {
   return CATALOGUE.map(agent => {
     if (!agent.enabled) return { agent, available: false, reason: agent.disabledReason ?? "reet doesn't start this agent yet." }

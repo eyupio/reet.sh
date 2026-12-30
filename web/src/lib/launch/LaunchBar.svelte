@@ -6,9 +6,12 @@
   import { SvelteMap } from 'svelte/reactivity'
   import { shell } from '../dialogShell'
   import { UnauthorizedError, getYoloSetting, type YoloSetting } from '../api'
-  import { CATALOGUE, agentChoices } from '../catalogue'
+  import { CATALOGUE, agentChoices, effortLabel } from '../catalogue'
+  import ClineMismatch from '../ClineMismatch.svelte'
+  import { sourceLabel } from '../clineSource'
+  import { launchSource } from '../terminal/launchOptions'
   import { createFavouriteModels } from '../favouriteModels'
-  import { agentDefaults, defaultLabel, modelOptions, modelStatus, recentModels, starLabel, type MachineModels, type ModelFavourite } from '../models'
+  import { agentDefaults, defaultLabel, modelEfforts, modelOptions, modelStatus, recentModels, starLabel, type MachineModels, type ModelFavourite } from '../models'
   import { MAX_PROMPT_BYTES, cleanModel, holdEffort, modelSuggestions, notStartedText, refusalText, toolName, validateModel, validatePrompt } from '../agentLaunch'
   import { isWorkOrder } from '../gafferOutcome'
   import WorkOrderOffer from '../WorkOrderOffer.svelte'
@@ -230,7 +233,10 @@
     const host = current.projectIds.length === 1 ? projects?.find(p => p.id === current.projectIds[0])?.host : current.homeMachine
     if (structuredAgent(all?.find(m => m.agentId === host)?.capabilities, current.agent)) {
       const next: LaunchChoice = { ...current, chat: true }
-      choice = { ...next, effort: chatEffort(next, host, all) }
+      // A default effort only the chat takes was left out while the bar could not say it would be one.
+      const project = projects?.find(p => p.id === current.projectIds[0]) ?? null
+      const effort = current.effort || (explicitEffort ? '' : withAgent(next, current.agent, project, profile, { machines: all, favourites: defaults }).effort)
+      choice = { ...next, effort: chatEffort({ ...next, effort }, host, all) }
     }
   })
   // Favourites are a help, not a prerequisite: the bar waits for no read, and never overwrites a model the person chose.
@@ -245,8 +251,15 @@
     const host = project ? project.host : current.homeMachine
     const named = project?.defaultTool === current.agent ? project : undefined
     const model = !explicitModel && !named?.defaultModel && favourite.model ? favourite.model : current.model
-    const effort = !explicitEffort && !named?.defaultEffort && favourite.effort ? chatEffort({ ...current, effort: favourite.effort }, host, machines ?? []) : current.effort
+    const effort = !explicitEffort && !named?.defaultEffort && favourite.effort ? chatEffort({ ...current, model, effort: favourite.effort }, host, machines ?? [], modelMachine) : current.effort
     if (model !== current.model || effort !== current.effort) choice = { ...current, model, effort }
+  })
+  // An effort the chosen model does not take goes back to the agent's default, once the machine's list says so.
+  $effect(() => {
+    const current = choice
+    if (!current?.effort || locked || modelEfforts([current.effort], modelMachine, cleanModel(current.model)).length) return
+    explicitEffort = false
+    choice = { ...current, effort: '' }
   })
   // An address that names a project later (an old /projects/<id> link, looked up after the bar opened) chooses it once.
   $effect(() => {
@@ -474,6 +487,8 @@
       modelList = { key, loading: false, machine: before, error: sentence }
     }
   }
+  // The billing source this start sends (Cline): the picker offers the models it has.
+  const modelSource = $derived(choice ? launchSource(choice.agent, choice.chat === true, modelTarget?.capabilities, profile.defaultClineSource ?? '') : '')
   function modelOptionsFor(): SlotOption[] {
     if (!choice) return []
     const tool = choice.agent
@@ -481,7 +496,7 @@
       tool, current: multiMachine ? '' : cleanModel(choice.model), machine: multiMachine ? null : modelMachine,
       favourites, recent: multiMachine ? [] : recentModels(sessions ?? [], tool), suggestions: modelSuggestions(tool),
       selectedModel: multiMachine ? '' : choice.model,
-      host: multiMachine ? '' : modelHost, agentName: toolName(tool),
+      host: multiMachine ? '' : modelHost, agentName: toolName(tool), source: modelSource, sourceName: sourceLabel(modelSource),
     }).map(o => o.value === '' ? o : {
       ...o, starLabel: starLabel(tool, o.value, !!o.starred), onstar: () => { void favs.star(tool, o.value, !!o.starred) },
       defaultLabel: defaultLabel(tool, o.value, !!o.isDefault), ondefault: () => { void favs.setDefault(tool, o.value, !!o.isDefault) },
@@ -505,7 +520,7 @@
   const branches = $derived(branchesRead === 'loading' ? undefined : branchesRead)
   const current = $derived(branches && branches !== 'failed' ? branches.current : '')
 
-  const parts = $derived(choice && shownProjects ? sentence(choice, shownProjects, machines ?? [], current) : [])
+  const parts = $derived(choice && shownProjects ? sentence(choice, shownProjects, machines ?? [], current, modelMachine) : [])
   const words = $derived(parts.filter(p => p.slot !== 'checkout'))
   // Whether Start makes a reet microVM for the one saved project chosen, and starts the session there.
   const vm = $derived(!!choice && !!shownProjects && inMicroVM(choice, shownProjects, machines ?? []))
@@ -619,7 +634,7 @@
       const held = keepsToWorktree(picked)
       return [{ value: 'yes', label: 'a fresh worktree' }, { value: 'no', label: 'the checkout', disabled: !!held, reason: held && isolationRule(held) }]
     }
-    if (slot === 'effort') return effortsFor(choice, picked.length > 1 ? picked.map(p => p.host) : [targetId], machines ?? []).map(value => ({ value, label: value || 'Agent default' }))
+    if (slot === 'effort') return effortsFor(choice, picked.length > 1 ? picked.map(p => p.host) : [targetId], machines ?? [], modelMachine).map(value => ({ value, label: effortLabel(value) || 'Agent default' }))
     return []
   }
   function valueOf(slot: string): string {
@@ -652,7 +667,7 @@
       const next: LaunchChoice = { ...choice, chat: value === 'chat' }
       const host = picked.length === 1 ? picked[0].host : choice.homeMachine
       // A level the chat cannot take is held, and the terminal gets it back.
-      const kept = holdEffort(heldEffort, choice.effort, next.chat === true, effortsFor(next, [host], machines ?? []))
+      const kept = holdEffort(heldEffort, choice.effort, next.chat === true, effortsFor(next, [host], machines ?? [], modelMachine))
       heldEffort = kept.held
       choice = { ...next, effort: kept.effort }
     }
@@ -660,7 +675,7 @@
     else if (slot === 'project') {
       if (value === ADD) { const opener = open?.opener; if (opener) onaddproject?.(opener); return }
       if (value === GITHUB) { repoOpener = open?.opener ?? null; repoOpen = true; return }
-      if (value.startsWith(HOME)) { yoloConfirmed = false; choice = withHome(choice, value.slice(HOME.length), profile, { favourites: defaults, explicitModel, explicitEffort }); return }
+      if (value.startsWith(HOME)) { yoloConfirmed = false; choice = withHome(choice, value.slice(HOME.length), profile, { machines: machines ?? [], favourites: defaults, explicitModel, explicitEffort }); return }
       const p = projects?.find(x => x.id === value)
       if (p) {
         const next = withProject(choice, p, profile, { machines: machines ?? [], favourites: defaults, explicitModel, explicitEffort })
@@ -668,7 +683,7 @@
         yoloConfirmed = false
         choice = next
       }
-    } else if (slot === 'machine') { yoloConfirmed = false; choice = withHome(choice, value, profile, { favourites: defaults, explicitModel, explicitEffort }) }
+    } else if (slot === 'machine') { yoloConfirmed = false; choice = withHome(choice, value, profile, { machines: machines ?? [], favourites: defaults, explicitModel, explicitEffort }) }
     else if (slot === 'runs') choice = { ...choice, onMachine: value === 'machine' }
     else if (slot === 'from') choice = { ...choice, from: value as RunsSource }
     else if (slot === 'branch') choice = { ...choice, branch: value }
@@ -1300,6 +1315,10 @@
   })
 </script>
 
+{#snippet mismatch()}
+  {#if choice && !multiMachine}<ClineMismatch list={modelMachine} source={modelSource} model={cleanModel(choice.model)} disabled={locked} onuse={model => set('model', model)} />{/if}
+{/snippet}
+
 <!-- YOLO's reason: a tooltip in the bar, where the line has no room, and a visible line in the Change sheet. -->
 {#snippet approvals(name: string, shown = false)}
   <div class="approvals" role="radiogroup" aria-label="Approvals">
@@ -1360,7 +1379,7 @@
       <p class="sentence">
         {#each words as part, i (i)}
           {#if slotButton(part)}
-            <button use:gafferTooltip={part.slot === 'chat' && part.text === 'Chat'} type="button" class="part slot" class:tablet-hide={tabletHidden.has(i)} aria-label={`${LABELS[part.slot]}: ${part.text}`} aria-haspopup="listbox" aria-expanded={open?.slot === part.slot}
+            <button use:gafferTooltip={part.slot === 'chat' && part.text === 'Chat'} type="button" class="part slot" class:tablet-hide={tabletHidden.has(i)} aria-label={`${LABELS[part.slot]}: ${part.text}${part.id ? `, ${part.id}` : ''}`} aria-haspopup="listbox" aria-expanded={open?.slot === part.slot} title={part.id}
               use:hit onclick={(e) => openSlot(part.slot, e.currentTarget)}><span>{part.text}</span></button>
           {:else if part.slot}
             <b class="part fixed" class:tablet-hide={tabletHidden.has(i)}>{part.text}</b>
@@ -1373,6 +1392,7 @@
       {@render approvals(`${id}-approvals`)}
     </div>
     {#if checkout}<p class="checkout">{checkout}</p>{/if}
+    <div class="mismatched">{@render mismatch()}</div>
     <div class="summary">
       <p class="summary-text">{#if summaryParts.bold}{summaryParts.before}<b>{summaryParts.bold}</b>{summaryParts.after}{:else}{summaryParts.before}{/if}</p>
       <button type="button" class="change" aria-haspopup="dialog" onclick={(e) => openChange(e.currentTarget)}>Change</button>
@@ -1435,13 +1455,14 @@
       <div class="rows" data-shell-body>
         {#each words.filter(p => p.slot) as part (part.slot)}
           {#if slotButton(part)}
-            <button use:gafferTooltip={part.slot === 'chat' && part.text === 'Chat'} type="button" class="row" aria-label={`${LABELS[part.slot]}: ${part.text}`} aria-haspopup="listbox" onclick={(e) => openSlot(part.slot, e.currentTarget)}>
-              <span class="row-label">{LABELS[part.slot]}</span><span class="row-value">{part.text}</span><span class="chev" aria-hidden="true">›</span>
+            <button use:gafferTooltip={part.slot === 'chat' && part.text === 'Chat'} type="button" class="row" aria-label={`${LABELS[part.slot]}: ${part.text}${part.id ? `, ${part.id}` : ''}`} aria-haspopup="listbox" onclick={(e) => openSlot(part.slot, e.currentTarget)}>
+              <span class="row-label">{LABELS[part.slot]}</span><span class="row-value">{part.text}{#if part.id}<small>{part.id}</small>{/if}</span><span class="chev" aria-hidden="true">›</span>
             </button>
           {:else}
             <p class="row fixed"><span class="row-label">{LABELS[part.slot]}</span><span class="row-value">{part.text}</span></p>
           {/if}
         {/each}
+        <div class="mismatched">{@render mismatch()}</div>
         {#if checkout}<p class="checkout">{checkout}</p>{/if}
         {@render approvals(`${id}-sheet-approvals`, true)}
       </div>
@@ -1522,6 +1543,7 @@
   .under { grid-column: 1 / -1; grid-row: 2; display: flex; align-items: center; flex-wrap: wrap; gap: 6px 12px; padding: 0 18px 8px; }
   .line { grid-column: 1 / -1; grid-row: 3; display: flex; align-items: center; gap: 8px 16px; flex-wrap: wrap; padding: 8px 18px 14px; border-top: 1px solid var(--line-soft); }
   .checkout { grid-column: 1 / -1; grid-row: 4; margin: -8px 0 0; padding: 0 18px 12px; font-size: 14px; color: var(--muted); }
+  .mismatched:not(:empty) { grid-column: 1 / -1; grid-row: 6; padding: 0 18px 12px; }
   .summary, .tablet-change { display: none; }
   .trust { display: flex; align-items: flex-start; gap: 8px; margin: 8px 0 0; font-size: 0.875rem; line-height: 1.4; color: var(--ink-soft); }
   .trust input { margin-top: 2px; }
@@ -1638,6 +1660,7 @@
   .row.fixed { cursor: default; }
   .row-label { flex: none; width: 84px; color: var(--muted); font-size: 14px; }
   .row-value { flex: 1; min-width: 0; font-weight: 600; overflow-wrap: anywhere; }
+  .row-value small { display: block; color: var(--muted); font-size: 14px; font-weight: 400; }
   .chev { color: var(--muted); font-size: 20px; }
   /* Shown in the sheet on a phone too, where the bar's own copy is hidden. */
   .rows .checkout { display: block; margin: 0; padding: 4px 12px; }

@@ -65,7 +65,7 @@ function fixture({planFails=false,settles=true,crew=null,crewFails=false,crewEmp
     '/api/v2/settings/yolo':{allowed:true,changedBy:'owner@example.test'},
     '/api/v2/machines/a1/uploads':request=>{expect(request.method()).toBe('POST');box.uploads++;if(box.uploadFails||box.uploads===box.uploadFailAt)return{status:502,json:{error:'The image could not be uploaded.'}};const path=`/home/dev/launch-uploads/outcome-${++box.uploaded}.png`;return{status:200,headers:{'X-Reet-Upload-Path':path,'X-Reet-Upload-Reference':path},json:{uploaded:'true'}}},
     '/api/v2/profile/model-favourites':{version:1,favourites:[{tool:'claude',model:'starred-model',agentDefault:false}]},
-    '/api/v2/machines/a1/models':request=>{const tool=new URL(request.url()).searchParams.get('tool');return {tool,state:'listed',models:[{id:`${tool}/on-the-machine`,provider:'workshop'}],more:false,source:'cli',version:'1',fetchedAt:now,checkedAt:now,reason:'',sentence:''}},
+    '/api/v2/machines/a1/models':request=>{const tool=new URL(request.url()).searchParams.get('tool');return {tool,state:'listed',models:[{id:`${tool}/on-the-machine`,provider:'workshop'},...(tool==='claude'?[{id:'sonnet',provider:''},{id:'opus',provider:''},{id:'haiku',provider:''}]:[])],more:false,source:'cli',version:'1',fetchedAt:now,checkedAt:now,reason:'',sentence:''}},
     '/api/v2/gaffer/goals':()=>({goals:box.goals,readAt:now}),
     '/api/v2/gaffer/conversations':request=>new URL(request.url()).searchParams.get('all')==='true'?{conversations:[general.conversation]}:general,
     '/api/v2/terminal/sessions':request=>{expect(request.method()).toBe('GET');return {sessions:(box.record?.sessions??[]).filter(s=>s.sessionId).map(s=>({id:s.sessionId,agentId:'a1',title:s.title,state:'running',structured:true,tool:'claude',dir:'/work/billing',createdAt:now,updatedAt:now,exitCode:null}))}},
@@ -193,9 +193,9 @@ try {
       // Right tool for the job: the heavy tier gets a stronger model than the rest.
       await outcome.getByText('Choose who does what',{exact:true}).click()
       await expect(outcome.getByRole('combobox',{name:'Standard agent',exact:true})).toHaveValue('claude')
-      // Models are chosen from what the machine really offers, the person's favourites and reet's suggestions.
+      // Models are chosen from what the machine really offers and the person's favourites; its whole list leaves no room for reet's suggestions.
       const thinking=outcome.getByRole('combobox',{name:'Heavy model',exact:true})
-      await expect(thinking.getByRole('option')).toHaveText(['Agent’s default model','starred-model (not in workshop’s list)','claude/on-the-machine','sonnet (not in workshop’s list)','opus (not in workshop’s list)','haiku (not in workshop’s list)','fable (not in workshop’s list)','Other…'])
+      await expect(thinking.getByRole('option')).toHaveText(['Agent’s default model','starred-model (not in workshop’s list)','claude/on-the-machine','sonnet','opus','haiku','Other…'])
       await expect(outcome.getByRole('combobox',{name:'Model',exact:true}).getByRole('option',{name:'claude/on-the-machine',exact:true})).toBeAttached()
       // A tier nobody has changed offers nothing to undo. Changed, it can be put back as the dialog started it: here,
       // with no saved crew, on the outcome's own agent and model, which it then follows again.
@@ -1493,8 +1493,8 @@ try {
         try{
           const review=row('review')
           await expect(review).toContainText('Saved crew')
-          await expect(causes.first()).toContainText('Look at · Heavy crew, used by Review. Xhigh effort is not offered by Claude Code here, so the stage starts on the nearest lower level the agent offers, or on its default effort.')
-          await expect(review).not.toContainText('Xhigh')
+          await expect(causes.first()).toContainText('Look at · Heavy crew, used by Review. Extra high effort is not offered by Claude Code here, so the stage starts on the nearest lower level the agent offers, or on its default effort.')
+          await expect(review).not.toContainText('Extra high')
           await expect(review).not.toContainText('Your choice: Agent’s default effort')
           await expect(review).toContainText('Look at')
           await expect(approve).toBeEnabled()

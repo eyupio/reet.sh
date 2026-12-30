@@ -46,9 +46,9 @@ type agentConn struct {
 	// machine. It runs on its own goroutine so the dispatcher, and the
 	// controller's other requests, never wait for git.
 	worktreeSlot chan struct{}
-	// inspectSlot, browseSlot, branchesSlot and modelsSlot allow one inspect,
-	// browse, branch listing and model listing at a time on this connection,
-	// each run like a worktree request.
+	// inspectSlot, browseSlot and branchesSlot allow one inspect, browse and
+	// branch listing at a time on this connection, each run like a worktree
+	// request.
 	inspectSlot       chan struct{}
 	inspectGitHubSlot chan struct{}
 	browseSlot        chan struct{}
@@ -64,7 +64,10 @@ type agentConn struct {
 	// repoIssuesSlot is the same for issues, which are read again and again:
 	// a person listing repositories does not find the machine busy with them.
 	repoIssuesSlot chan struct{}
-	modelsSlot     chan struct{}
+	// modelsSlots allows one model listing per agent at a time on this
+	// connection: a page asks for every agent's list at once. The map is
+	// complete before the first request, so reading it needs no lock.
+	modelsSlots map[string]chan struct{}
 	// modelsMu guards the per-tool last listing used for the floor.
 	modelsMu   sync.Mutex
 	modelsLast map[string]modelListCacheEntry
@@ -157,7 +160,10 @@ func newAgentConn(ctx context.Context, opts terminalhost.ManagerOptions, supervi
 	c.cloneStatusSlot = make(chan struct{}, 1)
 	c.repoListSlot = make(chan struct{}, 1)
 	c.repoIssuesSlot = make(chan struct{}, 1)
-	c.modelsSlot = make(chan struct{}, 1)
+	c.modelsSlots = map[string]chan struct{}{}
+	for _, tool := range terminalproto.LaunchTools() {
+		c.modelsSlots[tool] = make(chan struct{}, 1)
+	}
 	c.modelsLast = map[string]modelListCacheEntry{}
 	c.uploads = &uploadCounter{max: maxUploadsInFlight}
 	return c
@@ -232,7 +238,8 @@ func reportShell(initial, modified bool, state terminalproto.SessionChanged) boo
 }
 
 // aside runs work for reply off the dispatcher. A second request while
-// slot is held, or while maxAsideRunning of running are alive, is
+// slot is held, or while maxAsideRunning of running (maxModelsRunning for a
+// model listing) are alive, is
 // answered busy at once. The answer is work's result, or late when
 // work has not returned after the given time; the slot is freed then
 // even if work is stuck, and a result that comes later is dropped. A
@@ -251,7 +258,11 @@ func (c *agentConn) asideHolding(callCtx context.Context, reply terminalproto.Me
 		reply.Body = busy
 		return c.send(callCtx, reply)
 	}
-	if running.Add(1) > maxAsideRunning {
+	limit := int32(maxAsideRunning)
+	if running == &modelsRunning {
+		limit = maxModelsRunning
+	}
+	if running.Add(1) > limit {
 		running.Add(-1)
 		<-slot
 		reply.Body = busy

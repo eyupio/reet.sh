@@ -106,7 +106,7 @@ try {
  await page.evaluate(() => { window.__chatStream.emit('reset', { truncated: false }); window.__chatStream.emit('chat', { seq: 1, kind: 'status', state: 'idle' }) })
  await effort.selectOption('xhigh')
  await page.getByRole('button', { name: 'Make default: opus for Codex', exact: true }).press('Enter')
- await expect(page.getByText('New codex sessions use opus at xhigh effort.')).toBeVisible()
+ await expect(page.getByText('New codex sessions use opus at extra high effort.')).toBeVisible()
  expect(state.calls.at(-1)).toEqual(['effort', { tool: 'codex', effort: 'xhigh' }])
  expect(state.favourites[0].effort).toBe('xhigh')
  await expect(page.getByText('reet could not keep')).toHaveCount(0)

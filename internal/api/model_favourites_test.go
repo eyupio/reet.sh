@@ -298,9 +298,9 @@ func TestFolderProjectClineAndEffort(t *testing.T) {
 	if res.code != 200 || res.out["defaultEffort"] != "low" || res.out["defaultTool"] != "cline" {
 		t.Fatal("effort update", res.code, res.raw)
 	}
-	res = f.fpDo(t, f.cookie, "PATCH", "/api/v2/folder-projects/"+id, map[string]any{"defaultTool": "opencode"}, `"2"`)
+	res = f.fpDo(t, f.cookie, "PATCH", "/api/v2/folder-projects/"+id, map[string]any{"defaultEffort": "max"}, `"2"`)
 	if res.code != 422 || res.out["code"] != "invalid_effort" || res.out["field"] != "defaultEffort" {
-		t.Fatal("effort left on an agent that takes none", res.code, res.raw)
+		t.Fatal("an effort the agent does not take", res.code, res.raw)
 	}
 	if got, _ := f.st.FolderProjectFor(f.uid, id); got.DefaultEffort != "low" || got.DefaultTool != "cline" {
 		t.Fatal("a refused update changed the project", got)
@@ -308,7 +308,6 @@ func TestFolderProjectClineAndEffort(t *testing.T) {
 	for name, body := range map[string]map[string]any{
 		"model without tool":  {"defaultTool": "", "defaultModel": "model-one"},
 		"effort without tool": {"defaultTool": "", "defaultModel": "", "defaultEffort": "high"},
-		"effort on opencode":  {"defaultTool": "opencode", "defaultEffort": "high"},
 		"unknown effort":      {"defaultTool": "cline", "defaultEffort": "max"},
 		"unknown tool":        {"defaultTool": "bash"},
 	} {
@@ -327,6 +326,16 @@ func TestFolderProjectClineAndEffort(t *testing.T) {
 	}
 	if strings.Contains(res.raw, "defaultEffort\":\"high") {
 		t.Fatal("unexpected effort", res.raw)
+	}
+}
+
+// OpenCode takes an effort in a chat and none in a terminal: a project keeps
+// one for it, as the agent's own default effort does.
+func TestFolderProjectKeepsAnEffortOnlyTheAgentsChatTakes(t *testing.T) {
+	f := projectFixture(t)
+	created := f.fpCreate(t, map[string]any{"defaultTool": "opencode", "defaultModel": "a/b", "defaultEffort": "high"})
+	if created["defaultTool"] != "opencode" || created["defaultEffort"] != "high" {
+		t.Fatalf("created %v", created)
 	}
 }
 

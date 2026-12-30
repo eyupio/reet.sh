@@ -3,6 +3,7 @@
   // stage runs on, with its mark in front and its source at the end, and under it the backups, folded. A mark with a
   // word carries the level, so colour is never the only signal. What is wrong, and the machine, are said once at the
   // head of the pipelines, not under every stage.
+  import { effortWord } from '../catalogue'
   import type { StageReadiness } from './launchReadiness'
 
   let { ready, label }: { ready: StageReadiness; /** The stage and pipeline in words: "Review in pipeline 1". */ label: string } = $props()
@@ -23,7 +24,7 @@
   <details class="backups" aria-label={`Backups for ${label}, in the order tried`}>
     <summary>Backups: {names.join(', then ')}{#if attention}{' · '}{attention} to look at{/if}</summary>
     <ol>{#each ready.backups as spare, at (at)}<li class:good={!spare.pending && spare.eligible} class:bad={!spare.pending && !spare.eligible}>
-      <span class="mark" aria-hidden="true">{spare.pending ? '…' : spare.eligible ? '✓' : '✕'}</span><span class="text"><strong>Backup {at + 1}: {spare.agent}{spare.model ? ` · ${spare.model}` : ''}{spare.effort ? ` · ${spare.effort} effort` : ''}</strong> · {spare.verdict}. {spare.reason}</span>
+      <span class="mark" aria-hidden="true">{spare.pending ? '…' : spare.eligible ? '✓' : '✕'}</span><span class="text"><strong>Backup {at + 1}: {spare.agent}{spare.model ? ` · ${spare.model}` : ''}{spare.effort ? ` · ${effortWord(spare.effort)} effort` : ''}</strong> · {spare.verdict}. {spare.reason}</span>
     </li>{/each}</ol>
   </details>
 </div>{/if}

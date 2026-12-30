@@ -595,10 +595,10 @@ export function stagePlan(kinds: Iterable<string>, crew: Crew, sourceSupported =
  *  backups alike. `efforts` is null when what the machine offers is not known (it was not read, the read failed or the
  *  machine is gone): the plan is then sent as chosen, since the controller starts a stage on the agent's default effort
  *  by itself when its effort is not offered, and stripping on a guess would only lose the person's choice. */
-export function withReportedEfforts<T extends { tool: string; effort?: string; backup?: SentSpare; moreBackups?: SentSpare[] }>(plan: T[], efforts: ((tool: string) => string[]) | null): T[] {
+export function withReportedEfforts<T extends { tool: string; model?: string; effort?: string; backup?: SentSpare; moreBackups?: SentSpare[] }>(plan: T[], efforts: ((tool: string, model?: string) => string[]) | null): T[] {
   if (!efforts) return plan
-  const keeps = (one: { tool: string; effort?: string }) => !one.effort || efforts(one.tool).includes(one.effort)
-  const strip = <S extends { tool: string; effort?: string }>(one: S): S => {
+  const keeps = (one: { tool: string; model?: string; effort?: string }) => !one.effort || efforts(one.tool, one.model).includes(one.effort)
+  const strip = <S extends { tool: string; model?: string; effort?: string }>(one: S): S => {
     if (keeps(one)) return one
     const copy = { ...one }
     delete copy.effort

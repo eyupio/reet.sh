@@ -1,16 +1,19 @@
 <script lang="ts">
-  import { onMount, tick } from 'svelte'
+  import { onMount, tick, untrack } from 'svelte'
   import PageHeader from './PageHeader.svelte'
   import Skeleton from './Skeleton.svelte'
   import ConfirmDialog from './ConfirmDialog.svelte'
   import Toast from './Toast.svelte'
   import { shell } from './dialogShell'
   import SkillPromptPicker from './home/SkillPromptPicker.svelte'
-  import { CATALOGUE } from './catalogue'
+  import { CATALOGUE, effortLabel, effortWord } from './catalogue'
   import { elapsed } from './time'
-  import { modelSuggestions, toolName } from './agentLaunch'
-  import { effortChoices } from './models'
-  import type { Skill } from './api'
+  import { toolName } from './agentLaunch'
+  import GafferModelSelect from './GafferModelSelect.svelte'
+  import { mergeMachineModels } from './crewChoices'
+  import { listOf, type ModelsRead } from './factory/launchReadiness'
+  import { defaultEfforts, type ModelFavourite } from './models'
+  import { getProfile, listModelFavourites, type Skill } from './api'
   import { readPromptLibrary, type PromptLibrary } from './prompts/library'
   import { allModels, removePrompt, savePrompt, TerminalError, type TerminalPrompt, type TerminalPromptWrite } from './terminal/api'
   import { MAX_PROMPT_BODY_BYTES, resolvePrompt, searchPrompts, suggestionLine, validatePrompt, type PromptErrors } from './terminal/prompts'
@@ -37,7 +40,10 @@
   let dialog = $state<HTMLDialogElement>(), titleInput = $state<HTMLInputElement>(), bodyInput = $state<HTMLTextAreaElement>()
   let skillOpen = $state(false), skillButton = $state<HTMLButtonElement>()
   let confirmDelete = $state<TerminalPrompt | null>(null), deleting = $state(false)
-  let modelRead = $state<{ tool: string; models: string[] }>({ tool: '', models: [] }), modelLife: AbortController | undefined
+  // Each agent's models across the account's machines, read once when it is first chosen.
+  let models = $state<Record<string, ModelsRead>>({}), favourites = $state<ModelFavourite[]>([])
+  // The billing source new Cline sessions start on: the models offered are the ones it has.
+  let clineSource = $state('')
   let importing = $state(false), editorOpener: HTMLElement | null = null
   let toast = $state<{ id: number; text: string; bad: boolean } | null>(null), toastSeq = 0
 
@@ -45,16 +51,12 @@
   const filtered = $derived(searchPrompts(prompts, search).filter(prompt => !category || prompt.category === category))
   const previewContext = { project: 'Your project', branch: 'main', folder: '/home/you/project', sessionTitle: 'New session' }
   const preview = $derived(resolvePrompt(form.body, previewContext, skillTexts))
-  const suggestion = $derived(suggestionLine(form, toolName))
+  const suggestion = $derived(suggestionLine({ ...form, effort: effortWord(form.effort) }, toolName))
   const bodyBytes = $derived(new TextEncoder().encode(form.body).length)
-  const modelChoices = $derived.by(() => {
-    const models = [...new Set([...modelSuggestions(form.tool), ...(modelRead.tool === form.tool ? modelRead.models : [])])]
-    return form.model && !models.includes(form.model) ? [form.model, ...models] : models
-  })
-  const effortChoicesForTool = $derived.by(() => {
-    const levels = effortChoices(form.tool, true)
-    return form.effort && !levels.includes(form.effort) ? [...levels, form.effort] : levels
-  })
+  const modelsRead = $derived(form.tool ? models[form.tool] ?? 'reading' : null)
+  // The agent's terminal levels, or its chat's where only the chat takes one, narrowed to what the chosen model takes.
+  const effortsFor = (tool: string, model: string) => defaultEfforts(tool, listOf(models[tool]), model.trim())
+  const levels = $derived(effortsFor(form.tool, form.model))
   const status = $derived(loading ? 'Reading your prompts…' : error ? 'Prompts unavailable' : `${filtered.length} ${filtered.length === 1 ? 'prompt' : 'prompts'}${category ? ` in ${category}` : ''}`)
 
   function notify(text: string, bad = false) { toast = { id: ++toastSeq, text, bad } }
@@ -86,7 +88,7 @@
 
   function closeEditor(force = false) {
     if (!force && dirty) { discardOpen = true; return }
-    discardOpen = false; editorOpen = false; skillOpen = false; modelLife?.abort()
+    discardOpen = false; editorOpen = false; skillOpen = false
     void tick().then(() => { if (editorOpener?.isConnected) editorOpener.focus() })
   }
 
@@ -133,17 +135,13 @@
     }
   }
 
-  async function readModelChoices(tool: string) {
-    modelLife?.abort()
-    const life = modelLife = new AbortController()
-    try {
-      const answer = await allModels(tool, life.signal)
-      if (life.signal.aborted) return
-      const ids = answer.machines.flatMap(machine => (machine.models ?? []).map(item => item.id)).filter(Boolean)
-      modelRead = { tool, models: [...new Set(ids)] }
-    } catch {
-      if (!life.signal.aborted) modelRead = { tool, models: [] }
-    }
+  async function readModels(tool: string) {
+    models[tool] = 'reading'
+    try { models[tool] = mergeMachineModels(tool, (await allModels(tool)).machines) } catch { models[tool] = null }
+  }
+  function pickModel(model: string) {
+    form.model = model
+    if (!effortsFor(form.tool, model).includes(form.effort)) form.effort = ''
   }
 
   function insertToken(token: string) {
@@ -229,12 +227,14 @@
   })
 
   $effect(() => {
-    if (editorOpen && form.tool && modelRead.tool !== form.tool) void readModelChoices(form.tool)
+    if (editorOpen && form.tool && untrack(() => !models[form.tool])) void readModels(form.tool)
   })
 
   onMount(() => {
     void load()
-    return () => { life?.abort(); modelLife?.abort() }
+    void listModelFavourites().then(found => { favourites = found.favourites }).catch(() => { /* a helper only */ })
+    void getProfile().then(found => { clineSource = found.profile.defaultClineSource ?? '' }).catch(() => { /* a helper only */ })
+    return () => { life?.abort() }
   })
 </script>
 
@@ -301,7 +301,7 @@
               {#if prompt.description}<p class="description">{prompt.description}</p>{/if}
               <p class="meta">
                 <span>{prompt.body.length.toLocaleString('en-GB')} characters</span>
-                {#if suggestionLine(prompt, toolName)}<span>{suggestionLine(prompt, toolName)}</span>{/if}
+                {#if prompt.tool || prompt.model || prompt.effort}<span>{suggestionLine({ ...prompt, effort: effortWord(prompt.effort) }, toolName)}</span>{/if}
                 <span>{updatedLabel(prompt.updatedAt)}</span>
               </p>
             </div>
@@ -377,25 +377,24 @@
               <div class="suggested-grid">
                 <label class="field">
                   <span>Agent</span>
-                  <select bind:value={form.tool} aria-invalid={formErrors.tool ? 'true' : undefined}>
+                  <select bind:value={form.tool} onchange={() => { form.model = ''; form.effort = '' }} aria-invalid={formErrors.tool ? 'true' : undefined}>
                     <option value="">Any agent</option>
                     {#if form.tool && !CATALOGUE.some(agent => agent.id === form.tool && agent.enabled)}<option value={form.tool}>{form.tool}</option>{/if}
                     {#each CATALOGUE.filter(agent => agent.enabled) as agent (agent.id)}<option value={agent.id}>{agent.name}</option>{/each}
                   </select>
                   {#if formErrors.tool}<small class="reason" role="alert">{formErrors.tool}</small>{/if}
                 </label>
-                <label class="field">
+                <div class="field">
                   <span>Model</span>
-                  <select bind:value={form.model} aria-invalid={formErrors.model ? 'true' : undefined}>
-                    <option value="">Agent default</option>
-                    {#each modelChoices as model (model)}<option value={model}>{model}</option>{/each}
-                  </select>
+                  <GafferModelSelect label="Model" tool={form.tool} value={form.model} machine={modelsRead} {favourites} everywhere source={form.tool === 'cline' ? clineSource : ''} disabled={!form.tool && !form.model}
+                    note={listOf(modelsRead)?.models.length ? 'None of your machines lists this model.' : null} onchange={pickModel} />
                   {#if formErrors.model}<small class="reason" role="alert">{formErrors.model}</small>{/if}
-                </label>
+                </div>
                 <label class="field">
                   <span>Effort</span>
                   <select bind:value={form.effort} aria-invalid={formErrors.effort ? 'true' : undefined}>
-                    {#each effortChoicesForTool as value (value || 'default')}<option value={value}>{value || 'Agent default'}</option>{/each}
+                    {#each levels as value (value || 'default')}<option value={value}>{effortLabel(value) || 'Agent default'}</option>{/each}
+                    {#if !levels.includes(form.effort)}<option value={form.effort}>{effortLabel(form.effort)} (not offered)</option>{/if}
                   </select>
                   {#if formErrors.effort}<small class="reason" role="alert">{formErrors.effort}</small>{/if}
                 </label>
@@ -502,7 +501,7 @@
   .suggested-head { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
   .suggested-head strong { font-size: 14px; }
   .suggested-head span { color: var(--muted); font-size: 14px; }
-  .suggested-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+  .suggested-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; align-items: start; }
   .preview { display: flex; flex-direction: column; gap: 8px; min-height: 240px; min-width: 0; padding: 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--bg); }
   .preview-head { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
   .preview-head strong { font-size: 14px; }

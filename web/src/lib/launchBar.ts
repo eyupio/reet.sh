@@ -1,9 +1,9 @@
 import type { Profile, YoloSetting } from './api'
 import type { BranchesResult, Capabilities, FolderProject, LaunchRequest, TerminalMachine, TerminalSession } from './terminal/api'
 import { chatNeedsTrust, isChatTool, startReadiness, structuredAgent } from './terminal/api'
-import { CATALOGUE, agentChoices } from './catalogue'
+import { CATALOGUE, agentChoices, effortWord } from './catalogue'
 import { launchEfforts, launchSource } from './terminal/launchOptions'
-import { effortChoices, resolveLaunchDefaults, type ModelFavourite } from './models'
+import { effortChoices, modelEfforts, modelNamed, resolveLaunchDefaults, type MachineModels, type ModelFavourite } from './models'
 import { MAX_PROMPT_BYTES, cleanModel, codeSentence, promptTitle, refusalText, titleFor, titleOriginFor, toolName, validateModel, validatePrompt } from './agentLaunch'
 import { hostLabel } from './projects'
 import { isolationRule, vmChoice, yoloRule, type RunsSource } from './vmHost'
@@ -43,7 +43,7 @@ export type LaunchDefaults = Partial<Pick<Profile, 'defaultBaseBranch' | 'worktr
 export type LaunchProject = Pick<FolderProject, 'id' | 'name' | 'host' | 'machine' | 'dir' | 'isRepo' | 'baseBranch' | 'worktreeDefault' | 'pullLatest' | 'defaultTool' | 'defaultModel' | 'defaultEffort' | 'defaultYolo' | 'origin' | 'remote' | 'copiedFrom' | 'isolation' | 'noYolo'>
 export type LaunchMachine = Pick<TerminalMachine, 'agentId' | 'host' | 'ready' | 'kept' | 'capabilities'>
 /** One piece of the sentence: a named slot is a button; slot '' is a plain word between them. */
-export type SentencePart = { slot: '' | 'agent' | 'chat' | 'model' | 'project' | 'machine' | 'runs' | 'from' | 'branch' | 'worktree' | 'checkout' | 'effort'; text: string }
+export type SentencePart = { slot: '' | 'agent' | 'chat' | 'model' | 'project' | 'machine' | 'runs' | 'from' | 'branch' | 'worktree' | 'checkout' | 'effort'; text: string; /** A model shown by its name: its id. */ id?: string }
 /** What `createTerminal(agentId, requestId, title, cols, rows, signal, launch)` takes for one session. */
 export type LaunchCreate = { agentId: string; requestId: string; title: string; launch: LaunchRequest }
 /** How a launch choice is resolved from the project, account and favourite defaults. */
@@ -60,20 +60,22 @@ const MAX_SLUG = 40
 const agentOf = (id: string) => CATALOGUE.find(agent => agent.id === id)
 const takesEffort = (id: string): boolean => agentOf(id)?.effort === true
 /** The effort values this launch can choose: the machine's advertised values for Gaffer; the agent's own for a terminal,
- *  with the levels beyond high only when every machine it starts on takes them. */
-export function effortsFor(choice: LaunchChoice, hosts: (string | undefined)[], machines: LaunchMachine[]): string[] {
+ *  with the levels beyond high only when every machine it starts on takes them. `list` is the machine's model list, which
+ *  narrows them to what the chosen model takes. */
+export function effortsFor(choice: LaunchChoice, hosts: (string | undefined)[], machines: LaunchMachine[], list: MachineModels | null = null): string[] {
   const caps = (host: string | undefined) => machines.find(m => m.agentId === host)?.capabilities
-  if (choice.chat === true) return launchEfforts(choice.agent, caps(hosts[0]), true)
-  return effortChoices(choice.agent, hosts.length > 0 && hosts.every(host => caps(host)?.effortLevels === true))
+  return modelEfforts(choice.chat === true ? launchEfforts(choice.agent, caps(hosts[0]), true)
+    : effortChoices(choice.agent, hosts.length > 0 && hosts.every(host => caps(host)?.effortLevels === true)), list, cleanModel(choice.model), choice.chat === true)
 }
 /**
  * The effort a choice can carry. A chat sends one only when its own descriptor offers that value, so a project or
  * account default for the agent's terminal thinking (Cline's `--thinking`) is dropped when the same agent runs in
- * Gaffer, which offers none for it (the catalogue's chatEffort). An empty effort is the agent default and is always allowed.
+ * Gaffer, which offers none for it (the catalogue's chatEffort). The other way round, an agent whose chat alone takes one
+ * (OpenCode) loses it in a terminal. An empty effort is the agent default and is always allowed.
  */
-export function chatEffort(choice: LaunchChoice, host: string | undefined, machines: LaunchMachine[] | undefined): Effort {
-  if (choice.chat !== true || !choice.effort) return choice.effort
-  return effortsFor(choice, [host], machines ?? []).includes(choice.effort) ? choice.effort : ''
+export function chatEffort(choice: LaunchChoice, host: string | undefined, machines: LaunchMachine[] | undefined, list: MachineModels | null = null): Effort {
+  const levels = choice.chat === true ? effortsFor(choice, [host], machines ?? [], list) : modelEfforts(effortChoices(choice.agent, true), list, cleanModel(choice.model))
+  return levels.includes(choice.effort) ? choice.effort : ''
 }
 const chosen = (choice: LaunchChoice, projects: LaunchProject[]): LaunchProject[] =>
   choice.projectIds.map(id => projects.find(p => p.id === id)).filter((p): p is LaunchProject => !!p)
@@ -304,7 +306,7 @@ export function afterLaunch(choice: LaunchChoice): LaunchChoice {
  * Where a reet microVM is offered the machine is followed by "in [a reet microVM]" or "on [the machine itself]". A
  * microVM works in its own fresh clone, so it has a branch and no worktree, and ends by saying what is cloned.
  */
-export function sentence(choice: LaunchChoice, projects: LaunchProject[], machines: LaunchMachine[], current = ''): SentencePart[] {
+export function sentence(choice: LaunchChoice, projects: LaunchProject[], machines: LaunchMachine[], current = '', list: MachineModels | null = null): SentencePart[] {
   const picked = chosen(choice, projects)
   const word = (text: string): SentencePart => ({ slot: '', text })
   // The sentence says "a machine" where the machine has no name yet, not its id.
@@ -329,7 +331,8 @@ export function sentence(choice: LaunchChoice, projects: LaunchProject[], machin
   const chat = supports && choice.chat === true
   const opening: SentencePart[] = []
   if (supports) opening.push(word('in'), { slot: 'chat', text: chat ? 'Chat' : `${toolName(choice.agent)} TUI` })
-  opening.push(word('with'), { slot: 'model', text: cleanModel(choice.model) || 'default' })
+  const model = modelNamed(list, cleanModel(choice.model))
+  opening.push(word('with'), { slot: 'model', text: model.name || 'default', ...(model.id ? { id: model.id } : {}) })
   const parts: SentencePart[] = [
     word('Run'), { slot: 'agent', text: toolName(choice.agent || undefined) },
     ...opening,
@@ -358,7 +361,7 @@ export function sentence(choice: LaunchChoice, projects: LaunchProject[], machin
       if (picked.length === 1) parts.push({ slot: 'checkout', text: current ? `Works in the checkout on ${current}.` : 'Works in the checkout.' })
     }
   }
-  if (effortsFor(choice, picked.length > 1 ? picked.map(p => p.host) : [chatHost], machines).length > 1) parts.push(word('·'), word('thinking'), { slot: 'effort', text: choice.effort || 'default' })
+  if (effortsFor(choice, picked.length > 1 ? picked.map(p => p.host) : [chatHost], machines, list).length > 1) parts.push(word('·'), word('thinking'), { slot: 'effort', text: effortWord(choice.effort) || 'default' })
   return parts
 }
 

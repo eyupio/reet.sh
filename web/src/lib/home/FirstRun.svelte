@@ -85,8 +85,8 @@
     const ready = launchReadiness({ machine, tools: installed.map(item => item.id), efforts: () => [''], models: tool => models[tool] ?? 'reading', accounts, now: Date.now(),
       member: { tool: choice.id, model: '' }, spares: [], saved: null, edited: false })
     const list = models[choice.id]
-    // A model list is said only when it is not fine; an agent that is ready is one line, as a stage in the plan is.
-    const modelLine = list === undefined || list === 'reading' ? '' : list === null ? `reet could not read ${choice.name}’s models from ${host}.` : list.state === 'listed' ? '' : modelStatus(list, host).sentence
+    // A model list is said only when it is not fine, and one reet has no way to read is nothing to fix; an agent that is ready is one line, as a stage in the plan is.
+    const modelLine = list === undefined || list === 'reading' ? '' : list === null ? `reet could not read ${choice.name}’s models from ${host}.` : list.state === 'listed' || list.state === 'unsupported' ? '' : modelStatus(list, host).sentence
     const mark = ready.signIn.pending ? '…' : ready.signIn.state === 'missing' ? '!' : ready.signIn.quiet ? '·' : ready.signIn.state === 'ready' ? '✓' : '!'
     return { ...choice, signIn: ready.signIn, mark, modelLine, usable: ready.signIn.state !== 'missing' && !ready.signIn.pending }
   }))

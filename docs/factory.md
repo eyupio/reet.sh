@@ -308,7 +308,8 @@ A connected agent can do the same over MCP; see [Read and steer the Factory](mcp
 
 ### The crew over MCP
 
-An agent connected over MCP reads the same crew list with `reet_list_crew_options`. A work order it starts with
+An agent connected over MCP reads the same crew list with `reet_list_crew_options`, and can page through every model of
+one agent there with the efforts each takes. A work order it starts with
 `reet_start_outcome` has its crew applied only when you allow that connection to: **May choose the crew for Factory
 work**, under **Account → MCP access**, beside **May approve Factory merges**. It is off until you turn it on. With it
 on, every agent, backup, model and effort in the crew must be one the project's machine can run, or the start is

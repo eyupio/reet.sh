@@ -19,7 +19,7 @@ export function mergeMachineModels(tool: string, rows: readonly ModelsRow[]): Ma
   for (const one of rows) for (const entry of one.models ?? []) {
     if (!entry?.id || seen.has(entry.id)) continue
     seen.add(entry.id)
-    models.push({ id: entry.id, provider: entry.provider ?? providerOf(entry.id) })
+    models.push({ ...entry, provider: entry.provider ?? providerOf(entry.id) })
   }
   const listed = rows.find(one => one.state === 'listed')
   const lead = listed ?? rows[0]

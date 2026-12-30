@@ -131,7 +131,7 @@ func ValidToolV2(id string) bool {
 // ToolListsModels reports whether a machine has a command that lists this
 // agent's models. It mirrors the terminalhost catalogue's ModelList rows, and
 // terminalhost's TestToolListsModelsMatchesTheCatalogue pins the two together.
-func ToolListsModels(id string) bool { return id == "opencode" }
+func ToolListsModels(id string) bool { return ValidToolV2(id) }
 
 // ToolTakesProvider reports whether a structured chat of this agent can start
 // on a chosen provider. Only Cline reports one.

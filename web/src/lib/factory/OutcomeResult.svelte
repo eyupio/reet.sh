@@ -64,6 +64,7 @@
 </div>
 
 <style>
+  .btn{min-height:44px}
   .hint{color:var(--muted)}.warning{color:var(--bad)}.objective{white-space:pre-wrap}
   .actions{display:flex;flex-wrap:wrap;gap:8px}
   .launch-result{display:grid;gap:14px;min-width:0}

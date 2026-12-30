@@ -20,6 +20,7 @@
 </fieldset>{/if}
 
 <style>
+  .btn{min-height:44px}
   .hint{color:var(--muted)}
   .steering{border:0;margin:0;padding:0;display:grid;gap:6px;min-width:0}.steering legend{font-weight:600;padding:0;margin-bottom:6px}
   .steering ul{list-style:none;margin:0;padding:0;display:grid;gap:8px}

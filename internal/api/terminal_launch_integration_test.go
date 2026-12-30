@@ -665,13 +665,14 @@ func (pt *privateTerminals) startServer(t *testing.T) {
 }
 
 // killServer ends the private tmux server and every shell in it, as a reboot
-// of the machine would. Only this test's own socket is named.
+// of the machine would: at once. A server asked to end first (kill-server) forks
+// a helper to take each shell off the login records, and that child keeps the
+// socket open a moment longer, so the next server reaches it and gives up.
 func (pt *privateTerminals) killServer(t *testing.T) {
 	t.Helper()
 	if pt.server == nil {
 		return
 	}
-	_ = exec.Command(pt.tmux, "-S", pt.layout.Socket, "kill-server").Run()
 	_ = pt.server.Process.Kill()
 	_ = pt.server.Wait()
 	pt.server = nil

@@ -1,8 +1,42 @@
-# For an agent connected over MCP
+# For an agent connected over MCP or HTTP
 
-Use this route only if reet's tools are available to you. If they are not, print the work order for the person to
-paste (see [SKILL.md](SKILL.md)). The tool descriptions your client shows are the authority on arguments; this page
-only says which tool to use when.
+## JSON API for external harnesses
+
+Use the person's reet controller over HTTPS. Send an active connection token from Account → MCP access
+or its OAuth access token for the controller's `/mcp` resource in `Authorization: Bearer <token>`.
+Keep it out of prompts, URLs and logs. Use the same connection throughout. A browser cookie or machine token cannot substitute.
+
+1. `GET /mcp/v1/tools` returns `{"tools":[...]}` for this connection. Read each `name`, `description`,
+   `inputSchema`, `outputSchema` and `annotations`. Check permissions in the description even when a tool is listed.
+2. `POST /mcp/v1/tools/{name}` with `Content-Type: application/json` and the arguments object directly
+   (up to 1 MiB, `{}` for none). Use the full `reet_` name. The same arguments work in MCP tools/call.
+   HTTP 200 wraps the result in `{"data":...}`, like MCP structuredContent. Inspect the state before assuming success.
+3. On `{"error":"..."}`, fix bad input (400), reconnect if unauthorised (401), respect a refusal (403 or 422),
+   or rediscover tools (404). For a lost response reuse the original request ID. For edits without one,
+   reread the pipeline and reconcile before acting. Pass the latest pipeline `updated_at` as `seen_updated_at` where required.
+
+## Choose a machine and crew
+
+Call `reet_list_machines` with `{}`. Choose an online, unlocked, unpaused machine with terminal_access and the
+required chat_tools. Call `reet_list_crew_options` with exactly one of `{"machine":"<id>"}` or
+`{"project_id":"<id>"}` from `reet_list_factory_projects`. Match `agents[].tool` to the start's `agent`.
+Use whole model IDs. `model_efforts[model]` overrides `efforts`, including an empty list for no effort.
+If `more_models` is positive, add `agent` and follow `next_offset` as `offset` while `has_more`.
+Missing or partial lists and `sign_in_not_found` leave readiness uncertain.
+
+With management access, respect `preferences.project` for that project, `preferences.session` elsewhere,
+ordered `favourites` (agentDefault marks the starred default), `efforts` by tool and `preferences.tiers`
+(light, standard and heavy, primary then backups). Check each candidate against this machine.
+Use `model_balances[model]` or paged `items[].balance` before the general agent `balance`.
+`remaining_percent` is the tightest applicable plan window. Skip `exhausted` (0). For `low` (below
+`balance_below`, normally 20%), prefer an authorised `ok` backup. Treat `estimated`, `unknown` and
+`stale` as uncertain. `read_at` and optional `resets_at` are Unix milliseconds. Recheck after reset.
+If no suitable choice remains, tell the person and wait. Never override their crew or switch billing without permission.
+
+For a standalone chat, use the `factory-controller` skill at `/eyupio/factory-controller`.
+Its `api.md` covers the `reet_start_agent_session` contract, messaging grants and receipts.
+
+## Factory calls
 
 | Tool | Use it to |
 | --- | --- |

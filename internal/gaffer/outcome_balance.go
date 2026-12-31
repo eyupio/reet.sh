@@ -727,3 +727,37 @@ func (s *Service) endDue(session string) bool {
 
 // endFailed records that a session's machine could not end it just now.
 func (s *Service) endFailed(session string) { s.endTried.Store(session, time.Now()) }
+
+// PlanBalance is the scheduling information safe to share with an external
+// controller. A nil percentage means no current reading, never zero credit.
+type PlanBalance struct {
+	Status    string `json:"status"`
+	Remaining *int   `json:"remaining_percent,omitempty"`
+	Estimated bool   `json:"estimated,omitempty"`
+	ResetsAt  int64  `json:"resets_at,omitempty"`
+	ReadAt    int64  `json:"read_at,omitempty"`
+}
+
+func RemainingBalance(accounts []terminalproto.AgentAccount, tool, model string, below int, now time.Time) PlanBalance {
+	f := planLeft(accounts, tool, model, now)
+	b := PlanBalance{Status: "unknown"}
+	for _, a := range accounts {
+		if a.Tool == tool && a.State == terminalproto.AccountSignedIn {
+			b.ReadAt = a.LimitsAt
+			break
+		}
+	}
+	switch {
+	case f.stale:
+		b.Status = "stale"
+	case f.known:
+		b.Remaining, b.Estimated, b.ResetsAt = &f.left, f.guess, f.resets
+		b.Status = "ok"
+		if f.left == 0 {
+			b.Status = "exhausted"
+		} else if f.left < below {
+			b.Status = "low"
+		}
+	}
+	return b
+}

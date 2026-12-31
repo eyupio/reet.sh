@@ -143,14 +143,14 @@
   function recall(): string | null { try { return localStorage.getItem(BRING) } catch { return null } }
   function remember(id: string | null) { try { if (id === null) localStorage.removeItem(BRING); else localStorage.setItem(BRING, id) } catch { /* not remembered */ } }
   const waited = untrack(() => initialObjective || initialTemplate || addTo) ? null : recall()
-  // The third way, `controller`, hands the whole outcome to that agent: it starts it through MCP and runs it in Gaffer's place.
+  // The third way, `controller`, hands the whole outcome to that agent: it starts it through MCP or the API and runs it in Gaffer's place.
   let route = $state<'gaffer' | 'agent' | 'controller'>(waited === null ? 'gaffer' : 'agent'), earlier = $state(waited !== null)
   // A work order pasted into the outcome box is read from there too, as it always was.
   const bring = $derived(route === 'agent' || pastedOrder)
   const ROUTES = [
     { id: 'gaffer', name: 'Describe it to Gaffer', line: 'Review a plan drafted by Gaffer.' },
     { id: 'agent', name: 'Bring a plan from your agent', line: 'Import a work order for approval.' },
-    { id: 'controller', name: 'Let your agent run it', line: 'Delegate the run through MCP.' },
+    { id: 'controller', name: 'Let your agent run it', line: 'Delegate the run through MCP or the API.' },
   ] as const
   function setRoute(next: 'gaffer' | 'agent' | 'controller') {
     // Text described for Gaffer is the task an outside agent is given, and back again, so it is never typed twice.
@@ -1483,7 +1483,7 @@
           {#if route === 'controller'}
             <aside class="configuration">
               <h2>Control and permissions</h2>
-              <p>Your agent plans, starts and directs the outcome through MCP without further confirmation here.</p>
+              <p>Your agent plans, starts and directs the outcome through MCP or the API without further confirmation here.</p>
               <p><strong>YOLO stays off.</strong> You decide folder trust and merging. Take control at any time in Factory.</p>
               <p class="hint">To review first, bring a work order and choose the MCP connection at Confirm.</p>
               {#if canControl === false}<p class="warning">! None of your MCP connections may control Factory outcomes yet. Tick <strong>May control Factory outcomes</strong> for your agent’s connection in <a href="/account/mcp">Account → MCP access</a>.</p>{/if}

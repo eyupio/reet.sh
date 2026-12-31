@@ -544,3 +544,32 @@ func TestTwoStageStartsRefreshAMachineOnce(t *testing.T) {
 		t.Fatalf("refreshed %d times", calls.Load())
 	}
 }
+
+func TestRemainingBalanceForScheduling(t *testing.T) {
+	now := time.Now()
+	reset := now.Add(time.Hour).UnixMilli()
+	accounts := []terminalproto.AgentAccount{planAccount("claude", now,
+		terminalproto.AccountLimit{UsedPercent: 75},
+		terminalproto.AccountLimit{Label: "opus", UsedPercent: 100, ResetsAt: reset})}
+	for _, tc := range []struct {
+		model  string
+		below  int
+		at     time.Time
+		status string
+		left   int
+	}{
+		{"opus", 20, now, "exhausted", 0},
+		{"sonnet", 30, now, "low", 25},
+		{"sonnet", 25, now, "ok", 25},
+		{"opus", 20, now.Add(time.Hour), "ok", 25},
+		{"opus", 20, now.Add(7 * time.Hour), "stale", -1},
+	} {
+		b := RemainingBalance(accounts, "claude", tc.model, tc.below, tc.at)
+		if b.Status != tc.status || (tc.left < 0) != (b.Remaining == nil) || b.Remaining != nil && *b.Remaining != tc.left || tc.status == "exhausted" && b.ResetsAt != reset {
+			t.Fatalf("%+v: %+v", tc, b)
+		}
+	}
+	if b := RemainingBalance(accounts, "codex", "", 20, now); b.Status != "unknown" || b.Remaining != nil {
+		t.Fatal(b)
+	}
+}

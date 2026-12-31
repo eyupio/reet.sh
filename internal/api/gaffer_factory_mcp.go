@@ -707,7 +707,7 @@ func (s *server) runMCPFactory(ctx context.Context, access mcpAccess, name strin
 	case "reet_check_work_order":
 		return s.mcpCheckWorkOrder(uid, access, args)
 	case "reet_list_crew_options":
-		return s.mcpCrewOptions(uid, str("project_id"), str("agent"), args)
+		return s.mcpCrewOptions(access, str("project_id"), str("agent"), args)
 	}
 	id, key := str("outcome_id"), str("pipeline")
 	if id != "" {

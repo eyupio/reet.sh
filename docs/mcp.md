@@ -387,7 +387,7 @@ sections are listed under `steering`, each with its `line`, and the `note` says 
 pasted in reet: `reet_start_outcome` and `reet_add_pipelines` refuse a work order that has them, and nothing starts.
 Use `reet_tell_pipeline_agent` and `reet_send_pipeline_back` instead.
 
-`reet_list_crew_options` (a read) takes `project_id` and answers what a work order's crew can name there: `agents`, each
+`reet_list_crew_options` (a read) takes either `project_id` or a `machine` id from `reet_list_machines` and answers what a work order's crew can name there: `agents`, each
 agent the project's machine can run as a Factory chat, with `tool`, `name`, `sign_in_not_found: true` when the machine
 read the places the agent keeps a sign-in and found none (it may be signed in another way, such as an API key, and a
 start does not ask, so it is still listed; its stage fails when it starts if it is not signed in), up to 12
@@ -402,8 +402,14 @@ with `items` in place of `models`: every model its list holds, a page at a time 
 each `{model, efforts}` with `efforts` only where they differ from the agent's. A crew member is
 `agent[/model[/effort]]`, and a model may hold slashes (`opencode/anthropic/claude-sonnet-4-5/high`): with three or more
 parts the last is the effort only when it is one of the efforts agents offer (`low`, `medium`, `high`, `xhigh`, `max`,
-`ultra`), never `default`. Nothing about plans or usage
-is included.
+`ultra`), never `default`. With management access, read `preferences` for session and project defaults,
+ordered favourites, default efforts and the saved crew for each tier in primary and backup order.
+Each agent has a `balance` and a map of `model_balances` by model id (or `items[].balance` when paging).
+Use the model reading first. It shows the smallest `remaining_percent` across applicable plan windows,
+the reading time `read_at` and, when known for an exhausted plan, `resets_at` in Unix milliseconds.
+Skip `exhausted` choices and prefer a saved `ok` backup over a `low` choice below `balance_below`.
+An estimate uses other models' windows. Missing, failed, expired or over six-hour-old readings
+give `unknown` or `stale` without a percentage. These figures guide selection and reserve no capacity.
 
 `reet_get_work_report` (a read) takes `outcome_id` and answers `report`: the outcome as a Markdown work report for an outside
 agent. Only a connection with management scope receives each finished stage's handover; other connections receive none.
@@ -576,3 +582,21 @@ Setups page.
   read, so a copy cannot be started from it.
 - `reet_get_setup_copy` reads one copy of a setup, the newest or the one named by `copy_id`: where it was read from,
   its `state` and each machine's `state`, `code` and whether it was `undone`. No journal or text is returned.
+
+## JSON API for external harnesses
+
+Use the same connection for MCP and HTTP. A harness can call the controller directly with an OAuth
+access token for its `/mcp` resource or a bearer token issued under **Account → MCP access**.
+For example, with the controller origin in `REET_URL` and the token supplied securely in `TOKEN`:
+
+```sh
+curl -fsS -H "Authorization: Bearer $TOKEN" "$REET_URL/mcp/v1/tools"
+curl -fsS -H "Authorization: Bearer $TOKEN" --json '{}' "$REET_URL/mcp/v1/tools/reet_list_machines"
+```
+
+The catalogue returns `tools` with descriptions and JSON schemas for this connection. POST an arguments
+object matching the tool's `inputSchema` to `/mcp/v1/tools/{name}`. Read `data` on success or `error` on failure.
+The API covers Factory, machines, events, session starts, granted context and worker messages.
+Management access and the usual Factory switches still apply. Keep each request ID across retries.
+For the controller loop and standalone sessions, load the `factory-controller` skill at
+`/eyupio/factory-controller` and read its `api.md`.

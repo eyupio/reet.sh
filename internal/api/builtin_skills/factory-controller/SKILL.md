@@ -1,6 +1,6 @@
 ---
 name: factory-controller
-description: Run a reet Factory outcome in Gaffer's place. Start it as its controller, then decide when each stage is done, send work back and tell the working agents, over MCP. Use when asked to run, drive or control Factory work.
+description: Run a reet Factory outcome in Gaffer's place. Start it as its controller, then decide when each stage is done, send work back and tell the working agents, over MCP or HTTP. Use when asked to control Factory outcomes or agent sessions from an external harness.
 ---
 
 # Running a Factory outcome as its controller
@@ -10,8 +10,10 @@ Gaffer, reet's own goal agent, normally decides when a stage is done. When you s
 you decide instead. You do no work yourself: the stage agents do it. You write the work order, start it, and then judge
 each stage and move the pipeline on.
 
-This needs reet's tools connected to you, over MCP. Without them, you cannot control anything: print a work order for
-the person to paste instead (see the `factory-contract` skill).
+Use MCP or the JSON API with the same connection. Read [api.md](api.md) for the schemas, balance checks
+and standalone agent sessions. For a standalone chat follow only that session procedure. For Factory,
+check `reet_list_machines` and `reet_list_crew_options` before choosing agents. Without credentials,
+print a work order for the person to paste using the factory-contract skill.
 
 ## If you were given an outcome id
 

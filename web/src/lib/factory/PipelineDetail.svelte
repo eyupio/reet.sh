@@ -392,7 +392,7 @@
     ], record.yolo ? 'Agents run commands and change files without asking you.' : yoloWhy || 'Agents ask before they run commands or change files.', !!record.yolo)}
     {#if controller}<div class="setting"><p class="setting-name">When a stage stops</p>
       <p>{controller} decides <button class="inline" type="button" disabled={busy} onclick={takeControl}>Take control</button></p>
-      <p class="hint">An agent outside reet runs this outcome in Gaffer’s place, through MCP. Taking control ends that: you choose whether you or Gaffer decide from then on.</p></div>
+      <p class="hint">An agent outside reet runs this outcome in Gaffer’s place, through MCP or the API. Taking control ends that: you choose whether you or Gaffer decide from then on.</p></div>
     {:else}{@render setting('When a stage stops', [
       { label: 'I decide', on: !record.automation, run: () => actions.setDecisions(record, false) },
       { label: 'Gaffer decides', on: !!record.automation, run: () => actions.setDecisions(record, true) },

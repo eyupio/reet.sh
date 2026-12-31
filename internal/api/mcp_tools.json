@@ -1268,15 +1268,21 @@
   {
     "name": "reet_list_crew_options",
     "title": "List the crew a machine can run",
-    "description": "List the crew a work order may suggest for one project: each agent its machine can run as a Factory chat, with its display name, sign_in_not_found: true when the machine read the places the agent keeps a sign-in and found none (the agent may be signed in another way, such as an API key, and a start does not ask, so it is still listed), up to 12 of the models its list holds (the user’s favourites first; more_models counts the rest, models_listed is false when the machine has not listed them, and models_partial is true when the machine’s own list is not whole, so a model not in it is checked only when the stage starts) and the efforts it offers (efforts_listed is false when the machine names none, and then an effort is checked only when the stage starts). model_efforts gives, by model id, the efforts of each listed model whose own differ from the agent’s; an empty list is a model that takes none. For every model an agent has, pass agent: the answer is then that agent’s own row with items in place of models, a page of {model, efforts}, where efforts is given only when it differs from the agent’s. Read on with limit and offset until has_more is false. Write a model id whole, slashes included. saved_tiers names the tiers the user has a saved crew for. Suggest a crew only from this list, and leave crew out when it is empty. Nothing about plans or usage is included. Not available to a read-only account. Does not change anything. Returns {data: object} as structured content and text. Pages contain items, count, total_count, has_more and next_offset.",
+    "description": "Pass exactly one of project_id or machine (id from reet_list_machines). Check online, locked, paused and terminal_access there before starting. List the crew for Factory or a standalone chat: each agent its machine can run as a Factory chat, with its display name, sign_in_not_found: true when the machine read the places the agent keeps a sign-in and found none (the agent may be signed in another way, such as an API key, and a start does not ask, so it is still listed), up to 12 of the models its list holds (the user’s favourites first; more_models counts the rest, models_listed is false when the machine has not listed them, and models_partial is true when the machine’s own list is not whole, so a model not in it is checked only when the stage starts) and the efforts it offers (efforts_listed is false when the machine names none, and then an effort is checked only when the stage starts). model_efforts gives, by model id, the efforts of each listed model whose own differ from the agent’s; an empty list is a model that takes none. For every model an agent has, pass agent: the answer is then that agent’s own row with items in place of models, a page of {model, efforts}, where efforts is given only when it differs from the agent’s. Read on with limit and offset until has_more is false. Write a model id whole, slashes included. saved_tiers names the tiers the user has a saved crew for. Suggest a crew only from this list, and leave crew out when it is empty. Management scope adds preferences (project and session defaults, ordered favourites with agentDefault, efforts by tool and saved tiers in primary then backup order), balance_below (percent), agent balance and model_balances by id (items[].balance when paging). Prefer the specific model reading. status is ok, low (below threshold), exhausted (zero), stale or unknown. remaining_percent is the tightest current plan window, read_at and optional resets_at are epoch ms, estimated means only other model windows were found. Avoid exhausted choices, prefer healthy saved backups to low ones and never assume unknown or stale means available. Not available to a read-only account. Does not change anything. Returns {data: object} as structured content and text. Pages contain items, count, total_count, has_more and next_offset.",
     "inputSchema": {
       "type": "object",
       "properties": {
         "project_id": {
+          "description": "Exact id from reet_list_factory_projects.",
           "type": "string",
           "minLength": 1,
-          "maxLength": 128,
-          "description": "Exact id from reet_list_factory_projects."
+          "maxLength": 128
+        },
+        "machine": {
+          "description": "Machine id instead of project_id.",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
         },
         "agent": {
           "description": "One agent, to read every model its list holds, a page at a time. Omit for every agent with up to 12 models each.",
@@ -1313,9 +1319,6 @@
           ]
         }
       },
-      "required": [
-        "project_id"
-      ],
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false
     },
@@ -1683,7 +1686,7 @@
   {
     "name": "reet_start_agent_session",
     "title": "Start an agent session",
-    "description": "Requires management scope and a writer account. Start an agent chat on one of the user’s machines, with the prompt as its first message. Use only when the user asked for this session. Find the machine and the agents it can chat with in reet_list_machines (chat_tools). It starts in a fresh reet microVM, with the project’s code from GitHub when it has a remote, else copied from its folder, and is refused with the reason when the machine cannot run one; pass where=machine to start on the machine itself, or from to choose the code’s source. The answer is state starting at once: a VM can take minutes. Ask again with the same request_id to read it: state starting (with stage), started (with the session’s id, title, model, effort and link, and applied: what was filled in from the user’s defaults) or failed (with a sentence). The answer also carries request_id, so a caller that sent none can ask again with it. Gaffer, which may send none, is answered the start it already made (already_started) when it repeats the same call in the same turn. The same request_id never makes a second VM, and asking again with it reads the start without starting another. The session asks the user for its own approvals as usual; it never starts in YOLO and never past a folder-trust warning. Returns {data: object} as structured content and text.",
+    "description": "Requires management scope and a writer account. Start an agent chat on one of the user’s machines, with the prompt as its first message. Use only when the user asked for this session. Find the machine and the agents it can chat with in reet_list_machines (chat_tools). Check reet_list_crew_options with machine or project_id for preferences, models, efforts and remaining balance before starting. It starts in a fresh reet microVM, with the project’s code from GitHub when it has a remote, else copied from its folder, and is refused with the reason when the machine cannot run one; pass where=machine to start on the machine itself, or from to choose the code’s source. The answer is state starting at once: a VM can take minutes. Ask again with the same request_id to read it: state starting (with stage), started (with the session’s id, title, model, effort and link, and applied: what was filled in from the user’s defaults) or failed (with a sentence). The answer also carries request_id, so a caller that sent none can ask again with it. Gaffer, which may send none, is answered the start it already made (already_started) when it repeats the same call in the same turn. The same request_id never makes a second VM, and asking again with it reads the start without starting another. The session asks the user for its own approvals as usual; it never starts in YOLO and never past a folder-trust warning. Returns {data: object} as structured content and text.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -1725,7 +1728,7 @@
           "maxLength": 8000
         },
         "model": {
-          "description": "A model the agent takes. reet_list_crew_options, for a project on that machine, lists its models and the efforts each takes. Omit for the user’s starred default for that agent, else the agent’s own.",
+          "description": "A model the agent takes. reet_list_crew_options, for that machine or project, lists its models and the efforts each takes. Omit for the user’s starred default for that agent, else the agent’s own.",
           "type": "string",
           "maxLength": 200
         },

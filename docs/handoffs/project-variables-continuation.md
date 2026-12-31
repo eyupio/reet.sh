@@ -29,6 +29,8 @@ Next, in order:
    - **Important.** A start that waited for a save uses what it looked up before. Look it up again after the wait.
    - `heldBy` skips rows being removed; refuse the names `ZDOTDIR`, `CLAUDE_CONFIG_DIR` and `CODEX_HOME`; a line in
      `docs/backups.md` about `reet agent vars clear` before removing a machine after a restore.
+   `main` was red at #1479's merge (`verify (api-1)`): a test of part 1 raced a clock. The person chose to carry the fix in
+   part 2 (`PROJECT-VARS-1B.md`), so until it is merged that job can fail again on `main`.
 3. Tasks 7 and 8, then a review of the whole part, a full Go suite and a green CI. **Task 6 is never merged without 7.**
 4. Merge part 2 when the person asks: they chose to finish and review all of it first, and to keep it a draft until then.
    Parts 3 and 4 each get their own pull request, and each needs the person's word.

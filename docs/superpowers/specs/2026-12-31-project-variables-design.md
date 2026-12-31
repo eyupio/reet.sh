@@ -164,7 +164,10 @@ that forbids and wrong for one that hands out secrets.
 - **In a VM:** every session in a VM made from the project, by the project's id as recorded when it was made. A VM made
   by typing a repository's name gets the variables of the one project of that repository on the machine, and none when
   more than one matches. A repository cloned into the VM later brings none. A VM the owner starts by hand with
-  `reet agent vm start` gets none, unless it is a kept VM that reet made from a project. Until part 3 of the order of work,
+  `reet agent vm start` gets none, unless it is a kept VM that reet made from a project. That one gets the names it
+  was last given, with their values as they are now. Where one has gone it is not started, and the reason says to start it
+  on Machines. A VM whose record names no project, as it had no variables when the VM was last started, gets none by hand
+  until reet has started it once. Until part 3 of the order of work,
   no VM can be given any, so reet refuses instead, and says why: to make or wake a VM for a project with variables, and to
   start a session, or start one again, in a VM that already runs.
 - **Every way of starting counts:** a chat, an agent in its own terminal, a plain terminal, a desk's shell, a queued
@@ -214,13 +217,19 @@ agent would not see it. The project's value replaces one already in the environm
 name that is set). Where reet cannot find its own program to wrap with, the start is refused; `handedArgv` today goes on
 without.
 
-**In a VM.** The make and start-again messages carry the project's id and names. The host records it with the VM and, at each start,
+**In a VM.** The make and start-again messages carry the project's id and names. The host records them with the VM and, at each start,
 adds the project's variables to what the VM is handed. A name the project and the machine both set takes the project's
 value. The hand-over also carries the names that came from the project, under one of reet's own reserved names
 (`REET_...`), which sessions never see. A plain terminal in the VM is given those names and no machine sign-in, so today's
 rule for sign-ins stands. A guest from an older template would give the names to agents and say nothing of terminals, so
-the host records which reet each VM's disk was made with. It refuses to start one too old, and says to make the template
-again (`reet agent vm prepare`).
+`reet agent vm prepare` marks each template whose reet knows them, and the mark goes with every disk made from it. The host
+refuses variables to a disk without the mark, and says to make the template again. A VM recorded for one project is not
+started for another, and one that already runs for another, or for none, is not said to have these.
+
+The values sit where the VM's sign-ins do: in the memory of the host's reet while it starts the VM, on the VM's private
+channel, and in a file in the guest's memory (`/run/reet`), which each start replaces whole. Neither the VM's record on the
+host nor its disk is given one. A VM started by hand that does not take its variables is shut down again. Until they are
+given as stand-ins, a fenced VM is refused variables by the machine itself, whatever the controller asks.
 
 **In a fenced VM.** A variable with routes becomes a key with a stand-in and those routes in that VM's proxy only. Its
 hosts are allowed for that VM. A **Real value** variable is handed as it is. A value too short or plain to stand in for is
@@ -285,6 +294,9 @@ printed.
   conversation and folder, the last 500). One leaves the record before anything that could reach it is given variables: the
   session or conversation itself, or a terminal in its folder. Where the machine can neither write the record nor delete it,
   what would be given variables is not started, and the reason says what to check. What is not in the record is unknown.
+- A chat in a VM hides the values the VM was handed, by the same rules. The VM keeps no variable of its own, so its reet
+  notes that some were given (an empty `project-variables` folder) before it gives the first. From then on what it does not
+  know is left out there too, also after the VM is started again.
 - What cannot be cleaned is left out, and the chat says so.
 
 ## What the person sees

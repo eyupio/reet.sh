@@ -20,6 +20,8 @@ import (
 	"time"
 
 	"github.com/eyupio/reet.sh/internal/agenthealth"
+	"github.com/eyupio/reet.sh/internal/projectvars"
+	"github.com/eyupio/reet.sh/internal/terminalhost"
 	"github.com/eyupio/reet.sh/internal/vmegress"
 	"github.com/eyupio/reet.sh/internal/vmhost"
 	"github.com/tailscale/tailcat"
@@ -131,9 +133,15 @@ func (s *vmSettings) egressConfig(controller string, relays []string, kept map[s
 
 // vmStart starts name, fenced where the machine is unless unfenced is set, and gives what its guest is to be handed:
 // the real sign-ins unfenced, the stand-ins, plain values and REET_EGRESS_CA fenced. A fenced start saves the
-// settings first, as their authority may have rolled. o carries a folder to copy into a new VM.
+// settings first, as their authority may have rolled. o carries a folder to copy into a new VM, and the project whose
+// variables the VM is handed as well, which are read here at each start.
 func vmStart(ctx context.Context, config, version string, c agentConfig, h *vmhost.Host, name string, unfenced bool, o vmhost.StartOptions) (map[string]string, error) {
 	fenced := !unfenced && c.VMs != nil && c.VMs.Fence
+	// shortcut: a fenced VM may hold stand-ins only, and there are none for a project's variables until its proxy has them
+	// (task 10 of docs/superpowers/plans/2026-12-31-project-variables.md), which replaces this.
+	if fenced && o.VarNames != "" {
+		return nil, errors.New("This machine's microVMs are fenced, and reet cannot give a fenced microVM a project's variables yet, so it was not started.")
+	}
 	// The controller is asked while gh is: each can take seconds.
 	type answer struct {
 		relays []string
@@ -155,10 +163,14 @@ func vmStart(ctx context.Context, config, version string, c agentConfig, h *vmho
 		return nil, err
 	}
 	o.Fenceable = c.VMs != nil && c.VMs.TemplateFenceable
+	o.TakesVars = c.VMs != nil && c.VMs.TemplateTakesVars
 	if !fenced {
 		_, values := c.VMs.signIns()
-		values = maps.Clone(values)
-		_, err := h.StartWith(name, o)
+		values, err := withProjectVars(config, maps.Clone(values), o.Project, o.VarNames)
+		if err != nil {
+			return nil, err
+		}
+		_, err = h.StartWith(name, o)
 		return withOpenCodeModels(withGitIdentity(values)), err
 	}
 	got := <-asked
@@ -188,6 +200,35 @@ func vmStart(ctx context.Context, config, version string, c agentConfig, h *vmho
 	o.Fence = &cfg
 	_, err = h.StartWith(name, o)
 	return withOpenCodeModels(withGitIdentity(values)), err
+}
+
+// errVMVars is a VM that could not be given its project's variables. What wraps it says why, and holds no value.
+var errVMVars = errors.New("reet could not give this microVM its project's variables.")
+
+// withProjectVars adds the project's variables that varNames lists to the sign-ins an unfenced guest is handed, each in
+// place of a sign-in of its name, and which names they are. They are real values.
+func withProjectVars(config string, values map[string]string, project, varNames string) (map[string]string, error) {
+	if varNames == "" {
+		return values, nil
+	}
+	vars, err := terminalhost.ListedVars(projectvars.Beside(config), project, varNames)
+	if err != nil {
+		if refused := (terminalhost.ProjectVarsError{}); errors.As(err, &refused) {
+			err = refused.Err // without the project's id, which means nothing to a person
+		}
+		return nil, fmt.Errorf("%w %w", errVMVars, err)
+	}
+	if values == nil {
+		values = map[string]string{}
+	}
+	for _, v := range vars {
+		if _, shared := values[v.Name]; !shared && len(values) >= vmhost.MaxSignIns {
+			return nil, fmt.Errorf("%w It can be handed %d at most, with this machine's sign-ins, and %s is one too many.", errVMVars, vmhost.MaxSignIns, v.Name)
+		}
+		values[v.Name] = v.Value
+	}
+	values[vmhost.ProjectVarsName] = varNames
+	return values, nil
 }
 
 // withGitIdentity adds who this machine's git commits as to what a guest is handed.

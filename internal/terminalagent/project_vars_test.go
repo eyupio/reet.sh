@@ -3,6 +3,7 @@ package terminalagent
 import (
 	"context"
 	"errors"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -36,28 +37,24 @@ func TestProjectVarsNeedTheirFeature(t *testing.T) {
 	}
 }
 
-func TestAVMNamingAProjectIsRefusedUntilItsVariablesAreServed(t *testing.T) {
-	h := holdVM(t, terminalproto.VMMakeResult{})
-	h.open()
-	handle, got, _ := browseConnector(t, vmAgainFeatures+","+terminalproto.ProjectVarsFeature+","+terminalproto.ProjectVarsStartFeature, h.uses)
-	ask := func(id string, body *terminalproto.VMMake) terminalproto.VMMakeResult {
-		t.Helper()
-		if err := handle(context.Background(), message(id, body)); err != nil {
+// The machine's own code is given the project and the names, and no value: it reads those itself.
+func TestAVMNamingAProjectReachesTheMachine(t *testing.T) {
+	var asked []terminalproto.VMMake
+	handle, got, _ := browseConnector(t, vmAgainFeatures+","+terminalproto.ProjectVarsFeature+","+terminalproto.ProjectVarsStartFeature, func(o *terminalhost.ManagerOptions) {
+		o.MakeVM = func(_ context.Context, req terminalproto.VMMake) terminalproto.VMMakeResult {
+			asked = append(asked, req)
+			return terminalproto.VMMakeResult{Reason: terminalproto.VMMakeFailed, Detail: "why"}
+		}
+	})
+	for i, again := range []bool{false, true} {
+		id := "vm-request-000000" + strconv.Itoa(i+1)
+		want := terminalproto.VMMake{Name: "vm-a", Again: again, Project: "project-000000001", VarNames: "TOKEN"}
+		if err := handle(context.Background(), message(id, &want)); err != nil {
 			t.Fatal(err)
 		}
-		return next(t, got, id).Body.(terminalproto.VMMakeResult)
-	}
-	for id, again := range map[string]bool{"vm-request-0000001": false, "vm-request-0000002": true} {
-		result := ask(id, &terminalproto.VMMake{Name: "vm-a", Again: again, Project: "project-000000001", VarNames: "TOKEN"})
-		if result.Reason != terminalproto.VMMakeFailed || !strings.Contains(result.Detail, "Update reet") {
-			t.Errorf("again %v: %+v", again, result)
+		if result := next(t, got, id).Body.(terminalproto.VMMakeResult); result.Detail != "why" || len(asked) != i+1 || asked[i] != want {
+			t.Errorf("again %v: %+v, asked %+v", again, result, asked)
 		}
-	}
-	if h.calls() != 0 {
-		t.Fatal("made", h.calls())
-	}
-	if result := ask("vm-request-0000003", &terminalproto.VMMake{Name: "vm-a"}); result != (terminalproto.VMMakeResult{}) || h.calls() != 1 {
-		t.Fatal(result, h.calls())
 	}
 }
 

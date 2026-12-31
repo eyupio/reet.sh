@@ -13,29 +13,37 @@ import (
 	"github.com/eyupio/reet.sh/internal/vmhost"
 )
 
-// SessionEnvCommand is the hidden `reet session-env [--project ID --vars NAMES --store DIR] -- program args...`: how
+// SessionEnvCommand is the hidden `reet session-env [--shell] [--project ID --vars NAMES --store DIR] -- program args...`: how
 // an agent is started on a VM, and any session of a project with variables. A pane's environment is the
 // tmux server's, fixed when its service started, and anything added at a session's start
 // would be an argument of tmux. So tmux starts reet, which reads the sign-ins
-// the VM was handed and the project's variables, and becomes the program.
+// the VM was handed and the project's variables, and becomes the program. --shell is for a plain terminal on a VM, which
+// is given the project's variables and none of the sign-ins.
 const SessionEnvCommand = "session-env"
 
 // RunWithHandedEnv replaces this process with args' program, its arguments
-// unchanged and its environment this one's plus HandedEnv and ProjectEnv. It returns only
+// unchanged and its environment this one's plus HandedEnv, HandedVars and ProjectEnv. It returns only
 // when it could not, and its error never holds a value.
 func RunWithHandedEnv(args []string) error {
 	var project *string
 	var names string
 	var store projectvars.Store
+	shell := len(args) > 0 && args[0] == "--shell"
+	if shell {
+		args = args[1:]
+	}
 	if len(args) > 6 && args[0] == "--project" && args[2] == "--vars" && args[4] == "--store" {
 		project, names, store.Dir = &args[1], args[3], args[5]
 		args = args[6:]
 	}
 	if len(args) < 2 || args[0] != "--" || !filepath.IsAbs(args[1]) || project != nil && !(filepath.IsAbs(store.Dir) && terminalproto.ValidVarNames(names)) {
-		return errors.New("usage: reet session-env [--project ID --vars NAMES --store DIR] -- /path/to/program [argument...]")
+		return errors.New("usage: reet session-env [--shell] [--project ID --vars NAMES --store DIR] -- /path/to/program [argument...]")
 	}
 	env := os.Environ()
-	handed := HandedEnv(env)
+	var handed []string
+	if !shell {
+		handed = HandedEnv(env)
+	}
 	if filepath.Base(args[1]) == "claude" {
 		// Claude Code reads its key from its own file, where PrepareClaude puts it: given as a variable too, it would
 		// first ask whether to use it, with nobody there to answer.
@@ -47,9 +55,12 @@ func RunWithHandedEnv(args []string) error {
 		}
 		handed = slices.DeleteFunc(handed, func(e string) bool { return strings.HasPrefix(e, claudeKeyName+"=") })
 	}
-	env = append(env, handed...)
+	vars, err := HandedVars(store)
+	if err != nil {
+		return err
+	}
+	env = WithVars(append(env, handed...), vars)
 	if project != nil {
-		var err error
 		if env, err = ProjectEnv(store, *project, names, env); err != nil {
 			return err
 		}
@@ -61,13 +72,16 @@ func RunWithHandedEnv(args []string) error {
 }
 
 // ProjectVarsError is a session not started, as it could not be given its project's variables. It names the project by
-// its id, as a machine knows no name, and never holds a value.
+// its id, as a machine knows no name, or not at all in a VM, which knows no id. It never holds a value.
 type ProjectVarsError struct {
 	Project string
 	Err     error
 }
 
 func (e ProjectVarsError) Error() string {
+	if e.Project == "" {
+		return "reet could not give this session its project's variables. " + e.Err.Error()
+	}
 	return "reet could not give this session the variables of project " + e.Project + ". " + e.Err.Error()
 }
 
@@ -113,25 +127,31 @@ func WithVars(env []string, vars []projectvars.Variable) []string {
 	return out
 }
 
-// CheckProjectVars refuses a session that a terminal could not be started for with the project's variables. It reads them
-// and makes nothing.
+// CheckProjectVars refuses a session that a terminal could not be started for with the variables of project, if it is of
+// one, and with those that a VM was handed. It reads them and makes nothing.
 func CheckProjectVars(s projectvars.Store, project, names string) error {
-	if _, err := wrappedArgv([]string{""}, project, names, s); err != nil {
+	handed, err := HandedVars(s)
+	if err != nil {
 		return err
 	}
-	_, err := ListedVars(s, project, names)
+	if _, err := wrappedArgv([]string{""}, false, len(handed) > 0, project, names, s); err != nil || project == "" {
+		return err
+	}
+	_, err = ListedVars(s, project, names)
 	return err
 }
 
-// wrappedArgv is how a session's argv is given to tmux: through reet for a project with variables and for an agent on a
-// VM, and otherwise unchanged. A reet that cannot find its own binary starts a VM's agent as it is, without its
-// sign-ins, but refuses one that would be without its project's variables.
-func wrappedArgv(argv []string, project, names string, store projectvars.Store) ([]string, error) {
-	if len(argv) == 0 || project == "" && !InVM() {
+// wrappedArgv is how a session's argv is given to tmux: through reet for a project with variables, whether they are kept
+// here or were handed to this VM, and for an agent on a VM, and otherwise unchanged. shell is a plain terminal. A reet
+// that cannot find its own binary starts a VM's agent as it is, without its sign-ins, but refuses one that would be
+// without its project's variables.
+func wrappedArgv(argv []string, shell, handed bool, project, names string, store projectvars.Store) ([]string, error) {
+	given := project != "" || handed
+	if len(argv) == 0 || !given && (shell || !InVM()) {
 		return argv, nil
 	}
 	binary, err := paneLogBinary()
-	if project == "" {
+	if !given {
 		if err != nil || !filepath.IsAbs(binary) {
 			return argv, nil
 		}
@@ -140,11 +160,18 @@ func wrappedArgv(argv []string, project, names string, store projectvars.Store) 
 	if err != nil || !filepath.IsAbs(binary) || !executableFile(binary) {
 		return nil, ProjectVarsError{project, errors.New("reet cannot find its own program on this machine.")}
 	}
+	wrapper := []string{binary, SessionEnvCommand}
+	if shell && InVM() {
+		wrapper = append(wrapper, "--shell")
+	}
+	if project == "" {
+		return append(append(wrapper, "--"), argv...), nil
+	}
 	dir, err := filepath.Abs(store.Dir)
 	if err != nil || store.Dir == "" {
 		return nil, ProjectVarsError{project, errors.New("This machine keeps no project variables.")}
 	}
-	return append([]string{binary, SessionEnvCommand, "--project", project, "--vars", names, "--store", dir, "--"}, argv...), nil
+	return append(append(wrapper, "--project", project, "--vars", names, "--store", dir, "--"), argv...), nil
 }
 
 // LeaveGuestPathsForTest points the sign-ins file and the channel's devices
@@ -153,6 +180,9 @@ func wrappedArgv(argv []string, project, names string, store projectvars.Store) 
 // they would otherwise read the VM's real sign-ins and start their sessions
 // through the test binary.
 func LeaveGuestPathsForTest() {
-	handedSignInsFile, vmGuestPort = "/nonexistent/reet-test/signins.json", "/nonexistent/reet-test/port"
+	GuestPathsForTest("/nonexistent/reet-test/signins.json", "/nonexistent/reet-test/port")
 	vmhost.FencePort, vmhost.PortNames = "/nonexistent/reet-test/fence", "/nonexistent/reet-test/ports"
 }
+
+// GuestPathsForTest makes a test's machine a VM that was handed what file holds, port being its channel to its host.
+func GuestPathsForTest(file, port string) { handedSignInsFile, vmGuestPort = file, port }

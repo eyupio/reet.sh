@@ -181,6 +181,26 @@ func (s Store) Ever() bool {
 	return !errors.Is(err, fs.ErrNotExist)
 }
 
+// Remember makes Ever true from now on, for a machine that is given values which it does not keep here: a microVM.
+// It lasts through a power cut.
+func (s Store) Remember() error {
+	if s.Ever() {
+		return nil
+	}
+	if err := os.MkdirAll(s.Dir, 0700); err != nil {
+		return errStorage
+	}
+	parent, err := os.Open(filepath.Dir(s.Dir))
+	if err != nil {
+		return errStorage
+	}
+	defer parent.Close()
+	if parent.Sync() != nil {
+		return errStorage
+	}
+	return nil
+}
+
 // Projects is the ids of the projects with variables here.
 func (s Store) Projects() ([]string, error) {
 	if err := private(s.Dir, true); errors.Is(err, fs.ErrNotExist) {

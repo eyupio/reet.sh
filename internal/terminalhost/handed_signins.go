@@ -8,11 +8,13 @@ import (
 	"io/fs"
 	"os"
 	"os/exec"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/eyupio/reet.sh/internal/projectvars"
 	"github.com/eyupio/reet.sh/internal/vmhost"
 )
 
@@ -100,7 +102,7 @@ func handedSignIn(name string) string {
 // among them it also names gh as git's credential helper for github.com, as
 // environment, so that a push from the session works and nothing is written
 // in the guest; settings env already gives git that way are left alone. On an
-// ordinary machine it is nothing.
+// ordinary machine it is nothing. The project's variables are not among them: HandedVars.
 func HandedEnv(env []string) []string {
 	has := map[string]bool{}
 	for _, entry := range env {
@@ -108,10 +110,11 @@ func HandedEnv(env []string) []string {
 		has[name] = true
 	}
 	handed := handedSignIns()
+	vars := handedVarNames(handed)
 	var out []string
 	for name, value := range handed {
 		// A subscription token is given to Claude Code in its own file (PrepareClaude), never as a variable.
-		if !has[name] && !strings.HasPrefix(name, "REET_") && name != claudeTokenName {
+		if !has[name] && !strings.HasPrefix(name, "REET_") && name != claudeTokenName && !slices.Contains(vars, name) {
 			out = append(out, name+"="+value)
 		}
 	}
@@ -128,6 +131,33 @@ func HandedEnv(env []string) []string {
 		out = append(out, "GIT_CONFIG_COUNT=1", "GIT_CONFIG_KEY_0="+key, "GIT_CONFIG_VALUE_0="+value)
 	}
 	return out
+}
+
+// HandedVars is the variables of the project that this VM was made for, as its host handed them when it started, and nothing
+// on an ordinary machine. One that is named and not there is an error, and so is nothing at all having come to a VM that
+// was given some before (store.Remember): its sessions would lack them and say nothing. They hold values: log none of them.
+func HandedVars(store projectvars.Store) ([]projectvars.Variable, error) {
+	values := handedSignIns()
+	if values == nil && InVM() && store.Ever() {
+		return nil, ProjectVarsError{Err: errors.New("The machine that hosts this microVM did not hand it any when it started. Stop the microVM and start it again.")}
+	}
+	var out []projectvars.Variable
+	for _, name := range handedVarNames(values) {
+		value, ok := values[name]
+		if !ok {
+			return nil, ProjectVarsError{Err: errors.New("The machine that hosts this microVM did not hand it " + name + ". Stop the microVM and start it again.")}
+		}
+		out = append(out, projectvars.Variable{Name: name, Value: value})
+	}
+	return out, nil
+}
+
+// handedVarNames is which of the values that a VM's host handed it are its project's variables.
+func handedVarNames(values map[string]string) []string {
+	if values[vmhost.ProjectVarsName] == "" {
+		return nil
+	}
+	return strings.Split(values[vmhost.ProjectVarsName], ",")
 }
 
 // handedGitHubEnv is the one handed sign-in gh and git are given: GH_TOKEN,

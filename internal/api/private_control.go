@@ -179,7 +179,6 @@ func (s *server) privateControl(w http.ResponseWriter, r *http.Request) {
 		peerWorkers.Add(1)
 		go func() { defer peerWorkers.Done(); _ = peer.Synchronize(peerCtx) }()
 	}
-	booted := agent.ParentID == "" // Whether a VM has said when it started, which only a new connection can change.
 	done := make(chan struct{})
 	defer close(done)
 	go func() {
@@ -209,9 +208,6 @@ func (s *server) privateControl(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			now := time.Now()
-			if up := body.HostUptimeSeconds.Value; !booted && up != nil {
-				booted = s.st.VMBootedFor(uid, agent.ID, now.Add(-time.Duration(*up*float64(time.Second))).UnixMilli()) == nil
-			}
 			if !storagePeer && len(body.Filesystems) != 0 {
 				return
 			}

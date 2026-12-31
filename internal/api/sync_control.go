@@ -400,7 +400,7 @@ func (s *server) startVMAgain(w http.ResponseWriter, r *http.Request, id string)
 		writeErr(w, 409, sentence)
 		return
 	}
-	if sentence := s.startKeptVM(r.Context(), uid, vm, host); sentence != "" {
+	if _, sentence := s.startKeptVM(r.Context(), uid, vm, host); sentence != "" {
 		writeErr(w, 409, sentence)
 		return
 	}
@@ -412,33 +412,33 @@ func (s *server) startVMAgain(w http.ResponseWriter, r *http.Request, id string)
 
 // wakeKeptVM is for a session asked for on a kept VM: it has the VM started again, waits for the VM's own
 // agent to connect and only then calls it kept no longer, so the session can go on. It answers "" at once for anything that is not a kept VM, "" when
-// the VM is back, and otherwise the sentence that says why the session cannot start yet.
-func (s *server) wakeKeptVM(ctx context.Context, uid int64, id string) string {
+// the VM is back, and otherwise the sentence that says why the session cannot start yet, with a code where it is the project's variables.
+func (s *server) wakeKeptVM(ctx context.Context, uid int64, id string) (code, sentence string) {
 	// One wake of a VM at a time: the second asker finds it back, and the host is asked once.
 	lock, _ := s.vmWakes.LoadOrStore(id, make(chan struct{}, 1))
 	select {
 	case lock.(chan struct{}) <- struct{}{}:
 		defer func() { <-lock.(chan struct{}) }()
 	case <-ctx.Done():
-		return "The VM was still being started when this gave up. Try again in a moment."
+		return "", "The VM was still being started when this gave up. Try again in a moment."
 	}
 	vm, host, ok := s.vmHostOf(uid, id)
 	if !ok || vm.KeptAt == 0 {
-		return ""
+		return "", ""
 	}
 	name, _, _ := strings.Cut(vm.Host, ".")
 	if sentence := s.workIsBack(uid, name, host); sentence != "" {
-		return sentence
+		return "", sentence
 	}
-	if sentence := s.startKeptVM(ctx, uid, vm, host); sentence != "" {
-		return sentence
+	if code, sentence := s.startKeptVM(ctx, uid, vm, host); sentence != "" {
+		return code, sentence
 	}
 	// It is called kept until it is back: asking again then asks the host again, which answers at once for a VM
 	// that runs, and Machines still offers to start it.
 	deadline := time.Now().Add(vmConnectWait)
 	for !s.terminals.Ready(uid, id) {
 		if !time.Now().Before(deadline) || ctx.Err() != nil || s.baseContext().Err() != nil {
-			return name + " was started again on " + host.Host + " and has not connected yet. Try again in a moment."
+			return "", name + " was started again on " + host.Host + " and has not connected yet. Try again in a moment."
 		}
 		select {
 		case <-ctx.Done():
@@ -448,7 +448,7 @@ func (s *server) wakeKeptVM(ctx context.Context, uid int64, id string) string {
 	s.clearVMKept(uid, vm, host)
 	vmUsed(id)
 	s.event(uid, "ui", "vm-start", "", map[string]string{"agent": id, "vm": name, "host": host.Host, "because": "a session was started on it"})
-	return ""
+	return "", ""
 }
 
 // vmWaking reports whether the kept VM id is being started again for a session.
@@ -471,8 +471,8 @@ func (s *server) workIsBack(uid int64, name string, host store.SyncAgent) string
 }
 
 // startKeptVM asks host to start its VM vm, which it kept, and waits its turn on a busy one while ctx lasts. It returns nothing when the host says the VM runs,
-// and otherwise the sentence that says why it may not.
-func (s *server) startKeptVM(asked context.Context, uid int64, vm, host store.SyncAgent) string {
+// and otherwise the sentence that says why it may not, with a code as wakeKeptVM.
+func (s *server) startKeptVM(asked context.Context, uid int64, vm, host store.SyncAgent) (code, sentence string) {
 	name, _, _ := strings.Cut(vm.Host, ".")
 	command := "reet agent vm start " + name
 	byHand := command + " on it."
@@ -480,17 +480,15 @@ func (s *server) startKeptVM(asked context.Context, uid int64, vm, host store.Sy
 	unknown := host.Host + " did not answer in time, so " + name + " may or may not be running. Try again."
 	offline := host.Host + " is not connected, so " + name + " cannot be started from here. Connect it, or run " + byHand
 	if s.terminals == nil {
-		return offline
+		return "", offline
 	}
 	var result terminalproto.VMMakeResult
 	var err error
 	s.untilNotBusy(s.baseContext(), func() bool {
-		// Not a request's: a browser that leaves does not stop the machine.
-		ctx, cancel := context.WithTimeout(s.baseContext(), terminalbroker.VMMakeCallTimeout)
-		defer cancel()
+		// Not a request's: a browser that leaves does not stop the machine. Each has a time of its own.
 		req := terminalproto.VMMake{Name: name, Again: true}
 		if req.Project, req.VarNames, err = s.terminals.VMVarsAgain(s.baseContext(), uid, vm.ID); err == nil {
-			result, err = s.terminals.MakeVM(ctx, uid, host.ID, req)
+			result, err = s.terminals.MakeVM(s.baseContext(), uid, host.ID, req)
 		}
 		return err == nil && result.Reason == terminalproto.VMMakeBusy && asked.Err() == nil
 	})
@@ -498,29 +496,29 @@ func (s *server) startKeptVM(asked context.Context, uid int64, vm, host store.Sy
 	switch {
 	case errors.Is(err, terminalbroker.ErrProjectVarsUnsupported):
 		// Its disk may hold work that is nowhere else, and that reet starts it by hand without them.
-		return err.Error() + " For work that is still in " + name + ", go to " + host.Host + " and run " + command + "."
+		return "project_variables", err.Error() + " For work that is still in " + name + ", go to " + host.Host + " and run " + command + "."
 	case errors.As(err, &noVars):
-		return noVars.Sentence
+		return "project_variables", noVars.Sentence
 	case errors.Is(err, terminalbroker.ErrLocked):
-		return host.Host + " is locked. Unlock it on the machine first."
+		return "", host.Host + " is locked. Unlock it on the machine first."
 	case errors.Is(err, terminalbroker.ErrReadOnly):
-		return sentenceReadOnlyNow
+		return "", sentenceReadOnlyNow
 	case errors.Is(err, terminalbroker.ErrVMMakeUnsupported):
-		return cannot
+		return "", cannot
 	case terminalbroker.Unheard(err):
-		return unknown
+		return "", unknown
 	case err != nil:
-		return offline
+		return "", offline
 	case result.Reason == terminalproto.VMMakeDenied:
-		return cannot
+		return "", cannot
 	case result.Reason == terminalproto.VMMakeBusy:
-		return host.Host + " is busy with another VM. Try again in a moment."
+		return "", host.Host + " is busy with another VM. Try again in a moment."
 	case result.Reason == terminalproto.VMMakeFailed:
-		return host.Host + " could not start " + name + ". " + result.Detail
+		return "", host.Host + " could not start " + name + ". " + result.Detail
 	case result.Reason != "":
-		return unknown
+		return "", unknown
 	}
-	return ""
+	return "", ""
 }
 
 // goneVM is the sentence for a machine that is a destroyed VM, and "" for

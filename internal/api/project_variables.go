@@ -153,10 +153,7 @@ func (s *server) writeProjectVariables(w http.ResponseWriter, uid int64, id, mes
 		return
 	}
 	for _, h := range vms {
-		// One that reet has as shut down and that answers was started by hand, or never went down.
-		if !h.Down || s.terminals != nil && s.terminals.Ready(uid, h.ID) {
-			held = append(held, variableHolder{"vm", h.ID, h.Name})
-		}
+		held = append(held, variableHolder{"vm", h.ID, h.Name})
 	}
 	state, blocked := s.variablesState(uid, p, machineLabel(names, p.Host))
 	answer := map[string]any{"variables": list, "state": state, "reason": "", "heldBy": held}
@@ -427,17 +424,18 @@ func (s *server) clearVariablesForStart(ctx context.Context, uid int64, projectI
 	if err == nil {
 		return nil
 	}
-	name, machine, why := "This project", "that machine", "Try again."
+	refusal := (*projectRefusal)(nil)
+	if !errors.As(err, &refusal) {
+		return terminalbroker.VarsUnread(err)
+	}
+	name, machine := "This project", "that machine"
 	if p, e := s.st.FolderProjectFor(uid, projectID); e == nil {
 		name = p.Name
 	}
 	if names, e := s.machineNames(uid); e == nil {
 		machine = machineLabel(names, host)
 	}
-	if refusal := (*projectRefusal)(nil); errors.As(err, &refusal) {
-		why = refusal.sentence
-	}
-	return &terminalbroker.ProjectVarsError{Sentence: name + "'s removed variables may still be on " + machine + ", so nothing was started. " + why, Err: err}
+	return &terminalbroker.ProjectVarsError{Sentence: name + "'s removed variables may still be on " + machine + ", so nothing was started. " + refusal.sentence, Err: err}
 }
 
 // settleVariables asks each machine that has still to delete some of a project's variables to do it, and returns why if

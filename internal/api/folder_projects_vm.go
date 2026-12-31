@@ -110,11 +110,9 @@ func (s *server) vmForClone(ctx context.Context, id string, job *cloneJob) (vm, 
 	var result terminalproto.VMMakeResult
 	var err error
 	s.untilNotBusy(ctx, func() bool {
-		ctx, cancel := context.WithTimeout(s.baseContext(), terminalbroker.VMMakeCallTimeout)
-		defer cancel()
-		// Not of the time that the host has for making the VM.
+		// Each has a time of its own, so that a slow removal takes none from the host's for making the VM.
 		if req.Project, req.VarNames, err = s.terminals.VMVars(s.baseContext(), uid, host.ID, job.like.ID, repo); err == nil {
-			result, err = s.terminals.MakeVM(ctx, uid, host.ID, req)
+			result, err = s.terminals.MakeVM(s.baseContext(), uid, host.ID, req)
 		} else {
 			result = terminalproto.VMMakeResult{}
 		}

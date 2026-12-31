@@ -652,7 +652,7 @@ func (s *server) runSessionStart(uid int64, key, cloneID string, h heldStart) {
 		failed(createFailure{})
 	}
 	if plan.asleep {
-		if why := s.wakeKeptVM(ctx, uid, launch.AgentID); why != "" {
+		if _, why := s.wakeKeptVM(ctx, uid, launch.AgentID); why != "" {
 			s.sessionStarts.update(key, func(h *heldStart) {
 				if h.phase == startStarting { // or a stop came first, and the VM has still to go
 					h.phase, h.failure = startFailed, createFailure{Code: "vm_not_started", Field: "agentId", Sentence: why}

@@ -131,7 +131,7 @@ func (s *server) createFromLaunch(ctx context.Context, uid int64, in terminalLau
 	}
 	// Last of the server's own checks, so a start refused for its project boots nothing. What the broker refuses
 	// (the session limit, a launch it will not send) is still found after the VM is back.
-	if asleep := s.wakeKeptVM(ctx, uid, in.AgentID); asleep != "" {
+	if _, asleep := s.wakeKeptVM(ctx, uid, in.AgentID); asleep != "" {
 		return store.TerminalSession{}, &projectRefusal{http.StatusConflict, "vm_not_started", "agentId", asleep, ""}
 	}
 	session, started, err := s.terminals.CreateSession(ctx, uid, in.AgentID, in.RequestID, create)

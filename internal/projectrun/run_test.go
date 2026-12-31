@@ -1411,12 +1411,12 @@ func TestARunWakesAMachineThatIsNotConnected(t *testing.T) {
 	var woken []string
 	var mu sync.Mutex
 	o := f.orchestrator(t, func(c *Config) {
-		c.Wake = func(ctx context.Context, uid int64, agent string) string {
+		c.Wake = func(ctx context.Context, uid int64, agent string) (string, string) {
 			mu.Lock()
 			woken = append(woken, agent)
 			mu.Unlock()
 			f.broker.setReady(agent, true)
-			return ""
+			return "", ""
 		}
 	})
 	r := f.run(t, f.project(t, false, [2]string{vm.ID, "/a/0"}))
@@ -1437,11 +1437,29 @@ func TestARunWakesAMachineThatIsNotConnected(t *testing.T) {
 	// One that cannot be woken stays unavailable.
 	f.broker.setReady(vm.ID, false)
 	o2 := f.orchestrator(t, func(c *Config) {
-		c.Wake = func(context.Context, int64, string) string { return "It cannot start." }
+		c.Wake = func(context.Context, int64, string) (string, string) { return "", "It cannot start." }
 	})
 	r = f.run(t, f.named(t, "third", false, [2]string{vm.ID, "/c/0"}))
 	o2.Start(f.uid, r.ID)
 	if m := settle(t, o2, f.st, f.uid, r.ID).Members[0]; m.Code != CodeMachineUnavailable {
+		t.Fatal(m)
+	}
+}
+
+// A wake that is refused for a reason that waiting does not change fails its member at once, with that reason.
+func TestARefusedWakeFailsItsMemberWithItsCode(t *testing.T) {
+	f := newFixture(t)
+	vm := f.vm(t)
+	f.broker.setReady(vm.ID, false)
+	o := f.orchestrator(t, func(c *Config) {
+		c.StartWait = time.Hour
+		c.Wake = func(context.Context, int64, string) (string, string) {
+			return CodeProjectVariables, "studio's reet is too old."
+		}
+	})
+	r := f.run(t, f.project(t, false, [2]string{vm.ID, "/a/0"}))
+	o.Start(f.uid, r.ID)
+	if m := settle(t, o, f.st, f.uid, r.ID).Members[0]; m.State != store.RunMemberFailed || m.Code != CodeProjectVariables {
 		t.Fatal(m)
 	}
 }
@@ -1452,9 +1470,9 @@ func TestAWakeCannotHoldAMemberPastItsWait(t *testing.T) {
 	vm := f.vm(t)
 	f.broker.setReady(vm.ID, false)
 	o := f.orchestrator(t, func(c *Config) {
-		c.Wake = func(ctx context.Context, uid int64, agent string) string {
+		c.Wake = func(ctx context.Context, uid int64, agent string) (string, string) {
 			<-ctx.Done()
-			return "It did not come back in time."
+			return "", "It did not come back in time."
 		}
 	})
 	r := f.run(t, f.project(t, false, [2]string{vm.ID, "/a/0"}))

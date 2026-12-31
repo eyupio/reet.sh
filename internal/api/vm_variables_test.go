@@ -205,7 +205,7 @@ func TestANewVMIsRefusedWhereItsVariablesCannotBeGiven(t *testing.T) {
 			asked  int
 		}{
 			{"too old", vmCloneHost{caps: keepsOnly}, false, "studio's reet is too old to give a microVM site's variables. Update it.", 0},
-			{"not read", vmCloneHost{caps: copyingVars}, true, "site's removed variables may still be on studio, so nothing was started. Try again.", 0},
+			{"not read", vmCloneHost{caps: copyingVars}, true, "reet could not read whether this project has variables, so nothing was started. Try again.", 0},
 			{"gives them to sessions only", vmCloneHost{caps: copyingVars, refuse: says}, false, "studio could not start a VM. " + part2, 1},
 		} {
 			t.Run(name+"/"+tc.what, func(t *testing.T) {
@@ -295,15 +295,17 @@ var wakes = map[string]func(t *testing.T, f *browseAPI, vm store.SyncAgent, p st
 			t.Fatal(err)
 		}
 		body, _ := json.Marshal(map[string]any{"requestId": terminalbroker.ID(), "projectIds": []string{p.ID, second.ID}, "tool": "claude", "model": "", "effort": "", "prompt": "Say hello", "worktree": false})
-		if code, out := f.ask(t, "POST", "/api/v2/folder-projects/runs", string(body)); code != http.StatusCreated {
+		code, out := f.ask(t, "POST", "/api/v2/folder-projects/runs", string(body))
+		if code != http.StatusCreated {
 			t.Fatal(code, out)
 		}
-		// A run waits for a machine that is away, and why it could not wake one is in the log.
-		why := ""
+		// Its member says why only in general, and the log has the rest.
 		eventually(t, "the run's wake", func() bool {
-			_, why, _ = strings.Cut(logged.String(), "was not woken: ")
-			return why != "" || len(f.vmMakesSent()) != 0
+			_, run := f.ask(t, "GET", fmt.Sprintf("/api/v2/folder-projects/runs/%v", out["id"]), "")
+			said, _ := json.Marshal(run)
+			return len(f.vmMakesSent()) != 0 || strings.Contains(string(said), sentenceRunVariables)
 		})
+		_, why, _ := strings.Cut(logged.String(), "was not woken: ")
 		return why
 	},
 	"a stage of the Factory's": func(t *testing.T, f *browseAPI, vm store.SyncAgent, _ store.FolderProject) string {
@@ -382,7 +384,7 @@ func TestAKeptVMThatCannotBeGivenItsVariablesStaysDown(t *testing.T) {
 			before     func(*testing.T, *browseAPI, store.FolderProject)
 		}{
 			{"too old", "studio's reet is too old to give a microVM source's variables. Update it. For work that is still in vm-1, go to studio and run reet agent vm start vm-1.", keepsOnly, func(*testing.T, *browseAPI, store.FolderProject) {}},
-			{"not read", "source's removed variables may still be on studio, so nothing was started. Try again.", givesVars, func(t *testing.T, f *browseAPI, _ store.FolderProject) { f.breakVariables(t) }},
+			{"not read", "reet could not read whether this project has variables, so nothing was started. Try again.", givesVars, func(t *testing.T, f *browseAPI, _ store.FolderProject) { f.breakVariables(t) }},
 			{"a removal fails", "source's removed variables may still be on studio, so nothing was started.", givesVars, func(t *testing.T, f *browseAPI, source store.FolderProject) {
 				// First, as reet also asks by itself once a machine is connected.
 				f.deletesVars(terminalproto.ProjectVarsResult{Reason: terminalproto.VMMakeBusy})
@@ -420,11 +422,11 @@ func TestASessionInARunningVMIsRefusedOnlyByTheVM(t *testing.T) {
 		t.Fatalf("asked for %+v", got)
 	}
 	f.creating(func(terminalproto.Create) terminalproto.Body {
-		return terminalproto.Result{Code: terminalproto.ACPUnavailable, Detail: "reet could not give this session its project's variables. The machine that hosts this microVM did not hand it TOKEN. Stop the microVM and start it again."}
+		return terminalproto.Result{Code: terminalproto.ACPUnavailable, Detail: "reet could not give this session its project's variables. The machine that hosts this microVM did not hand it TOKEN. Stop the microVM and then start it on Machines in reet."}
 	})
 	body, _ := json.Marshal(launchBody(vm.ID, strings.Repeat("b", 32), nil))
 	code, out := f.ask(t, "POST", "/api/v2/terminal/sessions", string(body))
-	if want := "reet could not give this session the variables of project source. The machine that hosts this microVM did not hand it TOKEN. Stop the microVM and start it again."; code != http.StatusConflict || !strings.HasPrefix(errorIn(out), want) {
+	if want := "reet could not give this session the variables of project source. The machine that hosts this microVM did not hand it TOKEN. Stop the microVM and then start it on Machines in reet."; code != http.StatusConflict || !strings.HasPrefix(errorIn(out), want) {
 		t.Fatal(code, out)
 	}
 }
@@ -508,11 +510,33 @@ func TestHeldByListsTheVMsThatHoldAnOldValue(t *testing.T) {
 	if err := f.st.MarkVMKept(f.uid, vm.ID, vmKeptBecause, 1<<30, time.Now().UnixMilli()); err != nil {
 		t.Fatal(err)
 	}
+	is("shut down without its host's word", theVM)
+	_, host, _ := f.srv.s.vmHostOf(f.uid, vm.ID)
+	end := func(result terminalproto.VMEndResult) {
+		t.Helper()
+		f.answering(func(body terminalproto.Body) terminalproto.Body {
+			if _, ok := body.(terminalproto.VMEnd); ok {
+				return result
+			}
+			return terminalproto.ProjectVarsResult{Reason: terminalproto.VMMakeBusy}
+		})
+		if !f.srv.s.keepVM(f.uid, vm, host, "vm-1", vmKeptBecause) {
+			t.Fatal("not kept")
+		}
+	}
+	end(terminalproto.VMEndResult{Reason: terminalproto.VMMakeTimedOut})
+	is("its host did not say in time", theVM)
+	end(terminalproto.VMEndResult{})
 	is("shut down", none)
+	// Somebody starts it by hand, and then its connection drops.
+	f.connect(t, vm.ID, cloneRemoveCaps())
+	f.peers[vm.ID].Close()
+	<-f.peers[vm.ID].Done()
+	is("started by hand", theVM)
 }
 
-// A VM's own agent says when it booted, which settles what one started by hand on its machine holds.
-func TestAVMThatSaysWhenItBootedIsHeldToThat(t *testing.T) {
+// A VM's own agent says how long it has run, and could say anything: it hides nothing that way.
+func TestAVMsOwnWordDoesNotUnlistIt(t *testing.T) {
 	f := vmDestroyFixture(t, vmAgainCaps())
 	code := terminalbroker.ID()
 	if _, err := f.st.CreateVMEnrolCode(f.uid, f.agent, "vm-1", code, time.Now().Add(time.Minute).UnixMilli(), 8); err != nil {
@@ -525,18 +549,14 @@ func TestAVMThatSaysWhenItBootedIsHeldToThat(t *testing.T) {
 	source := f.madeFrom(t, vm)
 	hour := time.Hour.Milliseconds()
 	now := time.Now().UnixMilli()
-	if err := f.st.VMStartingWithFor(f.uid, f.agent, "vm-1", source.ID, "TOKEN", false, now-3*hour); err != nil {
+	if err := f.st.VMStartingWithFor(f.uid, f.agent, "vm-1", source.ID, "TOKEN", now-3*hour); err != nil {
 		t.Fatal(err)
 	}
 	f.setVariable(t, source, "TOKEN", now-2*hour)
-	for _, tc := range []struct {
-		what string
-		ago  time.Duration
-		held int
-	}{{"it ran all along", 3 * time.Hour, 1}, {"it was started by hand since", time.Hour, 0}} {
-		f.saysItBooted(t, vm.ID, secret, tc.ago)
-		if got, err := f.st.VMsHoldingOldVariablesFor(f.uid, source.ID); err != nil || len(got) != tc.held {
-			t.Errorf("%s: held by %+v, %v", tc.what, got, err)
+	for _, ago := range []time.Duration{3 * time.Hour, time.Hour, 0} {
+		f.saysItBooted(t, vm.ID, secret, ago)
+		if got, err := f.st.VMsHoldingOldVariablesFor(f.uid, source.ID); err != nil || len(got) != 1 {
+			t.Errorf("up for %v: held by %+v, %v", ago, got, err)
 		}
 	}
 }

@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"errors"
+	"log"
 	"net/http"
 	"path"
 	"slices"
@@ -114,10 +115,16 @@ func (s *server) keepVM(uid int64, vm, host store.SyncAgent, name, because strin
 	}
 	ctx, cancel := context.WithTimeout(s.baseContext(), terminalbroker.VMEndCallTimeout)
 	defer cancel()
+	asked := time.Now().UnixMilli()
 	result, err := s.terminals.EndVM(ctx, uid, host.ID, terminalproto.VMEnd{Name: name, Keep: true})
 	unheard := terminalbroker.Unheard(err) || err == nil && result.Reason == terminalproto.VMMakeTimedOut
 	if !unheard && (err != nil || result.Reason != "") {
 		return false
+	}
+	if !unheard {
+		if err := s.st.VMDownFor(uid, vm.ID, asked); err != nil {
+			log.Printf("vms: could not record that %s holds no variables now: %v", name, err)
+		}
 	}
 	return s.st.MarkVMKept(uid, vm.ID, because, result.DiskBytes, time.Now().UnixMilli()) == nil
 }

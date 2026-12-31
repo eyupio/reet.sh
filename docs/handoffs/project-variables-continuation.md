@@ -11,8 +11,8 @@ request, and again when one merges, so that work can move to a new session at an
 | Part | Tasks | State |
 |---|---|---|
 | Design and plan | | Approved by the person |
-| 1. Storage, messages, routes | 1 to 5 | Built, each task reviewed. In [draft #1479](https://github.com/eyupio/reet.sh/pull/1479), with the fixes from the whole-part review. The person has said to merge it when it is ready and green |
-| 2. Sessions on the machine | 6 to 8 | Not started |
+| 1. Storage, messages, routes | 1 to 5 | **Merged** 31 December 2026, [#1479](https://github.com/eyupio/reet.sh/pull/1479) (`5b2c896c4`) |
+| 2. Sessions on the machine | 6 to 8 | In progress, in a draft pull request from the branch below |
 | 3. MicroVMs | 9 to 11 | Not started |
 | 4. The page, the guides, a real host | 12 to 14 | Not started |
 
@@ -20,17 +20,15 @@ Branch: `claude/wizardly-edison-x0quw3`. No session uses a variable yet, and no 
 
 Next, in order:
 
-1. If #1479 is still open: every review is clean and the whole Go suite passed. Wait for a green CI, then merge.
-2. After the merge: start the branch again from `main`, correct this page, and open a new draft pull request for part 2.
-   Each later part has its own, and merging each one needs the person's word.
-3. First in part 2, small things the last review found, none of which exposes a value:
+1. First in part 2, small things the last review of part 1 found, none of which exposes a value:
    - `clearMachineVariables` skips a machine with no rows. A connected machine that serves the feature should always be
      sent remove-all when it is removed. One that is away with no rows gets no warning: reet has no sign that it holds any.
    - Say that a project's variables are deleted too in the revoke confirmation (`MachineFleet.svelte`), the "Live access"
      text (`MachineSettings.svelte`), `reet_forget_machine` in `mcp_tools.json` and `docs/environment-sync.md`.
    - `docs/backups.md`: a variable removed after the copy was taken is listed as set again after a restore. And
      `reet agent vars list` prints project ids, so say how to compare them.
-4. Then task 6.
+2. Tasks 6, 7 and 8, then a review of the whole part, a full Go suite and a green CI.
+3. Merge part 2 when the person asks. Parts 3 and 4 each get their own pull request, and each needs the person's word.
 
 ## Read first
 
@@ -44,7 +42,8 @@ Next, in order:
 - Agents and terminals get the variables, as each session starts. Only a signed-in browser may change them.
 - A fresh implementer for each task, a separate review after each, and a review of the whole at the end. Do not stop
   between tasks to ask. Ask decisions that are theirs one at a time, with a recommendation.
-- Pull requests are drafts. A changelog fragment comes with part 4, when there is something to notice.
+- Pull requests are drafts. A changelog fragment comes with part 4, when the page does, and covers
+  `reet agent vars` and the notices too (the automatic review of #1479 asked for one).
 
 ## Rulings so far
 

@@ -21,11 +21,14 @@ variables, chats hide the values, and a microVM is refused for a project with va
 
 Next, in order:
 
-1. Tasks 9, 10 and 11, each with its own review, then a review of the whole part, a full Go suite and a green CI.
-2. Ask the person before merging part 3: "Merge when green and continue" was said of part 2. Pull requests stay drafts
-   until a part is finished. Something marked part 2's ready from their account; it was not them, and they asked that it
-   be put back each time.
-3. Part 4, in its own pull request.
+1. Task 9 (unfenced microVMs, `0d7492689` to `4332da54c`) is done and approved after one round of fixes. **Nothing reaches
+   it yet:** `terminalbroker.NoVMVars` still refuses every microVM for a project with variables, and task 11 lifts that.
+2. Task 10 (fenced microVMs) is next, then 11, each with its own review; then a review of the whole part, a full Go suite
+   and a green CI.
+3. Merge part 3, then part 4 in its own pull request. The person agreed on 31 December 2026 that both may be merged
+   without asking again, each once its reviews are clean and GitHub is green (the automatic review included), and **part 4
+   only after the run on their own server has passed**. Pull requests stay drafts until a part is finished. Something
+   marked part 2's ready from their account; it was not them, and they asked that it be put back each time.
 
 ## Read first
 
@@ -58,6 +61,10 @@ Next, in order:
 - Until task 9 a microVM is refused for a project with variables: made, woken, or for a new, switched or reconnected
   session in one that runs. A project set to require a microVM therefore starts no agent while it has variables.
 - `vars` and `varNames` are left out of the terminal registry, whose reader in an older reet is strict.
+- An unfenced VM is handed the real values with the machine's sign-ins, in the guest's memory only. A port with no name or
+  value in it (`reet.2`) tells the guest that variables are coming, so a session waits for them or is refused. The VM's
+  record says when the hand-over finished; a running VM without that is not "given".
+- A template or a VM's disk whose reet does not know variables is refused, naming `reet agent vm prepare`.
 - What an agent itself sends to reet through a connection or token the person gave it is not hidden: it would need a
   proxy on the machine. The design and `SECURITY.md` say so.
 - A start needs `project-vars-start-v1`, which carries the names the controller lists; saving and removing need only
@@ -73,7 +80,10 @@ Next, in order:
 
 ## Notes for the tasks to come
 
-- **9:** replace the refusal above (`VMVariablesProjectFor` and its callers).
+- **11:** replace the refusal above (`VMVariablesProjectFor` and its callers). A guest's refusal comes back without a
+  project id, so `varsRefusal` does not match it. List VMs that were still starting when a value changed. A session that
+  waits for a VM's hand-over can outlast the controller's own limit and shows as starting until the machine answers.
+  `SECURITY.md` and the guides still say that microVMs cannot have variables.
 - **11:** add VMs to `heldBy`, which names sessions now.
 - **6 to 10:** log names only, never a `[]Variable`: `slog` prints the values.
 - **10:** `vmegress` must not import `projectvars`, which imports it. Fresh keys come through a callback.
@@ -86,6 +96,12 @@ Next, in order:
   A restored chat that lacks a newer variable: say "Reconnect to get NAME". Factory and pipeline workers that lost a
   variable stay down until someone opens the chat: say so in the guide.
   A removed project's sessions that still run with its values are listed nowhere, since `heldBy` goes with its route.
+  A VM made while its project had no variables gets none when started by hand, until reet has started it once; a hand
+  start leaves out names added since the last start. `reet agent vm prepare` is needed once, then new VMs.
+- **14, in a real VM:** time the first hand-over against the first restored chat, also on a loaded host; stop the host's
+  reet between boot and hand-over, then open a chat, an agent and a terminal; search the VM's folder, disk, console log,
+  journal and `ps` on both sides for a marker; 16 values of 8192 bytes with quotes; replace and remove a value, then start
+  the VM again; an older reet on the host and back; what the page shows while a session waits.
 - **14** needs a host with KVM and the person's help. Nothing has run on a real machine, browser or KVM host.
 
 - **12:** a save refused because the machine did not confirm clearing older values answers 504 `variable_not_sent`.

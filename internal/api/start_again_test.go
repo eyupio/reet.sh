@@ -742,14 +742,8 @@ func TestTryAgainIsNotStartedWhileItsSessionIsStarting(t *testing.T) {
 		if err := p.Receive(terminalproto.Message{Version: terminalproto.Version, Generation: p.Generation, RequestID: create, SessionID: sessions[0].ID, Body: &terminalproto.Result{Code: terminalproto.LaunchFailed}}); err != nil {
 			t.Fatal(err)
 		}
-		// The broker keeps no late refusal. That the agent is not there is what the machine says when it is asked next.
-		got := b.startEnds(t, id)
-		if got.Uncertain {
-			b.neverHears(t, id)
-			id = b.triedAgain(t, id, "")
-			got = b.fails(t, id, "")
-		}
-		if got.Uncertain || got.Sentence != sentenceSessionOver || len(f.createsSent()) != 1 {
+		// Its reason is kept, for whoever asks what became of it.
+		if got := b.fails(t, id, "folder_unavailable"); got.Uncertain || len(f.createsSent()) != 1 {
 			t.Fatalf("the start: %+v, asked for %+v", got, f.createsSent())
 		}
 		b.starts(t, b.triedAgain(t, id, ""), vm.ID)

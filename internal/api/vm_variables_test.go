@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/coder/websocket"
+	"github.com/eyupio/reet.sh/internal/auth"
 	"github.com/eyupio/reet.sh/internal/gaffer"
 	"github.com/eyupio/reet.sh/internal/privateconn"
 	"github.com/eyupio/reet.sh/internal/store"
@@ -542,10 +543,11 @@ func TestAVMThatSaysWhenItBootedIsHeldToThat(t *testing.T) {
 // The machine has the value and the controller only its name, whatever becomes of the VM.
 func TestAVMsStartLeavesNoValueWithTheController(t *testing.T) {
 	logged := captureLog(t)
-	f := varsFixture(t)
 	caps := vmAgainCaps()
 	copyingVars(&caps)
-	f.connect(t, f.agent, caps)
+	f := &varsMachine{browseAPI: vmDestroyFixture(t, caps), kept: map[string]map[string]string{}}
+	f.srv.s.folderWrites = auth.NewLimiter(1000, time.Minute)
+	f.project = f.savedLike(t, "acme/site")
 	quickLooks(t)
 	refusal := "This machine has no value for OWTON_TOKEN. Add it again."
 	refuses := false
@@ -569,10 +571,6 @@ func TestAVMsStartLeavesNoValueWithTheController(t *testing.T) {
 		return f.keep(body)
 	})
 	f.put(t, "OWTON_TOKEN")
-	if err := f.st.SetFolderProjectRemoteFor(f.uid, f.project.ID, f.project.Host, f.project.Dir, "acme/site", time.Now().Unix()); err != nil {
-		t.Fatal(err)
-	}
-	(&varsMachine{browseAPI: f.browseAPI}).inDatabase(t, `UPDATE folder_projects SET is_repo=1`)
 	if said := newVMs["a clone"](t, f.browseAPI, f.project); said != "" {
 		t.Fatal("made:", said)
 	}

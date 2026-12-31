@@ -1,0 +1,431 @@
+//go:build linux || darwin
+
+package terminalagent
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"io/fs"
+	"log"
+	"net/http"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/eyupio/reet.sh/internal/acpagent"
+	"github.com/eyupio/reet.sh/internal/projectvars"
+	"github.com/eyupio/reet.sh/internal/terminalhost"
+	"github.com/eyupio/reet.sh/internal/terminalproto"
+)
+
+const (
+	varsProject = "project-000000001"
+	varsMarker  = "reet-marker-7f3a9c21d4"
+	// Long enough for one that may only be sent to its sites.
+	routedValue = varsMarker + "-0b1c2d3e4f5a6b7c8d9e"
+	hardValue   = varsMarker + `=b "c" $HOME 'd' \e #{x}; `
+)
+
+func putVar(t *testing.T, store projectvars.Store, name, value string) {
+	t.Helper()
+	v := projectvars.Variable{Name: name, Value: value, Real: true}
+	if value == routedValue {
+		v.Real, v.Routes = false, []string{"api.example.com"}
+	}
+	if err := store.Put(varsProject, v); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// varsChats is a machine that keeps its project's TOKEN and one that reet does not list, with what each chat's agent was
+// started with.
+type varsChats struct {
+	*chatHost
+	home, layout string
+	store        projectvars.Store
+	starts       []acpagent.Options
+}
+
+func newVarsChats(t *testing.T) *varsChats {
+	t.Helper()
+	v := &varsChats{store: projectvars.Store{Dir: filepath.Join(t.TempDir(), "project-variables")}}
+	putVar(t, v.store, "TOKEN", routedValue)
+	putVar(t, v.store, "UNLISTED", varsMarker)
+	v.chatHost, v.home, v.layout = recordedSwapHost(t)
+	v.sup.opts.ProjectVars = v.store
+	v.sup.start = v.start
+	return v
+}
+
+func (v *varsChats) start(_ context.Context, opts acpagent.Options) (chatProcess, error) {
+	v.starts = append(v.starts, opts)
+	return &fakeChat{done: make(chan struct{}, 1), closed: make(chan struct{}), onEvent: opts.OnEvent}, nil
+}
+
+func (v *varsChats) create() terminalproto.Create {
+	return terminalproto.Create{Title: "Chat", Cols: 100, Rows: 30, Tool: "opencode", Structured: true, Trust: true, Dir: v.home, Vars: varsProject, VarNames: "TOKEN"}
+}
+
+// given checks that a chat's agent was given want, NAME=value each, and is let see no other name.
+func given(t *testing.T, what string, opts acpagent.Options, want ...string) {
+	t.Helper()
+	own, _ := acpagent.Lookup(opts.Agent.Key)
+	allowed := slices.Clone(own.EnvAllowlist)
+	for _, entry := range want {
+		name, _, _ := strings.Cut(entry, "=")
+		allowed = append(allowed, name)
+		if got := slices.DeleteFunc(slices.Clone(opts.BaseEnv), func(e string) bool { return !strings.HasPrefix(e, name+"=") }); !slices.Equal(got, []string{entry}) {
+			t.Errorf("%s: %s was given as %q, want %q", what, name, got, entry)
+		}
+	}
+	if !slices.Equal(opts.Agent.EnvAllowlist, allowed) {
+		t.Errorf("%s: the agent may see %q, want %q", what, opts.Agent.EnvAllowlist, allowed)
+	}
+}
+
+// noValueIn looks for a value in every file under the folders.
+func noValueIn(t *testing.T, dirs ...string) {
+	t.Helper()
+	for _, dir := range dirs {
+		if err := filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
+			if err != nil || !d.Type().IsRegular() {
+				return err
+			}
+			if data, err := os.ReadFile(path); err != nil || bytes.Contains(data, []byte(varsMarker)) {
+				t.Errorf("%s holds a value, or cannot be read: %v", path, err)
+			}
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// chatLogged is what is logged while the test runs.
+func chatLogged(t *testing.T) *bytes.Buffer {
+	t.Helper()
+	var out bytes.Buffer
+	log.SetOutput(&out)
+	t.Cleanup(func() { log.SetOutput(os.Stderr) })
+	return &out
+}
+
+func TestAChatGetsItsProjectsVars(t *testing.T) {
+	logged := chatLogged(t)
+	t.Setenv("TOKEN", "the machine's own")
+	t.Setenv("UNLISTED", "the machine's own")
+	v := newVarsChats(t)
+	if _, err := v.open("request-vars-000001", swapSession, v.create(), true); err != nil {
+		t.Fatal(err)
+	}
+	given(t, "a new chat", v.starts[0], "TOKEN="+routedValue)
+	hide := v.sup.sessions[swapSession].hide
+	if len(hide) != 1 || hide[0].Name != "TOKEN" || hide[0].Value != routedValue {
+		t.Errorf("to be hidden in its text: %v", hide)
+	}
+	if rec := recordedChatFields(t, v.layout)[swapSession]; rec["vars"] != varsProject || rec["varNames"] != "TOKEN" {
+		t.Errorf("recorded as %v", rec)
+	}
+	in := v.create()
+	in.Vars, in.VarNames = "", ""
+	if _, err := v.open("request-vars-000002", "session-other-00001", in, true); err != nil {
+		t.Fatal(err)
+	}
+	given(t, "a chat of no project with any", v.starts[1])
+	noValueIn(t, v.home, v.layout)
+	if strings.Contains(logged.String(), varsMarker) {
+		t.Error("logged:", logged)
+	}
+}
+
+// The real start, to the environment of a real program: byte for byte, and no name that was not listed.
+func TestAChatsAgentRunsWithItsProjectsVars(t *testing.T) {
+	logged := chatLogged(t)
+	v := newVarsChats(t)
+	putVar(t, v.store, "HARD", hardValue)
+	t.Setenv("UNLISTED", "the machine's own")
+	seen := filepath.Join(t.TempDir(), "seen")
+	agent := filepath.Join(t.TempDir(), "opencode")
+	// One that is no version: the start ends there, with an error that must not hold a value either.
+	if err := os.WriteFile(agent, []byte("#!/bin/sh\nprintf '%s|%s|%s' \"$TOKEN\" \"$HARD\" \"$UNLISTED\" > '"+seen+"'\nprintf '%s' \"$TOKEN\"\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	v.sup.lookPath = func(string) (string, error) { return agent, nil }
+	v.sup.start = func(ctx context.Context, opts acpagent.Options) (chatProcess, error) {
+		return acpagent.Start(ctx, opts)
+	}
+	in := v.create()
+	in.VarNames = "HARD,TOKEN"
+	_, err := v.open("request-vars-000001", swapSession, in, true)
+	if err == nil || strings.Contains(err.Error()+chatResult(err).Detail, varsMarker) {
+		t.Errorf("a start that failed says %v", err)
+	}
+	if got, err := os.ReadFile(seen); err != nil || string(got) != routedValue+"|"+hardValue+"|" {
+		t.Errorf("the agent saw %q, %v", got, err)
+	}
+	noValueIn(t, v.home, v.layout)
+	if strings.Contains(logged.String(), varsMarker) {
+		t.Error("logged:", logged)
+	}
+}
+
+func TestAChatWhoseVarsCannotBeGivenIsRefused(t *testing.T) {
+	for what, c := range map[string]struct {
+		names, says string
+		spoil       func(*testing.T, *varsChats)
+	}{
+		"one missing": {"GONE,TOKEN", "GONE", nil},
+		"none there":  {"TOKEN", "TOKEN", func(t *testing.T, v *varsChats) { _ = v.store.Remove(varsProject, "") }},
+		"a loose file": {"TOKEN", "private", func(t *testing.T, v *varsChats) {
+			if err := os.Chmod(filepath.Join(v.store.Dir, varsProject+".json"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}},
+		// The agent would not see it: reet sets it for this agent itself.
+		"one that reet sets": {"OPENCODE_CONFIG_CONTENT", "OPENCODE_CONFIG_CONTENT", func(t *testing.T, v *varsChats) {
+			putVar(t, v.store, "OPENCODE_CONFIG_CONTENT", varsMarker)
+		}},
+	} {
+		t.Run(what, func(t *testing.T) {
+			v := newVarsChats(t)
+			if c.spoil != nil {
+				c.spoil(t, v)
+			}
+			in := v.create()
+			in.VarNames = c.names
+			// Refused before a worktree is made, which this folder, no repository, would be refused for.
+			in.Worktree, in.Project = "20261231-120000-abcd", "site"
+			_, err := v.open("request-vars-000001", swapSession, in, true)
+			var refused terminalhost.ProjectVarsError
+			if !errors.As(err, &refused) || len(v.starts) != 0 {
+				t.Fatalf("%v, %d started", err, len(v.starts))
+			}
+			got := chatResult(err)
+			if got.Code != terminalproto.ACPUnavailable || !strings.Contains(got.Detail, varsProject) || !strings.Contains(got.Detail, c.says) || strings.Contains(got.Detail, varsMarker) {
+				t.Errorf("answered %+v", got)
+			}
+			if _, ok := v.snapshot(swapSession); ok || recordedChatFields(t, v.layout)[swapSession] != nil {
+				t.Error("a refused chat was left")
+			}
+		})
+	}
+}
+
+// A restart reads the values again, for the names the chat was last told.
+func TestARestoredChatGetsItsVarsAsTheyAreThen(t *testing.T) {
+	v := newVarsChats(t)
+	if _, err := v.open("request-vars-000001", swapSession, v.create(), true); err != nil {
+		t.Fatal(err)
+	}
+	restart := func(change func()) (*varsChats, *sent) {
+		t.Helper()
+		v.sup.Close()
+		change()
+		next := &varsChats{home: v.home, layout: v.layout, store: v.store}
+		ctx, cancel := context.WithCancel(context.Background())
+		t.Cleanup(cancel)
+		sup := newChatSupervisor(ctx, terminalhost.ManagerOptions{Home: v.home, Layout: terminalhost.Layout{Dir: v.layout}, ProjectVars: v.store})
+		t.Cleanup(sup.Close)
+		sup.lookPath, sup.start = v.sup.lookPath, next.start
+		out := &sent{}
+		next.chatHost = sup.attach(ctx, 1, out.send, true, true)
+		sup.resumePersisted(sup.queueChats())
+		return next, out
+	}
+	v, _ = restart(func() { putVar(t, v.store, "TOKEN", varsMarker+"-replaced") })
+	if len(v.starts) != 1 {
+		t.Fatal("not restored")
+	}
+	given(t, "restored", v.starts[0], "TOKEN="+varsMarker+"-replaced")
+	if hide := v.sup.sessions[swapSession].hide; len(hide) != 1 || hide[0].Value != varsMarker+"-replaced" {
+		t.Errorf("to be hidden in its text: %v", hide)
+	}
+	// Again, so that a restored chat's own record is seen to keep them.
+	v, _ = restart(func() {})
+	if len(v.starts) != 1 {
+		t.Fatal("not restored again")
+	}
+	given(t, "restored again", v.starts[0], "TOKEN="+varsMarker+"-replaced")
+	noValueIn(t, v.layout)
+	v, out := restart(func() {
+		if err := v.store.Remove(varsProject, ""); err != nil {
+			t.Fatal(err)
+		}
+	})
+	if len(v.starts) != 0 {
+		t.Fatalf("restored without them")
+	}
+	if s, ok := v.snapshot(swapSession); !ok || s.State != terminalproto.Exited {
+		t.Errorf("reported as %+v, %v", s, ok)
+	}
+	notices := out.events("notice")
+	if len(notices) != 1 || !notices[0].Bad || !strings.Contains(notices[0].Text, "the variables of project "+varsProject+". ") || !strings.Contains(notices[0].Text, "TOKEN") {
+		t.Errorf("notices %+v", notices)
+	}
+	if rec := recordedChatFields(t, v.layout)[swapSession]; rec["vars"] != varsProject {
+		t.Errorf("its record is %v: the next start must not bring it back without them", rec)
+	}
+	// Reconnecting names what the project has now.
+	in := terminalproto.ChatReattach{Tool: "opencode", Dir: v.home, ACPSessionID: swapACP, Title: "Chat", Trust: true}
+	if changed, err := v.reattach("request-vars-000002", swapSession, in); err != nil || changed.Kept || len(v.starts) != 1 {
+		t.Fatal(changed, err)
+	}
+	given(t, "reconnected once the project has none", v.starts[0])
+	if rec := recordedChatFields(t, v.layout)[swapSession]; rec["vars"] != nil || rec["varNames"] != nil {
+		t.Errorf("recorded as %v", rec)
+	}
+}
+
+func TestAReattachedChatGetsItsVars(t *testing.T) {
+	v := newVarsChats(t)
+	in := terminalproto.ChatReattach{Tool: "opencode", Dir: v.home, ACPSessionID: swapACP, Title: "Chat", Trust: true, Vars: varsProject, VarNames: "GONE,TOKEN"}
+	var refused terminalhost.ProjectVarsError
+	if _, err := v.reattach("request-vars-000001", swapSession, in); !errors.As(err, &refused) || len(v.starts) != 0 {
+		t.Fatal("one missing:", err, len(v.starts))
+	}
+	in.VarNames = "TOKEN"
+	if changed, err := v.reattach("request-vars-000002", swapSession, in); err != nil || changed.Kept {
+		t.Fatal(changed, err)
+	}
+	given(t, "reattached", v.starts[0], "TOKEN="+routedValue)
+	// One that runs is left as it is, and says so: it has what it had.
+	if changed, err := v.reattach("request-vars-000003", swapSession, in); err != nil || !changed.Kept || len(v.starts) != 1 {
+		t.Error("one that runs:", changed, err, len(v.starts))
+	}
+}
+
+func TestASwitchCarriesVarsBothWays(t *testing.T) {
+	v := newVarsChats(t)
+	if _, err := v.open("request-vars-000001", swapSession, v.create(), true); err != nil {
+		t.Fatal(err)
+	}
+	shells := newFakeShells()
+	sw := &agentSwitch{chats: v.chatHost, shells: shells}
+	putVar(t, v.store, "ADDED", varsMarker)
+	terminal, chat := toTerminal(v.home), toChat(v.home)
+	terminal.Vars, terminal.VarNames = varsProject, "ADDED,TOKEN"
+	chat.Vars, chat.VarNames = varsProject, "ADDED,TOKEN"
+	if _, err := sw.swap(t.Context(), "request-swap-000001", swapSession, terminal); err != nil {
+		t.Fatal(err)
+	}
+	if c := shells.creates[0]; c.Vars != varsProject || c.VarNames != "ADDED,TOKEN" {
+		t.Errorf("the terminal was started with %+v", c)
+	}
+	putVar(t, v.store, "TOKEN", varsMarker+"-replaced")
+	if _, err := sw.swap(t.Context(), "request-swap-000002", swapSession, chat); err != nil {
+		t.Fatal(err)
+	}
+	given(t, "switched to its chat", v.starts[1], "ADDED="+varsMarker, "TOKEN="+varsMarker+"-replaced")
+	if rec := recordedChatFields(t, v.layout)[swapSession]; rec["varNames"] != "ADDED,TOKEN" {
+		t.Errorf("recorded as %v", rec)
+	}
+	// A terminal that will not start leaves the chat, with what the switch named.
+	shells.createErr = errors.New("tmux would not")
+	terminal.VarNames = "TOKEN"
+	if _, err := sw.swap(t.Context(), "request-swap-000003", swapSession, terminal); err == nil || len(v.starts) != 3 {
+		t.Fatal(err, len(v.starts))
+	}
+	given(t, "put back", v.starts[2], "TOKEN="+varsMarker+"-replaced")
+	noValueIn(t, v.home, v.layout)
+}
+
+// A switch is refused with the session as it was, not once its one side has been stopped.
+func TestASwitchWithoutItsVarsStopsNothing(t *testing.T) {
+	v := newVarsChats(t)
+	if _, err := v.open("request-vars-000001", swapSession, v.create(), true); err != nil {
+		t.Fatal(err)
+	}
+	sw := &agentSwitch{chats: v.chatHost, shells: newFakeShells()}
+	terminal := toTerminal(v.home)
+	terminal.Vars, terminal.VarNames = varsProject, "GONE"
+	var refused terminalhost.ProjectVarsError
+	if _, err := sw.swap(t.Context(), "request-swap-000001", swapSession, terminal); !errors.As(err, &refused) {
+		t.Error("to the terminal:", err)
+	}
+	if s, ok := v.snapshot(swapSession); !ok || s.State != terminalproto.Running || !v.idle(swapSession) {
+		t.Errorf("the chat is %+v, %v", s, ok)
+	}
+	shells := newFakeShells()
+	const other = "session-terminal-01"
+	if _, err := shells.Create(t.Context(), "request-0123456789", other, terminalproto.Create{Title: "Chat", Cols: 100, Rows: 30, Tool: "opencode"}); err != nil {
+		t.Fatal(err)
+	}
+	chat := toChat(v.home)
+	chat.ACPSessionID, chat.Vars, chat.VarNames = "ses_fake000000000000000000000002", varsProject, "GONE"
+	if _, err := (&agentSwitch{chats: v.chatHost, shells: shells}).swap(t.Context(), "request-swap-000002", other, chat); !errors.As(err, &refused) || shells.ends != 0 {
+		t.Error("to the chat:", err, shells.ends)
+	}
+}
+
+// Cut short by a restart, either way: the chat that is left gets what the switch named, or does not start.
+func TestASwitchCutShortKeepsItsVars(t *testing.T) {
+	v := newVarsChats(t)
+	if _, err := v.open("request-vars-000001", swapSession, v.create(), true); err != nil {
+		t.Fatal(err)
+	}
+	putVar(t, v.store, "ADDED", varsMarker)
+	terminal := toTerminal(v.home)
+	terminal.Vars, terminal.VarNames = varsProject, "ADDED"
+	shells := newFakeShells()
+	shells.gate, shells.entered = make(chan struct{}), make(chan struct{}, 1)
+	done := make(chan error, 1)
+	go func() {
+		_, err := (&agentSwitch{chats: v.chatHost, shells: shells}).swap(context.Background(), "request-swap-000001", swapSession, terminal)
+		done <- err
+	}()
+	<-shells.entered
+	left, _ := stopConnector(t, v.layout, shells)
+	close(shells.gate)
+	<-done
+	if rec := recordedChatFields(t, left)[swapSession]; rec["swapping"] != terminalproto.SessionModeTerminal || rec["vars"] != varsProject || rec["varNames"] != "ADDED" {
+		t.Errorf("left as %v", rec)
+	}
+
+	v = newVarsChats(t)
+	chat := toChat(v.home)
+	chat.Vars, chat.VarNames = varsProject, "TOKEN"
+	if err := v.sup.recordSwapChat(swapSession, "Chat", chat); err != nil {
+		t.Fatal(err)
+	}
+	if rec := recordedChatFields(t, v.layout)[swapSession]; rec["swapping"] != terminalproto.SessionModeChat || rec["vars"] != varsProject || rec["varNames"] != "TOKEN" {
+		t.Errorf("left as %v", rec)
+	}
+}
+
+// A record whose project or names cannot be read is not taken for a chat that has none.
+func TestARecordWithHalfItsVarsIsNotRestored(t *testing.T) {
+	for _, rec := range []chatRecord{{Vars: varsProject}, {VarNames: "TOKEN"}, {Vars: "../x", VarNames: "TOKEN"}} {
+		dir := t.TempDir()
+		rec.ID, rec.Title, rec.Tool, rec.Dir, rec.ACPSID, rec.UpdatedAt = swapSession, "Chat", "opencode", "/tmp", swapACP, time.Now().UnixMilli()
+		if left := newChatRegistry(writeChatRegistry(t, dir, rec)).snapshot(); len(left) != 0 {
+			t.Errorf("kept %+v", left)
+		}
+	}
+}
+
+func TestAChatNamingAProjectIsServedThroughDispatch(t *testing.T) {
+	r := newChatDispatchRig(t)
+	store := projectvars.Store{Dir: filepath.Join(t.TempDir(), "project-variables")}
+	putVar(t, store, "TOKEN", routedValue)
+	r.sup.opts.ProjectVars = store
+	headers := http.Header{terminalproto.FeatureHeader: {swapFeatures() + "," + terminalproto.ChatReattachFeature + "," + terminalproto.ProjectVarsFeature + "," + terminalproto.ProjectVarsStartFeature}}
+	handle, cleanup := FactoryWithChats(r.sup.opts, &ChatSupervisor{s: r.sup})(r.ctx, http.DefaultClient, headers, 1, r.out.send)
+	t.Cleanup(cleanup)
+	r.handle = handle
+	chat := &terminalproto.Create{Title: "Chat", Cols: 100, Rows: 30, Tool: "opencode", Structured: true, Trust: true, Dir: r.home, Vars: varsProject, VarNames: "GONE"}
+	if got, ok := r.ask(t, "request-chat-000001", lockedChat, chat).Body.(terminalproto.Result); !ok || got.Code != terminalproto.ACPUnavailable || !strings.Contains(got.Detail, "GONE") {
+		t.Errorf("one missing: %+v", got)
+	}
+	chat.VarNames = "TOKEN"
+	if got, ok := r.ask(t, "request-chat-000002", lockedChat, chat).Body.(terminalproto.SessionChanged); !ok || got.State != terminalproto.Running {
+		t.Errorf("answered %+v", got)
+	}
+	again := &terminalproto.ChatReattach{Tool: "opencode", Dir: r.home, ACPSessionID: r.proc.SessionID(), Title: "Chat", Trust: true, Vars: varsProject, VarNames: "TOKEN"}
+	if got, ok := r.ask(t, "request-chat-000003", lockedChat, again).Body.(terminalproto.SessionChanged); !ok || !got.Kept {
+		t.Errorf("a chat still running answered %+v", got)
+	}
+}

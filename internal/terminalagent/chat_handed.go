@@ -8,6 +8,7 @@ import (
 
 	"github.com/eyupio/reet.sh/internal/acpagent"
 	"github.com/eyupio/reet.sh/internal/agentaccounts"
+	"github.com/eyupio/reet.sh/internal/projectvars"
 	"github.com/eyupio/reet.sh/internal/terminalhost"
 	"github.com/eyupio/reet.sh/internal/vmhost"
 )
@@ -59,4 +60,31 @@ func withHanded(spec acpagent.Spec, env, handed []string) (acpagent.Spec, []stri
 		}
 	}
 	return acpagent.WithKeyLogin(spec, append(slices.Clone(env), handed...))
+}
+
+// chatVars is the variables a chat of spec is told to start with, as they are now: none for a chat of no project with any.
+// One that its agent would not see is refused, as one that is not here is, and never left out.
+func (s *chatSupervisor) chatVars(spec acpagent.Spec, project, names string) ([]projectvars.Variable, error) {
+	if project == "" {
+		return nil, nil
+	}
+	vars, err := terminalhost.ListedVars(s.opts.ProjectVars, project, names)
+	for _, v := range vars {
+		if spec.OwnsEnv(v.Name) {
+			return nil, terminalhost.ProjectVarsError{Project: project, Err: errors.New("reet sets " + v.Name + " for " + spec.DisplayName + " itself. Give the variable another name.")}
+		}
+	}
+	return vars, err
+}
+
+// withVars gives a chat agent its project's variables on top of what withHanded gave it, each in place of any of its name.
+// spec is a copy, as withHanded's is.
+func withVars(spec acpagent.Spec, env []string, vars []projectvars.Variable) (acpagent.Spec, []string) {
+	spec.EnvAllowlist = slices.Clone(spec.EnvAllowlist)
+	for _, v := range vars {
+		if !slices.Contains(spec.EnvAllowlist, v.Name) {
+			spec.EnvAllowlist = append(spec.EnvAllowlist, v.Name)
+		}
+	}
+	return spec, terminalhost.WithVars(env, vars)
 }

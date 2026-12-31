@@ -3,7 +3,6 @@ package terminalagent
 import (
 	"context"
 	"errors"
-	"net/http"
 	"strings"
 	"testing"
 
@@ -14,13 +13,16 @@ import (
 // Refused, not stripped: a session started without its secrets would say nothing.
 func TestProjectVarsNeedTheirFeature(t *testing.T) {
 	const vms = terminalproto.VMMakeFeature + "," + terminalproto.VMAgainFeature
-	agreed := terminalproto.ParseFeatures(vms + "," + terminalproto.ProjectVarsFeature + "," + terminalproto.ProjectVarsStartFeature)
+	const chats = terminalproto.SessionModeFeature + "," + terminalproto.ACPFeature + "," + terminalproto.ChatReattachFeature
+	agreed := terminalproto.ParseFeatures(vms + "," + chats + "," + terminalproto.ProjectVarsFeature + "," + terminalproto.ProjectVarsStartFeature)
 	for _, c := range []struct {
 		body terminalproto.Body
 		old  string
 	}{
 		{&terminalproto.ProjectVars{}, vms},
 		{&terminalproto.Create{Vars: "project-000000001", VarNames: "TOKEN"}, vms + "," + terminalproto.ProjectVarsFeature},
+		{&terminalproto.SessionMode{Vars: "project-000000001", VarNames: "TOKEN"}, terminalproto.SessionModeFeature + "," + terminalproto.ProjectVarsFeature},
+		{&terminalproto.ChatReattach{Vars: "project-000000001", VarNames: "TOKEN"}, terminalproto.ACPFeature + "," + terminalproto.ChatReattachFeature + "," + terminalproto.ProjectVarsFeature},
 		{&terminalproto.VMMake{Name: "vm-a", Project: "project-000000001", VarNames: "TOKEN"}, vms + "," + terminalproto.ProjectVarsFeature},
 		{&terminalproto.VMMake{Name: "vm-a", Again: true, Project: "project-000000001", VarNames: "TOKEN"}, vms + "," + terminalproto.ProjectVarsFeature},
 	} {
@@ -31,48 +33,6 @@ func TestProjectVarsNeedTheirFeature(t *testing.T) {
 		if err := bodyFeatureError(body, agreed); err != nil {
 			t.Errorf("%T: %v", body, err)
 		}
-	}
-}
-
-// Chats do not read these ids yet, so one that names a project is refused rather than run without its secrets.
-func TestAChatNamingAProjectIsRefusedUntilItsVariablesAreServed(t *testing.T) {
-	const project = "project-000000001"
-	r := newChatDispatchRig(t)
-	headers := http.Header{terminalproto.FeatureHeader: {swapFeatures() + "," + terminalproto.ProjectVarsFeature + "," + terminalproto.ProjectVarsStartFeature}}
-	handle, cleanup := FactoryWithChats(r.sup.opts, &ChatSupervisor{s: r.sup})(r.ctx, http.DefaultClient, headers, 1, r.out.send)
-	t.Cleanup(cleanup)
-	r.handle = handle
-	shell := terminalproto.Create{Title: "Shell", Cols: 100, Rows: 30}
-	launch := terminalproto.Create{Title: "Agent", Cols: 100, Rows: 30, Tool: "opencode"}
-	chat := terminalproto.Create{Title: "Chat", Cols: 100, Rows: 30, Tool: "opencode", Structured: true, Trust: true, Dir: r.home}
-	// Terminal access off, so that a terminal answers denied, with Vars as without, without starting tmux.
-	r.off.Store(true)
-	for i, c := range []terminalproto.Create{shell, launch} {
-		id := []string{"request-shell-00001", "request-launch-0001"}[i]
-		if got := r.ask(t, id, "session-shell-000001", &c).Body; got == (terminalproto.Result{Code: terminalproto.LaunchOptionUnsupported}) {
-			t.Errorf("%s without variables answered %+v", c.Title, got)
-		}
-		c.Vars, c.VarNames = project, "TOKEN"
-		if got := r.ask(t, id+"v", "session-shell-000001", &c).Body; got == (terminalproto.Result{Code: terminalproto.LaunchOptionUnsupported}) {
-			t.Errorf("%s with variables answered %+v", c.Title, got)
-		}
-	}
-	r.off.Store(false)
-	withVars := chat
-	withVars.Vars, withVars.VarNames = project, "TOKEN"
-	if got := r.ask(t, "request-chat-000001", lockedChat, &withVars).Body; got != (terminalproto.Result{Code: terminalproto.LaunchOptionUnsupported}) {
-		t.Errorf("a chat with variables answered %+v", got)
-	}
-	if n := r.starts.Load(); n != 0 {
-		t.Fatalf("%d chats started", n)
-	}
-	r.ask(t, "request-chat-000002", lockedChat, &chat)
-	r.out.waitFor(t, func(m terminalproto.Message) bool {
-		changed, ok := m.Body.(terminalproto.SessionChanged)
-		return ok && changed.State == terminalproto.Running
-	})
-	if n := r.starts.Load(); n != 1 {
-		t.Fatalf("%d chats started", n)
 	}
 }
 

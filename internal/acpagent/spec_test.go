@@ -131,3 +131,17 @@ func TestSessionRequestPassesTheEntryOnlyWhenAsked(t *testing.T) {
 		t.Fatalf("an agent that did not say it takes HTTP: %s", servers(params))
 	}
 }
+
+// A name the agent's start would drop or replace is told apart from one that reaches it.
+func TestOwnsEnv(t *testing.T) {
+	for name, want := range map[string]bool{"CLINE_DIR": true, "XDG_DATA_HOME": true, "TOKEN": false} {
+		if got := Cline.OwnsEnv(name); got != want {
+			t.Errorf("Cline, %s: %v", name, got)
+		}
+	}
+	for name, want := range map[string]bool{"OPENCODE_CONFIG_CONTENT": true, "XDG_DATA_HOME": false, "TOKEN": false} {
+		if got := OpenCode.OwnsEnv(name); got != want {
+			t.Errorf("OpenCode, %s: %v", name, got)
+		}
+	}
+}

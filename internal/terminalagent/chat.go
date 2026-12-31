@@ -19,6 +19,7 @@ import (
 	"github.com/eyupio/reet.sh/internal/acpagent"
 	"github.com/eyupio/reet.sh/internal/agenthealth"
 	"github.com/eyupio/reet.sh/internal/agentsoftware"
+	"github.com/eyupio/reet.sh/internal/projectvars"
 	"github.com/eyupio/reet.sh/internal/terminalhost"
 	"github.com/eyupio/reet.sh/internal/terminalproto"
 )
@@ -62,6 +63,10 @@ type chatSession struct {
 	// restore this chat reopens it the same way.
 	trust                      bool
 	worktreePath, worktreeRepo string
+	// vars and varNames are what the chat was told to start with (terminalproto.Create.Vars and VarNames).
+	vars, varNames string
+	// hide is the variables its agent was given, values too: log only names of it.
+	hide []projectvars.Variable
 	// quiet is set once a mode swap has taken this chat over: its end and any
 	// late events are never told to the controller, whose row stays running.
 	quiet bool
@@ -562,7 +567,7 @@ func (h *chatHost) openChat(requestID, sessionID string, in terminalproto.Create
 		h.sup.mu.Unlock()
 		return terminalproto.SessionChanged{}, terminalhost.ErrVMOnly
 	}
-	cs := &chatSession{id: sessionID, title: in.Title, tool: in.Tool, acpID: in.ResumeACP, state: terminalproto.Creating, yolo: in.Yolo, trust: in.Trust}
+	cs := &chatSession{id: sessionID, title: in.Title, tool: in.Tool, acpID: in.ResumeACP, state: terminalproto.Creating, yolo: in.Yolo, trust: in.Trust, vars: in.Vars, varNames: in.VarNames}
 	h.sup.sessions[sessionID] = cs
 	h.sup.requests[requestID] = sessionID
 	h.sup.starting[requestID] = sessionID
@@ -599,6 +604,12 @@ func (h *chatHost) openChat(requestID, sessionID string, in terminalproto.Create
 	dir, err := terminalhost.ResolveDir(h.sup.opts.Home, in.Dir)
 	if err != nil {
 		return terminalproto.SessionChanged{}, err
+	}
+	// Read here so that a refusal comes before anything is made, and again as the agent starts.
+	if spec, ok := acpagent.Lookup(in.Tool); ok {
+		if _, err := h.sup.chatVars(spec, in.Vars, in.VarNames); err != nil {
+			return terminalproto.SessionChanged{}, err
+		}
 	}
 	git := h.sup.opts.Git
 	if git == nil {
@@ -655,6 +666,14 @@ func (h *chatHost) openChat(requestID, sessionID string, in terminalproto.Create
 			return terminalproto.SessionChanged{}, err
 		}
 	}
+	vars, err := h.sup.chatVars(spec, in.Vars, in.VarNames)
+	if err != nil {
+		return terminalproto.SessionChanged{}, err
+	}
+	handedSpec, baseEnv = withVars(handedSpec, baseEnv, vars)
+	h.sup.mu.Lock()
+	cs.hide = vars
+	h.sup.mu.Unlock()
 	process, err := h.sup.start(startCtx, acpagent.Options{
 		Agent: handedSpec, NativeTerminal: in.Tool == "opencode", Binary: binary, Dir: dir, Home: h.sup.opts.Home, Model: in.Model, Effort: in.Effort, Provider: in.Provider, Trust: in.Trust, Resume: in.ResumeACP,
 		// reet's own MCP server, held only in memory for this start: a

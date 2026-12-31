@@ -808,7 +808,7 @@ func TestSwapMarkRefreshesTheRecordsAge(t *testing.T) {
 	r := newChatRegistry(filepath.Join(t.TempDir(), "structured-chats.json"))
 	old := time.Now().Add(-maxChatResumeAge - time.Hour).UnixMilli()
 	r.chats[swapSession] = chatRecord{ID: swapSession, Title: "Chat", Tool: "opencode", Dir: "/tmp", ACPSID: swapACP, UpdatedAt: old}
-	if err := r.setSwapping(swapSession, terminalproto.SessionModeTerminal); err != nil {
+	if err := r.setSwapping(swapSession, terminalproto.SessionModeTerminal, "", ""); err != nil {
 		t.Fatal(err)
 	}
 	if got := r.snapshot(); len(got) != 1 || got[0].Swapping != terminalproto.SessionModeTerminal {

@@ -75,21 +75,49 @@ func (e ProjectVarsError) Unwrap() error { return e.Err }
 
 // ProjectEnv is env with the project's variables that names lists (terminalproto.ValidVarNames), each in place of any of
 // its name. One that is not here is an error, and one that is here but not listed is left out: reet may have forgotten it.
-func ProjectEnv(s projectvars.Store, project, names string, env []string) (out []string, err error) {
-	vars, err := s.Read(project)
+func ProjectEnv(s projectvars.Store, project, names string, env []string) ([]string, error) {
+	vars, err := ListedVars(s, project, names)
+	if err != nil {
+		return nil, err
+	}
+	return WithVars(env, vars), nil
+}
+
+// ListedVars is the project's variables that names lists, or ProjectEnv's error. They hold values: log none of them.
+func ListedVars(s projectvars.Store, project, names string) ([]projectvars.Variable, error) {
+	all, err := s.Read(project)
 	if err != nil && !errors.Is(err, projectvars.ErrNone) {
 		return nil, ProjectVarsError{project, err}
 	}
-	out = slices.Clone(env)
+	var out []projectvars.Variable
 	for _, name := range strings.Split(names, ",") {
-		i := slices.IndexFunc(vars, func(v projectvars.Variable) bool { return v.Name == name })
+		i := slices.IndexFunc(all, func(v projectvars.Variable) bool { return v.Name == name })
 		if i < 0 {
 			return nil, ProjectVarsError{project, errors.New("This machine has no value for " + name + ". Add it again.")}
 		}
-		out = slices.DeleteFunc(out, func(e string) bool { return strings.HasPrefix(e, name+"=") })
-		out = append(out, name+"="+vars[i].Value)
+		out = append(out, all[i])
 	}
 	return out, nil
+}
+
+// WithVars is a copy of env with vars, each in place of any of its name.
+func WithVars(env []string, vars []projectvars.Variable) []string {
+	out := slices.Clone(env)
+	for _, v := range vars {
+		out = slices.DeleteFunc(out, func(e string) bool { return strings.HasPrefix(e, v.Name+"=") })
+		out = append(out, v.Name+"="+v.Value)
+	}
+	return out
+}
+
+// CheckProjectVars refuses a session that a terminal could not be started for with the project's variables. It reads them
+// and makes nothing.
+func CheckProjectVars(s projectvars.Store, project, names string) error {
+	if _, err := wrappedArgv([]string{""}, project, names, s); err != nil {
+		return err
+	}
+	_, err := ListedVars(s, project, names)
+	return err
 }
 
 // wrappedArgv is how a session's argv is given to tmux: through reet for a project with variables and for an agent on a

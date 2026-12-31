@@ -494,6 +494,9 @@ func bodyFeatureError(body terminalproto.Body, features terminalproto.FeatureSet
 		if b.Provider != "" && !has(terminalproto.ACPProviderKeepFeature) {
 			return terminalproto.ErrInvalid
 		}
+		if b.Vars != "" && !has(terminalproto.ProjectVarsStartFeature) {
+			return terminalproto.ErrInvalid
+		}
 	case *terminalproto.TerminalAnswer:
 		if !has(terminalproto.TerminalQuestionFeature) {
 			return terminalproto.ErrInvalid
@@ -506,6 +509,9 @@ func bodyFeatureError(body terminalproto.Body, features terminalproto.FeatureSet
 			return terminalproto.ErrInvalid
 		}
 		if b.Provider != "" && !has(terminalproto.ACPProviderKeepFeature) {
+			return terminalproto.ErrInvalid
+		}
+		if b.Vars != "" && !has(terminalproto.ProjectVarsStartFeature) {
 			return terminalproto.ErrInvalid
 		}
 	case *terminalproto.End:

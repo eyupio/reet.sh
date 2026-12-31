@@ -532,6 +532,8 @@ export type FolderProject = {
   host: string
   /** The machine's current name for display; "" once the machine is no longer enrolled. */
   machine: string
+  /** True when the project is on a reet microVM: Start an agent and a Factory outcome do not offer it. */
+  onVm?: boolean
   dir: string; name: string; isRepo: boolean; baseBranch: string; worktreeDefault: WorktreeDefault
   /** Whether a fresh worktree starts from GitHub's latest code: 'inherit' uses the account's setting. */
   pullLatest: PullLatest

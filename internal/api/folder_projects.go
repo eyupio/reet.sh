@@ -304,15 +304,26 @@ func folderNameShape(name string) bool {
 // id, which a project's Host holds) to its current name. A VM is among them,
 // under the name NAME.HOST: a project cloned into one is on it.
 func (s *server) machineNames(uid int64) (map[string]string, error) {
+	names, _, err := s.machineNamesAndVMs(uid)
+	return names, err
+}
+
+// machineNamesAndVMs is machineNames, and which of those ids are VMs: a
+// project on one is not offered to start an agent or a Factory outcome in.
+func (s *server) machineNamesAndVMs(uid int64) (map[string]string, map[string]bool, error) {
 	agents, err := s.st.SyncAgentsWithVMsFor(uid)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	names := make(map[string]string, len(agents))
+	vms := make(map[string]bool)
 	for _, a := range agents {
 		names[a.ID] = a.Host
+		if a.ParentID != "" {
+			vms[a.ID] = true
+		}
 	}
-	return names, nil
+	return names, vms, nil
 }
 
 // machineLabel is the machine's name for a sentence, or "that machine" when
@@ -429,6 +440,9 @@ type folderProjectView struct {
 	// and terminal create); Machine is its current name, "" once forgotten.
 	Host       string `json:"host"`
 	Machine    string `json:"machine"`
+	// OnVM is true when the project is on a reet microVM; Start an agent and
+	// a Factory outcome do not offer it.
+	OnVM       bool   `json:"onVm,omitempty"`
 	Dir        string `json:"dir"`
 	Name       string `json:"name"`
 	IsRepo     bool   `json:"isRepo"`
@@ -484,8 +498,8 @@ type folderProjectView struct {
 	Message string `json:"message,omitempty"`
 }
 
-func viewFolderProject(p store.FolderProject, names map[string]string) folderProjectView {
-	return folderProjectView{ID: p.ID, Host: p.Host, Machine: names[p.Host], Dir: p.Dir, Name: p.Name, IsRepo: p.IsRepo, BaseBranch: p.BaseBranch, WorktreeDefault: p.WorktreeDefault, PullLatest: p.PullLatest,
+func viewFolderProject(p store.FolderProject, names map[string]string, vms map[string]bool) folderProjectView {
+	return folderProjectView{ID: p.ID, Host: p.Host, Machine: names[p.Host], OnVM: vms[p.Host], Dir: p.Dir, Name: p.Name, IsRepo: p.IsRepo, BaseBranch: p.BaseBranch, WorktreeDefault: p.WorktreeDefault, PullLatest: p.PullLatest,
 		DefaultTool: p.DefaultTool, DefaultModel: p.DefaultModel, DefaultEffort: p.DefaultEffort, DefaultYolo: p.DefaultYolo, HasStarterPrompt: p.StarterPrompt != "", DeliveryPolicy: p.DeliveryPolicy, IssueLabel: p.IssueLabel, Isolation: p.Isolation, NoYolo: p.NoYolo, Colour: p.Colour, Origin: p.Origin, Cloned: p.Cloned, CopiedFrom: p.CopiedFrom, Temporary: p.Temporary, KeptBecause: p.KeptBecause, Remote: p.Remote, Note: p.Note, Position: p.Position,
 		CreatedAt: p.CreatedAt, UpdatedAt: p.UpdatedAt, Version: p.Version}
 }
@@ -508,7 +522,7 @@ func (s *server) writeFolderProjects(w http.ResponseWriter, uid int64) {
 		folderRefusal(err, "").write(w)
 		return
 	}
-	names, err := s.machineNames(uid)
+	names, vms, err := s.machineNamesAndVMs(uid)
 	if err != nil {
 		folderRefusal(err, "").write(w)
 		return
@@ -523,16 +537,16 @@ func (s *server) writeFolderProjects(w http.ResponseWriter, uid int64) {
 		folderRefusal(err, "").write(w)
 		return
 	}
-	writeJSON(w, http.StatusOK, s.folderListAnswer(projects, names, members, waiting, nil))
+	writeJSON(w, http.StatusOK, s.folderListAnswer(projects, names, vms, members, waiting, nil))
 }
 
 // folderListAnswer is the list answer: the projects in rail order and
 // savedWaiting, how many saved Project repositories wait for room. extra
 // adds fields (the import's counts and sentence).
-func (s *server) folderListAnswer(projects []store.FolderProject, names map[string]string, members map[string]string, waiting int, extra map[string]any) map[string]any {
+func (s *server) folderListAnswer(projects []store.FolderProject, names map[string]string, vms map[string]bool, members map[string]string, waiting int, extra map[string]any) map[string]any {
 	out := make([]folderProjectView, 0, len(projects))
 	for _, p := range projects {
-		v := viewFolderProject(p, names)
+		v := viewFolderProject(p, names, vms)
 		v.GroupID = members[p.ID]
 		out = append(out, v)
 	}
@@ -572,7 +586,7 @@ func (s *server) folderProjectImportSaved(w http.ResponseWriter, r *http.Request
 		folderRefusal(err, "").write(w)
 		return
 	}
-	names, err := s.machineNames(uid)
+	names, vms, err := s.machineNamesAndVMs(uid)
 	if err != nil {
 		folderRefusal(err, "").write(w)
 		return
@@ -601,7 +615,7 @@ func (s *server) folderProjectImportSaved(w http.ResponseWriter, r *http.Request
 		// cannot use is not counted.
 		message = "Nothing is waiting to be added: every saved folder is already in reet, or can't be used as a project."
 	}
-	writeJSON(w, http.StatusOK, s.folderListAnswer(projects, names, members, waiting, map[string]any{"created": rep.Created, "skipped": rep.Skipped, "message": message}))
+	writeJSON(w, http.StatusOK, s.folderListAnswer(projects, names, vms, members, waiting, map[string]any{"created": rep.Created, "skipped": rep.Skipped, "message": message}))
 }
 
 func savedRepositories(n int) string {
@@ -651,12 +665,12 @@ func (s *server) folderProjectGet(w http.ResponseWriter, r *http.Request) {
 		folderRefusal(err, "").write(w)
 		return
 	}
-	names, err := s.machineNames(uid)
+	names, vms, err := s.machineNamesAndVMs(uid)
 	if err != nil {
 		folderRefusal(err, "").write(w)
 		return
 	}
-	v := viewFolderProject(p, names)
+	v := viewFolderProject(p, names, vms)
 	if members, err := s.st.FolderProjectGroupsFor(uid); err == nil {
 		v.GroupID = members[p.ID]
 	}
@@ -672,7 +686,7 @@ func (s *server) folderProjectCreate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	uid := s.uid(r)
-	names, err := s.machineNames(uid)
+	names, vms, err := s.machineNamesAndVMs(uid)
 	if err != nil {
 		folderRefusal(err, "").write(w)
 		return
@@ -713,7 +727,7 @@ func (s *server) folderProjectCreate(w http.ResponseWriter, r *http.Request) {
 	s.event(uid, "ui", "project-add", "", detail)
 	s.nudgeFolderRemotes()
 	w.Header().Set("ETag", projectETag(saved.Version))
-	writeJSON(w, http.StatusCreated, viewFolderProject(saved, names))
+	writeJSON(w, http.StatusCreated, viewFolderProject(saved, names, vms))
 }
 
 func folderVersionRefused(w http.ResponseWriter) {
@@ -742,7 +756,7 @@ func (s *server) folderProjectUpdate(w http.ResponseWriter, r *http.Request) {
 		folderRefusal(err, "").write(w)
 		return
 	}
-	names, err := s.machineNames(uid)
+	names, vms, err := s.machineNamesAndVMs(uid)
 	if err != nil {
 		folderRefusal(err, "").write(w)
 		return
@@ -817,7 +831,7 @@ func (s *server) folderProjectUpdate(w http.ResponseWriter, r *http.Request) {
 	if saved.Dir != current.Dir || saved.Host != current.Host {
 		s.nudgeFolderRemotes()
 	}
-	v := viewFolderProject(saved, names)
+	v := viewFolderProject(saved, names, vms)
 	v.Message = message
 	// The rail replaces its card with this answer, so keep the group the project is in.
 	if members, err := s.st.FolderProjectGroupsFor(uid); err == nil {

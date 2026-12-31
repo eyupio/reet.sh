@@ -48,8 +48,8 @@ The machine creates or adopts the requested worktree before starting the agent t
 
 The base follows the launch and project settings. Without an explicitly selected base, the machine uses the checkout’s current commit. Check that commit before running several tasks that need the same starting point.
 
-!!! note "Gaffer uses the project folder"
-    OpenCode, Cline or AGY in Gaffer starts in the chosen project folder. Its launch path does not offer the same worktree option as a terminal launch. Choose the supported terminal mode when a fresh worktree is required; see [Start an agent session](start-agent-session.md).
+!!! note "A saved repository always gets a worktree"
+    When the folder is a saved Git repository, Reet starts each new agent session in a worktree of its own, whatever you chose above, and a chat in Gaffer is treated the same way. If the machine cannot make one for a chat, the start is refused rather than run in the shared checkout. Continuing an earlier conversation stays where it was. See [session isolation](machine-maintenance.md#session-isolation).
 
 ## Keep task boundaries visible
 
@@ -69,9 +69,9 @@ If a later task depends on an earlier result, sequence the work deliberately. A 
 
 ## Remove worktrees deliberately
 
-Reet does not remove worktrees automatically and never deletes their branches. Before removing one, inspect the working tree for changes and check whether its commits have been pushed or otherwise preserved.
+Reet removes a worktree when you ask it to, when you remove its session from history, and in a scheduled clean-up of finished sessions. The clean-up is on unless an admin turns it off, and takes only worktrees whose work is saved, one day after the session finished unless that is changed. Removing a worktree does not delete its branch. A separate step may then [prune local branches](branch-pruning.md#automation) whose work is already in the base.
 
-The removal flow reports changed or unpushed work and requires you to make the relevant choice. Do not treat closing a terminal as preserving or integrating its work.
+When you remove one yourself, Reet reports changed or unpushed work first and asks you to choose. Do not treat closing a terminal as preserving or integrating its work. [Machine maintenance](machine-maintenance.md) has the schedule and what counts as saved.
 
 The [worktree reference](terminal-worktrees.md) documents the machine-side path rules, status checks, removal conditions and negotiated capabilities.
 

@@ -105,6 +105,9 @@ exclude_docs: |
   handoffs/
   superpowers/
   desk-terminal-ux-audit.md
+  agent-usage-review.md
+  factory-pipeline-review.md
+  ux-review.md
   handoff-golang-code-style.md
   add-machine-in-context.md
   browser-skill-import.md

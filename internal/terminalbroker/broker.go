@@ -751,6 +751,9 @@ func (p *Peer) Receive(m terminalproto.Message) error {
 			return nil
 		}
 		if p.b.chatOwnedBy(p.key.uid, m.SessionID, p.key.agent) {
+			if event.Kind == "notice" && event.Bad {
+				event.Text = p.b.varsNotice(p.key.uid, event.Text)
+			}
 			p.b.publishChat(p.key.uid, m.SessionID, *event)
 		}
 		return nil
@@ -1445,7 +1448,7 @@ func (b *Broker) CreateSessionReserved(ctx context.Context, uid int64, agent, re
 		}
 		if s.State == terminalproto.Lost {
 			if op, err := b.st.TerminalOperationFor(uid, agent, "create", request); err == nil && op.State == "failed" {
-				if refusal := b.varsRefusal(uid, agent, in, op.Code, op.Detail); refusal != nil {
+				if refusal := b.varsRefusal(uid, in.Vars, op.Code, op.Detail); refusal != nil {
 					return s, false, refusal
 				}
 				switch op.Code {
@@ -1564,7 +1567,7 @@ func (b *Broker) CreateSessionReserved(ctx context.Context, uid int64, agent, re
 		default:
 			refusal = acpRefusal(r.Code, r.Detail)
 		}
-		if why := b.varsRefusal(uid, agent, in, r.Code, r.Detail); why != nil {
+		if why := b.varsRefusal(uid, in.Vars, r.Code, r.Detail); why != nil {
 			refusal = why
 		}
 	} else {

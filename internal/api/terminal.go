@@ -439,9 +439,7 @@ func (s *server) terminalCreateError(w http.ResponseWriter, err error, uid int64
 		return
 	}
 	// First, as it may wrap one of those below.
-	var vars *terminalbroker.ProjectVarsError
-	if errors.As(err, &vars) {
-		writeErrCode(w, http.StatusConflict, "project_variables", "", vars.Sentence, "")
+	if variablesRefused(w, err) {
 		return
 	}
 	var refused *projectRefusal

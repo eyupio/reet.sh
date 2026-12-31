@@ -100,16 +100,25 @@ func (b *Broker) OnProjectStart(fn func(ctx context.Context, uid int64, projectI
 
 // clearProjectVars runs OnProjectStart's hook for a start that is not on record.
 func (b *Broker) clearProjectVars(ctx context.Context, uid int64, agent, request string, in terminalproto.Create) error {
+	if _, err := b.st.TerminalOperationFor(uid, agent, "create", request); !errors.Is(err, store.ErrRemoteNotFound) {
+		return err
+	}
+	return b.clearVarsIn(ctx, uid, agent, in.ProjectID, startDir(in))
+}
+
+// clearSessionVars is clearProjectVars for a session that is about to be started again.
+func (b *Broker) clearSessionVars(ctx context.Context, uid int64, s store.TerminalSession) error {
+	return b.clearVarsIn(ctx, uid, s.AgentID, sessionProject(s), s.Dir)
+}
+
+func (b *Broker) clearVarsIn(ctx context.Context, uid int64, agent, projectID, dir string) error {
 	b.mu.Lock()
 	clear := b.projectStart
 	b.mu.Unlock()
 	if clear == nil {
 		return nil
 	}
-	if _, err := b.st.TerminalOperationFor(uid, agent, "create", request); !errors.Is(err, store.ErrRemoteNotFound) {
-		return err
-	}
-	id, err := b.st.SessionProjectFor(uid, agent, in.ProjectID, startDir(in))
+	id, err := b.st.SessionProjectFor(uid, agent, projectID, dir)
 	if err != nil {
 		return varsUnread(err)
 	}
@@ -117,6 +126,14 @@ func (b *Broker) clearProjectVars(ctx context.Context, uid int64, agent, request
 		return nil
 	}
 	return clear(ctx, uid, id, agent)
+}
+
+// sessionProject is the project a session was started for, "" for none.
+func sessionProject(s store.TerminalSession) string {
+	if s.ProjectID == nil {
+		return ""
+	}
+	return *s.ProjectID
 }
 
 // startDir is the folder a create starts in, a desk's own included.
@@ -133,7 +150,24 @@ func (b *Broker) createVars(uid int64, p *Peer, request string, in terminalproto
 	if !errors.Is(err, store.ErrRemoteNotFound) {
 		return "", "", err
 	}
-	id, names, err = b.st.VariablesProjectFor(uid, agent, in.ProjectID, startDir(in))
+	return b.varsNow(uid, p, in.ProjectID, startDir(in))
+}
+
+// sessionVars is createVars for a session that is about to be started again, as they are now. given is those, for
+// SessionStartedWithFor once its machine says that it runs with them; until then it may have either.
+func (b *Broker) sessionVars(uid int64, p *Peer, s store.TerminalSession) (id, names string, given []store.ProjectVariable, err error) {
+	if id, names, err = b.varsNow(uid, p, sessionProject(s), s.Dir); err != nil {
+		return "", "", nil, err
+	}
+	if given, err = b.st.SessionStartingWithFor(uid, s.AgentID, s.ID, id, names); err != nil {
+		return "", "", nil, varsUnread(err)
+	}
+	return id, names, given, nil
+}
+
+func (b *Broker) varsNow(uid int64, p *Peer, projectID, dir string) (id, names string, err error) {
+	agent := p.key.agent
+	id, names, err = b.st.VariablesProjectFor(uid, agent, projectID, dir)
 	if err != nil {
 		return "", "", varsUnread(err)
 	}
@@ -169,16 +203,20 @@ func (b *Broker) projectName(uid int64, id string) string {
 	return "its project"
 }
 
-// varsRefusal is the machine's refusal of a start with variables where they are the reason, or nil.
-func (b *Broker) varsRefusal(uid int64, agent string, in terminalproto.Create, code terminalproto.ResultCode, detail string) error {
-	switch {
-	case in.Vars == "":
-	case code == terminalproto.ACPUnavailable && strings.Contains(detail, in.Vars):
-		return &ProjectVarsError{Sentence: strings.ReplaceAll(detail, in.Vars, b.projectName(uid, in.Vars))}
-	// A machine does not give a chat its variables yet, and refuses so. Task 7 of
-	// docs/superpowers/plans/2026-12-31-project-variables.md removes this.
-	case code == terminalproto.LaunchOptionUnsupported && in.Structured:
-		return b.varsTooOld(uid, agent, in.Vars)
+// varsRefusal is the machine's refusal of a start with the variables of the project vars where they are the reason, or nil.
+func (b *Broker) varsRefusal(uid int64, vars string, code terminalproto.ResultCode, detail string) error {
+	if vars == "" || code != terminalproto.ACPUnavailable || !strings.Contains(detail, vars) {
+		return nil
 	}
-	return nil
+	return &ProjectVarsError{Sentence: strings.ReplaceAll(detail, vars, b.projectName(uid, vars))}
+}
+
+// varsNotice is what a machine tells a chat with its project's name for the id, which is all that the machine knows, where
+// it says that the chat could not be given its variables (terminalhost.ProjectVarsError).
+func (b *Broker) varsNotice(uid int64, text string) string {
+	_, after, _ := strings.Cut(text, "the variables of project ")
+	if id, _, ok := strings.Cut(after, ". "); ok && terminalproto.ValidID(id) {
+		return strings.ReplaceAll(text, id, b.projectName(uid, id))
+	}
+	return text
 }

@@ -33,11 +33,12 @@ func (s *Store) migrateProjectVariables() error {
 	if err != nil {
 		return err
 	}
-	// What a session was given, so that one that has an old value can be named once a variable is changed or removed.
+	// What a session was given, so that one that has an old value can be named once a variable is changed or removed. One
+	// started again whose answer was lost may have either value, so it can have two of a name.
 	_, err = s.db.Exec(`CREATE TABLE IF NOT EXISTS session_variables (
 		session_id TEXT NOT NULL REFERENCES terminal_sessions(id) ON DELETE CASCADE,
 		user_id INTEGER NOT NULL, project_id TEXT NOT NULL, name TEXT NOT NULL, set_at INTEGER NOT NULL,
-		PRIMARY KEY(session_id,name))`)
+		PRIMARY KEY(session_id,project_id,name,set_at))`)
 	if err != nil {
 		return err
 	}
@@ -163,6 +164,43 @@ func recordSessionVariables(tx *sql.Tx, uid int64, host, sessionID, projectID, n
 	_, err := tx.Exec(`INSERT INTO session_variables(session_id,user_id,project_id,name,set_at)
 		SELECT ?,user_id,project_id,name,set_at FROM project_variables WHERE user_id=? AND project_id=? AND host=? AND instr(','||?||',',','||name||',')>0`, sessionID, uid, projectID, host, names)
 	return err
+}
+
+// SessionStartingWithFor adds what a session is about to be started again with to what it is recorded as having: until its
+// machine answers, it may have either. SessionStartedWithFor then takes given, which is what was added.
+func (s *Store) SessionStartingWithFor(uid int64, host, sessionID, projectID, names string) (given []ProjectVariable, err error) {
+	if projectID == "" {
+		return nil, nil
+	}
+	all, err := s.projectVariables(`user_id=? AND project_id=? AND host=?`, uid, projectID, host)
+	if err != nil {
+		return nil, err
+	}
+	for _, v := range all {
+		if slices.Contains(strings.Split(names, ","), v.Name) {
+			given = append(given, v)
+		}
+	}
+	return given, s.withTx(func(tx *sql.Tx) error { return addSessionVariables(tx, uid, sessionID, given) })
+}
+
+// SessionStartedWithFor records that a session started again has given and nothing from before.
+func (s *Store) SessionStartedWithFor(uid int64, sessionID string, given []ProjectVariable) error {
+	return s.withTx(func(tx *sql.Tx) error {
+		if _, err := tx.Exec(`DELETE FROM session_variables WHERE session_id=? AND user_id=?`, sessionID, uid); err != nil {
+			return err
+		}
+		return addSessionVariables(tx, uid, sessionID, given)
+	})
+}
+
+func addSessionVariables(tx *sql.Tx, uid int64, sessionID string, given []ProjectVariable) error {
+	for _, v := range given {
+		if _, err := tx.Exec(`INSERT OR IGNORE INTO session_variables(session_id,user_id,project_id,name,set_at) SELECT id,user_id,?,?,? FROM terminal_sessions WHERE id=? AND user_id=?`, v.ProjectID, v.Name, v.SetAt, sessionID, uid); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // SessionHolding is a session that runs with a value its project no longer has.

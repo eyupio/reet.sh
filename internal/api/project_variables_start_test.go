@@ -134,6 +134,86 @@ func TestTheVariablesPageNamesTheSessionsThatHoldAnOldValue(t *testing.T) {
 	}
 }
 
+// A chat, its switch to the agent's terminal and its reconnect each name the variables, and say why where they cannot.
+func TestAChatIsStartedAgainWithItsProjectsVariables(t *testing.T) {
+	f := varsFixture(t)
+	caps := varsCaps()
+	caps.Launch, caps.Tools, caps.ACP, caps.ACPHistory, caps.ACPApproval, caps.ACPModel, caps.SessionMode, caps.ChatReattach = true, []string{"opencode"}, true, true, true, true, true, true
+	f.connect(t, f.agent, caps)
+	logged := captureLog(t)
+	f.put(t, "OWTON_TOKEN")
+	const conversation = "ses_fake000000000000000000000001"
+	f.create = func(terminalproto.Create) terminalproto.Body {
+		return terminalproto.SessionChanged{State: terminalproto.Running, ACPSessionID: conversation}
+	}
+	body, err := json.Marshal(map[string]any{"agentId": f.agent, "requestId": terminalbroker.ID(), "cols": 80, "rows": 24, "title": "Chat", "tool": "opencode", "structured": true, "trust": true, "dir": f.project.Dir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	code, chat, raw := f.do(t, "POST", "/api/v2/terminal/sessions", string(body))
+	if sent := f.created(); code != 200 || len(sent) != 1 || !sent[0].Structured || sent[0].Vars != f.project.ID || sent[0].VarNames != "OWTON_TOKEN" {
+		t.Fatal(code, raw, sent)
+	}
+	id := fmt.Sprint(chat["id"])
+	refuses, removes := true, true
+	f.answering(func(body terminalproto.Body) terminalproto.Body {
+		var vars, names string
+		switch in := body.(type) {
+		case terminalproto.ProjectVars:
+			if !removes {
+				return terminalproto.ProjectVarsResult{Reason: terminalproto.VMMakeTimedOut}
+			}
+			return f.keep(body)
+		case *terminalproto.SessionMode:
+			vars, names = in.Vars, in.VarNames
+		case *terminalproto.ChatReattach:
+			vars, names = in.Vars, in.VarNames
+		}
+		if vars != f.project.ID || names != "OWTON_TOKEN" {
+			t.Errorf("sent %q, %q", vars, names)
+		}
+		if refuses {
+			return terminalproto.Result{Code: terminalproto.ACPUnavailable, Detail: "reet could not give this session the variables of project " + vars + ". Add it again."}
+		}
+		return terminalproto.SessionChanged{State: terminalproto.Running, ACPSessionID: conversation}
+	})
+	refused := "reet could not give this session the variables of project " + f.project.Name + ". Add it again."
+	ask := func(route, body, want string) {
+		t.Helper()
+		code, out, raw := f.do(t, "POST", "/api/v2/terminal/sessions/"+id+route, body)
+		if want == "" && code != 204 || want != "" && (code != 409 || out["code"] != "project_variables" || !strings.Contains(fmt.Sprint(out["error"]), want)) {
+			t.Errorf("%s: %d %s, want %q", route, code, raw, want)
+		}
+	}
+	// One more, still to be deleted there: nothing is started until it is.
+	f.put(t, "OLD")
+	if err := f.st.RemovingProjectVariablesFor(f.uid, f.project.ID, f.agent, "OLD"); err != nil {
+		t.Fatal(err)
+	}
+	removes = false
+	ask("/mode", `{"mode":"terminal"}`, "may still be on studio")
+	removes = true
+	ask("/mode", `{"mode":"terminal"}`, refused)
+	refuses = false
+	ask("/mode", `{"mode":"terminal"}`, "")
+	ask("/mode", `{"mode":"chat","trust":true}`, "")
+	record, err := f.st.RemoteCapabilitiesFor(f.uid, f.agent)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.st.ObserveTerminalStateFor(f.uid, f.agent, id, record.Generation, terminalproto.Lost, nil); err != nil {
+		t.Fatal(err)
+	}
+	refuses = true
+	ask("/reattach", "", refused)
+	refuses = false
+	ask("/reattach", "", "")
+	if f.onMachine(f.project.ID) != 1 {
+		t.Errorf("the machine keeps %d", f.onMachine(f.project.ID))
+	}
+	f.valueNowhere(t, logged.String())
+}
+
 func TestARunSaysWhyAMemberGotNoVariables(t *testing.T) {
 	if sentence := runMemberSentence(store.RunMemberFailed, projectrun.CodeProjectVariables); !strings.Contains(sentence, "variables") {
 		t.Errorf("%q", sentence)

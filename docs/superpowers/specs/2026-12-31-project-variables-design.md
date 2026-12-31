@@ -242,16 +242,16 @@ copied folder is packed and only the boot is left. Neither the VM's record on th
 host nor its disk is given one. A VM started by hand that does not take its variables is shut down again.
 
 **In a fenced VM.** A variable with routes becomes a key with a stand-in and those routes in that VM's proxy only. Its
-hosts are allowed for that VM. A **Real value** variable is handed as it is. A value too short or plain to stand in for is
-refused when it is saved, not at the start. A route here must be a full host name: no IP address, no `*`, no
+hosts are allowed for that VM. A **Real value** variable is handed as it is. A value too short or plain to stand in for
+is refused when it is saved, not at the start. A route here must be a full host name: no IP address, no `*`, no
 `localhost` and no single-label name. The start checks both again, and refuses by name a variable that has neither sites
-nor **Real value**, or a stand-in for which cannot be made. A stand-in is made as a sign-in's is: it is random, is
-another in each VM, and keeps the value's length, kind of characters and, where the value begins like a vendor's tag, up
-to its first 16 characters (`ghp_`, `sk-ant-`). A phrase of small words begins like one too, so its first words can
-show. A project's variable takes the place of a machine sign-in of its name, whose key that VM's proxy is then not
-given.
-At most 4 per variable. **(my call)** A name that resolves to a private address is
-refused when it is dialled, as now. `--project-cap` is not used: it is for hosts with no key, and nothing enforces it yet.
+nor **Real value**, or a stand-in for which cannot be made. A stand-in is random and is another in each VM. It keeps no
+word of the value, which may be a phrase that a person made up. What it shows is a public tag that some tools look for,
+where the value begins with one of a short list (`ghp_`, `sk-ant-`: `publicTags` in `internal/vmegress/fake.go`), the
+value's length, and whether the rest is all hexadecimal. A project's variable takes the place of a machine sign-in of
+its name, whose key that VM's proxy is then not given. At most 4 per variable. **(my call)** A name that resolves to a
+private address is refused when it is dialled, as now. `--project-cap` is not used: it is for hosts with no key, and
+nothing enforces it yet.
 
 **In an unfenced VM** every variable is the real value and routes limit nothing. The page says so beside each variable
 when the machine's VMs are not fenced.
@@ -280,14 +280,18 @@ it is replaced, so one that is removed and added again is a new one, and reaches
 What a removal or a change of sites stops, on a connection that is already open too (kept alive, HTTP/2 or a tunnel):
 
 - The next request, and one that is waiting for its body or would be sent again after a refusal.
-- A body that is still being sent, before its next piece. The site has had the sign-in and what came before.
+- A body that is still being sent, within a quarter of a second, as the file is not read for each piece. It never finishes.
+  The site has had the sign-in and what came before.
 
-What it does not stop: a request whose body is complete and which is on its way, an answer that is still coming, a
+What it does not stop: a request that is already on its way, an answer that is still coming, a
 WebSocket that is already open, as the value went only when it was opened, and other traffic to the variable's sites, which
-stay allowed for that VM until it stops.
+stay allowed for that VM until it stops. A request without a body is last checked before the site is dialled and the TLS
+handshake made, which can take up to 20 seconds. A cookie or token that the site gave in exchange for the value goes on
+working: only the site can end it.
 
-A site that sends the value back in a header has it replaced by the stand-in, as for sign-ins. In a body it is not
-looked for, so a site that shows it there gives it to the guest. That is a limit of the fence for sign-ins too.
+A site that sends the value back in a header has it replaced by the stand-in, as for sign-ins: as it is, percent-escaped or
+in base64. A header that has it in another encoding, and any body, is not changed, so the guest reads it there. A `TRACE`
+request that carries a stand-in is refused, as its answer is the request.
 
 ## Keeping values out of what the controller stores
 
@@ -367,7 +371,9 @@ These go in `SECURITY.md` and, in plain words, beside the feature.
   enrolled with it, so this is written down, not prevented.
 - **Use of a value where it is allowed.** An agent can do whatever the token can do on the sites it is routed to. A
   read-only token is the limit that matters.
-- **Data sent out through an allowed site**, or a site that repeats a sign-in back in its answer.
+- **Data sent out through an allowed site.**
+- **A site that shows the value in the body of its answer** gives it to the agent, in a fenced VM too, and so perhaps to the
+  chat that is stored on the controller. The VM does not know the value, so it cannot hide it.
 - **A backup of the machine's own disk** holds the values.
 - **A value split across two messages** is only partly hidden in chat text: each message is read by itself.
 - **What an agent itself sends to reet**, with a reet connection or token that the person gave it, is not chat text and is

@@ -157,10 +157,11 @@ func (s *Store) ForgetProjectVariableFor(uid int64, projectID, host, name string
 	return err
 }
 
-// recordSessionVariables keeps which of its project's variables a session starts with, and when each was set.
-func recordSessionVariables(tx *sql.Tx, uid int64, host, sessionID, projectID string) error {
+// recordSessionVariables keeps which of its project's variables a session starts with, those in names, and when each was
+// set. One marked as being removed since they were looked up counts: the machine may still give it.
+func recordSessionVariables(tx *sql.Tx, uid int64, host, sessionID, projectID, names string) error {
 	_, err := tx.Exec(`INSERT INTO session_variables(session_id,user_id,project_id,name,set_at)
-		SELECT ?,user_id,project_id,name,set_at FROM project_variables WHERE user_id=? AND project_id=? AND host=? AND removing=0`, sessionID, uid, projectID, host)
+		SELECT ?,user_id,project_id,name,set_at FROM project_variables WHERE user_id=? AND project_id=? AND host=? AND instr(','||?||',',','||name||',')>0`, sessionID, uid, projectID, host, names)
 	return err
 }
 

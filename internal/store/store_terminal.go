@@ -886,7 +886,7 @@ func (s *Store) ReserveTerminalCreateFor(uid int64, agentID, requestID string, g
 			return err
 		}
 		if in.Vars != "" {
-			if err := recordSessionVariables(tx, uid, agentID, t.ID, in.Vars); err != nil {
+			if err := recordSessionVariables(tx, uid, agentID, t.ID, in.Vars, in.VarNames); err != nil {
 				return err
 			}
 		}

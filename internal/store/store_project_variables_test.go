@@ -712,6 +712,13 @@ func TestSessionsHoldingOldVariables(t *testing.T) {
 		t.Fatal(err)
 	}
 	check("a session that ended", "second")
+	// Marked between the start's look at the names and its reservation: the machine may still have given it.
+	remove("NEW")
+	start("late", "NEW,TOKEN")
+	set("LATER", 4)
+	start("not named", "TOKEN")
+	set("LATER", 5)
+	check("one removed as a session starts, and one it was not given", "late", "second")
 	if held, err := s.SessionsHoldingOldVariablesFor(uid+1, p.ID); err != nil || len(held) != 0 {
 		t.Errorf("another account sees %+v, %v", held, err)
 	}

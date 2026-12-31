@@ -55,11 +55,20 @@ func (s *server) registerFolderProjectRoutes(mux *http.ServeMux) {
 	// counts as a write, as a clone's state does.
 	mux.HandleFunc("GET /api/v2/folder-projects/github-repos", s.folderAccess(s.sameOriginRead(s.folderProjectWrite(s.folderProjectGitHubRepos))))
 	mux.HandleFunc("GET /api/v2/folder-projects/{id}", s.folderAccess(s.folderProjectGet))
-	// {part} is "clone" only. It makes a machine run git and counts as a
-	// write, so unlike the other reads it refuses a request from another site.
-	// The pattern is spelled with a wildcard because
+	// {part} is "clone" or "variables". The first makes a machine run git and
+	// counts as a write, so unlike the other reads it refuses a request from
+	// another site. The pattern is spelled with a wildcard because
 	// ".../{id}/clone" and ".../clones/{id}" would both match ".../clones/clone".
-	mux.HandleFunc("GET /api/v2/folder-projects/{id}/{part}", s.folderAccess(s.sameOriginRead(s.folderProjectWrite(s.folderProjectCloneState))))
+	cloneState, variables := s.folderAccess(s.sameOriginRead(s.folderProjectWrite(s.folderProjectCloneState))), s.projectVariablesAccess(s.projectVariables)
+	mux.HandleFunc("GET /api/v2/folder-projects/{id}/{part}", func(w http.ResponseWriter, r *http.Request) {
+		if r.PathValue("part") == "variables" {
+			variables(w, r)
+			return
+		}
+		cloneState(w, r)
+	})
+	mux.HandleFunc("PUT /api/v2/folder-projects/{id}/variables/{name}", s.projectVariablesAccess(s.projectVariableSet))
+	mux.HandleFunc("DELETE /api/v2/folder-projects/{id}/variables/{name}", s.projectVariablesAccess(s.projectVariableRemove))
 	mux.HandleFunc("PATCH /api/v2/folder-projects/{id}", s.folderAccess(s.folderProjectWrite(s.folderProjectUpdate)))
 	// Keep a temporary project (one reet cloned for a start): it becomes an
 	// ordinary project and is never removed by reet.
@@ -724,6 +733,8 @@ func (s *server) folderProjectUpdate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	uid := s.uid(r)
+	// A move leaves the project's variables behind, so it waits for a change to them, from before the project is read.
+	defer s.variableLocks.lock(uid, r.PathValue("id"))()
 	current, err := s.st.FolderProjectFor(uid, r.PathValue("id"))
 	if err != nil {
 		folderRefusal(err, "").write(w)
@@ -752,6 +763,11 @@ func (s *server) folderProjectUpdate(w http.ResponseWriter, r *http.Request) {
 			refuseCopyAway(w, sentence, err)
 			return
 		}
+	}
+	variables, err := s.st.ProjectVariablesFor(uid, current.ID)
+	if err != nil {
+		folderRefusal(err, "").write(w)
+		return
 	}
 	var saved, before store.FolderProject
 	// Not while reet removes it as a temporary project: see temporaryGate.
@@ -785,6 +801,10 @@ func (s *server) folderProjectUpdate(w http.ResponseWriter, r *http.Request) {
 		s.nudgeIssues()
 	}
 	s.event(uid, "ui", "project-update", "", detail)
+	if saved.Host != before.Host {
+		s.auditVariablesRemoved(uid, "ui", before, names, variables)
+		_ = s.settleVariables(uid, saved.ID) // What fails is still owed, and its variables say so.
+	}
 	if saved.Dir != current.Dir || saved.Host != current.Host {
 		s.nudgeFolderRemotes()
 	}
@@ -928,7 +948,10 @@ func (s *server) folderProjectDelete(w http.ResponseWriter, r *http.Request) {
 		// before (an earlier delete reet could not confirm) is not known here.
 		detail["cloned"] = true
 	}
-	err = s.st.DeleteFolderProjectFor(uid, id, expect)
+	left, err := s.removeFolderProject(uid, eventSource(r), p, names, expect)
+	if left {
+		message += " Its variables stay on their machine until reet can delete them there."
+	}
 	if in.DeleteClone && errors.Is(err, store.ErrFolderProjectNotFound) {
 		// Another tab removed the project while the machine deleted the
 		// clone, and recorded that removal: only the clone is recorded here.

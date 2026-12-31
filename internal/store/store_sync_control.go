@@ -403,6 +403,10 @@ func revokeSyncAgentTx(tx *sql.Tx, uid int64, id string) ([]string, error) {
 	if _, err := tx.Exec(`DELETE FROM folder_projects WHERE user_id=? AND host=? AND EXISTS (SELECT 1 FROM sync_agents WHERE id=? AND user_id=? AND parent_id<>'')`, uid, id, id, uid); err != nil {
 		return nil, err
 	}
+	// What it holds of projects' variables is listed no more: it can never be asked to delete them.
+	if _, err := tx.Exec(`DELETE FROM project_variables WHERE user_id=? AND host=?`, uid, id); err != nil {
+		return nil, err
+	}
 	res, err := tx.Exec(`DELETE FROM sync_agents WHERE id=? AND user_id=?`, id, uid)
 	if err != nil {
 		return nil, err

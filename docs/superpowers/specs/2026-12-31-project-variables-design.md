@@ -83,8 +83,8 @@ The machine checks all of this again. The page's own check is only for a quick a
   belongs to someone else, or can be read by group or others, as it does for `agent.json`.
 - It holds names, values, routes, the real-value choice and when each was set. It is not encrypted: a key beside it would
   be readable by the same user, so encryption would promise something it does not give.
-- The controller stores, per project, each variable's name, routes, real-value choice and when it was set. The machine's
-  answer to a save is what it stores. The page reads these, so it works while the machine is away.
+- The controller stores, per project, each variable's name, routes, real-value choice and when it was set. It
+  stores them once the machine has answered that it saved, with its own clock for when, as the answer carries no time. The page reads these, so it works while the machine is away.
 - The project's machine is the one its folder is on. For a project whose own folder is inside a VM, the section says to
   add variables to the project the VM was made from. **(my call)**
 

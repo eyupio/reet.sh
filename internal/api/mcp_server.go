@@ -513,8 +513,13 @@ func (s *server) executeMCPMachines(ctx context.Context, api http.Handler, acces
 		}
 		return nil, fmt.Errorf("That machine has %d open %s. Pass force=true to remove it anyway.", liveSessions, noun)
 	}
-	if _, err = s.mcpDo(ctx, api, access, origin, "DELETE", "/api/v2/machines", url.Values{"host": {host}}, nil); err != nil {
+	done, err := s.mcpDo(ctx, api, access, origin, "DELETE", "/api/v2/machines", url.Values{"host": {host}}, nil)
+	if err != nil {
 		return nil, err
+	}
+	var said struct{ Message string }
+	if json.Unmarshal(done.body.Bytes(), &said) == nil && said.Message != "" {
+		result["message"] = said.Message
 	}
 	s.event(access.User.ID, "mcp", "mcp-call", "", map[string]any{"connection": access.Connection.Name, "tool": name})
 	result["applied"] = true

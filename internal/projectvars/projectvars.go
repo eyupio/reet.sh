@@ -66,7 +66,7 @@ func (s Store) Put(project string, v Variable) error {
 	if !terminalproto.ValidID(project) {
 		return errID
 	}
-	if err := check(v); err != nil {
+	if err := Check(v); err != nil {
 		return err
 	}
 	if err := os.MkdirAll(s.Dir, 0700); err != nil {
@@ -88,7 +88,8 @@ func (s Store) Put(project string, v Variable) error {
 	return s.write(project, append(all, v))
 }
 
-func check(v Variable) error {
+// Check refuses a variable that Put would, whatever is saved already. No error holds the value.
+func Check(v Variable) error {
 	if err := CheckName(v.Name); err != nil {
 		return err
 	}

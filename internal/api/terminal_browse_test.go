@@ -120,7 +120,7 @@ func (f *browseAPI) connect(t *testing.T, agent string, caps terminalproto.Capab
 			reply.Body = terminalproto.Reconcile{Complete: true, Sessions: append([]terminalproto.SessionSnapshot{}, f.alive...)}
 			f.mu.Unlock()
 		case terminalproto.Browse, terminalproto.Branches, terminalproto.BranchPrunePlan, terminalproto.BranchPrune, terminalproto.BaseCheck, terminalproto.Inspect, terminalproto.RepoClone,
-			terminalproto.RepoCloneStatus, terminalproto.RepoCloneRemove, terminalproto.RepoList, terminalproto.RepoIssues, terminalproto.VMEnd, terminalproto.VMMake, terminalproto.VMTemplate, terminalproto.VMLimits, terminalproto.ProjectWork:
+			terminalproto.RepoCloneStatus, terminalproto.RepoCloneRemove, terminalproto.RepoList, terminalproto.RepoIssues, terminalproto.VMEnd, terminalproto.VMMake, terminalproto.VMTemplate, terminalproto.VMLimits, terminalproto.ProjectWork, terminalproto.ProjectVars:
 			f.mu.Lock()
 			f.asked = append(f.asked, op)
 			answer := f.answer

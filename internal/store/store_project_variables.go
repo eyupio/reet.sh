@@ -1,6 +1,7 @@
 package store
 
 import (
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"path"
@@ -65,7 +66,8 @@ func (s *Store) projectVariables(where string, args ...any) ([]ProjectVariable, 
 }
 
 // SaveProjectVariableFor records a variable its machine has saved, in place of that machine's one of the same name,
-// which is no longer being removed. Another machine's stays as it is.
+// which is no longer being removed. Another machine's stays as it is. Where the project has gone or moved since, the
+// machine has still to delete it.
 func (s *Store) SaveProjectVariableFor(uid int64, v ProjectVariable) error {
 	if v.ProjectID == "" || v.Host == "" || v.Name == "" {
 		return errors.New("a project's variable needs its project, machine and name")
@@ -74,16 +76,23 @@ func (s *Store) SaveProjectVariableFor(uid int64, v ProjectVariable) error {
 	if err != nil {
 		return err
 	}
-	_, err = s.db.Exec(`INSERT INTO project_variables(user_id,project_id,host,name,routes,real_value,set_at) VALUES(?,?,?,?,?,?,?)
-		ON CONFLICT(user_id,project_id,host,name) DO UPDATE SET routes=excluded.routes,real_value=excluded.real_value,set_at=excluded.set_at,removing=0`,
+	_, err = s.db.Exec(`INSERT INTO project_variables(user_id,project_id,host,name,routes,real_value,set_at,removing)
+		VALUES(?1,?2,?3,?4,?5,?6,?7,NOT EXISTS(SELECT 1 FROM folder_projects WHERE user_id=?1 AND id=?2 AND host=?3))
+		ON CONFLICT(user_id,project_id,host,name) DO UPDATE SET routes=excluded.routes,real_value=excluded.real_value,set_at=excluded.set_at,removing=excluded.removing`,
 		uid, v.ProjectID, v.Host, v.Name, string(routes), v.Real, v.SetAt)
 	return err
 }
 
 // RemovingProjectVariablesFor marks a project's variable as one that the machine host has to delete. host "" is every
-// machine, and name "" every variable.
+// machine, and name "" every variable. A project's removal, and its move to another machine, mark what they leave there.
 func (s *Store) RemovingProjectVariablesFor(uid int64, projectID, host, name string) error {
-	_, err := s.db.Exec(`UPDATE project_variables SET removing=1 WHERE user_id=?1 AND project_id=?2 AND (?3='' OR host=?3) AND (?4='' OR name=?4)`, uid, projectID, host, name)
+	return removingProjectVariables(s.db, uid, projectID, host, name)
+}
+
+func removingProjectVariables(q interface {
+	Exec(string, ...any) (sql.Result, error)
+}, uid int64, projectID, host, name string) error {
+	_, err := q.Exec(`UPDATE project_variables SET removing=1 WHERE user_id=?1 AND project_id=?2 AND (?3='' OR host=?3) AND (?4='' OR name=?4)`, uid, projectID, host, name)
 	return err
 }
 

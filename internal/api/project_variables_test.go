@@ -1,0 +1,637 @@
+package api
+
+import (
+	"encoding/json"
+	"fmt"
+	"io/fs"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/eyupio/reet.sh/internal/auth"
+	"github.com/eyupio/reet.sh/internal/store"
+	"github.com/eyupio/reet.sh/internal/terminalbroker"
+	"github.com/eyupio/reet.sh/internal/terminalproto"
+)
+
+// varValue is long enough to be stood in for, as a real token is. Whatever is searched is searched for varMarker.
+const (
+	varMarker = "reet-marker-7f3a9c21d4"
+	varValue  = "value-" + varMarker + "-value"
+)
+
+// varsMachine is a machine that keeps variables as the real one does: project, then name, then value.
+type varsMachine struct {
+	*browseAPI
+	project store.FolderProject
+	keptMu  sync.Mutex
+	kept    map[string]map[string]string
+}
+
+func varsCaps() terminalproto.Capabilities {
+	caps := browseCaps()
+	caps.ProjectVars = true
+	return caps
+}
+
+func varsFixture(t *testing.T) *varsMachine {
+	t.Helper()
+	f := &varsMachine{browseAPI: browseAPIFixture(t, varsCaps()), kept: map[string]map[string]string{}}
+	f.srv.s.folderWrites = auth.NewLimiter(1000, time.Minute)
+	f.answering(f.keep)
+	f.project = f.addProject(t, f.agent, "/home/tester/site")
+	return f
+}
+
+func (f *varsMachine) addProject(t *testing.T, host, dir string) store.FolderProject {
+	t.Helper()
+	p, err := f.st.CreateFolderProjectFor(f.uid, store.FolderProject{Host: host, Dir: dir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return p
+}
+
+func (f *varsMachine) keep(body terminalproto.Body) terminalproto.Body {
+	v, ok := body.(terminalproto.ProjectVars)
+	if !ok {
+		return terminalproto.Result{Code: terminalproto.OK}
+	}
+	f.keptMu.Lock()
+	defer f.keptMu.Unlock()
+	switch {
+	case v.Remove && v.Name == "":
+		delete(f.kept, v.Project)
+	case v.Remove:
+		delete(f.kept[v.Project], v.Name)
+	default:
+		if f.kept[v.Project] == nil {
+			f.kept[v.Project] = map[string]string{}
+		}
+		f.kept[v.Project][v.Name] = v.Value
+	}
+	return terminalproto.ProjectVarsResult{}
+}
+
+func (f *varsMachine) onMachine(project string) int {
+	f.keptMu.Lock()
+	defer f.keptMu.Unlock()
+	return len(f.kept[project])
+}
+
+// asks is how many variable messages the machine was sent.
+func (f *varsMachine) asks() (n int) {
+	for _, body := range f.sentRequests() {
+		if _, ok := body.(terminalproto.ProjectVars); ok {
+			n++
+		}
+	}
+	return n
+}
+
+func (f *varsMachine) do(t *testing.T, method, path, body string, headers ...string) (int, map[string]any, string) {
+	t.Helper()
+	r := httptest.NewRequest(method, path, strings.NewReader(body))
+	r.Header.Set("Content-Type", "application/json")
+	r.Header.Set("Origin", "https://reet.example")
+	r.AddCookie(&http.Cookie{Name: sessionCookie, Value: f.cookie})
+	for i := 0; i+1 < len(headers); i += 2 {
+		r.Header.Set(headers[i], headers[i+1])
+	}
+	w := httptest.NewRecorder()
+	f.srv.ServeHTTP(w, r)
+	out := map[string]any{}
+	_ = json.Unmarshal(w.Body.Bytes(), &out)
+	if w.Code == 200 && strings.Contains(path, "/variables") && w.Header().Get("Cache-Control") != "no-store" {
+		t.Fatal("a project's variables may be cached")
+	}
+	return w.Code, out, w.Body.String()
+}
+
+func (f *varsMachine) path(name string) string {
+	path := "/api/v2/folder-projects/" + f.project.ID + "/variables"
+	if name != "" {
+		path += "/" + name
+	}
+	return path
+}
+
+const routedBody = `{"value":"` + varValue + `","routes":["owton.io"],"real":false}`
+
+func (f *varsMachine) put(t *testing.T, name string) {
+	t.Helper()
+	if code, _, raw := f.do(t, "PUT", f.path(name), routedBody); code != 200 {
+		t.Fatal("put", name, code, raw)
+	}
+}
+
+func (f *varsMachine) disconnect(t *testing.T) {
+	t.Helper()
+	f.peers[f.agent].Close()
+	<-f.peers[f.agent].Done()
+}
+
+func (f *varsMachine) rows(t *testing.T) []store.ProjectVariable {
+	t.Helper()
+	rows, err := f.st.ProjectVariablesFor(f.uid, f.project.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return rows
+}
+
+func (f *varsMachine) removing(t *testing.T, what string, names ...string) {
+	t.Helper()
+	var got []string
+	for _, v := range f.rows(t) {
+		if !v.Removing {
+			t.Errorf("%s: %s is not marked for removal", what, v.Name)
+		}
+		got = append(got, v.Name)
+	}
+	if !slices.Equal(got, names) {
+		t.Errorf("%s: being removed %v, want %v", what, got, names)
+	}
+}
+
+func eventually(t *testing.T, what string, ok func() bool) {
+	t.Helper()
+	for end := time.Now().Add(5 * time.Second); !ok(); time.Sleep(5 * time.Millisecond) {
+		if time.Now().After(end) {
+			t.Fatal("not in time:", what)
+		}
+	}
+}
+
+func TestProjectVariableRoutesTakeOnlyTheOwnersBrowser(t *testing.T) {
+	f := varsFixture(t)
+	f.put(t, "OWTON_TOKEN")
+	soon := time.Now().Add(time.Hour).UnixMilli()
+	mcp, session := "reet_mcp_"+terminalbroker.ID(), terminalproto.SessionMCPTokenPrefix+terminalbroker.ID()
+	if _, err := f.st.CreateMCPConnection(f.uid, "Desk", "write", auth.HashToken(mcp), soon); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.st.CreateMCPConnectionOfKind(f.uid, store.MCPSessionKind, "Stage", "read", auth.HashToken(session), soon); err != nil {
+		t.Fatal(err)
+	}
+	stranger, err := f.st.CreateUser("other@example.test", "Other", "member", "hash")
+	if err != nil {
+		t.Fatal(err)
+	}
+	viewer, err := f.st.CreateUser("viewer@example.test", "Viewer", "viewer", "hash")
+	if err != nil {
+		t.Fatal(err)
+	}
+	owner, sent := f.cookie, f.asks()
+	for _, route := range [][3]string{{"GET", f.path(""), ""}, {"PUT", f.path("OWTON_TOKEN"), routedBody}, {"DELETE", f.path("OWTON_TOKEN"), ""}} {
+		for _, tc := range []struct {
+			what, cookie string
+			want         []int
+			headers      []string
+		}{
+			{"an API token", owner, []int{403}, []string{"Authorization", "Bearer fixture-owner"}},
+			{"an API token in reet's header", owner, []int{403}, []string{"X-Reet-Token", "fixture-owner"}},
+			{"an API token alone", "", []int{401, 403}, []string{"Authorization", "Bearer fixture-owner"}},
+			{"an MCP token", owner, []int{401, 403}, []string{"Authorization", "Bearer " + mcp}},
+			{"an MCP token alone", "", []int{401, 403}, []string{"Authorization", "Bearer " + mcp}},
+			{"a session token", owner, []int{401, 403}, []string{"Authorization", "Bearer " + session}},
+			{"a session token alone", "", []int{401, 403}, []string{"Authorization", "Bearer " + session}},
+			{"nobody", "", []int{401}, nil},
+			{"another account", terminalLogin(t, f.st, stranger.ID), []int{404}, nil},
+			{"a read-only account", terminalLogin(t, f.st, viewer.ID), []int{403}, nil},
+			{"another origin", owner, []int{403}, []string{"Origin", "https://elsewhere.example"}},
+			{"another site", owner, []int{403}, []string{"Sec-Fetch-Site", "cross-site"}},
+		} {
+			f.cookie = tc.cookie
+			code, _, raw := f.do(t, route[0], route[1], route[2], tc.headers...)
+			if !slices.Contains(tc.want, code) || strings.Contains(raw, "OWTON_TOKEN") {
+				t.Errorf("%s %s: %d %s", tc.what, route[0], code, raw)
+			}
+		}
+	}
+	f.cookie = owner
+	if f.asks() != sent {
+		t.Error("a refused request reached the machine")
+	}
+	if rows := f.rows(t); len(rows) != 1 || rows[0].Removing {
+		t.Errorf("a refused request changed %+v", rows)
+	}
+	f.srv.s.folderWrites = auth.NewLimiter(1, time.Minute)
+	if code, _, raw := f.do(t, "GET", f.path(""), ""); code != 200 {
+		t.Fatal("the owner", code, raw)
+	}
+	if code, out, _ := f.do(t, "PUT", f.path("OWTON_TOKEN"), routedBody); code != 429 || out["code"] != "project_rate_limited" {
+		t.Error("past the write limit", code, out)
+	}
+	f.srv.s.authMode = AuthToken
+	if code, _, _ := f.do(t, "GET", f.path(""), "", "Authorization", "Bearer fixture-owner"); code == 200 {
+		t.Error("listed without accounts")
+	}
+}
+
+func TestSavingAProjectVariableKeepsItsNameAndNeverItsValue(t *testing.T) {
+	f := varsFixture(t)
+	logged := captureLog(t)
+	before := time.Now().UnixMilli()
+	code, out, raw := f.do(t, "PUT", f.path("OWTON_TOKEN"), routedBody)
+	if code != 200 || out["state"] != "ready" || out["reason"] != "" || len(out["heldBy"].([]any)) != 0 {
+		t.Fatal(code, raw)
+	}
+	listed := out["variables"].([]any)[0].(map[string]any)
+	if at := int64(listed["setAt"].(float64)); at < before || at > time.Now().UnixMilli() {
+		t.Error("setAt", at)
+	}
+	delete(listed, "setAt")
+	if got := fmt.Sprint(listed); got != "map[name:OWTON_TOKEN real:false removing:false routes:[owton.io]]" {
+		t.Error("listed", got)
+	}
+	if code, _, raw := f.do(t, "PUT", f.path("DATABASE_URL"), `{"value":"`+varMarker+`-db","real":true}`); code != 200 || !strings.Contains(raw, `"routes":[]`) {
+		t.Error("a real value", code, raw)
+	}
+	sent := f.sentRequests()
+	if len(sent) != 2 || sent[0].(terminalproto.ProjectVars).Value != varValue || sent[0].(terminalproto.ProjectVars).Project != f.project.ID {
+		t.Fatalf("sent %v", sent)
+	}
+
+	// Refused before anything is sent, or by the machine: nothing is stored.
+	for name, tc := range map[string]struct{ name, body, code, says string }{
+		"a refused name":    {"GH_TOKEN", routedBody, "invalid_name", "GH_TOKEN"},
+		"no name":           {"TOKEN=" + varMarker, routedBody, "invalid_name", "capital letters"},
+		"a refused site":    {"OTHER", `{"value":"` + varMarker + `","routes":["localhost"]}`, "invalid_routes", "full host name"},
+		"no site":           {"OTHER", `{"value":"` + varMarker + `"}`, "invalid_routes", "Real value"},
+		"a long site":       {"OTHER", `{"value":"` + varValue + `","routes":["owton.io/` + strings.Repeat("a", 600) + `"]}`, "invalid_routes", "512"},
+		"both":              {"OTHER", `{"value":"` + varMarker + `","routes":["owton.io"],"real":true}`, "invalid_routes", "not both"},
+		"two lines":         {"OTHER", `{"value":"` + varMarker + `\n","real":true}`, "invalid_value", "one line"},
+		"too plain":         {"OTHER", `{"value":"a","routes":["owton.io"]}`, "invalid_value", "Real value"},
+		"not JSON":          {"OTHER", varMarker, "invalid_request", ""},
+		"value not text":    {"OTHER", `{"value":["` + varMarker + `"],"real":true}`, "invalid_request", ""},
+		"an unknown field":  {"OTHER", `{"` + varMarker + `":1}`, "invalid_request", ""},
+		"far too much text": {"OTHER", `{"value":"` + strings.Repeat(varMarker, 5000) + `","real":true}`, "too_large", ""},
+	} {
+		code, out, raw := f.do(t, "PUT", f.path(tc.name), tc.body)
+		if code < 400 || code >= 500 || out["code"] != tc.code || !strings.Contains(raw, tc.says) || strings.Contains(raw, varMarker) {
+			t.Errorf("%s: %d %s", name, code, raw)
+		}
+	}
+	if f.asks() != 2 {
+		t.Error("a change that breaks the rules reached the machine")
+	}
+	f.answering(func(terminalproto.Body) terminalproto.Body {
+		return terminalproto.ProjectVarsResult{Reason: terminalproto.VMMakeFailed, Detail: "A project holds at most 16 variables."}
+	})
+	if code, out, _ := f.do(t, "PUT", f.path("OTHER"), routedBody); code != 422 || out["code"] != "variable_refused" || out["error"] != "A project holds at most 16 variables." {
+		t.Error("the machine's refusal", code, out)
+	}
+	if rows := f.rows(t); len(rows) != 2 {
+		t.Errorf("stored %+v", rows)
+	}
+
+	stored := ""
+	if err := filepath.WalkDir(f.dir, func(path string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return err
+		}
+		data, err := os.ReadFile(path)
+		stored += string(data)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(stored, "OWTON_TOKEN") {
+		t.Fatal("the database's files were not read")
+	}
+	events, err := f.st.ListEvents(0, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(fmt.Sprint(events), "project-variable-set") || !strings.Contains(fmt.Sprint(events), "owton.io") {
+		t.Error("no event names the variable and its site", events)
+	}
+	if !strings.Contains(logged.String(), "method=PUT") {
+		t.Fatal("the request log was not captured")
+	}
+	for what, text := range map[string]string{"the database": stored, "an event": fmt.Sprint(events), "the log": logged.String()} {
+		if strings.Contains(text, varMarker) {
+			t.Error("the value is in", what)
+		}
+	}
+}
+
+func TestAProjectVariableRequestNeverPrintsItsValue(t *testing.T) {
+	var in projectVariableInput
+	if err := json.Unmarshal([]byte(routedBody), &in); err != nil || string(in.Value) != varValue {
+		t.Fatal("not read", err)
+	}
+	data, err := json.Marshal(in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	printed := string(data)
+	for _, verb := range []string{"%v", "%+v", "%#v", "%s", "%q", "%d", "%x"} {
+		printed += fmt.Sprintf(verb, in) + fmt.Sprintf(verb, &in)
+	}
+	var logged strings.Builder
+	slog.New(slog.NewTextHandler(&logged, nil)).Info("in", "in", in)
+	slog.New(slog.NewJSONHandler(&logged, nil)).Info("in", "in", in, "value", in.Value)
+	if printed += logged.String(); strings.Contains(printed, varMarker) || strings.Contains(printed, fmt.Sprintf("%x", varMarker)) {
+		t.Error(printed)
+	}
+}
+
+func TestALostAnswerToASaveIsSaidAndSavingAgainWorks(t *testing.T) {
+	f := varsFixture(t)
+	ordinary := terminalbroker.ProjectVarsCallTimeout
+	terminalbroker.ProjectVarsCallTimeout = 100 * time.Millisecond
+	t.Cleanup(func() { terminalbroker.ProjectVarsCallTimeout = ordinary })
+	f.answering(func(terminalproto.Body) terminalproto.Body { return nil })
+	code, out, raw := f.do(t, "PUT", f.path("OWTON_TOKEN"), routedBody)
+	if code != 504 || out["code"] != "variable_unknown" || !strings.Contains(raw, "not known") || !strings.Contains(raw, "safe") || strings.Contains(raw, varMarker) {
+		t.Fatal(code, raw)
+	}
+	if rows := f.rows(t); len(rows) != 0 {
+		t.Fatalf("stored %+v", rows)
+	}
+	terminalbroker.ProjectVarsCallTimeout = ordinary
+	f.answering(f.keep)
+	f.put(t, "OWTON_TOKEN")
+	if rows := f.rows(t); len(rows) != 1 || rows[0].Removing {
+		t.Fatalf("saved again: %+v", rows)
+	}
+}
+
+func TestRemovingAProjectVariable(t *testing.T) {
+	f := varsFixture(t)
+	f.put(t, "OWTON_TOKEN")
+	f.put(t, "SECOND")
+	code, out, raw := f.do(t, "DELETE", f.path("OWTON_TOKEN"), "")
+	if code != 200 || len(out["variables"].([]any)) != 1 || out["message"] != nil || f.onMachine(f.project.ID) != 1 {
+		t.Fatal("connected", code, raw)
+	}
+	if code, out, _ := f.do(t, "DELETE", f.path("OWTON_TOKEN"), ""); code != 404 || out["code"] != "variable_not_found" {
+		t.Error("one that is not there", code, out)
+	}
+
+	f.disconnect(t)
+	code, out, raw = f.do(t, "DELETE", f.path("SECOND"), "")
+	if code != 200 || out["state"] != "offline" || out["variables"].([]any)[0].(map[string]any)["removing"] != true || !strings.Contains(fmt.Sprint(out["message"]), "studio") {
+		t.Fatal("offline", code, raw)
+	}
+	f.removing(t, "offline", "SECOND")
+	f.connect(t, f.agent, varsCaps())
+	eventually(t, "the removal is sent as the machine connects", func() bool { return len(f.rows(t)) == 0 })
+	if f.onMachine(f.project.ID) != 0 {
+		t.Error("the machine still has it")
+	}
+
+	// A removal whose answer is lost is still owed, and a later look for what is owed sends it.
+	f.put(t, "THIRD")
+	ordinary := terminalbroker.ProjectVarsCallTimeout
+	terminalbroker.ProjectVarsCallTimeout = 100 * time.Millisecond
+	t.Cleanup(func() { terminalbroker.ProjectVarsCallTimeout = ordinary })
+	f.answering(func(terminalproto.Body) terminalproto.Body { return nil })
+	if code, _, raw := f.do(t, "DELETE", f.path("THIRD"), ""); code != 200 {
+		t.Fatal("no answer", code, raw)
+	}
+	f.removing(t, "no answer", "THIRD")
+	if err := f.srv.s.sendVariableRemovals(t.Context(), f.uid, f.project.ID, f.agent); err == nil {
+		t.Error("a removal that failed was called done")
+	}
+	terminalbroker.ProjectVarsCallTimeout = ordinary
+	f.answering(f.keep)
+	if err := f.srv.s.sendVariableRemovals(t.Context(), f.uid, f.project.ID, f.agent); err != nil || len(f.rows(t)) != 0 {
+		t.Errorf("sent again: %v %+v", err, f.rows(t))
+	}
+	asked := f.asks()
+	if err := f.srv.s.sendVariableRemovals(t.Context(), f.uid, f.project.ID, f.agent); err != nil || f.asks() != asked {
+		t.Error("nothing owed, and the machine was asked", err)
+	}
+}
+
+func TestVariablesOfAProjectThatGoesOrMoves(t *testing.T) {
+	remove := func(t *testing.T, f *varsMachine) {
+		t.Helper()
+		code, out, raw := f.do(t, "DELETE", "/api/v2/folder-projects/"+f.project.ID, "")
+		if code != 200 || strings.Contains(fmt.Sprint(out["message"]), "variables") != (len(f.rows(t)) > 0) {
+			t.Fatal("remove the project", code, raw)
+		}
+	}
+	move := func(t *testing.T, f *varsMachine) {
+		t.Helper()
+		other := f.addMachine(t, "laptop", varsCaps())
+		if code, _, raw := f.do(t, "PATCH", "/api/v2/folder-projects/"+f.project.ID, `{"host":"`+other+`"}`); code != 200 {
+			t.Fatal("move the project", code, raw)
+		}
+	}
+	for name, change := range map[string]func(*testing.T, *varsMachine){"removed": remove, "moved": move} {
+		t.Run(name, func(t *testing.T) {
+			f := varsFixture(t)
+			f.put(t, "OWTON_TOKEN")
+			change(t, f)
+			if len(f.rows(t)) != 0 || f.onMachine(f.project.ID) != 0 {
+				t.Errorf("connected: left %+v", f.rows(t))
+			}
+		})
+		t.Run(name+" while the machine is away", func(t *testing.T) {
+			f := varsFixture(t)
+			f.put(t, "OWTON_TOKEN")
+			f.put(t, "SECOND")
+			f.disconnect(t)
+			change(t, f)
+			f.removing(t, name, "OWTON_TOKEN", "SECOND")
+			f.connect(t, f.agent, varsCaps())
+			eventually(t, "the removals are sent as the machine connects", func() bool { return len(f.rows(t)) == 0 })
+			if f.onMachine(f.project.ID) != 0 {
+				t.Error("the machine still has them")
+			}
+			events, _ := f.st.ListEvents(0, "")
+			if got := strings.Count(fmt.Sprint(events), "project-variable-remove"); got != 2 {
+				t.Errorf("%d events of a variable's removal, want 2", got)
+			}
+		})
+	}
+	t.Run("moved within the machine", func(t *testing.T) {
+		f := varsFixture(t)
+		f.put(t, "OWTON_TOKEN")
+		if code, _, raw := f.do(t, "PATCH", "/api/v2/folder-projects/"+f.project.ID, `{"dir":"/home/tester/elsewhere"}`); code != 200 {
+			t.Fatal(code, raw)
+		}
+		if rows := f.rows(t); len(rows) != 1 || rows[0].Removing || f.asks() != 1 {
+			t.Errorf("lost its variables: %+v", rows)
+		}
+	})
+}
+
+// The old machine's removal of a name must not hide, or be taken for, the one saved where the project is now.
+func TestAVariableSavedWhereTheProjectMovedTo(t *testing.T) {
+	f := varsFixture(t)
+	f.put(t, "OWTON_TOKEN")
+	f.put(t, "SECOND")
+	f.disconnect(t)
+	other := f.addMachine(t, "laptop", varsCaps())
+	if code, _, raw := f.do(t, "PATCH", "/api/v2/folder-projects/"+f.project.ID, `{"host":"`+other+`"}`); code != 200 {
+		t.Fatal(code, raw)
+	}
+	f.put(t, "OWTON_TOKEN")
+	_, out, raw := f.do(t, "GET", f.path(""), "")
+	list := out["variables"].([]any)
+	if len(list) != 2 || list[0].(map[string]any)["removing"] != false || list[1].(map[string]any)["removing"] != true {
+		t.Error("listed", raw)
+	}
+	if code, _, raw := f.do(t, "DELETE", f.path("OWTON_TOKEN"), ""); code != 200 {
+		t.Fatal(code, raw)
+	}
+	f.removing(t, "still owed by the old machine", "OWTON_TOKEN", "SECOND")
+}
+
+func TestRemovingAMachineRemovesItsProjectsVariables(t *testing.T) {
+	for name, remove := range map[string]func(*testing.T, *varsMachine) (int, map[string]any, string){
+		"removed": func(t *testing.T, f *varsMachine) (int, map[string]any, string) {
+			return f.do(t, "DELETE", "/api/v2/machines?host=studio", "")
+		},
+		"revoked": func(t *testing.T, f *varsMachine) (int, map[string]any, string) {
+			return f.do(t, "PATCH", "/api/v2/sync/agents", `{"id":"`+f.agent+`","action":"revoke"}`)
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := varsFixture(t)
+			f.put(t, "OWTON_TOKEN")
+			code, out, raw := remove(t, f)
+			if code != 200 || out["message"] != nil || f.onMachine(f.project.ID) != 0 || len(f.rows(t)) != 0 {
+				t.Fatal("connected", code, raw)
+			}
+		})
+		t.Run(name+" while it is away", func(t *testing.T) {
+			f := varsFixture(t)
+			f.put(t, "OWTON_TOKEN")
+			f.disconnect(t)
+			code, out, raw := remove(t, f)
+			if code != 200 || !strings.Contains(fmt.Sprint(out["message"]), "reet agent vars clear") {
+				t.Fatal("away", code, raw)
+			}
+			// It can never be asked again, so nothing is left waiting for it.
+			if rows := f.rows(t); len(rows) != 0 {
+				t.Errorf("left %+v", rows)
+			}
+		})
+		t.Run(name+" with no variables", func(t *testing.T) {
+			f := varsFixture(t)
+			f.disconnect(t)
+			if code, out, raw := remove(t, f); code != 200 || out["message"] != nil {
+				t.Error(code, raw)
+			}
+		})
+	}
+}
+
+func TestProjectVariablesSayWhyTheyCannotBeChanged(t *testing.T) {
+	f := varsFixture(t)
+	f.put(t, "OWTON_TOKEN")
+	check := func(state, code, says string) {
+		t.Helper()
+		sent := f.asks()
+		status, out, raw := f.do(t, "GET", f.path(""), "")
+		if status != 200 || out["state"] != state || !strings.Contains(fmt.Sprint(out["reason"]), says) {
+			t.Errorf("%s: listed %d %s", state, status, raw)
+		}
+		status, out, raw = f.do(t, "PUT", f.path("OWTON_TOKEN"), routedBody)
+		if status != 409 || out["code"] != code || !strings.Contains(raw, says) {
+			t.Errorf("%s: saved %d %s", state, status, raw)
+		}
+		if f.asks() != sent {
+			t.Errorf("%s: the machine was asked", state)
+		}
+	}
+	f.peers[f.agent].Capabilities(false)
+	check("off", "terminal_off", "terminal access")
+	f.disconnect(t)
+	check("offline", "machine_offline", "studio")
+	f.connect(t, f.agent, browseCaps())
+	check("old", "project_variables_unsupported", "Update reet on studio")
+	f.disconnect(t)
+	locked := varsCaps()
+	locked.Locked, locked.Readiness = true, terminalproto.DisabledLocally
+	f.connect(t, f.agent, locked)
+	f.peers[f.agent].Capabilities(false)
+	check("locked", "machine_locked", "locked")
+
+	f.browseAPI = vmDestroyFixture(t, varsCaps())
+	vm := f.addVM(t, f.agent, "vm-1")
+	f.project = f.addProject(t, vm.ID, "/home/reet/site")
+	check("vm", "variables_in_vm", "the project the microVM was made from")
+}
+
+// The machine's own refusals, given after it was asked.
+func TestAMachineThatRefusesAVariable(t *testing.T) {
+	f := varsFixture(t)
+	for code, answer := range map[string]terminalproto.Body{
+		"machine_locked": terminalproto.Result{Code: terminalproto.Locked}, "terminal_off": terminalproto.ProjectVarsResult{Reason: terminalproto.VMMakeDenied},
+		"machine_busy": terminalproto.ProjectVarsResult{Reason: terminalproto.VMMakeBusy},
+	} {
+		f.answering(func(terminalproto.Body) terminalproto.Body { return answer })
+		if status, out, raw := f.do(t, "PUT", f.path("OWTON_TOKEN"), routedBody); status != 409 || out["code"] != code {
+			t.Errorf("%s: %d %s", code, status, raw)
+		}
+	}
+	if rows := f.rows(t); len(rows) != 0 {
+		t.Errorf("stored %+v", rows)
+	}
+}
+
+// While a project's machine is slow to answer one change, the project's other changes wait and other projects' do not.
+func TestAProjectsVariableChangesAreMadeOneAtATime(t *testing.T) {
+	for name, next := range map[string]func(*testing.T, *varsMachine) (int, map[string]any, string){
+		"removed": func(t *testing.T, f *varsMachine) (int, map[string]any, string) {
+			return f.do(t, "DELETE", f.path("OWTON_TOKEN"), "")
+		},
+		"its project removed": func(t *testing.T, f *varsMachine) (int, map[string]any, string) {
+			return f.do(t, "DELETE", "/api/v2/folder-projects/"+f.project.ID, "")
+		},
+		"its machine removed": func(t *testing.T, f *varsMachine) (int, map[string]any, string) {
+			return f.do(t, "DELETE", "/api/v2/machines?host=studio", "")
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := varsFixture(t)
+			asked, answer := make(chan struct{}), make(chan struct{})
+			var once sync.Once
+			slow := f.project.ID
+			f.answering(func(body terminalproto.Body) terminalproto.Body {
+				if v, ok := body.(terminalproto.ProjectVars); ok && v.Project == slow {
+					once.Do(func() { close(asked); <-answer })
+				}
+				return f.keep(body)
+			})
+			saved, removed := make(chan int, 1), make(chan int, 1)
+			go func() { code, _, _ := f.do(t, "PUT", f.path("OWTON_TOKEN"), routedBody); saved <- code }()
+			select {
+			case <-asked:
+			case code := <-saved:
+				t.Fatal("the machine was not asked", code)
+			}
+			other := f.addProject(t, f.agent, "/home/tester/other")
+			if code, _, raw := f.do(t, "PUT", "/api/v2/folder-projects/"+other.ID+"/variables/OTHER", routedBody); code != 200 {
+				t.Error("another project was refused", code, raw)
+			}
+			go func() { code, _, _ := next(t, f); removed <- code }()
+			select {
+			case code := <-removed:
+				t.Error("it did not wait for the save", code)
+			case <-time.After(100 * time.Millisecond):
+			}
+			close(answer)
+			if a, b := <-saved, <-removed; a != 200 || b != 200 {
+				t.Fatal("saved", a, "then", b)
+			}
+			if rows := f.rows(t); len(rows) != 0 || f.onMachine(slow) != 0 {
+				t.Errorf("left %+v, and %d on the machine", rows, f.onMachine(slow))
+			}
+		})
+	}
+}

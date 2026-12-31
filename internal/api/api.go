@@ -149,6 +149,8 @@ type server struct {
 	// Folder-project writes per account (folder_projects.go).
 	folderWritesMu sync.Mutex
 	folderWrites   *auth.Limiter
+	// One change at a time to each project's variables (project_variables.go).
+	variableLocks projectLocks
 	// Clones of GitHub repositories that become projects (folder_projects_github.go).
 	clones repoClones
 	// The server's own starts of agent sessions (session_starts.go).
@@ -556,8 +558,12 @@ func (s *server) logRequests(next http.Handler) http.Handler {
 		case r.Header.Get("X-Reet-Source") == "scan":
 			source = "scan"
 		}
+		path := r.URL.Path
+		if project, _, found := strings.Cut(path, "/variables/"); found {
+			path = project + "/variables/..." // A value typed as a variable's name would be in it.
+		}
 		log.Printf("request method=%s path=%q status=%d duration=%s source=%s",
-			r.Method, r.URL.Path, status, time.Since(start).Round(time.Millisecond), source)
+			r.Method, path, status, time.Since(start).Round(time.Millisecond), source)
 	})
 }
 

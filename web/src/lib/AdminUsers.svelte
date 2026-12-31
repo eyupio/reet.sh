@@ -6,6 +6,7 @@
   import { createInvite, deleteAdminUser, listAdminUsers, resetUserPassword, revokeUserTokens, transferOwner, updateAdminUser, type UserMeta } from './api'
   import ConfirmDialog from './ConfirmDialog.svelte'
   import CopyButton from './CopyButton.svelte'
+  import Sentence from './Sentence.svelte'
   import { elapsed } from './time'
 
   let { role = 'owner', currentEmail = '', onerror }: { role?: string; currentEmail?: string; onerror?: (e: unknown) => void } = $props()
@@ -27,6 +28,7 @@
   let resetPassword = $state('')
   let resetNotice = $state('')
   let resetName = $state('')
+  let deleteNotice = $state('')
   let busyID = $state(0)
   let confirmAction = $state<{ kind: 'delete' | 'transfer' | 'disable' | 'reset' | 'revoke'; user: UserMeta } | null>(null)
   const confirmText = {
@@ -161,7 +163,7 @@
     if (action.kind === 'revoke') return void revokeTokensFor(action.user)
     try {
       if (action.kind === 'delete') {
-        await deleteAdminUser(action.user.id)
+        deleteNotice = await deleteAdminUser(action.user.id)
         await loadUsers()
       } else {
         users = (await transferOwner(action.user.id)).users
@@ -221,6 +223,7 @@
   {/if}
 </section>
 
+{#if deleteNotice}<p class="muted" role="status"><Sentence text={`Account deleted. ${deleteNotice}`} /></p>{/if}
 {#if usersError}<p class="error" role="alert">{usersError} <button type="button" class="btn quiet" onclick={loadUsers}>Try again</button></p>{/if}
 <CollectionPanel label="Users" count={userCountLabel}>
   {#snippet actions()}

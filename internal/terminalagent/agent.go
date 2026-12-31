@@ -283,6 +283,8 @@ func (c *agentConn) dispatch(callCtx context.Context, msg terminalproto.Message)
 		return r.handleVMTemplate()
 	case *terminalproto.VMLimits:
 		return r.handleVMLimits(op)
+	case *terminalproto.ProjectVars:
+		return r.handleProjectVars(op)
 	case *terminalproto.RepoList:
 		return r.handleRepoList()
 	case *terminalproto.RepoIssues:
@@ -482,6 +484,9 @@ func bodyFeatureError(body terminalproto.Body, features terminalproto.FeatureSet
 		if b.Desk != (terminalproto.DeskRef{}) && !has(terminalproto.DeskShellFeature) {
 			return terminalproto.ErrInvalid
 		}
+		if b.Vars != "" && !has(terminalproto.ProjectVarsFeature) {
+			return terminalproto.ErrInvalid
+		}
 	case *terminalproto.SessionMode:
 		if !has(terminalproto.SessionModeFeature) {
 			return terminalproto.ErrInvalid
@@ -553,7 +558,7 @@ func bodyFeatureError(body terminalproto.Body, features terminalproto.FeatureSet
 			return terminalproto.ErrInvalid
 		}
 	case *terminalproto.VMMake:
-		if !has(terminalproto.VMMakeFeature) || b.Again && !has(terminalproto.VMAgainFeature) || b.Copy != nil && !has(terminalproto.VMCopyFeature) {
+		if !has(terminalproto.VMMakeFeature) || b.Again && !has(terminalproto.VMAgainFeature) || b.Copy != nil && !has(terminalproto.VMCopyFeature) || b.Project != "" && !has(terminalproto.ProjectVarsFeature) {
 			return terminalproto.ErrInvalid
 		}
 	case *terminalproto.VMEnd:
@@ -566,6 +571,10 @@ func bodyFeatureError(body terminalproto.Body, features terminalproto.FeatureSet
 		}
 	case *terminalproto.VMLimits:
 		if !has(terminalproto.VMLimitsFeature) {
+			return terminalproto.ErrInvalid
+		}
+	case *terminalproto.ProjectVars:
+		if !has(terminalproto.ProjectVarsFeature) {
 			return terminalproto.ErrInvalid
 		}
 	case *terminalproto.ProjectWork:

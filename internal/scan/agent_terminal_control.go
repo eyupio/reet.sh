@@ -11,6 +11,7 @@ import (
 
 	"github.com/eyupio/reet.sh/internal/acpagent"
 	"github.com/eyupio/reet.sh/internal/agenthealth"
+	"github.com/eyupio/reet.sh/internal/projectvars"
 	"github.com/eyupio/reet.sh/internal/setup"
 	"github.com/eyupio/reet.sh/internal/terminalagent"
 	"github.com/eyupio/reet.sh/internal/terminalhost"
@@ -41,7 +42,7 @@ func terminalControl(ctx context.Context, config string, c agentConfig, version 
 			return errors.New("terminal access disabled locally")
 		}
 		return nil
-	}, BrowseConsent: func() error { return browseConsent(config, c) }, ClipboardConsent: func() error { return clipboardConsent(config, c) }, UploadConsent: func() error { return uploadConsent(config, c) }, ModelsConsent: func() error { return modelsConsent(config, c) }, Locked: lockedNow(config), ApplyConsent: func() error { return applyConsent(config, c) }, MakeVM: vmMake(config, version), EndVM: vmEnd(config), RebuildVMTemplate: vmRebuildTemplate(config), SetVMLimits: vmChangeLimits(config), ProjectWork: func(ctx context.Context, w terminalproto.ProjectWork) terminalproto.ProjectWorkResult {
+	}, BrowseConsent: func() error { return browseConsent(config, c) }, ClipboardConsent: func() error { return clipboardConsent(config, c) }, UploadConsent: func() error { return uploadConsent(config, c) }, ModelsConsent: func() error { return modelsConsent(config, c) }, Locked: lockedNow(config), ApplyConsent: func() error { return applyConsent(config, c) }, MakeVM: vmMake(config, version), EndVM: vmEnd(config), RebuildVMTemplate: vmRebuildTemplate(config), SetVMLimits: vmChangeLimits(config), SetProjectVars: vmChangeProjectVars(config), ProjectVars: projectvars.Beside(config), ProjectWork: func(ctx context.Context, w terminalproto.ProjectWork) terminalproto.ProjectWorkResult {
 		return terminalhost.LandedWork(ctx, c.Home, w)
 	}}
 	// Chat sessions are owned by this process, not by one control connection:

@@ -968,8 +968,10 @@ export async function listAdminUsers(): Promise<{ users: UserMeta[] }> {
 export async function updateAdminUser(data: { id: number; role?: string; disabled?: boolean }): Promise<{ users: UserMeta[] }> {
   return (await req('/api/v2/admin/users', { method: 'PATCH', body: json(data) })).json()
 }
-export async function deleteAdminUser(id: number): Promise<void> {
-  await req(`/api/v2/admin/users?id=${id}`, { method: 'DELETE' })
+/** Deletes the account. The answer is what is left to do by hand on its machines, "" for nothing. */
+export async function deleteAdminUser(id: number): Promise<string> {
+  const res = await req(`/api/v2/admin/users?id=${id}`, { method: 'DELETE' })
+  return res.status === 204 ? '' : ((await res.json()).message ?? '')
 }
 export async function resetUserPassword(id: number): Promise<{ password?: string; emailed?: boolean; email?: string }> {
   return (await req('/api/v2/admin/users/reset', { method: 'POST', body: json({ id }) })).json()
@@ -1174,7 +1176,7 @@ export type SetupProfileRecord = { schema_version: number; name: string; revisio
 export type Machine = { aliases?: string[]; host: string; groups: SyncEnvironment[]; skillCount: number }
 export type ReleaseChannel = { version?: string; commit?: string; checkedAt?: number; error?: string }
 export type ReleaseInfo = { dev?: ReleaseChannel; latest?: ReleaseChannel }
-export type SyncState = { skillReports?: SyncSkills | null; agents?: SyncAgent[]; /** VMs, apart from the machines: Machines folds each under its host. */ vms?: SyncAgent[]; jobs?: SyncJob[]; updateJobs?: SyncJob[]; machines?: Machine[]; environments: SyncEnvironment[]; releases?: ReleaseInfo }
+export type SyncState = { skillReports?: SyncSkills | null; agents?: SyncAgent[]; /** VMs, apart from the machines: Machines folds each under its host. */ vms?: SyncAgent[]; jobs?: SyncJob[]; updateJobs?: SyncJob[]; machines?: Machine[]; environments: SyncEnvironment[]; releases?: ReleaseInfo; /** What a removal just made may have left on the machine, with the command that deletes it. */ message?: string }
 export async function getSyncState(signal?: AbortSignal): Promise<SyncState> { return (await req('/api/v2/sync', { signal })).json() }
 /** Inventory and reconcile health are separate reads. Missing health is never replaced with inventory as proof of sync. */
 export async function loadMachineState(signal?: AbortSignal): Promise<SyncState> {

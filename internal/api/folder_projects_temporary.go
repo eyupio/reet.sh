@@ -227,6 +227,7 @@ func (s *server) temporaryProjectWorker() {
 		case <-ticker.C:
 			s.sessionStarts.sweep(time.Now())
 			s.sweepTemporaryProjects(time.Now())
+			s.retryVariableRemovals()
 			s.learnFolderRemotes(time.Now())
 		case <-s.folderRemoteNudge:
 			s.learnFolderRemotes(time.Now())
@@ -570,7 +571,7 @@ func (s *server) sweepTemporaryProject(uid int64, p store.FolderProject, now tim
 		return
 	}
 	detail["cloneDeleted"], detail["clonePath"] = true, removed
-	if err := s.st.DeleteFolderProjectFor(uid, p.ID, p.Version); err != nil && err != store.ErrFolderProjectNotFound {
+	if _, err := s.removeFolderProject(uid, "system", p, names, p.Version); err != nil && err != store.ErrFolderProjectNotFound {
 		// The clone is gone but the project could not be removed: the next
 		// sweep finds no clone and says so on the project.
 		s.event(uid, "system", "project-clone-delete", "", detail)

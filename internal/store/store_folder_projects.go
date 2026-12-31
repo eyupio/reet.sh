@@ -791,6 +791,9 @@ func (s *Store) PatchFolderProjectFor(uid int64, p FolderProject, expect int64, 
 		if n != 1 {
 			return ErrFolderProjectChanged
 		}
+		if p.Host != cur.Host {
+			return removingProjectVariables(tx, uid, id, cur.Host, "")
+		}
 		return nil
 	})
 	if err != nil {
@@ -824,7 +827,7 @@ func (s *Store) DeleteFolderProjectFor(uid int64, id string, expect int64) error
 		if n != 1 {
 			return ErrFolderProjectChanged
 		}
-		return nil
+		return removingProjectVariables(tx, uid, id, "", "")
 	})
 }
 

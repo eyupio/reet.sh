@@ -329,6 +329,9 @@ type Capabilities struct {
 	// VMLimits is sent only when vm-limits-v1 was negotiated, by a machine that changes its VM limits when asked
 	// (VMLimits). Like VMMake it follows terminal access and VMs being on.
 	VMLimits bool `json:"vmLimits,omitempty"`
+	// ProjectVars is sent only when project-vars-v1 was negotiated and terminal access is on: the machine keeps its
+	// projects' variables when asked (ProjectVars). VMs need not be on.
+	ProjectVars bool `json:"projectVars,omitempty"`
 	// ProjectWork is sent only when project-work-v1 was negotiated: the machine can merge or discard work that
 	// landed beside a folder.
 	ProjectWork     bool      `json:"projectWork,omitempty"`
@@ -482,6 +485,9 @@ func (c Capabilities) Validate() error {
 	}
 	if c.ProjectWork {
 		features = append(features, ProjectWorkFeature)
+	}
+	if c.ProjectVars {
+		features = append(features, ProjectVarsFeature)
 	}
 	if c.SoftwareMirrorFirst {
 		features = append(features, SoftwareMirrorFirstFeature)
@@ -655,6 +661,9 @@ func (c Capabilities) ValidateFor(features string) error {
 		return ErrInvalid
 	}
 	if (c.VMLimits || c.VMHost != nil && c.VMHost.Running != nil) && !SupportsVMLimits(features) {
+		return ErrInvalid
+	}
+	if c.ProjectVars && !SupportsProjectVars(features) {
 		return ErrInvalid
 	}
 	if c.ProjectWork && !SupportsProjectWork(features) {
@@ -855,6 +864,9 @@ type Create struct {
 	// refused without it. It names the worktree folder and branch on the
 	// machine: ~/.reet/worktrees/<project>/<repo>/<worktree>, reet/<project>-<worktree>.
 	Project string `json:"project,omitempty"`
+	// Vars is the id of the project whose variables the session gets, read by the machine as it starts. It is sent
+	// only to a connector that negotiated project-vars-v1.
+	Vars string `json:"vars,omitempty"`
 	// ProjectID is the controller's folder project the session belongs to.
 	// It is the controller's own record: never encoded, so never sent to a
 	// machine nor stored with the create's parameters.
@@ -912,7 +924,7 @@ func (c Create) Validate() error {
 	validIdentity := ValidTitle(c.Title) && ValidDimensions(c.Cols, c.Rows) &&
 		c.validLaunch() && c.validWorktree() && c.validWith()
 	validBase := c.Base == "" || (c.Worktree != "" && validRefName(c.Base))
-	if !validIdentity || !validBase {
+	if !validIdentity || !validBase || c.Vars != "" && !ValidID(c.Vars) {
 		return ErrInvalid
 	}
 	structuredExtras := c.Resume || c.ResumeACP != "" && (c.Worktree != "" || c.Project != "" || c.Base != "")
@@ -1312,6 +1324,10 @@ func Decode(data []byte) (Message, error) {
 		b = &VMLimits{}
 	case "vm_limits_result":
 		b = &VMLimitsResult{}
+	case "project_vars":
+		b = &ProjectVars{}
+	case "project_vars_result":
+		b = &ProjectVarsResult{}
 	case "project_work":
 		b = &ProjectWork{}
 	case "project_work_result":

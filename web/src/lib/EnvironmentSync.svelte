@@ -12,7 +12,7 @@
   import AddMachineDialog from './AddMachineDialog.svelte'
   import { sameHost } from './contentReview'
   import { elapsed } from './time'
-  import { agentGroups, fleetMachines, inventoryMachines, REMOVE_MACHINE_BODY } from './machines'
+  import { agentGroups, fleetMachines, inventoryMachines, REMOVE_MACHINE_BODY, removedMachine } from './machines'
   import ConfirmDialog from './ConfirmDialog.svelte'
   import MachineSkillImports from './MachineSkillImports.svelte'
   import { agoLabel } from './time'
@@ -35,6 +35,7 @@
   let notice = $state('')
   // A link that goes with the notice ("Open it"), when it names something to open.
   let noticeHref = $state('')
+  let noticeStays = $state(false)
   let noticeId = $state(0)
   let noticeAction = $state<{ label: string; run: () => void | Promise<void> } | undefined>()
   let actionError = $state('')
@@ -115,8 +116,10 @@
     noticeAction = undefined
     actionError = ''
     try {
-      updateState(change.to ? await mergeMachines(change.from, change.to) : await forgetMachine(change.from))
-      notice = change.to ? `Reet, reports now belong to ${change.to}. Old names remain aliases; future scans update this machine.` : `Removed ${change.from}. Files on the machine are unchanged.`
+      const answer = change.to ? await mergeMachines(change.from, change.to) : await forgetMachine(change.from)
+      updateState(answer)
+      noticeStays = !!answer.message
+      notice = change.to ? `Reet, reports now belong to ${change.to}. Old names remain aliases; future scans update this machine.` : removedMachine(change.from, answer)
       maintenanceFrom = ''
       maintenanceTo = ''
       await tick()
@@ -188,8 +191,9 @@
     const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches
     document.getElementById(`machine-${encodeURIComponent(machine.host)}`)?.closest('article')?.scrollIntoView({ behavior: reduced ? 'auto' : 'smooth', block: 'center' })
   }
-  function notify(message: string, href = '', action?: { label: string; run: () => void | Promise<void> }) {
+  function notify(message: string, href = '', action?: { label: string; run: () => void | Promise<void> }, stays = false) {
     noticeId++
+    noticeStays = stays
     noticeAction = action
     actionError = ''
     notice = message
@@ -324,7 +328,7 @@
     confirmLabel={machineChange.to ? 'Save machine identity' : 'Remove machine'} danger={!machineChange.to} onconfirm={changeMachine} oncancel={() => (machineChange = null)} />
 {/if}
 
-<FeedbackToast message={notice} resetKey={noticeId} actionLabel={noticeAction?.label ?? (noticeHref ? 'Open it' : undefined)}
+<FeedbackToast message={notice} resetKey={noticeId} duration={noticeStays ? 0 : undefined} actionLabel={noticeAction?.label ?? (noticeHref ? 'Open it' : undefined)}
   onaction={noticeAction?.run ?? (noticeHref ? () => { location.assign(noticeHref) } : undefined)}
   ondismiss={() => { notice = ''; noticeHref = '' }} />
 <FeedbackToast message={actionError} resetKey={noticeId} tone="bad" ondismiss={() => (actionError = '')} />

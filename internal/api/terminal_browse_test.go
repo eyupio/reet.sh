@@ -113,6 +113,9 @@ func (f *browseAPI) connect(t *testing.T, agent string, caps terminalproto.Capab
 	}
 	var p *terminalbroker.Peer
 	p, err = f.srv.s.terminals.Connect(f.uid, agent, record.Generation, true, func(ctx context.Context, m terminalproto.Message) error {
+		if err := ctx.Err(); err != nil {
+			return err // As agenthealth.WriteControl does.
+		}
 		reply := m
 		switch op := m.Body.(type) {
 		case terminalproto.Reconcile:
@@ -120,7 +123,7 @@ func (f *browseAPI) connect(t *testing.T, agent string, caps terminalproto.Capab
 			reply.Body = terminalproto.Reconcile{Complete: true, Sessions: append([]terminalproto.SessionSnapshot{}, f.alive...)}
 			f.mu.Unlock()
 		case terminalproto.Browse, terminalproto.Branches, terminalproto.BranchPrunePlan, terminalproto.BranchPrune, terminalproto.BaseCheck, terminalproto.Inspect, terminalproto.RepoClone,
-			terminalproto.RepoCloneStatus, terminalproto.RepoCloneRemove, terminalproto.RepoList, terminalproto.RepoIssues, terminalproto.VMEnd, terminalproto.VMMake, terminalproto.VMTemplate, terminalproto.VMLimits, terminalproto.ProjectWork:
+			terminalproto.RepoCloneStatus, terminalproto.RepoCloneRemove, terminalproto.RepoList, terminalproto.RepoIssues, terminalproto.VMEnd, terminalproto.VMMake, terminalproto.VMTemplate, terminalproto.VMLimits, terminalproto.ProjectWork, terminalproto.ProjectVars:
 			f.mu.Lock()
 			f.asked = append(f.asked, op)
 			answer := f.answer
@@ -177,7 +180,8 @@ func (f *browseAPI) connect(t *testing.T, agent string, caps terminalproto.Capab
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err = p.Synchronize(t.Context()); err != nil {
+	// Not cancelled with the test: a start it began may connect its VM as the test ends, and the server waits for that.
+	if err = p.Synchronize(context.WithoutCancel(t.Context())); err != nil {
 		t.Fatal(err)
 	}
 	f.peers[agent] = p

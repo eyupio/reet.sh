@@ -54,7 +54,8 @@ type Detail = {
   list?: string
   ticket?: number
   kind?: string
-  message?: number
+  /** A number, or what a machine's removal may have left on it. */
+  message?: number | string
   status?: string
   assignee?: number
   by?: string
@@ -84,6 +85,7 @@ type Detail = {
   allow?: number
   ask?: number
   machine?: string
+  variable?: string
   state?: string
   stage?: string
   defaultTool?: string
@@ -114,7 +116,7 @@ export function eventLabel(e: Event): string {
   const name = subject(e, d)
   switch (e.action) {
     case 'merge-machines': return `Consolidated machine ${d.from || ''} as ${d.to || ''}`
-    case 'forget-machine': return `Removed machine ${d.host || ''}`
+    case 'forget-machine': return `Removed machine ${d.host || ''}${d.message ? `. ${d.message}` : ''}`
     case 'terminal-launch': return launchActivity(d)
     case 'yolo-launch': return `Started ${toolName(d.tool || '')} on YOLO${d.host || d.machine ? ` on ${d.host || d.machine}` : ''}`
     case 'yolo-allow': {
@@ -179,6 +181,11 @@ export function eventLabel(e: Event): string {
     case 'project-clone-delete':
       if (d.unconfirmed === true) return `Asked ${d.host || 'its machine'} to delete the clone at ${d.clonePath || 'the folder reet made'}; reet could not confirm it was deleted`
       return `Deleted the clone of project ${d.name || 'a project'}, ${d.clonePath || 'the folder reet made'} on ${d.host || 'its machine'}`
+    case 'project-variable-set': {
+      const what = `the variable ${d.variable || ''} for project ${d.name || 'a project'}`, on = d.host || 'its machine'
+      return d.unconfirmed === true ? `Asked ${on} to set ${what}; reet could not confirm it was saved` : `Set ${what} on ${on}`
+    }
+    case 'project-variable-remove': return `Removed the variable ${d.variable || ''} of project ${d.name || 'a project'}`
     case 'folder-browse': return d.path ? `Browsed folders from ${d.path}${typeof d.pages === 'number' ? ` (${d.pages} ${d.pages === 1 ? 'page' : 'pages'})` : ''}` : 'Browsed folders on a machine'
     case 'worktree-remove': return `Removed a worktree on ${d.host || 'a machine'}${d.branch ? `; the branch ${d.branch} is kept` : ''}`
     case 'worktree-kept': return `Kept a session's worktree on ${d.host || 'a machine'}; it has work that needs your decision`
@@ -197,7 +204,7 @@ export function eventLabel(e: Event): string {
       switch (d.action) {
         case 'pause': return `Paused sync on ${on}`
         case 'resume': return `Resumed sync on ${on}`
-        case 'revoke': return `Revoked the enrolment of ${on}`
+        case 'revoke': return `Revoked the enrolment of ${on}${d.message ? `. ${d.message}` : ''}`
         case 'auto-update-on': return `Turned automatic updates on for ${on}`
         case 'auto-update-off': return `Turned automatic updates off for ${on}`
       }
@@ -355,7 +362,7 @@ export function eventLabel(e: Event): string {
     case 'user-transfer':
       return `${d.name || 'A user'} is the new owner`
     case 'user-delete':
-      return `Deleted ${d.name || 'a user'}`
+      return `Deleted ${d.name || 'a user'}${d.message ? `. ${d.message}` : ''}`
     case 'invite':
       return `Invited ${d.email || 'someone'}`
     case 'join':

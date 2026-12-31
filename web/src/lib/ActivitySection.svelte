@@ -1,5 +1,6 @@
 <script lang="ts">
   import Skeleton from './Skeleton.svelte'
+  import Sentence from './Sentence.svelte'
   import { onMount } from 'svelte'
   import { ApiError, listEvents, UnauthorizedError, type Event } from './api'
   import { eventCategory, eventLabel, eventRemedy, eventTitle, EVENT_CATEGORIES, type EventCategory } from './events'
@@ -272,7 +273,7 @@
             <li>
               <span class="dot" class:agents={eventCategory(e) === 'agents'} class:projects={eventCategory(e) === 'projects'} class:skills={eventCategory(e) === 'skills'} class:lists={eventCategory(e) === 'lists'} class:admin={eventCategory(e) === 'admin'} aria-hidden="true"></span>
               <div class="body">
-                <p class="label">{eventLabel(e)}</p>
+                <p class="label"><Sentence text={eventLabel(e)} /></p>
                 <p class="meta">
                   <span class="cat">{categoryLabel(eventCategory(e))}</span>
                   {#if e.actor}<span class="actor">by {e.actor}</span>{/if}

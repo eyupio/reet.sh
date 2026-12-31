@@ -260,7 +260,7 @@ func setAgentHeaders(h http.Header, c agentConfig, version string) {
 var ErrLibraryImportRemoved = errors.New("reet agent library-import has been removed. Skills found on a machine that follows your library appear on the Skills page under New on a machine, where you keep or archive them.")
 
 // RunAgent enrolls a scanner-only installation and processes typed controller jobs.
-const agentUsage = "usage: reet agent enroll|set-server|follow-moves|start|stop|restart|status|run|restore|allow-apply|lock|unlock|disk-housekeeping|vm|session|terminal|service|skill [--config PATH]; run backgrounds by default; --foreground for debugging"
+const agentUsage = "usage: reet agent enroll|set-server|follow-moves|start|stop|restart|status|run|restore|allow-apply|lock|unlock|disk-housekeeping|vm|vars|session|terminal|service|skill [--config PATH]; run backgrounds by default; --foreground for debugging"
 
 func RunAgent(args []string, out io.Writer, version string) error {
 	return runAgentInput(args, os.Stdin, out, version)
@@ -276,7 +276,7 @@ func runAgentInput(args []string, in io.Reader, out io.Writer, version string) e
 		return nil
 	}
 	if len(args) > 1 && (args[1] == "help" || args[1] == "-h" || args[1] == "--help") {
-		usage := map[string]string{"session": agentSessionUsage, "terminal": agentTerminalUsage, "service": agentServiceUsage}[action]
+		usage := map[string]string{"session": agentSessionUsage, "vars": agentVarsUsage, "terminal": agentTerminalUsage, "service": agentServiceUsage}[action]
 		if usage != "" {
 			fmt.Fprintln(out, usage)
 			return nil
@@ -341,6 +341,8 @@ func runAgentSubcommand(action string, args []string, in io.Reader, out io.Write
 			return true, runVMSetup(args[2:], in, out, version)
 		}
 		return true, runAgentVM(args[1:], out, version)
+	case "vars":
+		return true, runAgentVars(args[1:], out)
 	case "session":
 		return true, runAgentSession(args[1:], out, version)
 	case "library-import":

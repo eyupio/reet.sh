@@ -197,7 +197,11 @@ func (s *server) controlSyncAgent(w http.ResponseWriter, r *http.Request) {
 	// them itself, so a VM enrolled a moment before it is cut too.
 	var removed []string
 	var err error
+	left := ""
 	if in.Action == "revoke" {
+		var release func()
+		left, release = s.clearMachineVariables(s.uid(r), eventSource(r), []string{in.ID})
+		defer release()
 		removed, err = s.st.RevokeSyncAgent(s.uid(r), in.ID)
 	} else {
 		err = s.st.ControlSyncAgent(s.uid(r), in.ID, in.Action)
@@ -207,7 +211,11 @@ func (s *server) controlSyncAgent(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if mine {
-		s.eventRequest(r, "sync-agent-control", "", map[string]string{"agent": in.ID, "host": host, "action": in.Action})
+		detail := map[string]string{"agent": in.ID, "host": host, "action": in.Action}
+		if left != "" {
+			detail["message"] = left // The page that would say it may be closed by now.
+		}
+		s.eventRequest(r, "sync-agent-control", "", detail)
 	}
 	if in.Action == "revoke" {
 		s.terminals.Revoke(s.uid(r), in.ID)
@@ -215,7 +223,7 @@ func (s *server) controlSyncAgent(w http.ResponseWriter, r *http.Request) {
 			s.terminals.Revoke(s.uid(r), id)
 		}
 	}
-	s.syncState(w, r)
+	s.syncStateSaying(w, r, left)
 }
 
 // vmHostOf is the account's VM with that id and the machine it runs on. ok

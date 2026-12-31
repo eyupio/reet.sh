@@ -235,8 +235,13 @@ try {
     const quiet = { ...sync,
       machines: [...machines, { host: 'spare-1', groups: [scope('spare-1', { id: 'spare-1-reet', agent: 'reet' })], skillCount: 0 }, { host: 'c0ffee', groups: [scope('c0ffee', { id: 'c0ffee-server', agent: 'reet-server' })], skillCount: 0 }],
       agents: [...sync.agents, agent('spare-1', { paused: true }), agent('spare-2')] }
-    for (const [width, touch] of [[1440, false], [390, true]]) {
-      const { context, page, errors } = await open({ sync: quiet, width, height: 900, touch })
+    const left = "spare-1 may still hold its projects' variables on its disk. Run `reet agent vars clear` on it to delete them."
+    const said = left.replaceAll('`', '')
+    const answer = { ...quiet, machines: quiet.machines.filter(m => m.host !== 'spare-1'), agents: quiet.agents.filter(a => a.host !== 'spare-1'), message: left }
+    const routes = { '/api/v2/sync/skills': skillHealth, '/api/v2/machines': answer, '/api/v2/sync/agents': answer }
+    for (const [width, touch, theme] of [[1440, false, 'light'], [390, true, 'dark'], [1440, false, 'dark'], [390, true, 'light']]) {
+      const { context, page, errors } = await open({ sync: quiet, width, height: 900, touch, theme, routes })
+      if (theme === 'light') await page.clock.install()
       await page.goto(`${base}/machines`)
       await expect(page.locator('.fleet-count')).toHaveText('9 machines')
       await expect(page.getByRole('article', { name: 'c0ffee' })).toHaveCount(0)
@@ -248,11 +253,36 @@ try {
       const removed = page.waitForRequest(request => request.method() === 'DELETE' && request.url().includes('/api/v2/machines?host=spare-1'))
       await page.getByRole('button', { name: 'Remove machine', exact: true }).click()
       await removed
+      const toast = page.locator('.toast')
+      await expect(toast).toContainText(`Removed spare-1. Project files and skills on the machine are unchanged. ${said}`)
+      await expect(toast.locator('code')).toHaveText('reet agent vars clear')
+      // It holds a command to run, so it stays until it is dismissed.
+      if (theme === 'light') { await page.clock.runFor(20000); await expect(toast).toBeVisible() }
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `document width at ${width}px`).toBe(true)
-      if (process.env.REET_E2E_SHOTS) await page.screenshot({ path: `${process.env.REET_E2E_SHOTS}/unreported-${width}.png`, fullPage: true })
+      await expect(toast).toHaveCSS('opacity', '1')
+      if (process.env.REET_E2E_SHOTS) await page.screenshot({ path: `${process.env.REET_E2E_SHOTS}/unreported-${width}-${theme}.png` })
       expect(errors.filter(e => !e.includes('/api/v2/machines?host=spare-1'))).toEqual([])
       await context.close()
     }
+  }
+  // Revoking and the server-only report's own Remove say what is left on the machine too.
+  if (run('left on the machine')) {
+    const server = { host: 'c0ffee', groups: [scope('c0ffee', { id: 'c0ffee-server', agent: 'reet-server' })], skillCount: 0 }
+    const say = host => ({ ...sync, machines: [...machines, server], message: `${host} may still hold its projects' variables on its disk. Run \`reet agent vars clear\` on it to delete them.` })
+    const { context, page, errors } = await open({ sync: { ...sync, machines: [...machines, server] }, routes: { '/api/v2/sync/skills': skillHealth, '/api/v2/machines': say('c0ffee'), '/api/v2/sync/agents': say('work-1') } })
+    await page.goto(`${base}/machines`)
+    await page.getByLabel('More options for work-1').click()
+    await page.getByRole('menuitem', { name: 'Settings…' }).click()
+    await page.getByRole('button', { name: /^Revoke/ }).click()
+    await page.getByRole('button', { name: 'Revoke enrolment', exact: true }).click()
+    await expect(page.locator('.toast')).toContainText("work-1 is no longer enrolled. work-1 may still hold its projects' variables")
+    await page.getByText('Advanced machine maintenance').click()
+    await page.getByText(/^Server-only reports/).click()
+    await page.getByRole('button', { name: 'Remove machine c0ffee' }).click()
+    await page.getByRole('button', { name: 'Remove machine', exact: true }).click()
+    await expect(page.locator('.toast')).toContainText("Removed c0ffee. Project files and skills on the machine are unchanged. c0ffee may still hold its projects' variables")
+    expect(errors).toEqual([])
+    await context.close()
   }
   // A dialog taller than the window scrolls in one place: two scrollbars side by side is a frame and its body both scrolling.
   if (run('one scrollbar')) {

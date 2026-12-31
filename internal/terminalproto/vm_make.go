@@ -35,11 +35,14 @@ type VMMake struct {
 	Again bool `json:"again,omitempty"`
 	// Copy copies the folder Dir into the new VM. It is sent only where vm-copy-v1 was agreed, and never with Again.
 	Copy *VMCopy `json:"copy,omitempty"`
+	// Project is the id of the project whose variables the VM gets, for a new VM and with Again. It is sent only
+	// where project-vars-v1 was agreed.
+	Project string `json:"project,omitempty"`
 }
 
 func (VMMake) kind() string { return "vm_make" }
 func (m VMMake) valid() bool {
-	return vmNameRE.MatchString(m.Name) && (m.Copy == nil || !m.Again && m.Copy.valid())
+	return vmNameRE.MatchString(m.Name) && (m.Project == "" || ValidID(m.Project)) && (m.Copy == nil || !m.Again && m.Copy.valid())
 }
 
 // VMCopyFeature lets the controller ask a machine to copy a folder into a new VM and bring the VM's work back,

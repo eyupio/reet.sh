@@ -1,0 +1,435 @@
+package projectvars
+
+import (
+	"bytes"
+	"errors"
+	"fmt"
+	"log/slog"
+	"os"
+	"path/filepath"
+	"reflect"
+	"strings"
+	"sync"
+	"testing"
+
+	"github.com/eyupio/reet.sh/internal/agentaccounts"
+	"github.com/eyupio/reet.sh/internal/vmegress"
+	"github.com/eyupio/reet.sh/internal/vmhost"
+)
+
+const (
+	project = "project-0123456789abcdef"
+	marker  = "reet-marker-7f3a9c21d4"
+	// The marker alone is too short to stand in for.
+	secret = marker + "b1e8d64c0a9f5372"
+)
+
+func newStore(t *testing.T) Store {
+	t.Helper()
+	return Beside(filepath.Join(t.TempDir(), "agent.json"))
+}
+
+func routed(name, value string) Variable {
+	return Variable{Name: name, Value: value, Routes: []string{"owton.io"}, SetAt: 5}
+}
+
+func real(name, value string) Variable {
+	return Variable{Name: name, Value: value, Real: true, SetAt: 5}
+}
+
+func put(t *testing.T, s Store, v Variable) {
+	t.Helper()
+	if err := s.Put(project, v); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestPutThenReadGivesTheValueBack(t *testing.T) {
+	s := newStore(t)
+	if _, err := s.Read(project); !errors.Is(err, ErrNone) {
+		t.Fatalf("before any save: %v", err)
+	}
+	b := real("B_URL", `postgres://u:p=q@h/db?x="$y" '`+marker)
+	a := routed("A_TOKEN", secret)
+	put(t, s, b)
+	put(t, s, a)
+	got, err := s.Read(project)
+	if err != nil || !reflect.DeepEqual(got, []Variable{a, b}) {
+		t.Fatalf("read %#v, %v", got, err)
+	}
+	a.Value = secret + "2"
+	put(t, s, a)
+	if got, _ = s.Read(project); len(got) != 2 || got[0].Value != a.Value {
+		t.Fatal("replacing did not replace")
+	}
+	if ids, err := s.Projects(); err != nil || !reflect.DeepEqual(ids, []string{project}) {
+		t.Fatal(ids, err)
+	}
+	if err := s.Remove(project, "A_TOKEN"); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ = s.Read(project); len(got) != 1 || got[0].Name != "B_URL" {
+		t.Fatal("remove one", got)
+	}
+	if err := s.Remove(project, "B_URL"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Read(project); !errors.Is(err, ErrNone) {
+		t.Fatal("after the last one", err)
+	}
+}
+
+func TestRemoveAndClear(t *testing.T) {
+	s := newStore(t)
+	// Absent is no error, and makes nothing.
+	for _, err := range []error{s.Remove(project, ""), s.Remove(project, "A"), s.Clear()} {
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	if ids, err := s.Projects(); err != nil || len(ids) != 0 {
+		t.Fatal(ids, err)
+	}
+	if _, err := os.Lstat(s.Dir); err == nil {
+		t.Fatal("removing made the folder")
+	}
+	put(t, s, routed("A", secret))
+	if err := s.Remove(project, ""); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Read(project); !errors.Is(err, ErrNone) {
+		t.Fatal(err)
+	}
+	put(t, s, routed("A", secret))
+	// What a write cut short leaves behind holds values too, and a loose folder does not stop clearing.
+	if err := os.WriteFile(filepath.Join(s.Dir, ".tmp-1"), []byte(marker), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(s.Dir, 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Clear(); err != nil {
+		t.Fatal(err)
+	}
+	entries, err := os.ReadDir(s.Dir)
+	if err != nil || len(entries) != 1 || entries[0].Name() != lockName {
+		t.Fatal("left behind", entries, err)
+	}
+}
+
+// loosen is what chmod -R does to the whole folder.
+func loosen(t *testing.T, s Store) {
+	t.Helper()
+	entries, err := os.ReadDir(s.Dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range entries {
+		if err := os.Chmod(filepath.Join(s.Dir, e.Name()), 0644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Chmod(s.Dir, 0755); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestLoosenedPermissionsDoNotStopRemoval(t *testing.T) {
+	for name, remove := range map[string]func(Store) error{
+		"clear":      Store.Clear,
+		"remove all": func(s Store) error { return s.Remove(project, "") },
+	} {
+		s := newStore(t)
+		put(t, s, routed("A", secret))
+		loosen(t, s)
+		if err := remove(s); err != nil {
+			t.Fatal(name, err)
+		}
+		if _, err := os.Lstat(filepath.Join(s.Dir, project+".json")); err == nil {
+			t.Fatal(name, "left the file")
+		}
+	}
+}
+
+func TestALinkedLockIsRefused(t *testing.T) {
+	s := newStore(t)
+	put(t, s, routed("A", secret))
+	elsewhere := filepath.Join(t.TempDir(), "other")
+	if err := os.WriteFile(elsewhere, nil, 0644); err != nil {
+		t.Fatal(err)
+	}
+	lock := filepath.Join(s.Dir, lockName)
+	if err := os.Remove(lock); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(elsewhere, lock); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Clear(); err == nil {
+		t.Fatal("cleared through a linked lock")
+	}
+	if info, _ := os.Stat(elsewhere); info.Mode().Perm() != 0644 {
+		t.Fatal("changed the link's target", info.Mode())
+	}
+}
+
+func TestRemovingOneFromALoosenedFile(t *testing.T) {
+	s := newStore(t)
+	put(t, s, routed("A", secret))
+	put(t, s, routed("B", secret))
+	loosen(t, s)
+	if _, err := s.Read(project); err == nil {
+		t.Fatal("read a loose file")
+	}
+	if err := s.Put(project, routed("C", secret)); err == nil {
+		t.Fatal("saved into a loose folder")
+	}
+	if err := s.Remove(project, "A"); err != nil {
+		t.Fatal(err)
+	}
+	info, err := os.Lstat(filepath.Join(s.Dir, project+".json"))
+	if err != nil || info.Mode().Perm() != 0600 {
+		t.Fatal(info.Mode(), err)
+	}
+	if err := os.Chmod(s.Dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := s.Read(project); err != nil || len(got) != 1 || got[0].Name != "B" || got[0].Value != secret {
+		t.Fatal(got, err)
+	}
+}
+
+func TestRemovingByNameFromADamagedFile(t *testing.T) {
+	s := newStore(t)
+	put(t, s, routed("A", secret))
+	if err := os.WriteFile(filepath.Join(s.Dir, project+".json"), []byte(marker), 0600); err != nil {
+		t.Fatal(err)
+	}
+	err := s.Remove(project, "A")
+	if err == nil || strings.Contains(err.Error(), marker) || !strings.Contains(err.Error(), "Remove all of") {
+		t.Fatal(err)
+	}
+	if err := s.Remove(project, ""); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestClearTriesEveryEntry(t *testing.T) {
+	s := newStore(t)
+	put(t, s, routed("A", secret))
+	// It sorts before the variables file and cannot be deleted.
+	if err := os.MkdirAll(filepath.Join(s.Dir, "0stray", "x"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Clear(); err == nil {
+		t.Fatal("wants an error for what it left")
+	}
+	if _, err := os.Lstat(filepath.Join(s.Dir, project+".json")); err == nil {
+		t.Fatal("left the variables")
+	}
+}
+
+func TestLeftOversAreSweptWhateverTheFolderIsCalled(t *testing.T) {
+	s := Beside(filepath.Join(t.TempDir(), "a[b]", "agent.json"))
+	put(t, s, routed("A", secret))
+	left := filepath.Join(s.Dir, tempPrefix+"1")
+	if err := os.WriteFile(left, []byte(marker), 0600); err != nil {
+		t.Fatal(err)
+	}
+	put(t, s, routed("B", secret))
+	if _, err := os.Lstat(left); err == nil {
+		t.Fatal("left a value behind")
+	}
+}
+
+func TestFilesArePrivate(t *testing.T) {
+	s := newStore(t)
+	put(t, s, routed("A", secret))
+	for path, want := range map[string]os.FileMode{s.Dir: 0700, filepath.Join(s.Dir, project+".json"): 0600} {
+		info, err := os.Lstat(path)
+		if err != nil || info.Mode().Perm() != want {
+			t.Fatal(path, info.Mode(), err)
+		}
+	}
+}
+
+func TestALooseOrLinkedFileIsRefused(t *testing.T) {
+	for name, spoil := range map[string]func(t *testing.T, s Store, file string) error{
+		"group readable": func(_ *testing.T, _ Store, f string) error { return os.Chmod(f, 0640) },
+		"world readable": func(_ *testing.T, _ Store, f string) error { return os.Chmod(f, 0644) },
+		"loose folder":   func(_ *testing.T, s Store, _ string) error { return os.Chmod(s.Dir, 0750) },
+		"linked file": func(t *testing.T, _ Store, f string) error {
+			elsewhere := filepath.Join(t.TempDir(), "v.json")
+			if err := os.Rename(f, elsewhere); err != nil {
+				return err
+			}
+			return os.Symlink(elsewhere, f)
+		},
+		"linked folder": func(t *testing.T, s Store, _ string) error {
+			elsewhere := filepath.Join(t.TempDir(), "v")
+			if err := os.Rename(s.Dir, elsewhere); err != nil {
+				return err
+			}
+			return os.Symlink(elsewhere, s.Dir)
+		},
+		"damaged": func(_ *testing.T, _ Store, f string) error { return os.WriteFile(f, []byte(marker), 0600) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := newStore(t)
+			put(t, s, routed("A", secret))
+			if err := spoil(t, s, filepath.Join(s.Dir, project+".json")); err != nil {
+				t.Fatal(err)
+			}
+			got, err := s.Read(project)
+			if err == nil || errors.Is(err, ErrNone) || got != nil {
+				t.Fatalf("read a spoilt store: %v", err)
+			}
+			for _, err := range []error{err, s.Put(project, routed("B", secret))} {
+				if err == nil || strings.Contains(err.Error(), marker) {
+					t.Fatal("wants a refusal with no value:", err)
+				}
+			}
+		})
+	}
+}
+
+func TestTwoPutsAtOnceBothSurvive(t *testing.T) {
+	s := newStore(t)
+	var wg sync.WaitGroup
+	for i := range 20 {
+		wg.Go(func() {
+			if err := s.Put(project, routed(fmt.Sprintf("V%d", i%15), secret)); err != nil {
+				t.Error(err)
+			}
+		})
+	}
+	wg.Wait()
+	if got, err := s.Read(project); err != nil || len(got) != 15 {
+		t.Fatal(len(got), err)
+	}
+}
+
+func TestTheSeventeenthIsRefused(t *testing.T) {
+	s := newStore(t)
+	for i := range 16 {
+		put(t, s, routed(fmt.Sprintf("V%d", i), secret))
+	}
+	put(t, s, routed("V3", secret+"new")) // replacing is not adding
+	err := s.Put(project, routed("ONE_MORE", secret))
+	if err == nil || strings.Contains(err.Error(), marker) {
+		t.Fatal(err)
+	}
+	if got, _ := s.Read(project); len(got) != 16 {
+		t.Fatal(len(got))
+	}
+}
+
+func TestARefusalNeverHoldsTheValue(t *testing.T) {
+	s := newStore(t)
+	for name, v := range map[string]Variable{
+		"name is NAME=value": routed("A="+marker, secret),
+		"refused name":       routed("PATH", secret),
+		"two lines":          routed("A", secret+"\nx"),
+		"too long":           routed("A", secret+strings.Repeat("x", 8192)),
+		"neither":            {Name: "A", Value: marker},
+		"both":               {Name: "A", Value: marker, Real: true, Routes: []string{"owton.io"}},
+		"value as a route":   {Name: "A", Value: marker, Routes: []string{marker}},
+		"value in a route":   {Name: "A", Value: marker, Routes: []string{"owton.io?" + marker}},
+		"value as a port":    {Name: "A", Value: marker, Routes: []string{"owton.io:" + marker}},
+		"cannot be faked":    routed("A", "has "+marker),
+	} {
+		err := s.Put(project, v)
+		if err == nil || strings.Contains(err.Error(), marker) {
+			t.Error(name, err)
+		}
+	}
+	if err := s.Put(marker+"/x", routed("A", secret)); err == nil || strings.Contains(err.Error(), marker) {
+		t.Error(err)
+	}
+	v := routed("A_NAME", secret)
+	var log bytes.Buffer
+	slog.New(slog.NewJSONHandler(&log, nil)).Info("x", "variable", v)
+	for _, shown := range []string{fmt.Sprint(v), fmt.Sprintf("%v %+v %#v %s %q", v, v, v, v, v), fmt.Sprintf("%v %#v", &v, []Variable{v}), log.String()} {
+		if strings.Contains(shown, marker) || !strings.Contains(shown, "A_NAME") {
+			t.Error(shown)
+		}
+	}
+}
+
+func TestAProjectIdIsNeverAPath(t *testing.T) {
+	s := newStore(t)
+	for _, id := range []string{"../x", "a/b", "", "../../../../etc/passwd", "0123456789abcdef/../x"} {
+		if err := s.Put(id, routed("A", secret)); err == nil {
+			t.Error("put", id)
+		}
+		if _, err := s.Read(id); err == nil || errors.Is(err, ErrNone) {
+			t.Error("read", id, err)
+		}
+		if err := s.Remove(id, ""); err == nil {
+			t.Error("remove", id)
+		}
+	}
+}
+
+func TestEveryRefusedName(t *testing.T) {
+	names := strings.Fields(`PATH HOME SHELL USER LOGNAME TMPDIR TERM ENV BASH_ENV IFS PROMPT_COMMAND PYTHONPATH
+		PYTHONSTARTUP PERL5OPT RUBYOPT NODE_OPTIONS JAVA_TOOL_OPTIONS LD_PRELOAD DYLD_INSERT_LIBRARIES GIT_DIR
+		SSH_AUTH_SOCK TMUX TMUX_PANE REET_SERVER HTTPS_PROXY HTTP_PROXY ALL_PROXY NO_PROXY FTP_PROXY SSL_CERT_FILE
+		SSL_CERT_DIR NODE_TLS_REJECT_UNAUTHORIZED AWS_CA_BUNDLE GH_TOKEN GITHUB_TOKEN ANTHROPIC_API_KEY
+		ANTHROPIC_AUTH_TOKEN ANTHROPIC_BASE_URL ANTHROPIC_CUSTOM_HEADERS CLAUDE_CODE_OAUTH_TOKEN OPENAI_API_KEY
+		OPENAI_BASE_URL lower 1A`)
+	for _, entry := range vmhost.FenceEnv {
+		name, _, _ := strings.Cut(entry, "=")
+		names = append(names, name)
+	}
+	for _, p := range agentaccounts.OpenCodeProviders {
+		names = append(append(names, p.Key), p.Also...)
+	}
+	for _, name := range names {
+		if err := CheckName(name); err == nil {
+			t.Error("accepted", name)
+		}
+	}
+	for _, name := range []string{"OWTON_TOKEN", "DATABASE_URL", "PATHS", "MY_HOME", "ENVIRONMENT"} {
+		if err := CheckName(name); err != nil {
+			t.Error(err)
+		}
+	}
+}
+
+func TestRoutes(t *testing.T) {
+	for _, ok := range []string{"owton.io", "api.example.com/v1", "api.example.com?header=X-Token", "api.example.com:8443?query=key"} {
+		if err := CheckRoutes([]string{ok}); err != nil {
+			t.Error(ok, err)
+		}
+	}
+	for _, bad := range []string{"10.0.0.1", "10.0.0.1:443", "127.1", "0x7f.0x1", "[::1]", "[::1]:443", "::1", "*", "*.example.com",
+		"localhost", "a.localhost", "box", "box.", "https://owton.io", "me@owton.io", "owton.io/a b", ""} {
+		if err := CheckRoutes([]string{"owton.io", bad}); err == nil {
+			t.Errorf("accepted %q", bad)
+		}
+	}
+	if err := CheckRoutes(nil); err == nil {
+		t.Error("accepted none")
+	}
+	four := []string{"a.io", "b.io", "c.io", "d.io"}
+	if err := CheckRoutes(four); err != nil {
+		t.Error(err)
+	}
+	if err := CheckRoutes(append(four, "e.io")); err == nil {
+		t.Error("accepted five")
+	}
+}
+
+func TestAValueThatCannotBeStoodInForNeedsReal(t *testing.T) {
+	const plain = "password"
+	if vmegress.CanFake(plain) == nil {
+		t.Fatal("the test needs a value that cannot be faked")
+	}
+	s := newStore(t)
+	err := s.Put(project, routed("A", plain))
+	if err == nil || !strings.Contains(err.Error(), "Real value") || strings.Contains(err.Error(), plain) {
+		t.Fatal(err)
+	}
+	put(t, s, real("A", plain))
+}

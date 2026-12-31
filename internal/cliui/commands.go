@@ -98,6 +98,10 @@ func Commands() []Command {
 				{Name: "agent disk-housekeeping apply", Title: "Remove expired downloads", Summary: "Read the report first, then add --confirm to let this machine remove them", Args: []string{"agent", "disk-housekeeping", "apply"}, Edit: true},
 				{Name: "agent disk-housekeeping off", Title: "Turn housekeeping off", Summary: "Start no more checks or removals", Args: []string{"agent", "disk-housekeeping", "off"}, Edit: true},
 			}},
+			{Name: "agent vars", Title: "Project variables", Summary: "The projects' secret variables kept beside the enrolment file; values are never shown", Args: []string{"agent", "vars"}, Children: []Command{
+				{Name: "agent vars list", Title: "List project variables", Summary: "Each project's variable names and the sites they are sent to", Args: []string{"agent", "vars", "list"}},
+				{Name: "agent vars clear", Title: "Clear project variables", Summary: "Delete every project's variables beside the enrolment file; names the folder", Args: []string{"agent", "vars", "clear"}, Edit: true},
+			}},
 			{Name: "agent session", Title: "Sessions", Summary: "Start, list and end agent sessions on this machine and in its reet microVMs", Args: []string{"agent", "session"}, Children: []Command{
 				{Name: "agent session start", Title: "Start a session", Summary: "Add --project, --folder or --repo, and --agent; starts in a reet microVM unless --on-machine", Args: []string{"agent", "session", "start"}, Edit: true},
 				{Name: "agent session list", Title: "List sessions", Summary: "Sessions running on this machine and in its reet microVMs", Args: []string{"agent", "session", "list"}},

@@ -12,7 +12,10 @@ import (
 	"github.com/eyupio/reet.sh/internal/terminalbroker"
 )
 
-func (s *server) syncState(w http.ResponseWriter, r *http.Request) {
+func (s *server) syncState(w http.ResponseWriter, r *http.Request) { s.syncStateSaying(w, r, "") }
+
+// syncStateSaying is syncState with a sentence about what was just done, where there is one.
+func (s *server) syncStateSaying(w http.ResponseWriter, r *http.Request, message string) {
 	envs, err := s.st.SyncEnvironmentsFor(s.uid(r))
 	if err != nil {
 		writeFault(w, "could not read the machines", err)
@@ -65,7 +68,11 @@ func (s *server) syncState(w http.ResponseWriter, r *http.Request) {
 	if s.releases != nil {
 		releases = s.releases.Info(r.Context())
 	}
-	writeJSON(w, 200, map[string]any{"agents": agents, "vms": vms, "jobs": jobs, "updateJobs": updateJobs, "environments": envs, "machines": machines, "releases": releases, "canWrite": s.currentUser(r).Role != "viewer"})
+	answer := map[string]any{"agents": agents, "vms": vms, "jobs": jobs, "updateJobs": updateJobs, "environments": envs, "machines": machines, "releases": releases, "canWrite": s.currentUser(r).Role != "viewer"}
+	if message != "" {
+		answer["message"] = message
+	}
+	writeJSON(w, 200, answer)
 }
 func (s *server) forgetEnvironment(w http.ResponseWriter, r *http.Request) {
 	id := r.URL.Query().Get("id")
@@ -148,6 +155,8 @@ func (s *server) forgetMachine(w http.ResponseWriter, r *http.Request) {
 	}
 	// Before the import lock: the machine's answers must not wait behind an import.
 	s.endMachineSessions(r.Context(), uid, ids)
+	left, release := s.clearMachineVariables(uid, eventSource(r), ids)
+	defer release()
 	s.importMu.Lock()
 	defer s.importMu.Unlock()
 	removed, err := s.st.ForgetMachineFor(uid, host)
@@ -161,6 +170,10 @@ func (s *server) forgetMachine(w http.ResponseWriter, r *http.Request) {
 			s.terminals.Revoke(uid, id)
 		}
 	}
-	s.eventRequest(r, "forget-machine", "", map[string]string{"host": host})
-	s.syncState(w, r)
+	detail := map[string]string{"host": host}
+	if left != "" {
+		detail["message"] = left // The page that would say it may be closed by now.
+	}
+	s.eventRequest(r, "forget-machine", "", detail)
+	s.syncStateSaying(w, r, left)
 }

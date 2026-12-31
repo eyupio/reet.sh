@@ -533,6 +533,7 @@ before a change is refused; it tells them nothing the 423 does not.
   | Gaffer goals | `gaffer.Service.reviewDueGoals` | no goal is reviewed |
   | Gaffer outcomes | `gaffer.Service.advanceOutcomes` | no approved session is started; the outcome waits |
   | Queued chat messages | `terminalbroker.Broker.stepChatQueue` | none is delivered to a worker |
+  | Variables a machine has still to delete | `server.sendMachineRemovals` | no machine is asked, by the retry or as it connects; the removals stay owed |
   | Worktree sweeps | `runScheduledMaintenance` | no sweep runs on any machine |
   | Topic sync | `syncTopics` | not fetched |
   | Catalogue refresh | `refreshBatch` | not run |
@@ -585,6 +586,19 @@ resumes with the retry that already exists, and nothing is deleted:
 
 The report lists each run, batch and the mail count under "Held back". Held work
 is not resumed at start, because the orchestrators resume only pending members.
+
+### Project variables after a restore
+
+A project's variables are on its machine, and a copy holds only their names, sites and dates. After a restore the two
+can differ:
+
+- A variable saved after the copy was taken is not listed, though the machine still holds its value.
+- A removal that was still owed when the copy was taken is owed again. It is sent when the machine connects, and can
+  delete a value that was set since.
+
+Run `reet agent vars list` on each machine after a restore. It prints projects and names, never a value. Compare it with
+what reet lists, and save again what is missing. Where reet lists none for a project, the first one you save deletes
+whatever the machine still held for it.
 
 ### What is not in the copy
 

@@ -563,9 +563,19 @@ func TestMCPForgetMachineCountsWhatIsOpenAndFindsEnrolments(t *testing.T) {
 	if text := mcpError(t, session, "reet_forget_machine", map[string]any{"host": "bare-box", "confirm": true}); !strings.Contains(text, "That machine has 1 open session. Pass force=true to remove it anyway.") {
 		t.Fatal(text)
 	}
+	project, err := s.st.CreateFolderProjectFor(user.ID, store.FolderProject{Host: agent.ID, Dir: "/work/site"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.st.SaveProjectVariableFor(user.ID, store.ProjectVariable{ProjectID: project.ID, Host: agent.ID, Name: "TOKEN", Real: true}); err != nil {
+		t.Fatal(err)
+	}
 	done := mcpData(t, session, "reet_forget_machine", map[string]any{"host": "bare-box", "confirm": true, "force": true})
 	if agents, _ := s.st.SyncAgentsFor(user.ID); done["applied"] != true || len(agents) != 0 {
 		t.Fatalf("applied: %+v, %d enrolments left", done, len(agents))
+	}
+	if said, _ := done["message"].(string); !strings.Contains(said, "reet agent vars clear") {
+		t.Fatalf("nothing says that the machine still holds a variable: %+v", done)
 	}
 }
 

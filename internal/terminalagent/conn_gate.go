@@ -86,6 +86,17 @@ func (r *agentReq) checkFeatures() (answered bool, err error) {
 	if err := bodyFeatureError(msg.Body, features); err != nil {
 		return true, err
 	}
+	// Neither terminals nor chats read Vars yet, and one started without its secrets would say nothing. Tasks 6
+	// (terminals) and 7 (chats) of docs/superpowers/plans/2026-12-31-project-variables.md each narrow this.
+	if c, ok := msg.Body.(*terminalproto.Create); ok && c.Vars != "" {
+		r.reply.Body = terminalproto.Result{Code: terminalproto.LaunchOptionUnsupported}
+		return true, r.send(callCtx, r.reply)
+	}
+	// VMs do not read Project yet, and one started without its secrets would say nothing.
+	if m, ok := msg.Body.(*terminalproto.VMMake); ok && m.Project != "" {
+		r.reply.Body = terminalproto.VMMakeResult{Reason: terminalproto.VMMakeFailed, Detail: "This machine's reet cannot give a microVM a project's variables yet. Update reet on this machine."}
+		return true, r.send(callCtx, r.reply)
+	}
 	create, ok := msg.Body.(*terminalproto.Create)
 	if ok {
 		if create.With != "" && !features.Has(terminalproto.WithFeature) {

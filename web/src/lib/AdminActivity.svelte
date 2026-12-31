@@ -1,5 +1,6 @@
 <script lang="ts">
   import CollectionPanel from './CollectionPanel.svelte'
+  import Sentence from './Sentence.svelte'
   import type { Event as AuditEvent } from './api'
   import { EVENT_CATEGORIES, eventCategory, eventLabel, eventTitle, type EventCategory } from './events'
   import { elapsed } from './time'
@@ -74,7 +75,7 @@
     <ul class="events">
       {#each activityRows as event (event.id)}
         <li title={eventTitle(event)}>
-          <span class="event-main">{eventLabel(event)}</span>
+          <span class="event-main"><Sentence text={eventLabel(event)} /></span>
           <span class="event-meta"><span class="event-cat">{activityCategoryLabel(event)}</span><time datetime={new Date(event.at).toISOString()}>{elapsed(event.at)}</time></span>
         </li>
       {/each}

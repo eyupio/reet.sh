@@ -28,6 +28,19 @@ type Key struct {
 	// Live is the file of a sign-in made on the machine (claudesignin), read for Real on each request and renewed
 	// there. Real is then empty in the config: the value changes as it is renewed.
 	Live string `json:",omitempty"`
+	// Project is whose variable this is, for one of a project, and ID which of those it has had by this name. Its value is
+	// asked of the machine for each request (Proxy.Var), and Real is empty in the config: there is none to go on with.
+	Project string `json:",omitempty"`
+	ID      string `json:",omitempty"`
+}
+
+// KeptAs is what a VM's record keeps k's stand-in under, so that only the same key is given it again. No sign-in's name
+// has a space.
+func (k Key) KeptAs() string {
+	if k.Project == "" {
+		return k.Name
+	}
+	return k.Name + " " + k.ID
 }
 
 type Rules struct {

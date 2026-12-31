@@ -43,6 +43,9 @@ type Proxy struct {
 	// just refused, or "". KeysFile is where the keys services refuse are kept for the machine's own status.
 	Fresh    func(k Key, refused string) string
 	KeysFile string
+	// Var gives the value a project's variable has on the machine now. ok is false where it has gone, goes elsewhere or cannot
+	// be read, and the request that carries it is then refused, as it is without a Var.
+	Var func(k Key) (value string, ok bool)
 
 	keysMu      sync.Mutex
 	refusedKeys map[string]RefusedKey
@@ -421,6 +424,11 @@ func (p *Proxy) forward(scheme, host string, port int, s *stream, tr http.RoundT
 			return
 		}
 		for _, k := range swapped {
+			if k.Project != "" && k.Real == "" {
+				refused(string(gone(k, notSent)))
+				refuse(w, r, http.StatusForbidden, string(gone(k, notSent)))
+				return
+			}
 			if k.Live != "" && k.Real == "" {
 				refused(out)
 				if out == notRenewed {
@@ -431,12 +439,16 @@ func (p *Proxy) forward(scheme, host string, port int, s *stream, tr http.RoundT
 				return
 			}
 		}
+		if slices.ContainsFunc(swapped, func(k Key) bool { return k.Project != "" }) {
+			// One value may hold another, and Unswap takes them in turn: the longest first, so that no end of it is left.
+			slices.SortStableFunc(swapped, func(a, b Key) int { return len(b.Real) - len(a.Real) })
+		}
 		if s.addKeys(swapped) {
 			p.tell(s)
 		}
 		tr := tr
 		if len(swapped) > 0 {
-			keyed := &keyedTrip{p: p, base: tr, host: host, port: port, swapped: swapped}
+			keyed := &keyedTrip{p: p, base: tr, host: host, port: port, swapped: swapped, refused: refused}
 			defer keyed.release()
 			tr = keyed
 		}
@@ -457,6 +469,11 @@ func (p *Proxy) forward(scheme, host string, port int, s *stream, tr http.RoundT
 			// Never the transport's error: it can quote the request, real key and all.
 			ErrorHandler: func(w http.ResponseWriter, r *http.Request, err error) {
 				line := "reet: " + host + " did not answer."
+				var g goneError
+				if errors.As(err, &g) {
+					refuse(w, r, http.StatusForbidden, string(g))
+					return
+				}
 				var d dialError
 				var cert *tls.CertificateVerificationError
 				if errors.As(err, &d) {

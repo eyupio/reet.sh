@@ -43,7 +43,7 @@ type record struct {
 	Fenceable   bool   `json:"fenceable,omitempty"`
 	EgressPid   int    `json:"egressPid,omitempty"`
 	EgressStart uint64 `json:"egressStart,omitempty"`
-	// Fakes are the stand-ins a fenced start handed, by name, so the next one hands the same. Never a real value.
+	// Fakes are the stand-ins a fenced start handed, by vmegress.Key.KeptAs, so the next one hands the same. Never a real value.
 	Fakes map[string]string `json:"fakes,omitempty"`
 	// Project is the project the VM was made for, and VarNames the variables of it that this run was handed, joined by
 	// commas. Never a value. VarsHanded is whether this run's guest has said that it has them. TakesVars is the disk's
@@ -97,7 +97,7 @@ func (h *Host) TemplateID() string {
 	return fmt.Sprintf("%s %d %d %d", filepath.Base(base), info.Sys().(*syscall.Stat_t).Ino, info.Size(), info.ModTime().UnixNano())
 }
 
-// Fakes are the stand-ins name's last fenced start handed, by key name, or none.
+// Fakes are the stand-ins name's last fenced start handed, by vmegress.Key.KeptAs, or none.
 func (h *Host) Fakes(name string) map[string]string {
 	r, _ := h.read(name)
 	return r.Fakes
@@ -697,7 +697,7 @@ func (h *Host) boot(name, dir, disk, base string, limits Limits, o StartOptions,
 		r.EgressStart, _ = processStart(r.EgressPid)
 		r.Fakes = map[string]string{}
 		for _, k := range o.Fence.Rules.Keys {
-			r.Fakes[k.Name] = k.Fake
+			r.Fakes[k.KeptAs()] = k.Fake
 		}
 	} else {
 		// An unfenced start hands real values, and keeps the fakes for the next fenced one.

@@ -51,11 +51,16 @@ func (p *Proxy) settle() {
 
 // resolve gives keys with the value each has on the machine now as Real, for those whose stand-in r carries: a live
 // key's is renewed where it has run out, and is none, with the line saying why, when it cannot be. Only those:
-// renewing waits on the sign-in service, and no other request should. keys is not changed.
+// renewing waits on the sign-in service, and no other request should. A project's is none where the machine does not say
+// that it is still what it was. keys is not changed.
 func (p *Proxy) resolve(r *http.Request, keys []Key) (resolved []Key, line string) {
 	keys = slices.Clone(keys)
 	for i, k := range keys {
 		if !carries(r, k) {
+			continue
+		}
+		if k.Project != "" {
+			keys[i].Real = p.varNow(k)
 			continue
 		}
 		if k.Live == "" {
@@ -80,6 +85,31 @@ func (p *Proxy) fresh(k Key, refused string) string {
 		return ""
 	}
 	return p.Fresh(k, refused)
+}
+
+// varNow is the value a project's variable has now, or "" where the machine does not say that it is still there, for the
+// same sites.
+func (p *Proxy) varNow(k Key) string {
+	if p.Var == nil {
+		return ""
+	}
+	v, ok := p.Var(k)
+	if !ok {
+		return ""
+	}
+	return v
+}
+
+// goneError is a project's variable that a request carries and the machine no longer has as it was: the line that the
+// guest is shown. It names the variable only.
+type goneError string
+
+const notSent = "not sent"
+
+func (e goneError) Error() string { return string(e) }
+
+func gone(k Key, so string) goneError {
+	return goneError("reet: " + k.Name + " was removed or changed in reet, so this request was " + so + ".")
 }
 
 // carries is whether k's stand-in is anywhere in r that Swap looks, base64 included.
@@ -116,6 +146,43 @@ type keyedTrip struct {
 	port    int
 	swapped []Key
 	held    int64
+	refused func(line string) // logs a refusal
+}
+
+// unchanged is an error once a project's variable that the request carries is not what was put in it, and logs it. It is
+// asked last before each sending: a guest decides how long a request's body takes, and a service how long its answer does.
+func (t *keyedTrip) unchanged(so string) error {
+	for _, k := range t.swapped {
+		if k.Project != "" && t.p.varNow(k) != k.Real {
+			err := gone(k, so)
+			t.refused(string(err))
+			return err
+		}
+	}
+	return nil
+}
+
+// watchedBody is a body that is sent as it comes, which ends once a variable that went ahead of it is not what it was.
+// What the service has by then it keeps.
+type watchedBody struct {
+	io.ReadCloser
+	trip *keyedTrip
+}
+
+func (b watchedBody) Read(p []byte) (int, error) {
+	n, err := b.ReadCloser.Read(p)
+	if gone := b.trip.unchanged("cut off"); gone != nil {
+		return 0, gone
+	}
+	return n, err
+}
+
+// send sends req, whose body is not kept.
+func (t *keyedTrip) send(req *http.Request) (*http.Response, error) {
+	if slices.ContainsFunc(t.swapped, func(k Key) bool { return k.Project != "" }) {
+		req.Body = watchedBody{req.Body, t}
+	}
+	return t.told(t.base.RoundTrip(req))
 }
 
 // release gives back the memory kept for the body, once the request is answered.
@@ -126,11 +193,11 @@ func (t *keyedTrip) RoundTrip(req *http.Request) (*http.Response, error) {
 		// Only a body whose length is known is kept: one that streams may wait on the answer before it ends.
 		n := req.ContentLength
 		if n < 0 || n > maxRetryBody {
-			return t.told(t.base.RoundTrip(req))
+			return t.send(req)
 		}
 		t.held = n
 		if t.p.held.Add(n) > maxHeld {
-			return t.told(t.base.RoundTrip(req))
+			return t.send(req)
 		}
 		body, err := io.ReadAll(io.LimitReader(req.Body, maxRetryBody))
 		if err != nil {
@@ -140,14 +207,22 @@ func (t *keyedTrip) RoundTrip(req *http.Request) (*http.Response, error) {
 		// The transport asks for the body again when a connection ends before the service took the request.
 		req.GetBody = func() (io.ReadCloser, error) { return io.NopCloser(bytes.NewReader(body)), nil }
 		req.Body, _ = req.GetBody()
+		if err := t.unchanged(notSent); err != nil {
+			return nil, err
+		}
 	}
 	resp, err := t.base.RoundTrip(req)
 	if err != nil || !refusedKey(t.host, resp, req) {
 		return t.told(resp, err)
 	}
 	again := req.Clone(req.Context())
-	renewed := false
+	renewed, before := false, slices.Clone(t.swapped)
 	for i, k := range t.swapped {
+		// A project's variable was read just before it was sent. A sign-in whose value it has, or holds, cannot be told from
+		// it below, and is taken from the machine by the next request instead.
+		if k.Project != "" || slices.ContainsFunc(t.swapped, func(v Key) bool { return v.Project != "" && strings.Contains(v.Real, k.Real) }) {
+			continue
+		}
 		fresh := ""
 		if k.Live == "" {
 			fresh = t.p.fresh(k, k.Real)
@@ -175,6 +250,10 @@ func (t *keyedTrip) RoundTrip(req *http.Request) (*http.Response, error) {
 		}
 		again.URL.RawQuery = strings.Join(pairs, "&")
 		t.swapped[i].Real, renewed = fresh, true
+	}
+	if renewed && t.unchanged(notSent) != nil {
+		copy(t.swapped, before) // what resp may tell of is what was sent
+		renewed = false
 	}
 	if !renewed {
 		return t.told(resp, nil)

@@ -253,8 +253,23 @@ chat event leaves the machine or any VM, reet replaces each exact real value of 
 `[hidden: NAME]`. Fenced VMs are included, as they hold **Real value** variables. This covers every text field of an event,
 runs before `wireEvent` cuts long fields (a cut value would no longer match), and holds when a value is split across two
 pieces of streamed text. Values under 8 characters are not replaced, as they would match ordinary text; the
-form says so. An encoded or altered copy of a value is not caught. Terminals are not changed: their output is not stored
-on the controller, though a pane's own log file on the machine will hold what was printed.
+form says so. An encoded or altered copy of a value is not caught, except as JSON escapes it inside a string. Terminals are
+not changed: their output is not stored on the controller, though a pane's own log file on the machine will hold what was
+printed.
+
+`internal/terminalagent/hide.go` does this, for all that comes from a chat's agent:
+
+- Streamed text is held back only while its end could be the start of a value. The next piece, any other event, the end of
+  the turn and the agent's exit each release it, in its place.
+- A text that ends part of the way through a value is hidden from 8 characters where it may have been cut, and otherwise
+  where most of the value is there. A shorter start is sent as it is, so that nothing said is lost.
+- Why a chat did not start, an agent's settings and commands, and the reason an answer was refused do not come as events,
+  and are cleaned too. A picture whose file holds a value is not sent. A chat whose agent names its conversation after a
+  value is not started.
+- A chat hides the values it was started with and those its session had before, in a chat or by a switch, until reet
+  restarts on that machine. After that it hides only those it is started with, and an agent may still quote an old one
+  from its own history.
+- What cannot be cleaned is left out, and the chat says so.
 
 ## What the person sees
 

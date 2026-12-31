@@ -438,8 +438,8 @@ type folderProjectView struct {
 	ID string `json:"id"`
 	// Host is the machine's enrollment id (the agentId of browse, branches
 	// and terminal create); Machine is its current name, "" once forgotten.
-	Host       string `json:"host"`
-	Machine    string `json:"machine"`
+	Host    string `json:"host"`
+	Machine string `json:"machine"`
 	// OnVM is true when the project is on a reet microVM; Start an agent and
 	// a Factory outcome do not offer it.
 	OnVM       bool   `json:"onVm,omitempty"`

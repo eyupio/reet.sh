@@ -326,6 +326,15 @@ func executableFile(path string) bool {
 	return err == nil && info.Mode().IsRegular() && info.Mode().Perm()&0o111 != 0
 }
 
+// plainShellArgv is what tmux starts when it is given no program: the login shell, or /bin/sh where that cannot run.
+func (m *Manager) plainShellArgv() []string {
+	shell := m.loginShell()
+	if !filepath.IsAbs(shell) || !executableFile(shell) {
+		shell = "/bin/sh"
+	}
+	return []string{shell, "-l"}
+}
+
 // deskShellStart is the command and environment for a desk pane's shell, or
 // nothing (a plain create, exactly as today) for a shell without history
 // support, a shell that is not there to run, or when the wrapper could not be

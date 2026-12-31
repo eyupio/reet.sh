@@ -495,6 +495,28 @@ that was left running (shown as interrupted) are forwarded. A reply that was run
 prompt. If the machine still has a live process for the conversation, it adopts that process instead of restarting it.
 A different reet session that already owns the same conversation is refused: "This conversation is open in another session."
 
+A project's variables are looked up again, so a chat that is started again gets them as they are now. If the machine cannot
+give it one of them, or its reet is too old to, the chat is not reconnected and the reason says so (409
+`project_variables`). A chat that was still running keeps those it has.
+
+The controller stores what a chat says, so the machine replaces each value of the project's variables in it with
+`[hidden: NAME]` before it is sent: in replies, thoughts, tool calls, approvals and errors. It also hides the values that
+the chat, or the conversation it continues, was given before, until reet restarts on the machine. After that, an agent can
+still repeat a replaced value from its own history. `[hidden: start of NAME]` is where a text broke off in the middle of
+a value. A value of under 8 characters is not hidden, nor is a copy that was encoded, shortened or spread over lines,
+nor one that a person types into the chat after it starts. A value split across two messages is only partly hidden. What
+an agent sends to reet itself, with a connection or token you gave it, is not hidden.
+
+**Continue with history** and a switch from a terminal bring the earlier conversation into the chat. If reet cannot tell
+which values the conversation holds, because reet has restarted since or the conversation began elsewhere, it leaves the
+conversation out and says so in the chat. The agent still has it. This does not happen to conversations that reet has only
+started as chats without variables, nor on a machine that has never kept any.
+
+A project cannot set a name that an agent reads to choose its account, provider or settings, such as `CODEX_API_KEY` or
+any that starts `OPENCODE_`, `CLAUDE_`, `AGY_` or `XDG_`, nor one that changes how programs start or which sign-in they
+use, such as `BUN_OPTIONS` or `GH_CONFIG_DIR`. Saving one is refused with the reason. One saved before its name was
+refused stops every start, in a terminal and a chat alike, until it is removed from the project.
+
 If the attempt fails, the pane shows the reason (announced as an alert) with **Start a new chat**, and **Try again** where a
 retry can help. Nothing is created or changed by a failed attempt: the row stays as it was. The ended-chat notice also offers a manual **Reconnect** button, and the
 session header menu no longer offers the new-row **Continue in Gaffer with history…** for a chat that can reconnect.
@@ -668,6 +690,11 @@ When the shared terminal view is not available, the header's **Terminal** button
   `project_no_yolo`), also before anything is stopped, because either way starts the agent again. The switch is audited (`session-mode`, with `yolo`), and a YOLO switch to the
   OpenCode TUI also records a `yolo-launch` event like a launch when the switch request is answered (a switch settled
   later by a reconnect is not audited).
+- **A project's variables go with the session.** Either way starts the agent again, so it gets its project's variables as
+  they are now. The switch is refused before anything is stopped where the machine cannot give one of them, still has a
+  removed one to delete, or has a reet too old to give them (409 `project_variables`). If one is removed in the moment
+  between that check and the start, neither side can be started and the session ends. The reason names the variable, and
+  the session can be continued with its history.
 - **Terminal scrollback is not carried over.** Gaffer rebuilds the conversation from OpenCode's own store with
   `session/load`, as **Continue in Gaffer with history…** does; the OpenCode TUI opens that conversation on a fresh
   screen.
@@ -722,6 +749,10 @@ lost, so a session survives an upgrade or a reboot rather than asking for a new 
 - **The replay is not shown twice.** The controller already holds the transcript (live, or restored from its own store),
   so the connector drops OpenCode's `session/load` replay and adds a notice that the chat was restored. A reply that was
   running when the connector stopped was stopped; the chat starts idle and can be prompted again.
+- **A project's variables are read again.** The record holds the project's id and the names of its variables, never a value.
+  A chat that had one that is no longer on the machine is not reopened without it: a notice in the chat names the project
+  and the variable. If it was removed on purpose, **Reconnect** starts the chat with what the project has now. A reet from
+  before project variables, put back on the machine, does not reopen a chat that has some: the chat is reported lost.
 - **The gates still apply.** The folder trust recorded at launch is re-checked, so a folder that gained `.opencode`
   plugins is not reopened without a confirmation. YOLO is re-checked against the machine's local switch: when that
   is off, the chat reopens on Ask me, and reet shows it on Ask me as soon as that machine connects. The setting and the project are asked before the next message, below. A missing or broken OpenCode installation, an unresolvable

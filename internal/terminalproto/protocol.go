@@ -332,6 +332,9 @@ type Capabilities struct {
 	// ProjectVars is sent only when project-vars-v1 was negotiated and terminal access is on: the machine keeps its
 	// projects' variables when asked (ProjectVars). VMs need not be on.
 	ProjectVars bool `json:"projectVars,omitempty"`
+	// ProjectVarsStart is sent only when project-vars-start-v1 was negotiated, where ProjectVars is: the machine gives a
+	// start the variables that it names (Create.VarNames).
+	ProjectVarsStart bool `json:"projectVarsStart,omitempty"`
 	// ProjectWork is sent only when project-work-v1 was negotiated: the machine can merge or discard work that
 	// landed beside a folder.
 	ProjectWork     bool      `json:"projectWork,omitempty"`
@@ -488,6 +491,9 @@ func (c Capabilities) Validate() error {
 	}
 	if c.ProjectVars {
 		features = append(features, ProjectVarsFeature)
+	}
+	if c.ProjectVarsStart {
+		features = append(features, ProjectVarsStartFeature)
 	}
 	if c.SoftwareMirrorFirst {
 		features = append(features, SoftwareMirrorFirstFeature)
@@ -664,6 +670,9 @@ func (c Capabilities) ValidateFor(features string) error {
 		return ErrInvalid
 	}
 	if c.ProjectVars && !SupportsProjectVars(features) {
+		return ErrInvalid
+	}
+	if c.ProjectVarsStart && !ParseFeatures(features).Has(ProjectVarsStartFeature) {
 		return ErrInvalid
 	}
 	if c.ProjectWork && !SupportsProjectWork(features) {
@@ -865,8 +874,11 @@ type Create struct {
 	// machine: ~/.reet/worktrees/<project>/<repo>/<worktree>, reet/<project>-<worktree>.
 	Project string `json:"project,omitempty"`
 	// Vars is the id of the project whose variables the session gets, read by the machine as it starts. It is sent
-	// only to a connector that negotiated project-vars-v1.
+	// only to a connector that negotiated project-vars-start-v1.
 	Vars string `json:"vars,omitempty"`
+	// VarNames is the variables the controller lists for that project (see ValidVarNames), always with Vars: the
+	// machine gives these and no others, and does not start the session where it has not got them all.
+	VarNames string `json:"varNames,omitempty"`
 	// ProjectID is the controller's folder project the session belongs to.
 	// It is the controller's own record: never encoded, so never sent to a
 	// machine nor stored with the create's parameters.
@@ -924,7 +936,7 @@ func (c Create) Validate() error {
 	validIdentity := ValidTitle(c.Title) && ValidDimensions(c.Cols, c.Rows) &&
 		c.validLaunch() && c.validWorktree() && c.validWith()
 	validBase := c.Base == "" || (c.Worktree != "" && validRefName(c.Base))
-	if !validIdentity || !validBase || c.Vars != "" && !ValidID(c.Vars) {
+	if !validIdentity || !validBase || !ValidStartVars(c.Vars, c.VarNames) {
 		return ErrInvalid
 	}
 	structuredExtras := c.Resume || c.ResumeACP != "" && (c.Worktree != "" || c.Project != "" || c.Base != "")
@@ -1148,6 +1160,9 @@ type SessionChanged struct {
 	// connection that negotiated terminal-question-v1, which ForFeatures
 	// enforces.
 	TerminalQuestion *TerminalQuestion `json:"terminalQuestion,omitempty"`
+	// Kept answers a ChatReattach of a chat that was running all along: it was not started again, so it has the
+	// variables it had. Set only on a connection that negotiated project-vars-start-v1, which ForFeatures enforces.
+	Kept bool `json:"kept,omitempty"`
 }
 
 func (SessionChanged) kind() string { return "session_changed" }
@@ -1155,6 +1170,9 @@ func (s SessionChanged) valid() bool {
 	paired := (s.WorktreePath == "") == (s.WorktreeRepo == "")
 	validPair := s.WorktreePath == "" || (validDir(s.WorktreePath) && validRepoName(s.WorktreeRepo))
 	if !paired || !validPair || !validLiveDir(s.Dir) {
+		return false
+	}
+	if s.Kept && s.State != Running {
 		return false
 	}
 	if s.Base != nil && !(s.WorktreePath != "" && s.Base.Valid()) {

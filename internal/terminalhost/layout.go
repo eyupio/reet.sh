@@ -188,6 +188,24 @@ func writePrivateFile(path string, data []byte) error {
 	return os.Rename(name, path)
 }
 
+// WriteLasting writes a private file so that, once it returns, a power cut cannot bring back what was there before.
+func WriteLasting(path string, data []byte) error {
+	if err := writePrivateFile(path, data); err != nil {
+		return err
+	}
+	return SyncDir(filepath.Dir(path))
+}
+
+// SyncDir makes the renames and removals in dir last through a power cut.
+func SyncDir(dir string) error {
+	f, err := os.Open(dir)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	return f.Sync()
+}
+
 func CheckEnrollmentConfig(path string) error {
 	info, err := os.Lstat(path)
 	if err != nil {

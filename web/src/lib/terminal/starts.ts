@@ -297,7 +297,7 @@ const SERVER_WORDS = new Set(`machine_locked start_restarted start_not_held star
   upload_slow upload_too_large upload_type upload_busy upload_rate_limited uploads_off upload_unsupported
   where_unknown not_in_a_new_place empty_for_terminal empty_needs_vm from_unknown copy_needs_project like_needs_vm no_github invalid_repo
   unknown_machine machine_unavailable machine_offline session_limit server_closing clone_limit project_limit project_not_found
-  project_machine_mismatch project_folder_mismatch with_invalid with_unsupported desk_invalid yolo_not_allowed yolo_refused project_no_yolo project_no_yolo_unread
+  project_machine_mismatch project_folder_mismatch with_invalid with_unsupported desk_invalid yolo_not_allowed yolo_refused project_no_yolo project_no_yolo_unread project_variables
   vm_destroyed vm_locked vm_unsupported vm_copy_unsupported repo_clone_unsupported acp_worktree_unsupported chat_off prompt_too_long`.split(/\s+/))
 
 export function startRefusal(e: unknown): string {

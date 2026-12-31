@@ -46,10 +46,11 @@ func (h *chatHost) reattach(requestID, sessionID string, in terminalproto.ChatRe
 				return terminalproto.SessionChanged{}, terminalhost.ErrOperationConflict
 			case cs.state == terminalproto.Running && cs.process != nil:
 				h.sup.requests[requestID] = sessionID
+				h.sup.kept[requestID] = true
 				acpID, tool := cs.acpID, cs.tool
 				history := h.link.history
 				h.sup.mu.Unlock()
-				return terminalproto.SessionChanged{State: terminalproto.Running, ACPSessionID: reportedACP(tool, acpID, history)}, nil
+				return terminalproto.SessionChanged{State: terminalproto.Running, ACPSessionID: reportedACP(tool, acpID, history), Kept: true}, nil
 			case cs.state.ReservesQuota():
 				// Still starting (a create, a restart restore or another
 				// reattach): the controller retries once it settles.
@@ -73,6 +74,6 @@ func (h *chatHost) reattach(requestID, sessionID string, in terminalproto.ChatRe
 	// reattach names no worktree, so it resolves no base either.
 	return h.openChat(requestID, sessionID, terminalproto.Create{
 		Tool: in.Tool, Dir: in.Dir, Model: in.Model, Effort: in.Effort, Provider: in.Provider, Yolo: in.Yolo, Trust: in.Trust,
-		Structured: true, Title: in.Title, ResumeACP: in.ACPSessionID,
+		Structured: true, Title: in.Title, ResumeACP: in.ACPSessionID, Vars: in.Vars, VarNames: in.VarNames,
 	}, true, false)
 }

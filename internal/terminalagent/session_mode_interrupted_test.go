@@ -218,13 +218,14 @@ func recordedChatFields(t *testing.T, layout string) map[string]map[string]any {
 		t.Fatal(err)
 	}
 	var file struct {
-		Chats []map[string]any `json:"chats"`
+		Chats     []map[string]any `json:"chats"`
+		VarsChats []map[string]any `json:"varsChats"`
 	}
 	if err := json.Unmarshal(data, &file); err != nil {
 		t.Fatal(err)
 	}
 	out := map[string]map[string]any{}
-	for _, c := range file.Chats {
+	for _, c := range append(file.Chats, file.VarsChats...) {
 		out[c["id"].(string)] = c
 	}
 	return out
@@ -808,7 +809,7 @@ func TestSwapMarkRefreshesTheRecordsAge(t *testing.T) {
 	r := newChatRegistry(filepath.Join(t.TempDir(), "structured-chats.json"))
 	old := time.Now().Add(-maxChatResumeAge - time.Hour).UnixMilli()
 	r.chats[swapSession] = chatRecord{ID: swapSession, Title: "Chat", Tool: "opencode", Dir: "/tmp", ACPSID: swapACP, UpdatedAt: old}
-	if err := r.setSwapping(swapSession, terminalproto.SessionModeTerminal); err != nil {
+	if err := r.setSwapping(swapSession, terminalproto.SessionModeTerminal, "", ""); err != nil {
 		t.Fatal(err)
 	}
 	if got := r.snapshot(); len(got) != 1 || got[0].Swapping != terminalproto.SessionModeTerminal {

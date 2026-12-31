@@ -113,18 +113,64 @@ func TestProjectVarsResultAndCapability(t *testing.T) {
 	if err := caps.ValidateFor(ProjectVarsFeature); err != nil {
 		t.Fatal(err)
 	}
+	caps.ProjectVarsStart = true
+	if caps.ValidateFor(ProjectVarsFeature) == nil {
+		t.Fatal("starts accepted without their feature")
+	}
+	if err := caps.ValidateFor(ProjectVarsFeature + "," + ProjectVarsStartFeature); err != nil {
+		t.Fatal(err)
+	}
+	if err := caps.Validate(); err != nil {
+		t.Fatal(err)
+	}
 }
 
-func TestProjectVarsIDsOnCreateAndVMMake(t *testing.T) {
+// A start names its project and which variables it is to get, or neither.
+func TestAStartNamesItsProjectAndItsVariables(t *testing.T) {
 	const id = "project-000000001"
-	for _, body := range []Body{Create{Title: "t", Cols: 80, Rows: 24, Vars: id}, VMMake{Name: "vm-a", Project: id}, VMMake{Name: "vm-a", Again: true, Project: id}} {
-		if !body.valid() {
-			t.Errorf("%+v refused", body)
+	var most []string
+	for i := range MaxProjectVars + 1 {
+		most = append(most, fmt.Sprintf("TOKEN_%d", i))
+	}
+	for _, c := range []struct {
+		project, names string
+		want           bool
+	}{
+		{"", "", true},
+		{id, "TOKEN", true},
+		{id, "DATABASE_URL,TOKEN", true},
+		{id, strings.Join(most[1:], ","), true},
+		{id, strings.Join(most, ","), false},
+		{id, "", false},
+		{"", "TOKEN", false},
+		{"x", "TOKEN", false},
+		{"../x", "TOKEN", false},
+		{id, "TOKEN,OTHER,TOKEN", false},
+		{id, "TOKEN,", false},
+		{id, ",TOKEN", false},
+		{id, "TOKEN, OTHER", false},
+		{id, "token", false},
+		{id, "TOKEN=value", false},
+		{id, "TOKEN\n", false},
+		{id, "A" + strings.Repeat("B", 64), false},
+	} {
+		for _, body := range []Body{Create{Title: "t", Cols: 80, Rows: 24, Vars: c.project, VarNames: c.names}, VMMake{Name: "vm-a", Project: c.project, VarNames: c.names}, VMMake{Name: "vm-a", Again: true, Project: c.project, VarNames: c.names},
+			SessionMode{To: SessionModeChat, Tool: "opencode", Dir: "/tmp", ACPSessionID: "ses_abc12345", Vars: c.project, VarNames: c.names},
+			ChatReattach{Tool: "opencode", Dir: "/tmp", ACPSessionID: "ses_abc12345", Vars: c.project, VarNames: c.names}} {
+			if body.valid() != c.want {
+				t.Errorf("%+v: valid %v", body, !c.want)
+			}
 		}
 	}
-	for _, body := range []Body{Create{Title: "t", Cols: 80, Rows: 24, Vars: "x"}, VMMake{Name: "vm-a", Project: "../x"}} {
-		if body.valid() {
-			t.Errorf("%+v accepted", body)
-		}
+}
+
+// Only a machine that agreed to starts with variables says that a reconnected chat was running all along.
+func TestAKeptChatIsSaidOnlyWhereStartsCarryVariables(t *testing.T) {
+	kept := SessionChanged{State: Running, Kept: true}
+	if !kept.valid() || (SessionChanged{State: Exited, Kept: true}).valid() {
+		t.Error("kept is for a running session alone")
+	}
+	if kept.ForFeatures(ProjectVarsFeature).Kept || !kept.ForFeatures(ProjectVarsStartFeature).Kept {
+		t.Error("kept follows the wrong feature")
 	}
 }

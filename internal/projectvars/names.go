@@ -23,17 +23,28 @@ var refused = []struct {
 	names []string
 }{
 	{"it changes how programs are found or loaded", strings.Fields(`PATH HOME SHELL USER LOGNAME TMPDIR TERM ENV
-		BASH_ENV IFS PROMPT_COMMAND PYTHONPATH PYTHONSTARTUP PERL5OPT RUBYOPT NODE_OPTIONS JAVA_TOOL_OPTIONS`)},
+		BASH_ENV IFS PROMPT_COMMAND PYTHONPATH PYTHONSTARTUP PERL5OPT RUBYOPT NODE_OPTIONS BUN_OPTIONS JAVA_TOOL_OPTIONS`)},
+	{"it chooses which start-up files or sign-in a session uses", strings.Fields(`ZDOTDIR CLAUDE_CONFIG_DIR CODEX_HOME GH_CONFIG_DIR`)},
 	{"a fenced microVM relies on it for its proxy and certificates", strings.Fields(`HTTPS_PROXY HTTP_PROXY ALL_PROXY
 		NO_PROXY FTP_PROXY NODE_USE_ENV_PROXY NODE_EXTRA_CA_CERTS NODE_TLS_REJECT_UNAUTHORIZED SSL_CERT_FILE
 		SSL_CERT_DIR REQUESTS_CA_BUNDLE PIP_CERT CURL_CA_BUNDLE AWS_CA_BUNDLE`)},
 	{signsIn, strings.Fields(`GH_TOKEN GITHUB_TOKEN ANTHROPIC_API_KEY ANTHROPIC_AUTH_TOKEN ANTHROPIC_BASE_URL
-		ANTHROPIC_CUSTOM_HEADERS CLAUDE_CODE_OAUTH_TOKEN OPENAI_API_KEY OPENAI_BASE_URL`)},
+		ANTHROPIC_CUSTOM_HEADERS CLAUDE_CODE_OAUTH_TOKEN OPENAI_API_KEY OPENAI_BASE_URL CODEX_API_KEY CLINE_API_KEY
+		CLINEPASS_API_KEY`)},
+	// The Codex chat adapter's own two, and where Antigravity sends its sign-in.
+	{agentReads, strings.Fields(`DEFAULT_AUTH_REQUEST INITIAL_AGENT_MODE GOOGLE_GEMINI_BASE_URL`)},
 }
 
 const signsIn = "an agent or GitHub signs in with it, so set it as a machine sign-in instead"
 
+// agentReads is a way round what reet checks before it starts an agent: its folder's trust, its approvals, its account.
+const agentReads = "an agent reads it to choose its account, provider or settings, which a project must not change"
+
 var refusedPrefixes = []string{"LD_", "DYLD_", "GIT_", "SSH_", "TMUX", "REET_"}
+
+// agentPrefixes start the names that the agents reet starts keep for themselves, and the folders their settings and
+// sign-ins are in.
+var agentPrefixes = []string{"CLAUDE_", "ANTHROPIC_", "CODEX_", "OPENCODE_", "CLINE_", "ANTIGRAVITY_", "AGY_", "COPILOT_", "XDG_"}
 
 // CheckName refuses a name that is no variable's, or that reet will not let a project set.
 func CheckName(name string) error {
@@ -42,6 +53,9 @@ func CheckName(name string) error {
 		return errors.New("A variable's name is 1 to 64 capital letters, digits and _, starting with a letter.")
 	}
 	why := ""
+	if slices.ContainsFunc(agentPrefixes, func(p string) bool { return strings.HasPrefix(name, p) }) {
+		why = agentReads
+	}
 	for _, group := range refused {
 		if slices.Contains(group.names, name) {
 			why = group.why

@@ -238,6 +238,19 @@ func agentEnvironment(spec Spec, home string, base []string, launch LaunchEnv) [
 	return envList(values)
 }
 
+// OwnsEnv reports whether a value given to the agent under name would not reach it: the agent's start sets that one
+// itself, or leaves it out.
+func (s Spec) OwnsEnv(name string) bool {
+	if s.LoginHomeEnv != "" && (name == s.LoginHomeEnv || strings.HasPrefix(name, "XDG_")) {
+		return true
+	}
+	if s.ConfigEnv == nil {
+		return false
+	}
+	_, owned := s.ConfigEnv(LaunchEnv{})[name]
+	return owned
+}
+
 func envList(values map[string]string) []string {
 	keys := make([]string, 0, len(values))
 	for key := range values {

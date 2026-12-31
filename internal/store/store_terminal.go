@@ -885,6 +885,11 @@ func (s *Store) ReserveTerminalCreateFor(uid int64, agentID, requestID string, g
 		if _, err = tx.Exec(`INSERT INTO terminal_operations(request_id,user_id,agent_id,session_id,kind,state,parameters,created_at,updated_at) VALUES(?,?,?,?,'create','pending',?,?,?)`, requestID, uid, agentID, t.ID, string(parameters), t.CreatedAt, t.UpdatedAt); err != nil {
 			return err
 		}
+		if in.Vars != "" {
+			if err := recordSessionVariables(tx, uid, agentID, t.ID, in.Vars, in.VarNames); err != nil {
+				return err
+			}
+		}
 		// Read the row back so a first create and a retry return the same
 		// excerpt, cut by the one rule in terminalSessionCols.
 		t, err = terminalForTx(tx, uid, agentID, t.ID)

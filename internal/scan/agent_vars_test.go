@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/eyupio/reet.sh/internal/projectvars"
+	"github.com/eyupio/reet.sh/internal/terminalhost"
 	"github.com/eyupio/reet.sh/internal/terminalproto"
 )
 
@@ -209,34 +210,66 @@ func TestProjectVarsThroughTheAgentsControlWiring(t *testing.T) {
 	log.SetOutput(&logged)
 	t.Cleanup(func() { slog.SetDefault(oldSlog); log.SetOutput(oldLog) })
 
+	// A start is looked at only where the terminals' folder and tmux are there; no server has to run for a refusal.
+	layout, err := terminalhost.NewEnrollmentLayout(config, c.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := terminalhost.Ensure(layout); err != nil {
+		t.Fatal(err)
+	}
 	got := make(chan terminalproto.Message, 4)
-	headers := http.Header{terminalproto.FeatureHeader: {terminalproto.ProjectVarsFeature}}
+	headers := http.Header{terminalproto.FeatureHeader: {strings.Join([]string{terminalproto.ProjectVarsFeature, terminalproto.ProjectVarsStartFeature, terminalproto.LaunchFeature, terminalproto.ACPFeature}, ",")}}
 	handle, cleanup := terminalControl(t.Context(), config, c, "test")(t.Context(), http.DefaultClient, headers, 1, func(_ context.Context, m terminalproto.Message) error { got <- m; return nil })
 	defer cleanup()
-	ask := func(id string, body terminalproto.ProjectVars) terminalproto.ProjectVarsResult {
+	send := func(id, session string, body terminalproto.Body) terminalproto.Body {
 		t.Helper()
-		if err := handle(t.Context(), terminalproto.Message{Version: terminalproto.Version, Generation: 1, RequestID: id, Body: &body}); err != nil {
+		if err := handle(t.Context(), terminalproto.Message{Version: terminalproto.Version, Generation: 1, RequestID: id, SessionID: session, Body: body}); err != nil {
 			t.Fatal(err)
 		}
 		select {
 		case m := <-got:
-			r, ok := m.Body.(terminalproto.ProjectVarsResult)
-			if !ok || m.RequestID != id {
+			if m.RequestID != id {
 				t.Fatalf("%+v", m)
 			}
 			if _, err := terminalproto.Encode(m); err != nil {
 				t.Fatal(err)
 			}
-			return r
+			return m.Body
 		case <-time.After(10 * time.Second):
 			t.Fatal("no answer")
 		}
-		return terminalproto.ProjectVarsResult{}
+		return nil
+	}
+	ask := func(id string, body terminalproto.ProjectVars) terminalproto.ProjectVarsResult {
+		t.Helper()
+		r, ok := send(id, "", &body).(terminalproto.ProjectVarsResult)
+		if !ok {
+			t.Fatalf("%+v", r)
+		}
+		return r
 	}
 	set := terminalproto.ProjectVars{Project: varsProject, Name: "TOKEN", Value: varsMarker, Real: true}
 	if r := ask("vars-request-000001", set); r != (terminalproto.ProjectVarsResult{}) {
 		t.Fatalf("%+v", r)
 	}
+	t.Run("a start", func(t *testing.T) {
+		if _, err := terminalhost.FindTmux(t.Context()); err != nil {
+			t.Skip(err)
+		}
+		// What was saved is what a start reads: only the one that names it gets as far as its folder, which is not there.
+		start := func(id, names string) terminalproto.Result {
+			t.Helper()
+			r, _ := send(id, "vars-session-000001", &terminalproto.Create{Title: "Claude", Cols: 80, Rows: 24, Tool: "claude", Dir: filepath.Join(c.Home, "gone"), Vars: varsProject, VarNames: names}).(terminalproto.Result)
+			return r
+		}
+		if r := start("vars-request-000005", "TOKEN"); r.Code != terminalproto.LaunchFailed {
+			t.Errorf("a start with the saved variable: %+v", r)
+		}
+		if r := start("vars-request-000006", "GONE"); r.Code != terminalproto.ACPUnavailable || !strings.Contains(r.Detail, "no value for GONE") {
+			t.Errorf("a start with one that is not there: %+v", r)
+		}
+	})
 	refused := set
 	refused.Name = "PATH"
 	if r := ask("vars-request-000004", refused); r.Reason != terminalproto.VMMakeFailed || !strings.Contains(r.Detail, "PATH") || strings.Contains(r.Detail, "reet-marker") {

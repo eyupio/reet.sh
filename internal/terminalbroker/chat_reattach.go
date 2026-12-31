@@ -101,6 +101,17 @@ func (b *Broker) reattachChat(ctx context.Context, uid int64, session string, tr
 	if err != nil {
 		return err
 	}
+	// First, and only for a chat that could be reconnected: this may wait for the machine, and all below is read after it.
+	if s.Structured && (s.State == terminalproto.Lost || s.State == terminalproto.Exited) {
+		if _, err := b.peer(uid, s.AgentID, true); err == nil {
+			if err := b.clearSessionVars(ctx, uid, s); err != nil {
+				return err
+			}
+		}
+		if s, err = b.st.TerminalSessionFor(uid, session); err != nil {
+			return err
+		}
+	}
 	// Which agents can reconnect in place is the machine's descriptor, checked below, not a list here.
 	if !s.Structured || !terminalproto.ReviewedChatTool(s.Tool) {
 		return ErrACPUnsupported
@@ -172,6 +183,10 @@ func (b *Broker) reattachChat(ctx context.Context, uid int64, session string, tr
 		}
 	}
 	in := terminalproto.ChatReattach{Tool: s.Tool, Dir: s.Dir, Yolo: s.Yolo, ACPSessionID: s.ACPSessionID, Trust: trust}
+	var given []store.ProjectVariable
+	if in.Vars, in.VarNames, given, err = b.sessionVars(uid, p, s); err != nil {
+		return err
+	}
 	if caps.Capabilities.ACPLiveControls {
 		in.Effort = s.Effort
 	}
@@ -212,8 +227,18 @@ func (b *Broker) reattachChat(ctx context.Context, uid int64, session string, tr
 	// The reply's OpenCode session id is not recorded: the machine loaded
 	// the stored one, and the store only ever fills an empty id, so the
 	// stored id always wins.
-	if _, err := reattachAck(reply); err != nil {
+	changed, err := reattachAck(reply)
+	if err != nil {
+		if r, ok := reply.Body.(*terminalproto.Result); ok {
+			if why := b.varsRefusal(uid, in.Vars, r.Code, r.Detail); why != nil {
+				return why
+			}
+		}
 		return err
+	}
+	// A chat that ran all along has what it had, and a machine that does not say so may have kept it: both stay on record.
+	if fresh, err := b.st.RemoteCapabilitiesFor(uid, s.AgentID); err == nil && fresh.Capabilities.ProjectVarsStart && !changed.Kept {
+		_ = b.st.SessionStartedWithFor(uid, session, given)
 	}
 	if err := b.st.ObserveTerminalStateFor(uid, s.AgentID, session, p.Generation, terminalproto.Running, nil); err != nil {
 		// The row changed meanwhile (ended, or a new generation); the next

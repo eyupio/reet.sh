@@ -2,6 +2,7 @@ package projectvars
 
 import (
 	"bytes"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -373,11 +374,11 @@ func TestAProjectIdIsNeverAPath(t *testing.T) {
 
 func TestEveryRefusedName(t *testing.T) {
 	names := strings.Fields(`PATH HOME SHELL USER LOGNAME TMPDIR TERM ENV BASH_ENV IFS PROMPT_COMMAND PYTHONPATH
-		PYTHONSTARTUP PERL5OPT RUBYOPT NODE_OPTIONS JAVA_TOOL_OPTIONS LD_PRELOAD DYLD_INSERT_LIBRARIES GIT_DIR
+		PYTHONSTARTUP PERL5OPT RUBYOPT NODE_OPTIONS BUN_OPTIONS JAVA_TOOL_OPTIONS LD_PRELOAD DYLD_INSERT_LIBRARIES GIT_DIR
 		SSH_AUTH_SOCK TMUX TMUX_PANE REET_SERVER HTTPS_PROXY HTTP_PROXY ALL_PROXY NO_PROXY FTP_PROXY SSL_CERT_FILE
 		SSL_CERT_DIR NODE_TLS_REJECT_UNAUTHORIZED AWS_CA_BUNDLE GH_TOKEN GITHUB_TOKEN ANTHROPIC_API_KEY
 		ANTHROPIC_AUTH_TOKEN ANTHROPIC_BASE_URL ANTHROPIC_CUSTOM_HEADERS CLAUDE_CODE_OAUTH_TOKEN OPENAI_API_KEY
-		OPENAI_BASE_URL lower 1A`)
+		OPENAI_BASE_URL ZDOTDIR CLAUDE_CONFIG_DIR CODEX_HOME GH_CONFIG_DIR lower 1A`)
 	for _, entry := range vmhost.FenceEnv {
 		name, _, _ := strings.Cut(entry, "=")
 		names = append(names, name)
@@ -393,6 +394,51 @@ func TestEveryRefusedName(t *testing.T) {
 	for _, name := range []string{"OWTON_TOKEN", "DATABASE_URL", "PATHS", "MY_HOME", "ENVIRONMENT"} {
 		if err := CheckName(name); err != nil {
 			t.Error(err)
+		}
+	}
+}
+
+// Each is one that an agent reet starts reads to choose its account, provider or settings.
+func TestAProjectCannotSetWhatAnAgentRuns(t *testing.T) {
+	for _, name := range strings.Fields(`OPENCODE_CONFIG OPENCODE_PERMISSION CLINE_API_KEY CLINE_DIR CLINEPASS_API_KEY CODEX_API_KEY
+		DEFAULT_AUTH_REQUEST INITIAL_AGENT_MODE CLAUDE_CODE_USE_BEDROCK ANTHROPIC_BEDROCK_BASE_URL ANTHROPIC_MODEL XDG_DATA_HOME
+		XDG_CONFIG_HOME GOOGLE_GEMINI_BASE_URL ANTIGRAVITY_PERM_GRANTS ANTIGRAVITY_APP_DATA_DIR AGY_CLI_DISABLE_AUTO_UPDATE
+		COPILOT_ALLOW_ALL COPILOT_HOME`) {
+		if err := CheckName(name); err == nil || !strings.HasPrefix(err.Error(), "A project cannot set "+name+": ") || !strings.Contains(err.Error(), "agent") {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	// The advice that a sign-in has a place of its own is kept.
+	if err := CheckName("ANTHROPIC_API_KEY"); err == nil || !strings.Contains(err.Error(), "machine sign-in") {
+		t.Error(err)
+	}
+	for _, name := range strings.Fields(`CODEX CLAUDE MY_CLINE_TOKEN INCLINE_KEY OPENCODER_KEY CLAUDETTE_KEY GOOGLE_MAPS_KEY GH_HOST OLLAMA_HOST AWS_REGION OPENAI_MODEL ANTHROPICS BUN_ENV AGYLE_KEY`) {
+		if err := CheckName(name); err != nil {
+			t.Error(err)
+		}
+	}
+}
+
+// One saved before its name was refused stops every start, so it must be possible to remove it.
+func TestAVariableWhoseNameIsRefusedNowCanBeRemoved(t *testing.T) {
+	for _, name := range []string{"GH_CONFIG_DIR", "BUN_OPTIONS", "AGY_CLI_DISABLE_AUTO_UPDATE"} {
+		s := newStore(t)
+		put(t, s, real("KEPT", "kept value"))
+		data, err := json.Marshal([]Variable{real("KEPT", "kept value"), real(name, secret)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(s.file(project), data, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.Put(project, real(name, secret)); err == nil {
+			t.Error("saved again:", name)
+		}
+		if err := s.Remove(project, name); err != nil {
+			t.Error(err)
+		}
+		if left, err := s.Read(project); err != nil || len(left) != 1 || left[0].Name != "KEPT" {
+			t.Errorf("%s: left %v, %v", name, left, err)
 		}
 	}
 }

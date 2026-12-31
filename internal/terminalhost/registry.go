@@ -77,6 +77,14 @@ type operationReceipt struct {
 	Create    *terminalproto.Create `json:"create,omitempty"`
 	Complete  bool                  `json:"complete"`
 }
+
+// receiptOf is what a create's receipt keeps of it and is compared by: not its variables. A reet from before them refuses
+// a file with a field that it does not know, and a repeat of a request starts nothing, so nothing needs them there.
+func receiptOf(in terminalproto.Create) terminalproto.Create {
+	in.Vars, in.VarNames = "", ""
+	return in
+}
+
 type hostRegistry struct {
 	Version      int                         `json:"version"`
 	EnrollmentID string                      `json:"enrollmentId"`
@@ -229,16 +237,8 @@ func (m *Manager) saveRegistry(r hostRegistry) error {
 	if err != nil || len(data) > maxRegistryBytes {
 		return ErrRegistry
 	}
-	if err := writePrivateFile(m.registryPath(), data); err != nil {
-		return ErrRegistry
-	}
 	// The rename, not just its temporary file contents, must precede an ACK.
-	dir, err := os.Open(m.layout.Dir)
-	if err != nil {
-		return ErrRegistry
-	}
-	defer dir.Close()
-	if dir.Sync() != nil {
+	if WriteLasting(m.registryPath(), data) != nil {
 		return ErrRegistry
 	}
 	close(m.changed)

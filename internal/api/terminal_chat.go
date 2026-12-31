@@ -356,8 +356,19 @@ func (s *server) terminalSessionMode(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
+// variablesRefused answers a start that could not be given its project's variables with the sentence why, and reports
+// whether it did. The error may wrap others, so it goes first.
+func variablesRefused(w http.ResponseWriter, err error) bool {
+	var vars *terminalbroker.ProjectVarsError
+	if !errors.As(err, &vars) {
+		return false
+	}
+	writeErrCode(w, http.StatusConflict, "project_variables", "", vars.Sentence, "")
+	return true
+}
+
 func (s *server) terminalSessionModeError(w http.ResponseWriter, err error) {
-	if machineLocked(w, err) {
+	if machineLocked(w, err) || variablesRefused(w, err) {
 		return
 	}
 	var trust *terminalbroker.ACPTrustError
@@ -434,7 +445,7 @@ func (s *server) terminalChatReattach(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *server) terminalReattachError(w http.ResponseWriter, err error) {
-	if machineLocked(w, err) {
+	if machineLocked(w, err) || variablesRefused(w, err) {
 		return
 	}
 	var trust *terminalbroker.ACPTrustError

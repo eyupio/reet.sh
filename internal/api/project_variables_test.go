@@ -40,7 +40,7 @@ type varsMachine struct {
 
 func varsCaps() terminalproto.Capabilities {
 	caps := browseCaps()
-	caps.ProjectVars = true
+	caps.ProjectVars, caps.ProjectVarsStart = true, true
 	return caps
 }
 
@@ -266,6 +266,7 @@ func TestSavingAProjectVariableKeepsItsNameAndNeverItsValue(t *testing.T) {
 	// Refused before anything is sent, or by the machine: nothing is stored.
 	for name, tc := range map[string]struct{ name, body, code, says string }{
 		"a refused name":    {"GH_TOKEN", routedBody, "invalid_name", "GH_TOKEN"},
+		"an agent's own":    {"CLINE_API_KEY", routedBody, "invalid_name", "CLINE_API_KEY"},
 		"no name":           {"TOKEN=" + varMarker, routedBody, "invalid_name", "capital letters"},
 		"a refused site":    {"OTHER", `{"value":"` + varMarker + `","routes":["localhost"]}`, "invalid_routes", "full host name"},
 		"no site":           {"OTHER", `{"value":"` + varMarker + `"}`, "invalid_routes", "Real value"},
@@ -356,17 +357,17 @@ func TestAProjectVariableRequestNeverPrintsItsValue(t *testing.T) {
 	}
 }
 
-// loseAnswers makes the machine do what it is asked and its answers to a save go missing, until the function returned is called.
+// loseAnswers makes the machine do what it is asked and not say whether it saved, until the function returned is called.
+// It says so itself, which reet treats as an answer that never came: with a short deadline instead, a slow computer can
+// reach it before the value is sent.
 func (f *varsMachine) loseAnswers(t *testing.T) (restore func()) {
 	t.Helper()
-	ordinary := terminalbroker.ProjectVarsCallTimeout
-	restore = func() { terminalbroker.ProjectVarsCallTimeout = ordinary; f.answering(f.keep) }
+	restore = func() { f.answering(f.keep) }
 	t.Cleanup(restore)
-	terminalbroker.ProjectVarsCallTimeout = 100 * time.Millisecond
 	f.answering(func(body terminalproto.Body) terminalproto.Body {
 		answer := f.keep(body)
 		if v, ok := body.(terminalproto.ProjectVars); ok && !v.Remove {
-			return nil
+			return terminalproto.ProjectVarsResult{Reason: terminalproto.VMMakeTimedOut}
 		}
 		return answer
 	})
@@ -509,6 +510,23 @@ func TestOwedRemovalsAreSentAgainToConnectedMachines(t *testing.T) {
 	}
 }
 
+// A machine is told to delete what nothing here lists, whatever became of the record of it.
+func TestDeletingAnAccountClearsWhatIsNotOnRecord(t *testing.T) {
+	f := varsFixture(t)
+	owner := f.cookie
+	member, err := f.st.CreateUser("sam@example.test", "Sam", "member", "hash")
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.uid = member.ID
+	f.project = f.addProject(t, f.addMachine(t, "desk", varsCaps()), "/home/sam/site")
+	f.keep(terminalproto.ProjectVars{Project: f.project.ID, Name: "FORGOTTEN", Value: varValue})
+	f.cookie = owner
+	if code, _, raw := f.do(t, "DELETE", fmt.Sprintf("/api/v2/admin/users?id=%d", member.ID), ""); code != 204 || raw != "" || f.onMachine(f.project.ID) != 0 {
+		t.Error(code, raw, f.onMachine(f.project.ID))
+	}
+}
+
 func TestDeletingAnAccountRemovesItsProjectsVariables(t *testing.T) {
 	for _, away := range []bool{false, true} {
 		t.Run(fmt.Sprintf("away %v", away), func(t *testing.T) {
@@ -560,12 +578,9 @@ func TestDeletingAnAccountNamesEachMachineThatIsLeft(t *testing.T) {
 			}
 			projects := slices.Sorted(maps.Keys(machine))
 			silent, healthy := projects[0], projects[1] // They are taken in this order.
-			ordinary := terminalbroker.ProjectVarsCallTimeout
-			terminalbroker.ProjectVarsCallTimeout = 200 * time.Millisecond
-			t.Cleanup(func() { terminalbroker.ProjectVarsCallTimeout = ordinary })
 			f.answering(func(body terminalproto.Body) terminalproto.Body {
 				if v, ok := body.(terminalproto.ProjectVars); ok && v.Project == silent {
-					return nil
+					return terminalproto.ProjectVarsResult{Reason: terminalproto.VMMakeTimedOut}
 				}
 				return f.keep(body)
 			})
@@ -632,6 +647,28 @@ func TestRemovingAProjectVariable(t *testing.T) {
 	asked := f.asks()
 	if err := f.srv.s.sendVariableRemovals(t.Context(), f.uid, f.project.ID, f.agent); err != nil || f.asks() != asked {
 		t.Error("nothing owed, and the machine was asked", err)
+	}
+}
+
+// It stops every start until it is removed, so the page must be able to.
+func TestRemovingAVariableWhoseNameIsRefusedNow(t *testing.T) {
+	f := varsFixture(t)
+	f.put(t, "OWTON_TOKEN")
+	for _, name := range []string{"GH_CONFIG_DIR", "BUN_OPTIONS", "AGY_CLI_DISABLE_AUTO_UPDATE"} {
+		if code, _, raw := f.do(t, "PUT", f.path(name), routedBody); code != 422 || !strings.Contains(raw, "A project cannot set "+name) {
+			t.Error("saved:", code, raw)
+		}
+		// As a reet from before that saved it.
+		if err := f.st.SaveProjectVariableFor(f.uid, store.ProjectVariable{ProjectID: f.project.ID, Host: f.agent, Name: name, Routes: []string{"owton.io"}}); err != nil {
+			t.Fatal(err)
+		}
+		f.keep(terminalproto.ProjectVars{Project: f.project.ID, Name: name, Value: varValue})
+		if n := f.onMachine(f.project.ID); n != 2 {
+			t.Fatalf("the machine holds %d", n)
+		}
+		if code, out, raw := f.do(t, "DELETE", f.path(name), ""); code != 200 || len(out["variables"].([]any)) != 1 || out["message"] != nil || f.onMachine(f.project.ID) != 1 {
+			t.Error("removed:", code, raw)
+		}
 	}
 }
 
@@ -761,6 +798,28 @@ func TestRemovingAMachineRemovesItsProjectsVariables(t *testing.T) {
 				t.Errorf("left %+v", rows)
 			}
 		})
+		// The machine may hold what nothing here lists, as after a restore.
+		t.Run(name+" with none on record", func(t *testing.T) {
+			f := varsFixture(t)
+			f.keep(terminalproto.ProjectVars{Project: f.project.ID, Name: "FORGOTTEN", Value: varValue})
+			second := f.addProject(t, f.agent, "/home/tester/second")
+			f.keep(terminalproto.ProjectVars{Project: second.ID, Name: "FORGOTTEN", Value: varValue})
+			code, out, raw := remove(t, f)
+			if code != 200 || out["message"] != nil || f.onMachine(f.project.ID) != 0 || f.onMachine(second.ID) != 0 {
+				t.Error(code, raw, f.onMachine(f.project.ID), f.onMachine(second.ID))
+			}
+		})
+		t.Run(name+" with none on record, and no answer", func(t *testing.T) {
+			f := varsFixture(t)
+			ordinary := terminalbroker.ProjectVarsCallTimeout
+			terminalbroker.ProjectVarsCallTimeout = 100 * time.Millisecond
+			t.Cleanup(func() { terminalbroker.ProjectVarsCallTimeout = ordinary })
+			f.answering(func(terminalproto.Body) terminalproto.Body { return nil })
+			code, out, raw := remove(t, f)
+			if code != 200 || !strings.Contains(fmt.Sprint(out["message"]), "reet agent vars clear") {
+				t.Error(code, raw)
+			}
+		})
 		t.Run(name+" with no variables", func(t *testing.T) {
 			f := varsFixture(t)
 			f.disconnect(t)
@@ -875,13 +934,10 @@ func TestASaveDeletesWhatTheControllerHasForgotten(t *testing.T) {
 		code   string
 	}{
 		"refused":      {terminalproto.ProjectVarsResult{Reason: terminalproto.VMMakeFailed, Detail: "No."}, 422, "variable_refused"},
-		"not answered": {nil, 504, "variable_not_sent"},
+		"not answered": {terminalproto.ProjectVarsResult{Reason: terminalproto.VMMakeTimedOut}, 504, "variable_not_sent"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := enrolledAgain(t)
-			ordinary := terminalbroker.ProjectVarsCallTimeout
-			terminalbroker.ProjectVarsCallTimeout = 100 * time.Millisecond
-			t.Cleanup(func() { terminalbroker.ProjectVarsCallTimeout = ordinary })
 			asked := f.asks()
 			f.answering(func(terminalproto.Body) terminalproto.Body { return tc.answer })
 			code, out, raw := f.do(t, "PUT", f.path("OWTON_TOKEN"), routedBody)

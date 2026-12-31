@@ -438,6 +438,10 @@ func (s *server) terminalCreateError(w http.ResponseWriter, err error, uid int64
 	if machineLocked(w, err) {
 		return
 	}
+	// First, as it may wrap one of those below.
+	if variablesRefused(w, err) {
+		return
+	}
 	var refused *projectRefusal
 	if errors.As(err, &refused) {
 		refused.write(w)

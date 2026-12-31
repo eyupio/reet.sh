@@ -107,6 +107,13 @@ type projectVariableView struct {
 	Removing bool     `json:"removing"`
 }
 
+// variableHolder is what still runs with a value the project no longer has.
+type variableHolder struct {
+	Kind string `json:"kind"`
+	ID   string `json:"id"`
+	Name string `json:"name"`
+}
+
 // writeProjectVariables answers the project's variables, whether they can be changed now, and message where there is one.
 func (s *server) writeProjectVariables(w http.ResponseWriter, uid int64, id, message string) {
 	p, names, err := s.variablesProject(uid, id)
@@ -131,8 +138,17 @@ func (s *server) writeProjectVariables(w http.ResponseWriter, uid int64, id, mes
 		listed[v.Name] = true
 		list = append(list, projectVariableView{v.Name, append([]string{}, v.Routes...), v.Real, v.SetAt, v.Removing})
 	}
+	holding, err := s.st.SessionsHoldingOldVariablesFor(uid, id)
+	if err != nil {
+		folderRefusal(err, "").write(w)
+		return
+	}
+	held := []variableHolder{}
+	for _, h := range holding {
+		held = append(held, variableHolder{"session", h.ID, h.Title})
+	}
 	state, blocked := s.variablesState(uid, p, machineLabel(names, p.Host))
-	answer := map[string]any{"variables": list, "state": state, "reason": "", "heldBy": []any{}}
+	answer := map[string]any{"variables": list, "state": state, "reason": "", "heldBy": held}
 	if blocked != nil {
 		answer["reason"] = blocked.sentence
 	}
@@ -394,6 +410,25 @@ func (s *server) sendOwedRemovals(ctx context.Context, uid int64, projectID, hos
 	return failed
 }
 
+// clearVariablesForStart is sendVariableRemovals before a start of the project on host, which its error refuses.
+func (s *server) clearVariablesForStart(ctx context.Context, uid int64, projectID, host string) error {
+	err := s.sendVariableRemovals(ctx, uid, projectID, host)
+	if err == nil {
+		return nil
+	}
+	name, machine, why := "This project", "that machine", "Try again."
+	if p, e := s.st.FolderProjectFor(uid, projectID); e == nil {
+		name = p.Name
+	}
+	if names, e := s.machineNames(uid); e == nil {
+		machine = machineLabel(names, host)
+	}
+	if refusal := (*projectRefusal)(nil); errors.As(err, &refusal) {
+		why = refusal.sentence
+	}
+	return &terminalbroker.ProjectVarsError{Sentence: name + "'s removed variables may still be on " + machine + ", so nothing was started. " + why, Err: err}
+}
+
 // settleVariables asks each machine that has still to delete some of a project's variables to do it, and returns why if
 // any is still owed. The caller holds the project's lock.
 func (s *server) settleVariables(uid int64, projectID string) error {
@@ -432,7 +467,7 @@ func (s *server) removeFolderProject(uid int64, source string, p store.FolderPro
 	return s.settleVariables(uid, p.ID) != nil, nil
 }
 
-// clearMachineVariables has the machines being removed delete their projects' variables. sentence names those that did
+// clearMachineVariables has the machines being removed delete their projects' variables, on record here or not. sentence names those that did
 // not and says what the person has to do. Those projects' variables cannot be changed until release is called, once the
 // machines are gone.
 func (s *server) clearMachineVariables(uid int64, source string, agents []string) (sentence string, release func()) {
@@ -471,13 +506,18 @@ func (s *server) clearMachineVariables(uid int64, source string, agents []string
 			unlock()
 		}
 	}
-	asks := map[string][]string{} // the projects each machine has variables of
+	asks := map[string][]string{}  // the projects each machine has variables of
+	blind := map[string][]string{} // its other projects, of which it may hold what nothing here lists, as after a restore
 	for _, id := range slices.Sorted(maps.Keys(ids)) {
 		unlocks = append(unlocks, s.variableLocks.lock(uid, id))
 		rows, err := s.st.ProjectVariablesFor(uid, id)
 		for _, agent := range agents {
 			on := slices.DeleteFunc(slices.Clone(rows), func(v store.ProjectVariable) bool { return v.Host != agent })
 			if err == nil && len(on) == 0 {
+				// One that cannot be asked gets no warning: nothing says that it holds any.
+				if ids[id].Host == agent && s.terminals != nil && s.terminals.ProjectVarsReady(uid, agent) == nil {
+					blind[agent] = append(blind[agent], id)
+				}
 				continue
 			}
 			if err != nil || s.st.RemovingProjectVariablesFor(uid, id, agent, "") != nil {
@@ -491,16 +531,21 @@ func (s *server) clearMachineVariables(uid int64, source string, agents []string
 	// All at once, each with time of its own: one that does not answer must not cost the others theirs.
 	var asking sync.WaitGroup
 	var mu sync.Mutex
-	for agent, projects := range asks {
+	for _, agent := range agents {
 		asking.Go(func() {
 			ctx, cancel := context.WithTimeout(s.baseContext(), terminalbroker.ProjectVarsCallTimeout)
 			defer cancel()
-			for _, id := range projects {
-				if s.sendOwedRemovals(ctx, uid, id, agent) != nil {
-					mu.Lock()
-					kept[agent] = true
-					mu.Unlock()
-				}
+			left := false
+			for _, id := range asks[agent] {
+				left = s.sendOwedRemovals(ctx, uid, id, agent) != nil || left
+			}
+			for _, id := range blind[agent] {
+				left = s.askForVariables(ctx, uid, agent, "", terminalproto.ProjectVars{Project: id, Remove: true}) != nil || left
+			}
+			if left {
+				mu.Lock()
+				kept[agent] = true
+				mu.Unlock()
 			}
 		})
 	}

@@ -56,6 +56,7 @@ the project's folder on the machine. Security comes before convenience wherever 
 
 - **Name:** the sign-in rule, `^[A-Z][A-Z0-9_]{0,63}$` (`vmhost.ValidSignIn`).
 - **Value:** the sign-in rule: one line of valid text, 1 to 8192 bytes. Keys with line breaks are not supported yet.
+  Allowing them would also need each line hidden in chat text by itself, as an agent often quotes one line of a key.
 - **Where it goes**, chosen when it is added:
   - **Only these sites:** one or more routes, in the form `--to` takes today. This is the first choice on the form.
   - **Real value:** for what cannot be swapped, such as a database password. It needs its own tick, whose words say that
@@ -67,12 +68,20 @@ the project's folder on the machine. Security comes before convenience wherever 
 
 - Names that change how programs are found or loaded: `PATH`, `HOME`, `SHELL`, `USER`, `LOGNAME`, `TMPDIR`, `TERM`, `ENV`,
   `BASH_ENV`, `IFS`, `PROMPT_COMMAND`, `PYTHONPATH`, `PYTHONSTARTUP`, `PERL5OPT`, `RUBYOPT`, `NODE_OPTIONS`,
-  `JAVA_TOOL_OPTIONS`, and any starting `LD_`, `DYLD_`, `GIT_`, `SSH_`, `TMUX` or `REET_`.
+  `BUN_OPTIONS`, `JAVA_TOOL_OPTIONS`, and any starting `LD_`, `DYLD_`, `GIT_`, `SSH_`, `TMUX` or `REET_`.
+- Names that choose which start-up files or sign-in a session uses: `ZDOTDIR`, `CLAUDE_CONFIG_DIR`, `CODEX_HOME`
+  and `GH_CONFIG_DIR`.
 - The proxy and certificate names a fenced VM relies on (`vmhost.FenceEnv` and its usual relatives).
 - The names agents and GitHub sign in with: `GH_TOKEN`, `GITHUB_TOKEN`, `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`,
-  `ANTHROPIC_BASE_URL`, `ANTHROPIC_CUSTOM_HEADERS`, `CLAUDE_CODE_OAUTH_TOKEN`, `OPENAI_API_KEY`, `OPENAI_BASE_URL` and the
-  OpenCode providers' keys. A project setting one would quietly change which account an agent bills. They stay machine
+  `ANTHROPIC_BASE_URL`, `ANTHROPIC_CUSTOM_HEADERS`, `CLAUDE_CODE_OAUTH_TOKEN`, `OPENAI_API_KEY`, `OPENAI_BASE_URL`,
+  `CODEX_API_KEY`, `CLINE_API_KEY`, `CLINEPASS_API_KEY` and the OpenCode providers' keys. A project setting one would quietly change which account an agent bills. They stay machine
   sign-ins.
+- The names an agent reads to choose its account, provider or settings: any starting `CLAUDE_`, `ANTHROPIC_`, `CODEX_`,
+  `OPENCODE_`, `CLINE_`, `ANTIGRAVITY_`, `AGY_`, `COPILOT_` or `XDG_`, and `DEFAULT_AUTH_REQUEST`, `INITIAL_AGENT_MODE` and
+  `GOOGLE_GEMINI_BASE_URL`. One could turn an agent's approvals off, or send its sign-in to another host.
+
+Each start checks the names again, in a terminal and a chat alike. One saved before its name was refused stops the start,
+with the name and why, until it is removed from the project. Removing it checks no name.
 
 The machine checks all of this again. The page's own check is only for a quick answer.
 
@@ -133,8 +142,15 @@ machine has deleted its own, the page names it as still holding them.
 
 ## Which sessions get them
 
-The controller decides which project a session belongs to and sends only that project's id with the start, in a new field
-sent only where `project-vars-v1` was agreed. The machine reads the values itself.
+The controller decides which project a session belongs to and sends that project's id with the start, and the names of the
+variables it lists as live there, in two new fields (`vars` and `varNames`) sent only where a second feature,
+`project-vars-start-v1`, was agreed. A machine that did not agree it is refused such a start before anything is sent;
+saving, listing and removing need only `project-vars-v1`. The machine reads the values itself. Where it has no value for
+one of the names it refuses the start before anything is made, and names the first; one that it holds and was not told of
+is never given. The message that makes or starts a VM has the same two (`project` and `varNames`), and so have the
+messages that switch a session between its chat and its terminal and that reconnect a chat (`vars` and `varNames`).
+
+A start that waited for the project's variables to be saved or removed works out both again afterwards.
 
 The lookup is its own and strict. It must not reuse the No YOLO rule (`WorkPlace.In`): that one matches a worktree of
 unknown origin by its repository's name, and any project at a home-shaped path. Matching too much is right for a rule
@@ -148,10 +164,35 @@ that forbids and wrong for one that hands out secrets.
 - **In a VM:** every session in a VM made from the project, by the project's id as recorded when it was made. A VM made
   by typing a repository's name gets the variables of the one project of that repository on the machine, and none when
   more than one matches. A repository cloned into the VM later brings none. A VM the owner starts by hand with
-  `reet agent vm start` gets none, unless it is a kept VM that reet made from a project.
+  `reet agent vm start` gets none, unless it is a kept VM that reet made from a project. Until part 3 of the order of work,
+  no VM can be given any, so reet refuses instead, and says why: to make or wake a VM for a project with variables, and to
+  start a session, or start one again, in a VM that already runs.
 - **Every way of starting counts:** a chat, an agent in its own terminal, a plain terminal, a desk's shell, a queued
   task, Factory and Gaffer's sessions, a chat brought back after a restart, and a switch between a chat and its terminal.
   Each reads the values as they are then.
+
+A session that is started again is judged as a new one, each time that reet takes part:
+
+- **A switch, and a reconnect.** What the machine has still to delete goes first, then the project and its names are looked
+  up again. Where the project has variables and the machine did not agree `project-vars-start-v1`, it is refused and the
+  session stays as it was. The machine checks that both sides of a switch could have the values before it stops either.
+  There is one exception to a refused switch leaving the session as it was: a variable removed in the moment between that
+  check and the start. Neither side can then be started, so the session ends. The reason still names the variable, and
+  says that the session has ended and can be continued with its history. **(accepted)**
+  A chat that was still running is not started again by a reconnect: it keeps what it has, and the machine says so (`kept`).
+- **A restart of reet on the machine.** The machine brings its chats back by itself, perhaps with no controller to ask, so
+  its own record of a chat (`structured-chats.json`) holds the project's id and the names the controller last gave, and no
+  value. Those chats are under a key of their own in the file (`varsChats`), which a reet from before variables does not
+  read. If one is put back on the machine it reports them as lost, and does not start them without their variables. It
+  leaves them out when it next writes the file, so they stay lost after an upgrade. A chat is under one key only. The
+  machine reads the values again. Where one of those names is no longer there, removed on purpose or lost, the chat is
+  not started: only the controller knows which it was. Its notice names the project and the variable, and **Reconnect**
+  looks both up again. One added since the chat started is not given until then.
+- **A switch cut short by a restart** leaves a chat with the names that the switch was given.
+
+The list of sessions that hold an old value follows a session that is started again. Until the machine's answer it counts
+as having both what it had and what it may now have. Where the answer is lost, refuses, or says that the chat was kept, it
+goes on counting so: it may be listed without need, and is never missed.
 
 An MCP connection with management access, Factory and Gaffer can start agents, so an agent they start gets the variables
 though they cannot list or change them. The MCP access page says so.
@@ -164,15 +205,16 @@ the VM, a reet too old), the session does not start and the reason names the var
 
 ## How they are given
 
-**On the machine.** tmux is given `reet session-env --project <id> -- program args...`, so a command line holds an id and
-no value. That process reads the file, sets the variables and becomes the program. A plain terminal is wrapped only when
-its project has variables, and becomes the login shell it would have been. A desk's shell keeps its history wrapper. A
-chat's process gets them through the path that hands sign-ins to a VM's chats (`withHanded`), which lets those names past
-the agent's own list. The project's value replaces one already in the environment, unlike a sign-in (`HandedEnv` skips a
+**On the machine.** tmux is given `reet session-env --project <id> --vars <names> --store <folder> -- program args...`,
+so a command line holds an id and names, and no value. That process reads the file, sets those variables and becomes the
+program. A plain terminal is wrapped only when its project has variables, and becomes the login shell it would have been.
+A desk's shell keeps its history wrapper. A chat's process gets them through the path that hands sign-ins to a VM's chats (`withHanded`), which lets those names past
+the agent's own list. A name that reet sets for that agent itself, or keeps from it, is refused for a chat, by name, as the
+agent would not see it. The project's value replaces one already in the environment, unlike a sign-in (`HandedEnv` skips a
 name that is set). Where reet cannot find its own program to wrap with, the start is refused; `handedArgv` today goes on
 without.
 
-**In a VM.** The make and start-again messages carry the project's id. The host records it with the VM and, at each start,
+**In a VM.** The make and start-again messages carry the project's id and names. The host records it with the VM and, at each start,
 adds the project's variables to what the VM is handed. A name the project and the machine both set takes the project's
 value. The hand-over also carries the names that came from the project, under one of reet's own reserved names
 (`REET_...`), which sessions never see. A plain terminal in the VM is given those names and no machine sign-in, so today's
@@ -214,8 +256,36 @@ chat event leaves the machine or any VM, reet replaces each exact real value of 
 `[hidden: NAME]`. Fenced VMs are included, as they hold **Real value** variables. This covers every text field of an event,
 runs before `wireEvent` cuts long fields (a cut value would no longer match), and holds when a value is split across two
 pieces of streamed text. Values under 8 characters are not replaced, as they would match ordinary text; the
-form says so. An encoded or altered copy of a value is not caught. Terminals are not changed: their output is not stored
-on the controller, though a pane's own log file on the machine will hold what was printed.
+form says so. An encoded or altered copy of a value is not caught, except as JSON escapes it inside a string, in whichever way. Terminals are
+not changed: their output is not stored on the controller, though a pane's own log file on the machine will hold what was
+printed.
+
+`internal/terminalagent/hide.go` does this, for all that comes from a chat's agent:
+
+- Streamed text is held back only while its end could be the start of a value. The next piece, any other event, the end of
+  the turn and the agent's exit each release it, in its place.
+- The start of a value is hidden only where a text broke off, and reads `[hidden: start of NAME]`: at the end of a streamed
+  message or a tool's output, where half of the value is there, and at the end of a text that was cut, from 8 characters
+  too. Never fewer than 4. A complete text that ends like the start of a value is sent as it is.
+- An approval shows what will really be done. The start of a value is hidden there only where the command or change was cut,
+  and that approval cannot be allowed once. A whole value in it reads `[hidden: NAME]`.
+- In settings, commands, ids and a question's choices only a whole value counts. The machine's own record of a chat's model
+  keeps what the agent said, as a restart needs it.
+- Why a chat did not start, an agent's settings and commands, and the reason an answer was refused do not come as events,
+  and are cleaned too. A picture whose file holds a value is not sent. A chat whose agent names its conversation after a
+  value is not started.
+- A chat hides the values it was started with, and those that its session or the conversation it continues was given before,
+  as a chat or a terminal, in this session or another. It also hides those of terminals opened in the same folder, as a
+  person can open the conversation there and reet is not told. All these are remembered only while reet runs.
+- A chat that continues a conversation, or takes over from a terminal, shows what was said before. Where reet does not know
+  every value it gave that conversation, because reet has restarted since or the conversation began elsewhere, that
+  history is left out and the chat says so. The agent still has it.
+- It is not left out where reet has given the conversation none, or the machine has never kept a variable. The machine records
+  the chats and their conversations that it has only started without variables (`sessions-without-variables.json`: session,
+  conversation and folder, the last 500). One leaves the record before anything that could reach it is given variables: the
+  session or conversation itself, or a terminal in its folder. Where the machine can neither write the record nor delete it,
+  what would be given variables is not started, and the reason says what to check. What is not in the record is unknown.
+- What cannot be cleaned is left out, and the chat says so.
 
 ## What the person sees
 
@@ -254,6 +324,13 @@ These go in `SECURITY.md` and, in plain words, beside the feature.
   read-only token is the limit that matters.
 - **Data sent out through an allowed site**, or a site that repeats a sign-in back in its answer.
 - **A backup of the machine's own disk** holds the values.
+- **A value split across two messages** is only partly hidden in chat text: each message is read by itself.
+- **What an agent itself sends to reet**, with a reet connection or token that the person gave it, is not chat text and is
+  not hidden.
+- **An old value quoted after reet restarts on the machine.** The values given before are remembered only while reet runs. The
+  earlier conversation is then left out of a chat, but an agent can still repeat a replaced value from it.
+- **A conversation opened in a terminal of another folder**, such as another worktree, or in **an old terminal that outlives a
+  restart of reet**, also in the same folder. reet cannot tell that this terminal's variables may be in it.
 
 ## Tests that must exist
 

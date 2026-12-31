@@ -97,6 +97,9 @@ func (s *server) vmForClone(ctx context.Context, id string, job *cloneJob) (vm, 
 	if job.repo != "" {
 		repo = job.owner + "/" + job.repo
 	}
+	if err := terminalbroker.NoVMVars(s.st.VMVariablesProjectFor(uid, host.ID, job.like.ID, repo)); err != nil {
+		return vm, host, "project_variables", err.Error()
+	}
 	// Recorded first, so that a server that stops before the VM has its project finds it when it is back, and so that the
 	// VM keeps the YOLO rule of where its code came from even if the host's answer is lost.
 	if err := s.st.VMMaking(uid, host.ID, name, job.like.ID, repo); err != nil {

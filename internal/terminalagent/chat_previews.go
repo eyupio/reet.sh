@@ -61,7 +61,7 @@ func previewName(name, path string) string {
 	return cutText(name, 200)
 }
 
-func (s *chatPreviewStore) capture(session, dir string, p *acpagent.Preview) terminalproto.ACPPreviewRef {
+func (s *chatPreviewStore) capture(session, dir string, p *acpagent.Preview, hide *hider) terminalproto.ACPPreviewRef {
 	ref := terminalproto.ACPPreviewRef{Name: previewName(p.Name, p.Path), Reason: "unavailable"}
 	if p.Reason != "" {
 		ref.Reason = p.Reason
@@ -80,6 +80,10 @@ func (s *chatPreviewStore) capture(session, dir string, p *acpagent.Preview) ter
 	}
 	if len(data) > terminalproto.MaxACPPreviewBytes {
 		ref.Reason = "too_large"
+		return ref
+	}
+	if hide != nil && hide.in(string(data)) {
+		// The person's browser would be sent the file as it is, text inside it too.
 		return ref
 	}
 	mime, _, ok := terminalproto.SniffUploadMIME(data)

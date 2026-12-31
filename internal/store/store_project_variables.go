@@ -33,6 +33,18 @@ func (s *Store) migrateProjectVariables() error {
 	if err != nil {
 		return err
 	}
+	// What a session was given, so that one that has an old value can be named once a variable is changed or removed. One
+	// started again whose answer was lost may have either value, so it can have two of a name.
+	_, err = s.db.Exec(`CREATE TABLE IF NOT EXISTS session_variables (
+		session_id TEXT NOT NULL REFERENCES terminal_sessions(id) ON DELETE CASCADE,
+		user_id INTEGER NOT NULL, project_id TEXT NOT NULL, name TEXT NOT NULL, set_at INTEGER NOT NULL,
+		PRIMARY KEY(session_id,project_id,name,set_at))`)
+	if err != nil {
+		return err
+	}
+	if _, err = s.db.Exec(`CREATE INDEX IF NOT EXISTS session_variables_project ON session_variables(user_id,project_id)`); err != nil {
+		return err
+	}
 	// A controller from before this table removes and moves projects without marking what they leave.
 	_, err = s.db.Exec(`UPDATE project_variables SET removing=1 WHERE removing=0
 		AND NOT EXISTS(SELECT 1 FROM folder_projects p WHERE p.user_id=project_variables.user_id AND p.id=project_variables.project_id AND p.host=project_variables.host)`)
@@ -146,16 +158,97 @@ func (s *Store) ForgetProjectVariableFor(uid int64, projectID, host, name string
 	return err
 }
 
-// VariablesProjectFor is the project whose variables a session in dir on the machine agent gets, "" for none. projectID
+// recordSessionVariables keeps which of its project's variables a session starts with, those in names, and when each was
+// set. One marked as being removed since they were looked up counts: the machine may still give it.
+func recordSessionVariables(tx *sql.Tx, uid int64, host, sessionID, projectID, names string) error {
+	_, err := tx.Exec(`INSERT INTO session_variables(session_id,user_id,project_id,name,set_at)
+		SELECT ?,user_id,project_id,name,set_at FROM project_variables WHERE user_id=? AND project_id=? AND host=? AND instr(','||?||',',','||name||',')>0`, sessionID, uid, projectID, host, names)
+	return err
+}
+
+// SessionStartingWithFor adds what a session is about to be started again with to what it is recorded as having: until its
+// machine answers, it may have either. SessionStartedWithFor then takes given, which is what was added.
+func (s *Store) SessionStartingWithFor(uid int64, host, sessionID, projectID, names string) (given []ProjectVariable, err error) {
+	if projectID == "" {
+		return nil, nil
+	}
+	all, err := s.projectVariables(`user_id=? AND project_id=? AND host=?`, uid, projectID, host)
+	if err != nil {
+		return nil, err
+	}
+	for _, v := range all {
+		if slices.Contains(strings.Split(names, ","), v.Name) {
+			given = append(given, v)
+		}
+	}
+	return given, s.withTx(func(tx *sql.Tx) error { return addSessionVariables(tx, uid, sessionID, given) })
+}
+
+// SessionStartedWithFor records that a session started again has given and nothing from before.
+func (s *Store) SessionStartedWithFor(uid int64, sessionID string, given []ProjectVariable) error {
+	return s.withTx(func(tx *sql.Tx) error {
+		if _, err := tx.Exec(`DELETE FROM session_variables WHERE session_id=? AND user_id=?`, sessionID, uid); err != nil {
+			return err
+		}
+		return addSessionVariables(tx, uid, sessionID, given)
+	})
+}
+
+func addSessionVariables(tx *sql.Tx, uid int64, sessionID string, given []ProjectVariable) error {
+	for _, v := range given {
+		if _, err := tx.Exec(`INSERT OR IGNORE INTO session_variables(session_id,user_id,project_id,name,set_at) SELECT id,user_id,?,?,? FROM terminal_sessions WHERE id=? AND user_id=?`, v.ProjectID, v.Name, v.SetAt, sessionID, uid); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// SessionHolding is a session that runs with a value its project no longer has.
+type SessionHolding struct{ ID, Title string }
+
+// SessionsHoldingOldVariablesFor lists the live sessions that started with a variable of the project that has been
+// replaced or removed since. One that only lacks a variable added since is not one.
+func (s *Store) SessionsHoldingOldVariablesFor(uid int64, projectID string) ([]SessionHolding, error) {
+	rows, err := s.db.Query(`SELECT t.id,t.title FROM terminal_sessions t WHERE t.user_id=?1 AND t.state IN ('creating','running','end_requested')
+		AND EXISTS(SELECT 1 FROM session_variables h WHERE h.session_id=t.id AND h.user_id=?1 AND h.project_id=?2
+			AND NOT EXISTS(SELECT 1 FROM project_variables v WHERE v.user_id=?1 AND v.project_id=?2 AND v.host=t.agent_id AND v.name=h.name AND v.set_at=h.set_at AND v.removing=0))
+		ORDER BY t.created_at,t.id`, uid, projectID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []SessionHolding
+	for rows.Next() {
+		var h SessionHolding
+		if err := rows.Scan(&h.ID, &h.Title); err != nil {
+			return nil, err
+		}
+		out = append(out, h)
+	}
+	return out, rows.Err()
+}
+
+// VariablesProjectFor is SessionProjectFor where that project has a variable to give, with the names of those it has, joined
+// as a start carries them (terminalproto.ValidVarNames). Else both are "".
+func (s *Store) VariablesProjectFor(uid int64, agent, projectID, dir string) (id, names string, err error) {
+	id, err = s.SessionProjectFor(uid, agent, projectID, dir)
+	if err != nil {
+		return "", "", err
+	}
+	return s.withVariables(uid, agent, id)
+}
+
+// SessionProjectFor is the project whose variables a session in dir on the machine agent gets, "" for none. projectID
 // is the project it is started for, which counts only where dir is that project's; with "" it is the deepest project
 // that dir is in. In one of reet's worktrees it is a project saved inside the worktree, or the one whose sessions
-// recorded it, whatever is saved now at the folder it was made from. Only with no project recorded is the worktree where
-// that folder is, and it is never where the worktree itself is.
+// recorded it, whatever is saved now at the folder it was made from. Only with no project recorded is it the one at that
+// folder, and only where that has been there, unchanged, since before the worktree was made: another may have moved away
+// since. For the same reason a project that only holds that folder is not it, and never is one that holds the worktree.
 //
 // It does not ask WorkPlace.In, which is generous on purpose: No YOLO forbids, so a worktree of unknown origin is any
 // project of its name there, and no folder is any home. Here a wrong match gives one project's secrets to another's
 // agent, so what is not certain is none. An error is never none: the session must not start without them.
-func (s *Store) VariablesProjectFor(uid int64, agent, projectID, dir string) (string, error) {
+func (s *Store) SessionProjectFor(uid int64, agent, projectID, dir string) (string, error) {
 	if dir == "" {
 		return "", nil
 	}
@@ -164,13 +257,13 @@ func (s *Store) VariablesProjectFor(uid int64, agent, projectID, dir string) (st
 	if err != nil {
 		return "", err
 	}
-	worktree, source, err := s.worktreeSource(uid, agent, dir)
+	worktree, source, from, err := s.worktreeSource(uid, agent, dir)
 	if err != nil {
 		return "", err
 	}
 	var recorded []string // The project may have moved since, or be a folder within the repository.
 	if worktree != "" {
-		if recorded, err = s.worktreeProjects(uid, agent, worktree); err != nil {
+		if recorded, err = s.worktreeVariables(uid, agent, worktree); err != nil {
 			return "", err
 		}
 	}
@@ -192,43 +285,67 @@ func (s *Store) VariablesProjectFor(uid int64, agent, projectID, dir string) (st
 			made = p
 		}
 	}
+	if len(recorded) == 0 && (made.UpdatedAt > from.at || !inFolder(made.Dir, from.given)) {
+		made = FolderProject{}
+	}
 	if own.ID == "" {
 		own = made
 	}
-	return s.withVariables(uid, agent, own.ID)
+	return own.ID, nil
 }
 
 // worktreeSource reads dir as one of reet's worktrees, or a folder in one: the worktree, and the folder that dir is a
-// copy of in the repository it was made from. worktree is "" for any other folder, and source is "" where reet has no
-// certain record. A session's create that cannot be parsed is no record, not an error (WorktreeSourceDir).
-func (s *Store) worktreeSource(uid int64, agent, dir string) (worktree, source string, err error) {
+// copy of in the repository it was made from, which from describes. worktree is "" for any other folder, and source is ""
+// where reet has no certain record. A session's create that cannot be parsed is no record, not an error (WorktreeSourceDir).
+func (s *Store) worktreeSource(uid int64, agent, dir string) (worktree, source string, from worktreeMade, err error) {
 	home, in, found := strings.Cut(dir, "/.reet/worktrees/")
 	if !found {
-		return "", "", nil
+		return "", "", from, nil
 	}
 	at := append(strings.SplitN(in, "/", 4), "", "", "") // <project>/<repo>/<run>, and a folder within it
 	worktree = path.Join(home, "/.reet/worktrees", at[0], at[1], at[2])
-	source, _, err = s.worktreeSourceDir(uid, agent, at[1], at[2], worktree)
-	if err != nil || source == "" {
-		return worktree, "", err
+	from, _, err = s.worktreeSourceDir(uid, agent, at[1], at[2], worktree)
+	if err != nil {
+		return worktree, "", from, err
 	}
 	// A project run records the folder it was given, which may be within the repository.
-	if source = repoFolder(source, at[1]); source != "" {
+	if source = repoFolder(from.repo, at[1]); source != "" {
 		source = path.Join(source, at[3])
 	}
-	return worktree, source, nil
+	return worktree, source, from, nil
 }
 
-// VMVariablesProjectFor is the project whose variables a VM of the machine host gets, "" for none: the one it is made
-// for, or with projectID "" the machine's only project of the repository repo ("owner/name").
+// worktreeVariables is the projects of the sessions given the worktree, each the one it was started for or else the one
+// whose variables it got.
+func (s *Store) worktreeVariables(uid int64, agent, worktree string) ([]string, error) {
+	rows, err := s.db.Query(`SELECT DISTINCT COALESCE(t.project_id,CASE WHEN json_valid(o.parameters) THEN json_extract(o.parameters,'$.vars') END) AS given
+		FROM terminal_sessions t LEFT JOIN terminal_operations o ON o.user_id=t.user_id AND o.agent_id=t.agent_id AND o.session_id=t.id AND o.kind='create'
+		WHERE t.user_id=? AND t.agent_id=? AND t.worktree_path=? AND given IS NOT NULL`, uid, agent, worktree)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		out = append(out, id)
+	}
+	return out, rows.Err()
+}
+
+// VMVariablesProjectFor is the project whose variables a VM of the machine host gets, with their names as
+// VariablesProjectFor gives them, "" for none: the one it is made for, or with projectID "" the machine's only project of the repository repo ("owner/name").
 // A second clone whose remote has not been read yet is not counted: until it is, nothing says that it is one.
-func (s *Store) VMVariablesProjectFor(uid int64, host, projectID, repo string) (string, error) {
+func (s *Store) VMVariablesProjectFor(uid int64, host, projectID, repo string) (project, names string, err error) {
 	if projectID == "" && repo == "" {
-		return "", nil
+		return "", "", nil
 	}
 	projects, err := s.ListFolderProjectsFor(uid)
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
 	id := ""
 	for _, p := range projects {
@@ -236,19 +353,35 @@ func (s *Store) VMVariablesProjectFor(uid int64, host, projectID, repo string) (
 			continue
 		}
 		if id != "" {
-			return "", nil // Two of one repository, whether or not both have variables.
+			return "", "", nil // Two of one repository, whether or not both have variables.
 		}
 		id = p.ID
 	}
 	return s.withVariables(uid, host, id)
 }
 
-// withVariables is projectID where the project has a variable on the machine host that is not being removed, else "".
-func (s *Store) withVariables(uid int64, host, projectID string) (string, error) {
-	var has bool
-	err := s.db.QueryRow(`SELECT EXISTS(SELECT 1 FROM project_variables WHERE user_id=? AND project_id=? AND host=? AND removing=0)`, uid, projectID, host).Scan(&has)
-	if err != nil || !has {
-		return "", err
+// VariablesOfVMFor is VMVariablesProjectFor of what agent, a VM, was made from, "" for a machine.
+func (s *Store) VariablesOfVMFor(uid int64, agent string) (project, names string, err error) {
+	var host, source, repo string
+	err = s.db.QueryRow(`SELECT parent_id,source_project_id,source_repo FROM sync_agents WHERE user_id=? AND id=?`, uid, agent).Scan(&host, &source, &repo)
+	if errors.Is(err, sql.ErrNoRows) || err == nil && host == "" {
+		return "", "", nil
 	}
-	return projectID, nil
+	if err != nil {
+		return "", "", err
+	}
+	return s.VMVariablesProjectFor(uid, host, source, repo)
+}
+
+// withVariables is projectID and the names of its variables on the machine host that are not being removed, or "" and ""
+// where it has none.
+func (s *Store) withVariables(uid int64, host, projectID string) (id, names string, err error) {
+	vars, err := s.projectVariables(`user_id=? AND project_id=? AND host=? AND removing=0`, uid, projectID, host)
+	if err != nil || len(vars) == 0 {
+		return "", "", err
+	}
+	for _, v := range vars {
+		names += "," + v.Name
+	}
+	return projectID, names[1:], nil
 }

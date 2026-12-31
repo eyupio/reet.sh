@@ -234,6 +234,7 @@ const RUN_SENTENCES: Record<string, string> = {
   isolation_required: 'This project does not let agents work where this one would have. Start it again in a worktree, or in a microVM if the project asks for one.',
   project_no_yolo: 'This project does not allow YOLO. Start a new session in it on Ask me.',
   project_no_yolo_unread: 'reet could not read whether this project allows YOLO, so nothing was started. Try again.',
+  project_variables: "reet could not give this session its project's variables, so nothing was started. Start it on its own to see why.",
   unknown_position: 'Choose repositories that are in this Project, each once.',
   not_failed: 'Only a repository that failed can be tried again.',
   terminals_disabled: "Remote terminals are switched off on this server, so agents can't be started.",
@@ -299,7 +300,7 @@ export function refusalText(status: number, code?: string, message?: string): st
   if (c === 'git_failed') return msg.startsWith("git couldn't") ? (message ?? '') : "Git couldn't make a worktree there."
   if (status === 404 && c === 'not_found') return msg.includes('worktree') ? "That worktree isn't on that machine. It may have been removed already." : "That Project isn't on this account."
   // The server names the project and what to do; a run's member has only the code, and gets the sentence below.
-  if (['isolation_required', 'project_no_yolo', 'project_no_yolo_unread'].includes(c) && message) return message
+  if (['isolation_required', 'project_no_yolo', 'project_no_yolo_unread', 'project_variables'].includes(c) && message) return message
   const known = codeSentence(c)
   if (known) return known
   if (status === 409 && c === 'launch_unsupported') return 'Update reet on that machine to start agents.'

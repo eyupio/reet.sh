@@ -136,6 +136,10 @@ Then start the agent in a new VM: one already running does not get a new name. `
 handed over, and an agent in the new VM finds the token in `$MY_API_TOKEN`. A plain terminal in a VM is not given
 sign-ins, so check from an agent session.
 
+A project's own variables cannot be given to a microVM yet. reet does not make or start one for a project that has some,
+nor open a session in one that already runs, and says so. Remove the project's variables, or open the project on the
+machine itself.
+
 ## Where it shows in reet
 
 - **Machines.** Each connected machine's card says **Can run VMs**, **Cannot run VMs yet** with the machine's own
@@ -333,7 +337,8 @@ starts the session; if the machine cannot start it, the page says why and nothin
 the machine is unavailable).
 
 `reet agent vm start NAME`, run on the machine, starts one again too. A machine that is locked, has VMs off or runs
-a reet from before this starts none from the web, and the page says why.
+a reet from before this starts none from the web, and the page says why. Nor does the page start one whose project has
+variables: run that command on the machine to reach work that is still in it.
 
 A VM you shut down yourself with `reet agent vm stop NAME`, or that stopped when its machine restarted, is not said
 to be kept. Its row says **not answering** after about five minutes and offers **Start it again** all the same.

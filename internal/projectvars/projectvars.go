@@ -23,7 +23,7 @@ import (
 )
 
 const (
-	maxVariables = 16
+	maxVariables = terminalproto.MaxProjectVars
 	lockName     = ".lock"
 	tempPrefix   = ".tmp-"
 )
@@ -173,6 +173,12 @@ func (s Store) load(project string, mustBePrivate bool) ([]Variable, error) {
 		return nil, errDamaged
 	}
 	return all, nil
+}
+
+// Ever says whether this machine may have kept a variable: the folder outlives the last of them.
+func (s Store) Ever() bool {
+	_, err := os.Stat(s.Dir)
+	return !errors.Is(err, fs.ErrNotExist)
 }
 
 // Projects is the ids of the projects with variables here.

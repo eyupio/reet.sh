@@ -595,10 +595,14 @@ can differ:
 - A variable saved after the copy was taken is not listed, though the machine still holds its value.
 - A removal that was still owed when the copy was taken is owed again. It is sent when the machine connects, and can
   delete a value that was set since.
+- A variable removed after the copy was taken is listed as set again, though the machine no longer has it.
 
-Run `reet agent vars list` on each machine after a restore. It prints projects and names, never a value. Compare it with
-what reet lists, and save again what is missing. Where reet lists none for a project, the first one you save deletes
-whatever the machine still held for it.
+Run `reet agent vars list` on each machine after a restore. It prints each project's id and its variables' names, never a
+value. To compare that with what reet lists, open `/api/v2/folder-projects` on your reet in a signed-in browser, which
+gives each project's `id` beside its `name` and `dir`, then `/api/v2/folder-projects/<id>/variables` for the names. Save
+again what the machine has not got, or remove it. Where reet lists none for a project, the first one you save deletes
+whatever the machine still held for it. Before you remove a machine after a restore, run `reet agent vars clear` on it:
+reet may no longer know all that it holds.
 
 ### What is not in the copy
 

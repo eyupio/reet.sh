@@ -107,6 +107,8 @@ type Manager struct {
 	yoloConsent func() error
 	// hostAgents nil means agents start on the machine itself.
 	hostAgents func() error
+	// projectVars is where the machine keeps its projects' variables.
+	projectVars projectvars.Store
 	// clipboardSet and clipboardOn remember the last set-clipboard value the
 	// manager applied to the running tmux server.
 	clipboardSet bool
@@ -187,7 +189,7 @@ func NewManager(ctx context.Context, opts ManagerOptions) (*Manager, error) {
 	if git == nil {
 		git = ExecGit
 	}
-	m := &Manager{enrollment: opts.EnrollmentID, layout: opts.Layout, home: opts.Home, tmux: tmux, consent: opts.Consent, locked: opts.Locked, otherLive: opts.OtherLive, clipboardConsent: opts.ClipboardConsent, uploadConsent: opts.UploadConsent, yoloConsent: opts.YoloConsent, hostAgents: opts.HostAgents, lookPath: exec.LookPath, toolVersion: readToolVersion, git: git, attachments: map[string]*Attachment{}, deadSeen: map[string]time.Time{}, uploadReserved: map[string]uploadReservation{}, liveDir: map[string]string{}, changed: make(chan struct{}), deskStarts: map[string]deskStart{}, deskForget: map[string]*time.Timer{}}
+	m := &Manager{enrollment: opts.EnrollmentID, layout: opts.Layout, home: opts.Home, tmux: tmux, consent: opts.Consent, locked: opts.Locked, otherLive: opts.OtherLive, clipboardConsent: opts.ClipboardConsent, uploadConsent: opts.UploadConsent, yoloConsent: opts.YoloConsent, hostAgents: opts.HostAgents, projectVars: opts.ProjectVars, lookPath: exec.LookPath, toolVersion: readToolVersion, git: git, attachments: map[string]*Attachment{}, deadSeen: map[string]time.Time{}, uploadReserved: map[string]uploadReservation{}, liveDir: map[string]string{}, changed: make(chan struct{}), deskStarts: map[string]deskStart{}, deskForget: map[string]*time.Timer{}}
 	// Validate a present registry even when tmux is offline. Never silently
 	// repair an unreadable file or adopt sessions from another enrollment.
 	lock, err := m.registryLock(ctx)
@@ -373,7 +375,7 @@ func (m *Manager) Create(ctx context.Context, requestID, sessionID string, in te
 	}
 	key := receiptKey("create", requestID)
 	if op, ok := r.Operations[key]; ok {
-		sameRequest := op.SessionID == sessionID && op.Create != nil && *op.Create == in
+		sameRequest := op.SessionID == sessionID && op.Create != nil && receiptOf(*op.Create) == receiptOf(in)
 		if !sameRequest {
 			return ManagedSession{}, ErrOperationConflict
 		}
@@ -390,6 +392,12 @@ func (m *Manager) Create(ctx context.Context, requestID, sessionID string, in te
 	}
 	if m.full(r, sessionID) {
 		return ManagedSession{}, ErrSessionCapacity
+	}
+	// Read here so that a refusal comes before anything is made; the program's wrapper reads them again.
+	if in.Vars != "" {
+		if err := CheckProjectVars(m.projectVars, in.Vars, in.VarNames); err != nil {
+			return ManagedSession{}, err
+		}
 	}
 	// Resolve the agent and folder before any intent is saved: a refused launch
 	// (ErrLaunchUnavailable, reported as launch_failed) leaves no registry entry,
@@ -503,7 +511,8 @@ func (m *Manager) Create(ctx context.Context, requestID, sessionID string, in te
 		}
 	}
 	r.Sessions[sessionID] = s
-	r.Operations[key] = operationReceipt{RequestID: requestID, SessionID: sessionID, Kind: "create", Create: &in}
+	kept := receiptOf(in)
+	r.Operations[key] = operationReceipt{RequestID: requestID, SessionID: sessionID, Kind: "create", Create: &kept}
 	if err := m.saveRegistry(r); err != nil {
 		return s, err
 	}
@@ -521,8 +530,13 @@ func (m *Manager) Create(ctx context.Context, requestID, sessionID string, in te
 			args = append(args, "-e", entry)
 		}
 	}
-	if in.Tool != "" {
-		argv = handedArgv(argv)
+	if in.Vars != "" && len(argv) == 0 {
+		argv = m.plainShellArgv()
+	}
+	if in.Tool != "" || in.Vars != "" {
+		if argv, err = wrappedArgv(argv, in.Vars, in.VarNames, m.projectVars); err != nil {
+			return s, err
+		}
 	}
 	args = append(args, argv...)
 	for i := range args {

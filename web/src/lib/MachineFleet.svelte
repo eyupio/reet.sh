@@ -583,7 +583,7 @@
   function askRevoke(agent: SyncAgent) {
     confirm = {
       title: `Revoke live access for ${agent.host}?`,
-      body: 'This closes private access and prevents new terminal authorization and sync jobs. Independent local tmux shells keep running. A running sync operation may finish; installed files remain.',
+      body: "This closes private access and prevents new terminal authorization and sync jobs. Independent local tmux shells keep running. A running sync operation may finish; installed files remain. Its projects' variables are deleted on the machine if it answers.",
       confirmLabel: 'Revoke enrolment',
       danger: true,
       action: async () => { const answer = await run(`revoke-${agent.id}`, () => controlSyncAgent(agent.id, 'revoke'), (error) => askLoseCopies(agent.host, error, () => controlSyncAgent(agent.id, 'revoke', true))); if (answer) noticeRemoved(withLeftOver(`${agent.host} is no longer enrolled.`, answer), answer) },

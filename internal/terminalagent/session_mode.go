@@ -112,6 +112,20 @@ func (a *agentSwitch) swap(ctx context.Context, requestID, sessionID string, in 
 		return terminalproto.SessionChanged{}, terminalproto.ErrInvalid
 	}
 	sup := a.chats.sup
+	// Whichever side a swap leaves running gets the variables, so both could be given them, or nothing is stopped.
+	if spec, ok := acpagent.Lookup(in.Tool); ok && in.Vars != "" {
+		if err := terminalhost.CheckProjectVars(sup.opts.ProjectVars, in.Vars, in.VarNames); err != nil {
+			return terminalproto.SessionChanged{}, err
+		}
+		vars, err := sup.chatVars(spec, in.Vars, in.VarNames)
+		if err != nil {
+			return terminalproto.SessionChanged{}, err
+		}
+		// The conversation goes with the session, so what either side was given is hidden in the chats that follow.
+		sup.mu.Lock()
+		sup.noteGivenLocked(sessionID, vars)
+		sup.mu.Unlock()
+	}
 	cs, shell, err := a.claim(ctx, sessionID, in)
 	if err != nil {
 		return terminalproto.SessionChanged{}, err
@@ -129,7 +143,7 @@ func (a *agentSwitch) swap(ctx context.Context, requestID, sessionID string, in 
 		// The chat's record stays, marked, until the TUI runs: a connector
 		// that stops in between reopens the chat when it starts (settleSwap).
 		// A mark that does not reach the disk stops the swap here.
-		err := sup.markSwapRecord(sessionID, terminalproto.SessionModeTerminal)
+		err := sup.markSwapRecord(sessionID, terminalproto.SessionModeTerminal, in.Vars, in.VarNames)
 		if err == nil {
 			_, err = a.chats.end(sessionID)
 		}
@@ -137,7 +151,7 @@ func (a *agentSwitch) swap(ctx context.Context, requestID, sessionID string, in 
 			sup.mu.Lock()
 			cs.quiet = false
 			sup.mu.Unlock()
-			_ = sup.markSwapRecord(sessionID, "")
+			_ = sup.markSwapRecord(sessionID, "", cs.vars, cs.varNames)
 			return terminalproto.SessionChanged{}, err
 		}
 		if retired, ok := process.(interface{ GroupRetired() bool }); ok && !retired.GroupRetired() {
@@ -235,7 +249,7 @@ func (s *chatSupervisor) recordSwapChat(sessionID, title string, in terminalprot
 		return nil
 	}
 	if s.registry.markSwap(chatRecord{ID: sessionID, Title: title, Tool: in.Tool, Dir: dir, Model: in.Model, Effort: in.Effort,
-		Provider: in.Provider, Yolo: in.Yolo, Trust: in.Trust, ACPSID: in.ACPSessionID}) != nil {
+		Provider: in.Provider, Yolo: in.Yolo, Trust: in.Trust, ACPSID: in.ACPSessionID, Vars: in.Vars, VarNames: in.VarNames}) != nil {
 		s.registry.remove(sessionID)
 		return errSwapNotRecorded
 	}
@@ -243,12 +257,12 @@ func (s *chatSupervisor) recordSwapChat(sessionID, title string, in terminalprot
 }
 
 // markSwapRecord marks a chat's existing restart record as moving to mode to,
-// or clears the mark with "".
-func (s *chatSupervisor) markSwapRecord(sessionID, to string) error {
+// or clears the mark with "", with the variables of setSwapping.
+func (s *chatSupervisor) markSwapRecord(sessionID, to, vars, names string) error {
 	if s.registry == nil {
 		return nil
 	}
-	if s.registry.setSwapping(sessionID, to) != nil {
+	if s.registry.setSwapping(sessionID, to, vars, names) != nil {
 		return errSwapNotRecorded
 	}
 	return nil
@@ -376,7 +390,7 @@ func (a *agentSwitch) chatTrusted(in terminalproto.SessionMode) error {
 func (a *agentSwitch) startChat(requestID, sessionID, title string, in terminalproto.SessionMode, trust, dropReplay bool) (terminalproto.SessionChanged, error) {
 	return a.chats.openChat(requestID, sessionID, terminalproto.Create{
 		Title: title, Cols: in.Cols, Rows: in.Rows, Tool: in.Tool, Dir: in.Dir, Model: in.Model, Effort: in.Effort, Provider: in.Provider, Yolo: in.Yolo,
-		Structured: true, Trust: trust, ResumeACP: in.ACPSessionID,
+		Structured: true, Trust: trust, ResumeACP: in.ACPSessionID, Vars: in.Vars, VarNames: in.VarNames,
 	}, dropReplay, false)
 }
 
@@ -388,9 +402,9 @@ func (a *agentSwitch) startTerminal(ctx context.Context, requestID, sessionID, t
 		}
 		defer release()
 	}
-	s, err := a.shells.Create(ctx, requestID, sessionID, terminalproto.Create{
+	s, err := a.chats.sup.createTerminal(ctx, a.shells, requestID, sessionID, terminalproto.Create{
 		Title: title, Cols: cols, Rows: rows, Tool: in.Tool, Dir: in.Dir, Model: in.Model, Effort: in.Effort, Yolo: in.Yolo,
-		LaunchSession: in.ACPSessionID,
+		LaunchSession: in.ACPSessionID, Vars: in.Vars, VarNames: in.VarNames,
 	})
 	if err != nil {
 		a.discardShell(ctx, sessionID)

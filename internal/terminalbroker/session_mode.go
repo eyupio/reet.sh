@@ -156,6 +156,10 @@ func (b *Broker) SwitchSessionMode(ctx context.Context, uid int64, session, to s
 		return ErrSessionModeBusy
 	}
 	defer b.releaseSwitch(uid, session)
+	// Before the row is read again, as this may wait for the machine.
+	if err := b.clearSessionVars(ctx, uid, s); err != nil {
+		return err
+	}
 	// Decide from the row as it is now that this switch holds the slot: an
 	// earlier switch (another tab) may have finished since the first read.
 	if s, err = b.st.TerminalSessionFor(uid, session); err != nil {
@@ -183,6 +187,10 @@ func (b *Broker) SwitchSessionMode(ctx context.Context, uid int64, session, to s
 	}
 	in := terminalproto.SessionMode{To: to, Tool: s.Tool, Dir: s.Dir, Yolo: s.Yolo, ACPSessionID: s.ACPSessionID,
 		Trust: trust && to == terminalproto.SessionModeChat}
+	var given []store.ProjectVariable
+	if in.Vars, in.VarNames, given, err = b.sessionVars(uid, p, s); err != nil {
+		return err
+	}
 	if to == terminalproto.SessionModeTerminal {
 		in.Cols, in.Rows = switchCols, switchRows
 	}
@@ -235,10 +243,23 @@ func (b *Broker) SwitchSessionMode(ctx context.Context, uid int64, session, to s
 			}
 			_ = b.st.ObserveTerminalStateFor(uid, s.AgentID, session, p.Generation, changed.State, code)
 		}
-		if err = sessionModeAck(reply); err != nil && p.switchedSessionEnded(session) {
-			// Neither mode could be left running and the machine ended the
-			// session: trying again cannot help.
-			err = ErrSessionModeEnded
+		if err = sessionModeAck(reply); err != nil {
+			var vars *ProjectVarsError
+			if r, ok := reply.Body.(*terminalproto.Result); ok {
+				vars = b.varsRefusal(uid, in.Vars, r.Code, r.Detail)
+			}
+			ended := p.switchedSessionEnded(session)
+			switch {
+			case vars != nil && ended:
+				// One went as the switch ran, so neither side could be started again.
+				err = &ProjectVarsError{Sentence: vars.Sentence + " The session has ended. Start a new session or continue it with history.", Err: ErrSessionModeEnded}
+			case vars != nil:
+				err = vars
+			case ended:
+				// Neither mode could be left running and the machine ended the
+				// session: trying again cannot help.
+				err = ErrSessionModeEnded
+			}
 		}
 	}
 	if err != nil {
@@ -249,6 +270,8 @@ func (b *Broker) SwitchSessionMode(ctx context.Context, uid int64, session, to s
 		}
 		return err
 	}
+	// One that fails leaves what it had on record too, and the session listed for that.
+	_ = b.st.SessionStartedWithFor(uid, session, given)
 	if err := b.st.SetTerminalStructuredFor(uid, session, to == terminalproto.SessionModeChat); err != nil {
 		// The row ended or changed meanwhile; it keeps its mode.
 		if to == terminalproto.SessionModeChat {

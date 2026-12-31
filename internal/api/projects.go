@@ -124,12 +124,13 @@ func (e projectRefusal) write(w http.ResponseWriter) {
 }
 
 const (
-	sentenceToolChoice = "Choose one of the agents reet can start."
-	sentenceModel      = "That model name isn't one reet can pass on. Use letters, digits and . _ : / @ + -, up to 100 characters, starting with a letter or digit."
-	sentenceTwoWords   = "Write the opening prompt as at least two words."
-	sentenceNotFound   = "That Project isn't on this account."
-	sentenceRunMissing = "That run isn't on this account."
-	sentenceChanged    = "Someone changed this Project. Reload it and try again."
+	sentenceRunVariables = "reet could not give this session its project's variables, so nothing was started. Start it on its own to see why."
+	sentenceToolChoice   = "Choose one of the agents reet can start."
+	sentenceModel        = "That model name isn't one reet can pass on. Use letters, digits and . _ : / @ + -, up to 100 characters, starting with a letter or digit."
+	sentenceTwoWords     = "Write the opening prompt as at least two words."
+	sentenceNotFound     = "That Project isn't on this account."
+	sentenceRunMissing   = "That run isn't on this account."
+	sentenceChanged      = "Someone changed this Project. Reload it and try again."
 )
 
 func sentenceDir(n int) string {
@@ -292,6 +293,7 @@ var runMemberSentences = func() map[string]string {
 		"yolo_not_allowed":          sentenceYoloNotAllowed,
 		"project_no_yolo":           "This project does not allow YOLO. Start a new session in it on Ask me.",
 		"project_no_yolo_unread":    "reet could not read whether this project allows YOLO, or whether Settings does, so nothing was started. Try again.",
+		"project_variables":         sentenceRunVariables,
 		"yolo_refused":              "That machine doesn't accept YOLO sessions.",
 		"launch_option_unsupported": sentenceNoOption,
 		"option_needs_update":       "Update reet on that machine to use that option.",

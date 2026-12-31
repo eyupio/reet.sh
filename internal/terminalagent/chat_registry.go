@@ -7,9 +7,11 @@ import (
 	"encoding/json"
 	"errors"
 	"io/fs"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"sort"
 	"sync"
 	"sync/atomic"
@@ -45,6 +47,10 @@ type chatRecord struct {
 	ACPSID    string `json:"acpSessionId"`
 	UpdatedAt int64  `json:"updatedAt"`
 	Attempts  int    `json:"attempts,omitempty"`
+	// Vars and VarNames are the project whose variables the chat gets and which (terminalproto.Create), as the controller
+	// last named them. The values are not here: a restart reads them again.
+	Vars     string `json:"vars,omitempty"`
+	VarNames string `json:"varNames,omitempty"`
 	// Swapping is the mode a swap is moving the session to (terminalproto's
 	// SessionModeTerminal or SessionModeChat), set before the swap stops either
 	// side and cleared once it has settled, so a connector that stopped in
@@ -55,6 +61,9 @@ type chatRecord struct {
 type chatRegistryFile struct {
 	Version int          `json:"version"`
 	Chats   []chatRecord `json:"chats"`
+	// VarsChats are the chats with a project's variables, and are in no other list. A reet from before variables does not
+	// read them, so it finds those chats lost: it would start them without their variables and say nothing.
+	VarsChats []chatRecord `json:"varsChats,omitempty"`
 }
 
 // maxChatResumeAge bounds how stale a record may be before it is dropped. A
@@ -95,6 +104,11 @@ func (r *chatRegistry) load() {
 			r.chats[rec.ID] = rec
 		}
 	}
+	for _, rec := range file.VarsChats {
+		if r.valid(rec) && rec.Vars != "" {
+			r.chats[rec.ID] = rec
+		}
+	}
 }
 
 func (r *chatRegistry) valid(rec chatRecord) bool {
@@ -102,6 +116,7 @@ func (r *chatRegistry) valid(rec chatRecord) bool {
 		return false
 	}
 	return terminalproto.ValidID(rec.ID) &&
+		terminalproto.ValidStartVars(rec.Vars, rec.VarNames) &&
 		terminalproto.ValidTitle(rec.Title) &&
 		(rec.Model == "" || terminalproto.ValidModel(rec.Model)) &&
 		(rec.Effort == "" || terminalproto.ValidModel(rec.Effort)) &&
@@ -340,10 +355,11 @@ func (r *chatRegistry) markSwap(rec chatRecord) error {
 }
 
 // setSwapping marks an existing record as moving to mode to, or clears the
-// mark with "". A mark refreshes the record's age, so a chat idle for days is
+// mark with "". The record takes vars and names, which the chat gets if it is
+// reopened: with a mark those the swap named, without one the chat's own. A mark refreshes the record's age, so a chat idle for days is
 // not dropped as stale before its swap settles. It never creates a record,
 // and reports a change that did not reach the disk.
-func (r *chatRegistry) setSwapping(id, to string) error {
+func (r *chatRegistry) setSwapping(id, to, vars, names string) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	rec, ok := r.chats[id]
@@ -351,6 +367,7 @@ func (r *chatRegistry) setSwapping(id, to string) error {
 		return nil
 	}
 	rec.Swapping = to
+	rec.Vars, rec.VarNames = vars, names
 	if to != "" {
 		rec.UpdatedAt = time.Now().UnixMilli()
 	}
@@ -360,10 +377,13 @@ func (r *chatRegistry) setSwapping(id, to string) error {
 
 func (r *chatRegistry) saveLocked() error {
 	file := chatRegistryFile{Version: 1, Chats: make([]chatRecord, 0, len(r.chats))}
-	for _, rec := range r.chats {
-		file.Chats = append(file.Chats, rec)
+	for _, id := range slices.Sorted(maps.Keys(r.chats)) {
+		if rec := r.chats[id]; rec.Vars != "" {
+			file.VarsChats = append(file.VarsChats, rec)
+		} else {
+			file.Chats = append(file.Chats, rec)
+		}
 	}
-	sort.Slice(file.Chats, func(i, j int) bool { return file.Chats[i].ID < file.Chats[j].ID })
 	data, err := json.Marshal(file)
 	if err != nil {
 		return err
@@ -388,7 +408,7 @@ func (s *chatSupervisor) remember(cs *chatSession) {
 	rec := chatRecord{
 		ID: cs.id, Title: cs.title, Tool: cs.tool, Dir: cs.dir, Model: cs.model, Effort: cs.effort, Provider: cs.provider,
 		Yolo: cs.yolo, Trust: cs.trust, ACPSID: cs.acpID,
-		WorktreePath: cs.worktreePath, WorktreeRepo: cs.worktreeRepo,
+		WorktreePath: cs.worktreePath, WorktreeRepo: cs.worktreeRepo, Vars: cs.vars, VarNames: cs.varNames,
 	}
 	s.mu.Unlock()
 	valid := rec.ACPSID != "" && acpagent.Describe(rec.Tool, true, "").History &&
@@ -511,7 +531,7 @@ func (s *chatSupervisor) queueChat(rec chatRecord) *chatSession {
 	}
 	// A chat a swap was opening keeps its mark until it runs, so it cannot be ended before that.
 	cs := &chatSession{id: rec.ID, title: rec.Title, tool: rec.Tool, dir: rec.Dir, model: rec.Model, effort: rec.Effort, provider: rec.Provider, acpID: rec.ACPSID,
-		state: terminalproto.Running, busy: true, queued: rec.Swapping == "", yolo: rec.Yolo, trust: rec.Trust, worktreePath: rec.WorktreePath, worktreeRepo: rec.WorktreeRepo}
+		state: terminalproto.Running, busy: true, queued: rec.Swapping == "", yolo: rec.Yolo, trust: rec.Trust, worktreePath: rec.WorktreePath, worktreeRepo: rec.WorktreeRepo, vars: rec.Vars, varNames: rec.VarNames}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.closed {
@@ -749,10 +769,13 @@ func (s *chatSupervisor) startQueued(q queuedChat) {
 	// already shows that conversation (its live ring, or its stored one), so
 	// the replay is dropped here and only events after startup are forwarded.
 	// A chat a swap from the TUI was opening has never been shown: its replay
-	// is forwarded, as the swap's own start does.
+	// is forwarded, as the swap's own start does, unless it may hold values
+	// that cannot be hidden.
 	fromTUI := rec.Swapping == terminalproto.SessionModeChat
 	var restored atomic.Bool
-	restored.Store(fromTUI)
+	known := !s.mayTellOldValues(rec.ID, rec.Tool, rec.ACPSID)
+	leaveOut := fromTUI && !known
+	restored.Store(fromTUI && !leaveOut)
 	if fromTUI {
 		// The controller adopts the row as a chat when told before the replay
 		// (internal/terminalbroker Peer.Receive); with no connection yet, the
@@ -765,16 +788,33 @@ func (s *chatSupervisor) startQueued(q queuedChat) {
 	}
 	terminalhost.PrepareClaude(s.opts.Home, dir) // in a VM, Claude Code's sign-in, first run and trust of dir
 	handedSpec, baseEnv := withHanded(spec, os.Environ(), terminalhost.HandedEnv(os.Environ()))
-	process, err := s.start(startCtx, acpagent.Options{
-		NativeTerminal: rec.Tool == "opencode",
-		Agent:          handedSpec, Binary: binary, Dir: dir, Home: s.opts.Home, Model: rec.Model, Effort: rec.Effort, Provider: rec.Provider, Trust: rec.Trust, Resume: rec.ACPSID,
-		BaseEnv: baseEnv,
-		OnEvent: func(event acpagent.Event) {
-			if restored.Load() {
-				s.publish(cs, event)
-			}
-		},
-	})
+	why := "This chat could not be restored after reet restarted on the machine. You can try Continue with history again, or start a new chat."
+	// The names are those the controller last gave. One that has been removed since is not here, so the chat does not
+	// start: the controller, which knows what the project has now, names them again when it is reconnected.
+	vars, err := s.chatVars(spec, rec.Vars, rec.VarNames)
+	var process chatProcess
+	if err == nil {
+		err = s.willGive(cs, vars)
+	}
+	if err != nil {
+		why = "This chat was not restored after reet restarted on the machine. " + err.Error()
+		if !errors.Is(err, errWithoutVarsNotSaved) {
+			why += " If it was removed on purpose, reconnect the chat."
+		}
+	} else {
+		handedSpec, baseEnv = withVars(handedSpec, baseEnv, vars)
+		s.hideGiven(cs, vars)
+		process, err = s.start(startCtx, acpagent.Options{
+			NativeTerminal: rec.Tool == "opencode",
+			Agent:          handedSpec, Binary: binary, Dir: dir, Home: s.opts.Home, Model: rec.Model, Effort: rec.Effort, Provider: rec.Provider, Trust: rec.Trust, Resume: rec.ACPSID,
+			BaseEnv: baseEnv,
+			OnEvent: func(event acpagent.Event) {
+				if restored.Load() {
+					s.publish(cs, event)
+				}
+			},
+		})
+	}
 	if err == nil {
 		if err = restoreAgentMode(startCtx, process, rec.Mode); err != nil {
 			process.Close()
@@ -787,8 +827,7 @@ func (s *chatSupervisor) startQueued(q queuedChat) {
 		cs.cancel = nil
 		s.mu.Unlock()
 		s.registry.failed(rec.ID)
-		s.publish(cs, acpagent.Event{Kind: "notice", Bad: true,
-			Text: "This chat could not be restored after reet restarted on the machine. You can try Continue with history again, or start a new chat."})
+		s.publish(cs, acpagent.Event{Kind: "notice", Bad: true, Text: why})
 		s.ended(cs, -1)
 		return
 	}
@@ -826,13 +865,17 @@ func (s *chatSupervisor) startQueued(q queuedChat) {
 	s.mu.Unlock()
 
 	s.registry.remember(chatRecord{ID: rec.ID, Title: rec.Title, Tool: rec.Tool, Dir: rec.Dir,
-		Model: rec.Model, Effort: rec.Effort, Provider: rec.Provider, Mode: rec.Mode, Yolo: yolo, Trust: rec.Trust, ACPSID: acpID, WorktreePath: rec.WorktreePath, WorktreeRepo: rec.WorktreeRepo})
+		Model: rec.Model, Effort: rec.Effort, Provider: rec.Provider, Mode: rec.Mode, Yolo: yolo, Trust: rec.Trust, ACPSID: acpID, WorktreePath: rec.WorktreePath, WorktreeRepo: rec.WorktreeRepo, Vars: rec.Vars, VarNames: rec.VarNames})
+	s.conversationOpened(cs, known)
 	s.announceRunning(cs)
 	notice := "This chat was restored after reet restarted on the machine. A reply that was still running then was stopped."
 	if fromTUI {
 		notice = "reet restarted on the machine while this session was moving from the agent’s TUI to Gaffer. It has opened here as a chat."
 	}
 	s.publish(cs, acpagent.Event{Kind: "notice", Text: notice})
+	if leaveOut {
+		s.publish(cs, acpagent.Event{Kind: "notice", Text: historyLeftOut})
+	}
 	s.publish(cs, acpagent.Event{Kind: "status", State: "idle"})
 	go func() {
 		defer s.wg.Done()

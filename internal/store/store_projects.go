@@ -1381,26 +1381,35 @@ func (s *Store) SetRunMemberRemovedFor(uid int64, agent, token string) error {
 // session's extra folders included), or else from the project run that made it.
 // A worktree reet has no record of making is not found, not an error.
 func (s *Store) WorktreeSourceDir(uid int64, agent, repo, token string) (string, bool, error) {
-	return s.worktreeSourceDir(uid, agent, repo, token, "")
+	made, ok, err := s.worktreeSourceDir(uid, agent, repo, token, "")
+	return made.repo, ok, err
+}
+
+// worktreeMade is what a worktree was made from: the repository's folder (for a project run the folder it was given,
+// which may be within it), the folder the start named, and when.
+type worktreeMade struct {
+	repo, given string
+	at          int64
 }
 
 // worktreeSourceDir is WorktreeSourceDir for the worktree at the folder at alone, as two may share a repository's name
 // and a run token; "" is any of them.
-func (s *Store) worktreeSourceDir(uid int64, agent, repo, token, at string) (string, bool, error) {
+func (s *Store) worktreeSourceDir(uid int64, agent, repo, token, at string) (worktreeMade, bool, error) {
 	if !terminalproto.ValidRunToken(token) || !terminalproto.ValidSlug(repo) || agent == "" {
-		return "", false, nil
+		return worktreeMade{}, false, nil
 	}
-	rows, err := s.db.Query(`SELECT o.parameters,t.worktree_repo,t.worktree_path FROM terminal_sessions t JOIN terminal_operations o ON o.user_id=t.user_id AND o.agent_id=t.agent_id AND o.session_id=t.id AND o.kind='create'
+	rows, err := s.db.Query(`SELECT o.parameters,t.worktree_repo,t.worktree_path,t.created_at FROM terminal_sessions t JOIN terminal_operations o ON o.user_id=t.user_id AND o.agent_id=t.agent_id AND o.session_id=t.id AND o.kind='create'
 		WHERE t.user_id=? AND t.agent_id=? AND t.worktree_path LIKE ? ORDER BY t.created_at,t.id`, uid, agent, "%/"+token)
 	if err != nil {
-		return "", false, err
+		return worktreeMade{}, false, err
 	}
 	defer rows.Close()
 	for rows.Next() {
 		var raw, own, made string
+		var created int64
 		var in terminalproto.Create
-		if err := rows.Scan(&raw, &own, &made); err != nil {
-			return "", false, err
+		if err := rows.Scan(&raw, &own, &made, &created); err != nil {
+			return worktreeMade{}, false, err
 		}
 		// The worktree of one of the session's extra folders is beside its own (Create.WithTrees).
 		if at != "" && path.Join(path.Dir(path.Dir(made)), repo, token) != at {
@@ -1412,29 +1421,31 @@ func (s *Store) worktreeSourceDir(uid int64, agent, repo, token, at string) (str
 		// Only a folder a worktree was made from: another of the session's folders, or one above it, may share the name.
 		if own == repo {
 			if found := repoFolder(in.Dir, repo); found != "" {
-				return found, true, nil
+				return worktreeMade{found, path.Clean(in.Dir), created}, true, nil
 			}
 			continue
 		}
 		with, _ := terminalproto.ParseWith(in.With)
 		for _, d := range with {
 			if dir := path.Clean(d.Dir); d.Worktree && terminalproto.Slug(path.Base(dir), "repo") == repo {
-				return dir, true, nil
+				return worktreeMade{dir, dir, created}, true, nil
 			}
 		}
 	}
 	if err := rows.Err(); err != nil {
-		return "", false, err
+		return worktreeMade{}, false, err
 	}
-	var dir string
-	err = s.db.QueryRow(`SELECT dir FROM project_run_members WHERE user_id=?1 AND host=?2 AND worktree_token=?3 AND worktree_path<>'' AND (?4='' OR worktree_path=?4) LIMIT 1`, uid, agent, token, at).Scan(&dir)
+	var made worktreeMade
+	err = s.db.QueryRow(`SELECT m.dir,r.created_at FROM project_run_members m JOIN project_runs r ON r.id=m.run_id AND r.user_id=m.user_id
+		WHERE m.user_id=?1 AND m.host=?2 AND m.worktree_token=?3 AND m.worktree_path<>'' AND (?4='' OR m.worktree_path=?4) LIMIT 1`, uid, agent, token, at).Scan(&made.repo, &made.at)
 	if errors.Is(err, sql.ErrNoRows) {
-		return "", false, nil
+		return worktreeMade{}, false, nil
 	}
 	if err != nil {
-		return "", false, err
+		return worktreeMade{}, false, err
 	}
-	return dir, true, nil
+	made.given = path.Clean(made.repo)
+	return made, true, nil
 }
 
 // WorktreeSessionDirs returns the folders, as the session named them, that the worktree of repo for this run token may

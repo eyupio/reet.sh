@@ -1,0 +1,299 @@
+//go:build linux || darwin
+
+package terminalhost
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"io/fs"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"reflect"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/eyupio/reet.sh/internal/projectvars"
+	"github.com/eyupio/reet.sh/internal/terminalproto"
+)
+
+const (
+	varsProject = "project-000000001"
+	varsMarker  = "reet-marker-7f3a9c21d4"
+	varsValue   = varsMarker + `=b "c" $HOME 'd' \e #{x}; `
+)
+
+// varsStore keeps a project's variables, given as name then value, away from what a test searches.
+func varsStore(t *testing.T, pairs ...string) projectvars.Store {
+	t.Helper()
+	store := projectvars.Store{Dir: filepath.Join(shortTempDir(t), "project variables")}
+	for i := 0; i < len(pairs); i += 2 {
+		if err := store.Put(varsProject, projectvars.Variable{Name: pairs[i], Value: pairs[i+1], Real: true}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return store
+}
+
+// markerNowhere looks for a value in every file under the folders, but for those in may.
+func markerNowhere(t *testing.T, may []string, dirs ...string) {
+	t.Helper()
+	for _, dir := range dirs {
+		if err := filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
+			if err != nil || !d.Type().IsRegular() || slices.Contains(may, path) {
+				return nil
+			}
+			if data, _ := os.ReadFile(path); bytes.Contains(data, []byte(varsMarker)) {
+				t.Errorf("%s holds a value", path)
+			}
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func TestProjectEnvPutsTheProjectsValueInPlaceOfAnother(t *testing.T) {
+	store := varsStore(t, "TOKEN", varsValue, "OTHER", "o")
+	got, err := ProjectEnv(store, varsProject, "OTHER,TOKEN", []string{"TOKEN=old", "A=1", "TOKEN=older", "TOKENS=2"})
+	if want := []string{"A=1", "TOKENS=2", "OTHER=o", "TOKEN=" + varsValue}; err != nil || !slices.Equal(got, want) {
+		t.Fatalf("%q, %v; want %q", got, err, want)
+	}
+}
+
+func TestSessionEnvGivesTheProjectsVariables(t *testing.T) {
+	store := varsStore(t, "TOKEN", varsValue, "UNLISTED", varsMarker)
+	signIns := handed(t, `{"GH_TOKEN":"the machine's"}`, 0o600)
+	show := `printf '%s|%s|%s|%s' "$TOKEN" "$GH_TOKEN" "$UNLISTED" "$1"`
+	given := []string{"--project", varsProject, "--vars", "TOKEN", "--store", store.Dir}
+	out, err := sessionEnv(t, signIns, append(given, "--", "/bin/sh", "-c", show, "sh", "--project")...)
+	if want := varsValue + "|the machine's||--project"; err != nil || out != want {
+		t.Fatalf("%q, %v; want %q", out, err, want)
+	}
+	loose := varsStore(t, "TOKEN", varsValue)
+	if err := os.Chmod(filepath.Join(loose.Dir, varsProject+".json"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for what, args := range map[string][]string{
+		"none there":       {"--project", "project-000000002", "--vars", "TOKEN", "--store", store.Dir},
+		"one missing":      {"--project", varsProject, "--vars", "TOKEN,GONE", "--store", store.Dir},
+		"a loose file":     {"--project", varsProject, "--vars", "TOKEN", "--store", loose.Dir},
+		"no project":       {"--project", "", "--vars", "TOKEN", "--store", store.Dir},
+		"no names":         {"--project", varsProject, "--vars", "", "--store", store.Dir},
+		"names not given":  {"--project", varsProject, "--store", store.Dir},
+		"a relative store": {"--project", varsProject, "--vars", "TOKEN", "--store", "store"},
+		"no store":         {"--project", varsProject, "--vars", "TOKEN"},
+	} {
+		out, err := sessionEnv(t, signIns, append(args, "--", "/bin/sh", "-c", "echo ran")...)
+		if err == nil || strings.Contains(out, "ran") || strings.Contains(out, varsMarker) || !strings.Contains(out, args[1]) && !strings.Contains(out, "usage") {
+			t.Errorf("%s: %q, %v", what, out, err)
+		}
+	}
+}
+
+// varsManager is a manager with a store, whose claude writes the variable it was given into the file record.
+func varsManager(t *testing.T, store projectvars.Store) (m *Manager, opts ManagerOptions, record string) {
+	t.Helper()
+	m, opts = managerFixture(t)
+	m.projectVars, m.shell = store, "/bin/sh"
+	record = filepath.Join(shortTempDir(t), "token")
+	agent := filepath.Join(filepath.Dir(record), "claude")
+	if err := os.WriteFile(agent, []byte("#!/bin/sh\nprintf '%s' \"$TOKEN\" > '"+record+".tmp'\nmv '"+record+".tmp' '"+record+"'\nexec sleep 60\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	m.lookPath = func(name string) (string, error) {
+		if name == "claude" {
+			return agent, nil
+		}
+		return "", errors.New("not found")
+	}
+	return m, opts, record
+}
+
+func TestATerminalGetsItsProjectsVars(t *testing.T) {
+	store := varsStore(t, "TOKEN", varsValue)
+	m, opts, record := varsManager(t, store)
+	calls := recordingTmux(t, m)
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	wrapper := []string{self, SessionEnvCommand, "--project", varsProject, "--vars", "TOKEN", "--store", store.Dir, "--"}
+	agent := terminalproto.Create{Title: "Claude", Cols: 100, Rows: 30, Tool: "claude", Vars: varsProject, VarNames: "TOKEN"}
+	if s, err := m.Create(context.Background(), testRequestID(1), testSessionID(1), agent); err != nil || s.State != terminalproto.Running {
+		t.Fatal(s, err)
+	}
+	if got := waitFileHas(t, record, varsMarker); got != varsValue {
+		t.Errorf("the agent got %q, want %q", got, varsValue)
+	}
+	plain := terminalproto.Create{Title: "Shell", Cols: 100, Rows: 30, Vars: varsProject, VarNames: "TOKEN"}
+	if s, err := m.Create(context.Background(), testRequestID(2), testSessionID(2), plain); err != nil || s.State != terminalproto.Running {
+		t.Fatal(s, err)
+	}
+	shown := record + "-shell"
+	typeInShell(t, m, testSessionID(2), `printf '%s' "$TOKEN" > `+shown+`.tmp; mv `+shown+`.tmp `+shown)
+	if got := waitFileHas(t, shown, varsMarker); got != varsValue {
+		t.Errorf("the plain terminal got %q, want %q", got, varsValue)
+	}
+	created := newSessionCalls(calls())
+	if len(created) != 2 || !reflect.DeepEqual(created[0][len(created[0])-len(wrapper)-1:len(created[0])-1], wrapper) ||
+		!reflect.DeepEqual(created[1][len(created[1])-len(wrapper)-2:], append(slices.Clone(wrapper), "/bin/sh", "-l")) {
+		t.Errorf("launch arguments: %q", created)
+	}
+	// A repeat of a request is the same one, though the variables have gone since.
+	if err := store.Remove(varsProject, ""); err != nil {
+		t.Fatal(err)
+	}
+	if s, err := m.Create(context.Background(), testRequestID(2), testSessionID(2), plain); err != nil || s.ID != testSessionID(2) || len(newSessionCalls(calls())) != 2 {
+		t.Errorf("a repeated create: %+v, %v", s, err)
+	}
+	for _, args := range [][]string{{"show-environment", "-g"}, {"show-environment", "-t", "=" + m.name(testSessionID(1))}, {"show-environment", "-t", "=" + m.name(testSessionID(2))}} {
+		if out, err := m.command(context.Background(), 256<<10, args...); err != nil || bytes.Contains(out, []byte(varsMarker)) {
+			t.Errorf("%q: %q, %v", args, out, err)
+		}
+	}
+	if strings.Contains(strings.Join(slices.Concat(calls()...), "\n"), varsMarker) {
+		t.Error("tmux was given a value")
+	}
+	markerNowhere(t, []string{record, shown}, opts.Home, opts.Layout.Dir, filepath.Dir(record))
+}
+
+// olderRegistry is registry.json as a reet from before variables reads it: a field that it does not know closes terminal
+// control on the machine, so going back to that reet needs a file without one.
+type olderRegistry struct {
+	Version      int                       `json:"version"`
+	EnrollmentID string                    `json:"enrollmentId"`
+	Sessions     map[string]ManagedSession `json:"sessions"`
+	Operations   map[string]struct {
+		RequestID string `json:"requestId"`
+		SessionID string `json:"sessionId"`
+		Kind      string `json:"kind"`
+		Create    *struct {
+			Title string                `json:"title"`
+			Cols  int                   `json:"cols"`
+			Rows  int                   `json:"rows"`
+			Tool  string                `json:"tool"`
+			Dir   string                `json:"dir"`
+			Desk  terminalproto.DeskRef `json:"desk"`
+		} `json:"create"`
+		Complete bool `json:"complete"`
+	} `json:"operations"`
+}
+
+func TestAnOlderReetReadsTheRegistryOfTerminalsWithVars(t *testing.T) {
+	m, opts, record := varsManager(t, varsStore(t, "TOKEN", varsValue))
+	calls := recordingTmux(t, m)
+	in := terminalproto.Create{Title: "Claude", Cols: 100, Rows: 30, Tool: "claude", Vars: varsProject, VarNames: "TOKEN"}
+	first, err := m.Create(context.Background(), testRequestID(1), testSessionID(1), in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := waitFileHas(t, record, varsMarker); got != varsValue {
+		t.Errorf("the agent got %q", got)
+	}
+	data, err := os.ReadFile(m.registryPath())
+	if err != nil {
+		t.Fatal(err)
+	}
+	d := json.NewDecoder(bytes.NewReader(data))
+	d.DisallowUnknownFields()
+	var older olderRegistry
+	if err := d.Decode(&older); err != nil || len(older.Operations) != 1 {
+		t.Errorf("an older reet: %+v, %v", older, err)
+	}
+	// The receipt still answers the same request, also after a restart, and still refuses another.
+	again, err := NewManager(context.Background(), opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	again.lookPath, again.projectVars = m.lookPath, m.projectVars
+	if s, err := again.Create(context.Background(), testRequestID(1), testSessionID(1), in); err != nil || s.ID != first.ID || len(newSessionCalls(calls())) != 1 {
+		t.Errorf("a repeat: %+v, %v", s, err)
+	}
+	in.Title = "Another"
+	if _, err := again.Create(context.Background(), testRequestID(1), testSessionID(1), in); !errors.Is(err, ErrOperationConflict) {
+		t.Errorf("another request under its id: %v", err)
+	}
+}
+
+func TestADeskShellWithVarsKeepsItsHistory(t *testing.T) {
+	m, home := deskShellFixture(t, "bash", map[string]string{".bash_profile": "PS1='ready> '\n"})
+	m.projectVars = varsStore(t, "TOKEN", varsValue)
+	in := terminalproto.Create{Title: "Shell", Cols: 120, Rows: 40, Desk: terminalproto.DeskRef{Pane: deskPaneA}, Vars: varsProject, VarNames: "TOKEN"}
+	if s, err := m.Create(context.Background(), testRequestID(1), testSessionID(1), in); err != nil || s.State != terminalproto.Running {
+		t.Fatal(s, err)
+	}
+	shown := filepath.Join(shortTempDir(t), "shown")
+	line := `printf '%s' "$TOKEN" > ` + shown
+	typeInShell(t, m, testSessionID(1), line)
+	if got := waitFileHas(t, shown, varsMarker); got != varsValue {
+		t.Errorf("the desk's shell got %q", got)
+	}
+	waitFileHas(t, deskHistoryFile(home, m.shell, deskPaneA), line)
+	markerNowhere(t, nil, home)
+}
+
+// A start that cannot be given its variables is refused, by project, before tmux is asked for anything.
+func TestATerminalWhoseVarsCannotBeGivenIsRefused(t *testing.T) {
+	kept := varsStore(t, "TOKEN", varsValue)
+	loose := varsStore(t, "TOKEN", varsValue)
+	if err := os.Chmod(filepath.Join(loose.Dir, varsProject+".json"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for what, c := range map[string]struct {
+		store  projectvars.Store
+		binary func() (string, error)
+		says   string
+	}{
+		"none there":        {varsStore(t), os.Executable, "no value for TOKEN. Add it again."},
+		"one missing":       {varsStore(t, "OTHER", varsValue), os.Executable, "no value for TOKEN. Add it again."},
+		"a loose file":      {loose, os.Executable, "private to you"},
+		"no reet":           {kept, func() (string, error) { return "", errors.New("gone") }, "its own program"},
+		"no store at all":   {projectvars.Store{}, os.Executable, ""},
+		"a relative reet":   {kept, func() (string, error) { return "reet", nil }, "its own program"},
+		"a reet since gone": {kept, func() (string, error) { return "/nonexistent/reet", nil }, "its own program"},
+	} {
+		t.Run(what, func(t *testing.T) {
+			m, opts, record := varsManager(t, c.store)
+			calls := recordingTmux(t, m)
+			paneLogBinary = c.binary
+			t.Cleanup(func() { paneLogBinary = os.Executable })
+			for i, in := range []terminalproto.Create{{Title: "Claude", Cols: 100, Rows: 30, Tool: "claude", Vars: varsProject, VarNames: "TOKEN"}, {Title: "Shell", Cols: 100, Rows: 30, Vars: varsProject, VarNames: "TOKEN"}} {
+				_, err := m.Create(context.Background(), testRequestID(i+1), testSessionID(i+1), in)
+				var refused ProjectVarsError
+				if !errors.As(err, &refused) || refused.Project != varsProject || !strings.Contains(err.Error(), varsProject) || !strings.Contains(err.Error(), c.says) || strings.Contains(err.Error(), varsMarker) {
+					t.Errorf("%s: %v", in.Title, err)
+				}
+			}
+			if got := calls(); len(got) != 0 {
+				t.Errorf("tmux was asked %q", got)
+			}
+			if _, err := os.Stat(record); err == nil {
+				t.Error("the agent ran")
+			}
+			if r, err := m.loadRegistry(); err != nil || len(r.Sessions)+len(r.Operations) != 0 {
+				t.Errorf("a refusal left %+v, %v", r, err)
+			}
+			markerNowhere(t, nil, opts.Home, opts.Layout.Dir)
+		})
+	}
+}
+
+// A command line is read by anybody on the machine, so what starts a session is checked there too.
+func TestVarsAreNotOnTheCommandLine(t *testing.T) {
+	m, _, record := varsManager(t, varsStore(t, "TOKEN", varsValue))
+	if _, err := m.Create(context.Background(), testRequestID(1), testSessionID(1), terminalproto.Create{Title: "Claude", Cols: 100, Rows: 30, Tool: "claude", Vars: varsProject, VarNames: "TOKEN"}); err != nil {
+		t.Fatal(err)
+	}
+	waitFileHas(t, record, varsMarker)
+	out, err := exec.Command("ps", "-A", "-ww", "-o", "args=").Output()
+	if err != nil {
+		t.Skip("no ps here:", err)
+	}
+	if bytes.Contains(out, []byte(varsMarker)) {
+		t.Error("a process shows a value")
+	}
+}

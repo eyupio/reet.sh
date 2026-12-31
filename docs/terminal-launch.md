@@ -345,7 +345,8 @@ nothing when they refuse:
   403 `yolo_not_allowed`; 404 `project_not_found`, `acp_resume_not_found`; 409
   `vm_destroyed`, `machine_locked`, `yolo_refused` (not in a microVM, which asks),
   `project_no_yolo`, `project_no_yolo_unread` (not in a sleeping microVM, which asks once
-  it is back),
+  it is back), `project_variables` (the session could not be given its project's
+  variables, or removed ones are not deleted there yet; the sentence names the project),
   `launch_unsupported`, `launch_option_unsupported`, `launch_option_needs_update`,
   `resume_unsupported`, `worktree_unsupported`, `acp_worktree_unsupported`,
   `with_unsupported`, `shell_dir_unsupported`, `acp_unavailable`,

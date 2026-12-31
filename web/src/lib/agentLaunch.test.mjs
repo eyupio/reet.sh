@@ -183,6 +183,8 @@ test('refusal sentences', () => {
   assert.equal(refusalText(409, 'project_no_yolo', 'Site does not allow YOLO. Start on Ask me instead.'), 'Site does not allow YOLO. Start on Ask me instead.')
   assert.equal(refusalText(409, 'project_no_yolo'), 'This project does not allow YOLO. Start a new session in it on Ask me.')
   assert.equal(refusalText(409, 'project_no_yolo_unread', 'Server words.'), 'Server words.')
+  assert.equal(refusalText(409, 'project_variables', "studio's reet is too old."), "studio's reet is too old.")
+  assert.match(refusalText(409, 'project_variables'), /its project's variables/)
   assert.equal(refusalText(409, 'project_no_yolo_unread'), 'reet could not read whether this project allows YOLO, so nothing was started. Try again.')
   assert.equal(refusalText(409, 'launch_unsupported'), 'Update reet on that machine to start agents.')
   assert.equal(refusalText(422, 'tool_not_installed'), "That agent isn't installed on that machine.")

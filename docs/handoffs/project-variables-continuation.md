@@ -23,13 +23,7 @@ Next, in order:
 
 1. Done and reviewed: the small things left from part 1 (`e039a6617`), and no variables for a worktree where whose it is is
    not certain (`3b1048bd8`).
-2. Task 6 is built (`b006a3b3c`, `b2d2a4b54`). Its review asked for these fixes, all made (`30dd05b24` to `c43029fdd`) and
-   being reviewed again:
-   - **Important.** A machine that holds only some of the listed names starts the session without the others. The start
-     carries the names under a new feature, `project-vars-start-v1`, and the machine refuses if one is missing.
-   - **Important.** A start that waited for a save uses what it looked up before. Look it up again after the wait.
-   - `heldBy` skips rows being removed; refuse the names `ZDOTDIR`, `CLAUDE_CONFIG_DIR` and `CODEX_HOME`; a line in
-     `docs/backups.md` about `reet agent vars clear` before removing a machine after a restore.
+2. Task 6 is done and approved after one round of fixes (`b006a3b3c` to `c43029fdd`). Task 7 is next.
    `main` was red at #1479's merge (`verify (api-1)`): a test of part 1 raced a clock. The person chose to carry the fix in
    part 2 (`PROJECT-VARS-1B.md`), so until it is merged that job can fail again on `main`.
 3. Tasks 7 and 8, then a review of the whole part, a full Go suite and a green CI. **Task 6 is never merged without 7.**

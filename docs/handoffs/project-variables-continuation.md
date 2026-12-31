@@ -11,7 +11,7 @@ request, and again when one merges, so that work can move to a new session at an
 | Part | Tasks | State |
 |---|---|---|
 | Design and plan | | Approved by the person |
-| 1. Storage, messages, routes | 1 to 5 | Built, each task reviewed. In [draft #1479](https://github.com/eyupio/reet.sh/pull/1479), not merged. The fixes from the whole-part review are not in yet (below) |
+| 1. Storage, messages, routes | 1 to 5 | Built, each task reviewed. In [draft #1479](https://github.com/eyupio/reet.sh/pull/1479), with the fixes from the whole-part review. The person has said to merge it when it is ready and green |
 | 2. Sessions on the machine | 6 to 8 | Not started |
 | 3. MicroVMs | 9 to 11 | Not started |
 | 4. The page, the guides, a real host | 12 to 14 | Not started |
@@ -20,21 +20,10 @@ Branch: `claude/wizardly-edison-x0quw3`. No session uses a variable yet, and no 
 
 Next, in order:
 
-1. Fix what the whole-part review of `ad1409da5` found, test first:
-   - **Important.** When the controller has no row for a project on that host, `projectVariableSet` must send remove-all
-     before the value and refuse the save if that fails. Otherwise the values of a machine that was removed while offline
-     come back, unlisted, once it is enrolled again.
-   - **Important.** The web ignores `message` from removing a machine or its sync agent (`MachineFleet.svelte`,
-     `EnvironmentSync.svelte`, `SyncPage.svelte`), and three notices wrongly say the files on the machine are unchanged.
-     Show it, and put it in the two events.
-   - `docs/backups.md`: what a restore does to variables, and the retry in the table of work the fence stops.
-   - `migrateProjectVariables`: mark rows with no matching project as being removed.
-   - Record an event for a save whose answer was lost, marked unconfirmed.
-   - One refusal of `Create.Vars` in `conn_gate.go`, not two.
-2. Review those fixes, then run the whole Go suite, the web checks and the docs checks. A whole-suite run was stopped
-   before it finished, so there is no full result for this branch yet.
-3. Push, update #1479's title and description, and watch CI. **Merge only when the person asks and CI is green.**
-4. Task 6.
+1. If #1479 is still open: the server half of the review fixes (`69ecfc22e`) is reviewed; the last three commits
+   (`1a6693f88`, `b5744e3eb`, `be5252531`) need theirs. Then a green CI and a full Go suite, then merge.
+2. After the merge: start the branch again from `main`, correct this page, and do task 6 in a new draft pull request. Each
+   later part has its own, and merging each one needs the person's word.
 
 ## Read first
 
@@ -79,6 +68,8 @@ Next, in order:
   replacement. Another tab may briefly show a new name as being removed.
 - **14** needs a host with KVM and the person's help. Nothing has run on a real machine, browser or KVM host.
 
+- **12:** a save refused because the machine did not confirm clearing older values answers 504 `variable_not_sent`.
+
 ## Known and left
 
 Each was judged minor in review.
@@ -90,6 +81,9 @@ Each was judged minor in review.
 - `--config` with a trailing slash, or empty, looks one folder higher. The output names the folder it used.
 - If machine names cannot be read, removing a machine asks none and says "The machine".
 - One 30-second limit is shared by the machines of one project; what it misses stays owed and is sent later.
+- A first save clears what the machine held for the project, then saves, within one 30-second limit. A slow clear can leave
+  the save's result unknown, which is safe: its removal is owed.
+- Variables of a machine removed by a controller older than this table stay listed as being removed. They are never used.
 - `TestTerminalPrivateLaunchStartsTheRecordedAgent` failed once on a loaded machine, then passed every time. Watch it in CI.
 
 ## Checks

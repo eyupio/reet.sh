@@ -243,13 +243,22 @@ func (b *Broker) SwitchSessionMode(ctx context.Context, uid int64, session, to s
 			}
 			_ = b.st.ObserveTerminalStateFor(uid, s.AgentID, session, p.Generation, changed.State, code)
 		}
-		if err = sessionModeAck(reply); err != nil && p.switchedSessionEnded(session) {
-			// Neither mode could be left running and the machine ended the
-			// session: trying again cannot help.
-			err = ErrSessionModeEnded
-		} else if r, ok := reply.Body.(*terminalproto.Result); ok {
-			if why := b.varsRefusal(uid, in.Vars, r.Code, r.Detail); why != nil {
-				err = why
+		if err = sessionModeAck(reply); err != nil {
+			var vars *ProjectVarsError
+			if r, ok := reply.Body.(*terminalproto.Result); ok {
+				vars = b.varsRefusal(uid, in.Vars, r.Code, r.Detail)
+			}
+			ended := p.switchedSessionEnded(session)
+			switch {
+			case vars != nil && ended:
+				// One went as the switch ran, so neither side could be started again.
+				err = &ProjectVarsError{Sentence: vars.Sentence + " The session has ended. Start a new session or continue it with history.", Err: ErrSessionModeEnded}
+			case vars != nil:
+				err = vars
+			case ended:
+				// Neither mode could be left running and the machine ended the
+				// session: trying again cannot help.
+				err = ErrSessionModeEnded
 			}
 		}
 	}

@@ -204,7 +204,7 @@ func (b *Broker) projectName(uid int64, id string) string {
 }
 
 // varsRefusal is the machine's refusal of a start with the variables of the project vars where they are the reason, or nil.
-func (b *Broker) varsRefusal(uid int64, vars string, code terminalproto.ResultCode, detail string) error {
+func (b *Broker) varsRefusal(uid int64, vars string, code terminalproto.ResultCode, detail string) *ProjectVarsError {
 	if vars == "" || code != terminalproto.ACPUnavailable || !strings.Contains(detail, vars) {
 		return nil
 	}

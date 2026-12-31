@@ -381,6 +381,61 @@ func TestASwitchWithoutItsVarsStopsNothing(t *testing.T) {
 	}
 }
 
+// removingShells is a tmux whose project loses its variables between a switch's check and the start that follows, and whose
+// terminals are refused without them, as the real one's are.
+type removingShells struct {
+	*fakeShells
+	store projectvars.Store
+	onEnd bool
+}
+
+func (r *removingShells) remove() { _ = r.store.Remove(varsProject, "") }
+
+func (r *removingShells) End(ctx context.Context, request, session string) (terminalhost.ManagedSession, error) {
+	if r.onEnd {
+		r.remove()
+	}
+	return r.fakeShells.End(ctx, request, session)
+}
+
+func (r *removingShells) Create(ctx context.Context, request, session string, in terminalproto.Create) (terminalhost.ManagedSession, error) {
+	if !r.onEnd {
+		r.remove()
+	}
+	if _, err := terminalhost.ListedVars(r.store, in.Vars, in.VarNames); in.Vars != "" && err != nil {
+		return terminalhost.ManagedSession{}, err
+	}
+	return r.fakeShells.Create(ctx, request, session, in)
+}
+
+// The one refusal that does not leave the session as it was: neither side can be started, so it ends, and says why.
+func TestASwitchWhoseVarsGoAsItRunsEndsTheSession(t *testing.T) {
+	for _, to := range []string{terminalproto.SessionModeTerminal, terminalproto.SessionModeChat} {
+		t.Run(to, func(t *testing.T) {
+			v := newVarsChats(t)
+			shells := &removingShells{fakeShells: newFakeShells(), store: v.store, onEnd: to == terminalproto.SessionModeChat}
+			in := toTerminal(v.home)
+			if to == terminalproto.SessionModeChat {
+				in = toChat(v.home)
+				if _, err := shells.fakeShells.Create(t.Context(), "request-0123456789", swapSession, terminalproto.Create{Title: "Chat", Cols: 100, Rows: 30, Tool: "opencode", LaunchSession: swapACP}); err != nil {
+					t.Fatal(err)
+				}
+			} else if _, err := v.open("request-vars-000001", swapSession, v.create(), true); err != nil {
+				t.Fatal(err)
+			}
+			started := len(v.starts)
+			in.Vars, in.VarNames = varsProject, "TOKEN"
+			_, err := (&agentSwitch{chats: v.chatHost, shells: shells}).swap(t.Context(), "request-swap-000001", swapSession, in)
+			if got := chatResult(err); got.Code != terminalproto.ACPUnavailable || !strings.Contains(got.Detail, "TOKEN") || !strings.Contains(got.Detail, varsProject) {
+				t.Errorf("answered %+v", got)
+			}
+			if s, ok := v.snapshot(swapSession); !ok || s.State != terminalproto.Exited || len(v.starts) != started {
+				t.Errorf("left as %+v, %v, %d started", s, ok, len(v.starts)-started)
+			}
+		})
+	}
+}
+
 // Cut short by a restart, either way: the chat that is left gets what the switch named, or does not start.
 func TestASwitchCutShortKeepsItsVars(t *testing.T) {
 	v := newVarsChats(t)

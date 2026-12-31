@@ -278,3 +278,25 @@ func TestAChatIsToldItsProjectByName(t *testing.T) {
 		t.Errorf("told %+v", snapshot)
 	}
 }
+
+// Where the machine could leave neither side running, the reason is still the variable, and what to do is said after it.
+func TestASwitchThatEndsTheSessionOverItsVarsSaysWhy(t *testing.T) {
+	for _, r := range varsRestarts()[:2] {
+		t.Run(r.name, func(t *testing.T) {
+			f := newVarsChat(t)
+			r.before(t, f)
+			f.machine.reply = func(p *Peer, m terminalproto.Message, _ *terminalproto.SessionMode) terminalproto.Body {
+				if err := p.Receive(terminalproto.Message{Version: terminalproto.Version, RequestID: ID(), SessionID: m.SessionID, Generation: p.Generation, Body: &terminalproto.SessionChanged{State: terminalproto.Exited}}); err != nil {
+					t.Error(err)
+				}
+				return terminalproto.Result{Code: terminalproto.ACPUnavailable, Detail: "reet could not give this session the variables of project " + f.site.ID + ". This machine has no value for TOKEN. Add it again."}
+			}
+			err := r.run(t, f)
+			var refused *ProjectVarsError
+			want := "reet could not give this session the variables of project Site. This machine has no value for TOKEN. Add it again. The session has ended. Start a new session or continue it with history."
+			if !errors.As(err, &refused) || refused.Sentence != want || !errors.Is(err, ErrSessionModeEnded) {
+				t.Errorf("%v, want %q", err, want)
+			}
+		})
+	}
+}

@@ -21,10 +21,10 @@ variables, chats hide the values, and a microVM is refused for a project with va
 
 Next, in order:
 
-1. Task 9 (unfenced microVMs, `0d7492689` to `4332da54c`) is done and approved after one round of fixes. **Nothing reaches
-   it yet:** `terminalbroker.NoVMVars` still refuses every microVM for a project with variables, and task 11 lifts that.
-2. Task 10 (fenced microVMs) is next, then 11, each with its own review; then a review of the whole part, a full Go suite
-   and a green CI.
+1. Tasks 9 (unfenced microVMs, `0d7492689` to `4332da54c`) and 10 (fenced ones, `70fd4913d` to `bd2e566c7`) are done and
+   approved, each after one round of fixes. **Nothing reaches them yet:** `terminalbroker.NoVMVars` still refuses every
+   microVM for a project with variables.
+2. Task 11 lifts that and names the project. Then a review of the whole part, a full Go suite and a green CI.
 3. Merge part 3, then part 4 in its own pull request. The person agreed on 31 December 2026 that both may be merged
    without asking again, each once its reviews are clean and GitHub is green (the automatic review included), and **part 4
    only after the run on their own server has passed**. Pull requests stay drafts until a part is finished. Something
@@ -64,6 +64,11 @@ Next, in order:
 - An unfenced VM is handed the real values with the machine's sign-ins, in the guest's memory only. A port with no name or
   value in it (`reet.2`) tells the guest that variables are coming, so a session waits for them or is refused. The VM's
   record says when the hand-over finished; a running VM without that is not "given".
+- A fenced VM is handed stand-ins. The proxy on the host puts the real value in, for the variable's sites only, and asks the
+  variables file at each request: gone, changed, added again or unreadable means refused, also on an open connection.
+- A variable's stand-in shows only a listed public tag (`ghp_`), the length and whether the rest is hexadecimal. Sign-ins
+  keep their own rule. A tool that checks a token's inner shape may need Real value.
+- Response headers have the value put back to the stand-in in every usual form, for sign-ins too. Bodies are not touched.
 - A template or a VM's disk whose reet does not know variables is refused, naming `reet agent vm prepare`.
 - What an agent itself sends to reet through a connection or token the person gave it is not hidden: it would need a
   proxy on the machine. The design and `SECURITY.md` say so.
@@ -96,12 +101,17 @@ Next, in order:
   A restored chat that lacks a newer variable: say "Reconnect to get NAME". Factory and pipeline workers that lost a
   variable stay down until someone opens the chat: say so in the guide.
   A removed project's sessions that still run with its values are listed nowhere, since `heldBy` goes with its route.
+  Say plainly: a site that shows the value in an answer's body gives it to the agent, and so perhaps to the stored chat; a
+  cookie or token the site issued goes on working after a removal; the sites stay reachable until the VM stops; refused
+  requests show in `egress.log` and `reet agent vm status` only.
   A VM made while its project had no variables gets none when started by hand, until reet has started it once; a hand
   start leaves out names added since the last start. `reet agent vm prepare` is needed once, then new VMs.
 - **14, in a real VM:** time the first hand-over against the first restored chat, also on a loaded host; stop the host's
   reet between boot and hand-over, then open a chat, an agent and a terminal; search the VM's folder, disk, console log,
   journal and `ps` on both sides for a marker; 16 values of 8192 bytes with quotes; replace and remove a value, then start
-  the VM again; an older reet on the host and back; what the page shows while a session waits.
+  the VM again; an older reet on the host and back; what the page shows while a session waits. In a fenced one, with a real
+  site: git, curl, node and python with a stand-in; a redirect that keeps a query key; a site that sets a cookie or a
+  signed `Location`; replace, remove and add again on an open connection and during a long upload.
 - **14** needs a host with KVM and the person's help. Nothing has run on a real machine, browser or KVM host.
 
 - **12:** a save refused because the machine did not confirm clearing older values answers 504 `variable_not_sent`.

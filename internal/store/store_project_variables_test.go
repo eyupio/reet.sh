@@ -17,11 +17,17 @@ func saveVariable(t *testing.T, s *Store, uid int64, p FolderProject, name strin
 // madeWorktree is a worktree that a session started in dir was given, for a project or for none.
 func madeWorktree(t *testing.T, s *Store, uid int64, a SyncAgent, c RemoteAgentCapabilities, dir, project, token, repo string) string {
 	t.Helper()
-	session, _, err := s.ReserveTerminalCreateFor(uid, a.ID, syncID(), c.Generation, terminalproto.Create{Title: "T", Cols: 80, Rows: 24, Dir: dir, ProjectID: project, Worktree: token, Project: "p", Tool: "claude"})
+	return worktreeOf(t, s, uid, a, c, repo, terminalproto.Create{Dir: dir, ProjectID: project, Worktree: token, Project: "p"})
+}
+
+func worktreeOf(t *testing.T, s *Store, uid int64, a SyncAgent, c RemoteAgentCapabilities, repo string, in terminalproto.Create) string {
+	t.Helper()
+	in.Title, in.Cols, in.Rows, in.Tool = "T", 80, 24, "claude"
+	session, _, err := s.ReserveTerminalCreateFor(uid, a.ID, syncID(), c.Generation, in)
 	if err != nil {
 		t.Fatal(err)
 	}
-	at := "/home/tester/.reet/worktrees/p/" + repo + "/" + token
+	at := "/home/tester/.reet/worktrees/" + in.Project + "/" + repo + "/" + in.Worktree
 	if err := s.RecordTerminalWorktreeFor(uid, a.ID, session.ID, at, repo); err != nil {
 		t.Fatal(err)
 	}
@@ -291,6 +297,8 @@ func TestVariablesProjectForGivesNoneUnlessItIsCertain(t *testing.T) {
 		{"named, another project's worktree", a.ID, root.ID, tree, ""},
 		{"named, the home that holds the worktree", a.ID, home.ID, tree, ""},
 		{"named, a worktree of the repository it is a folder in", a.ID, web.ID, webTree, "Web"},
+		{"a worktree recorded for a project within the repository", a.ID, "", webTree, "Web"},
+		{"named, the repository's project, for that worktree", a.ID, site.ID, webTree, ""},
 		{"named, that repository's other worktree", a.ID, web.ID, tree, ""},
 		{"beside a worktree", a.ID, "", tree + "0", ""},
 		{"a worktree with no recorded source", a.ID, "", unknown, ""},
@@ -329,6 +337,94 @@ func TestVariablesProjectForGivesNoneUnlessItIsCertain(t *testing.T) {
 	}
 }
 
+// The project a worktree was recorded for decides, whatever is saved now at the folder it was made from.
+func TestVariablesProjectForAWorktreeRecordedForAProject(t *testing.T) {
+	s, uid, a, c := terminalFixture(t)
+	server, _ := terminalAgent(t, s, uid, "server")
+	project := func(dir, name string) FolderProject {
+		t.Helper()
+		p := mustFP(t, s, uid, FolderProject{Host: a.ID, Dir: dir, Name: name})
+		saveVariable(t, s, uid, p, "TOKEN")
+		return p
+	}
+	first := project("/work/site", "First")
+	nested := project("/work/site/web", "Nested")
+	tree := madeWorktree(t, s, uid, a, c, first.Dir, first.ID, "0123456789abcdef", "site")
+	check := func(what, projectID, dir, want string) {
+		t.Helper()
+		if got, err := s.VariablesProjectFor(uid, a.ID, projectID, dir); err != nil || got != want {
+			t.Errorf("%s: %q, want %q (%v)", what, got, want, err)
+		}
+	}
+	check("a nested project's folder in it", "", tree+"/web", first.ID)
+	check("the nested project named", nested.ID, tree+"/web", "")
+	inside := project(tree+"/docs", "Inside")
+	check("a project saved in it", "", inside.Dir, inside.ID)
+	check("a project saved in it, named", inside.ID, inside.Dir, inside.ID)
+
+	first.Dir = "/work/old"
+	first, err := s.UpdateFolderProjectFor(uid, first, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	second := project("/work/site", "Second")
+	check("another project at its old folder", "", tree, first.ID)
+	check("the other project named", second.ID, tree, "")
+	check("its own project named", first.ID, tree, first.ID)
+
+	// Two projects recorded for it: only a name says which.
+	other := madeWorktree(t, s, uid, a, c, second.Dir, second.ID, "0123456789abcdee", "site")
+	if _, err := s.db.Exec(`UPDATE terminal_sessions SET worktree_path=? WHERE worktree_path=?`, tree, other); err != nil {
+		t.Fatal(err)
+	}
+	check("two recorded", "", tree, "")
+	check("two recorded, the first named", first.ID, tree, first.ID)
+	check("two recorded, the second named", second.ID, tree, second.ID)
+	if _, err := s.db.Exec(`UPDATE terminal_sessions SET worktree_path=? WHERE project_id=?`, other, second.ID); err != nil {
+		t.Fatal(err)
+	}
+
+	first.Host = server.ID
+	if _, err := s.UpdateFolderProjectFor(uid, first, 0); err != nil {
+		t.Fatal(err)
+	}
+	check("recorded for a project on another machine now", "", tree, "")
+}
+
+// The run token and the repository's name are not enough to tell two worktrees apart.
+func TestVariablesProjectForTwoWorktreesOfOneToken(t *testing.T) {
+	s, uid, a, c := terminalFixture(t)
+	const token = "0123456789abcdef"
+	ids := map[string]string{}
+	for _, dir := range []string{"/one/app", "/two/app", "/extra/lib"} {
+		p := mustFP(t, s, uid, fp(a.ID, dir))
+		saveVariable(t, s, uid, p, "TOKEN")
+		ids[dir] = p.ID
+	}
+	one := worktreeOf(t, s, uid, a, c, "app", terminalproto.Create{Dir: "/one/app", Worktree: token, Project: "one"})
+	two := worktreeOf(t, s, uid, a, c, "app", terminalproto.Create{Dir: "/two/app", Worktree: token, Project: "two",
+		With: terminalproto.EncodeWith([]terminalproto.WithDir{{Dir: "/extra/lib", Label: terminalproto.WithChange, Worktree: true}})})
+	const under = "/home/tester/.reet/worktrees/"
+	for dir, want := range map[string]string{
+		one: ids["/one/app"], two: ids["/two/app"], under + "three/app/" + token: "", "/home/else/.reet/worktrees/one/app/" + token: "",
+		under + "two/lib/" + token: ids["/extra/lib"], under + "one/lib/" + token: "",
+	} {
+		if got, err := s.VariablesProjectFor(uid, a.ID, "", dir); err != nil || got != want {
+			t.Errorf("%s: %q, want %q (%v)", dir, got, want, err)
+		}
+	}
+}
+
+func TestAProjectVariableIsSavedOnlyWithItsMachineProjectAndName(t *testing.T) {
+	s := newStore(t)
+	uid := projectUser(t, s, "a")
+	for _, v := range []ProjectVariable{{Host: "h", Name: "TOKEN"}, {ProjectID: "p", Name: "TOKEN"}, {ProjectID: "p", Host: "h"}} {
+		if err := s.SaveProjectVariableFor(uid, v); err == nil {
+			t.Errorf("saved %+v", v)
+		}
+	}
+}
+
 // A project run records the folder it was given, which may be one inside the repository its worktree is of.
 func TestVariablesProjectForAWorktreeOfAProjectRun(t *testing.T) {
 	s, uid, a, _ := terminalFixture(t)
@@ -340,16 +436,16 @@ func TestVariablesProjectForAWorktreeOfAProjectRun(t *testing.T) {
 		t.Fatal(err)
 	}
 	const token = "0123456789abcdef"
-	if _, err := s.db.Exec(`UPDATE project_run_members SET worktree_token=?,worktree_path='x' WHERE run_id=?`, token, run.ID); err != nil {
+	if _, err := s.db.Exec(`UPDATE project_run_members SET worktree_token=?,worktree_path=? WHERE run_id=?`, token, "/home/tester/.reet/worktrees/p/site/"+token, run.ID); err != nil {
 		t.Fatal(err)
 	}
 	site, err := s.VariablesProjectFor(uid, a.ID, "", "/work/site")
 	if err != nil || site == "" {
 		t.Fatal(site, err)
 	}
-	for repo, want := range map[string]string{"site": site, "other": ""} {
-		if got, err := s.VariablesProjectFor(uid, a.ID, "", "/home/tester/.reet/worktrees/p/"+repo+"/"+token); err != nil || got != want {
-			t.Errorf("%s: %q, want %q (%v)", repo, got, want, err)
+	for tree, want := range map[string]string{"p/site": site, "p/other": "", "q/site": ""} {
+		if got, err := s.VariablesProjectFor(uid, a.ID, "", "/home/tester/.reet/worktrees/"+tree+"/"+token); err != nil || got != want {
+			t.Errorf("%s: %q, want %q (%v)", tree, got, want, err)
 		}
 	}
 }

@@ -67,6 +67,9 @@ func (s *Store) projectVariables(where string, args ...any) ([]ProjectVariable, 
 // SaveProjectVariableFor records a variable its machine has saved, in place of that machine's one of the same name,
 // which is no longer being removed. Another machine's stays as it is.
 func (s *Store) SaveProjectVariableFor(uid int64, v ProjectVariable) error {
+	if v.ProjectID == "" || v.Host == "" || v.Name == "" {
+		return errors.New("a project's variable needs its project, machine and name")
+	}
 	routes, err := json.Marshal(v.Routes)
 	if err != nil {
 		return err
@@ -98,7 +101,9 @@ func (s *Store) ForgetProjectVariableFor(uid int64, projectID, host, name string
 
 // VariablesProjectFor is the project whose variables a session in dir on the machine agent gets, "" for none. projectID
 // is the project it is started for, which counts only where dir is that project's; with "" it is the deepest project
-// that dir is in. One of reet's worktrees is where the folder it was made from is, never where the worktree itself is.
+// that dir is in. In one of reet's worktrees it is a project saved inside the worktree, or the one whose sessions
+// recorded it, whatever is saved now at the folder it was made from. Only with no project recorded is the worktree where
+// that folder is, and it is never where the worktree itself is.
 //
 // It does not ask WorkPlace.In, which is generous on purpose: No YOLO forbids, so a worktree of unknown origin is any
 // project of its name there, and no folder is any home. Here a wrong match gives one project's secrets to another's
@@ -116,6 +121,12 @@ func (s *Store) VariablesProjectFor(uid int64, agent, projectID, dir string) (st
 	if err != nil {
 		return "", err
 	}
+	var recorded []string // The project may have moved since, or be a folder within the repository.
+	if worktree != "" {
+		if recorded, err = s.worktreeProjects(uid, agent, worktree); err != nil {
+			return "", err
+		}
+	}
 	var own, made FolderProject // the deepest that holds dir, and that holds what its worktree was made from
 	for _, p := range projects {
 		if p.Host != agent || projectID != "" && p.ID != projectID {
@@ -125,18 +136,13 @@ func (s *Store) VariablesProjectFor(uid int64, agent, projectID, dir string) (st
 		if inFolder(dir, p.Dir) && (worktree == "" || inFolder(p.Dir, worktree)) && len(p.Dir) > len(own.Dir) {
 			own = p
 		}
-		if source != "" && inFolder(source, p.Dir) && len(p.Dir) > len(made.Dir) {
-			made = p
-		}
-		// Its sessions recorded this worktree. The project may have moved since, or be a folder within the repository.
-		if projectID != "" && worktree != "" {
-			ids, err := s.worktreeProjects(uid, agent, dir)
-			if err != nil {
-				return "", err
-			}
-			if slices.Contains(ids, p.ID) {
+		switch {
+		case len(recorded) > 0:
+			if slices.Contains(recorded, p.ID) && (projectID != "" || len(recorded) == 1) {
 				made = p
 			}
+		case source != "" && inFolder(source, p.Dir) && len(p.Dir) > len(made.Dir):
+			made = p
 		}
 	}
 	if own.ID == "" {
@@ -147,7 +153,7 @@ func (s *Store) VariablesProjectFor(uid int64, agent, projectID, dir string) (st
 
 // worktreeSource reads dir as one of reet's worktrees, or a folder in one: the worktree, and the folder that dir is a
 // copy of in the repository it was made from. worktree is "" for any other folder, and source is "" where reet has no
-// certain record.
+// certain record. A session's create that cannot be parsed is no record, not an error (WorktreeSourceDir).
 func (s *Store) worktreeSource(uid int64, agent, dir string) (worktree, source string, err error) {
 	home, in, found := strings.Cut(dir, "/.reet/worktrees/")
 	if !found {
@@ -155,11 +161,11 @@ func (s *Store) worktreeSource(uid int64, agent, dir string) (worktree, source s
 	}
 	at := append(strings.SplitN(in, "/", 4), "", "", "") // <project>/<repo>/<run>, and a folder within it
 	worktree = path.Join(home, "/.reet/worktrees", at[0], at[1], at[2])
-	source, _, err = s.WorktreeSourceDir(uid, agent, at[1], at[2])
+	source, _, err = s.worktreeSourceDir(uid, agent, at[1], at[2], worktree)
 	if err != nil || source == "" {
 		return worktree, "", err
 	}
-	// A project run's record is found by its run alone, and may be a folder within the repository.
+	// A project run records the folder it was given, which may be within the repository.
 	if source = repoFolder(source, at[1]); source != "" {
 		source = path.Join(source, at[3])
 	}
@@ -168,6 +174,7 @@ func (s *Store) worktreeSource(uid int64, agent, dir string) (worktree, source s
 
 // VMVariablesProjectFor is the project whose variables a VM of the machine host gets, "" for none: the one it is made
 // for, or with projectID "" the machine's only project of the repository repo ("owner/name").
+// A second clone whose remote has not been read yet is not counted: until it is, nothing says that it is one.
 func (s *Store) VMVariablesProjectFor(uid int64, host, projectID, repo string) (string, error) {
 	if projectID == "" && repo == "" {
 		return "", nil

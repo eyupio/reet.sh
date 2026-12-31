@@ -1381,20 +1381,30 @@ func (s *Store) SetRunMemberRemovedFor(uid int64, agent, token string) error {
 // session's extra folders included), or else from the project run that made it.
 // A worktree reet has no record of making is not found, not an error.
 func (s *Store) WorktreeSourceDir(uid int64, agent, repo, token string) (string, bool, error) {
+	return s.worktreeSourceDir(uid, agent, repo, token, "")
+}
+
+// worktreeSourceDir is WorktreeSourceDir for the worktree at the folder at alone, as two may share a repository's name
+// and a run token; "" is any of them.
+func (s *Store) worktreeSourceDir(uid int64, agent, repo, token, at string) (string, bool, error) {
 	if !terminalproto.ValidRunToken(token) || !terminalproto.ValidSlug(repo) || agent == "" {
 		return "", false, nil
 	}
-	rows, err := s.db.Query(`SELECT o.parameters,t.worktree_repo FROM terminal_sessions t JOIN terminal_operations o ON o.user_id=t.user_id AND o.agent_id=t.agent_id AND o.session_id=t.id AND o.kind='create'
+	rows, err := s.db.Query(`SELECT o.parameters,t.worktree_repo,t.worktree_path FROM terminal_sessions t JOIN terminal_operations o ON o.user_id=t.user_id AND o.agent_id=t.agent_id AND o.session_id=t.id AND o.kind='create'
 		WHERE t.user_id=? AND t.agent_id=? AND t.worktree_path LIKE ? ORDER BY t.created_at,t.id`, uid, agent, "%/"+token)
 	if err != nil {
 		return "", false, err
 	}
 	defer rows.Close()
 	for rows.Next() {
-		var raw, own string
+		var raw, own, made string
 		var in terminalproto.Create
-		if err := rows.Scan(&raw, &own); err != nil {
+		if err := rows.Scan(&raw, &own, &made); err != nil {
 			return "", false, err
+		}
+		// The worktree of one of the session's extra folders is beside its own (Create.WithTrees).
+		if at != "" && path.Join(path.Dir(path.Dir(made)), repo, token) != at {
+			continue
 		}
 		if json.Unmarshal([]byte(raw), &in) != nil {
 			continue
@@ -1417,7 +1427,7 @@ func (s *Store) WorktreeSourceDir(uid int64, agent, repo, token string) (string,
 		return "", false, err
 	}
 	var dir string
-	err = s.db.QueryRow(`SELECT dir FROM project_run_members WHERE user_id=? AND host=? AND worktree_token=? AND worktree_path<>'' LIMIT 1`, uid, agent, token).Scan(&dir)
+	err = s.db.QueryRow(`SELECT dir FROM project_run_members WHERE user_id=?1 AND host=?2 AND worktree_token=?3 AND worktree_path<>'' AND (?4='' OR worktree_path=?4) LIMIT 1`, uid, agent, token, at).Scan(&dir)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", false, nil
 	}

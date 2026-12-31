@@ -5,6 +5,7 @@ package terminalagent
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"io/fs"
 	"log"
@@ -37,6 +38,18 @@ func putVar(t *testing.T, store projectvars.Store, name, value string) {
 		v.Real, v.Routes = false, []string{"api.example.com"}
 	}
 	if err := store.Put(varsProject, v); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// putOld keeps one by a name that is refused now, as a reet from before that may have.
+func putOld(t *testing.T, store projectvars.Store, name string) {
+	t.Helper()
+	data, err := json.Marshal([]projectvars.Variable{{Name: name, Value: varsMarker, Real: true}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(store.Dir, varsProject+".json"), data, 0o600); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -185,10 +198,7 @@ func TestAChatWhoseVarsCannotBeGivenIsRefused(t *testing.T) {
 				t.Fatal(err)
 			}
 		}},
-		// The agent would not see it: reet sets it for this agent itself.
-		"one that reet sets": {"OPENCODE_CONFIG_CONTENT", "OPENCODE_CONFIG_CONTENT", func(t *testing.T, v *varsChats) {
-			putVar(t, v.store, "OPENCODE_CONFIG_CONTENT", varsMarker)
-		}},
+		"one saved before its name was refused": {"CLINE_API_KEY", "A project cannot set CLINE_API_KEY", func(t *testing.T, v *varsChats) { putOld(t, v.store, "CLINE_API_KEY") }},
 	} {
 		t.Run(what, func(t *testing.T) {
 			v := newVarsChats(t)
@@ -212,6 +222,16 @@ func TestAChatWhoseVarsCannotBeGivenIsRefused(t *testing.T) {
 				t.Error("a refused chat was left")
 			}
 		})
+	}
+}
+
+// The backstop for a name that a project may have: this agent would not see it, as reet sets it itself.
+func TestAChatIsRefusedAVariableThatReetSetsForItsAgent(t *testing.T) {
+	v := newVarsChats(t)
+	putVar(t, v.store, "DISABLE_TELEMETRY", varsMarker)
+	spec, _ := acpagent.Lookup("claude")
+	if _, err := v.sup.chatVars(spec, varsProject, "DISABLE_TELEMETRY"); err == nil || !strings.Contains(err.Error(), "DISABLE_TELEMETRY") {
+		t.Error(err)
 	}
 }
 

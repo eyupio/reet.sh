@@ -11,6 +11,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/eyupio/reet.sh/internal/projectvars"
 	"github.com/eyupio/reet.sh/internal/terminalproto"
 )
 
@@ -102,5 +103,29 @@ func TestRunWithHandedEnvRefusesWhatIsNotACommand(t *testing.T) {
 		if out, err := sessionEnv(t, "", args...); err == nil || !strings.Contains(out, "session-env") {
 			t.Fatalf("%q ran: %q, %v", args, out, err)
 		}
+	}
+}
+
+// One saved before its name was refused is refused at the start, by every way that a terminal gets it.
+func TestAVariableSavedBeforeItsNameWasRefusedStopsTheStart(t *testing.T) {
+	const project = "project-000000001"
+	store := projectvars.Store{Dir: filepath.Join(t.TempDir(), "project-variables")}
+	if err := os.Mkdir(store.Dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(store.Dir, project+".json"), []byte(`[{"name":"CODEX_API_KEY","value":"reet-marker-7f3a9c21d4","real":true},{"name":"TOKEN","value":"x","real":true}]`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for what, err := range map[string]error{
+		"the check": CheckProjectVars(store, project, "CODEX_API_KEY,TOKEN"),
+		"the start": RunWithHandedEnv([]string{"--project", project, "--vars", "CODEX_API_KEY,TOKEN", "--store", store.Dir, "--", "/nonexistent/program"}),
+	} {
+		var refused ProjectVarsError
+		if !errors.As(err, &refused) || !strings.Contains(err.Error(), "A project cannot set CODEX_API_KEY") || strings.Contains(err.Error(), "marker") {
+			t.Errorf("%s: %v", what, err)
+		}
+	}
+	if err := CheckProjectVars(store, project, "TOKEN"); err != nil {
+		t.Error("one that is not given stops nothing:", err)
 	}
 }

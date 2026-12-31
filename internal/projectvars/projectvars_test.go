@@ -397,6 +397,27 @@ func TestEveryRefusedName(t *testing.T) {
 	}
 }
 
+// Each is one that an agent reet starts reads to choose its account, provider or settings.
+func TestAProjectCannotSetWhatAnAgentRuns(t *testing.T) {
+	for _, name := range strings.Fields(`OPENCODE_CONFIG OPENCODE_PERMISSION CLINE_API_KEY CLINE_DIR CLINEPASS_API_KEY CODEX_API_KEY
+		DEFAULT_AUTH_REQUEST INITIAL_AGENT_MODE CLAUDE_CODE_USE_BEDROCK ANTHROPIC_BEDROCK_BASE_URL ANTHROPIC_MODEL XDG_DATA_HOME
+		XDG_CONFIG_HOME GOOGLE_GEMINI_BASE_URL ANTIGRAVITY_PERM_GRANTS ANTIGRAVITY_APP_DATA_DIR
+		COPILOT_ALLOW_ALL COPILOT_HOME`) {
+		if err := CheckName(name); err == nil || !strings.HasPrefix(err.Error(), "A project cannot set "+name+": ") || !strings.Contains(err.Error(), "agent") {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	// The advice that a sign-in has a place of its own is kept.
+	if err := CheckName("ANTHROPIC_API_KEY"); err == nil || !strings.Contains(err.Error(), "machine sign-in") {
+		t.Error(err)
+	}
+	for _, name := range strings.Fields(`CODEX CLAUDE MY_CLINE_TOKEN INCLINE_KEY OPENCODER_KEY CLAUDETTE_KEY GOOGLE_MAPS_KEY GH_HOST OLLAMA_HOST AWS_REGION OPENAI_MODEL ANTHROPICS`) {
+		if err := CheckName(name); err != nil {
+			t.Error(err)
+		}
+	}
+}
+
 func TestRoutes(t *testing.T) {
 	for _, ok := range []string{"owton.io", "api.example.com/v1", "api.example.com?header=X-Token", "api.example.com:8443?query=key"} {
 		if err := CheckRoutes([]string{ok}); err != nil {

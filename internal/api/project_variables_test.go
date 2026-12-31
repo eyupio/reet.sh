@@ -266,6 +266,7 @@ func TestSavingAProjectVariableKeepsItsNameAndNeverItsValue(t *testing.T) {
 	// Refused before anything is sent, or by the machine: nothing is stored.
 	for name, tc := range map[string]struct{ name, body, code, says string }{
 		"a refused name":    {"GH_TOKEN", routedBody, "invalid_name", "GH_TOKEN"},
+		"an agent's own":    {"CLINE_API_KEY", routedBody, "invalid_name", "CLINE_API_KEY"},
 		"no name":           {"TOKEN=" + varMarker, routedBody, "invalid_name", "capital letters"},
 		"a refused site":    {"OTHER", `{"value":"` + varMarker + `","routes":["localhost"]}`, "invalid_routes", "full host name"},
 		"no site":           {"OTHER", `{"value":"` + varMarker + `"}`, "invalid_routes", "Real value"},

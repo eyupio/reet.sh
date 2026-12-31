@@ -74,7 +74,7 @@ func (e ProjectVarsError) Error() string {
 func (e ProjectVarsError) Unwrap() error { return e.Err }
 
 // ProjectEnv is env with the project's variables that names lists (terminalproto.ValidVarNames), each in place of any of
-// its name. One that is not here is an error, and one that is here but not listed is left out: reet may have forgotten it.
+// its name. One that is not here is an error, as is one whose name reet has come to refuse since it was saved, and one that is here but not listed is left out: reet may have forgotten it.
 func ProjectEnv(s projectvars.Store, project, names string, env []string) ([]string, error) {
 	vars, err := ListedVars(s, project, names)
 	if err != nil {
@@ -94,6 +94,9 @@ func ListedVars(s projectvars.Store, project, names string) ([]projectvars.Varia
 		i := slices.IndexFunc(all, func(v projectvars.Variable) bool { return v.Name == name })
 		if i < 0 {
 			return nil, ProjectVarsError{project, errors.New("This machine has no value for " + name + ". Add it again.")}
+		}
+		if err := projectvars.CheckName(name); err != nil {
+			return nil, ProjectVarsError{project, errors.New(err.Error() + " Remove it from the project.")}
 		}
 		out = append(out, all[i])
 	}

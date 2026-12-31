@@ -769,10 +769,12 @@ func (s *chatSupervisor) startQueued(q queuedChat) {
 	// already shows that conversation (its live ring, or its stored one), so
 	// the replay is dropped here and only events after startup are forwarded.
 	// A chat a swap from the TUI was opening has never been shown: its replay
-	// is forwarded, as the swap's own start does.
+	// is forwarded, as the swap's own start does, unless it may hold values
+	// that cannot be hidden.
 	fromTUI := rec.Swapping == terminalproto.SessionModeChat
 	var restored atomic.Bool
-	restored.Store(fromTUI)
+	leaveOut := fromTUI && s.mayTellOldValues(rec.ID)
+	restored.Store(fromTUI && !leaveOut)
 	if fromTUI {
 		// The controller adopts the row as a chat when told before the replay
 		// (internal/terminalbroker Peer.Receive); with no connection yet, the
@@ -863,6 +865,9 @@ func (s *chatSupervisor) startQueued(q queuedChat) {
 		notice = "reet restarted on the machine while this session was moving from the agent’s TUI to Gaffer. It has opened here as a chat."
 	}
 	s.publish(cs, acpagent.Event{Kind: "notice", Text: notice})
+	if leaveOut {
+		s.publish(cs, acpagent.Event{Kind: "notice", Text: historyLeftOut})
+	}
 	s.publish(cs, acpagent.Event{Kind: "status", State: "idle"})
 	go func() {
 		defer s.wg.Done()

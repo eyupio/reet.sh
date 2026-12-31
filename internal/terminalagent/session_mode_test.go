@@ -68,7 +68,7 @@ func (f *fakeShells) Create(_ context.Context, requestID, sessionID string, in t
 	if f.createErr != nil {
 		return terminalhost.ManagedSession{}, f.createErr
 	}
-	s := terminalhost.ManagedSession{ID: sessionID, Title: in.Title, Tool: in.Tool, State: terminalproto.Running, CreatedAt: 1, UpdatedAt: 1, CreateRequestID: requestID}
+	s := terminalhost.ManagedSession{ID: sessionID, Title: in.Title, Tool: in.Tool, State: terminalproto.Running, CreatedAt: time.Now().UnixMilli(), UpdatedAt: 1, CreateRequestID: requestID}
 	f.sessions[sessionID] = s
 	return s, nil
 }

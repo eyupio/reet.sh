@@ -594,3 +594,97 @@ func TestAChatNamingAProjectIsServedThroughDispatch(t *testing.T) {
 		t.Errorf("a chat still running answered %+v", got)
 	}
 }
+
+// A terminal's conversation comes to the chat it is switched to, with what it told of the values it was started with.
+func TestASwitchHidesWhatItsTerminalWasStartedWith(t *testing.T) {
+	const told = "the token was " + routedValue
+	for _, c := range []struct {
+		name       string
+		created    func(*terminalproto.Create) // nil for a terminal from before reet restarted
+		removed    bool                        // the project has no variables by the switch
+		never      bool                        // the machine has had none
+		want, note string
+	}{
+		{name: "changed since", created: func(*terminalproto.Create) {}, want: "the token was [hidden: TOKEN]"},
+		{name: "removed since", created: func(*terminalproto.Create) {}, removed: true, want: "the token was [hidden: TOKEN]"},
+		{name: "before a restart", note: "earlier conversation"},
+		{name: "before a restart, removed since", removed: true, note: "earlier conversation"},
+		{name: "before a restart, on a machine with none", never: true, want: told},
+		{name: "of a conversation from before", created: func(in *terminalproto.Create) { in.LaunchSession = swapACP }, note: "earlier conversation"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			v := newVarsChats(t)
+			if c.never {
+				v.sup.opts.ProjectVars = projectvars.Store{Dir: filepath.Join(t.TempDir(), "project-variables")}
+			}
+			out := &sent{}
+			v.chatHost = v.sup.attach(t.Context(), 1, out.send, true, true)
+			v.sup.start = func(ctx context.Context, opts acpagent.Options) (chatProcess, error) {
+				opts.OnEvent(acpagent.Event{Kind: "agent", MessageID: "message-1", Text: told})
+				opts.OnReady()
+				opts.OnEvent(acpagent.Event{Kind: "status", State: "idle"})
+				return v.start(ctx, opts)
+			}
+			shells := newFakeShells()
+			in := terminalproto.Create{Title: "Chat", Cols: 100, Rows: 30, Tool: "opencode", Vars: varsProject, VarNames: "TOKEN"}
+			create := func() error {
+				_, err := v.sup.createTerminal(t.Context(), shells, "request-vars-000001", swapSession, in)
+				return err
+			}
+			if c.created == nil {
+				create = func() error { _, err := shells.Create(t.Context(), "request-vars-000001", swapSession, in); return err }
+			} else {
+				c.created(&in)
+			}
+			if err := create(); err != nil {
+				t.Fatal(err)
+			}
+			chat := toChat(v.home)
+			if c.removed {
+				if err := v.store.Remove(varsProject, ""); err != nil {
+					t.Fatal(err)
+				}
+			} else if !c.never {
+				putVar(t, v.store, "TOKEN", varsMarker+"-replaced")
+				chat.Vars, chat.VarNames = varsProject, "TOKEN"
+			}
+			if _, err := (&agentSwitch{chats: v.chatHost, shells: shells}).swap(t.Context(), "request-swap-000001", swapSession, chat); err != nil {
+				t.Fatal(err)
+			}
+			text := ""
+			for _, e := range out.events("agent") {
+				text += e.Text
+			}
+			notices := out.events("notice")
+			if text != c.want || len(notices) > 1 || (c.note != "") != (len(notices) == 1 && strings.Contains(notices[0].Text, c.note)) {
+				t.Errorf("sent %q, want %q, with the notices %+v", text, c.want, notices)
+			}
+			if len(out.events("status")) == 0 {
+				t.Error("the chat was never said to be idle")
+			}
+		})
+	}
+}
+
+// As above, where reet stopped in the middle of the switch and opens the chat as it starts.
+func TestASwitchThatARestartSettlesTellsNoOldValue(t *testing.T) {
+	v := newVarsChats(t)
+	if err := v.sup.registry.markSwap(chatRecord{ID: swapSession, Title: "Chat", Tool: "opencode", Dir: v.home, Trust: true, ACPSID: swapACP, Vars: varsProject, VarNames: "TOKEN"}); err != nil {
+		t.Fatal(err)
+	}
+	putVar(t, v.store, "TOKEN", varsMarker+"-replaced")
+	out := &sent{}
+	v.chatHost = v.sup.attach(t.Context(), 1, out.send, true, true)
+	v.sup.start = func(ctx context.Context, opts acpagent.Options) (chatProcess, error) {
+		opts.OnEvent(acpagent.Event{Kind: "agent", MessageID: "message-1", Text: "the token was " + routedValue})
+		return v.start(ctx, opts)
+	}
+	rec := v.sup.registry.snapshot()[0]
+	v.sup.resumeChat(rec)
+	if got := out.events("agent"); len(got) != 0 {
+		t.Errorf("sent %+v", got)
+	}
+	if !slices.ContainsFunc(out.events("notice"), func(e terminalproto.ACPEvent) bool { return strings.Contains(e.Text, "earlier conversation") }) {
+		t.Errorf("the notices are %+v", out.events("notice"))
+	}
+}

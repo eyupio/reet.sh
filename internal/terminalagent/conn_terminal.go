@@ -58,7 +58,7 @@ func (r *agentReq) handleShellCreate(op *terminalproto.Create) error {
 			}
 			defer release()
 		}
-		s, err := m.Create(createCtx, msg.RequestID, msg.SessionID, in)
+		s, err := chats.sup.createTerminal(createCtx, m, msg.RequestID, msg.SessionID, in)
 		if callCtx.Err() != nil {
 			return
 		}

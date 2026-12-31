@@ -175,6 +175,12 @@ func (s Store) load(project string, mustBePrivate bool) ([]Variable, error) {
 	return all, nil
 }
 
+// Ever says whether this machine may have kept a variable: the folder outlives the last of them.
+func (s Store) Ever() bool {
+	_, err := os.Stat(s.Dir)
+	return !errors.Is(err, fs.ErrNotExist)
+}
+
 // Projects is the ids of the projects with variables here.
 func (s Store) Projects() ([]string, error) {
 	if err := private(s.Dir, true); errors.Is(err, fs.ErrNotExist) {

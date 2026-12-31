@@ -138,6 +138,8 @@ type chatSupervisor struct {
 	// given is the variables, values too, that each session was started with while this process has run: its conversation
 	// may still hold one that has been replaced or removed since. Log only names of it.
 	given map[string][]projectvars.Variable
+	// followed are the sessions whose conversation began while this process ran, so that given has all it may hold.
+	followed map[string]bool
 	// settling holds the sessions an interrupted swap left marked while a
 	// restart settles them (hideSwaps); each is also in swapping. The value is
 	// the conversation the session is reported with, "" for one shown as a TUI.
@@ -225,7 +227,7 @@ func newChatSupervisor(ctx context.Context, opts terminalhost.ManagerOptions) *c
 		},
 		lookPath: exec.LookPath,
 		sessions: map[string]*chatSession{}, requests: map[string]string{}, kept: map[string]bool{}, starting: map[string]string{},
-		swapping: map[string]string{}, given: map[string][]projectvars.Variable{}, settling: map[string]string{}, holds: map[string]int{}, stop: make(chan struct{}),
+		swapping: map[string]string{}, given: map[string][]projectvars.Variable{}, followed: map[string]bool{}, settling: map[string]string{}, holds: map[string]int{}, stop: make(chan struct{}),
 	}
 	if opts.Layout.Dir != "" {
 		s.registry = newChatRegistry(filepath.Join(opts.Layout.Dir, "structured-chats.json"))
@@ -680,6 +682,9 @@ func (h *chatHost) openChat(requestID, sessionID string, in terminalproto.Create
 	}
 	handedSpec, baseEnv = withVars(handedSpec, baseEnv, vars)
 	hide := h.sup.hideGiven(cs, vars)
+	if in.ResumeACP == "" {
+		h.sup.follow(sessionID)
+	}
 	process, err := h.sup.start(startCtx, acpagent.Options{
 		Agent: handedSpec, NativeTerminal: in.Tool == "opencode", Binary: binary, Dir: dir, Home: h.sup.opts.Home, Model: in.Model, Effort: in.Effort, Provider: in.Provider, Trust: in.Trust, Resume: in.ResumeACP,
 		// reet's own MCP server, held only in memory for this start: a

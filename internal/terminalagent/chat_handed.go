@@ -1,15 +1,18 @@
 package terminalagent
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/eyupio/reet.sh/internal/acpagent"
 	"github.com/eyupio/reet.sh/internal/agentaccounts"
 	"github.com/eyupio/reet.sh/internal/projectvars"
 	"github.com/eyupio/reet.sh/internal/terminalhost"
+	"github.com/eyupio/reet.sh/internal/terminalproto"
 	"github.com/eyupio/reet.sh/internal/vmhost"
 )
 
@@ -113,3 +116,36 @@ func (s *chatSupervisor) noteGivenLocked(session string, vars []projectvars.Vari
 		s.given[session] = all
 	}
 }
+
+// createTerminal starts a terminal and remembers what it was started with, for the chat it may be switched to.
+func (s *chatSupervisor) createTerminal(ctx context.Context, shells shellHost, requestID, sessionID string, in terminalproto.Create) (terminalhost.ManagedSession, error) {
+	began := time.Now().UnixMilli()
+	// Create refuses what cannot be read here.
+	vars, _ := terminalhost.ListedVars(s.opts.ProjectVars, in.Vars, in.VarNames)
+	created, err := shells.Create(ctx, requestID, sessionID, in)
+	// The answer to a request made again is the terminal it made then, perhaps with other values.
+	if err == nil && created.CreatedAt >= began {
+		s.mu.Lock()
+		s.noteGivenLocked(sessionID, vars)
+		s.mu.Unlock()
+		if in.LaunchSession == "" && !in.Resume {
+			s.follow(sessionID)
+		}
+	}
+	return created, err
+}
+
+func (s *chatSupervisor) follow(session string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.followed[session] = true
+}
+
+// mayTellOldValues says whether a session's conversation may hold a value that is not known here, as after a restart of reet.
+func (s *chatSupervisor) mayTellOldValues(session string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return !s.followed[session] && s.opts.ProjectVars.Ever()
+}
+
+const historyLeftOut = "The earlier conversation is not shown here. reet has restarted since it began, or it began elsewhere, so reet does not know which variables' values it may hold and could not hide them. The agent still has the conversation."

@@ -3,7 +3,9 @@ package store
 import (
 	"reflect"
 	"slices"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/eyupio/reet.sh/internal/terminalproto"
 )
@@ -435,6 +437,58 @@ func TestVariablesProjectForAWorktreeRecordedForAProject(t *testing.T) {
 	check("recorded for a project on another machine now", "", tree, "")
 }
 
+// With no project recorded for a worktree, the one at its folder now counts only where it was there when the worktree was
+// made: another may have moved away since, and its variables' place taken.
+func TestVariablesProjectForAWorktreeWhoseProjectMoved(t *testing.T) {
+	s, uid, a, c := terminalFixture(t)
+	project := func(dir string) FolderProject {
+		t.Helper()
+		p := mustFP(t, s, uid, fp(a.ID, dir))
+		saveVariable(t, s, uid, p, "TOKEN")
+		return p
+	}
+	move := func(p FolderProject, dir string) {
+		t.Helper()
+		time.Sleep(2 * time.Millisecond) // later than what came before, on a clock of milliseconds
+		p.Dir = dir
+		if _, err := s.UpdateFolderProjectFor(uid, p, 0); err != nil {
+			t.Fatal(err)
+		}
+	}
+	check := func(what, projectID, dir, want string) {
+		t.Helper()
+		if got, err := s.VariablesProjectFor(uid, a.ID, projectID, dir); err != nil || got != want {
+			t.Errorf("%s: %q, want %q (%v)", what, got, want, err)
+		}
+	}
+	above := project("/work")
+	first, second := project("/work/site"), project("/other")
+	silent := madeWorktree(t, s, uid, a, c, "/work/site", "", "0123456789abcdef", "site")
+	given := worktreeOf(t, s, uid, a, c, "site", terminalproto.Create{Dir: "/work/site", Worktree: "0123456789abcdee", Project: "p", Vars: first.ID})
+	within := madeWorktree(t, s, uid, a, c, "/work/site/docs", "", "0123456789abcded", "site")
+	extra := worktreeOf(t, s, uid, a, c, "main", terminalproto.Create{Dir: "/x/main", Worktree: "0123456789abcdec", Project: "p",
+		With: terminalproto.EncodeWith([]terminalproto.WithDir{{Dir: "/work/site", Label: terminalproto.WithChange, Worktree: true}})})
+	extra = strings.Replace(extra, "/main/", "/site/", 1)
+	check("before the move", "", silent, first.ID)
+	check("before the move, one that got its variables", "", given, first.ID)
+	check("before the move, an extra folder's", "", extra, first.ID)
+	check("before the move, started below the project", "", within, "")
+
+	move(first, "/work/old")
+	check("moved, inside a project that was there", "", silent, "")
+	check("moved, that project named", above.ID, silent, "")
+	check("moved, one that got its variables", "", given, first.ID)
+	move(second, "/work/site")
+	for _, tree := range []string{silent, silent + "/docs", extra} {
+		check("another project there", "", tree, "")
+		check("another project there, named", second.ID, tree, "")
+	}
+	check("another project there, one that got the first's variables", "", given, first.ID)
+	check("the other project named", second.ID, given, "")
+	third := madeWorktree(t, s, uid, a, c, "/work/site", "", "0123456789abcdeb", "site")
+	check("a worktree made since", "", third, second.ID)
+}
+
 // The run token and the repository's name are not enough to tell two worktrees apart.
 func TestVariablesProjectForTwoWorktreesOfOneToken(t *testing.T) {
 	s, uid, a, c := terminalFixture(t)
@@ -487,8 +541,14 @@ func TestVariablesProjectForAWorktreeOfAProjectRun(t *testing.T) {
 	if err != nil || site == "" {
 		t.Fatal(site, err)
 	}
-	for tree, want := range map[string]string{"p/site": site, "p/other": "", "q/site": ""} {
-		if got, err := s.VariablesProjectFor(uid, a.ID, "", "/home/tester/.reet/worktrees/"+tree+"/"+token); err != nil || got != want {
+	// Site's project is above the folder the run was given, where one of its own may have been since.
+	web := mustFP(t, s, uid, fp(a.ID, "/work/site/web"))
+	saveVariable(t, s, uid, web, "TOKEN")
+	if _, err := s.db.Exec(`UPDATE folder_projects SET updated_at=0`); err != nil {
+		t.Fatal(err)
+	}
+	for tree, want := range map[string]string{"p/site/" + token: "", "p/site/" + token + "/web": web.ID, "p/other/" + token: "", "q/site/" + token: ""} {
+		if got, err := s.VariablesProjectFor(uid, a.ID, "", "/home/tester/.reet/worktrees/"+tree); err != nil || got != want {
 			t.Errorf("%s: %q, want %q (%v)", tree, got, want, err)
 		}
 	}

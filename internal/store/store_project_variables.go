@@ -146,16 +146,26 @@ func (s *Store) ForgetProjectVariableFor(uid int64, projectID, host, name string
 	return err
 }
 
-// VariablesProjectFor is the project whose variables a session in dir on the machine agent gets, "" for none. projectID
+// VariablesProjectFor is SessionProjectFor where that project has a variable to give, else "".
+func (s *Store) VariablesProjectFor(uid int64, agent, projectID, dir string) (string, error) {
+	id, err := s.SessionProjectFor(uid, agent, projectID, dir)
+	if err != nil {
+		return "", err
+	}
+	return s.withVariables(uid, agent, id)
+}
+
+// SessionProjectFor is the project whose variables a session in dir on the machine agent gets, "" for none. projectID
 // is the project it is started for, which counts only where dir is that project's; with "" it is the deepest project
 // that dir is in. In one of reet's worktrees it is a project saved inside the worktree, or the one whose sessions
-// recorded it, whatever is saved now at the folder it was made from. Only with no project recorded is the worktree where
-// that folder is, and it is never where the worktree itself is.
+// recorded it, whatever is saved now at the folder it was made from. Only with no project recorded is it the one at that
+// folder, and only where that has been there, unchanged, since before the worktree was made: another may have moved away
+// since. For the same reason a project that only holds that folder is not it, and never is one that holds the worktree.
 //
 // It does not ask WorkPlace.In, which is generous on purpose: No YOLO forbids, so a worktree of unknown origin is any
 // project of its name there, and no folder is any home. Here a wrong match gives one project's secrets to another's
 // agent, so what is not certain is none. An error is never none: the session must not start without them.
-func (s *Store) VariablesProjectFor(uid int64, agent, projectID, dir string) (string, error) {
+func (s *Store) SessionProjectFor(uid int64, agent, projectID, dir string) (string, error) {
 	if dir == "" {
 		return "", nil
 	}
@@ -164,13 +174,13 @@ func (s *Store) VariablesProjectFor(uid int64, agent, projectID, dir string) (st
 	if err != nil {
 		return "", err
 	}
-	worktree, source, err := s.worktreeSource(uid, agent, dir)
+	worktree, source, from, err := s.worktreeSource(uid, agent, dir)
 	if err != nil {
 		return "", err
 	}
 	var recorded []string // The project may have moved since, or be a folder within the repository.
 	if worktree != "" {
-		if recorded, err = s.worktreeProjects(uid, agent, worktree); err != nil {
+		if recorded, err = s.worktreeVariables(uid, agent, worktree); err != nil {
 			return "", err
 		}
 	}
@@ -192,31 +202,55 @@ func (s *Store) VariablesProjectFor(uid int64, agent, projectID, dir string) (st
 			made = p
 		}
 	}
+	if len(recorded) == 0 && (made.UpdatedAt > from.at || !inFolder(made.Dir, from.given)) {
+		made = FolderProject{}
+	}
 	if own.ID == "" {
 		own = made
 	}
-	return s.withVariables(uid, agent, own.ID)
+	return own.ID, nil
 }
 
 // worktreeSource reads dir as one of reet's worktrees, or a folder in one: the worktree, and the folder that dir is a
-// copy of in the repository it was made from. worktree is "" for any other folder, and source is "" where reet has no
-// certain record. A session's create that cannot be parsed is no record, not an error (WorktreeSourceDir).
-func (s *Store) worktreeSource(uid int64, agent, dir string) (worktree, source string, err error) {
+// copy of in the repository it was made from, which from describes. worktree is "" for any other folder, and source is ""
+// where reet has no certain record. A session's create that cannot be parsed is no record, not an error (WorktreeSourceDir).
+func (s *Store) worktreeSource(uid int64, agent, dir string) (worktree, source string, from worktreeMade, err error) {
 	home, in, found := strings.Cut(dir, "/.reet/worktrees/")
 	if !found {
-		return "", "", nil
+		return "", "", from, nil
 	}
 	at := append(strings.SplitN(in, "/", 4), "", "", "") // <project>/<repo>/<run>, and a folder within it
 	worktree = path.Join(home, "/.reet/worktrees", at[0], at[1], at[2])
-	source, _, err = s.worktreeSourceDir(uid, agent, at[1], at[2], worktree)
-	if err != nil || source == "" {
-		return worktree, "", err
+	from, _, err = s.worktreeSourceDir(uid, agent, at[1], at[2], worktree)
+	if err != nil {
+		return worktree, "", from, err
 	}
 	// A project run records the folder it was given, which may be within the repository.
-	if source = repoFolder(source, at[1]); source != "" {
+	if source = repoFolder(from.repo, at[1]); source != "" {
 		source = path.Join(source, at[3])
 	}
-	return worktree, source, nil
+	return worktree, source, from, nil
+}
+
+// worktreeVariables is the projects of the sessions given the worktree, each the one it was started for or else the one
+// whose variables it got.
+func (s *Store) worktreeVariables(uid int64, agent, worktree string) ([]string, error) {
+	rows, err := s.db.Query(`SELECT DISTINCT COALESCE(t.project_id,CASE WHEN json_valid(o.parameters) THEN json_extract(o.parameters,'$.vars') END) AS given
+		FROM terminal_sessions t LEFT JOIN terminal_operations o ON o.user_id=t.user_id AND o.agent_id=t.agent_id AND o.session_id=t.id AND o.kind='create'
+		WHERE t.user_id=? AND t.agent_id=? AND t.worktree_path=? AND given IS NOT NULL`, uid, agent, worktree)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		out = append(out, id)
+	}
+	return out, rows.Err()
 }
 
 // VMVariablesProjectFor is the project whose variables a VM of the machine host gets, "" for none: the one it is made

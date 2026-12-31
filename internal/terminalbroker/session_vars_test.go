@@ -2,7 +2,9 @@ package terminalbroker
 
 import (
 	"context"
+	"database/sql"
 	"errors"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -299,4 +301,38 @@ func TestASwitchThatEndsTheSessionOverItsVarsSaysWhy(t *testing.T) {
 			}
 		})
 	}
+}
+
+// A VM cannot be given variables yet, so a session in one is not started again without those of the project it was made from.
+func TestASessionInAVMOfAProjectWithVarsIsNotStartedAgain(t *testing.T) {
+	eachVarsRestart(t, func(t *testing.T, f *varsChat, r varsRestart) {
+		f.remove(t, "TOKEN")
+		host, _, err := f.b.st.EnrollSyncAgent(f.uid, "studio", "test")
+		if err != nil {
+			t.Fatal(err)
+		}
+		source, err := f.b.st.CreateFolderProjectFor(f.uid, store.FolderProject{Host: host.ID, Dir: "/srv/source", Name: "Source"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := f.b.st.SaveProjectVariableFor(f.uid, store.ProjectVariable{ProjectID: source.ID, Host: host.ID, Name: "TOKEN", Real: true, SetAt: 1}); err != nil {
+			t.Fatal(err)
+		}
+		db, err := sql.Open("sqlite", "file:"+filepath.Join(f.b.st.Path(), "reet.db")+"?_pragma=busy_timeout(5000)")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer db.Close()
+		if _, err := db.Exec(`UPDATE sync_agents SET parent_id=?,source_project_id=? WHERE id=?`, host.ID, source.ID, f.agent); err != nil {
+			t.Fatal(err)
+		}
+		before := len(f.machine.sent())
+		var refused *ProjectVarsError
+		if err := r.run(t, f); !errors.As(err, &refused) || !strings.HasPrefix(refused.Sentence, "reet cannot give a microVM this project's variables yet.") {
+			t.Errorf("%v", err)
+		}
+		if after := len(f.machine.sent()); after != before {
+			t.Errorf("the VM was sent %d messages", after-before)
+		}
+	})
 }

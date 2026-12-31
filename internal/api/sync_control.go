@@ -400,7 +400,7 @@ func (s *server) startVMAgain(w http.ResponseWriter, r *http.Request, id string)
 		writeErr(w, 409, sentence)
 		return
 	}
-	if sentence := s.startKeptVM(r.Context(), uid, name, host); sentence != "" {
+	if sentence := s.startKeptVM(r.Context(), uid, vm, host); sentence != "" {
 		writeErr(w, 409, sentence)
 		return
 	}
@@ -430,7 +430,7 @@ func (s *server) wakeKeptVM(ctx context.Context, uid int64, id string) string {
 	if sentence := s.workIsBack(uid, name, host); sentence != "" {
 		return sentence
 	}
-	if sentence := s.startKeptVM(ctx, uid, name, host); sentence != "" {
+	if sentence := s.startKeptVM(ctx, uid, vm, host); sentence != "" {
 		return sentence
 	}
 	// It is called kept until it is back: asking again then asks the host again, which answers at once for a VM
@@ -470,15 +470,19 @@ func (s *server) workIsBack(uid int64, name string, host store.SyncAgent) string
 	return name + "'s work already came back as " + at + ", so it is not started again. Destroy it on Machines, and start another from that work."
 }
 
-// startKeptVM asks host to start its VM name, which it kept, and waits its turn on a busy one while ctx lasts. It returns nothing when the host says the VM runs,
+// startKeptVM asks host to start its VM vm, which it kept, and waits its turn on a busy one while ctx lasts. It returns nothing when the host says the VM runs,
 // and otherwise the sentence that says why it may not.
-func (s *server) startKeptVM(asked context.Context, uid int64, name string, host store.SyncAgent) string {
+func (s *server) startKeptVM(asked context.Context, uid int64, vm, host store.SyncAgent) string {
+	name, _, _ := strings.Cut(vm.Host, ".")
 	byHand := "reet agent vm start " + name + " on it."
 	cannot := host.Host + " cannot start a VM from here: its reet is from before this, VMs are off on it, or terminal access is off. Run " + byHand
 	unknown := host.Host + " did not answer in time, so " + name + " may or may not be running. Try again."
 	offline := host.Host + " is not connected, so " + name + " cannot be started from here. Connect it, or run " + byHand
 	if s.terminals == nil {
 		return offline
+	}
+	if err := terminalbroker.NoVMVars(s.st.VariablesOfVMFor(uid, vm.ID)); err != nil {
+		return err.Error()
 	}
 	var result terminalproto.VMMakeResult
 	var err error

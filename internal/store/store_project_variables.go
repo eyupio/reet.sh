@@ -360,6 +360,19 @@ func (s *Store) VMVariablesProjectFor(uid int64, host, projectID, repo string) (
 	return s.withVariables(uid, host, id)
 }
 
+// VariablesOfVMFor is VMVariablesProjectFor of what agent, a VM, was made from, "" for a machine.
+func (s *Store) VariablesOfVMFor(uid int64, agent string) (project, names string, err error) {
+	var host, source, repo string
+	err = s.db.QueryRow(`SELECT parent_id,source_project_id,source_repo FROM sync_agents WHERE user_id=? AND id=?`, uid, agent).Scan(&host, &source, &repo)
+	if errors.Is(err, sql.ErrNoRows) || err == nil && host == "" {
+		return "", "", nil
+	}
+	if err != nil {
+		return "", "", err
+	}
+	return s.VMVariablesProjectFor(uid, host, source, repo)
+}
+
 // withVariables is projectID and the names of its variables on the machine host that are not being removed, or "" and ""
 // where it has none.
 func (s *Store) withVariables(uid int64, host, projectID string) (id, names string, err error) {

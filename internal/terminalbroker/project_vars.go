@@ -167,6 +167,9 @@ func (b *Broker) sessionVars(uid int64, p *Peer, s store.TerminalSession) (id, n
 
 func (b *Broker) varsNow(uid int64, p *Peer, projectID, dir string) (id, names string, err error) {
 	agent := p.key.agent
+	if err := NoVMVars(b.st.VariablesOfVMFor(uid, agent)); err != nil {
+		return "", "", err
+	}
 	id, names, err = b.st.VariablesProjectFor(uid, agent, projectID, dir)
 	if err != nil {
 		return "", "", varsUnread(err)
@@ -186,6 +189,21 @@ func (b *Broker) varsNow(uid int64, p *Peer, projectID, dir string) (id, names s
 		return "", "", &ProjectVarsError{Sentence: fmt.Sprintf("%s lists more than the %d variables a project may have, so nothing was started. Remove those it does not need.", b.projectName(uid, id), terminalproto.MaxProjectVars)}
 	}
 	return id, names, nil
+}
+
+// NoVMVars is why no VM may be made or woken, and no session started in one, for a project with variables: they would be
+// missing there and nothing would say so. It takes what VMVariablesProjectFor and VariablesOfVMFor answer.
+//
+// shortcut: refused, not given. Part 3 of project variables (docs/superpowers/specs/2026-12-31-project-variables-design.md)
+// replaces this: VMMake then carries the project and its names, and the host hands the VM the values.
+func NoVMVars(project, _ string, err error) error {
+	if err != nil {
+		return varsUnread(err)
+	}
+	if project == "" {
+		return nil
+	}
+	return &ProjectVarsError{Sentence: "reet cannot give a microVM this project's variables yet. Remove them, or open the project on the machine itself."}
 }
 
 func varsUnread(err error) error {

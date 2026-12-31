@@ -165,6 +165,8 @@ type AgentConfig struct {
 	vmAgents bool
 	// vmLimits is vm-limits-v1 negotiated.
 	vmLimits bool
+	// projectVars is project-vars-v1 negotiated.
+	projectVars bool
 	// projectWork is project-work-v1 negotiated by a machine whose terminal control merges work (ProjectWork).
 	projectWork bool
 	// reconcilePartial is reconcile-partial-v1 negotiated.
@@ -714,6 +716,11 @@ func gateMachineRequests(cfg AgentConfig, control func(context.Context, terminal
 				m.Body = terminalproto.VMEndResult{Reason: terminalproto.VMMakeDenied}
 				return send(ctx, m)
 			}
+		case *terminalproto.ProjectVars:
+			if cfg.projectVars && !currentCapabilities(cfg).ProjectVars {
+				m.Body = terminalproto.ProjectVarsResult{Reason: terminalproto.VMMakeDenied}
+				return send(ctx, m)
+			}
 		case *terminalproto.ProjectWork:
 			if cfg.projectWork && !currentCapabilities(cfg).ProjectWork {
 				m.Body = terminalproto.ProjectWorkResult{Reason: terminalproto.VMMakeDenied}
@@ -964,6 +971,11 @@ func unavailable(m terminalproto.Message, features string) (terminalproto.Messag
 			return m, false
 		}
 		m.Body = terminalproto.VMLimitsResult{Reason: terminalproto.VMMakeBusy}
+	case *terminalproto.ProjectVars:
+		if !terminalproto.SupportsProjectVars(features) {
+			return m, false
+		}
+		m.Body = terminalproto.ProjectVarsResult{Reason: terminalproto.VMMakeBusy}
 	case *terminalproto.ProjectWork:
 		if !terminalproto.SupportsProjectWork(features) {
 			return m, false
@@ -1387,6 +1399,7 @@ func negotiateFeatures(cfg *AgentConfig, advertised string) {
 	cfg.vmCopy = terminalproto.SupportsVMCopy(advertised)
 	cfg.vmAgents = terminalproto.SupportsVMAgents(advertised)
 	cfg.vmLimits = terminalproto.SupportsVMLimits(advertised)
+	cfg.projectVars = terminalproto.SupportsProjectVars(advertised)
 	cfg.projectWork = cfg.ProjectWork && terminalproto.SupportsProjectWork(advertised)
 	cfg.reconcilePartial = terminalproto.ParseFeatures(advertised).Has(terminalproto.ReconcilePartialFeature)
 }
@@ -1665,6 +1678,9 @@ func terminalFeatures(cfg AgentConfig) string {
 	}
 	if cfg.vmLimits {
 		features = append(features, terminalproto.VMLimitsFeature)
+	}
+	if cfg.projectVars {
+		features = append(features, terminalproto.ProjectVarsFeature)
 	}
 	if cfg.projectWork {
 		features = append(features, terminalproto.ProjectWorkFeature)
@@ -1982,6 +1998,8 @@ func capabilitiesFor(cfg AgentConfig, enabled bool, readiness terminalproto.Read
 		VMTemplate: cfg.vmAgents && control && enabled && vmHost(cfg) != nil,
 		// Limits are changed from the controller only where it may make a VM: a terminal there could change them too.
 		VMLimits: cfg.vmLimits && control && enabled && vmHost(cfg) != nil,
+		// Kept on the machine for its sessions, so it follows terminal access, with or without VMs.
+		ProjectVars: cfg.projectVars && control && enabled,
 		// A merge changes a folder as a terminal could, so it follows terminal access, not VMs being on.
 		ProjectWork:     cfg.projectWork && control && enabled,
 		TerminalControl: cfg.TerminalSession != nil,

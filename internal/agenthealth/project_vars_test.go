@@ -1,0 +1,55 @@
+package agenthealth
+
+import (
+	"context"
+	"runtime"
+	"testing"
+
+	"github.com/eyupio/reet.sh/internal/terminalproto"
+)
+
+// Offered to a controller that agreed it, with or without VMs.
+func TestProjectVarsAreOfferedWhereTheyWereAgreed(t *testing.T) {
+	if runtime.GOOS != "linux" && runtime.GOOS != "darwin" {
+		t.Skip("terminal control is Linux and macOS only")
+	}
+	for advertised, agreed := range map[string]bool{"": false, terminalproto.ProjectVarsFeature: true, "project-vars-v2": false} {
+		for _, vms := range []bool{true, false} {
+			cfg := vmMakeConfig()
+			negotiateFeatures(&cfg, "vm-host-v1,"+advertised)
+			if !vms {
+				cfg.vmHostNow = nil
+			}
+			caps := capabilities(cfg)
+			if caps.ProjectVars != agreed {
+				t.Fatalf("%q, VMs on %v: %v", advertised, vms, caps.ProjectVars)
+			}
+			if err := caps.ValidateFor(terminalFeatures(cfg)); err != nil {
+				t.Fatal(advertised, err)
+			}
+			if err := caps.Validate(); err != nil {
+				t.Fatal(advertised, err)
+			}
+			full, ok := unavailable(terminalproto.Message{Body: &terminalproto.ProjectVars{}}, terminalFeatures(cfg))
+			if ok != agreed || ok && full.Body != (terminalproto.ProjectVarsResult{Reason: terminalproto.VMMakeBusy}) {
+				t.Fatalf("%q: a full queue answered %v %+v", advertised, ok, full.Body)
+			}
+		}
+	}
+}
+
+// Terminal access turned off since the connection began refuses the change.
+func TestProjectVarsAreDeniedWithTerminalAccessOff(t *testing.T) {
+	cfg := vmMakeConfig()
+	negotiateFeatures(&cfg, terminalproto.ProjectVarsFeature)
+	cfg.TerminalAllowed = func() bool { return false }
+	var sent []terminalproto.Message
+	gate := gateMachineRequests(cfg, func(context.Context, terminalproto.Message) error { t.Fatal("passed on"); return nil },
+		func(_ context.Context, m terminalproto.Message) error { sent = append(sent, m); return nil })
+	if err := gate(t.Context(), terminalproto.Message{Body: &terminalproto.ProjectVars{}}); err != nil {
+		t.Fatal(err)
+	}
+	if len(sent) != 1 || sent[0].Body != (terminalproto.ProjectVarsResult{Reason: terminalproto.VMMakeDenied}) {
+		t.Fatalf("%+v", sent)
+	}
+}

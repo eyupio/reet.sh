@@ -34,6 +34,7 @@ func TestPrivateControlKeepsTheLinkForEveryMachineAnswer(t *testing.T) {
 		"vm_end_result":            terminalproto.VMEndResult{Reason: terminalproto.VMMakeFailed, Detail: "vm-a could not be removed."},
 		"vm_template_result":       terminalproto.VMTemplateResult{Reason: terminalproto.VMMakeFailed, Detail: "It could not."},
 		"vm_limits_result":         terminalproto.VMLimitsResult{Reason: terminalproto.VMMakeFailed, Detail: "It could not."},
+		"project_vars_result":      terminalproto.ProjectVarsResult{Reason: terminalproto.VMMakeFailed, Detail: "It could not."},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()

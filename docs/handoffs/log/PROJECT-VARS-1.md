@@ -18,3 +18,5 @@ controller for this.
 Left. `sendVariableRemovals` must be called before a start of a project once starts carry variables (part 2). `heldBy` is
 always empty. A project's edit answers with `message` when a move leaves variables on the old machine, and no page shows
 it yet.
+
+To carry on in a new session, start from [project-variables-continuation.md](../project-variables-continuation.md).

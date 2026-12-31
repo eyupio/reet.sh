@@ -104,6 +104,9 @@ Enroll a machine and manage its local agent.
     - `reet agent disk-housekeeping report` — Report what could be removed, and remove nothing; add --keep-days N.
     - `reet agent disk-housekeeping apply` — Read the report first, then add --confirm to let this machine remove them.
     - `reet agent disk-housekeeping off` — Start no more checks or removals.
+- `reet agent vars` — The projects' secret variables kept on this machine; values are never shown.
+    - `reet agent vars list` — Each project's variable names and the sites they are sent to.
+    - `reet agent vars clear` — Delete every project's variables from this machine.
 - `reet agent session` — Start, list and end agent sessions on this machine and in its reet microVMs.
     - `reet agent session start` — Add --project, --folder or --repo, and --agent; starts in a reet microVM unless --on-machine.
     - `reet agent session list` — Sessions running on this machine and in its reet microVMs.

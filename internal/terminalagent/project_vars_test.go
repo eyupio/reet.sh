@@ -2,10 +2,12 @@ package terminalagent
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"strings"
 	"testing"
 
+	"github.com/eyupio/reet.sh/internal/terminalhost"
 	"github.com/eyupio/reet.sh/internal/terminalproto"
 )
 
@@ -92,5 +94,43 @@ func TestAVMNamingAProjectIsRefusedUntilItsVariablesAreServed(t *testing.T) {
 	}
 	if result := ask("vm-request-0000003", &terminalproto.VMMake{Name: "vm-a"}); result != (terminalproto.VMMakeResult{}) || h.calls() != 1 {
 		t.Fatal(result, h.calls())
+	}
+}
+
+// An agreed ProjectVars is answered; falling through dispatch would drop the connection.
+func TestProjectVarsAreAnsweredThroughDispatch(t *testing.T) {
+	var asked []string
+	off := false
+	handle, got, _ := browseConnector(t, terminalproto.ProjectVarsFeature, func(o *terminalhost.ManagerOptions) {
+		o.Consent = func() error {
+			if off {
+				return errors.New("off")
+			}
+			return nil
+		}
+		o.SetProjectVars = func(v terminalproto.ProjectVars) terminalproto.ProjectVarsResult {
+			asked = append(asked, v.Name)
+			return terminalproto.ProjectVarsResult{}
+		}
+	})
+	ask := func(id, name string) terminalproto.Body {
+		t.Helper()
+		body := &terminalproto.ProjectVars{Project: "project-000000001", Name: name, Remove: true}
+		if err := handle(context.Background(), message(id, body)); err != nil {
+			t.Fatal(err)
+		}
+		return next(t, got, id).Body
+	}
+	for _, id := range []string{"vars-request-000001", "vars-request-000002"} {
+		if r := ask(id, "TOKEN"); r != (terminalproto.ProjectVarsResult{}) {
+			t.Fatalf("%+v", r)
+		}
+	}
+	off = true
+	if r := ask("vars-request-000003", "OTHER"); r != (terminalproto.ProjectVarsResult{Reason: terminalproto.VMMakeDenied}) {
+		t.Fatalf("%+v", r)
+	}
+	if strings.Join(asked, ",") != "TOKEN,TOKEN" {
+		t.Fatal(asked)
 	}
 }

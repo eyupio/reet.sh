@@ -283,6 +283,8 @@ func (c *agentConn) dispatch(callCtx context.Context, msg terminalproto.Message)
 		return r.handleVMTemplate()
 	case *terminalproto.VMLimits:
 		return r.handleVMLimits(op)
+	case *terminalproto.ProjectVars:
+		return r.handleProjectVars(op)
 	case *terminalproto.RepoList:
 		return r.handleRepoList()
 	case *terminalproto.RepoIssues:

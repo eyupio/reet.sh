@@ -2,8 +2,11 @@ package vmegress
 
 import (
 	"encoding/base64"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
+	"regexp"
 	"strings"
 	"testing"
 )
@@ -172,6 +175,76 @@ func TestTheRealValueInAResponseHeaderIsPutBackToTheFake(t *testing.T) {
 	Unswap(h, k)
 	if h.Get("Set-Cookie") != "a="+k[0].Fake || h.Get("X-Plain") != "hello" {
 		t.Fatalf("%v", h)
+	}
+}
+
+// A site shows a sign-in back as it had it, or escaped or encoded by whatever wrote its answer.
+func TestTheRealValueInAnyUsualFormIsPutBackToTheFake(t *testing.T) {
+	lower := func(s string) string {
+		return regexp.MustCompile("%[0-9A-F]{2}").ReplaceAllStringFunc(s, strings.ToLower)
+	}
+	twice := func(s string) string { return url.QueryEscape(url.QueryEscape(s)) }
+	forms := map[string]struct{ write, read func(string) string }{
+		"plain":                {func(s string) string { return s }, nil},
+		"query":                {url.QueryEscape, unescape(1)},
+		"query, lower-case":    {func(s string) string { return lower(url.QueryEscape(s)) }, unescape(1)},
+		"path":                 {url.PathEscape, unescape(1)},
+		"path, lower-case":     {func(s string) string { return lower(url.PathEscape(s)) }, unescape(1)},
+		"an address in one":    {twice, unescape(2)},
+		"the same, lower-case": {func(s string) string { return lower(twice(s)) }, unescape(2)},
+	}
+	for i, enc := range base64Encodings {
+		for _, user := range []string{"", "u", "me", "x-access-token", "\xfb\xff\xfe"} {
+			write := func(s string) string { return enc.EncodeToString([]byte(user + ":" + s)) }
+			read := func(s string) string { b, _ := enc.DecodeString(s); return strings.TrimPrefix(string(b), user+":") }
+			forms[fmt.Sprintf("base64 %d of %q", i, user)] = struct{ write, read func(string) string }{write, read}
+			forms[fmt.Sprintf("escaped base64 %d of %q", i, user)] = struct{ write, read func(string) string }{
+				func(s string) string { return url.QueryEscape(write(s)) }, func(s string) string { return read(unescape(1)(s)) }}
+		}
+	}
+	for _, real := range []string{"tok_aB3+dE6/gH9=jK2lM5", "tok_plainplainplain1", "p%41ss%w#rd&and\"more%2", "0123456789abcdef0123456789abcdef0"} {
+		fake := "tok_f4KeFAKEfakeFAKEfake"
+		if url.QueryEscape(real) != real { // a stand-in is of the same kind
+			fake = "tok_f4K+/=eFAKEfakeFAKE"
+		}
+		fake += strings.Repeat("F", max(0, len(real)-len(fake)))
+		fake = fake[:len(real)]
+		k := []Key{{Name: "TOKEN", Real: real, Fake: fake}}
+		for what, form := range forms {
+			for around, cut := range map[string][2]string{"": {}, "cookie": {"auth=", "; Path=/"}, "address": {"https://a.example/x/?a=%2B&key=", "&b=1"}, "scheme": {"Basic ", ""}} {
+				h := http.Header{"X": {cut[0] + form.write(real) + cut[1] + " " + form.write(real)}}
+				Unswap(h, k)
+				got, ok := strings.CutPrefix(h.Get("X"), cut[0])
+				got, again, both := strings.Cut(got, cut[1]+" ")
+				if form.read != nil {
+					got, again = form.read(got), form.read(again)
+				}
+				if !ok || !both || got != fake || again != fake {
+					t.Errorf("%s, in %q, of %q: %q", what, around, real, h.Get("X"))
+				}
+			}
+		}
+	}
+	// A stand-in that was kept while the value changed may be of another length.
+	h := http.Header{"X": {"Basic " + base64.StdEncoding.EncodeToString([]byte("me:0123456789abcdef012345678"))}}
+	if Unswap(h, []Key{{Real: "0123456789abcdef012345678", Fake: "fedcba98765432100"}}); h.Get("X") != "Basic "+base64.StdEncoding.EncodeToString([]byte("me:fedcba98765432100")) {
+		t.Errorf("another length: %q", h.Get("X"))
+	}
+	// What only looks like an escape or a token stays as it is.
+	for _, v := range []string{"100%", "%zz%4", "a%20b", "dXNlcjpub3RoaW5nLW9mLWl0cy1vd24=", "%25%32%35"} {
+		h := http.Header{"X": {v}}
+		if Unswap(h, []Key{{Real: "tok_aB3+dE6/gH9=jK2lM5", Fake: "tok_f4KeFAKEfakeFAKEfake"}}); h.Get("X") != v {
+			t.Errorf("%q became %q", v, h.Get("X"))
+		}
+	}
+}
+
+func unescape(times int) func(string) string {
+	return func(s string) string {
+		for range times {
+			s, _ = url.QueryUnescape(s)
+		}
+		return s
 	}
 }
 

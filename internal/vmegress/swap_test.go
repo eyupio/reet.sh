@@ -307,3 +307,26 @@ func TestAHeaderFullOfEscapesTakesLittleMemory(t *testing.T) {
 		t.Errorf("%v allocations", n)
 	}
 }
+
+// One token that has the value again and again and is in neither alphabet is read once, not once for each.
+func TestALongTokenInMixedAlphabetsIsReadOnce(t *testing.T) {
+	const real, fake = "tok_plainplainplain1", "tok_f4KeFAKEfakeFAKE"
+	one := base64.RawStdEncoding.EncodeToString([]byte("me:" + real + "."))
+	n := func(times int) float64 {
+		v := strings.Repeat(one, times) + "-_+/"
+		return testing.AllocsPerRun(1, func() {
+			h := http.Header{"X": {v}}
+			Unswap(h, []Key{{Real: real, Fake: fake}})
+			for lead := range 4 {
+				token := h.Get("X")[lead:]
+				raw, _ := base64.RawStdEncoding.DecodeString(token[:len(token)/4*4-8])
+				if strings.Contains(string(raw), real) || strings.Contains(token, one[8:24]) {
+					t.Fatal("the value came through")
+				}
+			}
+		})
+	}
+	if few, many := n(16), n(4096); many > few+100 {
+		t.Errorf("%v allocations for 16 of them and %v for 4096", few, many)
+	}
+}

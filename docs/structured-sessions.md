@@ -500,7 +500,8 @@ give it one of them, or its reet is too old to, the chat is not reconnected and 
 `project_variables`). A chat that was still running keeps those it has.
 
 A project cannot set a name that an agent reads to choose its account, provider or settings, such as `CODEX_API_KEY` or
-any that starts `OPENCODE_`, `CLAUDE_` or `XDG_`. Saving one is refused with the reason. One saved before its name was
+any that starts `OPENCODE_`, `CLAUDE_`, `AGY_` or `XDG_`, nor one that changes how programs start or which sign-in they
+use, such as `BUN_OPTIONS` or `GH_CONFIG_DIR`. Saving one is refused with the reason. One saved before its name was
 refused stops every start, in a terminal and a chat alike, until it is removed from the project.
 
 If the attempt fails, the pane shows the reason (announced as an alert) with **Start a new chat**, and **Try again** where a

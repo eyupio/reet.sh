@@ -650,6 +650,28 @@ func TestRemovingAProjectVariable(t *testing.T) {
 	}
 }
 
+// It stops every start until it is removed, so the page must be able to.
+func TestRemovingAVariableWhoseNameIsRefusedNow(t *testing.T) {
+	f := varsFixture(t)
+	f.put(t, "OWTON_TOKEN")
+	for _, name := range []string{"GH_CONFIG_DIR", "BUN_OPTIONS", "AGY_CLI_DISABLE_AUTO_UPDATE"} {
+		if code, _, raw := f.do(t, "PUT", f.path(name), routedBody); code != 422 || !strings.Contains(raw, "A project cannot set "+name) {
+			t.Error("saved:", code, raw)
+		}
+		// As a reet from before that saved it.
+		if err := f.st.SaveProjectVariableFor(f.uid, store.ProjectVariable{ProjectID: f.project.ID, Host: f.agent, Name: name, Routes: []string{"owton.io"}}); err != nil {
+			t.Fatal(err)
+		}
+		f.keep(terminalproto.ProjectVars{Project: f.project.ID, Name: name, Value: varValue})
+		if n := f.onMachine(f.project.ID); n != 2 {
+			t.Fatalf("the machine holds %d", n)
+		}
+		if code, out, raw := f.do(t, "DELETE", f.path(name), ""); code != 200 || len(out["variables"].([]any)) != 1 || out["message"] != nil || f.onMachine(f.project.ID) != 1 {
+			t.Error("removed:", code, raw)
+		}
+	}
+}
+
 func TestVariablesOfAProjectThatGoesOrMoves(t *testing.T) {
 	remove := func(t *testing.T, f *varsMachine) {
 		t.Helper()

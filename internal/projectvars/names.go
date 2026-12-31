@@ -23,8 +23,8 @@ var refused = []struct {
 	names []string
 }{
 	{"it changes how programs are found or loaded", strings.Fields(`PATH HOME SHELL USER LOGNAME TMPDIR TERM ENV
-		BASH_ENV IFS PROMPT_COMMAND PYTHONPATH PYTHONSTARTUP PERL5OPT RUBYOPT NODE_OPTIONS JAVA_TOOL_OPTIONS`)},
-	{"it chooses which start-up files or sign-in a session uses", strings.Fields(`ZDOTDIR CLAUDE_CONFIG_DIR CODEX_HOME`)},
+		BASH_ENV IFS PROMPT_COMMAND PYTHONPATH PYTHONSTARTUP PERL5OPT RUBYOPT NODE_OPTIONS BUN_OPTIONS JAVA_TOOL_OPTIONS`)},
+	{"it chooses which start-up files or sign-in a session uses", strings.Fields(`ZDOTDIR CLAUDE_CONFIG_DIR CODEX_HOME GH_CONFIG_DIR`)},
 	{"a fenced microVM relies on it for its proxy and certificates", strings.Fields(`HTTPS_PROXY HTTP_PROXY ALL_PROXY
 		NO_PROXY FTP_PROXY NODE_USE_ENV_PROXY NODE_EXTRA_CA_CERTS NODE_TLS_REJECT_UNAUTHORIZED SSL_CERT_FILE
 		SSL_CERT_DIR REQUESTS_CA_BUNDLE PIP_CERT CURL_CA_BUNDLE AWS_CA_BUNDLE`)},
@@ -44,7 +44,7 @@ var refusedPrefixes = []string{"LD_", "DYLD_", "GIT_", "SSH_", "TMUX", "REET_"}
 
 // agentPrefixes start the names that the agents reet starts keep for themselves, and the folders their settings and
 // sign-ins are in.
-var agentPrefixes = []string{"CLAUDE_", "ANTHROPIC_", "CODEX_", "OPENCODE_", "CLINE_", "ANTIGRAVITY_", "COPILOT_", "XDG_"}
+var agentPrefixes = []string{"CLAUDE_", "ANTHROPIC_", "CODEX_", "OPENCODE_", "CLINE_", "ANTIGRAVITY_", "AGY_", "COPILOT_", "XDG_"}
 
 // CheckName refuses a name that is no variable's, or that reet will not let a project set.
 func CheckName(name string) error {

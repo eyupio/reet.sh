@@ -67,19 +67,20 @@ the project's folder on the machine. Security comes before convenience wherever 
 
 - Names that change how programs are found or loaded: `PATH`, `HOME`, `SHELL`, `USER`, `LOGNAME`, `TMPDIR`, `TERM`, `ENV`,
   `BASH_ENV`, `IFS`, `PROMPT_COMMAND`, `PYTHONPATH`, `PYTHONSTARTUP`, `PERL5OPT`, `RUBYOPT`, `NODE_OPTIONS`,
-  `JAVA_TOOL_OPTIONS`, and any starting `LD_`, `DYLD_`, `GIT_`, `SSH_`, `TMUX` or `REET_`.
-- Names that choose which start-up files or sign-in a session uses: `ZDOTDIR`, `CLAUDE_CONFIG_DIR` and `CODEX_HOME`.
+  `BUN_OPTIONS`, `JAVA_TOOL_OPTIONS`, and any starting `LD_`, `DYLD_`, `GIT_`, `SSH_`, `TMUX` or `REET_`.
+- Names that choose which start-up files or sign-in a session uses: `ZDOTDIR`, `CLAUDE_CONFIG_DIR`, `CODEX_HOME`
+  and `GH_CONFIG_DIR`.
 - The proxy and certificate names a fenced VM relies on (`vmhost.FenceEnv` and its usual relatives).
 - The names agents and GitHub sign in with: `GH_TOKEN`, `GITHUB_TOKEN`, `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`,
   `ANTHROPIC_BASE_URL`, `ANTHROPIC_CUSTOM_HEADERS`, `CLAUDE_CODE_OAUTH_TOKEN`, `OPENAI_API_KEY`, `OPENAI_BASE_URL`,
   `CODEX_API_KEY`, `CLINE_API_KEY`, `CLINEPASS_API_KEY` and the OpenCode providers' keys. A project setting one would quietly change which account an agent bills. They stay machine
   sign-ins.
 - The names an agent reads to choose its account, provider or settings: any starting `CLAUDE_`, `ANTHROPIC_`, `CODEX_`,
-  `OPENCODE_`, `CLINE_`, `ANTIGRAVITY_`, `COPILOT_` or `XDG_`, and `DEFAULT_AUTH_REQUEST`, `INITIAL_AGENT_MODE` and
+  `OPENCODE_`, `CLINE_`, `ANTIGRAVITY_`, `AGY_`, `COPILOT_` or `XDG_`, and `DEFAULT_AUTH_REQUEST`, `INITIAL_AGENT_MODE` and
   `GOOGLE_GEMINI_BASE_URL`. One could turn an agent's approvals off, or send its sign-in to another host.
 
 Each start checks the names again, in a terminal and a chat alike. One saved before its name was refused stops the start,
-with the name and why, until it is removed from the project.
+with the name and why, until it is removed from the project. Removing it checks no name.
 
 The machine checks all of this again. The page's own check is only for a quick answer.
 

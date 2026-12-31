@@ -6,13 +6,14 @@ that uses a variable yet.
 What changed. The machine keeps each project's variables in a private file (`internal/projectvars`) and sets or removes
 them when asked by `project_vars`. The controller keeps names, sites and dates only (`project_variables`), behind
 `GET`, `PUT` and `DELETE` on `/api/v2/folder-projects/{id}/variables`, for the owner's signed-in browser. Removing a
-variable, its project or its machine, or moving the project to another machine, has the old machine delete the values.
-A removal asked for while the machine is away is sent when it connects. `reet agent vars list|clear` works on the machine.
+variable, its project, its machine or its account, or moving the project to another machine, has the old machine delete
+the values. A removal asked for while the machine is away is sent when it connects, and one that a connected machine did
+not answer is sent again every five minutes. A save whose answer is lost is recorded as being removed.
+`reet agent vars list|clear` works on the machine.
 
 Checked. Tests search the database, events, log and errors for a marker value. No real machine was connected to a real
 controller for this.
 
 Left. `sendVariableRemovals` must be called before a start of a project once starts carry variables (part 2). `heldBy` is
-always empty. A removal whose answer is lost while the machine stays connected waits for its next connection or report.
-A save whose answer is lost may leave a value on the machine that the controller does not list; the next save of that
-name replaces it, and removing the last listed variable of the project deletes it.
+always empty. A project's edit answers with `message` when a move leaves variables on the old machine, and no page shows
+it yet. A controller that stops between sending a value and recording it leaves a value that it does not list.

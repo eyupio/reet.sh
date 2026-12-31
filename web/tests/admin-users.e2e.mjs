@@ -27,6 +27,10 @@ const makeRoutes = () => {
   return {
     '/api/admin/status': adminStatus,
     '/api/v2/admin/users': request => {
+      if (request.method() === 'DELETE') {
+        current = current.filter(user => user.id !== Number(new URL(request.url()).searchParams.get('id')))
+        return { message: 'Run `reet agent vars clear` on it to delete them.' }
+      }
       if (request.method() !== 'GET') {
         const body = request.postDataJSON()
         current = current.map(user => user.id === body.id ? {
@@ -94,6 +98,11 @@ try {
     await expect(page.getByRole('dialog', { name: 'Reset Alex Morgan’s password?' })).toBeVisible()
     await page.getByRole('dialog').getByRole('button', { name: 'Cancel' }).click()
     await expect(page.getByRole('dialog')).toHaveCount(0)
+    // What a deleted account's machines still hold is said.
+    await page.getByRole('button', { name: 'Delete', exact: true }).click()
+    await page.getByRole('dialog').getByRole('button', { name: 'Delete' }).click()
+    await expect(page.getByText('Account deleted. Run `reet agent vars clear`')).toBeVisible()
+    await expect(page.getByText('Alex Morgan', { exact: true })).toHaveCount(0)
     expect(errors).toEqual([])
     await context.close()
   }

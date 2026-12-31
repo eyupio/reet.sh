@@ -227,6 +227,7 @@ func (s *server) temporaryProjectWorker() {
 		case <-ticker.C:
 			s.sessionStarts.sweep(time.Now())
 			s.sweepTemporaryProjects(time.Now())
+			s.retryVariableRemovals()
 			s.learnFolderRemotes(time.Now())
 		case <-s.folderRemoteNudge:
 			s.learnFolderRemotes(time.Now())

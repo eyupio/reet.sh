@@ -1,6 +1,7 @@
 package api
 
 import (
+	"database/sql"
 	"encoding/json"
 	"fmt"
 	"io/fs"
@@ -9,6 +10,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -293,6 +295,16 @@ func TestSavingAProjectVariableKeepsItsNameAndNeverItsValue(t *testing.T) {
 		t.Errorf("stored %+v", rows)
 	}
 
+	events := f.valueNowhere(t, logged.String())
+	if !strings.Contains(events, "project-variable-set") || !strings.Contains(events, "owton.io") {
+		t.Error("no event names the variable and its site", events)
+	}
+}
+
+// valueNowhere looks for the value in all that the controller wrote, and returns the events. The log and the database
+// must hold a save of OWTON_TOKEN.
+func (f *varsMachine) valueNowhere(t *testing.T, logged string) string {
+	t.Helper()
 	stored := ""
 	if err := filepath.WalkDir(f.dir, func(path string, d fs.DirEntry, err error) error {
 		if err != nil || d.IsDir() {
@@ -311,17 +323,15 @@ func TestSavingAProjectVariableKeepsItsNameAndNeverItsValue(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(fmt.Sprint(events), "project-variable-set") || !strings.Contains(fmt.Sprint(events), "owton.io") {
-		t.Error("no event names the variable and its site", events)
-	}
-	if !strings.Contains(logged.String(), "method=PUT") {
+	if !strings.Contains(logged, "method=PUT") {
 		t.Fatal("the request log was not captured")
 	}
-	for what, text := range map[string]string{"the database": stored, "an event": fmt.Sprint(events), "the log": logged.String()} {
+	for what, text := range map[string]string{"the database": stored, "an event": fmt.Sprint(events), "the log": logged} {
 		if strings.Contains(text, varMarker) {
 			t.Error("the value is in", what)
 		}
 	}
+	return fmt.Sprint(events)
 }
 
 func TestAProjectVariableRequestNeverPrintsItsValue(t *testing.T) {
@@ -345,24 +355,173 @@ func TestAProjectVariableRequestNeverPrintsItsValue(t *testing.T) {
 	}
 }
 
+// loseAnswers makes the machine do what it is asked and its answers go missing, until the function returned is called.
+func (f *varsMachine) loseAnswers(t *testing.T) (restore func()) {
+	t.Helper()
+	ordinary := terminalbroker.ProjectVarsCallTimeout
+	restore = func() { terminalbroker.ProjectVarsCallTimeout = ordinary; f.answering(f.keep) }
+	t.Cleanup(restore)
+	terminalbroker.ProjectVarsCallTimeout = 100 * time.Millisecond
+	f.answering(func(body terminalproto.Body) terminalproto.Body { f.keep(body); return nil })
+	return restore
+}
+
+// lose saves a variable whose answer is lost: the machine has it, and the controller does not know.
+func (f *varsMachine) lose(t *testing.T, name string) {
+	t.Helper()
+	defer f.loseAnswers(t)()
+	code, out, raw := f.do(t, "PUT", f.path(name), routedBody)
+	if code != 504 || out["code"] != "variable_unknown" || !strings.Contains(raw, "not known") || !strings.Contains(raw, "safe") || strings.Contains(raw, varMarker) {
+		t.Fatal("a lost answer", code, raw)
+	}
+	if f.onMachine(f.project.ID) == 0 {
+		t.Fatal("the machine did not save it")
+	}
+}
+
+// inDatabase runs sql beside the store.
+func (f *varsMachine) inDatabase(t *testing.T, statement string) {
+	t.Helper()
+	db, err := sql.Open("sqlite", filepath.Join(f.dir, "reet.db")+"?_pragma=busy_timeout(5000)")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if _, err := db.Exec(statement); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestALostAnswerToASaveIsSaidAndSavingAgainWorks(t *testing.T) {
 	f := varsFixture(t)
-	ordinary := terminalbroker.ProjectVarsCallTimeout
-	terminalbroker.ProjectVarsCallTimeout = 100 * time.Millisecond
-	t.Cleanup(func() { terminalbroker.ProjectVarsCallTimeout = ordinary })
-	f.answering(func(terminalproto.Body) terminalproto.Body { return nil })
-	code, out, raw := f.do(t, "PUT", f.path("OWTON_TOKEN"), routedBody)
-	if code != 504 || out["code"] != "variable_unknown" || !strings.Contains(raw, "not known") || !strings.Contains(raw, "safe") || strings.Contains(raw, varMarker) {
-		t.Fatal(code, raw)
+	logged := captureLog(t)
+	f.lose(t, "OWTON_TOKEN")
+	f.removing(t, "a lost save", "OWTON_TOKEN")
+	if _, out, raw := f.do(t, "GET", f.path(""), ""); len(out["variables"].([]any)) != 1 || out["variables"].([]any)[0].(map[string]any)["removing"] != true {
+		t.Error("listed", raw)
 	}
-	if rows := f.rows(t); len(rows) != 0 {
-		t.Fatalf("stored %+v", rows)
-	}
-	terminalbroker.ProjectVarsCallTimeout = ordinary
-	f.answering(f.keep)
+	f.valueNowhere(t, logged.String())
 	f.put(t, "OWTON_TOKEN")
 	if rows := f.rows(t); len(rows) != 1 || rows[0].Removing {
 		t.Fatalf("saved again: %+v", rows)
+	}
+	// A lost replacement leaves what was there as it was, sites included.
+	was := f.rows(t)
+	restore := f.loseAnswers(t)
+	if code, out, raw := f.do(t, "PUT", f.path("OWTON_TOKEN"), `{"value":"`+varValue+`","routes":["elsewhere.example"]}`); code != 504 || out["code"] != "variable_unknown" {
+		t.Error("a lost replacement", code, raw)
+	}
+	restore()
+	if rows := f.rows(t); !reflect.DeepEqual(rows, was) {
+		t.Errorf("a lost replacement: %+v, want %+v", rows, was)
+	}
+}
+
+// What a lost save may have left on the machine is deleted, or said to be left, by all that removes a variable.
+func TestWhatALostSaveLeftIsRemoved(t *testing.T) {
+	for name, remove := range map[string]struct {
+		do   func(*testing.T, *varsMachine) (int, map[string]any, string)
+		says string // while the machine is away
+	}{
+		"the variable": {func(t *testing.T, f *varsMachine) (int, map[string]any, string) {
+			return f.do(t, "DELETE", f.path("OWTON_TOKEN"), "")
+		}, "keeps its value"},
+		"the project": {func(t *testing.T, f *varsMachine) (int, map[string]any, string) {
+			return f.do(t, "DELETE", "/api/v2/folder-projects/"+f.project.ID, "")
+		}, "variables stay"},
+		"a move": {func(t *testing.T, f *varsMachine) (int, map[string]any, string) {
+			return f.do(t, "PATCH", "/api/v2/folder-projects/"+f.project.ID, `{"host":"`+f.addMachine(t, "laptop", varsCaps())+`"}`)
+		}, "studio still holds"},
+		"the machine": {func(t *testing.T, f *varsMachine) (int, map[string]any, string) {
+			return f.do(t, "DELETE", "/api/v2/machines?host=studio", "")
+		}, "reet agent vars clear"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := varsFixture(t)
+			f.lose(t, "OWTON_TOKEN")
+			if code, out, raw := remove.do(t, f); code != 200 || f.onMachine(f.project.ID) != 0 || len(f.rows(t)) != 0 || strings.Contains(fmt.Sprint(out["message"]), remove.says) {
+				t.Error("connected", code, raw, f.rows(t))
+			}
+		})
+		t.Run(name+" while the machine is away", func(t *testing.T) {
+			f := varsFixture(t)
+			f.lose(t, "OWTON_TOKEN")
+			f.disconnect(t)
+			if code, out, raw := remove.do(t, f); code != 200 || !strings.Contains(fmt.Sprint(out["message"]), remove.says) {
+				t.Error("away", code, raw)
+			}
+		})
+	}
+	t.Run("the machine connects again", func(t *testing.T) {
+		f := varsFixture(t)
+		f.lose(t, "OWTON_TOKEN")
+		f.disconnect(t)
+		f.connect(t, f.agent, varsCaps())
+		eventually(t, "the machine is asked to delete it", func() bool { return len(f.rows(t)) == 0 })
+		if f.onMachine(f.project.ID) != 0 {
+			t.Error("the machine still has it")
+		}
+	})
+}
+
+func TestASaveThatCannotBeRecordedIsOwedARemoval(t *testing.T) {
+	f := varsFixture(t)
+	f.inDatabase(t, `CREATE TRIGGER refuse BEFORE INSERT ON project_variables WHEN NEW.removing=0 BEGIN SELECT RAISE(ABORT,'full'); END`)
+	code, out, raw := f.do(t, "PUT", f.path("OWTON_TOKEN"), routedBody)
+	if code != 504 || out["code"] != "variable_unknown" || !strings.Contains(raw, "safe") || strings.Contains(raw, varMarker) {
+		t.Error(code, raw)
+	}
+	f.removing(t, "not recorded", "OWTON_TOKEN")
+}
+
+// A removal whose answer was lost does not wait for the machine to connect again.
+func TestOwedRemovalsAreSentAgainToConnectedMachines(t *testing.T) {
+	f := varsFixture(t)
+	f.put(t, "KEPT")
+	asked := f.asks()
+	f.srv.s.retryVariableRemovals()
+	if f.asks() != asked {
+		t.Error("nothing is owed, and the machine was asked")
+	}
+	f.lose(t, "OWTON_TOKEN")
+	f.srv.s.retryVariableRemovals()
+	if rows := f.rows(t); len(rows) != 1 || rows[0].Name != "KEPT" || f.onMachine(f.project.ID) != 1 {
+		t.Errorf("left %+v", rows)
+	}
+	f.lose(t, "OWTON_TOKEN")
+	f.disconnect(t)
+	asked = f.asks()
+	f.srv.s.retryVariableRemovals()
+	if f.asks() != asked || len(f.rows(t)) != 2 {
+		t.Errorf("a machine that is away: %+v", f.rows(t))
+	}
+}
+
+func TestDeletingAnAccountRemovesItsProjectsVariables(t *testing.T) {
+	for _, away := range []bool{false, true} {
+		t.Run(fmt.Sprintf("away %v", away), func(t *testing.T) {
+			f := varsFixture(t)
+			owner := f.cookie
+			member, err := f.st.CreateUser("sam@example.test", "Sam", "member", "hash")
+			if err != nil {
+				t.Fatal(err)
+			}
+			f.uid, f.cookie = member.ID, terminalLogin(t, f.st, member.ID)
+			f.agent = f.addMachine(t, "desk", varsCaps())
+			f.project = f.addProject(t, f.agent, "/home/sam/site")
+			f.put(t, "OWTON_TOKEN")
+			if away {
+				f.disconnect(t)
+			}
+			f.cookie = owner
+			code, out, raw := f.do(t, "DELETE", fmt.Sprintf("/api/v2/admin/users?id=%d", member.ID), "")
+			if _, there, err := f.st.UserByID(member.ID); there || err != nil {
+				t.Fatal("the account is still there", code, raw, err)
+			}
+			if away && (code != 200 || !strings.Contains(fmt.Sprint(out["message"]), "reet agent vars clear")) || !away && (code != 204 || raw != "" || f.onMachine(f.project.ID) != 0) {
+				t.Error(code, raw, f.onMachine(f.project.ID))
+			}
+		})
 	}
 }
 
@@ -478,6 +637,10 @@ func TestAVariableSavedWhereTheProjectMovedTo(t *testing.T) {
 	if code, _, raw := f.do(t, "PATCH", "/api/v2/folder-projects/"+f.project.ID, `{"host":"`+other+`"}`); code != 200 {
 		t.Fatal(code, raw)
 	}
+	says := "studio still holds"
+	if _, out, raw := f.do(t, "GET", f.path(""), ""); !strings.Contains(fmt.Sprint(out["message"]), says) {
+		t.Error("moved", raw)
+	}
 	f.put(t, "OWTON_TOKEN")
 	_, out, raw := f.do(t, "GET", f.path(""), "")
 	list := out["variables"].([]any)
@@ -488,6 +651,19 @@ func TestAVariableSavedWhereTheProjectMovedTo(t *testing.T) {
 		t.Fatal(code, raw)
 	}
 	f.removing(t, "still owed by the old machine", "OWTON_TOKEN", "SECOND")
+
+	// With every name entered again, no row of the list is the old machine's.
+	f.put(t, "OWTON_TOKEN")
+	f.put(t, "SECOND")
+	_, out, raw = f.do(t, "GET", f.path(""), "")
+	if strings.Contains(raw, `"removing":true`) || !strings.Contains(fmt.Sprint(out["message"]), says) {
+		t.Error("every name entered again", raw)
+	}
+	f.connect(t, f.agent, varsCaps())
+	eventually(t, "the old machine deletes its own", func() bool { return len(f.rows(t)) == 2 })
+	if _, out, raw := f.do(t, "GET", f.path(""), ""); out["message"] != nil {
+		t.Error("nothing is left there", raw)
+	}
 }
 
 func TestRemovingAMachineRemovesItsProjectsVariables(t *testing.T) {
@@ -527,6 +703,17 @@ func TestRemovingAMachineRemovesItsProjectsVariables(t *testing.T) {
 				t.Error(code, raw)
 			}
 		})
+	}
+}
+
+// What cannot be read may be on the machine, so its removal does not pass in silence.
+func TestRemovingAMachineSaysWhenItsRemovalsCannotBeRead(t *testing.T) {
+	f := varsFixture(t)
+	f.put(t, "OWTON_TOKEN")
+	f.inDatabase(t, `INSERT INTO project_variables(user_id,project_id,host,name,routes,set_at,removing) SELECT user_id,'gone',host,name,'unreadable',1,1 FROM project_variables`)
+	code, out, raw := f.do(t, "DELETE", "/api/v2/machines?host=studio", "")
+	if code != 200 || !strings.Contains(fmt.Sprint(out["message"]), "reet agent vars clear") || f.onMachine(f.project.ID) != 0 {
+		t.Error(code, raw, f.onMachine(f.project.ID))
 	}
 }
 

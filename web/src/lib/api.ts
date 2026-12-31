@@ -968,8 +968,10 @@ export async function listAdminUsers(): Promise<{ users: UserMeta[] }> {
 export async function updateAdminUser(data: { id: number; role?: string; disabled?: boolean }): Promise<{ users: UserMeta[] }> {
   return (await req('/api/v2/admin/users', { method: 'PATCH', body: json(data) })).json()
 }
-export async function deleteAdminUser(id: number): Promise<void> {
-  await req(`/api/v2/admin/users?id=${id}`, { method: 'DELETE' })
+/** Deletes the account. The answer is what is left to do by hand on its machines, "" for nothing. */
+export async function deleteAdminUser(id: number): Promise<string> {
+  const res = await req(`/api/v2/admin/users?id=${id}`, { method: 'DELETE' })
+  return res.status === 204 ? '' : ((await res.json()).message ?? '')
 }
 export async function resetUserPassword(id: number): Promise<{ password?: string; emailed?: boolean; email?: string }> {
   return (await req('/api/v2/admin/users/reset', { method: 'POST', body: json({ id }) })).json()

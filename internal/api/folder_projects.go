@@ -480,6 +480,8 @@ type folderProjectView struct {
 	CreatedAt int64  `json:"createdAt"`
 	UpdatedAt int64  `json:"updatedAt"`
 	Version   int64  `json:"version"`
+	// Message is what a move to another machine left behind, in an edit's answer alone.
+	Message string `json:"message,omitempty"`
 }
 
 func viewFolderProject(p store.FolderProject, names map[string]string) folderProjectView {
@@ -801,14 +803,22 @@ func (s *server) folderProjectUpdate(w http.ResponseWriter, r *http.Request) {
 		s.nudgeIssues()
 	}
 	s.event(uid, "ui", "project-update", "", detail)
+	message := ""
 	if saved.Host != before.Host {
 		s.auditVariablesRemoved(uid, "ui", before, names, variables)
-		_ = s.settleVariables(uid, saved.ID) // What fails is still owed, and its variables say so.
+		if s.settleVariables(uid, saved.ID) != nil { // What fails is still owed.
+			if variables, err = s.st.ProjectVariablesFor(uid, saved.ID); err != nil {
+				message = "Its variables may still be on " + machineLabel(names, before.Host) + "."
+			} else {
+				message = variablesLeftBehind(variables, saved.Host, names)
+			}
+		}
 	}
 	if saved.Dir != current.Dir || saved.Host != current.Host {
 		s.nudgeFolderRemotes()
 	}
 	v := viewFolderProject(saved, names)
+	v.Message = message
 	// The rail replaces its card with this answer, so keep the group the project is in.
 	if members, err := s.st.FolderProjectGroupsFor(uid); err == nil {
 		v.GroupID = members[saved.ID]

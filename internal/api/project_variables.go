@@ -5,9 +5,11 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"maps"
 	"net/http"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -134,10 +136,27 @@ func (s *server) writeProjectVariables(w http.ResponseWriter, uid int64, id, mes
 	if blocked != nil {
 		answer["reason"] = blocked.sentence
 	}
-	if message != "" {
+	if message = strings.TrimSpace(message + " " + variablesLeftBehind(rows, p.Host, names)); message != "" {
 		answer["message"] = message
 	}
 	writeJSON(w, http.StatusOK, answer)
+}
+
+// variablesLeftBehind says which machines other than the project's own, host, still hold variables of it. "" is none.
+func variablesLeftBehind(rows []store.ProjectVariable, host string, names map[string]string) string {
+	var left []string
+	for _, v := range rows {
+		if machine := machineLabel(names, v.Host); v.Host != host && !slices.Contains(left, machine) {
+			left = append(left, machine)
+		}
+	}
+	switch len(left) {
+	case 0:
+		return ""
+	case 1:
+		return left[0] + " still holds variables of this project until reet can delete them there."
+	}
+	return strings.Join(left, " and ") + " still hold variables of this project until reet can delete them there."
 }
 
 func (s *server) variablesProject(uid int64, id string) (store.FolderProject, map[string]string, error) {
@@ -232,13 +251,22 @@ func (s *server) projectVariableSet(w http.ResponseWriter, r *http.Request) {
 	// Not the request's: a browser that leaves does not stop the machine, and what it saved must be recorded.
 	ctx, cancel := context.WithTimeout(s.baseContext(), terminalbroker.ProjectVarsCallTimeout)
 	defer cancel()
-	if refusal := s.askForVariables(ctx, uid, p.Host, machine, terminalproto.ProjectVars{Project: id, Name: name, Value: string(in.Value), Routes: in.Routes, Real: in.Real}); refusal != nil {
-		refusal.write(w)
-		return
-	}
+	refusal := s.askForVariables(ctx, uid, p.Host, machine, terminalproto.ProjectVars{Project: id, Name: name, Value: string(in.Value), Routes: in.Routes, Real: in.Real})
 	v := store.ProjectVariable{ProjectID: id, Host: p.Host, Name: name, Routes: in.Routes, Real: in.Real, SetAt: time.Now().UnixMilli()}
-	if err := s.st.SaveProjectVariableFor(uid, v); err != nil {
-		folderRefusal(err, machine).write(w)
+	if refusal == nil {
+		if err := s.st.SaveProjectVariableFor(uid, v); err != nil {
+			log.Printf("project variables: could not record a save: %v", err)
+			refusal = &projectRefusal{504, "variable_unknown", "", "reet asked " + machine + " to save " + name + " but could not record it. Saving it again is safe.", ""}
+		}
+	}
+	if refusal != nil {
+		if refusal.code == "variable_unknown" {
+			// The machine may hold a value that nothing else would list, or ever ask it to delete.
+			if err := s.st.OweProjectVariableRemovalFor(uid, v); err != nil {
+				log.Printf("project variables: could not record a removal that is owed: %v", err)
+			}
+		}
+		refusal.write(w)
 		return
 	}
 	s.event(uid, eventSource(r), "project-variable-set", "", variableAuditDetail(p, names, v))
@@ -395,7 +423,10 @@ func (s *server) clearMachineVariables(uid int64, source string, agents []string
 		}
 	}
 	for _, agent := range agents {
-		owed, _ := s.st.PendingVariableRemovalsFor(uid, agent)
+		owed, err := s.st.PendingVariableRemovalsFor(uid, agent)
+		if err != nil {
+			sentence = kept
+		}
 		for _, v := range owed {
 			if _, known := ids[v.ProjectID]; !known {
 				ids[v.ProjectID] = store.FolderProject{ID: v.ProjectID, Host: agent}
@@ -434,7 +465,28 @@ func (s *server) clearMachineVariables(uid int64, source string, agents []string
 	return sentence, release
 }
 
-// sendMachineRemovals asks a machine that has just connected to delete the variables it has still to delete.
+// retryVariableRemovals asks the connected machines that have still variables to delete to do it, each at once so that a
+// slow one does not hold up the others. One that is away is asked as it connects.
+func (s *server) retryVariableRemovals() {
+	if s.terminals == nil || !s.terminalEnabled() {
+		return
+	}
+	owed, err := s.st.VariableRemovalMachines()
+	if err != nil {
+		return
+	}
+	var asking sync.WaitGroup
+	for uid, agents := range owed {
+		for _, agent := range agents {
+			if s.terminals.ProjectVarsReady(uid, agent) == nil {
+				asking.Go(func() { s.sendMachineRemovals(uid, agent) })
+			}
+		}
+	}
+	asking.Wait()
+}
+
+// sendMachineRemovals asks a connected machine to delete the variables it has still to delete.
 func (s *server) sendMachineRemovals(uid int64, agent string) {
 	owed, err := s.st.PendingVariableRemovalsFor(uid, agent)
 	if err != nil || len(owed) == 0 || s.st.Fenced() {

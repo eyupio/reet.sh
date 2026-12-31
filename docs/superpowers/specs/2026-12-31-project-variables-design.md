@@ -83,8 +83,9 @@ The machine checks all of this again. The page's own check is only for a quick a
   belongs to someone else, or can be read by group or others, as it does for `agent.json`.
 - It holds names, values, routes, the real-value choice and when each was set. It is not encrypted: a key beside it would
   be readable by the same user, so encryption would promise something it does not give.
-- The controller stores, per project, each variable's name, routes, real-value choice and when it was set. It
-  stores them once the machine has answered that it saved, with its own clock for when, as the answer carries no time. The page reads these, so it works while the machine is away.
+- The controller stores, per project, each variable's name, routes, real-value choice and when it was set. It stores
+  them once the machine has answered that it saved, with its own clock for when, as the answer carries no time. The page
+  reads these, so it works while the machine is away.
 - The project's machine is the one its folder is on. For a project whose own folder is inside a VM, the section says to
   add variables to the project the VM was made from. **(my call)**
 
@@ -98,6 +99,9 @@ The machine checks all of this again. The page's own check is only for a quick a
   terminal access off, or runs a reet without the feature. The page says which. Its answer is added to `isPeerReply`.
 - The value is in the request body and the control message only. Neither is logged, stored as a receipt or retried from a
   queue. If no answer comes back the page says the save is not known to have worked, and offers to try again.
+- A save whose answer is lost stores no live variable. Where the machine has none of that name on record, the name is
+  recorded as being removed, so that whatever the machine did save is listed and deleted. Saving it again makes it live.
+  A live variable of that name stays as it was. The same goes for a save that the controller could not record.
 - Each change is an event with the project, the variable's name and its hosts, never the value.
 
 **Changing where a value goes needs the value again.** The machine accepts new routes, or a move to **Real value**, only
@@ -111,11 +115,15 @@ the removal is sent as soon as the machine connects, before any start. A chat th
 is still cut off can get the value once more; the page says the value is there until the machine is back. Removing a
 project does the same for all of its variables. A pending removal outlives the project's own record.
 
+A removal that a connected machine did not answer is sent again every five minutes.
+
 **Removing a machine** from reet asks it to delete all of its projects' variables first. If it is away they stay on its
-disk, so the page says so and gives the command that clears them there, `reet agent vars clear`.
+disk, so the page says so and gives the command that clears them there, `reet agent vars clear`. Deleting an account
+does the same for each of its machines, and tells the admin.
 
 **Moving a project** to another folder on the same machine keeps its variables: they belong to its id. Moving it to
-another machine leaves them behind: the old ones are removed and the page says to enter them again.
+another machine leaves them behind: the old ones are removed and the page says to enter them again. Until the old
+machine has deleted its own, the page names it as still holding them.
 
 ## Which sessions get them
 

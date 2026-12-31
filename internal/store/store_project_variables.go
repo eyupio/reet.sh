@@ -44,6 +44,25 @@ func (s *Store) PendingVariableRemovalsFor(uid int64, host string) ([]ProjectVar
 	return s.projectVariables(`user_id=? AND host=? AND removing=1`, uid, host)
 }
 
+// VariableRemovalMachines is each account's machines that have still a variable to delete.
+func (s *Store) VariableRemovalMachines() (map[int64][]string, error) {
+	rows, err := s.db.Query(`SELECT DISTINCT user_id,host FROM project_variables WHERE removing=1`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[int64][]string{}
+	for rows.Next() {
+		var uid int64
+		var host string
+		if err := rows.Scan(&uid, &host); err != nil {
+			return nil, err
+		}
+		out[uid] = append(out[uid], host)
+	}
+	return out, rows.Err()
+}
+
 func (s *Store) projectVariables(where string, args ...any) ([]ProjectVariable, error) {
 	rows, err := s.db.Query(`SELECT project_id,host,name,routes,real_value,set_at,removing FROM project_variables WHERE `+where+` ORDER BY project_id,name,host`, args...)
 	if err != nil {
@@ -80,6 +99,14 @@ func (s *Store) SaveProjectVariableFor(uid int64, v ProjectVariable) error {
 		VALUES(?1,?2,?3,?4,?5,?6,?7,NOT EXISTS(SELECT 1 FROM folder_projects WHERE user_id=?1 AND id=?2 AND host=?3))
 		ON CONFLICT(user_id,project_id,host,name) DO UPDATE SET routes=excluded.routes,real_value=excluded.real_value,set_at=excluded.set_at,removing=excluded.removing`,
 		uid, v.ProjectID, v.Host, v.Name, string(routes), v.Real, v.SetAt)
+	return err
+}
+
+// OweProjectVariableRemovalFor records a variable that its machine may have saved without reet knowing, as one it has
+// still to delete. Where that machine has one of the name on record already, live or not, that stays as it is.
+func (s *Store) OweProjectVariableRemovalFor(uid int64, v ProjectVariable) error {
+	_, err := s.db.Exec(`INSERT INTO project_variables(user_id,project_id,host,name,set_at,removing) VALUES(?,?,?,?,?,1)
+		ON CONFLICT(user_id,project_id,host,name) DO NOTHING`, uid, v.ProjectID, v.Host, v.Name, v.SetAt)
 	return err
 }
 

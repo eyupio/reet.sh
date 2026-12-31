@@ -172,7 +172,7 @@ func CheckHandedVars(handed []projectvars.Variable, project, names string) error
 }
 
 func varNotHanded(project, name string) error {
-	return ProjectVarsError{project, errors.New("The machine that hosts this microVM did not hand it " + name + ". Stop the microVM and start it again.")}
+	return ProjectVarsError{project, errors.New("The machine that hosts this microVM did not hand it " + name + ". Stop the microVM and then start it on Machines in reet.")}
 }
 
 // wrappedArgv is how a session's argv is given to tmux: through reet for a project with variables, whether they are kept

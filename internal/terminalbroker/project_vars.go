@@ -115,7 +115,7 @@ func (b *Broker) clearSessionVars(ctx context.Context, uid int64, s store.Termin
 func (b *Broker) clearVarsIn(ctx context.Context, uid int64, agent, projectID, dir string) error {
 	id, err := b.st.SessionProjectFor(uid, agent, projectID, dir)
 	if err != nil {
-		return varsUnread(err)
+		return VarsUnread(err)
 	}
 	if id == "" {
 		return nil
@@ -165,7 +165,7 @@ func (b *Broker) sessionVars(uid int64, p *Peer, s store.TerminalSession) (id, n
 		return "", "", nil, err
 	}
 	if given, err = b.st.SessionStartingWithFor(uid, s.AgentID, s.ID, id, names); err != nil {
-		return "", "", nil, varsUnread(err)
+		return "", "", nil, VarsUnread(err)
 	}
 	return id, names, given, nil
 }
@@ -180,7 +180,12 @@ func (b *Broker) varsNow(uid int64, p *Peer, projectID, dir string) (id, names s
 		id, names, err = b.st.VariablesProjectFor(uid, agent, projectID, dir)
 	}
 	if err != nil {
-		return "", "", varsUnread(err)
+		return "", "", VarsUnread(err)
+	}
+	if other, err := b.st.VMOfAnotherProjectFor(uid, agent); err != nil {
+		return "", "", VarsUnread(err)
+	} else if other {
+		return "", "", &ProjectVarsError{Sentence: "This microVM was asked for with the variables of another project of its repository, so nothing was started in it. Start in a new microVM."}
 	}
 	if id == "" {
 		return "", "", nil
@@ -207,24 +212,26 @@ func (b *Broker) varsNow(uid int64, p *Peer, projectID, dir string) (id, names s
 func (b *Broker) VMVars(ctx context.Context, uid int64, host, projectID, repo string) (project, names string, err error) {
 	id, err := b.st.VMProjectFor(uid, host, projectID, repo)
 	if err != nil {
-		return "", "", varsUnread(err)
+		return "", "", VarsUnread(err)
 	}
 	if id == "" {
 		return "", "", nil
 	}
-	if err := b.clearVars(ctx, uid, id, host); err != nil {
+	clearing, cancel := context.WithTimeout(ctx, ProjectVarsCallTimeout) // for all of them, however many there are
+	defer cancel()
+	if err := b.clearVars(clearing, uid, id, host); err != nil {
 		return "", "", err
 	}
 	// Looked up after the wait, in which they may have changed.
 	if project, names, err = b.st.VMVariablesProjectFor(uid, host, projectID, repo); err != nil {
-		return "", "", varsUnread(err)
+		return "", "", VarsUnread(err)
 	}
 	if project == "" {
 		return "", "", nil
 	}
 	caps, err := b.st.RemoteCapabilitiesFor(uid, host)
 	if err != nil {
-		return "", "", varsUnread(err)
+		return "", "", VarsUnread(err)
 	}
 	if !caps.Capabilities.ProjectVars || !caps.Capabilities.ProjectVarsStart {
 		return "", "", b.varsTooOld(uid, host, "a microVM", project)
@@ -236,12 +243,13 @@ func (b *Broker) VMVars(ctx context.Context, uid int64, host, projectID, repo st
 func (b *Broker) VMVarsAgain(ctx context.Context, uid int64, vm string) (project, names string, err error) {
 	host, source, repo, err := b.st.VMSourceFor(uid, vm)
 	if err != nil {
-		return "", "", varsUnread(err)
+		return "", "", VarsUnread(err)
 	}
 	return b.VMVars(ctx, uid, host, source, repo)
 }
 
-func varsUnread(err error) error {
+// VarsUnread refuses a start whose project's variables could not be looked up.
+func VarsUnread(err error) error {
 	return &ProjectVarsError{Sentence: "reet could not read whether this project has variables, so nothing was started. Try again.", Err: err}
 }
 
@@ -278,7 +286,7 @@ func (b *Broker) varsRefusal(uid int64, agent, vars string, code terminalproto.R
 		return &ProjectVarsError{Sentence: "reet could not give this session the variables of project " + b.projectName(uid, vars) + ". " + why}
 	}
 	if before, name, ok := strings.Cut(detail, "This machine has no value for "); ok && host != "" {
-		detail = before + "The machine that hosts this microVM did not hand it " + strings.TrimSuffix(name, ". Add it again.") + ". Stop the microVM and start it again."
+		detail = before + "The machine that hosts this microVM did not hand it " + strings.TrimSuffix(name, ". Add it again.") + ". Stop the microVM and then start it on Machines in reet."
 	}
 	if vars == "" {
 		return &ProjectVarsError{Sentence: detail}

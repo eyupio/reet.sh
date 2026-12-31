@@ -6,6 +6,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/eyupio/reet.sh/internal/store"
 	"github.com/eyupio/reet.sh/internal/terminalproto"
@@ -72,13 +73,15 @@ func TestAMachineTooOldToGiveAVMVarsIsNotAsked(t *testing.T) {
 func TestAVMIsOnRecordUnlessItSurelyDidNotStart(t *testing.T) {
 	for reason, listed := range map[terminalproto.VMMakeReason]bool{
 		"": true, terminalproto.VMMakeTimedOut: true,
-		terminalproto.VMMakeBusy: false, terminalproto.VMMakeDenied: false, terminalproto.VMMakeFailed: false,
+		terminalproto.VMMakeBusy: false, terminalproto.VMMakeDenied: false,
+		// It may say that the VM started and could not be shut down again.
+		terminalproto.VMMakeFailed: true,
 	} {
 		f, site := vmVarsHost(t, true)
 		req := terminalproto.VMMake{Name: "vm-1", Project: site.ID, VarNames: "TOKEN"}
 		reply := terminalproto.VMMakeResult{Reason: reason}
 		if reason == terminalproto.VMMakeFailed {
-			reply.Detail = "No room."
+			reply.Detail = "vm-1 started and did not take its project's variables. It could not be shut down again: busy"
 		}
 		f.answering(func(terminalproto.Body) terminalproto.Body { return reply })
 		if got, err := f.b.MakeVM(t.Context(), f.uid, f.agent, req); err != nil || got != reply {
@@ -94,5 +97,19 @@ func TestAVMIsOnRecordUnlessItSurelyDidNotStart(t *testing.T) {
 		if err != nil || (len(held) == 1) != listed || listed && !strings.HasSuffix(held[0].ID, "/vm-1") {
 			t.Errorf("%q: listed %+v, %v", reason, held, err)
 		}
+	}
+}
+
+// However many variables there are to delete, the wait for them is one.
+func TestTheRemovalsBeforeAVMHaveOneDeadline(t *testing.T) {
+	f, site := vmVarsHost(t, true)
+	f.b.OnProjectStart(func(ctx context.Context, _ int64, _, _ string) error {
+		if at, ok := ctx.Deadline(); !ok || time.Until(at) > ProjectVarsCallTimeout {
+			t.Error("deadline", at, ok)
+		}
+		return nil
+	})
+	if _, _, err := f.b.VMVars(t.Context(), f.uid, f.agent, site.ID, ""); err != nil {
+		t.Fatal(err)
 	}
 }

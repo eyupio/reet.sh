@@ -44,8 +44,8 @@ func (b *Broker) MakeVM(ctx context.Context, uid int64, agent string, req termin
 	}
 	// On record before it is asked, as an answer may be lost, and taken back only where the VM was surely not started.
 	at := time.Now().UnixMilli()
-	if err := b.st.VMStartingWithFor(uid, agent, req.Name, req.Project, req.VarNames, req.Again, at); err != nil {
-		return terminalproto.VMMakeResult{}, varsUnread(err)
+	if err := b.st.VMStartingWithFor(uid, agent, req.Name, req.Project, req.VarNames, at); err != nil {
+		return terminalproto.VMMakeResult{}, VarsUnread(err)
 	}
 	notStarted := func() {
 		if err := b.st.VMNotStartedFor(uid, agent, req.Name, at); err != nil {
@@ -64,8 +64,14 @@ func (b *Broker) MakeVM(ctx context.Context, uid int64, agent string, req termin
 		return terminalproto.VMMakeResult{}, ErrMachineAnswer
 	}
 	switch r.Reason {
-	case terminalproto.VMMakeBusy, terminalproto.VMMakeDenied, terminalproto.VMMakeFailed:
-		notStarted()
+	case terminalproto.VMMakeBusy, terminalproto.VMMakeDenied:
+		notStarted() // Unlike one that failed, which may have started and stayed.
+	case "":
+		if !req.Again {
+			if err := b.st.VMIsNewFor(uid, agent, req.Name, at); err != nil {
+				log.Printf("terminal: could not forget what another %s was started with: %v", req.Name, err)
+			}
+		}
 	}
 	return *r, nil
 }

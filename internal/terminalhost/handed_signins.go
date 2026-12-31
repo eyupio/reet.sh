@@ -140,7 +140,7 @@ func HandedEnv(env []string) []string {
 // it gives the unit that takes them (TimeoutStartSec in internal/vmhost/prepare.go).
 const varsUnknownWait = 6 * time.Minute
 
-var errVarsNotHanded = ProjectVarsError{Err: errors.New("The machine that hosts this microVM did not hand it any when it started. Stop the microVM and start it again.")}
+var errVarsNotHanded = ProjectVarsError{Err: errors.New("The machine that hosts this microVM did not hand it any when it started. Stop the microVM and then start it on Machines in reet.")}
 
 // AwaitHandedVars returns once this VM has what its host said it would hand it, variables among it, and at once on any
 // other machine. It is an error where they did not come. Unlike the wait for sign-ins alone, each caller waits for as long

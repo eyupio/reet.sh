@@ -405,15 +405,15 @@ func TestASessionWaitsForVarsThatAreComing(t *testing.T) {
 			arrive(path, both)
 			return true, true
 		}, ""},
-		"that never came":        {true, func(string, int) (bool, bool) { return false, true }, "start it again"},
-		"with only the sign-ins": {true, func(path string, _ int) (bool, bool) { arrive(path, `{"GH_TOKEN":"g"}`); return false, true }, "start it again"},
+		"that never came":        {true, func(string, int) (bool, bool) { return false, true }, "then start it on Machines in reet"},
+		"with only the sign-ins": {true, func(path string, _ int) (bool, bool) { arrive(path, `{"GH_TOKEN":"g"}`); return false, true }, "then start it on Machines in reet"},
 		"in a file that is not believed": {true, func(path string, _ int) (bool, bool) {
 			arrive(path, both)
 			if err := os.Chmod(path, 0o644); err != nil {
 				t.Error(err)
 			}
 			return false, true
-		}, "start it again"},
+		}, "then start it on Machines in reet"},
 	} {
 		t.Run(what, func(t *testing.T) {
 			asVM(t)
@@ -547,7 +547,7 @@ func TestASessionOnAVMThatCannotGetItsProjectsVarsIsRefused(t *testing.T) {
 		"nothing handed at this start": {func(t *testing.T, _ projectvars.Store) {
 			varsComing(t, true, func(int) (bool, bool) { return false, true })
 			handedAt(t, filepath.Join(t.TempDir(), "none"))
-		}, "start it again"},
+		}, "then start it on Machines in reet"},
 	} {
 		t.Run(what, func(t *testing.T) {
 			store := guestVars(t, values)
@@ -577,7 +577,7 @@ func TestATerminalOnAVMNeedsEachVarThatIsListed(t *testing.T) {
 	m, _, _ := varsManager(t, store)
 	calls := recordingTmux(t, m)
 	in := terminalproto.Create{Title: "Shell", Cols: 100, Rows: 30, Vars: varsProject, VarNames: "ADDED,TOKEN"}
-	const want = "reet could not give this session the variables of project " + varsProject + ". The machine that hosts this microVM did not hand it ADDED. Stop the microVM and start it again."
+	const want = "reet could not give this session the variables of project " + varsProject + ". The machine that hosts this microVM did not hand it ADDED. Stop the microVM and then start it on Machines in reet."
 	if _, err := m.Create(context.Background(), testRequestID(1), testSessionID(1), in); err == nil || err.Error() != want || len(calls()) != 0 {
 		t.Fatalf("%v, tmux was asked %q", err, calls())
 	}

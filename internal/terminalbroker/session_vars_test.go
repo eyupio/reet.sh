@@ -361,15 +361,39 @@ func TestASessionInAVMIsStartedAgainWithWhatItsProjectLists(t *testing.T) {
 	})
 }
 
+// A repository's VM may have been handed the variables of a project that is gone, under the names that its next one has.
+func TestAVMAskedForWithAnotherProjectsVarsStartsNoSession(t *testing.T) {
+	eachVarsRestart(t, func(t *testing.T, f *varsChat, r varsRestart) {
+		source := f.inVM(t)
+		vm, err := f.b.st.SyncAgentsWithVMsFor(f.uid)
+		if err != nil {
+			t.Fatal(err)
+		}
+		name := ""
+		for _, a := range vm {
+			if a.ID == f.agent {
+				name, _, _ = strings.Cut(a.Host, ".")
+			}
+		}
+		if err := f.b.st.VMStartingWithFor(f.uid, source.Host, name, ID(), "TOKEN", 1); err != nil {
+			t.Fatal(err)
+		}
+		var refused *ProjectVarsError
+		if err := r.run(t, f); !errors.As(err, &refused) || !strings.Contains(refused.Sentence, "another project of its repository") || len(f.machine.sent()) != 0 {
+			t.Errorf("%v, sent %+v", err, f.machine.sent())
+		}
+	})
+}
+
 // A VM's refusal says what to do about the VM, with the project's name, whichever reet it has.
 func TestAVMThatWasNotHandedItsVarsIsQuoted(t *testing.T) {
-	const want = "reet could not give this session the variables of project Source. The machine that hosts this microVM did not hand it TOKEN. Stop the microVM and start it again."
+	const want = "reet could not give this session the variables of project Source. The machine that hosts this microVM did not hand it TOKEN. Stop the microVM and then start it on Machines in reet."
 	for what, says := range map[string]func(id string) string{
 		"this reet": func(id string) string {
-			return "reet could not give this session the variables of project " + id + ". The machine that hosts this microVM did not hand it TOKEN. Stop the microVM and start it again."
+			return "reet could not give this session the variables of project " + id + ". The machine that hosts this microVM did not hand it TOKEN. Stop the microVM and then start it on Machines in reet."
 		},
 		"one that names no project": func(string) string {
-			return "reet could not give this session its project's variables. The machine that hosts this microVM did not hand it TOKEN. Stop the microVM and start it again."
+			return "reet could not give this session its project's variables. The machine that hosts this microVM did not hand it TOKEN. Stop the microVM and then start it on Machines in reet."
 		},
 		"one from before microVMs had any": func(id string) string {
 			return "reet could not give this session the variables of project " + id + ". This machine has no value for TOKEN. Add it again."

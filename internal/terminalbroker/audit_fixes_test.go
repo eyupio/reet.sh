@@ -198,7 +198,7 @@ func TestACreateRefusedAfterItsCallGaveUpSettlesAndSaysWhy(t *testing.T) {
 	}
 	callTimeout = old
 	sent := <-creates
-	const why = "reet could not give this session its project's variables. The machine that hosts this microVM did not hand it any when it started. Stop the microVM and start it again."
+	const why = "reet could not give this session its project's variables. The machine that hosts this microVM did not hand it any when it started. Stop the microVM and then start it on Machines in reet."
 	again := make(chan error, 1)
 	go func() {
 		_, _, err := b.CreateSession(t.Context(), uid, agent, request, in)

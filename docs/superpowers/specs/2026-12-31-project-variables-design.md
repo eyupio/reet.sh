@@ -222,12 +222,23 @@ adds the project's variables to what the VM is handed. A name the project and th
 value. The hand-over also carries the names that came from the project, under one of reet's own reserved names
 (`REET_...`), which sessions never see. A plain terminal in the VM is given those names and no machine sign-in, so today's
 rule for sign-ins stands. A guest from an older template would give the names to agents and say nothing of terminals, so
-`reet agent vm prepare` marks each template whose reet knows them, and the mark goes with every disk made from it. The host
-refuses variables to a disk without the mark, and says to make the template again. A VM recorded for one project is not
-started for another, and one that already runs for another, or for none, is not said to have these.
+`reet agent vm prepare` records which template file it made with a reet that knows them, and every disk made from that file
+is marked. Another file put in its place gives no mark. The host refuses variables to a disk without the mark, and says to
+make the template again. A VM recorded for one project is not started for another.
+
+The record says that the variables were handed over only once the guest has said that it has them. Asked to start a VM that
+already runs, the host refuses, and names the first variable asked for that is not on record as handed over: the VM may run
+for another project or for none, have fewer, or still be starting.
+
+The host also tells the guest as it boots that variables are coming, without a name or a value: such a VM has one more
+virtio port (`reet.2`). While the guest has the port and not the variables, a session waits for as long as the guest's unit
+is still taking them, and is then refused, with what to do. A VM without the port waits for nothing new. Only root in the
+guest could hide the port or make one up. That changes its own VM's sessions only, which are refused or start without the
+variables, and gives it no value.
 
 The values sit where the VM's sign-ins do: in the memory of the host's reet while it starts the VM, on the VM's private
-channel, and in a file in the guest's memory (`/run/reet`), which each start replaces whole. Neither the VM's record on the
+channel, and in a file in the guest's memory (`/run/reet`), which each start replaces whole. The host reads them last, once a
+copied folder is packed and only the boot is left. Neither the VM's record on the
 host nor its disk is given one. A VM started by hand that does not take its variables is shut down again. Until they are
 given as stand-ins, a fenced VM is refused variables by the machine itself, whatever the controller asks.
 
@@ -343,6 +354,8 @@ These go in `SECURITY.md` and, in plain words, beside the feature.
   earlier conversation is then left out of a chat, but an agent can still repeat a replaced value from it.
 - **A conversation opened in a terminal of another folder**, such as another worktree, or in **an old terminal that outlives a
   restart of reet**, also in the same folder. reet cannot tell that this terminal's variables may be in it.
+- **A microVM whose own reet was put back to an older one.** The host goes by the reet that the disk was made with. An older
+  reet in the guest gives the variables to agents and hides none of them in its chats.
 
 ## Tests that must exist
 

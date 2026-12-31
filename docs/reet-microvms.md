@@ -136,9 +136,26 @@ Then start the agent in a new VM: one already running does not get a new name. `
 handed over, and an agent in the new VM finds the token in `$MY_API_TOKEN`. A plain terminal in a VM is not given
 sign-ins, so check from an agent session.
 
-A project's own variables cannot be given to a microVM yet. reet does not make or start one for a project that has some,
-nor open a session in one that already runs, and says so. Remove the project's variables, or open the project on the
-machine itself.
+### A project's own variables
+
+A variable that belongs to one project reaches only the VMs made from that project. reet asks for them by name when it
+makes or starts the VM, and the machine adds the values, which never go through the controller.
+
+- **An unfenced VM** holds every real value.
+- **A [fenced VM](#fenced-vms)** holds a stand-in for a variable that is limited to sites, and its proxy puts the real
+  value in only on the way to those sites. A variable saved as a real value is handed to a fenced VM as it is.
+- **Which project.** A VM made from a project, or from a copy of its folder, gets that project's variables. One made by
+  a repository's name gets those of the one project of that repository on the machine, and none where there are two.
+- **An old template.** Run `reet agent vm prepare` on the machine once after updating reet there. Until then a VM for a
+  project with variables is refused, and so is a VM whose disk was made from the older template.
+- **A variable added or replaced later** reaches a VM when it is next started. Until then a new session in a VM that runs
+  without a newly added one is refused, with its name: run `reet agent vm stop NAME`, then start the VM again. A session
+  is not refused for a value that was replaced or removed.
+- **A removal** first deletes the value on the machine. No VM is made or started for the project until that is done. In a
+  fenced VM, requests that carry a removed variable's stand-in are refused at once. A real value stays in a VM that has it
+  until the VM stops. If a token has leaked, revoke it at its own service.
+- **`reet agent vm start NAME`** gives a VM the variables reet last asked for, with their values as they are now. A VM that
+  was made while its project had none gets none that way: start it from reet once, on **Machines** or with a session.
 
 ## Where it shows in reet
 
@@ -337,8 +354,8 @@ starts the session; if the machine cannot start it, the page says why and nothin
 the machine is unavailable).
 
 `reet agent vm start NAME`, run on the machine, starts one again too. A machine that is locked, has VMs off or runs
-a reet from before this starts none from the web, and the page says why. Nor does the page start one whose project has
-variables: run that command on the machine to reach work that is still in it.
+a reet from before this starts none from the web, and the page says why. Nor does one whose reet is too old to give a VM
+its [project's variables](#a-projects-own-variables): update it, or run that command there to reach work in the VM.
 
 A VM you shut down yourself with `reet agent vm stop NAME`, or that stopped when its machine restarted, is not said
 to be kept. Its row says **not answering** after about five minutes and offers **Start it again** all the same.

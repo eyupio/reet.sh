@@ -504,7 +504,7 @@ the notifications, and none of what is only in memory or in `start-images`.
 ### What may surprise
 
 - **`uncertain`**: the machine was asked for the session and never said what became of
-  it, so an agent may be running. `sentence` says that reet lost touch with the machine,
+  it, so an agent may be running. `sentence` says that the machine did not say in time,
   and that Try again finds out. Try again checks nothing and sends that very create
   again, under its first id, so there is no second agent. If the agent was running, the
   start has its session. If no session runs, because none began or because it has ended

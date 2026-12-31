@@ -5,6 +5,7 @@ package terminalhost
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"io/fs"
 	"os"
@@ -158,6 +159,64 @@ func TestATerminalGetsItsProjectsVars(t *testing.T) {
 		t.Error("tmux was given a value")
 	}
 	markerNowhere(t, []string{record, shown}, opts.Home, opts.Layout.Dir, filepath.Dir(record))
+}
+
+// olderRegistry is registry.json as a reet from before variables reads it: a field that it does not know closes terminal
+// control on the machine, so going back to that reet needs a file without one.
+type olderRegistry struct {
+	Version      int                       `json:"version"`
+	EnrollmentID string                    `json:"enrollmentId"`
+	Sessions     map[string]ManagedSession `json:"sessions"`
+	Operations   map[string]struct {
+		RequestID string `json:"requestId"`
+		SessionID string `json:"sessionId"`
+		Kind      string `json:"kind"`
+		Create    *struct {
+			Title string                `json:"title"`
+			Cols  int                   `json:"cols"`
+			Rows  int                   `json:"rows"`
+			Tool  string                `json:"tool"`
+			Dir   string                `json:"dir"`
+			Desk  terminalproto.DeskRef `json:"desk"`
+		} `json:"create"`
+		Complete bool `json:"complete"`
+	} `json:"operations"`
+}
+
+func TestAnOlderReetReadsTheRegistryOfTerminalsWithVars(t *testing.T) {
+	m, opts, record := varsManager(t, varsStore(t, "TOKEN", varsValue))
+	calls := recordingTmux(t, m)
+	in := terminalproto.Create{Title: "Claude", Cols: 100, Rows: 30, Tool: "claude", Vars: varsProject, VarNames: "TOKEN"}
+	first, err := m.Create(context.Background(), testRequestID(1), testSessionID(1), in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := waitFileHas(t, record, varsMarker); got != varsValue {
+		t.Errorf("the agent got %q", got)
+	}
+	data, err := os.ReadFile(m.registryPath())
+	if err != nil {
+		t.Fatal(err)
+	}
+	d := json.NewDecoder(bytes.NewReader(data))
+	d.DisallowUnknownFields()
+	var older olderRegistry
+	if err := d.Decode(&older); err != nil || len(older.Operations) != 1 {
+		t.Errorf("an older reet: %+v, %v", older, err)
+	}
+	// The receipt still answers the same request, also after a restart, and still refuses another.
+	again, err := NewManager(context.Background(), opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	again.lookPath, again.projectVars = m.lookPath, m.projectVars
+	if s, err := again.Create(context.Background(), testRequestID(1), testSessionID(1), in); err != nil || s.ID != first.ID || len(newSessionCalls(calls())) != 1 {
+		t.Errorf("a repeat: %+v, %v", s, err)
+	}
+	in.Title = "Another"
+	if _, err := again.Create(context.Background(), testRequestID(1), testSessionID(1), in); !errors.Is(err, ErrOperationConflict) {
+		t.Errorf("another request under its id: %v", err)
+	}
 }
 
 func TestADeskShellWithVarsKeepsItsHistory(t *testing.T) {

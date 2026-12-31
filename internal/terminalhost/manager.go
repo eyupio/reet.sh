@@ -375,7 +375,7 @@ func (m *Manager) Create(ctx context.Context, requestID, sessionID string, in te
 	}
 	key := receiptKey("create", requestID)
 	if op, ok := r.Operations[key]; ok {
-		sameRequest := op.SessionID == sessionID && op.Create != nil && *op.Create == in
+		sameRequest := op.SessionID == sessionID && op.Create != nil && receiptOf(*op.Create) == receiptOf(in)
 		if !sameRequest {
 			return ManagedSession{}, ErrOperationConflict
 		}
@@ -511,7 +511,8 @@ func (m *Manager) Create(ctx context.Context, requestID, sessionID string, in te
 		}
 	}
 	r.Sessions[sessionID] = s
-	r.Operations[key] = operationReceipt{RequestID: requestID, SessionID: sessionID, Kind: "create", Create: &in}
+	kept := receiptOf(in)
+	r.Operations[key] = operationReceipt{RequestID: requestID, SessionID: sessionID, Kind: "create", Create: &kept}
 	if err := m.saveRegistry(r); err != nil {
 		return s, err
 	}

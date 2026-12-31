@@ -23,7 +23,9 @@ Next, in order:
 1. Done and reviewed: the small things left from part 1 (`e039a6617`), and no variables for a worktree where whose it is is
    not certain (`3b1048bd8`).
 2. Task 6 (terminals, `b006a3b3c` to `c43029fdd`) and task 7 (chats, `d93a5b9d7` to `534c09a96`) are done and approved,
-   each after one round of fixes. **Task 8, which hides values in chat text, is being built. Never merge without it:** a
+   each after one round of fixes. **Task 8, which hides values in chat text, is built (`7c08ede47` to `34dc6d208`) and has four
+   Important review findings being fixed: a partial match in an approval, JSON escapes, a terminal's old value on a
+   switch, and partial matches in settings and questions. Never merge without them:** a
    chat that prints a value would store it on the controller. The automatic review's open thread on the pull request says
    the same: answer and resolve it when task 8 is pushed.
    `main` was red at #1479's merge (`verify (api-1)`): a test of part 1 raced a clock. The person chose to carry the fix in

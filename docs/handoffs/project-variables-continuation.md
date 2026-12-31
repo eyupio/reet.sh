@@ -39,6 +39,9 @@ Next, in order:
   between tasks to ask. Ask decisions that are theirs one at a time, with a recommendation.
 - Pull requests are drafts. The fragment for removing a machine is in part 2. The feature's own comes with
   part 4, when the page does.
+
+## Rulings so far
+
 - `sendVariableRemovals` is called before any start of a project, and the start is refused if it fails (task 6). Never
   call it while holding `temporaryGate` or `importMu`.
 - One feature name, `project-vars-v1`, covers the whole. A machine refuses `Create.Vars` and `VMMake.Project` until it

@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/eyupio/reet.sh/internal/projectvars"
 	"github.com/eyupio/reet.sh/internal/terminalhost"
 	"github.com/eyupio/reet.sh/internal/terminalproto"
 )
@@ -30,8 +31,8 @@ func TestProjectVarsNeedTheirFeature(t *testing.T) {
 	}
 }
 
-// Nothing reads these ids yet, so a start that names one is refused rather than run without its secrets.
-func TestAStartNamingAProjectIsRefusedUntilItsVariablesAreServed(t *testing.T) {
+// Chats do not read these ids yet, so one that names a project is refused rather than run without its secrets.
+func TestAChatNamingAProjectIsRefusedUntilItsVariablesAreServed(t *testing.T) {
 	const project = "project-000000001"
 	r := newChatDispatchRig(t)
 	headers := http.Header{terminalproto.FeatureHeader: {swapFeatures() + "," + terminalproto.ProjectVarsFeature}}
@@ -41,7 +42,7 @@ func TestAStartNamingAProjectIsRefusedUntilItsVariablesAreServed(t *testing.T) {
 	shell := terminalproto.Create{Title: "Shell", Cols: 100, Rows: 30}
 	launch := terminalproto.Create{Title: "Agent", Cols: 100, Rows: 30, Tool: "opencode"}
 	chat := terminalproto.Create{Title: "Chat", Cols: 100, Rows: 30, Tool: "opencode", Structured: true, Trust: true, Dir: r.home}
-	// Terminal access off, so that a terminal without Vars answers denied, as before, without starting tmux.
+	// Terminal access off, so that a terminal answers denied, with Vars as without, without starting tmux.
 	r.off.Store(true)
 	for i, c := range []terminalproto.Create{shell, launch} {
 		id := []string{"request-shell-00001", "request-launch-0001"}[i]
@@ -49,7 +50,7 @@ func TestAStartNamingAProjectIsRefusedUntilItsVariablesAreServed(t *testing.T) {
 			t.Errorf("%s without variables answered %+v", c.Title, got)
 		}
 		c.Vars = project
-		if got := r.ask(t, id+"v", "session-shell-000001", &c).Body; got != (terminalproto.Result{Code: terminalproto.LaunchOptionUnsupported}) {
+		if got := r.ask(t, id+"v", "session-shell-000001", &c).Body; got == (terminalproto.Result{Code: terminalproto.LaunchOptionUnsupported}) {
 			t.Errorf("%s with variables answered %+v", c.Title, got)
 		}
 	}
@@ -132,5 +133,17 @@ func TestProjectVarsAreAnsweredThroughDispatch(t *testing.T) {
 	}
 	if strings.Join(asked, ",") != "TOKEN,TOKEN" {
 		t.Fatal(asked)
+	}
+}
+
+// The person is told which project it was and what to do, in the machine's own words.
+func TestATerminalWithoutItsVariablesSaysWhy(t *testing.T) {
+	refused := terminalhost.ProjectVarsError{Project: "project-000000001", Err: projectvars.ErrNone}
+	got := resultFor(refused, terminalproto.ACPFeature)
+	if got.Code != terminalproto.ACPUnavailable || got.Detail != refused.Error() || !strings.Contains(got.Detail, "project-000000001") || !strings.Contains(got.Detail, "Add them again") {
+		t.Errorf("%+v", got)
+	}
+	if got := resultFor(refused, ""); got != (terminalproto.Result{Code: terminalproto.LaunchFailed}) {
+		t.Errorf("a controller that does not know the code got %+v", got)
 	}
 }

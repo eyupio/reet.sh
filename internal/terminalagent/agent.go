@@ -790,20 +790,31 @@ func result(err error) terminalproto.Result {
 	}
 	// The machine's own sentence travels as a chat's refusals do; resultFor keeps it from a controller without
 	// chats, which does not know the code.
-	if errors.Is(err, terminalhost.ErrVMOnly) {
-		return terminalproto.Result{Code: terminalproto.ACPUnavailable, Detail: terminalhost.ErrVMOnly.Error()}
+	if sentence := ownSentence(err); sentence != "" {
+		return terminalproto.Result{Code: terminalproto.ACPUnavailable, Detail: sentence}
 	}
 	return terminalproto.Result{Code: code(err)}
+}
+
+// ownSentence is what a refusal that is shown as the machine words it says, or "".
+func ownSentence(err error) string {
+	if errors.Is(err, terminalhost.ErrVMOnly) {
+		return terminalhost.ErrVMOnly.Error()
+	}
+	if refused := (terminalhost.ProjectVarsError{}); errors.As(err, &refused) {
+		return refused.Error()
+	}
+	return ""
 }
 
 // resultFor is result for a controller whose negotiated features are given: a
 // reattach of a chat that is still starting carries its detail marker only
 // when the controller advertised chat-reattach-detail-v1; an older controller
-// rejects Conflict with a detail, so it gets the plain Conflict. A VM-only
-// refusal is acp_unavailable only for a controller with acp-v1; an older one
+// rejects Conflict with a detail, so it gets the plain Conflict. A refusal
+// in the machine's own words is acp_unavailable only for a controller with acp-v1; an older one
 // does not know the code, so it gets the plain launch failure.
 func resultFor(err error, features string) terminalproto.Result {
-	if errors.Is(err, terminalhost.ErrVMOnly) && !terminalproto.SupportsACP(features) {
+	if ownSentence(err) != "" && !terminalproto.SupportsACP(features) {
 		return terminalproto.Result{Code: terminalproto.LaunchFailed}
 	}
 	if errors.Is(err, errReattachStarting) && terminalproto.SupportsChatReattachDetail(features) {

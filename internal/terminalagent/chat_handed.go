@@ -88,3 +88,28 @@ func withVars(spec acpagent.Spec, env []string, vars []projectvars.Variable) (ac
 	}
 	return spec, terminalhost.WithVars(env, vars)
 }
+
+// hideGiven is what replaces, in all that cs says from here on, the values it is about to be started with and those its
+// session was started with before.
+func (s *chatSupervisor) hideGiven(cs *chatSession, vars []projectvars.Variable) *hider {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.noteGivenLocked(cs.id, vars)
+	cs.hide = newHider(s.given[cs.id])
+	return cs.hide
+}
+
+// noteGivenLocked remembers the values that a session is started with, for hideGiven; the caller holds s.mu. The newest come
+// first, so that of two names with one value the present one is shown.
+// shortcut: kept until reet restarts, even for a session that is gone; drop them with it if machines run thousands of chats.
+func (s *chatSupervisor) noteGivenLocked(session string, vars []projectvars.Variable) {
+	all := slices.Clone(vars)
+	for _, old := range s.given[session] {
+		if !slices.ContainsFunc(vars, func(v projectvars.Variable) bool { return v.Name == old.Name && v.Value == old.Value }) {
+			all = append(all, old)
+		}
+	}
+	if len(all) > 0 {
+		s.given[session] = all
+	}
+}

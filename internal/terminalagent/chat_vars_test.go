@@ -136,9 +136,8 @@ func TestAChatGetsItsProjectsVars(t *testing.T) {
 		t.Fatal(err)
 	}
 	given(t, "a new chat", v.starts[0], "TOKEN="+routedValue)
-	hide := v.sup.sessions[swapSession].hide
-	if len(hide) != 1 || hide[0].Name != "TOKEN" || hide[0].Value != routedValue {
-		t.Errorf("to be hidden in its text: %v", hide)
+	if got := v.sup.sessions[swapSession].hide.text(routedValue + " and more"); got != "[hidden: TOKEN] and more" {
+		t.Errorf("hidden in its text as %q", got)
 	}
 	if rec := recordedChatFields(t, v.layout)[swapSession]; rec["vars"] != varsProject || rec["varNames"] != "TOKEN" {
 		t.Errorf("recorded as %v", rec)
@@ -261,8 +260,8 @@ func TestARestoredChatGetsItsVarsAsTheyAreThen(t *testing.T) {
 		t.Fatal("not restored")
 	}
 	given(t, "restored", v.starts[0], "TOKEN="+varsMarker+"-replaced")
-	if hide := v.sup.sessions[swapSession].hide; len(hide) != 1 || hide[0].Value != varsMarker+"-replaced" {
-		t.Errorf("to be hidden in its text: %v", hide)
+	if got := v.sup.sessions[swapSession].hide.text(varsMarker + "-replaced"); got != "[hidden: TOKEN]" {
+		t.Errorf("hidden in its text as %q", got)
 	}
 	// Again, so that a restored chat's own record is seen to keep them.
 	v, _ = restart(func() {})

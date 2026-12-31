@@ -254,13 +254,13 @@ func (r *chatRegistry) setControls(id string, state terminalproto.ACPControls) b
 // overwritten by this older read.
 func (s *chatSupervisor) followAgentControls(cs *chatSession) {
 	s.mu.Lock()
-	process, busy := cs.process, cs.changing || cs.quiet
+	process, hide, busy := cs.process, cs.hide, cs.changing || cs.quiet
 	s.mu.Unlock()
 	controls, ok := process.(liveChatControls)
 	if !ok || busy || s.registry == nil {
 		return
 	}
-	state := controls.Controls()
+	state := hide.controls(controls.Controls())
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if cs.changing || cs.quiet || !s.registry.setControls(cs.id, state) {
@@ -794,9 +794,7 @@ func (s *chatSupervisor) startQueued(q queuedChat) {
 		why = "This chat was not restored after reet restarted on the machine. " + err.Error() + " If it was removed on purpose, reconnect the chat."
 	} else {
 		handedSpec, baseEnv = withVars(handedSpec, baseEnv, vars)
-		s.mu.Lock()
-		cs.hide = vars
-		s.mu.Unlock()
+		s.hideGiven(cs, vars)
 		process, err = s.start(startCtx, acpagent.Options{
 			NativeTerminal: rec.Tool == "opencode",
 			Agent:          handedSpec, Binary: binary, Dir: dir, Home: s.opts.Home, Model: rec.Model, Effort: rec.Effort, Provider: rec.Provider, Trust: rec.Trust, Resume: rec.ACPSID,

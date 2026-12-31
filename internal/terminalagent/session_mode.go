@@ -117,9 +117,14 @@ func (a *agentSwitch) swap(ctx context.Context, requestID, sessionID string, in 
 		if err := terminalhost.CheckProjectVars(sup.opts.ProjectVars, in.Vars, in.VarNames); err != nil {
 			return terminalproto.SessionChanged{}, err
 		}
-		if _, err := sup.chatVars(spec, in.Vars, in.VarNames); err != nil {
+		vars, err := sup.chatVars(spec, in.Vars, in.VarNames)
+		if err != nil {
 			return terminalproto.SessionChanged{}, err
 		}
+		// The conversation goes with the session, so what either side was given is hidden in the chats that follow.
+		sup.mu.Lock()
+		sup.noteGivenLocked(sessionID, vars)
+		sup.mu.Unlock()
 	}
 	cs, shell, err := a.claim(ctx, sessionID, in)
 	if err != nil {

@@ -22,7 +22,7 @@ func (h *chatHost) control(ctx context.Context, session string, in terminalproto
 		return terminalproto.ACPControlResult{}, terminalhost.ErrSessionMissing
 	}
 	h.sup.mu.Lock()
-	process, state, quiet := cs.process, cs.state, cs.quiet
+	process, state, quiet, hide := cs.process, cs.state, cs.quiet, cs.hide
 	h.sup.mu.Unlock()
 	// A chat reopening after a restart is recorded as running before it has a process.
 	if quiet || state != terminalproto.Running || process == nil {
@@ -39,7 +39,7 @@ func (h *chatHost) control(ctx context.Context, session string, in terminalproto
 		// Alone, without the controls snapshot: a full model catalogue and a
 		// full command list together would not fit one frame.
 		answer.Controls.Options = []terminalproto.ACPSetting{}
-		answer.Commands = controls.Commands()
+		answer.Commands = hide.commands(controls.Commands())
 		return answer, nil
 	case "get":
 	case "set":
@@ -60,7 +60,7 @@ func (h *chatHost) control(ctx context.Context, session string, in terminalproto
 			answer.Error = "The agent did not confirm that setting. Check its current value before trying again."
 			err = nil
 		}
-		readback := controls.Controls()
+		readback := hide.controls(controls.Controls())
 		h.sup.mu.Lock()
 		cs.model = readback.Model
 		cs.effort = ""
@@ -97,7 +97,7 @@ func (h *chatHost) control(ctx context.Context, session string, in terminalproto
 			err = nil
 		}
 	}
-	answer.Controls = h.forConnection(controls.Controls())
+	answer.Controls = h.forConnection(hide.controls(controls.Controls()))
 	h.sup.mu.Lock()
 	answer.Controls.Working = answer.Controls.Working || cs.busy
 	answer.Controls.Configuring = answer.Controls.Configuring || cs.changing

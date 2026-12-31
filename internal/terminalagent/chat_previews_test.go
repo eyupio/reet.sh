@@ -36,7 +36,7 @@ func TestPreviewSnapshotsSurviveRestartAndRefuseOtherSessions(t *testing.T) {
 	source := filepath.Join(home, "shot.png")
 	data := previewPNG(t)
 	os.WriteFile(source, data, 0600)
-	ref := store.capture("session-preview0123456789", home, &acpagent.Preview{Path: source})
+	ref := store.capture("session-preview0123456789", home, &acpagent.Preview{Path: source}, nil)
 	if !ref.Valid() || ref.Reason != "" {
 		t.Fatalf("capture: %+v", ref)
 	}
@@ -54,7 +54,7 @@ func TestPreviewSnapshotsSurviveRestartAndRefuseOtherSessions(t *testing.T) {
 	}
 	cached := filepath.Join(store.dir, "session-preview0123456789", ref.ID)
 	os.WriteFile(cached, []byte("interrupted previous write"), 0600)
-	repaired := store.capture("session-preview0123456789", home, &acpagent.Preview{Data: data, Name: "shot.png"})
+	repaired := store.capture("session-preview0123456789", home, &acpagent.Preview{Data: data, Name: "shot.png"}, nil)
 	part, err = store.read("session-preview0123456789", terminalproto.ACPPreview{ID: repaired.ID})
 	if err != nil || !bytes.Equal(part.Data, data) {
 		t.Fatal("recapture did not repair corrupt snapshot", err)
@@ -74,7 +74,7 @@ func TestPreviewReadRefusesEscapesSpecialFilesAndUnsupportedBytes(t *testing.T) 
 		t.Fatal(err)
 	}
 	for _, p := range []*acpagent.Preview{{Path: filepath.Join(home, "pipe.png")}, {Path: filepath.Join(home, "escape.png")}, {Data: []byte("<svg/>")}, {Data: make([]byte, terminalproto.MaxACPPreviewBytes+1)}} {
-		ref := store.capture("session-preview0123456789", home, p)
+		ref := store.capture("session-preview0123456789", home, p, nil)
 		if ref.ID != "" || ref.Reason == "" {
 			t.Fatalf("unsafe preview: %+v", ref)
 		}

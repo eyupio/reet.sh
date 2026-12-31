@@ -45,6 +45,9 @@ func (s *Store) migrateProjectVariables() error {
 	if _, err = s.db.Exec(`CREATE INDEX IF NOT EXISTS session_variables_project ON session_variables(user_id,project_id)`); err != nil {
 		return err
 	}
+	if err = s.migrateVMVariables(); err != nil {
+		return err
+	}
 	// A controller from before this table removes and moves projects without marking what they leave.
 	_, err = s.db.Exec(`UPDATE project_variables SET removing=1 WHERE removing=0
 		AND NOT EXISTS(SELECT 1 FROM folder_projects p WHERE p.user_id=project_variables.user_id AND p.id=project_variables.project_id AND p.host=project_variables.host)`)
@@ -336,16 +339,16 @@ func (s *Store) worktreeVariables(uid int64, agent, worktree string) ([]string, 
 	return out, rows.Err()
 }
 
-// VMVariablesProjectFor is the project whose variables a VM of the machine host gets, with their names as
-// VariablesProjectFor gives them, "" for none: the one it is made for, or with projectID "" the machine's only project of the repository repo ("owner/name").
+// VMProjectFor is the project whose variables a VM of the machine host gets, "" for none: the one it is made for, or with
+// projectID "" the machine's only project of the repository repo ("owner/name").
 // A second clone whose remote has not been read yet is not counted: until it is, nothing says that it is one.
-func (s *Store) VMVariablesProjectFor(uid int64, host, projectID, repo string) (project, names string, err error) {
+func (s *Store) VMProjectFor(uid int64, host, projectID, repo string) (string, error) {
 	if projectID == "" && repo == "" {
-		return "", "", nil
+		return "", nil
 	}
 	projects, err := s.ListFolderProjectsFor(uid)
 	if err != nil {
-		return "", "", err
+		return "", err
 	}
 	id := ""
 	for _, p := range projects {
@@ -353,20 +356,36 @@ func (s *Store) VMVariablesProjectFor(uid int64, host, projectID, repo string) (
 			continue
 		}
 		if id != "" {
-			return "", "", nil // Two of one repository, whether or not both have variables.
+			return "", nil // Two of one repository, whether or not both have variables.
 		}
 		id = p.ID
+	}
+	return id, nil
+}
+
+// VMVariablesProjectFor is VMProjectFor where that project has a variable to give, with the names of those it has as
+// VariablesProjectFor gives them. Else both are "".
+func (s *Store) VMVariablesProjectFor(uid int64, host, projectID, repo string) (project, names string, err error) {
+	id, err := s.VMProjectFor(uid, host, projectID, repo)
+	if err != nil {
+		return "", "", err
 	}
 	return s.withVariables(uid, host, id)
 }
 
+// VMSourceFor is what agent, a VM, was made from: its host, and the project and repository it is on record as made for.
+// All are "" for a machine.
+func (s *Store) VMSourceFor(uid int64, agent string) (host, project, repo string, err error) {
+	err = s.db.QueryRow(`SELECT parent_id,source_project_id,source_repo FROM sync_agents WHERE user_id=? AND id=? AND parent_id<>''`, uid, agent).Scan(&host, &project, &repo)
+	if errors.Is(err, sql.ErrNoRows) {
+		err = nil
+	}
+	return host, project, repo, err
+}
+
 // VariablesOfVMFor is VMVariablesProjectFor of what agent, a VM, was made from, "" for a machine.
 func (s *Store) VariablesOfVMFor(uid int64, agent string) (project, names string, err error) {
-	var host, source, repo string
-	err = s.db.QueryRow(`SELECT parent_id,source_project_id,source_repo FROM sync_agents WHERE user_id=? AND id=?`, uid, agent).Scan(&host, &source, &repo)
-	if errors.Is(err, sql.ErrNoRows) || err == nil && host == "" {
-		return "", "", nil
-	}
+	host, source, repo, err := s.VMSourceFor(uid, agent)
 	if err != nil {
 		return "", "", err
 	}

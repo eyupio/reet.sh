@@ -55,6 +55,7 @@ func mcpSchema(read any) any {
 }
 
 const mcpServerInstructions = "reet.sh gives you this account’s skill library, its shared context and, with management scope, its Factory. " +
+	"Before starting a session or outcome, check reet_list_machines and reet_list_crew_options for supported models, efforts, saved preferences and remaining balance. Avoid exhausted choices and prefer healthy saved backups. " +
 	"Read before you change: list tools and read one record before acting on it. A refusal is a rule, not a failure to retry: " +
 	"say it in plain words and name the switch the person can turn on. A Factory refusal that names a Factory access switch means " +
 	"the person can turn that switch on under Account → MCP access, Factory access; a refusal that names a permission on one connection " +
@@ -188,6 +189,10 @@ func (s *server) hostedMCP(api http.Handler) http.Handler {
 		}
 		return srv
 	}, &mcp.StreamableHTTPOptions{Stateless: true, JSONResponse: true, MaxRequestBodyBytes: 1 << 20})
+	return s.withMCPBearer(transport)
+}
+
+func (s *server) withMCPBearer(transport http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if !s.sameOrigin(r) {
 			writeErr(w, 403, "cross-site requests are not allowed")

@@ -8,8 +8,9 @@ import {openWorkspace} from './helpers/workspace.mjs'
 const base=process.env.REET_UI_URL||'http://127.0.0.1:4173',shots=process.env.REET_UI_SCREENSHOTS||'/tmp/reet-factory-controller'
 await mkdir(shots,{recursive:true})
 const browser=await chromium.launch({headless:true,executablePath:process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH||'/usr/bin/chromium',args:['--no-sandbox']})
-const pid='a'.repeat(32),oid='e'.repeat(32),now=Date.now()
+const pid='a'.repeat(32),oid='e'.repeat(32)
 function fixture({paused=false,controls=false}={}){
+  const now=Date.now()
   const provider={id:pid,revision:1,name:'Workshop Gaffer',kind:'openai_compatible',baseUrl:'https://example.test/v1',model:'gaffer-model',enabled:!paused,isDefault:true,localOnly:false,allowStatus:false,allowSessions:true,allowCode:true,hasKey:true,createdAt:now,updatedAt:now}
   const pins={providerId:pid,providerRevision:1,model:'gaffer-model',contextRevision:1,workerRevision:1},box={automation:[]}
   const goal=(c,s,state,note)=>({...pins,id:c.slice(0,32),conversationId:c,sessionId:s,revision:3,text:'Outcome: x',state,note,maxReviews:12,usedReviews:1,expiresAt:now+20*3600000,createdAt:now-3600000,updatedAt:now-1800000,nextAt:now,lastSeq:4,inputTokens:0,outputTokens:0,usageReported:true})
@@ -128,6 +129,7 @@ try{
         await page.getByRole('button',{name:'New Factory outcome',exact:true}).first().click()
         const dialog=page.getByRole('region',{name:'New Factory outcome',exact:true})
         await dialog.getByRole('radio',{name:'Let your agent run it',exact:true}).check()
+        await expect(dialog).toContainText("through MCP or the API")
         await dialog.getByRole('combobox',{name:'Project',exact:true}).selectOption('p1')
         await dialog.getByText('Inspect full prompt').click()
         const prompt=dialog.getByRole('textbox',{name:'Prompt for your agent',exact:true})

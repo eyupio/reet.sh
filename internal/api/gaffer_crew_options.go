@@ -3,10 +3,12 @@ package api
 import (
 	"cmp"
 	"errors"
+	"maps"
 	"net/http"
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/eyupio/reet.sh/internal/gaffer"
 	"github.com/eyupio/reet.sh/internal/store"
@@ -70,17 +72,18 @@ func (s *server) crewOptions(uid int64, projectID string) (options []crewOption,
 	if err != nil {
 		return nil, nil, "", err
 	}
-	savedTiers = []string{}
+	options, note, err = s.crewOptionsOn(uid, project.Host)
+	return options, savedCrewTiers(crew), note, err
+}
+
+func savedCrewTiers(crew store.GafferCrew) []string {
+	savedTiers := []string{}
 	for _, tier := range []string{"light", "standard", "heavy"} {
 		if crew.Tier(tier).Tool != "" {
 			savedTiers = append(savedTiers, tier)
 		}
 	}
-	options, note, err = s.crewOptionsOn(uid, project.Host)
-	if err != nil {
-		return nil, nil, "", err
-	}
-	return options, savedTiers, note, nil
+	return savedTiers
 }
 
 // crewOptionsOn is crewOptions for one machine, or one microVM.
@@ -339,10 +342,52 @@ const crewNoSignInNote = "sign_in_not_found means the machine read the places th
 
 // mcpCrewOptions is the crew options as an MCP client reads them. With agent
 // it is that one agent's, with every model the list holds as a page of items.
-func (s *server) mcpCrewOptions(uid int64, projectID, agent string, args map[string]any) (map[string]any, error) {
-	options, saved, note, err := s.crewOptions(uid, projectID)
+func (s *server) mcpCrewOptions(access mcpAccess, projectID, agent string, args map[string]any) (map[string]any, error) {
+	uid := access.User.ID
+	machine, _ := args["machine"].(string)
+	if (machine == "") == (projectID == "") {
+		return nil, errors.New("Name exactly one of project_id or machine.")
+	}
+	var project store.FolderProject
+	if projectID != "" {
+		var err error
+		project, err = s.st.FolderProjectFor(uid, projectID)
+		if err != nil {
+			return nil, errCrewProject
+		}
+		machine = project.Host
+	} else {
+		machines, err := s.st.SyncAgentsToStartOnFor(uid)
+		if err != nil {
+			return nil, err
+		}
+		if !slices.ContainsFunc(machines, func(m store.SyncAgent) bool { return m.ID == machine && m.ParentID == "" }) {
+			return nil, errors.New("Use a machine id from reet_list_machines.")
+		}
+	}
+	options, note, err := s.crewOptionsOn(uid, machine)
 	if err != nil {
 		return nil, err
+	}
+	crew, err := s.st.GafferCrewFor(uid)
+	if err != nil {
+		return nil, err
+	}
+	meta := map[string]any{"machine": machine, "saved_tiers": savedCrewTiers(crew), "note": note}
+	var accounts []terminalproto.AgentAccount
+	below := cmp.Or(crew.BalanceBelow, gaffer.DefaultBalanceBelow)
+	now := time.Now()
+	if access.canWrite() {
+		kept, _, err := s.st.MachineAccountsFor(uid, machine)
+		if err != nil {
+			return nil, err
+		}
+		accounts = kept.Accounts
+		prefs, err := s.crewPreferences(uid, project, crew)
+		if err != nil {
+			return nil, err
+		}
+		meta["preferences"], meta["balance_below"] = prefs, below
 	}
 	agents, tools := []map[string]any{}, []string{}
 	anyNoSignIn := false
@@ -352,6 +397,9 @@ func (s *server) mcpCrewOptions(uid int64, projectID, agent string, args map[str
 			continue
 		}
 		row := map[string]any{"tool": o.Tool, "name": o.Name, "models_listed": o.ModelsListed, "models_partial": o.ModelsPartial, "efforts": o.Efforts, "efforts_listed": o.EffortsListed}
+		if access.canWrite() {
+			row["balance"] = gaffer.RemainingBalance(accounts, o.Tool, "", below, now)
+		}
 		if o.SignInNotFound {
 			row["sign_in_not_found"], anyNoSignIn = true, true
 		}
@@ -359,16 +407,26 @@ func (s *server) mcpCrewOptions(uid int64, projectID, agent string, args map[str
 			items := []any{}
 			for _, m := range o.ordered {
 				item := map[string]any{"model": m}
+				if access.canWrite() {
+					item["balance"] = gaffer.RemainingBalance(accounts, o.Tool, m, below, now)
+				}
 				if own, differs := o.ownEfforts(m); differs {
 					item["efforts"] = own
 				}
 				items = append(items, item)
 			}
-			row["note"] = note
+			maps.Copy(row, meta)
 			if o.SignInNotFound {
 				row["note"] = strings.TrimSpace(note + " " + crewNoSignInNote)
 			}
 			return mcpPage(items, args, row)
+		}
+		if access.canWrite() {
+			balances := map[string]gaffer.PlanBalance{}
+			for _, model := range o.Models {
+				balances[model] = gaffer.RemainingBalance(accounts, o.Tool, model, below, now)
+			}
+			row["model_balances"] = balances
 		}
 		row["models"], row["more_models"] = o.Models, o.MoreModels
 		if len(o.ModelEfforts) > 0 {
@@ -382,7 +440,8 @@ func (s *server) mcpCrewOptions(uid int64, projectID, agent string, args map[str
 	if anyNoSignIn {
 		note = strings.TrimSpace(note + " " + crewNoSignInNote)
 	}
-	return map[string]any{"agents": agents, "saved_tiers": saved, "note": note}, nil
+	meta["agents"], meta["note"] = agents, note
+	return meta, nil
 }
 
 // gafferCrewOptions is the crew options for the outside-agent prompt.
@@ -398,4 +457,34 @@ func (s *server) gafferCrewOptions(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Cache-Control", "no-store")
 	writeJSON(w, 200, map[string]any{"agents": options, "savedTiers": saved, "note": note})
+}
+
+// Project paths, starter prompts, billing sources and account identities
+// stay on the controller. Only send choices relevant to scheduling.
+func (s *server) crewPreferences(uid int64, project store.FolderProject, crew store.GafferCrew) (map[string]any, error) {
+	p, err := s.st.ProfileFor(uid)
+	if err != nil {
+		return nil, err
+	}
+	f, err := s.st.ModelFavouritesFor(uid)
+	if err != nil {
+		return nil, err
+	}
+	tiers := map[string][]store.GafferStageAgent{}
+	for _, name := range savedCrewTiers(crew) {
+		t := crew.Tier(name)
+		choices := []store.GafferStageAgent{{Tool: t.Tool, Model: t.Model, Effort: t.Effort}}
+		for _, b := range store.Spares(t.Backup, t.More) {
+			choices = append(choices, store.GafferStageAgent{Tool: b.Tool, Model: b.Model, Effort: b.Effort})
+		}
+		tiers[name] = choices
+	}
+	out := map[string]any{
+		"session":    store.GafferStageAgent{Tool: p.DefaultTool, Model: p.DefaultModel, Effort: p.DefaultEffort},
+		"favourites": f.Favourites, "efforts": f.Efforts, "tiers": tiers,
+	}
+	if project.ID != "" {
+		out["project"] = store.GafferStageAgent{Tool: project.DefaultTool, Model: project.DefaultModel, Effort: project.DefaultEffort}
+	}
+	return out, nil
 }

@@ -155,6 +155,9 @@ func (s *server) registerMCPRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/v2/mcp/test", s.mcpManagement(s.mcpTest))
 	s.mcpAPI = mux
 	mux.Handle("/mcp", s.hostedMCP(mux))
+	control := s.withMCPBearer(s.controlAPI(mux))
+	mux.Handle("GET /mcp/v1/tools", control)
+	mux.Handle("POST /mcp/v1/tools/{name}", control)
 	mux.HandleFunc("GET /api/v2/mcp/browser/tools", s.mcpManagement(s.mcpBrowserTools))
 	mux.HandleFunc("POST /api/v2/mcp/browser/call", s.mcpManagement(func(w http.ResponseWriter, r *http.Request) { s.mcpBrowserCall(w, r, mux) }))
 	s.registerMCPOAuth(mux)

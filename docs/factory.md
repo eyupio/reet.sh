@@ -370,7 +370,8 @@ Wire the handler and reuse the report's read permission.
 Instead of Gaffer, an agent outside reet can decide when each stage is done. It is the outcome's **controller**. The work
 still runs on your machines with your crew; the controller does none of it. It starts the outcome, reads each stage as
 it stops, then moves the pipeline on with a handover, sends it back with a reason or tells the working agent. Gaffer's
-model is not called for that outcome.
+model is not called for that outcome. The agent can connect over MCP or use the
+[JSON API for external harnesses](mcp.md#json-api-for-external-harnesses).
 
 To set it up:
 

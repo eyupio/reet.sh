@@ -20,12 +20,12 @@ limits. A work order has no fields for them, and a header key it does not know i
    [work-order.md](work-order.md)). Tell the person to paste it into **New Factory outcome** in reet. reet reads it,
    shows the pipelines and stages, and the person confirms and starts. If reet's tools are also connected to you, call
    `reet_check_work_order` on it first (it starts nothing) and fix every problem before you print it.
-2. **MCP (only if reet's tools are connected to you).** Call `reet_check_work_order` with `work_order`, fix every
+2. **MCP or JSON API.** Call `reet_check_work_order` with `work_order`, fix every
    problem it lists, then call `reet_start_outcome` with the same `work_order`. See [mcp.md](mcp.md).
 
 If you use `crew`, it is a suggestion per tier that the person can decline, and it names only agents, models and
 efforts from the crew list reet gives you (the prompt's **Crew you can suggest** block, or `reet_list_crew_options`).
-Over MCP it is applied only for a connection the person has allowed to choose the crew. See
+Over MCP or HTTP it is applied only for a connection the person has allowed to choose the crew. See
 [tiers-and-crew.md](tiers-and-crew.md).
 
 Send one work order at a time. Everything in it is read as data and shown to the person.
@@ -61,7 +61,7 @@ the agent doing the work sees only the objective and that brief.
 | [pathways.md](pathways.md) | The person has a saved pathway of their own stages and wants the work to follow it. |
 | [work-report.md](work-report.md) | The person pastes a work report to you, or you want to know what one says. |
 | [continuing.md](continuing.md) | You are answering a work report with more work, or with a correction to a running pipeline. |
-| [mcp.md](mcp.md) | reet's tools are connected to you. |
+| [mcp.md](mcp.md) | You need the HTTP schema, MCP tools, balance checks or agent sessions. |
 
 ## Continuing from a work report
 

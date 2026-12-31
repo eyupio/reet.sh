@@ -245,6 +245,15 @@ func (s *server) fenceRefusal() error {
 // private-connection upgrade, are not writes; /quick saves only through its
 // POST. /mcp carries every tool call as a POST and is checked per tool.
 func fenceWrite(r *http.Request) bool {
+	// JSON tool calls also use POST for reads. Keep every write behind
+	// the outer gate, including session starts, which have no Factory gate.
+	if name, ok := strings.CutPrefix(r.URL.Path, "/mcp/v1/tools/"); ok && r.Method == http.MethodPost && controlTool(name) {
+		for _, tool := range mcpToolDefinitions {
+			if tool.Name == name {
+				return !tool.Annotations.ReadOnlyHint
+			}
+		}
+	}
 	if r.URL.Path == "/mcp" {
 		return false
 	}

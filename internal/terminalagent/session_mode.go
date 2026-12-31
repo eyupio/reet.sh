@@ -113,7 +113,7 @@ func (a *agentSwitch) swap(ctx context.Context, requestID, sessionID string, in 
 	}
 	sup := a.chats.sup
 	// Whichever side a swap leaves running gets the variables, so both could be given them, or nothing is stopped.
-	if spec, ok := acpagent.Lookup(in.Tool); ok && in.Vars != "" {
+	if spec, ok := acpagent.Lookup(in.Tool); ok {
 		if err := terminalhost.CheckProjectVars(sup.opts.ProjectVars, in.Vars, in.VarNames); err != nil {
 			return terminalproto.SessionChanged{}, err
 		}

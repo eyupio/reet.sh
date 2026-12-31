@@ -45,6 +45,25 @@ type record struct {
 	EgressStart uint64 `json:"egressStart,omitempty"`
 	// Fakes are the stand-ins a fenced start handed, by name, so the next one hands the same. Never a real value.
 	Fakes map[string]string `json:"fakes,omitempty"`
+	// Project is the project the VM was made for, and VarNames the variables of it that this run was handed, joined by
+	// commas. Never a value. TakesVars is the disk's mark, made with it: see StartOptions. An older reet reads the record
+	// all the same and writes it without the three, so its VM is then refused variables.
+	Project   string `json:"project,omitempty"`
+	VarNames  string `json:"varNames,omitempty"`
+	TakesVars bool   `json:"takesVars,omitempty"`
+}
+
+// VarsOf is the project that the VM name was made for and the names of the variables it was last started with, or
+// nothing for a VM that is not there.
+func (h *Host) VarsOf(name string) (project, varNames string, err error) {
+	r, err := h.read(name)
+	if errors.Is(err, os.ErrNotExist) {
+		return "", "", nil
+	}
+	if err != nil {
+		return "", "", unreadable(filepath.Join(h.Dir, name))
+	}
+	return r.Project, r.VarNames, nil
 }
 
 // Fakes are the stand-ins name's last fenced start handed, by key name, or none.
@@ -357,6 +376,9 @@ func (h *Host) StartWith(name string, o StartOptions) (VM, error) {
 		if o.Fence != nil && !o.Fenceable {
 			return VM{}, ErrTemplateNotFenceable
 		}
+		if o.VarNames != "" && !o.TakesVars {
+			return VM{}, ErrTemplateNoVars
+		}
 		// qemu-img would make the smaller disk without a word, and the guest
 		// would find its filesystem cut short.
 		if needs := virtualGiB(base); needs > limits.DiskGiB {
@@ -398,6 +420,15 @@ func (h *Host) StartWith(name string, o StartOptions) (VM, error) {
 		base, o.Fenceable = earlier.Base, earlier.Fenceable
 		if o.Fence != nil && !o.Fenceable {
 			return VM{}, ErrNotFenceable
+		}
+		// A VM belongs to the project it was made for. One with none on record was made before that had variables.
+		if o.Project == "" {
+			o.Project = earlier.Project
+		} else if earlier.Project != "" && o.Project != earlier.Project {
+			return VM{}, ErrOtherProject
+		}
+		if o.TakesVars = earlier.TakesVars; o.VarNames != "" && !o.TakesVars {
+			return VM{}, ErrNoVars
 		}
 		// A QEMU left without its proxy is not running, and must not share the disk with the next.
 		if err := h.stop(earlier, 0); err != nil {
@@ -620,7 +651,8 @@ func (h *Host) boot(name, dir, disk, base string, limits Limits, o StartOptions,
 		go func() { cmd.Wait(); close(exited) }()
 		return cmd, exited, nil
 	}
-	r := record{Name: name, Base: base, Fenced: o.Fence != nil, Fenceable: o.Fenceable}
+	r := record{Name: name, Base: base, Fenced: o.Fence != nil, Fenceable: o.Fenceable,
+		Project: o.Project, VarNames: o.VarNames, TakesVars: o.TakesVars}
 	var helper *exec.Cmd
 	var passtExited, egressExited chan struct{}
 	var ends [2]*os.File // a fenced QEMU gets no file 3

@@ -18,6 +18,7 @@ func (h *Host) List() ([]VM, error)                           { return nil, nil 
 func (h *Host) Running(string) (int, error)                   { return 0, nil }
 func (h *Host) Stuck(string) bool                             { return false }
 func (h *Host) Fakes(string) map[string]string                { return nil }
+func (h *Host) VarsOf(string) (string, string, error)         { return "", "", nil }
 func (h *Host) Stop(string, time.Duration) error              { return errNotLinux }
 func (h *Host) StopAll(time.Duration) (int, error)            { return 0, nil }
 func (h *Host) Destroy(string) error                          { return errNotLinux }

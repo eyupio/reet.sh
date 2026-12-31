@@ -33,6 +33,9 @@ const (
 	// which is memory. GuestPort is the guest's end of its channel.
 	SignInsFile = "/run/reet/signins.json"
 	GuestPort   = "/dev/virtio-ports/reet.0"
+	// ProjectVarsName holds, joined by commas, the names among those handed that are the variables of the VM's project.
+	// It is reet's own, and no session sees it.
+	ProjectVarsName = "REET_PROJECT_VARS"
 	// What a guest sends is no more than a short line, and what a host
 	// sends no more than every value at its largest, wrapped.
 	guestLine = 256

@@ -82,7 +82,7 @@ func (s *chatPreviewStore) capture(session, dir string, p *acpagent.Preview, hid
 		ref.Reason = "too_large"
 		return ref
 	}
-	if hide.in(string(data)) {
+	if hide != nil && hide.in(string(data)) {
 		// The person's browser would be sent the file as it is, text inside it too.
 		return ref
 	}

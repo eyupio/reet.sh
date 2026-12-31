@@ -505,18 +505,18 @@ func TestChatHostEndKeepsItsReceipt(t *testing.T) {
 
 func TestWireEventTrimsAndValidates(t *testing.T) {
 	event := acpagent.Event{Kind: "permission", PermissionID: "permission-0123456789", Title: "write", Diff: string(make([]byte, 12000)), Asked: time.Now()}
-	wire, ok := wireEvent(event)
+	wire, ok := wireEvent(event, nil)
 	if !ok || wire.Asked != event.Asked || !wire.Truncated || wire.Kind != "permission" || wire.Diff != "" {
 		t.Fatalf("oversize card: %+v %v", wire, ok)
 	}
 	event.Diff = "x"
-	wire, ok = wireEvent(event)
+	wire, ok = wireEvent(event, nil)
 	if !ok || wire.Kind != "permission" || wire.PermissionID != "permission-0123456789" {
 		t.Fatalf("wire %+v %v", wire, ok)
 	}
 	// A cut path names a different file than the one asked for, so the card cannot be allowed.
 	event.Path = "/" + strings.Repeat("p", 2<<10)
-	wire, ok = wireEvent(event)
+	wire, ok = wireEvent(event, nil)
 	if !ok || !wire.Truncated || len(wire.Path) != 1<<10 {
 		t.Fatalf("cut path: truncated=%v path bytes=%d ok=%v", wire.Truncated, len(wire.Path), ok)
 	}
@@ -528,7 +528,7 @@ func TestWireEventTrimsAndValidates(t *testing.T) {
 func TestWireEventLongCommandTitleStaysApprovable(t *testing.T) {
 	command := "cd /root/reet && git diff HEAD -- web/src/lib/launch/LaunchBar.svelte | grep -n \"^@@\\|trust\\|locked = \" | head -60 && echo '=== START ===' && git diff HEAD -- web/src/lib/home/StartSessionDialog.svelte"
 	event := acpagent.Event{Kind: "permission", PermissionID: "permission-0123456789", ToolKind: "execute", Title: command, Command: command, Text: "the workspace"}
-	wire, ok := wireEvent(event)
+	wire, ok := wireEvent(event, nil)
 	if !ok || wire.Truncated || wire.Command != command {
 		t.Fatalf("long title made the card unapprovable: %+v %v", wire, ok)
 	}

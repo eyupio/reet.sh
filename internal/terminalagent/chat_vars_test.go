@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io/fs"
 	"log"
 	"net/http"
@@ -686,5 +687,212 @@ func TestASwitchThatARestartSettlesTellsNoOldValue(t *testing.T) {
 	}
 	if !slices.ContainsFunc(out.events("notice"), func(e terminalproto.ACPEvent) bool { return strings.Contains(e.Text, "earlier conversation") }) {
 		t.Errorf("the notices are %+v", out.events("notice"))
+	}
+}
+
+// continuing is a machine whose chats replay what was told of the first value, and which can be restarted.
+type continuing struct {
+	*varsChats
+	out *sent
+}
+
+func newContinuing(t *testing.T) *continuing {
+	c := &continuing{varsChats: newVarsChats(t)}
+	c.attach(t)
+	return c
+}
+
+func (c *continuing) attach(t *testing.T) {
+	c.out = &sent{}
+	c.chatHost = c.sup.attach(t.Context(), 1, c.out.send, true, true)
+	c.sup.start = func(ctx context.Context, opts acpagent.Options) (chatProcess, error) {
+		if opts.Resume != "" {
+			opts.OnEvent(acpagent.Event{Kind: "agent", MessageID: "message-1", Text: "the token was " + routedValue})
+		}
+		opts.OnReady()
+		opts.OnEvent(acpagent.Event{Kind: "status", State: "idle"})
+		return c.varsChats.start(ctx, opts)
+	}
+}
+
+func (c *continuing) restart(t *testing.T) {
+	c.sup.Close()
+	sup := newChatSupervisor(t.Context(), terminalhost.ManagerOptions{Home: c.home, Layout: terminalhost.Layout{Dir: c.layout}, ProjectVars: c.sup.opts.ProjectVars})
+	t.Cleanup(sup.Close)
+	sup.lookPath = c.sup.lookPath
+	c.sup = sup
+	c.attach(t)
+}
+
+// chat opens a session and ends it again, and is what the controller was sent of the conversation it continues.
+func (c *continuing) chat(t *testing.T, session, continues string, vars bool) (text string, told bool) {
+	t.Helper()
+	in := c.create()
+	in.ResumeACP = continues
+	if !vars {
+		in.Vars, in.VarNames = "", ""
+	}
+	c.out.mu.Lock()
+	c.out.msgs = nil
+	c.out.mu.Unlock()
+	if _, err := c.open("request-"+session, session, in, true); err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range c.out.events("agent") {
+		text += e.Text
+	}
+	notices := c.out.events("notice")
+	told = len(notices) == 1 && strings.Contains(notices[0].Text, "earlier conversation")
+	if len(c.out.events("status")) == 0 {
+		t.Error("the chat was never said to be idle")
+	}
+	if _, err := c.end(session); err != nil {
+		t.Fatal(err)
+	}
+	return text, told
+}
+
+func TestAContinuedConversationTellsNoOldValue(t *testing.T) {
+	const (
+		conversation = "ses_fake000000000000000000000001" // what a fakeChat says it is
+		raw          = "the token was " + routedValue
+		hidden       = "the token was [hidden: TOKEN]"
+		record       = "sessions-without-variables.json"
+	)
+	replace := func(t *testing.T, c *continuing) { putVar(t, c.store, "TOKEN", varsMarker+"-replaced") }
+	terminal := func(t *testing.T, c *continuing, change func(*terminalproto.Create)) {
+		in := terminalproto.Create{Title: "Chat", Cols: 100, Rows: 30, Tool: "opencode", Dir: c.home, Vars: varsProject, VarNames: "TOKEN"}
+		change(&in)
+		if _, err := c.sup.createTerminal(t.Context(), newFakeShells(), "request-terminal-1", "session-terminal-01", in); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, tc := range []struct {
+		name   string
+		before func(*testing.T, *continuing)
+		want   string // "" for left out, and said so
+	}{
+		{"started with it, and replaced", func(t *testing.T, c *continuing) {
+			c.chat(t, "session-first-00001", "", true)
+			replace(t, c)
+		}, hidden},
+		{"and continued twice", func(t *testing.T, c *continuing) {
+			c.chat(t, "session-first-00001", "", true)
+			replace(t, c)
+			c.chat(t, "session-second-0001", conversation, true)
+			c.chat(t, "session-third-00001", conversation, false)
+		}, hidden},
+		{"begun elsewhere", func(*testing.T, *continuing) {}, ""},
+		{"started with it, before a restart", func(t *testing.T, c *continuing) {
+			c.chat(t, "session-first-00001", "", true)
+			replace(t, c)
+			c.restart(t)
+		}, ""},
+		{"started with none, before a restart", func(t *testing.T, c *continuing) {
+			c.chat(t, "session-first-00001", "", false)
+			replace(t, c)
+			c.restart(t)
+		}, raw},
+		{"with none, twice, before restarts", func(t *testing.T, c *continuing) {
+			c.chat(t, "session-first-00001", "", false)
+			c.restart(t)
+			c.chat(t, "session-second-0001", conversation, false)
+			replace(t, c)
+			c.restart(t)
+		}, raw},
+		{"with none before the machine had any", func(t *testing.T, c *continuing) {
+			c.sup.opts.ProjectVars = projectvars.Store{Dir: filepath.Join(t.TempDir(), "project-variables")}
+			c.chat(t, "session-first-00001", "", false)
+			c.sup.opts.ProjectVars = c.store
+			replace(t, c)
+			c.restart(t)
+		}, raw},
+		{"with none and then with it, before a restart", func(t *testing.T, c *continuing) {
+			c.chat(t, "session-first-00001", "", false)
+			c.chat(t, "session-second-0001", conversation, true)
+			replace(t, c)
+			c.restart(t)
+		}, ""},
+		{"with it and then with none, before a restart", func(t *testing.T, c *continuing) {
+			c.chat(t, "session-first-00001", "", true)
+			c.chat(t, "session-second-0001", conversation, false)
+			replace(t, c)
+			c.restart(t)
+		}, ""},
+		{"with none, and a terminal there was given it", func(t *testing.T, c *continuing) {
+			c.chat(t, "session-first-00001", "", false)
+			terminal(t, c, func(in *terminalproto.Create) { in.Resume = true })
+			replace(t, c)
+		}, hidden},
+		{"with none, and a terminal there was given it, before a restart", func(t *testing.T, c *continuing) {
+			c.chat(t, "session-first-00001", "", false)
+			terminal(t, c, func(in *terminalproto.Create) { in.Resume = true })
+			replace(t, c)
+			c.restart(t)
+		}, ""},
+		{"with none, and a terminal opened it with it, before a restart", func(t *testing.T, c *continuing) {
+			c.chat(t, "session-first-00001", "", false)
+			terminal(t, c, func(in *terminalproto.Create) { in.Dir, in.LaunchSession = t.TempDir(), conversation })
+			replace(t, c)
+			c.restart(t)
+		}, ""},
+		{"with none, and the record is damaged", func(t *testing.T, c *continuing) {
+			c.chat(t, "session-first-00001", "", false)
+			if err := os.WriteFile(filepath.Join(c.layout, record), []byte(`{"version":1,"started":[{`), 0600); err != nil {
+				t.Fatal(err)
+			}
+			c.restart(t)
+		}, ""},
+		{"with none, and the record is lost", func(t *testing.T, c *continuing) {
+			c.chat(t, "session-first-00001", "", false)
+			if err := os.Remove(filepath.Join(c.layout, record)); err != nil {
+				t.Fatal(err)
+			}
+			c.restart(t)
+		}, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c := newContinuing(t)
+			tc.before(t, c)
+			if text, told := c.chat(t, "session-last-000001", conversation, true); text != tc.want || told != (tc.want == "") {
+				t.Errorf("sent %q, want %q; said to be left out: %v", text, tc.want, told)
+			}
+			noValueIn(t, c.home, c.layout)
+		})
+	}
+}
+
+// A terminal started with none is known as one after a restart too, and the switch brings its conversation.
+func TestASwitchAfterARestartBringsAConversationWithoutVars(t *testing.T) {
+	c := newContinuing(t)
+	shells := newFakeShells()
+	in := terminalproto.Create{Title: "Chat", Cols: 100, Rows: 30, Tool: "opencode"}
+	if _, err := c.sup.createTerminal(t.Context(), shells, "request-vars-000001", swapSession, in); err != nil {
+		t.Fatal(err)
+	}
+	c.restart(t)
+	if _, err := (&agentSwitch{chats: c.chatHost, shells: shells}).swap(t.Context(), "request-swap-000001", swapSession, toChat(c.home)); err != nil {
+		t.Fatal(err)
+	}
+	if len(c.out.events("agent")) != 1 || len(c.out.events("notice")) != 0 {
+		t.Errorf("sent %+v, with the notices %+v", c.out.events("agent"), c.out.events("notice"))
+	}
+}
+
+func TestTheRecordOfSessionsWithoutVars(t *testing.T) {
+	dir := t.TempDir()
+	w := openWithoutVars(dir)
+	for i := range maxWithoutVars + 10 {
+		w.add(startedWithout{Session: fmt.Sprint("session-", i), Conversation: fmt.Sprint("opencode ses_", i)})
+	}
+	if again := openWithoutVars(dir); len(again.Started) != maxWithoutVars || again.has("session-9", "") || !again.has("session-10", "") || !again.has("", "opencode ses_509") || again.has("", "") {
+		t.Errorf("%d are kept", len(again.Started))
+	}
+	// A disk that takes no new record must not leave the old one to be read.
+	if err := os.Mkdir(filepath.Join(dir, "sessions-without-variables.json.tmp"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.drop("session-20", "", ""); err != nil || openWithoutVars(dir).has("session-20", "") {
+		t.Error("one that is given variables is still in the record:", err)
 	}
 }

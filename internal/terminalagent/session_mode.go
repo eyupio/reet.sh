@@ -222,17 +222,8 @@ func (a *agentSwitch) swap(ctx context.Context, requestID, sessionID string, in 
 		sup.dropSwapRecord(sessionID)
 		return terminalproto.SessionChanged{}, errAgentStillRunning
 	}
-	leaveOut := sup.mayTellOldValues(sessionID)
-	changed, err := a.startChat(requestID, sessionID, title, in, in.Trust, leaveOut)
+	changed, err := a.startChat(requestID, sessionID, title, in, in.Trust, false)
 	if err == nil {
-		if leaveOut {
-			sup.mu.Lock()
-			opened := sup.sessions[sessionID]
-			sup.mu.Unlock()
-			if opened != nil {
-				sup.publish(opened, acpagent.Event{Kind: "notice", Text: historyLeftOut})
-			}
-		}
 		return changed, nil
 	}
 	cols, rows := in.Cols, in.Rows
@@ -395,8 +386,7 @@ func (a *agentSwitch) chatTrusted(in terminalproto.SessionMode) error {
 
 // startChat opens the chat a switch to chat asks for. It works in the folder
 // the session already has and names no worktree, so it resolves no base.
-// A rollback sets dropReplay: the controller already holds the transcript. So does a conversation that may hold values
-// which cannot be hidden.
+// A rollback sets dropReplay: the controller already holds the transcript.
 func (a *agentSwitch) startChat(requestID, sessionID, title string, in terminalproto.SessionMode, trust, dropReplay bool) (terminalproto.SessionChanged, error) {
 	return a.chats.openChat(requestID, sessionID, terminalproto.Create{
 		Title: title, Cols: in.Cols, Rows: in.Rows, Tool: in.Tool, Dir: in.Dir, Model: in.Model, Effort: in.Effort, Provider: in.Provider, Yolo: in.Yolo,

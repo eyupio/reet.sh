@@ -773,7 +773,8 @@ func (s *chatSupervisor) startQueued(q queuedChat) {
 	// that cannot be hidden.
 	fromTUI := rec.Swapping == terminalproto.SessionModeChat
 	var restored atomic.Bool
-	leaveOut := fromTUI && s.mayTellOldValues(rec.ID)
+	known := !s.mayTellOldValues(rec.ID, rec.Tool, rec.ACPSID)
+	leaveOut := fromTUI && !known
 	restored.Store(fromTUI && !leaveOut)
 	if fromTUI {
 		// The controller adopts the row as a chat when told before the replay
@@ -792,6 +793,9 @@ func (s *chatSupervisor) startQueued(q queuedChat) {
 	// start: the controller, which knows what the project has now, names them again when it is reconnected.
 	vars, err := s.chatVars(spec, rec.Vars, rec.VarNames)
 	var process chatProcess
+	if err == nil {
+		err = s.willGive(cs, vars)
+	}
 	if err != nil {
 		why = "This chat was not restored after reet restarted on the machine. " + err.Error() + " If it was removed on purpose, reconnect the chat."
 	} else {
@@ -859,6 +863,7 @@ func (s *chatSupervisor) startQueued(q queuedChat) {
 
 	s.registry.remember(chatRecord{ID: rec.ID, Title: rec.Title, Tool: rec.Tool, Dir: rec.Dir,
 		Model: rec.Model, Effort: rec.Effort, Provider: rec.Provider, Mode: rec.Mode, Yolo: yolo, Trust: rec.Trust, ACPSID: acpID, WorktreePath: rec.WorktreePath, WorktreeRepo: rec.WorktreeRepo, Vars: rec.Vars, VarNames: rec.VarNames})
+	s.conversationOpened(cs, known)
 	s.announceRunning(cs)
 	notice := "This chat was restored after reet restarted on the machine. A reply that was still running then was stopped."
 	if fromTUI {

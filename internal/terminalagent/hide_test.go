@@ -137,7 +137,7 @@ func TestHideEveryTextOfAnEvent(t *testing.T) {
 			out := append(h.event(e), h.release()...)
 			if words[path] {
 				for _, e := range out {
-					if wire, ok := wireEvent(e); ok && strings.Contains(shown(t, wire), varsMarker) {
+					if wire, ok := wireEvent(e, nil); ok && strings.Contains(shown(t, wire), varsMarker) {
 						t.Errorf("%s in %s is sent: %s", path, kind, shown(t, wire))
 					}
 				}
@@ -157,7 +157,7 @@ func TestHideEveryTextOfAnEvent(t *testing.T) {
 	if count < 30 {
 		t.Errorf("looked at only %d fields", count)
 	}
-	if wire, ok := wireEvent(acpagent.Event{Kind: "preview", MessageID: "message-1", Preview: &acpagent.Preview{Path: routedValue}}); ok && strings.Contains(shown(t, wire), varsMarker) {
+	if wire, ok := wireEvent(acpagent.Event{Kind: "preview", MessageID: "message-1", Preview: &acpagent.Preview{Path: routedValue}}, nil); ok && strings.Contains(shown(t, wire), varsMarker) {
 		t.Errorf("a preview's path is sent: %+v", wire)
 	}
 }
@@ -403,7 +403,7 @@ func TestHideNothingInAChatWithoutValues(t *testing.T) {
 			t.Fatal("it has a hider")
 		}
 		sup.publish(cs, event)
-		if want, _ := wireEvent(event); len(out.msgs) != 1 || shown(t, out.events("agent")[0]) != shown(t, want) {
+		if want, _ := wireEvent(event, nil); len(out.msgs) != 1 || shown(t, out.events("agent")[0]) != shown(t, want) {
 			t.Errorf("sent %+v", out.msgs)
 		}
 	}
@@ -438,7 +438,7 @@ func TestHideFailsClosed(t *testing.T) {
 		for _, got := range out {
 			notice = notice || got.Kind == "notice" && strings.HasPrefix(got.Text, "reet left out part of this chat")
 			end = end || got.Kind == e.Kind && got.State == e.State && got.PermissionID == e.PermissionID
-			if wire, ok := wireEvent(got); !ok {
+			if wire, ok := wireEvent(got, nil); !ok {
 				t.Errorf("%s: not sent: %+v", e.Kind, got)
 			} else if strings.Contains(shown(t, wire), varsMarker) {
 				t.Errorf("%s: the value was sent", e.Kind)
@@ -622,12 +622,16 @@ func TestHideKeepsAnApprovalTrue(t *testing.T) {
 func TestHideLeavesACompleteTextThatOnlyStartsAValue(t *testing.T) {
 	h := hiding("https://api.example.com/v1")
 	const text = "See https://api.example.com"
-	e := acpagent.Event{Kind: "tool", ToolCallID: "call-1", ToolKind: "execute", Status: "completed", Title: text, Text: text, Command: text, Path: text}
+	e := acpagent.Event{Kind: "tool", ToolCallID: "call-1", ToolKind: "execute", Status: "completed", Title: text, Command: text, Path: text}
 	if got := h.event(e); len(got) != 1 || shown(t, got[0]) != shown(t, e) {
 		t.Errorf("sent %s", shown(t, got))
 	}
 	if got := h.event(acpagent.Event{Kind: "status", State: "error", Detail: text}); got[0].Detail != text {
 		t.Errorf("a status: %q", got[0].Detail)
+	}
+	// A tool's output may have broken off there.
+	if got := h.event(acpagent.Event{Kind: "tool", ToolCallID: "call-1", ToolKind: "execute", Status: "failed", Text: text}); got[0].Text != "See [hidden: start of TOKEN]" {
+		t.Errorf("a tool's output: %q", got[0].Text)
 	}
 	// A thought ends with an event of its own, which may say nothing more.
 	thought := acpagent.Event{Kind: "tool", ToolCallID: "thought-1", ToolKind: "think", Title: "Thinking", Status: "in_progress", Text: text}
@@ -865,6 +869,26 @@ func TestHideCoversEveryPlaceThatTellsWhatAnAgentSaid(t *testing.T) {
 	for name := range known {
 		if !found[name] {
 			t.Errorf("%s is listed and tells nothing", name)
+		}
+	}
+}
+
+func TestHideCutsNoOrdinaryText(t *testing.T) {
+	text := strings.Repeat("x", 3000) + "[hidden: " + strings.Repeat("y", 9000)
+	near := strings.Repeat("x", 8<<10-20) + "[hidden: " + strings.Repeat("y", 200)
+	for name, c := range map[string]struct {
+		vars []projectvars.Variable
+		text string
+		want int
+	}{
+		"no variables":             {nil, text, 8 << 10},
+		"no variables, at the cut": {nil, near, 8 << 10},
+		"far from the cut":         {[]projectvars.Variable{token(routedValue)}, text, 8 << 10},
+	} {
+		sup, cs, _, out := hidingChat(t, c.vars...)
+		sup.publish(cs, acpagent.Event{Kind: "user", Text: c.text})
+		if got := out.events("user"); len(got) != 1 || len(got[0].Text) != c.want {
+			t.Errorf("%s: %d bytes are kept, want %d", name, len(got[0].Text), c.want)
 		}
 	}
 }

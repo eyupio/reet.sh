@@ -135,11 +135,13 @@ type chatSupervisor struct {
 	// change to it so an observer can tell that a listing raced a swap.
 	swapping  map[string]string
 	swapEpoch uint64
-	// given is the variables, values too, that each session was started with while this process has run: its conversation
-	// may still hold one that has been replaced or removed since. Log only names of it.
+	// given is the variables, values too, that each session, conversation (conversationKey) and folder (folderKey) was started
+	// with while this process has run: a conversation may still hold one that has been replaced or removed since. Log only
+	// names of it.
 	given map[string][]projectvars.Variable
-	// followed are the sessions whose conversation began while this process ran, so that given has all it may hold.
+	// followed are the sessions and conversations of which given has all that reet gave them.
 	followed map[string]bool
+	without  *withoutVars
 	// settling holds the sessions an interrupted swap left marked while a
 	// restart settles them (hideSwaps); each is also in swapping. The value is
 	// the conversation the session is reported with, "" for one shown as a TUI.
@@ -227,7 +229,7 @@ func newChatSupervisor(ctx context.Context, opts terminalhost.ManagerOptions) *c
 		},
 		lookPath: exec.LookPath,
 		sessions: map[string]*chatSession{}, requests: map[string]string{}, kept: map[string]bool{}, starting: map[string]string{},
-		swapping: map[string]string{}, given: map[string][]projectvars.Variable{}, followed: map[string]bool{}, settling: map[string]string{}, holds: map[string]int{}, stop: make(chan struct{}),
+		swapping: map[string]string{}, given: map[string][]projectvars.Variable{}, followed: map[string]bool{}, without: openWithoutVars(opts.Layout.Dir), settling: map[string]string{}, holds: map[string]int{}, stop: make(chan struct{}),
 	}
 	if opts.Layout.Dir != "" {
 		s.registry = newChatRegistry(filepath.Join(opts.Layout.Dir, "structured-chats.json"))
@@ -508,7 +510,9 @@ func (h *chatHost) open(requestID, sessionID string, in terminalproto.Create, ba
 // openChat starts a structured chat under sessionID. With dropReplay set, the
 // events the agent emits before startup finishes (the conversation that
 // session/load replays) are not forwarded: the controller already holds that
-// transcript, so only what happens after the start reaches it.
+// transcript, so only what happens after the start reaches it. A replay that
+// may hold values which cannot be hidden is not forwarded either, and the chat
+// says so.
 //
 // baseFresh is the connection's negotiated base-fresh-v1: without it a
 // worktree starts where a create always started it and nothing is fetched.
@@ -665,8 +669,10 @@ func (h *chatHost) openChat(requestID, sessionID string, in terminalproto.Create
 	if h.sup.isLocked() {
 		return terminalproto.SessionChanged{}, terminalhost.ErrLocked
 	}
+	known := in.ResumeACP == "" || !h.sup.mayTellOldValues(sessionID, in.Tool, in.ResumeACP)
+	leaveOut := !known && !dropReplay
 	var started atomic.Bool
-	if !dropReplay {
+	if !dropReplay && !leaveOut {
 		started.Store(true)
 	}
 	terminalhost.PrepareClaude(h.sup.opts.Home, dir) // in a VM, Claude Code's sign-in, first run and trust of dir
@@ -681,6 +687,9 @@ func (h *chatHost) openChat(requestID, sessionID string, in terminalproto.Create
 		return terminalproto.SessionChanged{}, err
 	}
 	handedSpec, baseEnv = withVars(handedSpec, baseEnv, vars)
+	if err := h.sup.willGive(cs, vars); err != nil {
+		return terminalproto.SessionChanged{}, err
+	}
 	hide := h.sup.hideGiven(cs, vars)
 	if in.ResumeACP == "" {
 		h.sup.follow(sessionID)
@@ -745,6 +754,7 @@ func (h *chatHost) openChat(requestID, sessionID string, in terminalproto.Create
 		}
 		h.sup.mu.Unlock()
 	}
+	h.sup.conversationOpened(cs, known)
 	h.sup.remember(cs)
 	// The create reply belongs to the connection that asked, which may already
 	// have been replaced while startup ran. Publish the running state to
@@ -756,6 +766,9 @@ func (h *chatHost) openChat(requestID, sessionID string, in terminalproto.Create
 		<-process.Done()
 		h.sup.ended(cs, 0)
 	}()
+	if leaveOut {
+		h.sup.publish(cs, acpagent.Event{Kind: "notice", Text: historyLeftOut})
+	}
 	if in.Prompt != "" {
 		h.sup.publish(cs, acpagent.Event{Kind: "user", Text: in.Prompt})
 		h.startPrompt(cs, in.Prompt, nil)
@@ -1113,7 +1126,7 @@ func (h *chatHost) question(sessionID string, a *terminalproto.ACPQuestionAnswer
 	case err == nil:
 		return terminalproto.Result{Code: terminalproto.OK}, nil
 	case errors.As(err, &invalid):
-		return terminalproto.Result{Code: terminalproto.QuestionInvalid, Detail: cutHidden(cs.hide.text(invalid.Error()), 200)}, nil
+		return terminalproto.Result{Code: terminalproto.QuestionInvalid, Detail: cs.hide.cutTo(cs.hide.text(invalid.Error()), 200)}, nil
 	case errors.Is(err, acpagent.ErrNoQuestion):
 		return terminalproto.Result{}, terminalhost.ErrOperationConflict
 	}
@@ -1392,7 +1405,7 @@ func (s *chatSupervisor) pass(cs *chatSession, event acpagent.Event) bool {
 		wire = terminalproto.ACPEvent{Kind: "preview", MessageID: event.MessageID, ToolCallID: event.ToolCallID, Preview: &preview}
 		ok = terminalproto.ACPEventSize(wire)
 	} else {
-		wire, ok = wireEvent(event)
+		wire, ok = wireEvent(event, cs.hide)
 	}
 	if !ok {
 		if event.Kind == "question" && event.QuestionID != "" {
@@ -1732,7 +1745,7 @@ func withoutToolDetails(event terminalproto.ACPEvent) terminalproto.ACPEvent {
 	return event
 }
 
-func wireEvent(event acpagent.Event) (terminalproto.ACPEvent, bool) {
+func wireEvent(event acpagent.Event, hide *hider) (terminalproto.ACPEvent, bool) {
 	wire := terminalproto.ACPEvent{Kind: event.Kind, MessageID: event.MessageID, ToolCallID: event.ToolCallID,
 		PermissionID: event.PermissionID, Title: event.Title, ToolKind: event.ToolKind, Status: event.Status,
 		State: event.State, Text: event.Text, Command: event.Command, Path: event.Path, Diff: event.Diff,
@@ -1744,34 +1757,34 @@ func wireEvent(event acpagent.Event) (terminalproto.ACPEvent, bool) {
 		wire.Question = &question
 	}
 	if len(wire.Diff) > 9<<10 {
-		wire.Diff = cutHidden(wire.Diff, 9<<10)
+		wire.Diff = hide.cutTo(wire.Diff, 9<<10)
 		wire.Truncated = true
 	}
 	if len(wire.Command) > 6<<10 {
-		wire.Command = cutHidden(wire.Command, 6<<10)
+		wire.Command = hide.cutTo(wire.Command, 6<<10)
 		wire.Truncated = true
 	}
 	if len(wire.Text) > 8<<10 {
-		wire.Text = cutHidden(wire.Text, 8<<10)
+		wire.Text = hide.cutTo(wire.Text, 8<<10)
 		wire.Bad = true
 	}
 	if len(wire.Path) > 1<<10 {
-		wire.Path = cutHidden(wire.Path, 1<<10)
+		wire.Path = hide.cutTo(wire.Path, 1<<10)
 		wire.Truncated = true
 	}
 	if len(wire.Title) > 200 {
 		// The title is only a label. Some agents use the whole shell command as
 		// it, and the full text still travels in Command, so a cut title must not
 		// make the card unreviewable and disable Allow once.
-		wire.Title = cutHidden(wire.Title, 200)
+		wire.Title = hide.cutTo(wire.Title, 200)
 	}
-	wire.Detail = cutHidden(wire.Detail, 500)
+	wire.Detail = hide.cutTo(wire.Detail, 500)
 	if len(wire.Locations) > 4 {
 		wire.Locations = wire.Locations[:4]
 	}
 	for i, location := range wire.Locations {
 		if len(location) > 512 {
-			wire.Locations[i] = cutHidden(location, 512)
+			wire.Locations[i] = hide.cutTo(location, 512)
 		}
 	}
 	if !terminalproto.ACPEventSize(wire) {
@@ -1783,10 +1796,10 @@ func wireEvent(event acpagent.Event) (terminalproto.ACPEvent, bool) {
 		minimal := terminalproto.ACPEvent{Kind: "permission", PermissionID: wire.PermissionID, ToolCallID: wire.ToolCallID,
 			Title: wire.Title, ToolKind: wire.ToolKind, Path: wire.Path, Truncated: true, Asked: wire.Asked}
 		if len(minimal.Title) > 200 {
-			minimal.Title = cutHidden(minimal.Title, 200)
+			minimal.Title = hide.cutTo(minimal.Title, 200)
 		}
 		if len(minimal.Path) > 512 {
-			minimal.Path = cutHidden(minimal.Path, 512)
+			minimal.Path = hide.cutTo(minimal.Path, 512)
 		}
 		if minimal.Path == "" {
 			minimal.Path = "the workspace"
@@ -1809,7 +1822,7 @@ func chatResult(err error) terminalproto.Result {
 		// reattachDetail) trims the trailing "Start a chat only…" sentence.
 		detail := "This folder has agent extensions: " + hide.text(strings.Join(trust.Files, ", ")) + ". Start a chat only in a folder you trust."
 		if len(detail) > 480 {
-			detail = cutHidden(detail, 480)
+			detail = hide.cutTo(detail, 480)
 		}
 		return terminalproto.Result{Code: terminalproto.ACPTrustRequired, Detail: detail}
 	case errors.Is(err, acpagent.ErrVersion):
@@ -1829,7 +1842,7 @@ func chatResult(err error) terminalproto.Result {
 			}
 		}
 		if len(detail) > 480 {
-			detail = cutHidden(detail, 480)
+			detail = hide.cutTo(detail, 480)
 		}
 		return terminalproto.Result{Code: code, Detail: detail}
 	case errors.Is(err, acpagent.ErrCodexLogin):
@@ -1863,7 +1876,7 @@ func chatResult(err error) terminalproto.Result {
 		detail := "The agent did not use the chosen model, so the chat was not started."
 		// The adapter's own words, when it gave any, say whether the model is gone, unpaid or unknown.
 		if why := strings.Trim(strings.TrimPrefix(strings.TrimPrefix(err.Error(), acpagent.ErrModel.Error()+": "), "the current model is not confirmed"), ": "); why != "" && why != acpagent.ErrModel.Error() {
-			detail += " (" + cutHidden(hide.upTo(why, 200), 200) + ")"
+			detail += " (" + hide.cutTo(hide.upTo(why, 200), 200) + ")"
 		}
 		return terminalproto.Result{Code: terminalproto.ACPUnavailable, Detail: detail}
 	default:

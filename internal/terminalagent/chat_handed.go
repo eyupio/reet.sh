@@ -92,47 +92,116 @@ func withVars(spec acpagent.Spec, env []string, vars []projectvars.Variable) (ac
 	return spec, terminalhost.WithVars(env, vars)
 }
 
-// hideGiven is what replaces, in all that cs says from here on, the values it is about to be started with and those its
-// session was started with before.
+// hideGiven is what replaces, in all that cs says from here on, the values it is about to be started with and those that its
+// session, the conversation it continues, and the terminals in its folder, which may have continued that too, were given.
 func (s *chatSupervisor) hideGiven(cs *chatSession, vars []projectvars.Variable) *hider {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	conversation := conversationKey(cs.tool, cs.acpID)
 	s.noteGivenLocked(cs.id, vars)
+	if conversation != "" {
+		s.noteGivenLocked(cs.id, s.given[conversation])
+		s.noteGivenLocked(cs.id, s.given[folderKey(cs.dir)])
+		s.noteGivenLocked(cs.id, vars) // the newest first
+		s.given[conversation] = s.given[cs.id]
+	}
 	cs.hide = newHider(s.given[cs.id])
 	return cs.hide
 }
 
-// noteGivenLocked remembers the values that a session is started with, for hideGiven; the caller holds s.mu. The newest come
-// first, so that of two names with one value the present one is shown.
+// folderKey is, in chatSupervisor.given, what the terminals in a folder were started with.
+func folderKey(dir string) string { return "folder " + dir }
+
+// noteGivenLocked remembers the values that a session, conversation or folder is started with, for hideGiven; the caller
+// holds s.mu. The newest come first, so that of two names with one value the present one is shown.
 // shortcut: kept until reet restarts, even for a session that is gone; drop them with it if machines run thousands of chats.
-func (s *chatSupervisor) noteGivenLocked(session string, vars []projectvars.Variable) {
+func (s *chatSupervisor) noteGivenLocked(key string, vars []projectvars.Variable) {
 	all := slices.Clone(vars)
-	for _, old := range s.given[session] {
+	for _, old := range s.given[key] {
 		if !slices.ContainsFunc(vars, func(v projectvars.Variable) bool { return v.Name == old.Name && v.Value == old.Value }) {
 			all = append(all, old)
 		}
 	}
 	if len(all) > 0 {
-		s.given[session] = all
+		s.given[key] = all
 	}
 }
 
-// createTerminal starts a terminal and remembers what it was started with, for the chat it may be switched to.
+// willGive takes a chat that is about to be started with vars out of the record of those without any.
+func (s *chatSupervisor) willGive(cs *chatSession, vars []projectvars.Variable) error {
+	if len(vars) == 0 {
+		return nil
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.without.drop(cs.id, conversationKey(cs.tool, cs.acpID), "")
+}
+
+// conversationOpened remembers what may be in the conversation of a chat that has started; known says whether that is all
+// that reet gave it.
+func (s *chatSupervisor) conversationOpened(cs *chatSession, known bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	conversation := conversationKey(cs.tool, cs.acpID)
+	if conversation == "" {
+		return
+	}
+	s.noteGivenLocked(conversation, s.given[cs.id])
+	if !known {
+		return
+	}
+	s.followed[conversation] = true
+	if len(s.given[conversation]) == 0 && len(s.given[folderKey(cs.dir)]) == 0 {
+		s.without.add(startedWithout{cs.id, conversation, cs.dir})
+	}
+}
+
+// createTerminal starts a terminal and remembers what it was started with, for the chat it may be switched to and for those
+// that continue a conversation in its folder: the person can open any of them in it, and reet is not told.
 func (s *chatSupervisor) createTerminal(ctx context.Context, shells shellHost, requestID, sessionID string, in terminalproto.Create) (terminalhost.ManagedSession, error) {
 	began := time.Now().UnixMilli()
 	// Create refuses what cannot be read here.
+	// shortcut: the terminal reads the values again as it starts, so one changed in between is not noted; have it say which
+	// it read if that is ever seen.
 	vars, _ := terminalhost.ListedVars(s.opts.ProjectVars, in.Vars, in.VarNames)
+	dir, _ := terminalhost.ResolveDir(s.opts.Home, in.Dir)
+	conversation := conversationKey(in.Tool, in.LaunchSession)
+	if err := s.noteTerminal(sessionID, conversation, dir, vars); err != nil {
+		return terminalhost.ManagedSession{}, err
+	}
 	created, err := shells.Create(ctx, requestID, sessionID, in)
+	if err != nil {
+		return created, err
+	}
+	if created.WorktreePath != "" {
+		dir = created.WorktreePath
+		_ = s.noteTerminal(sessionID, conversation, dir, vars) // a new folder, seldom in the record
+	}
 	// The answer to a request made again is the terminal it made then, perhaps with other values.
-	if err == nil && created.CreatedAt >= began {
-		s.mu.Lock()
-		s.noteGivenLocked(sessionID, vars)
-		s.mu.Unlock()
-		if in.LaunchSession == "" && !in.Resume {
-			s.follow(sessionID)
+	if created.CreatedAt >= began && in.LaunchSession == "" && !in.Resume {
+		s.follow(sessionID)
+		if in.Tool != "" && len(vars) == 0 {
+			s.mu.Lock()
+			s.without.add(startedWithout{Session: sessionID, Dir: dir})
+			s.mu.Unlock()
 		}
 	}
-	return created, err
+	return created, nil
+}
+
+// noteTerminal remembers the values that a terminal is started with.
+func (s *chatSupervisor) noteTerminal(sessionID, conversation, dir string, vars []projectvars.Variable) error {
+	if len(vars) == 0 {
+		return nil
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.noteGivenLocked(sessionID, vars)
+	s.noteGivenLocked(folderKey(dir), vars)
+	if conversation != "" {
+		s.noteGivenLocked(conversation, vars)
+	}
+	return s.without.drop(sessionID, conversation, dir)
 }
 
 func (s *chatSupervisor) follow(session string) {
@@ -141,11 +210,12 @@ func (s *chatSupervisor) follow(session string) {
 	s.followed[session] = true
 }
 
-// mayTellOldValues says whether a session's conversation may hold a value that is not known here, as after a restart of reet.
-func (s *chatSupervisor) mayTellOldValues(session string) bool {
+// mayTellOldValues says whether the conversation that a session continues may hold a value that is not known here.
+func (s *chatSupervisor) mayTellOldValues(session, tool, id string) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return !s.followed[session] && s.opts.ProjectVars.Ever()
+	conversation := conversationKey(tool, id)
+	return !s.followed[session] && !s.followed[conversation] && !s.without.has(session, conversation) && s.opts.ProjectVars.Ever()
 }
 
 const historyLeftOut = "The earlier conversation is not shown here. reet has restarted since it began, or it began elsewhere, so reet does not know which variables' values it may hold and could not hide them. The agent still has the conversation."

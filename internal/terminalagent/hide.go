@@ -383,12 +383,16 @@ func (h *hider) upTo(s string, limit int) string {
 // in says whether s holds a whole value.
 func (h *hider) in(s string) bool { return h != nil && len(h.spans(s, read(s))) > 0 }
 
-// cutHidden is cutText without leaving part of a replacement.
-func cutHidden(s string, limit int) string {
+// cutTo is cutText without leaving part of a replacement.
+func (h *hider) cutTo(s string, limit int) string {
 	out := cutText(s, limit)
-	const open = "[hidden: "
-	if at := strings.LastIndex(s[:min(len(s), len(out)+len(open)-1)], open); len(out) < len(s) && at >= 0 && at < len(out) && !strings.Contains(out[at:], "]") {
-		return out[:at]
+	if h == nil || len(out) == len(s) {
+		return out
+	}
+	const open, longest = "[hidden: ", len("[hidden: start of ]") + 64 // with the longest name
+	from := max(0, len(out)-longest)
+	if at := strings.LastIndex(s[from:min(len(s), len(out)+len(open)-1)], open); at >= 0 && from+at < len(out) && !strings.Contains(out[from+at:], "]") {
+		return out[:from+at]
 	}
 	return out
 }
@@ -425,7 +429,11 @@ func (h *hider) event(e acpagent.Event) (out []acpagent.Event) {
 		return append(out, leftOut(e)...)
 	}
 	if key == "" {
-		clean.Text = h.text(e.Text)
+		end := complete
+		if e.Kind == "tool" { // its output may have broken off
+			end = ended
+		}
+		clean.Text = h.once(e.Text, end, hiddenText)
 		return append(out, clean)
 	}
 	s := h.streams[key]
@@ -530,18 +538,18 @@ func (h *hider) fields(e acpagent.Event) (acpagent.Event, error) {
 	}
 	if e.Question != nil {
 		q := *e.Question
-		q.Message, q.ToolCallID = cutHidden(h.text(q.Message), terminalproto.MaxACPQuestionMessage), h.once(q.ToolCallID, complete, hiddenID)
+		q.Message, q.ToolCallID = h.cutTo(h.text(q.Message), terminalproto.MaxACPQuestionMessage), h.once(q.ToolCallID, complete, hiddenID)
 		q.Fields = slices.Clone(q.Fields)
 		for i := range q.Fields {
 			f := &q.Fields[i]
-			f.Title, f.Description = cutHidden(h.text(f.Title), terminalproto.MaxACPQuestionLabel), cutHidden(h.text(f.Description), terminalproto.MaxACPQuestionDescription)
+			f.Title, f.Description = h.cutTo(h.text(f.Title), terminalproto.MaxACPQuestionLabel), h.cutTo(h.text(f.Description), terminalproto.MaxACPQuestionDescription)
 			f.Options = slices.Clone(f.Options)
 			for j := range f.Options {
 				o := &f.Options[j]
 				if h.in(o.Value) {
 					return e, errHeldInAnswer
 				}
-				o.Label, o.Description = cutHidden(h.text(o.Label), terminalproto.MaxACPQuestionLabel), cutHidden(h.text(o.Description), terminalproto.MaxACPQuestionDescription)
+				o.Label, o.Description = h.cutTo(h.text(o.Label), terminalproto.MaxACPQuestionLabel), h.cutTo(h.text(o.Description), terminalproto.MaxACPQuestionDescription)
 			}
 			if h.in(f.Key) || h.in(string(f.Kind)) {
 				return e, errHeldInAnswer
@@ -600,8 +608,8 @@ func (h *hider) commands(list []terminalproto.ACPCommand) []terminalproto.ACPCom
 		if h.in(c.Name) {
 			continue
 		}
-		c.Description = cutHidden(h.text(c.Description), terminalproto.MaxACPCommandDescriptionBytes)
-		c.Hint = cutHidden(h.text(c.Hint), terminalproto.MaxACPCommandHintBytes)
+		c.Description = h.cutTo(h.text(c.Description), terminalproto.MaxACPCommandDescriptionBytes)
+		c.Hint = h.cutTo(h.text(c.Hint), terminalproto.MaxACPCommandHintBytes)
 		out = append(out, c)
 	}
 	return out

@@ -263,8 +263,8 @@ printed.
 - Streamed text is held back only while its end could be the start of a value. The next piece, any other event, the end of
   the turn and the agent's exit each release it, in its place.
 - The start of a value is hidden only where a text broke off, and reads `[hidden: start of NAME]`: at the end of a streamed
-  message, where half of the value is there, and at the end of a text that was cut, from 8 characters too. Never fewer than
-  4. A complete text that ends like the start of a value is sent as it is.
+  message or a tool's output, where half of the value is there, and at the end of a text that was cut, from 8 characters
+  too. Never fewer than 4. A complete text that ends like the start of a value is sent as it is.
 - An approval shows what will really be done. The start of a value is hidden there only where the command or change was cut,
   and that approval cannot be allowed once. A whole value in it reads `[hidden: NAME]`.
 - In settings, commands, ids and a question's choices only a whole value counts. The machine's own record of a chat's model
@@ -272,12 +272,16 @@ printed.
 - Why a chat did not start, an agent's settings and commands, and the reason an answer was refused do not come as events,
   and are cleaned too. A picture whose file holds a value is not sent. A chat whose agent names its conversation after a
   value is not started.
-- A chat hides the values it was started with and those its session was started with before, as a chat or a terminal, until
-  reet restarts on that machine. After that it hides only those it is started with.
-- A terminal switched to a chat brings its earlier conversation. Where that began before reet last restarted, or somewhere
-  else, reet cannot know which values it holds. If the machine has ever kept a variable, the conversation is then left out
-  of the chat, and the chat says so. The agent still has it. That is any project's variable, as nothing records that a
-  project once had some.
+- A chat hides the values it was started with, and those that its session or the conversation it continues was given before,
+  as a chat or a terminal, in this session or another. It also hides those of terminals opened in the same folder, as a
+  person can open the conversation there and reet is not told. All these are remembered only while reet runs.
+- A chat that continues a conversation, or takes over from a terminal, shows what was said before. Where reet does not know
+  every value it gave that conversation, because reet has restarted since or the conversation began elsewhere, that
+  history is left out and the chat says so. The agent still has it.
+- It is not left out where reet has given the conversation none, or the machine has never kept a variable. The machine records
+  the sessions and conversations it has only started without variables (`sessions-without-variables.json`: session,
+  conversation and folder, the last 500). One leaves the record before anything that could reach it is given variables: the
+  session or conversation itself, or a terminal in its folder. What is not in the record is unknown.
 - What cannot be cleaned is left out, and the chat says so.
 
 ## What the person sees
@@ -320,8 +324,10 @@ These go in `SECURITY.md` and, in plain words, beside the feature.
 - **A value split across two messages** is only partly hidden in chat text: each message is read by itself.
 - **What an agent itself sends to reet**, with a reet connection or token that the person gave it, is not chat text and is
   not hidden.
-- **An old value quoted after reet restarts on the machine.** The values that a session had before are remembered only while
-  reet runs. An agent can still repeat a replaced one from its own history, and a chat continued with history shows it.
+- **An old value quoted after reet restarts on the machine.** The values given before are remembered only while reet runs. The
+  earlier conversation is then left out of a chat, but an agent can still repeat a replaced value from it.
+- **A conversation opened by its id in a terminal of another folder.** reet cannot tell that this terminal's variables may
+  be in it.
 
 ## Tests that must exist
 

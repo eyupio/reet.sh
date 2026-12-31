@@ -1,0 +1,275 @@
+# Project variables: a project's own secrets, given to its sessions
+
+Date: 2026-12-31. Status: draft, waiting for the person's approval. Checked by a reviewer
+reading it as its builder; what that found is answered below.
+
+Lines marked **(decided)** are the person's choices, made on 31 December 2026. Lines marked **(my call)** are the
+author's proposals and can be changed without reopening the design.
+
+## Intent
+
+An agent working on a project often needs a token of that project's own. The person set one in the machine's shell, and
+an agent in a reet microVM could not read it. The way round it today is a command on the host
+(`reet agent vm signin set NAME --to HOST`), which gives the value to agents in every VM on that machine, never to a
+plain terminal, and does nothing for a session on the machine itself.
+
+A project should hold its own variables. reet adds them to every session it opens for that project, in a microVM or in
+the project's folder on the machine. Security comes before convenience wherever the two pull apart.
+
+## Goals
+
+- A **Variables** section on a project: add, replace and remove a named value. A value is typed once and never shown
+  again.
+- Values are kept on the project's machine. The controller passes a value on and stores none. **(decided)**
+- Agents and plain terminals that reet opens for the project get them. **(decided)**
+- reet adds them as each session starts. It writes no `.env` and puts nothing in the project's folder. **(decided)**
+- A fenced VM gets a stand-in, swapped for the real value only on the hosts the person named.
+- A project's variables reach no VM but the ones made from it.
+
+## Non-goals
+
+- Sharing variables between projects or machines. The same repository on a second machine needs them entered there.
+- Importing a `.env`, and reading values from a password manager. **(my call)**
+- Sessions opened outside reet, such as over SSH.
+- Choosing per variable whether terminals get it. The person was offered this and chose agents and terminals alike.
+- Keeping projects apart on the machine itself. See "What this does not protect".
+
+## Anti-goals (a failure even if it works)
+
+- A value in the controller's database, its backups, its logs or an event; in a command line; in tmux's stored
+  environment; in an error; in the machine's session registry or receipts; or in the project's folder.
+- A way for the controller to have a stored, swapped value sent to a new host. See "Changing where a value goes".
+- One project's values given to a session because the projects look alike. When reet is not certain, it gives none.
+- A session that starts without a variable it should have had, and says nothing.
+
+## Approaches
+
+1. **reet reads the values on the machine as each session starts.** Nothing lands in the folder, a change applies to the
+   next session, and it extends what VMs already do (`reet session-env`, `internal/terminalhost/session_env.go`). It
+   costs a new control message and a wrapper round plain shells. **Picked. (decided)**
+2. **Write a `.env` in the project's folder.** Simple, and works outside reet. It can be committed by accident, anything
+   in the folder can read it, and a copied folder leaves ignored files out of the VM.
+3. **Send the values from the controller at each start.** Enter once, use anywhere. It means storing them on the
+   controller, which the person ruled out.
+
+## What a variable is
+
+- **Name:** the sign-in rule, `^[A-Z][A-Z0-9_]{0,63}$` (`vmhost.ValidSignIn`).
+- **Value:** the sign-in rule: one line of valid text, 1 to 8192 bytes. Keys with line breaks are not supported yet.
+- **Where it goes**, chosen when it is added:
+  - **Only these sites:** one or more routes, in the form `--to` takes today. This is the first choice on the form.
+  - **Real value:** for what cannot be swapped, such as a database password. It needs its own tick, whose words say that
+    an agent in a fenced microVM will hold the real value.
+- At most 16 per project. A VM is handed at most 16 sign-ins and variables in all, the limit it has today
+  (`vmhost.MaxSignIns`). **(my call)**
+
+**Names refused (my call)**, with the reason in the refusal:
+
+- Names that change how programs are found or loaded: `PATH`, `HOME`, `SHELL`, `USER`, `LOGNAME`, `TMPDIR`, `TERM`, `ENV`,
+  `BASH_ENV`, `IFS`, `PROMPT_COMMAND`, `PYTHONPATH`, `PYTHONSTARTUP`, `PERL5OPT`, `RUBYOPT`, `NODE_OPTIONS`,
+  `JAVA_TOOL_OPTIONS`, and any starting `LD_`, `DYLD_`, `GIT_`, `SSH_`, `TMUX` or `REET_`.
+- The proxy and certificate names a fenced VM relies on (`vmhost.FenceEnv` and its usual relatives).
+- The names agents and GitHub sign in with: `GH_TOKEN`, `GITHUB_TOKEN`, `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`,
+  `ANTHROPIC_BASE_URL`, `ANTHROPIC_CUSTOM_HEADERS`, `CLAUDE_CODE_OAUTH_TOKEN`, `OPENAI_API_KEY`, `OPENAI_BASE_URL` and the
+  OpenCode providers' keys. A project setting one would quietly change which account an agent bills. They stay machine
+  sign-ins.
+
+The machine checks all of this again. The page's own check is only for a quick answer.
+
+## Where the values live
+
+- On the machine, one file per project beside the enrolment file: `<config dir>/reet/project-variables/<project id>.json`,
+  mode 0600 in a 0700 folder, written with a temporary file and a rename. reet refuses to read one that is a symlink,
+  belongs to someone else, or can be read by group or others, as it does for `agent.json`.
+- It holds names, values, routes, the real-value choice and when each was set. It is not encrypted: a key beside it would
+  be readable by the same user, so encryption would promise something it does not give.
+- The controller stores, per project, each variable's name, routes, real-value choice and when it was set. The machine's
+  answer to a save is what it stores. The page reads these, so it works while the machine is away.
+- The project's machine is the one its folder is on. For a project whose own folder is inside a VM, the section says to
+  add variables to the project the VM was made from. **(my call)**
+
+## Saving, replacing and removing
+
+- `GET`, `PUT` and `DELETE` on a project's variables, for the signed-in owner of the project, through `browserOnly`: a
+  same-origin request with an account's browser session. API tokens, MCP, session MCP tokens, Gaffer and Factory cannot
+  list, set or remove them. With `REET_AUTH=token` there is no such session, so the section is not offered. **(my call)**
+- A new control message, `project_vars`, and its answer, under a new feature `project-vars-v1`, added to the lists in
+  `internal/api/private_control.go`. It is refused before anything is sent when the machine is offline, locked, has
+  terminal access off, or runs a reet without the feature. The page says which. Its answer is added to `isPeerReply`.
+- The value is in the request body and the control message only. Neither is logged, stored as a receipt or retried from a
+  queue. If no answer comes back the page says the save is not known to have worked, and offers to try again.
+- Each change is an event with the project, the variable's name and its hosts, never the value.
+
+**Changing where a value goes needs the value again.** The machine accepts new routes, or a move to **Real value**, only
+with a new value in the same message. This keeps the promise the fence made: a controller that has been taken over cannot
+point a stored value at a new host. The fence design said that keys and their hosts are set only by a command on the
+machine. This relaxes that for a project's own variables, and only for a value typed at that moment. Machine sign-ins
+are untouched.
+
+**Removing** deletes the value on the machine. When the machine is away the variable is shown as **Being removed**, and
+the removal is sent as soon as the machine connects, before any start. A chat the machine brings back by itself while it
+is still cut off can get the value once more; the page says the value is there until the machine is back. Removing a
+project does the same for all of its variables. A pending removal outlives the project's own record.
+
+**Removing a machine** from reet asks it to delete all of its projects' variables first. If it is away they stay on its
+disk, so the page says so and gives the command that clears them there, `reet agent vars clear`.
+
+**Moving a project** to another folder on the same machine keeps its variables: they belong to its id. Moving it to
+another machine leaves them behind: the old ones are removed and the page says to enter them again.
+
+## Which sessions get them
+
+The controller decides which project a session belongs to and sends only that project's id with the start, in a new field
+sent only where `project-vars-v1` was agreed. The machine reads the values itself.
+
+The lookup is its own and strict. It must not reuse the No YOLO rule (`WorkPlace.In`): that one matches a worktree of
+unknown origin by its repository's name, and any project at a home-shaped path. Matching too much is right for a rule
+that forbids and wrong for one that hands out secrets.
+
+- **A session started for a project** gets that project's variables, where its folder is the project's, inside it, or a
+  worktree reet recorded as made from it. A folder that is none of these gets none.
+- **A session started by folder alone** gets the project whose folder holds it, the deepest where projects are nested, or
+  the recorded source of its worktree. With no folder, or a worktree whose source is not recorded, it gets none.
+- **A session given extra folders** gets the variables of the project it starts in only. **(my call)**
+- **In a VM:** every session in a VM made from the project, by the project's id as recorded when it was made. A VM made
+  by typing a repository's name gets the variables of the one project of that repository on the machine, and none when
+  more than one matches. A repository cloned into the VM later brings none. A VM the owner starts by hand with
+  `reet agent vm start` gets none, unless it is a kept VM that reet made from a project.
+- **Every way of starting counts:** a chat, an agent in its own terminal, a plain terminal, a desk's shell, a queued
+  task, Factory and Gaffer's sessions, a chat brought back after a restart, and a switch between a chat and its terminal.
+  Each reads the values as they are then.
+
+An MCP connection with management access, Factory and Gaffer can start agents, so an agent they start gets the variables
+though they cannot list or change them. The MCP access page says so.
+
+The start sheet says **Gets 2 variables from Example**, with the names, or **Gets no project variables** where the project
+has some and this start would not get them. The session's own page says the same after it starts.
+
+If the machine cannot give a session its variables (an unreadable file, a value that cannot be stood in for, too many for
+the VM, a reet too old), the session does not start and the reason names the variable, never its value.
+
+## How they are given
+
+**On the machine.** tmux is given `reet session-env --project <id> -- program args...`, so a command line holds an id and
+no value. That process reads the file, sets the variables and becomes the program. A plain terminal is wrapped only when
+its project has variables, and becomes the login shell it would have been. A desk's shell keeps its history wrapper. A
+chat's process gets them through the path that hands sign-ins to a VM's chats (`withHanded`), which lets those names past
+the agent's own list. The project's value replaces one already in the environment, unlike a sign-in (`HandedEnv` skips a
+name that is set). Where reet cannot find its own program to wrap with, the start is refused; `handedArgv` today goes on
+without.
+
+**In a VM.** The make and start-again messages carry the project's id. The host records it with the VM and, at each start,
+adds the project's variables to what the VM is handed. A name the project and the machine both set takes the project's
+value. The hand-over also carries the names that came from the project, under one of reet's own reserved names
+(`REET_...`), which sessions never see. A plain terminal in the VM is given those names and no machine sign-in, so today's
+rule for sign-ins stands. A guest from an older template would give the names to agents and say nothing of terminals, so
+the host records which reet each VM's disk was made with. It refuses to start one too old, and says to make the template
+again (`reet agent vm prepare`).
+
+**In a fenced VM.** A variable with routes becomes a key with a stand-in and those routes in that VM's proxy only. Its
+hosts are allowed for that VM. A **Real value** variable is handed as it is. A value too short or plain to stand in for is
+refused when it is saved, not at the start. A route here must be a full host name: no IP address, no `*`, no
+`localhost` and no single-label name. At most 4 per variable. **(my call)** A name that resolves to a private address is
+refused when it is dialled, as now. `--project-cap` is not used: it is for hosts with no key, and nothing enforces it yet.
+
+**In an unfenced VM** every variable is the real value and routes limit nothing. The page says so beside each variable
+when the machine's VMs are not fenced.
+
+**A change while things run.** A VM takes its values once, when it starts. Handing them again to a running VM would need
+a new channel into the guest, so this design does not. **(my call)**
+
+| Where | A replaced value | A removed value |
+| --- | --- | --- |
+| On the machine | New sessions get it | Gone for new sessions; a running one keeps it until it ends |
+| Fenced VM, only these sites | Used from the next request | Requests that carry it are refused at once |
+| Fenced VM, real value | At the VM's next start | Stays in the VM until it stops |
+| Unfenced VM | At the VM's next start | Stays in the VM until it stops |
+
+A new variable reaches a VM at its next start. After any change the page lists the running microVMs and sessions that
+still hold the old value, so the person can end them. When a token has leaked, the page says to revoke it at its own
+service: removing it here is not enough.
+
+The second row needs a change to the proxy. Today, when a key is gone or its routes changed, `Proxy.resolve`
+(`internal/vmegress/live.go`) goes on sending the value it started with. For a project's variable it must refuse instead,
+or a value removed or narrowed would still go to its old hosts.
+
+## Keeping values out of what the controller stores
+
+Chat text is stored on the controller, unencrypted. An agent that runs `env` would put a real value there. So before a
+chat event leaves the machine or any VM, reet replaces each exact real value of the session's project variables with
+`[hidden: NAME]`. Fenced VMs are included, as they hold **Real value** variables. This covers every text field of an event,
+runs before `wireEvent` cuts long fields (a cut value would no longer match), and holds when a value is split across two
+pieces of streamed text. Values under 8 characters are not replaced, as they would match ordinary text; the
+form says so. An encoded or altered copy of a value is not caught. Terminals are not changed: their output is not stored
+on the controller, though a pane's own log file on the machine will hold what was printed.
+
+## What the person sees
+
+On the project's page, under its settings:
+
+```
+Variables                                              + Add
+Added to agents and terminals reet opens for this project.
+
+OWTON_TOKEN     only sent to owton.io      Replace  Remove
+DATABASE_URL    ! real value               Replace  Remove
+
+An agent running on the machine itself holds the real value,
+and could read other projects' variables. Use a fenced microVM
+for anything sensitive.
+```
+
+The form has a name, a value (a password field, with autocomplete off), and the two choices for where it goes. It follows
+`AGENTS.md`: design tokens, 44 px targets, light and dark, 390 px and desktop.
+
+On the machine, `reet agent vars list` prints projects and names, and `reet agent vars clear` deletes them all, for
+someone who no longer trusts the controller. Neither prints a value. **(my call)**
+
+## What this does not protect
+
+These go in `SECURITY.md` and, in plain words, beside the feature.
+
+- **An agent on the machine itself holds real values**, and runs as the user reet runs as. It can read other projects'
+  variables from their files or from running programs. Only microVMs keep projects apart.
+- **The controller sees a value as it is saved.** One that has been taken over could keep what is typed from then on. It
+  can also open a terminal on any machine that allows them, and read the files there. `reet agent lock` stops that.
+- **It could also open a way out of a fenced VM**, by adding a variable routed to a host of its own. A **Real value** in
+  that VM could then be sent there. A swapped one could not. `SECURITY.md` already trusts the controller with the machines
+  enrolled with it, so this is written down, not prevented.
+- **Use of a value where it is allowed.** An agent can do whatever the token can do on the sites it is routed to. A
+  read-only token is the limit that matters.
+- **Data sent out through an allowed site**, or a site that repeats a sign-in back in its answer.
+- **A backup of the machine's own disk** holds the values.
+
+## Tests that must exist
+
+- No value in: the controller's database after a save, an event, any log line, tmux's arguments and environment, the
+  session registry, an error, or a chat event. Each uses a marker value and searches for it.
+- New routes without a new value are refused by the machine, whatever the controller sends.
+- An API token, an MCP token and a session token are each refused on every variables route.
+- Project A's variables are absent from project B's VM, and from B's session on the machine. That includes two projects
+  whose folders share a name, a worktree with no recorded source, nested projects and a session with no folder.
+- After a variable is removed, or its routes are narrowed, a running fenced VM's request that carries it is refused.
+- A plain terminal in a VM has the project's variables and no machine sign-in.
+- In a fenced VM the guest holds only the stand-in; the real value reaches the routed host and no other.
+- An older machine, and an older VM template, each refuse or say so. Neither starts a session quietly without them.
+- A file with loose permissions, or a symlink, is refused.
+- Each refused name; and in a chat, a value split across two streamed pieces, and one lying across a field's cut.
+
+A run on a real KVM host is needed before this is called done, for both a fenced and an unfenced VM.
+
+## Order of work
+
+Each part can be merged by itself, and the page appears only with the last one. **(my call)**
+
+1. The machine's store, the control message and the routes, with no way yet to use a value.
+2. Sessions on the machine: agents, terminals, chats and hiding values in chat text.
+3. MicroVMs, unfenced and fenced.
+4. The page, the start sheet, `docs/projects.md`, `docs/reet-microvms.md` and `SECURITY.md`.
+
+## Left to the builder
+
+- The names of routes, messages and fields, and the store's exact JSON.
+- How a fenced VM's proxy finds a project's values when it re-reads them.
+- How streamed chat text is held back long enough to hide a split value.
+- The wording of refusals, within the house style.

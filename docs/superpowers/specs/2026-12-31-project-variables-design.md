@@ -139,7 +139,8 @@ variables it lists as live there, in two new fields (`vars` and `varNames`) sent
 `project-vars-start-v1`, was agreed. A machine that did not agree it is refused such a start before anything is sent;
 saving, listing and removing need only `project-vars-v1`. The machine reads the values itself. Where it has no value for
 one of the names it refuses the start before anything is made, and names the first; one that it holds and was not told of
-is never given. The message that makes or starts a VM has the same two (`project` and `varNames`).
+is never given. The message that makes or starts a VM has the same two (`project` and `varNames`), and so have the
+messages that switch a session between its chat and its terminal and that reconnect a chat (`vars` and `varNames`).
 
 A start that waited for the project's variables to be saved or removed works out both again afterwards.
 
@@ -160,6 +161,23 @@ that forbids and wrong for one that hands out secrets.
   task, Factory and Gaffer's sessions, a chat brought back after a restart, and a switch between a chat and its terminal.
   Each reads the values as they are then.
 
+A session that is started again is judged as a new one, each time that reet takes part:
+
+- **A switch, and a reconnect.** What the machine has still to delete goes first, then the project and its names are looked
+  up again. Where the project has variables and the machine did not agree `project-vars-start-v1`, it is refused and the
+  session stays as it was. The machine checks that both sides of a switch could have the values before it stops either. A
+  chat that was still running is not started again by a reconnect: it keeps what it has, and the machine says so (`kept`).
+- **A restart of reet on the machine.** The machine brings its chats back by itself, perhaps with no controller to ask, so
+  its own record of a chat (`structured-chats.json`) holds the project's id and the names the controller last gave, and no
+  value. It reads the values again. Where one of those names is no longer there, removed on purpose or lost, the chat is
+  not started: only the controller knows which it was. Its notice names the project and the variable, and **Reconnect**
+  looks both up again. One added since the chat started is not given until then.
+- **A switch cut short by a restart** leaves a chat with the names that the switch was given.
+
+The list of sessions that hold an old value follows a session that is started again. Until the machine's answer it counts
+as having both what it had and what it may now have. Where the answer is lost, refuses, or says that the chat was kept, it
+goes on counting so: it may be listed without need, and is never missed.
+
 An MCP connection with management access, Factory and Gaffer can start agents, so an agent they start gets the variables
 though they cannot list or change them. The MCP access page says so.
 
@@ -175,7 +193,8 @@ the VM, a reet too old), the session does not start and the reason names the var
 so a command line holds an id and names, and no value. That process reads the file, sets those variables and becomes the
 program. A plain terminal is wrapped only when its project has variables, and becomes the login shell it would have been.
 A desk's shell keeps its history wrapper. A chat's process gets them through the path that hands sign-ins to a VM's chats (`withHanded`), which lets those names past
-the agent's own list. The project's value replaces one already in the environment, unlike a sign-in (`HandedEnv` skips a
+the agent's own list. A name that reet sets for that agent itself, or keeps from it, is refused for a chat, by name, as the
+agent would not see it. The project's value replaces one already in the environment, unlike a sign-in (`HandedEnv` skips a
 name that is set). Where reet cannot find its own program to wrap with, the start is refused; `handedArgv` today goes on
 without.
 

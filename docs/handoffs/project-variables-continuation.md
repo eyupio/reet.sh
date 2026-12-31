@@ -22,15 +22,13 @@ Next, in order:
 
 1. Done and reviewed: the small things left from part 1 (`e039a6617`), and no variables for a worktree where whose it is is
    not certain (`3b1048bd8`).
-2. Task 6 (terminals, `b006a3b3c` to `c43029fdd`) and task 7 (chats, `d93a5b9d7` to `534c09a96`) are done and approved,
-   each after one round of fixes. **Task 8, which hides values in chat text, is built (`7c08ede47` to `34dc6d208`) and has four
-   Important review findings being fixed: a partial match in an approval, JSON escapes, a terminal's old value on a
-   switch, and partial matches in settings and questions. Never merge without them:** a
-   chat that prints a value would store it on the controller. The automatic review's open thread on the pull request says
-   the same: answer and resolve it when task 8 is pushed.
+2. Tasks 6 (terminals), 7 (chats) and 8 (hiding values in chat text, `7c08ede47` to `fbcbaa5e4`) are built. Tasks 6 and 7
+   are approved. Task 8 has had two rounds of fixes; the check of the second and the review of the whole part were running
+   when this was written. **Never merge before both are clean.** The automatic review's open thread on the pull request
+   asks for what task 8 does: answer it with the commit and resolve it.
    `main` was red at #1479's merge (`verify (api-1)`): a test of part 1 raced a clock. The person chose to carry the fix in
    part 2 (`PROJECT-VARS-1B.md`), so until it is merged that job can fail again on `main`.
-3. Task 8, then a review of the whole part, a full Go suite and a green CI.
+3. What those two reviews find, a full Go suite and a green CI.
 4. Merge part 2: the person said "Merge when green and continue" on 31 December 2026, so once step 3 is done, merge it
    and start part 3. Until then it stays a draft.
    Something keeps marking it ready from their account; it is not them, and they asked that it be put back each time.
@@ -61,6 +59,12 @@ Next, in order:
   the save and at every start. `GH_HOST` and `OLLAMA_HOST` stay allowed.
 - After a restart a chat is not restored if one of its names has gone, and does not get names added since until it is
   reconnected. A removal in the middle of a switch ends the session, with its conversation kept.
+- Hiding (task 8): in an approval the start of a value is hidden only where the text was really cut, and then "Allow once"
+  is off; elsewhere it reads `[hidden: start of NAME]`. Ids, options and settings match whole values only.
+- History goes into a chat only when the machine knows what its sessions were given, by session, conversation and folder.
+  The machine keeps a record, without names or values, of those started with none.
+- What an agent itself sends to reet through a connection or token the person gave it is not hidden: it would need a
+  proxy on the machine. The design and `SECURITY.md` say so.
 - A start needs `project-vars-start-v1`, which carries the names the controller lists; saving and removing need only
   `project-vars-v1`. Names on the machine that the controller does not list are never given. `VMMake` has the same field.
 - Messages are decoded strictly, so any further field needs a **new** feature name or it drops a part 1 machine.
@@ -105,6 +109,9 @@ Each was judged minor in review.
 - Variables of a machine removed by a controller older than this table stay listed as being removed. They are never used.
 - A stray backtick in a name is styled as code in toasts and the activity lists. Dismissing the notice on Machines does not
   put the focus back, and a later notice replaces it; the activity list still has the message.
+- The start of a value used as a subagent's type can show in an approval, which cuts it at 64 bytes.
+- The guard test for new ways to send chat text works by function: a second send in a listed function goes unnoticed.
+- `OPENAI_ORGANIZATION` and `OPENAI_PROJECT` are allowed: nothing here shows an agent reading them.
 - `session_variables` is never trimmed: at most 16 small rows a session.
 - `TestTerminalPrivateLaunchStartsTheRecordedAgent` failed once on a loaded machine, then passed every time. Watch it in CI.
 

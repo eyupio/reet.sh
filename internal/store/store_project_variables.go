@@ -116,11 +116,16 @@ func (s *Store) SaveProjectVariableFor(uid int64, v ProjectVariable) error {
 	if err != nil {
 		return err
 	}
-	_, err = s.db.Exec(`INSERT INTO project_variables(user_id,project_id,host,name,routes,real_value,set_at,removing)
+	return s.withTx(func(tx *sql.Tx) error {
+		if err := variableIsBackTx(tx, uid, v); err != nil {
+			return err
+		}
+		_, err := tx.Exec(`INSERT INTO project_variables(user_id,project_id,host,name,routes,real_value,set_at,removing)
 		VALUES(?1,?2,?3,?4,?5,?6,?7,NOT EXISTS(SELECT 1 FROM folder_projects WHERE user_id=?1 AND id=?2 AND host=?3))
 		ON CONFLICT(user_id,project_id,host,name) DO UPDATE SET routes=excluded.routes,real_value=excluded.real_value,set_at=excluded.set_at,removing=excluded.removing`,
-		uid, v.ProjectID, v.Host, v.Name, string(routes), v.Real, v.SetAt)
-	return err
+			uid, v.ProjectID, v.Host, v.Name, string(routes), v.Real, v.SetAt)
+		return err
+	})
 }
 
 // OweProjectVariableRemovalFor records a variable that its machine may save without reet hearing of it, as one it has

@@ -239,13 +239,18 @@ variables, and gives it no value.
 The values sit where the VM's sign-ins do: in the memory of the host's reet while it starts the VM, on the VM's private
 channel, and in a file in the guest's memory (`/run/reet`), which each start replaces whole. The host reads them last, once a
 copied folder is packed and only the boot is left. Neither the VM's record on the
-host nor its disk is given one. A VM started by hand that does not take its variables is shut down again. Until they are
-given as stand-ins, a fenced VM is refused variables by the machine itself, whatever the controller asks.
+host nor its disk is given one. A VM started by hand that does not take its variables is shut down again.
 
 **In a fenced VM.** A variable with routes becomes a key with a stand-in and those routes in that VM's proxy only. Its
 hosts are allowed for that VM. A **Real value** variable is handed as it is. A value too short or plain to stand in for is
 refused when it is saved, not at the start. A route here must be a full host name: no IP address, no `*`, no
-`localhost` and no single-label name. At most 4 per variable. **(my call)** A name that resolves to a private address is
+`localhost` and no single-label name. The start checks both again, and refuses by name a variable that has neither sites
+nor **Real value**, or a stand-in for which cannot be made. A stand-in is made as a sign-in's is: it is random, is
+another in each VM, and keeps the value's length, kind of characters and, where the value begins like a vendor's tag, up
+to its first 16 characters (`ghp_`, `sk-ant-`). A phrase of small words begins like one too, so its first words can
+show. A project's variable takes the place of a machine sign-in of its name, whose key that VM's proxy is then not
+given.
+At most 4 per variable. **(my call)** A name that resolves to a private address is
 refused when it is dialled, as now. `--project-cap` is not used: it is for hosts with no key, and nothing enforces it yet.
 
 **In an unfenced VM** every variable is the real value and routes limit nothing. The page says so beside each variable
@@ -265,9 +270,24 @@ A new variable reaches a VM at its next start. After any change the page lists t
 still hold the old value, so the person can end them. When a token has leaked, the page says to revoke it at its own
 service: removing it here is not enough.
 
-The second row needs a change to the proxy. Today, when a key is gone or its routes changed, `Proxy.resolve`
-(`internal/vmegress/live.go`) goes on sending the value it started with. For a project's variable it must refuse instead,
-or a value removed or narrowed would still go to its old hosts.
+For the second row the VM's proxy is given a variable's name, sites and stand-in, and no value. It reads the value from
+the machine's own file for each request that carries the stand-in, and holds it in memory while it sends that request. A
+sign-in whose settings cannot be read goes on with the value it started with. A variable does not: the request is
+refused, and nothing reaches the site, unless the file is private, whole and of a form this reet knows, and has under
+that project and name the same variable for the same sites. Each variable has a random id in the file, which stays when
+it is replaced, so one that is removed and added again is a new one, and reaches a VM at its next start.
+
+What a removal or a change of sites stops, on a connection that is already open too (kept alive, HTTP/2 or a tunnel):
+
+- The next request, and one that is waiting for its body or would be sent again after a refusal.
+- A body that is still being sent, before its next piece. The site has had the sign-in and what came before.
+
+What it does not stop: a request whose body is complete and which is on its way, an answer that is still coming, a
+WebSocket that is already open, as the value went only when it was opened, and other traffic to the variable's sites, which
+stay allowed for that VM until it stops.
+
+A site that sends the value back in a header has it replaced by the stand-in, as for sign-ins. In a body it is not
+looked for, so a site that shows it there gives it to the guest. That is a limit of the fence for sign-ins too.
 
 ## Keeping values out of what the controller stores
 
@@ -308,6 +328,8 @@ printed.
 - A chat in a VM hides the values the VM was handed, by the same rules. The VM keeps no variable of its own, so its reet
   notes that some were given (an empty `project-variables` folder) before it gives the first. From then on what it does not
   know is left out there too, also after the VM is started again.
+- In a fenced VM that is the stand-in, which is hidden in the same way. The guest does not know the real value, so it cannot
+  hide one that a site shows it in an answer's body and the agent then repeats.
 - What cannot be cleaned is left out, and the chat says so.
 
 ## What the person sees

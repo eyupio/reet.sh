@@ -20,10 +20,17 @@ Branch: `claude/wizardly-edison-x0quw3`. No session uses a variable yet, and no 
 
 Next, in order:
 
-1. If #1479 is still open: the server half of the review fixes (`69ecfc22e`) is reviewed; the last three commits
-   (`1a6693f88`, `b5744e3eb`, `be5252531`) need theirs. Then a green CI and a full Go suite, then merge.
-2. After the merge: start the branch again from `main`, correct this page, and do task 6 in a new draft pull request. Each
-   later part has its own, and merging each one needs the person's word.
+1. If #1479 is still open: every review is clean and the whole Go suite passed. Wait for a green CI, then merge.
+2. After the merge: start the branch again from `main`, correct this page, and open a new draft pull request for part 2.
+   Each later part has its own, and merging each one needs the person's word.
+3. First in part 2, small things the last review found, none of which exposes a value:
+   - `clearMachineVariables` skips a machine with no rows. A connected machine that serves the feature should always be
+     sent remove-all when it is removed. One that is away with no rows gets no warning: reet has no sign that it holds any.
+   - Say that a project's variables are deleted too in the revoke confirmation (`MachineFleet.svelte`), the "Live access"
+     text (`MachineSettings.svelte`), `reet_forget_machine` in `mcp_tools.json` and `docs/environment-sync.md`.
+   - `docs/backups.md`: a variable removed after the copy was taken is listed as set again after a restore. And
+     `reet agent vars list` prints project ids, so say how to compare them.
+4. Then task 6.
 
 ## Read first
 
@@ -84,6 +91,8 @@ Each was judged minor in review.
 - A first save clears what the machine held for the project, then saves, within one 30-second limit. A slow clear can leave
   the save's result unknown, which is safe: its removal is owed.
 - Variables of a machine removed by a controller older than this table stay listed as being removed. They are never used.
+- A stray backtick in a name is styled as code in toasts and the activity lists. Dismissing the notice on Machines does not
+  put the focus back, and a later notice replaces it; the activity list still has the message.
 - `TestTerminalPrivateLaunchStartsTheRecordedAgent` failed once on a loaded machine, then passed every time. Watch it in CI.
 
 ## Checks

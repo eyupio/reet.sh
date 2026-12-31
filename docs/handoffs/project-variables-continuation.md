@@ -31,7 +31,8 @@ Next, in order:
    `main` was red at #1479's merge (`verify (api-1)`): a test of part 1 raced a clock. The person chose to carry the fix in
    part 2 (`PROJECT-VARS-1B.md`), so until it is merged that job can fail again on `main`.
 3. Task 8, then a review of the whole part, a full Go suite and a green CI.
-4. Merge part 2 when the person asks: they chose to finish and review all of it first, and to keep it a draft until then.
+4. Merge part 2: the person said "Merge when green and continue" on 31 December 2026, so once step 3 is done, merge it
+   and start part 3. Until then it stays a draft.
    Something keeps marking it ready from their account; it is not them, and they asked that it be put back each time.
    Parts 3 and 4 each get their own pull request, and each needs the person's word.
 

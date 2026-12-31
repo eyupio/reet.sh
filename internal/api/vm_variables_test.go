@@ -384,10 +384,11 @@ func TestAKeptVMThatCannotBeGivenItsVariablesStaysDown(t *testing.T) {
 			{"too old", "studio's reet is too old to give a microVM source's variables. Update it. For work that is still in vm-1, go to studio and run reet agent vm start vm-1.", keepsOnly, func(*testing.T, *browseAPI, store.FolderProject) {}},
 			{"not read", "source's removed variables may still be on studio, so nothing was started. Try again.", givesVars, func(t *testing.T, f *browseAPI, _ store.FolderProject) { f.breakVariables(t) }},
 			{"a removal fails", "source's removed variables may still be on studio, so nothing was started.", givesVars, func(t *testing.T, f *browseAPI, source store.FolderProject) {
+				// First, as reet also asks by itself once a machine is connected.
+				f.deletesVars(terminalproto.ProjectVarsResult{Reason: terminalproto.VMMakeBusy})
 				if err := f.st.RemovingProjectVariablesFor(f.uid, source.ID, "", "TOKEN"); err != nil {
 					t.Fatal(err)
 				}
-				f.deletesVars(terminalproto.ProjectVarsResult{Reason: terminalproto.VMMakeBusy})
 			}},
 		} {
 			t.Run(name+"/"+tc.what, func(t *testing.T) {

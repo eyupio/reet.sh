@@ -117,6 +117,131 @@ func TestRemoveAndClear(t *testing.T) {
 	}
 }
 
+// loosen is what chmod -R does to the whole folder.
+func loosen(t *testing.T, s Store) {
+	t.Helper()
+	entries, err := os.ReadDir(s.Dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range entries {
+		if err := os.Chmod(filepath.Join(s.Dir, e.Name()), 0644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Chmod(s.Dir, 0755); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestLoosenedPermissionsDoNotStopRemoval(t *testing.T) {
+	for name, remove := range map[string]func(Store) error{
+		"clear":      Store.Clear,
+		"remove all": func(s Store) error { return s.Remove(project, "") },
+	} {
+		s := newStore(t)
+		put(t, s, routed("A", secret))
+		loosen(t, s)
+		if err := remove(s); err != nil {
+			t.Fatal(name, err)
+		}
+		if _, err := os.Lstat(filepath.Join(s.Dir, project+".json")); err == nil {
+			t.Fatal(name, "left the file")
+		}
+	}
+}
+
+func TestALinkedLockIsRefused(t *testing.T) {
+	s := newStore(t)
+	put(t, s, routed("A", secret))
+	elsewhere := filepath.Join(t.TempDir(), "other")
+	if err := os.WriteFile(elsewhere, nil, 0644); err != nil {
+		t.Fatal(err)
+	}
+	lock := filepath.Join(s.Dir, lockName)
+	if err := os.Remove(lock); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(elsewhere, lock); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Clear(); err == nil {
+		t.Fatal("cleared through a linked lock")
+	}
+	if info, _ := os.Stat(elsewhere); info.Mode().Perm() != 0644 {
+		t.Fatal("changed the link's target", info.Mode())
+	}
+}
+
+func TestRemovingOneFromALoosenedFile(t *testing.T) {
+	s := newStore(t)
+	put(t, s, routed("A", secret))
+	put(t, s, routed("B", secret))
+	loosen(t, s)
+	if _, err := s.Read(project); err == nil {
+		t.Fatal("read a loose file")
+	}
+	if err := s.Put(project, routed("C", secret)); err == nil {
+		t.Fatal("saved into a loose folder")
+	}
+	if err := s.Remove(project, "A"); err != nil {
+		t.Fatal(err)
+	}
+	info, err := os.Lstat(filepath.Join(s.Dir, project+".json"))
+	if err != nil || info.Mode().Perm() != 0600 {
+		t.Fatal(info.Mode(), err)
+	}
+	if err := os.Chmod(s.Dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := s.Read(project); err != nil || len(got) != 1 || got[0].Name != "B" || got[0].Value != secret {
+		t.Fatal(got, err)
+	}
+}
+
+func TestRemovingByNameFromADamagedFile(t *testing.T) {
+	s := newStore(t)
+	put(t, s, routed("A", secret))
+	if err := os.WriteFile(filepath.Join(s.Dir, project+".json"), []byte(marker), 0600); err != nil {
+		t.Fatal(err)
+	}
+	err := s.Remove(project, "A")
+	if err == nil || strings.Contains(err.Error(), marker) || !strings.Contains(err.Error(), "Remove all of") {
+		t.Fatal(err)
+	}
+	if err := s.Remove(project, ""); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestClearTriesEveryEntry(t *testing.T) {
+	s := newStore(t)
+	put(t, s, routed("A", secret))
+	// It sorts before the variables file and cannot be deleted.
+	if err := os.MkdirAll(filepath.Join(s.Dir, "0stray", "x"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Clear(); err == nil {
+		t.Fatal("wants an error for what it left")
+	}
+	if _, err := os.Lstat(filepath.Join(s.Dir, project+".json")); err == nil {
+		t.Fatal("left the variables")
+	}
+}
+
+func TestLeftOversAreSweptWhateverTheFolderIsCalled(t *testing.T) {
+	s := Beside(filepath.Join(t.TempDir(), "a[b]", "agent.json"))
+	put(t, s, routed("A", secret))
+	left := filepath.Join(s.Dir, tempPrefix+"1")
+	if err := os.WriteFile(left, []byte(marker), 0600); err != nil {
+		t.Fatal(err)
+	}
+	put(t, s, routed("B", secret))
+	if _, err := os.Lstat(left); err == nil {
+		t.Fatal("left a value behind")
+	}
+}
+
 func TestFilesArePrivate(t *testing.T) {
 	s := newStore(t)
 	put(t, s, routed("A", secret))

@@ -35,6 +35,7 @@ var (
 	errID      = errors.New("That is not a project's id.")
 	errUnsafe  = errors.New("reet will not use this machine's project variables: the folder and each file must be your own, private to you and not a link.")
 	errStorage = errors.New("reet could not use this machine's project variables folder.")
+	errDamaged = errors.New("This project's variables file is damaged. Remove all of the project's variables and add them again.")
 )
 
 // Variable is one named secret of a project.
@@ -46,7 +47,8 @@ type Variable struct {
 	SetAt  int64    `json:"setAt"`
 }
 
-// String, GoString and LogValue give the name only, so that printing a Variable never shows its value.
+// String, GoString and LogValue give the name only, so that printing a Variable never shows its value. LogValue does
+// not cover a logged slice of them, which slog's JSON handler writes out whole: log names only.
 func (v Variable) String() string       { return v.Name }
 func (v Variable) GoString() string     { return v.Name }
 func (v Variable) LogValue() slog.Value { return slog.StringValue(v.Name) }
@@ -121,9 +123,11 @@ func (s Store) Remove(project, name string) error {
 	}
 	defer unlock()
 	if name != "" {
-		all, err := s.Read(project)
+		all, err := s.load(project, false)
 		if errors.Is(err, ErrNone) {
 			return nil
+		} else if errors.Is(err, errDamaged) {
+			return errors.New("This project's variables file is damaged, so one cannot be removed by name. Remove all of the project's variables.")
 		} else if err != nil {
 			return err
 		}
@@ -142,9 +146,14 @@ func (s Store) Read(project string) ([]Variable, error) {
 	if !terminalproto.ValidID(project) {
 		return nil, errID
 	}
-	err := private(s.Dir, true)
+	return s.load(project, true)
+}
+
+// load is Read; with mustBePrivate unset it takes a file whose permissions were loosened, which only removal may.
+func (s Store) load(project string, mustBePrivate bool) ([]Variable, error) {
+	err := private(s.Dir, mustBePrivate)
 	if err == nil {
-		err = private(s.file(project), true)
+		err = private(s.file(project), mustBePrivate)
 	}
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, ErrNone
@@ -160,7 +169,7 @@ func (s Store) Read(project string) ([]Variable, error) {
 	var all []Variable
 	// The decoder's error is dropped: it can quote what it was reading.
 	if json.Unmarshal(b, &all) != nil {
-		return nil, errors.New("This project's variables file is damaged. Remove its variables and add them again.")
+		return nil, errDamaged
 	}
 	return all, nil
 }
@@ -198,13 +207,14 @@ func (s Store) Clear() error {
 	if err != nil {
 		return errStorage
 	}
+	var failed error
 	for _, e := range entries {
 		// The lock file stays: unlinking it would let two writers each hold one.
 		if e.Name() != lockName && os.Remove(filepath.Join(s.Dir, e.Name())) != nil {
-			return errStorage
+			failed = errStorage
 		}
 	}
-	return nil
+	return failed
 }
 
 func (s Store) file(project string) string { return filepath.Join(s.Dir, project+".json") }
@@ -215,17 +225,31 @@ func (s Store) lock(mustBePrivate bool) (unlock func(), err error) {
 	if err := private(s.Dir, mustBePrivate); err != nil {
 		return nil, err
 	}
+	lockPath := filepath.Join(s.Dir, lockName)
+	// filelock refuses a loose lock file, which must not stop a removal.
+	if !mustBePrivate {
+		if err := private(lockPath, false); err == nil {
+			if os.Chmod(lockPath, 0600) != nil {
+				return nil, errStorage
+			}
+		} else if !errors.Is(err, fs.ErrNotExist) {
+			return nil, err
+		}
+	}
 	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(10 * time.Millisecond) {
-		f, err := filelock.Acquire(filepath.Join(s.Dir, lockName))
+		f, err := filelock.Acquire(lockPath)
 		if errors.Is(err, filelock.ErrLocked) && time.Now().Before(deadline) {
 			continue
 		}
 		if err != nil {
 			return nil, errStorage
 		}
-		left, _ := filepath.Glob(filepath.Join(s.Dir, tempPrefix+"*"))
-		for _, path := range left {
-			os.Remove(path)
+		// Not Glob, which would read a [ in the folder's own path as a pattern.
+		entries, _ := os.ReadDir(s.Dir)
+		for _, e := range entries {
+			if strings.HasPrefix(e.Name(), tempPrefix) {
+				os.Remove(filepath.Join(s.Dir, e.Name()))
+			}
 		}
 		return func() { f.Close() }, nil
 	}

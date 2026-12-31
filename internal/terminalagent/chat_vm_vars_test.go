@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/eyupio/reet.sh/internal/projectvars"
 	"github.com/eyupio/reet.sh/internal/terminalhost"
@@ -234,5 +235,91 @@ func TestAVMThatCannotNoteThatItWasGivenVarsStartsNone(t *testing.T) {
 	shells := newFakeShells()
 	if _, err := c.sup.createTerminal(t.Context(), shells, "request-terminal-1", "session-terminal-01", terminalproto.Create{Title: "Shell", Cols: 100, Rows: 30}); !errors.Is(err, errWithoutVarsNotSaved) || len(shells.creates) != 0 {
 		t.Error("a terminal:", err)
+	}
+}
+
+// varsComing makes this machine a VM whose host said that it would hand it variables, and which says that they are still
+// coming. arrive hands it TOKEN.
+func varsComing(t *testing.T) (arrive func()) {
+	t.Helper()
+	tokenHanded(t, routedValue)
+	dir := t.TempDir()
+	port, file := filepath.Join(dir, "reet.2"), filepath.Join(dir, "signins.json")
+	b, err := json.Marshal(map[string]string{"TOKEN": routedValue, vmhost.ProjectVarsName: "TOKEN"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := errors.Join(os.WriteFile(port, nil, 0o600), os.WriteFile(filepath.Join(dir, "systemctl"), []byte("#!/bin/sh\necho 1\n"), 0o700)); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	terminalhost.GuestPathsForTest(file, port)
+	vmhost.VarsPort = port
+	return func() {
+		if err := errors.Join(os.WriteFile(file+".new", b, 0o600), os.Rename(file+".new", file)); err != nil {
+			t.Error(err)
+		}
+	}
+}
+
+// The VM is started again and its reet brings a chat back before the VM has been handed anything.
+func TestAChatBroughtBackAsItsVMStartsWaitsForItsVars(t *testing.T) {
+	c := newGuestChats(t)
+	if _, err := c.open("request-vars-000001", swapSession, c.guestCreate(), true); err != nil {
+		t.Fatal(err)
+	}
+	arrive := varsComing(t)
+	c.restart(t)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		c.sup.resumePersisted(c.sup.queueChats())
+	}()
+	select {
+	case <-done:
+		t.Error("it did not wait")
+	case <-time.After(time.Second):
+	}
+	c.sup.mu.Lock()
+	if !c.sup.sessions[swapSession].queued {
+		t.Error("the wait takes from the minute that its start has")
+	}
+	c.sup.mu.Unlock()
+	arrive()
+	<-done
+	if len(c.starts) != 2 || !slices.Equal(envOf(c.starts[1].BaseEnv, "TOKEN"), []string{"TOKEN=" + routedValue}) {
+		t.Fatalf("started %d times", len(c.starts))
+	}
+}
+
+// Reconnecting cannot help there, and only one that has gone can have been removed.
+func TestAChatInAVMNotBroughtBackIsNotSaidToWantReconnecting(t *testing.T) {
+	c := newGuestChats(t)
+	if _, err := c.open("request-vars-000001", swapSession, c.guestCreate(), true); err != nil {
+		t.Fatal(err)
+	}
+	guestHanded(t, map[string]string{vmhost.ProjectVarsName: "TOKEN"})
+	c.restart(t)
+	c.sup.resumePersisted(c.sup.queueChats())
+	notices := c.out.events("notice")
+	if len(notices) != 1 || !strings.Contains(notices[0].Text, "Stop the microVM and start it again.") || strings.Contains(notices[0].Text, "removed on purpose") {
+		t.Errorf("%+v", notices)
+	}
+}
+
+// What it is started with has to be known, to be hidden from then on. One started already is still answered for.
+func TestATerminalWhoseVarsCannotBeReadIsNotStarted(t *testing.T) {
+	c := newGuestChats(t)
+	guestHanded(t, map[string]string{vmhost.ProjectVarsName: "TOKEN"})
+	shells := newFakeShells()
+	in := terminalproto.Create{Title: "Shell", Cols: 100, Rows: 30}
+	var refused terminalhost.ProjectVarsError
+	if _, err := c.sup.createTerminal(t.Context(), shells, "request-terminal-1", "session-terminal-01", in); !errors.As(err, &refused) || len(shells.creates) != 0 {
+		t.Errorf("%v, started %d", err, len(shells.creates))
+	}
+	shells.sessions["session-terminal-01"] = terminalhost.ManagedSession{ID: "session-terminal-01"}
+	// The stand-in answers any second request for a session with a conflict: here, that it was asked.
+	if _, err := c.sup.createTerminal(t.Context(), shells, "request-terminal-1", "session-terminal-01", in); !errors.Is(err, terminalhost.ErrOperationConflict) {
+		t.Errorf("one made again: %v", err)
 	}
 }

@@ -621,7 +621,7 @@ func (h *chatHost) openChat(requestID, sessionID string, in terminalproto.Create
 	}
 	// Read here so that a refusal comes before anything is made, and again as the agent starts.
 	if spec, ok := acpagent.Lookup(in.Tool); ok {
-		if _, err := h.sup.chatVars(spec, in.Vars, in.VarNames); err != nil {
+		if _, err := h.sup.chatVars(h.sup.ctx, spec, in.Vars, in.VarNames); err != nil {
 			return terminalproto.SessionChanged{}, err
 		}
 	}
@@ -682,7 +682,7 @@ func (h *chatHost) openChat(requestID, sessionID string, in terminalproto.Create
 			return terminalproto.SessionChanged{}, err
 		}
 	}
-	vars, err := h.sup.chatVars(spec, in.Vars, in.VarNames)
+	vars, err := h.sup.chatVars(startCtx, spec, in.Vars, in.VarNames)
 	if err != nil {
 		return terminalproto.SessionChanged{}, err
 	}

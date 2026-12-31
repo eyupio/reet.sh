@@ -322,6 +322,9 @@ func (m *Manager) Create(ctx context.Context, requestID, sessionID string, in te
 			}
 		}
 	}
+	// Here and not under a lock, as a VM that has only just started may still be taking them. An error is told below, once
+	// a request made again has had its answer.
+	handed, handedErr := HandedVars(ctx)
 	// A worktree is made (or, on a retry with a new request id, adopted) last
 	// before the intent is saved, and the agent starts in it. Until tmux has
 	// shown that no session was started, a worktree this call created is
@@ -351,8 +354,6 @@ func (m *Manager) Create(ctx context.Context, requestID, sessionID string, in te
 			}
 		}()
 	}
-	// Here and not under m.mu, as a VM that has only just started may still be taking them. An error is told below.
-	handed, _ := HandedVars(m.projectVars)
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if err := m.open(); err != nil {
@@ -396,7 +397,10 @@ func (m *Manager) Create(ctx context.Context, requestID, sessionID string, in te
 		return ManagedSession{}, ErrSessionCapacity
 	}
 	// Read here so that a refusal comes before anything is made; the program's wrapper reads them again.
-	if err := CheckProjectVars(m.projectVars, in.Vars, in.VarNames); err != nil {
+	if handedErr != nil {
+		return ManagedSession{}, handedErr
+	}
+	if err := checkGivenVars(m.projectVars, len(handed) > 0, in.Vars, in.VarNames); err != nil {
 		return ManagedSession{}, err
 	}
 	// Resolve the agent and folder before any intent is saved: a refused launch

@@ -313,7 +313,7 @@ func guestVars(t *testing.T, values map[string]string) projectvars.Store {
 
 func TestHandedVarsAreTheVMsProjects(t *testing.T) {
 	store := guestVars(t, map[string]string{"GH_TOKEN": "g", "OTHER": "o", "TOKEN": varsValue, vmhost.ProjectVarsName: "TOKEN"})
-	vars, err := HandedVars(store)
+	vars, err := HandedVars(t.Context())
 	if err != nil || len(vars) != 1 || vars[0].Name != "TOKEN" || vars[0].Value != varsValue {
 		t.Fatalf("%v, %v", vars, err)
 	}
@@ -327,25 +327,141 @@ func TestHandedVarsAreTheVMsProjects(t *testing.T) {
 		t.Error("reading them made the store")
 	}
 	guestVars(t, map[string]string{"GH_TOKEN": "g"})
-	if vars, err := HandedVars(store); err != nil || len(vars) != 0 {
+	if vars, err := HandedVars(t.Context()); err != nil || len(vars) != 0 {
 		t.Errorf("a VM of no project with any: %v, %v", vars, err)
 	}
 	guestVars(t, map[string]string{"TOKEN": varsValue, vmhost.ProjectVarsName: "GONE,TOKEN"})
-	if _, err := HandedVars(store); err == nil || !strings.Contains(err.Error(), "GONE") || strings.Contains(err.Error(), varsMarker) {
+	if _, err := HandedVars(t.Context()); err == nil || !strings.Contains(err.Error(), "GONE") || strings.Contains(err.Error(), varsMarker) {
 		t.Errorf("one named and not there: %v", err)
 	}
-	// Nothing came. That is told from a VM that is handed none only where it had some before.
+	// Nothing came, and its host never said that any would.
 	handedAt(t, filepath.Join(t.TempDir(), "none"))
 	signInsAwaited.Do(func() {})
-	if _, err := HandedVars(store); err != nil {
-		t.Errorf("one that never had any: %v", err)
+	if _, err := HandedVars(t.Context()); err != nil {
+		t.Errorf("one with none coming: %v", err)
 	}
-	if err := store.Remember(); err != nil {
+}
+
+// tokenHanded is the guest's file where TOKEN was handed as its project's.
+func tokenHanded(t *testing.T) string {
+	t.Helper()
+	b, err := json.Marshal(map[string]string{"TOKEN": varsValue, vmhost.ProjectVarsName: "TOKEN"})
+	if err != nil {
 		t.Fatal(err)
 	}
+	return string(b)
+}
+
+// varsComing makes this VM one whose host said that it would hand it variables, by the port or only by its name in the
+// kernel. unit answers for the unit that takes them, by how often it has been asked.
+func varsComing(t *testing.T, linked bool, unit func(asks int) (coming, known bool)) {
+	t.Helper()
+	dir := t.TempDir()
+	port, names := filepath.Join(dir, "reet.2"), filepath.Join(dir, "ports")
+	if linked {
+		if err := os.WriteFile(port, nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	} else if err := errors.Join(os.MkdirAll(filepath.Join(names, "vport1p3"), 0o700), os.WriteFile(filepath.Join(names, "vport1p3", "name"), []byte("reet.2\n"), 0o600)); err != nil {
+		t.Fatal(err)
+	}
+	oldPort, oldNames, oldComing := vmhost.VarsPort, vmhost.PortNames, signInsComing
+	t.Cleanup(func() { vmhost.VarsPort, vmhost.PortNames, signInsComing = oldPort, oldNames, oldComing })
+	asks := 0
+	vmhost.VarsPort, vmhost.PortNames = port, names
+	signInsComing = func() (bool, bool) { asks++; return unit(asks) }
+	signInsAwaited.Do(func() {}) // the one wait for the sign-ins is over, and does not stand in for this one
+}
+
+func TestASessionWaitsForVarsThatAreComing(t *testing.T) {
+	both := tokenHanded(t)
+	arrive := func(path, content string) {
+		if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+			t.Error(err)
+		}
+	}
+	for what, c := range map[string]struct {
+		linked bool
+		unit   func(path string, asks int) (coming, known bool)
+		says   string // "" for given
+	}{
+		"while the unit runs": {true, func(path string, asks int) (bool, bool) {
+			if asks == 3 {
+				arrive(path, both)
+			}
+			return true, true
+		}, ""},
+		"while the unit cannot be asked about": {true, func(path string, asks int) (bool, bool) {
+			if asks == 3 {
+				arrive(path, both)
+			}
+			return false, false
+		}, ""},
+		"that came as the unit ended": {true, func(path string, _ int) (bool, bool) {
+			arrive(path, both)
+			return false, true
+		}, ""},
+		"by the kernel's name for the port": {false, func(path string, _ int) (bool, bool) {
+			arrive(path, both)
+			return true, true
+		}, ""},
+		"that never came":        {true, func(string, int) (bool, bool) { return false, true }, "start it again"},
+		"with only the sign-ins": {true, func(path string, _ int) (bool, bool) { arrive(path, `{"GH_TOKEN":"g"}`); return false, true }, "start it again"},
+		"in a file that is not believed": {true, func(path string, _ int) (bool, bool) {
+			arrive(path, both)
+			if err := os.Chmod(path, 0o644); err != nil {
+				t.Error(err)
+			}
+			return false, true
+		}, "start it again"},
+	} {
+		t.Run(what, func(t *testing.T) {
+			asVM(t)
+			path := filepath.Join(t.TempDir(), "signins.json")
+			handedAt(t, path)
+			varsComing(t, c.linked, func(asks int) (bool, bool) { return c.unit(path, asks) })
+			for range 2 { // each session, and not only a process's first
+				vars, err := HandedVars(t.Context())
+				var refused ProjectVarsError
+				switch {
+				case c.says == "" && (err != nil || len(vars) != 1 || vars[0].Value != varsValue):
+					t.Fatalf("%v, %v", vars, err)
+				case c.says != "" && (!errors.As(err, &refused) || !strings.Contains(err.Error(), c.says) || strings.Contains(err.Error(), varsMarker)):
+					t.Fatal(err)
+				}
+			}
+		})
+	}
+	// Whoever asked has gone, or reet is ending.
+	asVM(t)
+	handedAt(t, filepath.Join(t.TempDir(), "none"))
+	ctx, cancel := context.WithCancel(t.Context())
+	varsComing(t, true, func(int) (bool, bool) { cancel(); return true, true })
 	var refused ProjectVarsError
-	if _, err := HandedVars(store); !errors.As(err, &refused) || !strings.Contains(err.Error(), "start it again") {
-		t.Errorf("one that had some: %v", err)
+	if _, err := HandedVars(ctx); !errors.As(err, &refused) || !strings.Contains(err.Error(), "in a minute") {
+		t.Fatal(err)
+	}
+}
+
+// The values come between the read that failed and the check. The failure stands: what was read decides how it is wrapped.
+func TestATerminalIsNotStartedOnAReadThatFailed(t *testing.T) {
+	asVM(t)
+	path := filepath.Join(t.TempDir(), "signins.json")
+	handedAt(t, path)
+	varsComing(t, true, func(int) (bool, bool) { return false, true })
+	m, _, _ := varsManager(t, projectvars.Store{Dir: filepath.Join(shortTempDir(t), "project-variables")})
+	calls := recordingTmux(t, m)
+	content := tokenHanded(t)
+	m.yoloConsent = func() error {
+		if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+			t.Error(err)
+		}
+		return nil
+	}
+	_, err := m.Create(t.Context(), testRequestID(1), testSessionID(1), terminalproto.Create{Title: "Shell", Cols: 100, Rows: 30})
+	var refused ProjectVarsError
+	if !errors.As(err, &refused) || len(calls()) != 0 {
+		t.Fatalf("%v, tmux was asked %q", err, calls())
 	}
 }
 
@@ -428,11 +544,8 @@ func TestASessionOnAVMThatCannotGetItsProjectsVarsIsRefused(t *testing.T) {
 		"one not handed": {func(t *testing.T, _ projectvars.Store) {
 			guestVars(t, map[string]string{vmhost.ProjectVarsName: "TOKEN"})
 		}, "TOKEN"},
-		"nothing handed at this start": {func(t *testing.T, s projectvars.Store) {
-			if err := s.Remember(); err != nil {
-				t.Fatal(err)
-			}
-			signInsAwaited.Do(func() {})
+		"nothing handed at this start": {func(t *testing.T, _ projectvars.Store) {
+			varsComing(t, true, func(int) (bool, bool) { return false, true })
 			handedAt(t, filepath.Join(t.TempDir(), "none"))
 		}, "start it again"},
 	} {
@@ -448,7 +561,7 @@ func TestASessionOnAVMThatCannotGetItsProjectsVarsIsRefused(t *testing.T) {
 					t.Errorf("%s: %v", in.Title, err)
 				}
 			}
-			if err := CheckProjectVars(store, "", ""); err == nil {
+			if err := CheckProjectVars(t.Context(), store, "", ""); err == nil {
 				t.Error("a switch would find out once its first side has stopped")
 			}
 			if got := calls(); len(got) != 0 {

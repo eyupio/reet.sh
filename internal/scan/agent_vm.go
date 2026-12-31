@@ -79,9 +79,9 @@ type vmSettings struct {
 	TemplateFenceable bool `json:"templateFenceable,omitempty"`
 	// TemplateCopies is whether the template has reet-work.service, so a folder can be copied into a VM.
 	TemplateCopies bool `json:"templateCopies,omitempty"`
-	// TemplateTakesVars is whether the template's reet knows a project's variables (vmhost.StartOptions.TakesVars). An
-	// older reet that makes the template again drops the mark.
-	TemplateTakesVars bool `json:"templateTakesVars,omitempty"`
+	// TemplateVars is the template whose reet knows a project's variables (vmhost.StartOptions.VarsTemplate). It names the
+	// file, as another put there by hand may hold an older reet. An older reet that makes the template again drops it.
+	TemplateVars string `json:"templateVars,omitempty"`
 	// TemplateSetup is whether the template was made with a --setup script. reet keeps no copy of the script.
 	TemplateSetup bool `json:"templateSetup,omitempty"`
 	// TemplateImage is whether the template was made from an --image of the owner's own, which reet does not keep. Nil
@@ -521,8 +521,8 @@ func vmAgain(ctx context.Context, config, version string, c agentConfig, h *vmho
 		}
 		if vm.Running {
 			// It keeps what it was handed until it stops. One that was handed none of this project's would say nothing.
-			if project, _, err := h.VarsOf(name); req.Project != "" && (err != nil || project != req.Project) {
-				return failed("%s is already running, and was not started with this project's variables. Stop it, then start it again.", name)
+			if missing := vmVarNotGiven(h, req); missing != "" {
+				return failed("%s is already running and has not been given this project's variable %s. If it is still starting, try again in a minute. If not, stop it and start it again.", name, missing)
 			}
 			return terminalproto.VMMakeResult{}
 		}
@@ -550,6 +550,21 @@ func vmAgain(ctx context.Context, config, version string, c agentConfig, h *vmho
 		return failed("%s started and did not take its sign-ins, so it was shut down again.", name)
 	}
 	return terminalproto.VMMakeResult{}
+}
+
+// vmVarNotGiven is the first variable req asks for that its VM, which runs, is not on record as having taken, or "".
+func vmVarNotGiven(h *vmhost.Host, req terminalproto.VMMake) string {
+	if req.VarNames == "" {
+		return ""
+	}
+	project, names, handed, err := h.VarsOf(req.Name)
+	given := strings.Split(names, ",")
+	for _, name := range strings.Split(req.VarNames, ",") {
+		if err != nil || !handed || project != req.Project || !slices.Contains(given, name) {
+			return name
+		}
+	}
+	return ""
 }
 
 // vmMake is a VM made because the controller asked: what reet agent vm start
@@ -1958,7 +1973,7 @@ func runVMCommandPrepare(cmd *vmCommand, c agentConfig, h *vmhost.Host, path str
 			s.VMs = &vmSettings{}
 		}
 		// It has the bridge and reet-work.service, and this reet.
-		s.VMs.TemplateAgent, s.VMs.TemplateFenceable, s.VMs.TemplateCopies, s.VMs.TemplateTakesVars = "none", true, true, true
+		s.VMs.TemplateAgent, s.VMs.TemplateFenceable, s.VMs.TemplateCopies, s.VMs.TemplateVars = "none", true, true, h.TemplateID()
 		s.VMs.TemplateSetup, s.VMs.TemplateImage, s.VMs.TemplateReet = cmd.set["setup"], new(cmd.set["image"]), reet
 		s.VMs.TemplateAgents = vmInOrder(agents)
 		if slices.Contains(agents, "claude") {
@@ -2003,11 +2018,11 @@ func runVMCommandStart(cmd *vmCommand, c agentConfig, h *vmhost.Host, path strin
 	// One that reet made for a project is that project's still, whoever starts it.
 	var o vmhost.StartOptions
 	var err error
-	if o.Project, o.VarNames, err = h.VarsOf(name); err != nil {
+	if o.Project, o.VarNames, _, err = h.VarsOf(name); err != nil {
 		return err
 	}
 	values, err := vmStart(context.Background(), path, version, c, h, name, cmd.unfencedOnce, o)
-	if errors.Is(err, errVMVars) {
+	if gone := (terminalhost.NoVarValue{}); errors.Is(err, errVMVars) && errors.As(err, &gone) {
 		return fmt.Errorf("%w If one was removed on purpose, start the VM again on Machines in reet.", err)
 	}
 	if errors.Is(err, vmhost.ErrNotFenceable) && !made {

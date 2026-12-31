@@ -46,24 +46,55 @@ type record struct {
 	// Fakes are the stand-ins a fenced start handed, by name, so the next one hands the same. Never a real value.
 	Fakes map[string]string `json:"fakes,omitempty"`
 	// Project is the project the VM was made for, and VarNames the variables of it that this run was handed, joined by
-	// commas. Never a value. TakesVars is the disk's mark, made with it: see StartOptions. An older reet reads the record
-	// all the same and writes it without the three, so its VM is then refused variables.
-	Project   string `json:"project,omitempty"`
-	VarNames  string `json:"varNames,omitempty"`
-	TakesVars bool   `json:"takesVars,omitempty"`
+	// commas. Never a value. VarsHanded is whether this run's guest has said that it has them. TakesVars is the disk's
+	// mark, made with it: see StartOptions.VarsTemplate. An older reet reads the record all the same and writes it without
+	// the four, so its VM is then refused variables.
+	Project    string `json:"project,omitempty"`
+	VarNames   string `json:"varNames,omitempty"`
+	VarsHanded bool   `json:"varsHanded,omitempty"`
+	TakesVars  bool   `json:"takesVars,omitempty"`
 }
 
-// VarsOf is the project that the VM name was made for and the names of the variables it was last started with, or
-// nothing for a VM that is not there.
-func (h *Host) VarsOf(name string) (project, varNames string, err error) {
+// VarsOf is the project that the VM name was made for, the names of the variables it was last started with and whether its
+// guest then said that it has them, or nothing for a VM that is not there.
+func (h *Host) VarsOf(name string) (project, varNames string, handed bool, err error) {
 	r, err := h.read(name)
 	if errors.Is(err, os.ErrNotExist) {
-		return "", "", nil
+		return "", "", false, nil
 	}
 	if err != nil {
-		return "", "", unreadable(filepath.Join(h.Dir, name))
+		return "", "", false, unreadable(filepath.Join(h.Dir, name))
 	}
-	return r.Project, r.VarNames, nil
+	return r.Project, r.VarNames, r.VarsHanded, nil
+}
+
+// noteVarsHanded records that the guest of this run has its project's variables.
+func (h *Host) noteVarsHanded(run record) error {
+	unlock, err := h.lock()
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	r, err := h.read(run.Name)
+	if err != nil {
+		return err
+	}
+	if r.QEMUPid != run.QEMUPid || r.QEMUStart != run.QEMUStart {
+		return fmt.Errorf("%s was started again meanwhile.", run.Name)
+	}
+	r.VarsHanded = true
+	return h.write(r)
+}
+
+// TemplateID tells the file that new VMs are made from now from any other that takes its place or is written into it. It
+// is "" where there is none.
+func (h *Host) TemplateID() string {
+	base := h.base()
+	info, err := os.Stat(base)
+	if err != nil {
+		return ""
+	}
+	return fmt.Sprintf("%s %d %d %d", filepath.Base(base), info.Sys().(*syscall.Stat_t).Ino, info.Size(), info.ModTime().UnixNano())
 }
 
 // Fakes are the stand-ins name's last fenced start handed, by key name, or none.
@@ -376,7 +407,7 @@ func (h *Host) StartWith(name string, o StartOptions) (VM, error) {
 		if o.Fence != nil && !o.Fenceable {
 			return VM{}, ErrTemplateNotFenceable
 		}
-		if o.VarNames != "" && !o.TakesVars {
+		if o.takesVars = o.VarsTemplate != "" && o.VarsTemplate == h.TemplateID(); o.VarNames != "" && !o.takesVars {
 			return VM{}, ErrTemplateNoVars
 		}
 		// qemu-img would make the smaller disk without a word, and the guest
@@ -427,7 +458,7 @@ func (h *Host) StartWith(name string, o StartOptions) (VM, error) {
 		} else if earlier.Project != "" && o.Project != earlier.Project {
 			return VM{}, ErrOtherProject
 		}
-		if o.TakesVars = earlier.TakesVars; o.VarNames != "" && !o.TakesVars {
+		if o.takesVars = earlier.TakesVars; o.VarNames != "" && !o.takesVars {
 			return VM{}, ErrNoVars
 		}
 		// A QEMU left without its proxy is not running, and must not share the disk with the next.
@@ -652,7 +683,7 @@ func (h *Host) boot(name, dir, disk, base string, limits Limits, o StartOptions,
 		return cmd, exited, nil
 	}
 	r := record{Name: name, Base: base, Fenced: o.Fence != nil, Fenceable: o.Fenceable,
-		Project: o.Project, VarNames: o.VarNames, TakesVars: o.TakesVars}
+		Project: o.Project, VarNames: o.VarNames, TakesVars: o.takesVars}
 	var helper *exec.Cmd
 	var passtExited, egressExited chan struct{}
 	var ends [2]*os.File // a fenced QEMU gets no file 3
@@ -714,6 +745,9 @@ func (h *Host) boot(name, dir, disk, base string, limits Limits, o StartOptions,
 		"-device", "virtio-serial-pci", "-chardev", "socket,id=c0,path=" + in("chan.sock") + ",server=on,wait=off",
 		"-device", "virtserialport,chardev=c0,name=reet.0",
 		"-qmp", "unix:" + in("qmp.sock") + ",server=on,wait=off"}
+	if o.VarNames != "" {
+		args = append(args, "-chardev", "null,id=vars", "-device", "virtserialport,chardev=vars,name=reet.2")
+	}
 	// A copied VM's folder and work disks, which the guest finds by their serials. A kept one keeps both.
 	if _, err := os.Stat(in("in.tar")); err == nil {
 		args = append(args, "-drive", "file="+in("in.tar")+",if=none,id=din,format=raw,readonly=on",
@@ -894,6 +928,9 @@ func (h *Host) Serve(ctx context.Context, name string, values map[string]string,
 			if err == nil {
 				// The guest has its folder before it asks for anything, so the copy of it here only takes room.
 				keepManifest(filepath.Join(h.Dir, name, "in.tar"))
+				if r.VarNames != "" {
+					err = h.noteVarsHanded(r)
+				}
 			}
 			return served, err
 		}

@@ -1,6 +1,7 @@
 package terminalhost
 
 import (
+	"context"
 	"errors"
 	"os"
 	"path/filepath"
@@ -55,7 +56,7 @@ func RunWithHandedEnv(args []string) error {
 		}
 		handed = slices.DeleteFunc(handed, func(e string) bool { return strings.HasPrefix(e, claudeKeyName+"=") })
 	}
-	vars, err := HandedVars(store)
+	vars, err := HandedVars(context.Background())
 	if err != nil {
 		return err
 	}
@@ -87,6 +88,13 @@ func (e ProjectVarsError) Error() string {
 
 func (e ProjectVarsError) Unwrap() error { return e.Err }
 
+// NoVarValue is a variable that was named and is not on this machine: removed on purpose, or lost.
+type NoVarValue struct{ Name string }
+
+func (e NoVarValue) Error() string {
+	return "This machine has no value for " + e.Name + ". Add it again."
+}
+
 // ProjectEnv is env with the project's variables that names lists (terminalproto.ValidVarNames), each in place of any of
 // its name. One that is not here is an error, as is one whose name reet has come to refuse since it was saved, and one that is here but not listed is left out: reet may have forgotten it.
 func ProjectEnv(s projectvars.Store, project, names string, env []string) ([]string, error) {
@@ -107,7 +115,7 @@ func ListedVars(s projectvars.Store, project, names string) ([]projectvars.Varia
 	for _, name := range strings.Split(names, ",") {
 		i := slices.IndexFunc(all, func(v projectvars.Variable) bool { return v.Name == name })
 		if i < 0 {
-			return nil, ProjectVarsError{project, errors.New("This machine has no value for " + name + ". Add it again.")}
+			return nil, ProjectVarsError{project, NoVarValue{name}}
 		}
 		if err := projectvars.CheckName(name); err != nil {
 			return nil, ProjectVarsError{project, errors.New(err.Error() + " Remove it from the project.")}
@@ -129,15 +137,20 @@ func WithVars(env []string, vars []projectvars.Variable) []string {
 
 // CheckProjectVars refuses a session that a terminal could not be started for with the variables of project, if it is of
 // one, and with those that a VM was handed. It reads them and makes nothing.
-func CheckProjectVars(s projectvars.Store, project, names string) error {
-	handed, err := HandedVars(s)
+func CheckProjectVars(ctx context.Context, s projectvars.Store, project, names string) error {
+	handed, err := HandedVars(ctx)
 	if err != nil {
 		return err
 	}
-	if _, err := wrappedArgv([]string{""}, false, len(handed) > 0, project, names, s); err != nil || project == "" {
+	return checkGivenVars(s, len(handed) > 0, project, names)
+}
+
+// checkGivenVars is CheckProjectVars where it is known whether the VM was handed any.
+func checkGivenVars(s projectvars.Store, handed bool, project, names string) error {
+	if _, err := wrappedArgv([]string{""}, false, handed, project, names, s); err != nil || project == "" {
 		return err
 	}
-	_, err = ListedVars(s, project, names)
+	_, err := ListedVars(s, project, names)
 	return err
 }
 
@@ -182,6 +195,7 @@ func wrappedArgv(argv []string, shell, handed bool, project, names string, store
 func LeaveGuestPathsForTest() {
 	GuestPathsForTest("/nonexistent/reet-test/signins.json", "/nonexistent/reet-test/port")
 	vmhost.FencePort, vmhost.PortNames = "/nonexistent/reet-test/fence", "/nonexistent/reet-test/ports"
+	vmhost.VarsPort = "/nonexistent/reet-test/vars"
 }
 
 // GuestPathsForTest makes a test's machine a VM that was handed what file holds, port being its channel to its host.

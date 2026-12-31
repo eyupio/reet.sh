@@ -134,7 +134,7 @@ func (s *vmSettings) egressConfig(controller string, relays []string, kept map[s
 // vmStart starts name, fenced where the machine is unless unfenced is set, and gives what its guest is to be handed:
 // the real sign-ins unfenced, the stand-ins, plain values and REET_EGRESS_CA fenced. A fenced start saves the
 // settings first, as their authority may have rolled. o carries a folder to copy into a new VM, and the project whose
-// variables the VM is handed as well, which are read here at each start.
+// variables the VM is handed as well, which are read at each start.
 func vmStart(ctx context.Context, config, version string, c agentConfig, h *vmhost.Host, name string, unfenced bool, o vmhost.StartOptions) (map[string]string, error) {
 	fenced := !unfenced && c.VMs != nil && c.VMs.Fence
 	// shortcut: a fenced VM may hold stand-ins only, and there are none for a project's variables until its proxy has them
@@ -163,14 +163,31 @@ func vmStart(ctx context.Context, config, version string, c agentConfig, h *vmho
 		return nil, err
 	}
 	o.Fenceable = c.VMs != nil && c.VMs.TemplateFenceable
-	o.TakesVars = c.VMs != nil && c.VMs.TemplateTakesVars
+	if c.VMs != nil {
+		o.VarsTemplate = c.VMs.TemplateVars
+	}
 	if !fenced {
 		_, values := c.VMs.signIns()
-		values, err := withProjectVars(config, maps.Clone(values), o.Project, o.VarNames)
-		if err != nil {
+		withVars := func() (map[string]string, error) {
+			return withProjectVars(config, maps.Clone(values), o.Project, o.VarNames)
+		}
+		if _, err := withVars(); err != nil { // said now, not after minutes of packing a folder
 			return nil, err
 		}
-		_, err = h.StartWith(name, o)
+		// Read again once the start has its turn and nothing but the boot is left, so that one changed meanwhile is not
+		// handed as it was.
+		refuse := h.Refuse
+		defer func() { h.Refuse = refuse }()
+		h.Refuse = func() (err error) {
+			if refuse != nil {
+				if err := refuse(); err != nil {
+					return err
+				}
+			}
+			values, err = withVars()
+			return err
+		}
+		_, err := h.StartWith(name, o)
 		return withOpenCodeModels(withGitIdentity(values)), err
 	}
 	got := <-asked

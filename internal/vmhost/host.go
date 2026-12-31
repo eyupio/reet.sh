@@ -89,9 +89,10 @@ type StartOptions struct {
 	// Project is the project whose variables the VM is handed, and VarNames which of them, joined by commas: names, never
 	// a value. Both are recorded with the VM. A kept VM started with no Project keeps the one it has, and is handed none.
 	Project, VarNames string
-	// TakesVars is whether the reet in the template a new VM's disk is made from gives a project's variables to its
-	// sessions and hides them in chats. It is recorded with the disk; a kept disk keeps its own.
-	TakesVars bool
+	// VarsTemplate is the template (TemplateID) whose reet is known to give a project's variables to its sessions and hide
+	// them in chats, or "". Whether a new VM's disk is made from that one is recorded with the disk; a kept disk keeps its own.
+	VarsTemplate string
+	takesVars    bool
 	// Ctx, when set, ends the packing of CopyFrom, so a pack that outlives its asker frees the start lock.
 	Ctx context.Context
 }

@@ -11,7 +11,9 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/eyupio/reet.sh/internal/filelock"
 	"github.com/eyupio/reet.sh/internal/projectvars"
 	"github.com/eyupio/reet.sh/internal/terminalhost"
 	"github.com/eyupio/reet.sh/internal/terminalproto"
@@ -34,6 +36,28 @@ type varsMachine struct {
 	handed []map[string]string
 }
 
+// templated puts a template on the machine and says which it is.
+func templated(t *testing.T, h *vmhost.Host) string {
+	t.Helper()
+	if err := errors.Join(os.MkdirAll(h.Dir, 0o700), os.WriteFile(h.Template(), nil, 0o600)); err != nil {
+		t.Fatal(err)
+	}
+	return h.TemplateID()
+}
+
+// noteTaken records, as vmhost.Serve does, that the VM's guest said it has what it was handed.
+func noteTaken(t *testing.T, h *vmhost.Host, name string) {
+	t.Helper()
+	path := filepath.Join(h.Dir, name, "vm.json")
+	b, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(strings.TrimSuffix(string(b), "}")+`,"varsHanded":true}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func newVarsMachine(t *testing.T) *varsMachine {
 	t.Helper()
 	onLinux(t)
@@ -43,13 +67,14 @@ func newVarsMachine(t *testing.T) *varsMachine {
 	vmOK(t, m.config, "on")
 	typed(t, "one")
 	vmOK(t, m.config, "signin", "set", "A_KEY")
-	if err := editAgentConfig(m.config, func(c *agentConfig) error { c.VMs.TemplateTakesVars = true; return nil }); err != nil {
+	if err := editAgentConfig(m.config, func(c *agentConfig) error { c.VMs.TemplateVars = templated(t, m.h); return nil }); err != nil {
 		t.Fatal(err)
 	}
 	m.put(t, vmProjectA, "TOKEN", vmMarker+"-a")
 	m.put(t, vmProjectA, "SITE", vmMarker+"-site")
-	vmServe = func(_ context.Context, _ *vmhost.Host, _ string, values map[string]string, _ func() (vmhost.Enrolment, error)) (vmhost.Served, error) {
+	vmServe = func(_ context.Context, h *vmhost.Host, name string, values map[string]string, _ func() (vmhost.Enrolment, error)) (vmhost.Served, error) {
 		m.handed = append(m.handed, maps.Clone(values))
+		noteTaken(t, h, name)
 		return vmhost.Served{Enrolled: true}, nil
 	}
 	return m
@@ -222,8 +247,18 @@ func TestAVMWhoseVarsCannotBeGivenIsNotStarted(t *testing.T) {
 			m.refuses(t, terminalproto.VMMake{Name: "vm-a", Again: true, Project: vmProjectA, VarNames: c.names}, c.says...)
 		})
 	}
-	// By hand too, where what a removal leaves to do is said.
+	// By hand too, where what a removal leaves to do is said, and only for one.
 	m := newVarsMachine(t)
+	const removed = "removed on purpose"
+	keep(t, m)
+	file := filepath.Join(m.store.Dir, vmProjectA+".json")
+	if err := os.Chmod(file, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := vm(t, m.config, "start", "vm-a"); err == nil || strings.Contains(err.Error(), removed) {
+		t.Fatal(err)
+	}
+	m = newVarsMachine(t)
 	keep(t, m)
 	if err := m.store.Remove(vmProjectA, "TOKEN"); err != nil {
 		t.Fatal(err)
@@ -252,7 +287,7 @@ func TestAVarInPlaceOfASignInTakesNoRoom(t *testing.T) {
 
 func TestATemplateWhoseReetKnowsNoVarsIsRefusedThem(t *testing.T) {
 	m := newVarsMachine(t)
-	old := func(c *agentConfig) error { c.VMs.TemplateTakesVars = false; return nil }
+	old := func(c *agentConfig) error { c.VMs.TemplateVars = ""; return nil }
 	if err := editAgentConfig(m.config, old); err != nil {
 		t.Fatal(err)
 	}
@@ -264,7 +299,7 @@ func TestATemplateWhoseReetKnowsNoVarsIsRefusedThem(t *testing.T) {
 	m.stop(t, "vm-a")
 	preparing(t)
 	vmOK(t, m.config, "prepare")
-	if !loaded(t, m.config).VMs.TemplateTakesVars {
+	if loaded(t, m.config).VMs.TemplateVars != m.h.TemplateID() {
 		t.Fatal("a template made by this reet does not say that it takes variables")
 	}
 	made.Again = true
@@ -277,7 +312,7 @@ func TestAFencedVMIsRefusedVars(t *testing.T) {
 	m := &varsMachine{config: config, h: h, store: projectvars.Beside(config)}
 	m.put(t, vmProjectA, "TOKEN", vmMarker)
 	if err := editAgentConfig(config, func(c *agentConfig) error {
-		c.VMs.TemplateFenceable, c.VMs.TemplateTakesVars = true, true
+		c.VMs.TemplateFenceable, c.VMs.TemplateVars = true, templated(t, h)
 		return nil
 	}); err != nil {
 		t.Fatal(err)
@@ -374,7 +409,7 @@ func TestTheGuestKeepsWhichOfItsValuesAreVars(t *testing.T) {
 	}
 	terminalhost.GuestPathsForTest(file, port)
 	t.Cleanup(terminalhost.LeaveGuestPathsForTest)
-	if vars, err := terminalhost.HandedVars(projectvars.Store{}); err != nil || len(vars) != 1 || vars[0].Name != "TOKEN" || vars[0].Value != vmMarker {
+	if vars, err := terminalhost.HandedVars(t.Context()); err != nil || len(vars) != 1 || vars[0].Name != "TOKEN" || vars[0].Value != vmMarker {
 		t.Fatalf("its sessions read %v, %v", vars, err)
 	}
 	if signIns := terminalhost.HandedEnv([]string{"PATH=/bin"}); !slices.Equal(signIns, []string{"A_KEY=one"}) {
@@ -388,5 +423,99 @@ func TestTheGuestKeepsWhichOfItsValuesAreVars(t *testing.T) {
 	file, _ = takes(t, full)
 	if info, err := os.Stat(file); err != nil || info.Size() > 512<<10 {
 		t.Fatalf("the guest's file: %+v, %v", info, err)
+	}
+}
+
+// A VM that runs is said to have a project's variables only where each that is asked for is on record as handed over.
+func TestARunningVMIsNotSaidToHaveVarsItWasNotGiven(t *testing.T) {
+	m := newVarsMachine(t)
+	wake := terminalproto.VMMake{Name: "vm-a", Again: true, Project: vmProjectA, VarNames: "SITE,TOKEN"}
+	refused := func(what, name string) {
+		t.Helper()
+		m.handed = nil
+		if r := m.run(t, wake); r.Reason != terminalproto.VMMakeFailed || !strings.Contains(r.Detail, "already running") || !strings.Contains(r.Detail, name) || len(m.handed) != 0 {
+			t.Errorf("%s: %+v, handed %v", what, r, m.handed)
+		}
+	}
+	m.gets(t, terminalproto.VMMake{Name: "vm-a", Project: vmProjectA, VarNames: "TOKEN"}, map[string]string{"A_KEY": "one", "TOKEN": vmMarker + "-a", vmhost.ProjectVarsName: "TOKEN"})
+	refused("with one of two", "SITE")
+	m.stop(t, "vm-a")
+	m.gets(t, terminalproto.VMMake{Name: "vm-a", Again: true}, map[string]string{"A_KEY": "one"})
+	refused("with none, for its own project", "SITE")
+	// Its host's reet ended after the start and before the hand-over.
+	m.stop(t, "vm-a")
+	if _, err := m.h.StartWith("vm-a", vmhost.StartOptions{Project: vmProjectA, VarNames: "SITE,TOKEN"}); err != nil {
+		t.Fatal(err)
+	}
+	refused("whose hand-over never was", "SITE")
+	// Asked for again while the first start is still handing them over.
+	m.stop(t, "vm-a")
+	serve, during := vmServe, false
+	vmServe = func(ctx context.Context, h *vmhost.Host, name string, values map[string]string, enrol func() (vmhost.Enrolment, error)) (vmhost.Served, error) {
+		during = true
+		refused("during a hand-over", "SITE")
+		return serve(ctx, h, name, values, enrol)
+	}
+	if r := m.run(t, wake); r != (terminalproto.VMMakeResult{}) || !during {
+		t.Fatalf("%+v, %v", r, during)
+	}
+	if r := m.run(t, wake); r != (terminalproto.VMMakeResult{}) {
+		t.Errorf("one that has them: %+v", r)
+	}
+}
+
+// Packing a folder takes minutes. What is handed is what the project has once that is done.
+func TestAVarChangedWhileAFolderIsPackedIsNotHandedAsItWas(t *testing.T) {
+	for what, change := range map[string]func(*testing.T, *varsMachine){
+		"replaced": func(t *testing.T, m *varsMachine) { m.put(t, vmProjectA, "TOKEN", vmMarker+"-new") },
+		"removed": func(t *testing.T, m *varsMachine) {
+			if err := m.store.Remove(vmProjectA, "TOKEN"); err != nil {
+				t.Error(err)
+			}
+		},
+	} {
+		t.Run(what, func(t *testing.T) {
+			m := newVarsMachine(t)
+			dir := filepath.Join(loaded(t, m.config).Home, "work")
+			if err := errors.Join(os.MkdirAll(dir, 0o700), os.WriteFile(filepath.Join(dir, "a.txt"), []byte("a"), 0o600)); err != nil {
+				t.Fatal(err)
+			}
+			// The start packs, then waits for the machine's VMs, which are held here until the change is made.
+			held, err := filelock.Acquire(filepath.Join(m.h.Dir, ".lock"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			changed, answered := make(chan struct{}), make(chan struct{})
+			go func() {
+				defer close(changed)
+				defer held.Close()
+				for {
+					if packed, _ := filepath.Glob(filepath.Join(m.h.Dir, ".copy-*", "out.raw")); len(packed) > 0 {
+						break
+					}
+					select {
+					case <-answered: // before it packed, which the test says below
+						return
+					case <-time.After(10 * time.Millisecond):
+					}
+				}
+				change(t, m)
+			}()
+			r := m.run(t, terminalproto.VMMake{Name: "vm-a", Project: vmProjectA, VarNames: "TOKEN", Copy: &terminalproto.VMCopy{Dir: dir, Name: "work"}})
+			close(answered)
+			<-changed
+			if what == "replaced" {
+				if r != (terminalproto.VMMakeResult{}) || len(m.handed) != 1 || m.handed[0]["TOKEN"] != vmMarker+"-new" {
+					t.Fatalf("%+v, handed %v", r, m.handed)
+				}
+				return
+			}
+			if !strings.Contains(r.Detail, "no value for TOKEN") || len(m.handed) != 0 {
+				t.Fatalf("%+v, handed %v", r, m.handed)
+			}
+			if _, err := os.Lstat(filepath.Join(m.h.Dir, "vm-a")); !errors.Is(err, fs.ErrNotExist) {
+				t.Fatal("a refused VM was left:", err)
+			}
+		})
 	}
 }

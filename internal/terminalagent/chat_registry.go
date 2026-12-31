@@ -797,7 +797,10 @@ func (s *chatSupervisor) startQueued(q queuedChat) {
 		err = s.willGive(cs, vars)
 	}
 	if err != nil {
-		why = "This chat was not restored after reet restarted on the machine. " + err.Error() + " If it was removed on purpose, reconnect the chat."
+		why = "This chat was not restored after reet restarted on the machine. " + err.Error()
+		if !errors.Is(err, errWithoutVarsNotSaved) {
+			why += " If it was removed on purpose, reconnect the chat."
+		}
 	} else {
 		handedSpec, baseEnv = withVars(handedSpec, baseEnv, vars)
 		s.hideGiven(cs, vars)

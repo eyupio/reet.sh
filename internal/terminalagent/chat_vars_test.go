@@ -709,7 +709,9 @@ func (c *continuing) attach(t *testing.T) {
 		if opts.Resume != "" {
 			opts.OnEvent(acpagent.Event{Kind: "agent", MessageID: "message-1", Text: "the token was " + routedValue})
 		}
-		opts.OnReady()
+		if opts.OnReady != nil { // not for one brought back
+			opts.OnReady()
+		}
 		opts.OnEvent(acpagent.Event{Kind: "status", State: "idle"})
 		return c.varsChats.start(ctx, opts)
 	}
@@ -862,23 +864,6 @@ func TestAContinuedConversationTellsNoOldValue(t *testing.T) {
 	}
 }
 
-// A terminal started with none is known as one after a restart too, and the switch brings its conversation.
-func TestASwitchAfterARestartBringsAConversationWithoutVars(t *testing.T) {
-	c := newContinuing(t)
-	shells := newFakeShells()
-	in := terminalproto.Create{Title: "Chat", Cols: 100, Rows: 30, Tool: "opencode"}
-	if _, err := c.sup.createTerminal(t.Context(), shells, "request-vars-000001", swapSession, in); err != nil {
-		t.Fatal(err)
-	}
-	c.restart(t)
-	if _, err := (&agentSwitch{chats: c.chatHost, shells: shells}).swap(t.Context(), "request-swap-000001", swapSession, toChat(c.home)); err != nil {
-		t.Fatal(err)
-	}
-	if len(c.out.events("agent")) != 1 || len(c.out.events("notice")) != 0 {
-		t.Errorf("sent %+v, with the notices %+v", c.out.events("agent"), c.out.events("notice"))
-	}
-}
-
 func TestTheRecordOfSessionsWithoutVars(t *testing.T) {
 	dir := t.TempDir()
 	w := openWithoutVars(dir)
@@ -889,10 +874,87 @@ func TestTheRecordOfSessionsWithoutVars(t *testing.T) {
 		t.Errorf("%d are kept", len(again.Started))
 	}
 	// A disk that takes no new record must not leave the old one to be read.
-	if err := os.Mkdir(filepath.Join(dir, "sessions-without-variables.json.tmp"), 0700); err != nil {
-		t.Fatal(err)
-	}
+	full := func(string, []byte) error { return errors.New("no space left on device") }
+	writeWithoutVars = full
+	t.Cleanup(func() { writeWithoutVars = terminalhost.WriteLasting })
 	if err := w.drop("session-20", "", ""); err != nil || openWithoutVars(dir).has("session-20", "") {
 		t.Error("one that is given variables is still in the record:", err)
+	}
+}
+
+// keepWithoutVars puts something in the record's place that can neither be read, written over nor deleted, by root either.
+func keepWithoutVars(t *testing.T, layout string) string {
+	t.Helper()
+	path := filepath.Join(layout, "sessions-without-variables.json")
+	if err := errors.Join(os.RemoveAll(path), os.MkdirAll(filepath.Join(path, "kept"), 0700)); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+// One that does not read cleanly now may do so for the next reet, with a session in it that was given variables since.
+func TestARecordOfSessionsWithoutVarsThatDoesNotReadIsDeleted(t *testing.T) {
+	for name, data := range map[string]string{
+		"damaged": `{"version":1,"started":[{"session":"session-1"}`, "from a newer reet": `{"version":2,"started":[{"session":"session-1"}]}`,
+	} {
+		dir := t.TempDir()
+		path := filepath.Join(dir, "sessions-without-variables.json")
+		if err := os.WriteFile(path, []byte(data), 0600); err != nil {
+			t.Fatal(err)
+		}
+		w := openWithoutVars(dir)
+		if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) || w.has("session-1", "") {
+			t.Errorf("%s: it is still there: %v", name, err)
+		}
+		if err := w.drop("session-1", "", ""); err != nil {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	dir := t.TempDir()
+	path := keepWithoutVars(t, dir)
+	w := openWithoutVars(dir)
+	for range 2 {
+		if err := w.drop("session-1", "", ""); !errors.Is(err, errWithoutVarsNotSaved) {
+			t.Errorf("one that stays: %v", err)
+		}
+	}
+	if err := os.RemoveAll(path); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.drop("session-1", "", ""); err != nil {
+		t.Errorf("once it is gone: %v", err)
+	}
+}
+
+// The person reads why, and what to check on the machine, for a chat, a terminal and one brought back after a restart.
+func TestARecordOfSessionsWithoutVarsThatCannotBeSavedSaysSo(t *testing.T) {
+	const why = "Check that the machine's disk has room and that reet can write to its own folder there, then try again."
+	c := newContinuing(t)
+	if _, err := c.open("request-chat-00001", "session-chat-000001", c.create(), true); err != nil {
+		t.Fatal(err)
+	}
+	keepWithoutVars(t, c.layout)
+	c.restart(t)
+	c.sup.resumeChat(c.sup.registry.snapshot()[0])
+	notices := c.out.events("notice")
+	if len(notices) != 1 || !strings.Contains(notices[0].Text, why) || strings.Contains(notices[0].Text, "removed on purpose") {
+		t.Errorf("one brought back: %+v", notices)
+	}
+	in := c.create()
+	_, err := c.open("request-chat-00002", "session-chat-000002", in, true)
+	if r := chatResult(err); r.Code != terminalproto.ACPUnavailable || !strings.Contains(r.Detail, why) {
+		t.Errorf("a chat: %+v (%v)", r, err)
+	}
+	in.Structured, in.Trust = false, false
+	shells := newFakeShells()
+	_, err = c.sup.createTerminal(t.Context(), shells, "request-terminal-1", "session-terminal-01", in)
+	if r := resultFor(err, terminalproto.ACPFeature); r.Code != terminalproto.ACPUnavailable || !strings.Contains(r.Detail, why) {
+		t.Errorf("a terminal: %+v (%v)", r, err)
+	}
+	if r := resultFor(err, ""); r != (terminalproto.Result{Code: terminalproto.LaunchFailed}) {
+		t.Errorf("a terminal, for a controller without chats: %+v", r)
+	}
+	if len(shells.creates) != 0 || len(c.starts) != 1 {
+		t.Error("something was started")
 	}
 }

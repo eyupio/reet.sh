@@ -807,6 +807,9 @@ func ownSentence(err error) string {
 	if errors.Is(err, terminalhost.ErrVMOnly) {
 		return terminalhost.ErrVMOnly.Error()
 	}
+	if errors.Is(err, errWithoutVarsNotSaved) {
+		return errWithoutVarsNotSaved.Error()
+	}
 	if refused := (terminalhost.ProjectVarsError{}); errors.As(err, &refused) {
 		return refused.Error()
 	}

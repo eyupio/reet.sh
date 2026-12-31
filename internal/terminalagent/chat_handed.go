@@ -180,11 +180,6 @@ func (s *chatSupervisor) createTerminal(ctx context.Context, shells shellHost, r
 	// The answer to a request made again is the terminal it made then, perhaps with other values.
 	if created.CreatedAt >= began && in.LaunchSession == "" && !in.Resume {
 		s.follow(sessionID)
-		if in.Tool != "" && len(vars) == 0 {
-			s.mu.Lock()
-			s.without.add(startedWithout{Session: sessionID, Dir: dir})
-			s.mu.Unlock()
-		}
 	}
 	return created, nil
 }

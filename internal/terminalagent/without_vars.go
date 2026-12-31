@@ -6,28 +6,35 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+
+	"github.com/eyupio/reet.sh/internal/terminalhost"
 )
 
-// withoutVars records on disk the sessions and conversations that reet has only ever started with no variables, so that
+// withoutVars records on disk the chats and their conversations that reet has only ever started with no variables, so that
 // their history can still be shown after a restart. One that is not in it may have been given some. chatSupervisor.mu
 // guards it.
 type withoutVars struct {
 	path    string           // "" keeps it in memory
+	stale   bool             // the file may still name what is not in Started
 	Version int              `json:"version"`
 	Started []startedWithout `json:"started"` // oldest first
 }
 
 type startedWithout struct {
 	Session string `json:"session"`
-	// Conversation is conversationKey's, "" for a terminal, whose agent does not say.
-	Conversation string `json:"conversation,omitempty"`
-	Dir          string `json:"dir,omitempty"`
+	// Conversation is conversationKey's.
+	Conversation string `json:"conversation"`
+	Dir          string `json:"dir"`
 }
 
 // maxWithoutVars bounds the record. What falls out of it is only unknown again.
 const maxWithoutVars = 500
 
-var errWithoutVarsNotSaved = errors.New("reet could not write its record of the sessions without variables")
+// errWithoutVarsNotSaved is shown as it is worded (ownSentence).
+var errWithoutVarsNotSaved = errors.New("reet could not save a note on the machine that this session gets variables, so it was not started. Check that the machine's disk has room and that reet can write to its own folder there, then try again.")
+
+// writeWithoutVars is replaced by tests.
+var writeWithoutVars = terminalhost.WriteLasting
 
 // conversationKey is a conversation in withoutVars, chatSupervisor.given and followed. The space keeps it from a session id.
 func conversationKey(tool, id string) string {
@@ -44,9 +51,13 @@ func openWithoutVars(layoutDir string) *withoutVars {
 	}
 	w.path = filepath.Join(layoutDir, "sessions-without-variables.json")
 	read := *w
-	if data, err := os.ReadFile(w.path); err == nil && json.Unmarshal(data, &read) == nil && read.Version == 1 {
+	data, err := os.ReadFile(w.path)
+	if err == nil && json.Unmarshal(data, &read) == nil && read.Version == 1 {
 		w.Started = read.Started
+		return w
 	}
+	// Whatever it says, a later reet may read it, and by then it may be wrong.
+	w.stale = w.remove() != nil
 	return w
 }
 
@@ -65,19 +76,31 @@ func (w *withoutVars) add(s startedWithout) {
 	_ = w.save() // or it is unknown after a restart
 }
 
-// drop takes out what is about to be given variables. An error means that the next reet would still read it.
+// drop takes out what is about to be given variables. An error means that the next reet may still read it.
 func (w *withoutVars) drop(session, conversation, dir string) error {
 	before := len(w.Started)
 	w.Started = slices.DeleteFunc(w.Started, func(s startedWithout) bool {
 		return s.Session == session || conversation != "" && s.Conversation == conversation || dir != "" && s.Dir == dir
 	})
-	if len(w.Started) == before {
+	if len(w.Started) == before && !w.stale {
 		return nil
 	}
-	if w.save() != nil {
-		if err := os.Remove(w.path); err != nil && !errors.Is(err, os.ErrNotExist) {
-			return errWithoutVarsNotSaved
-		}
+	if w.save() == nil {
+		return nil
+	}
+	if w.stale = w.remove() != nil; w.stale {
+		return errWithoutVarsNotSaved
+	}
+	return nil
+}
+
+// remove deletes the file so that a power cut cannot bring it back.
+func (w *withoutVars) remove() error {
+	if err := os.Remove(w.path); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	if err := terminalhost.SyncDir(filepath.Dir(w.path)); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
 	}
 	return nil
 }
@@ -86,6 +109,7 @@ func (w *withoutVars) save() error {
 	if w.path == "" {
 		return nil
 	}
+	w.stale = true
 	data, err := json.Marshal(w)
 	if err != nil {
 		return err
@@ -93,9 +117,9 @@ func (w *withoutVars) save() error {
 	if err := os.MkdirAll(filepath.Dir(w.path), 0700); err != nil {
 		return err
 	}
-	tmp := w.path + ".tmp"
-	if err := os.WriteFile(tmp, data, 0600); err != nil {
+	if err := writeWithoutVars(w.path, data); err != nil {
 		return err
 	}
-	return os.Rename(tmp, w.path)
+	w.stale = false
+	return nil
 }

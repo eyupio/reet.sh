@@ -237,16 +237,8 @@ func (m *Manager) saveRegistry(r hostRegistry) error {
 	if err != nil || len(data) > maxRegistryBytes {
 		return ErrRegistry
 	}
-	if err := writePrivateFile(m.registryPath(), data); err != nil {
-		return ErrRegistry
-	}
 	// The rename, not just its temporary file contents, must precede an ACK.
-	dir, err := os.Open(m.layout.Dir)
-	if err != nil {
-		return ErrRegistry
-	}
-	defer dir.Close()
-	if dir.Sync() != nil {
+	if WriteLasting(m.registryPath(), data) != nil {
 		return ErrRegistry
 	}
 	close(m.changed)

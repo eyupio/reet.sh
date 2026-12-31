@@ -68,6 +68,7 @@ the project's folder on the machine. Security comes before convenience wherever 
 - Names that change how programs are found or loaded: `PATH`, `HOME`, `SHELL`, `USER`, `LOGNAME`, `TMPDIR`, `TERM`, `ENV`,
   `BASH_ENV`, `IFS`, `PROMPT_COMMAND`, `PYTHONPATH`, `PYTHONSTARTUP`, `PERL5OPT`, `RUBYOPT`, `NODE_OPTIONS`,
   `JAVA_TOOL_OPTIONS`, and any starting `LD_`, `DYLD_`, `GIT_`, `SSH_`, `TMUX` or `REET_`.
+- Names that choose which start-up files or sign-in a session uses: `ZDOTDIR`, `CLAUDE_CONFIG_DIR` and `CODEX_HOME`.
 - The proxy and certificate names a fenced VM relies on (`vmhost.FenceEnv` and its usual relatives).
 - The names agents and GitHub sign in with: `GH_TOKEN`, `GITHUB_TOKEN`, `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`,
   `ANTHROPIC_BASE_URL`, `ANTHROPIC_CUSTOM_HEADERS`, `CLAUDE_CODE_OAUTH_TOKEN`, `OPENAI_API_KEY`, `OPENAI_BASE_URL` and the

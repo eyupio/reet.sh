@@ -24,6 +24,7 @@ var refused = []struct {
 }{
 	{"it changes how programs are found or loaded", strings.Fields(`PATH HOME SHELL USER LOGNAME TMPDIR TERM ENV
 		BASH_ENV IFS PROMPT_COMMAND PYTHONPATH PYTHONSTARTUP PERL5OPT RUBYOPT NODE_OPTIONS JAVA_TOOL_OPTIONS`)},
+	{"it chooses which start-up files or sign-in a session uses", strings.Fields(`ZDOTDIR CLAUDE_CONFIG_DIR CODEX_HOME`)},
 	{"a fenced microVM relies on it for its proxy and certificates", strings.Fields(`HTTPS_PROXY HTTP_PROXY ALL_PROXY
 		NO_PROXY FTP_PROXY NODE_USE_ENV_PROXY NODE_EXTRA_CA_CERTS NODE_TLS_REJECT_UNAUTHORIZED SSL_CERT_FILE
 		SSL_CERT_DIR REQUESTS_CA_BUNDLE PIP_CERT CURL_CA_BUNDLE AWS_CA_BUNDLE`)},

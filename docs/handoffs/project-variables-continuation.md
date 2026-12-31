@@ -20,13 +20,8 @@ Branch: `claude/wizardly-edison-x0quw3`. No session uses a variable yet, and no 
 
 Next, in order:
 
-1. First in part 2, small things the last review of part 1 found, none of which exposes a value:
-   - `clearMachineVariables` skips a machine with no rows. A connected machine that serves the feature should always be
-     sent remove-all when it is removed. One that is away with no rows gets no warning: reet has no sign that it holds any.
-   - Say that a project's variables are deleted too in the revoke confirmation (`MachineFleet.svelte`), the "Live access"
-     text (`MachineSettings.svelte`), `reet_forget_machine` in `mcp_tools.json` and `docs/environment-sync.md`.
-   - `docs/backups.md`: a variable removed after the copy was taken is listed as set again after a restore. And
-     `reet agent vars list` prints project ids, so say how to compare them.
+1. Done: the small things the last review of part 1 found (`e039a6617`), and a worktree gets no variables where whose it
+   is is not certain (`3b1048bd8`). Both wait for task 6's review.
 2. Tasks 6, 7 and 8, then a review of the whole part, a full Go suite and a green CI.
 3. Merge part 2 when the person asks. Parts 3 and 4 each get their own pull request, and each needs the person's word.
 
@@ -42,11 +37,8 @@ Next, in order:
 - Agents and terminals get the variables, as each session starts. Only a signed-in browser may change them.
 - A fresh implementer for each task, a separate review after each, and a review of the whole at the end. Do not stop
   between tasks to ask. Ask decisions that are theirs one at a time, with a recommendation.
-- Pull requests are drafts. A changelog fragment comes with part 4, when the page does, and covers
-  `reet agent vars` and the notices too (the automatic review of #1479 asked for one).
-
-## Rulings so far
-
+- Pull requests are drafts. The fragment for removing a machine is in part 2. The feature's own comes with
+  part 4, when the page does.
 - `sendVariableRemovals` is called before any start of a project, and the start is refused if it fails (task 6). Never
   call it while holding `temporaryGate` or `importMu`.
 - One feature name, `project-vars-v1`, covers the whole. A machine refuses `Create.Vars` and `VMMake.Project` until it

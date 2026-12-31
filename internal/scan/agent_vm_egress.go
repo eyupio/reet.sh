@@ -15,6 +15,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/eyupio/reet.sh/internal/projectvars"
 	"github.com/eyupio/reet.sh/internal/vmegress"
 )
 
@@ -36,7 +37,7 @@ func runVMEgress(ctx context.Context, args []string) error {
 	}
 	defer log.Close()
 	switch err := vmegress.RunHost(ctx, *socket, vmEgressConfig(), log, vmegress.Keys{
-		Fresh: vmFreshKey(), File: filepath.Join(filepath.Dir(*socket), vmKeysFile)}); {
+		Fresh: vmFreshKey(), Var: vmVarNow, File: filepath.Join(filepath.Dir(*socket), vmKeysFile)}); {
 	case errors.Is(err, vmegress.ErrConfig):
 		return errors.New("the VM's proxy could not read its configuration")
 	case err != nil:
@@ -83,6 +84,20 @@ func vmFreshKey() func(settings string, k vmegress.Key, refused string) string {
 		}
 		return c.VMs.SignIns[name]
 	}
+}
+
+// vmVarNow gives a fenced VM's proxy the value a project's variable has in the folder beside the machine's settings now,
+// while that is certainly the variable the VM was started with and still goes to the same sites.
+func vmVarNow(settings string, k vmegress.Key) (string, bool) {
+	v, err := projectvars.Beside(settings).Current(k.Project, k.Name)
+	if err != nil || v.Real || v.ID != k.ID {
+		return "", false
+	}
+	routes, err := parseRoutes(v.Name, v.Routes)
+	if err != nil || !reflect.DeepEqual(routes, k.Routes) {
+		return "", false
+	}
+	return v.Value, true
 }
 
 // vmRefusedKeys are the keys services refuse from the VM whose folder is dir, as its proxy last wrote.

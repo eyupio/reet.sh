@@ -115,7 +115,7 @@ func Check(v Variable) error {
 		return nil
 	}
 	if err := CheckRoutes(v.Routes); err != nil {
-		return err
+		return fmt.Errorf("The sites for %s cannot be used. %w", v.Name, err)
 	}
 	if vmegress.CanFake(v.Value) != nil {
 		return fmt.Errorf("The value for %s is too short or plain to stand in for, so choose Real value.", v.Name)

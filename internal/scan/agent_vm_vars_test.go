@@ -306,32 +306,23 @@ func TestATemplateWhoseReetKnowsNoVarsIsRefusedThem(t *testing.T) {
 	m.refuses(t, made, vmTooOld)
 }
 
-// Until stand-ins are made for them (task 10), a fenced VM is handed no project's value, whoever starts it.
-func TestAFencedVMIsRefusedVars(t *testing.T) {
-	config, h, served := fencedMachine(t)
-	m := &varsMachine{config: config, h: h, store: projectvars.Beside(config)}
-	m.put(t, vmProjectA, "TOKEN", vmMarker)
-	if err := editAgentConfig(config, func(c *agentConfig) error {
-		c.VMs.TemplateFenceable, c.VMs.TemplateVars = true, templated(t, h)
-		return nil
-	}); err != nil {
-		t.Fatal(err)
-	}
-	made := terminalproto.VMMake{Name: "vm-a", Project: vmProjectA, VarNames: "TOKEN"}
-	if r := m.run(t, made); r != (terminalproto.VMMakeResult{}) {
-		t.Fatal(r)
+// A VM made before its machine was fenced is handed a stand-in from then on, whoever starts it.
+func TestAVMFencedLaterIsHandedAStandIn(t *testing.T) {
+	m := newFencedVars(t)
+	vmOK(t, m.config, "fence", "off")
+	made := fencedMake("vm-a", "TOKEN")
+	if r := m.run(t, made); r != (terminalproto.VMMakeResult{}) || len(m.handed) != 1 || m.handed[0]["TOKEN"] != vmRouted {
+		t.Fatalf("%+v, handed %d times", r, len(m.handed))
 	}
 	m.stop(t, "vm-a")
-	vmOK(t, config, "fence", "on")
-	*served = nil
-	m.refuses(t, terminalproto.VMMake{Name: "vm-b", Project: vmProjectA, VarNames: "TOKEN"}, "fenced")
+	vmOK(t, m.config, "fence", "on")
 	made.Again = true
-	m.refuses(t, made, "fenced")
-	if _, err := vm(t, config, "start", "vm-a"); err == nil || !strings.Contains(err.Error(), "fenced") {
-		t.Fatal(err)
-	}
-	if len(*served) != 0 {
-		t.Fatalf("handed %v", *served)
+	handed, _ := m.fencedStart(t, made)
+	m.stop(t, "vm-a")
+	m.handed = nil
+	vmOK(t, m.config, "start", "vm-a")
+	if len(m.handed) != 1 || m.handed[0]["TOKEN"] != handed["TOKEN"] || strings.Contains(handed["TOKEN"], "marker") {
+		t.Fatalf("handed %q, then %v", handed["TOKEN"], m.handed)
 	}
 }
 
@@ -474,48 +465,53 @@ func TestAVarChangedWhileAFolderIsPackedIsNotHandedAsItWas(t *testing.T) {
 			}
 		},
 	} {
-		t.Run(what, func(t *testing.T) {
-			m := newVarsMachine(t)
-			dir := filepath.Join(loaded(t, m.config).Home, "work")
-			if err := errors.Join(os.MkdirAll(dir, 0o700), os.WriteFile(filepath.Join(dir, "a.txt"), []byte("a"), 0o600)); err != nil {
-				t.Fatal(err)
-			}
-			// The start packs, then waits for the machine's VMs, which are held here until the change is made.
-			held, err := filelock.Acquire(filepath.Join(m.h.Dir, ".lock"))
-			if err != nil {
-				t.Fatal(err)
-			}
-			changed, answered := make(chan struct{}), make(chan struct{})
-			go func() {
-				defer close(changed)
-				defer held.Close()
-				for {
-					if packed, _ := filepath.Glob(filepath.Join(m.h.Dir, ".copy-*", "out.raw")); len(packed) > 0 {
-						break
-					}
-					select {
-					case <-answered: // before it packed, which the test says below
-						return
-					case <-time.After(10 * time.Millisecond):
-					}
+		packedVar(t, what, change, newVarsMachine)
+		packedVar(t, what+", in a fenced VM", change, newFencedVars)
+	}
+}
+
+func packedVar(t *testing.T, what string, change func(*testing.T, *varsMachine), machine func(*testing.T) *varsMachine) {
+	t.Run(what, func(t *testing.T) {
+		m := machine(t)
+		dir := filepath.Join(loaded(t, m.config).Home, "work")
+		if err := errors.Join(os.MkdirAll(dir, 0o700), os.WriteFile(filepath.Join(dir, "a.txt"), []byte("a"), 0o600)); err != nil {
+			t.Fatal(err)
+		}
+		// The start packs, then waits for the machine's VMs, which are held here until the change is made.
+		held, err := filelock.Acquire(filepath.Join(m.h.Dir, ".lock"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		changed, answered := make(chan struct{}), make(chan struct{})
+		go func() {
+			defer close(changed)
+			defer held.Close()
+			for {
+				if packed, _ := filepath.Glob(filepath.Join(m.h.Dir, ".copy-*", "out.raw")); len(packed) > 0 {
+					break
 				}
-				change(t, m)
-			}()
-			r := m.run(t, terminalproto.VMMake{Name: "vm-a", Project: vmProjectA, VarNames: "TOKEN", Copy: &terminalproto.VMCopy{Dir: dir, Name: "work"}})
-			close(answered)
-			<-changed
-			if what == "replaced" {
-				if r != (terminalproto.VMMakeResult{}) || len(m.handed) != 1 || m.handed[0]["TOKEN"] != vmMarker+"-new" {
-					t.Fatalf("%+v, handed %v", r, m.handed)
+				select {
+				case <-answered: // before it packed, which the test says below
+					return
+				case <-time.After(10 * time.Millisecond):
 				}
-				return
 			}
-			if !strings.Contains(r.Detail, "no value for TOKEN") || len(m.handed) != 0 {
+			change(t, m)
+		}()
+		r := m.run(t, terminalproto.VMMake{Name: "vm-a", Project: vmProjectA, VarNames: "TOKEN", Copy: &terminalproto.VMCopy{Dir: dir, Name: "work"}})
+		close(answered)
+		<-changed
+		if strings.HasPrefix(what, "replaced") {
+			if r != (terminalproto.VMMakeResult{}) || len(m.handed) != 1 || m.handed[0]["TOKEN"] != vmMarker+"-new" {
 				t.Fatalf("%+v, handed %v", r, m.handed)
 			}
-			if _, err := os.Lstat(filepath.Join(m.h.Dir, "vm-a")); !errors.Is(err, fs.ErrNotExist) {
-				t.Fatal("a refused VM was left:", err)
-			}
-		})
-	}
+			return
+		}
+		if !strings.Contains(r.Detail, "no value for TOKEN") || len(m.handed) != 0 {
+			t.Fatalf("%+v, handed %v", r, m.handed)
+		}
+		if _, err := os.Lstat(filepath.Join(m.h.Dir, "vm-a")); !errors.Is(err, fs.ErrNotExist) {
+			t.Fatal("a refused VM was left:", err)
+		}
+	})
 }

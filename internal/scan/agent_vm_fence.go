@@ -56,8 +56,12 @@ func (s *vmSettings) routesOf(name string) []string {
 	return vmegress.DefaultRoutes[name]
 }
 
-func (s *vmSettings) parsedRoutes(name string) (routes []vmegress.Route, err error) {
-	for _, r := range s.routesOf(name) {
+func (s *vmSettings) parsedRoutes(name string) ([]vmegress.Route, error) {
+	return parseRoutes(name, s.routesOf(name))
+}
+
+func parseRoutes(name string, given []string) (routes []vmegress.Route, err error) {
+	for _, r := range given {
 		rt, err := vmegress.ParseRoute(r)
 		if err != nil {
 			return nil, fmt.Errorf("%s has a route that does not read: %v", name, err)
@@ -134,14 +138,9 @@ func (s *vmSettings) egressConfig(controller string, relays []string, kept map[s
 // vmStart starts name, fenced where the machine is unless unfenced is set, and gives what its guest is to be handed:
 // the real sign-ins unfenced, the stand-ins, plain values and REET_EGRESS_CA fenced. A fenced start saves the
 // settings first, as their authority may have rolled. o carries a folder to copy into a new VM, and the project whose
-// variables the VM is handed as well, which are read at each start.
+// variables the VM is handed as well (startWithVars), which are read at each start.
 func vmStart(ctx context.Context, config, version string, c agentConfig, h *vmhost.Host, name string, unfenced bool, o vmhost.StartOptions) (map[string]string, error) {
 	fenced := !unfenced && c.VMs != nil && c.VMs.Fence
-	// shortcut: a fenced VM may hold stand-ins only, and there are none for a project's variables until its proxy has them
-	// (task 10 of docs/superpowers/plans/2026-12-31-project-variables.md), which replaces this.
-	if fenced && o.VarNames != "" {
-		return nil, errors.New("This machine's microVMs are fenced, and reet cannot give a fenced microVM a project's variables yet, so it was not started.")
-	}
 	// The controller is asked while gh is: each can take seconds.
 	type answer struct {
 		relays []string
@@ -168,27 +167,7 @@ func vmStart(ctx context.Context, config, version string, c agentConfig, h *vmho
 	}
 	if !fenced {
 		_, values := c.VMs.signIns()
-		withVars := func() (map[string]string, error) {
-			return withProjectVars(config, maps.Clone(values), o.Project, o.VarNames)
-		}
-		if _, err := withVars(); err != nil { // said now, not after minutes of packing a folder
-			return nil, err
-		}
-		// Read again once the start has its turn and nothing but the boot is left, so that one changed meanwhile is not
-		// handed as it was.
-		refuse := h.Refuse
-		defer func() { h.Refuse = refuse }()
-		h.Refuse = func() (err error) {
-			if refuse != nil {
-				if err := refuse(); err != nil {
-					return err
-				}
-			}
-			values, err = withVars()
-			return err
-		}
-		_, err := h.StartWith(name, o)
-		return withOpenCodeModels(withGitIdentity(values)), err
+		return startWithVars(config, h, name, o, values, nil)
 	}
 	got := <-asked
 	if got.err != nil {
@@ -215,37 +194,98 @@ func vmStart(ctx context.Context, config, version string, c agentConfig, h *vmho
 		return nil, err
 	}
 	o.Fence = &cfg
-	_, err = h.StartWith(name, o)
+	return startWithVars(config, h, name, o, values, kept)
+}
+
+// startWithVars starts name and gives what its guest is to be handed: signIns, which are its machine's, and the project's
+// variables that o lists. Where it is fenced, o.Fence has the machine's keys, and kept its stand-ins of before.
+func startWithVars(config string, h *vmhost.Host, name string, o vmhost.StartOptions, signIns, kept map[string]string) (map[string]string, error) {
+	var own []vmegress.Key
+	if o.Fence != nil {
+		own = o.Fence.Rules.Keys
+	}
+	var values map[string]string
+	withVars := func() (err error) {
+		var keys []vmegress.Key
+		if values, keys, err = withProjectVars(config, maps.Clone(signIns), slices.Clone(own), kept, o); err == nil && o.Fence != nil {
+			o.Fence.Rules.Keys = keys
+		}
+		return err
+	}
+	if err := withVars(); err != nil { // said now, not after minutes of packing a folder
+		return nil, err
+	}
+	// Read again once the start has its turn and nothing but the boot is left, so that one changed meanwhile is not handed
+	// as it was.
+	refuse := h.Refuse
+	defer func() { h.Refuse = refuse }()
+	h.Refuse = func() error {
+		if refuse != nil {
+			if err := refuse(); err != nil {
+				return err
+			}
+		}
+		return withVars()
+	}
+	_, err := h.StartWith(name, o)
 	return withOpenCodeModels(withGitIdentity(values)), err
 }
 
 // errVMVars is a VM that could not be given its project's variables. What wraps it says why, and holds no value.
 var errVMVars = errors.New("reet could not give this microVM its project's variables.")
 
-// withProjectVars adds the project's variables that varNames lists to the sign-ins an unfenced guest is handed, each in
-// place of a sign-in of its name, and which names they are. They are real values.
-func withProjectVars(config string, values map[string]string, project, varNames string) (map[string]string, error) {
-	if varNames == "" {
-		return values, nil
+// withProjectVars adds the project's variables that o lists to values, the sign-ins that a guest is handed, each in place of
+// a sign-in of its name, and which names they are. Unfenced they are real values. Fenced, one with sites is a stand-in,
+// and a key among keys, the proxy's, without its value: the proxy reads that at each request (vmVarNow).
+func withProjectVars(config string, values map[string]string, keys []vmegress.Key, kept map[string]string, o vmhost.StartOptions) (map[string]string, []vmegress.Key, error) {
+	if o.VarNames == "" {
+		return values, keys, nil
 	}
-	vars, err := terminalhost.ListedVars(projectvars.Beside(config), project, varNames)
+	vars, err := terminalhost.ListedVars(projectvars.Beside(config), o.Project, o.VarNames)
 	if err != nil {
 		if refused := (terminalhost.ProjectVarsError{}); errors.As(err, &refused) {
 			err = refused.Err // without the project's id, which means nothing to a person
 		}
-		return nil, fmt.Errorf("%w %w", errVMVars, err)
+		return nil, nil, fmt.Errorf("%w %w", errVMVars, err)
 	}
 	if values == nil {
 		values = map[string]string{}
 	}
+	room := vmhost.MaxSignIns
+	for name := range values {
+		if !strings.HasPrefix(name, "REET_") { // reet's own take none, as vmhost counts
+			room--
+		}
+	}
 	for _, v := range vars {
-		if _, shared := values[v.Name]; !shared && len(values) >= vmhost.MaxSignIns {
-			return nil, fmt.Errorf("%w It can be handed %d at most, with this machine's sign-ins, and %s is one too many.", errVMVars, vmhost.MaxSignIns, v.Name)
+		if _, shared := values[v.Name]; !shared {
+			if room--; room < 0 {
+				return nil, nil, fmt.Errorf("%w It can be handed %d at most, with this machine's sign-ins, and %s is one too many.", errVMVars, vmhost.MaxSignIns, v.Name)
+			}
 		}
 		values[v.Name] = v.Value
+		if o.Fence == nil {
+			continue
+		}
+		// The machine's own key of this name goes: the guest is not handed its stand-in.
+		keys = slices.DeleteFunc(keys, func(k vmegress.Key) bool { return k.Name == v.Name })
+		if err := projectvars.Check(v); err != nil {
+			return nil, nil, fmt.Errorf("%w %w", errVMVars, err)
+		}
+		if v.Real {
+			continue
+		}
+		k := vmegress.Key{Name: v.Name, Project: o.Project, ID: v.ID}
+		if k.Routes, err = parseRoutes(v.Name, v.Routes); err == nil {
+			k.Fake, err = vmegress.Keep(v.Value, kept[k.KeptAs()])
+		}
+		if err != nil {
+			return nil, nil, fmt.Errorf("%w %w", errVMVars, err)
+		}
+		keys, values[v.Name] = append(keys, k), k.Fake
 	}
-	values[vmhost.ProjectVarsName] = varNames
-	return values, nil
+	values[vmhost.ProjectVarsName] = o.VarNames
+	return values, keys, nil
 }
 
 // withGitIdentity adds who this machine's git commits as to what a guest is handed.

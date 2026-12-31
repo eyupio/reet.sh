@@ -1,6 +1,6 @@
 # Project variables: a project's own secrets, given to its sessions
 
-Date: 2026-12-31. Status: draft, waiting for the person's approval. Checked by a reviewer
+Date: 2026-12-31. Status: approved by the person on 31 December 2026. Checked by a reviewer
 reading it as its builder; what that found is answered below.
 
 Lines marked **(decided)** are the person's choices, made on 31 December 2026. Lines marked **(my call)** are the

@@ -3,6 +3,7 @@ package terminalbroker
 import (
 	"context"
 	"errors"
+	"log"
 	"time"
 
 	"github.com/eyupio/reet.sh/internal/terminalproto"
@@ -24,6 +25,7 @@ var ErrVMMakeUnsupported = errors.New("machine does not make VMs for its control
 // machine has removed whatever it made. A machine that does not answer in
 // time is ErrMachineTimeout, and may have made the VM all the same. With
 // req.Again the machine starts the VM of that name it kept, and makes none.
+// req.Project and VarNames are what VMVars gave for it.
 func (b *Broker) MakeVM(ctx context.Context, uid int64, agent string, req terminalproto.VMMake) (terminalproto.VMMakeResult, error) {
 	p, caps, err := b.machinePeer(uid, agent, req)
 	if err != nil {
@@ -37,13 +39,33 @@ func (b *Broker) MakeVM(ctx context.Context, uid int64, agent string, req termin
 	if !caps.VMMake || req.Again && !caps.VMAgain || req.Copy != nil && (caps.VMHost == nil || !caps.VMHost.Copy) {
 		return terminalproto.VMMakeResult{}, ErrVMMakeUnsupported
 	}
+	if req.Project != "" && !(caps.ProjectVars && caps.ProjectVarsStart) {
+		return terminalproto.VMMakeResult{}, b.varsTooOld(uid, agent, "a microVM", req.Project)
+	}
+	// On record before it is asked, as an answer may be lost, and taken back only where the VM was surely not started.
+	at := time.Now().UnixMilli()
+	if err := b.st.VMStartingWithFor(uid, agent, req.Name, req.Project, req.VarNames, req.Again, at); err != nil {
+		return terminalproto.VMMakeResult{}, varsUnread(err)
+	}
+	notStarted := func() {
+		if err := b.st.VMNotStartedFor(uid, agent, req.Name, at); err != nil {
+			log.Printf("terminal: could not forget what %s was not started with: %v", req.Name, err)
+		}
+	}
 	body, err := p.ask(ctx, req, VMMakeCallTimeout)
 	if err != nil {
+		if errors.Is(err, ErrLocked) || errors.Is(err, ErrNoRoom) {
+			notStarted()
+		}
 		return terminalproto.VMMakeResult{}, err
 	}
 	r, ok := body.(*terminalproto.VMMakeResult)
 	if !ok {
 		return terminalproto.VMMakeResult{}, ErrMachineAnswer
+	}
+	switch r.Reason {
+	case terminalproto.VMMakeBusy, terminalproto.VMMakeDenied, terminalproto.VMMakeFailed:
+		notStarted()
 	}
 	return *r, nil
 }

@@ -90,8 +90,9 @@ type ProjectVarsError struct {
 func (e *ProjectVarsError) Error() string { return e.Sentence }
 func (e *ProjectVarsError) Unwrap() error { return e.Err }
 
-// OnProjectStart sets fn to run before a new session of a project is reserved, so that what its machine has still to
-// delete of the project's variables is gone first. Its error refuses the start. It may wait for the machine.
+// OnProjectStart sets fn to run before a new session of a project is reserved, or a VM for it asked for, so that what its
+// machine has still to delete of the project's variables is gone first. Its error refuses the start. It may wait for the
+// machine.
 func (b *Broker) OnProjectStart(fn func(ctx context.Context, uid int64, projectID, agent string) error) {
 	b.mu.Lock()
 	b.projectStart = fn
@@ -112,12 +113,6 @@ func (b *Broker) clearSessionVars(ctx context.Context, uid int64, s store.Termin
 }
 
 func (b *Broker) clearVarsIn(ctx context.Context, uid int64, agent, projectID, dir string) error {
-	b.mu.Lock()
-	clear := b.projectStart
-	b.mu.Unlock()
-	if clear == nil {
-		return nil
-	}
 	id, err := b.st.SessionProjectFor(uid, agent, projectID, dir)
 	if err != nil {
 		return varsUnread(err)
@@ -125,7 +120,17 @@ func (b *Broker) clearVarsIn(ctx context.Context, uid int64, agent, projectID, d
 	if id == "" {
 		return nil
 	}
-	return clear(ctx, uid, id, agent)
+	return b.clearVars(ctx, uid, id, agent)
+}
+
+func (b *Broker) clearVars(ctx context.Context, uid int64, project, agent string) error {
+	b.mu.Lock()
+	clear := b.projectStart
+	b.mu.Unlock()
+	if clear == nil {
+		return nil
+	}
+	return clear(ctx, uid, project, agent)
 }
 
 // sessionProject is the project a session was started for, "" for none.
@@ -167,10 +172,13 @@ func (b *Broker) sessionVars(uid int64, p *Peer, s store.TerminalSession) (id, n
 
 func (b *Broker) varsNow(uid int64, p *Peer, projectID, dir string) (id, names string, err error) {
 	agent := p.key.agent
-	if err := NoVMVars(b.st.VariablesOfVMFor(uid, agent)); err != nil {
-		return "", "", err
+	// In a VM it is the project that the VM was made from. The VM was handed the values as it started, and refuses the
+	// session itself where it has none for one of the names.
+	id, names, err = b.st.VariablesOfVMFor(uid, agent)
+	inVM := id != ""
+	if err == nil && !inVM {
+		id, names, err = b.st.VariablesProjectFor(uid, agent, projectID, dir)
 	}
-	id, names, err = b.st.VariablesProjectFor(uid, agent, projectID, dir)
 	if err != nil {
 		return "", "", varsUnread(err)
 	}
@@ -182,36 +190,72 @@ func (b *Broker) varsNow(uid int64, p *Peer, projectID, dir string) (id, names s
 		return "", "", ErrOffline
 	}
 	if !caps.Capabilities.ProjectVars || !caps.Capabilities.ProjectVarsStart {
-		return "", "", b.varsTooOld(uid, agent, id)
+		if inVM {
+			return "", "", &ProjectVarsError{Sentence: b.machineName(uid, agent) + "'s reet is too old to give this session " + b.projectName(uid, id) + "'s variables. Run reet agent vm prepare on the machine that hosts it, then start in a new microVM.", Err: ErrProjectVarsUnsupported}
+		}
+		return "", "", b.varsTooOld(uid, agent, "this session", id)
 	}
-	if !terminalproto.ValidVarNames(names) {
-		// A machine refuses more, so its own are fewer: it lost some, and was given others since.
-		return "", "", &ProjectVarsError{Sentence: fmt.Sprintf("%s lists more than the %d variables a project may have, so nothing was started. Remove those it does not need.", b.projectName(uid, id), terminalproto.MaxProjectVars)}
+	if err := b.varsTooMany(uid, id, names); err != nil {
+		return "", "", err
 	}
 	return id, names, nil
 }
 
-// NoVMVars is why no VM may be made or woken, and no session started in one, for a project with variables: they would be
-// missing there and nothing would say so. It takes what VMVariablesProjectFor and VariablesOfVMFor answer.
-//
-// shortcut: refused, not given. Part 3 of project variables (docs/superpowers/specs/2026-12-31-project-variables-design.md)
-// replaces this: VMMake then carries the project and its names, and the host hands the VM the values.
-func NoVMVars(project, _ string, err error) error {
+// VMVars is the project whose variables host is to give a VM and their names, "" for none: of the project projectID that the
+// VM is made for, or else of its repository repo. What host has still to delete of the project's goes first, for which it
+// may wait. An error is a ProjectVarsError: the VM must not be asked for without them.
+func (b *Broker) VMVars(ctx context.Context, uid int64, host, projectID, repo string) (project, names string, err error) {
+	id, err := b.st.VMProjectFor(uid, host, projectID, repo)
 	if err != nil {
-		return varsUnread(err)
+		return "", "", varsUnread(err)
+	}
+	if id == "" {
+		return "", "", nil
+	}
+	if err := b.clearVars(ctx, uid, id, host); err != nil {
+		return "", "", err
+	}
+	// Looked up after the wait, in which they may have changed.
+	if project, names, err = b.st.VMVariablesProjectFor(uid, host, projectID, repo); err != nil {
+		return "", "", varsUnread(err)
 	}
 	if project == "" {
-		return nil
+		return "", "", nil
 	}
-	return &ProjectVarsError{Sentence: "reet cannot give a microVM this project's variables yet. Remove them, or open the project on the machine itself."}
+	caps, err := b.st.RemoteCapabilitiesFor(uid, host)
+	if err != nil {
+		return "", "", varsUnread(err)
+	}
+	if !caps.Capabilities.ProjectVars || !caps.Capabilities.ProjectVarsStart {
+		return "", "", b.varsTooOld(uid, host, "a microVM", project)
+	}
+	return project, names, b.varsTooMany(uid, project, names)
+}
+
+// VMVarsAgain is VMVars for vm, a VM that is about to be started again.
+func (b *Broker) VMVarsAgain(ctx context.Context, uid int64, vm string) (project, names string, err error) {
+	host, source, repo, err := b.st.VMSourceFor(uid, vm)
+	if err != nil {
+		return "", "", varsUnread(err)
+	}
+	return b.VMVars(ctx, uid, host, source, repo)
 }
 
 func varsUnread(err error) error {
 	return &ProjectVarsError{Sentence: "reet could not read whether this project has variables, so nothing was started. Try again.", Err: err}
 }
 
-func (b *Broker) varsTooOld(uid int64, agent, projectID string) error {
-	return &ProjectVarsError{Sentence: b.machineName(uid, agent) + "'s reet is too old to give this session " + b.projectName(uid, projectID) + "'s variables. Update it.", Err: ErrProjectVarsUnsupported}
+func (b *Broker) varsTooOld(uid int64, agent, what, projectID string) error {
+	return &ProjectVarsError{Sentence: b.machineName(uid, agent) + "'s reet is too old to give " + what + " " + b.projectName(uid, projectID) + "'s variables. Update it.", Err: ErrProjectVarsUnsupported}
+}
+
+// varsTooMany refuses more names than a machine takes. It refuses more itself, so its own are fewer: it lost some, and was
+// given others since.
+func (b *Broker) varsTooMany(uid int64, projectID, names string) error {
+	if terminalproto.ValidVarNames(names) {
+		return nil
+	}
+	return &ProjectVarsError{Sentence: fmt.Sprintf("%s lists more than the %d variables a project may have, so nothing was started. Remove those it does not need.", b.projectName(uid, projectID), terminalproto.MaxProjectVars)}
 }
 
 func (b *Broker) projectName(uid int64, id string) string {
@@ -221,10 +265,23 @@ func (b *Broker) projectName(uid int64, id string) string {
 	return "its project"
 }
 
-// varsRefusal is the machine's refusal of a start with the variables of the project vars where they are the reason, or nil.
-func (b *Broker) varsRefusal(uid int64, vars string, code terminalproto.ResultCode, detail string) *ProjectVarsError {
-	if vars == "" || code != terminalproto.ACPUnavailable || !strings.Contains(detail, vars) {
+// varsRefusal is agent's refusal of a start with the variables of the project vars where they are the reason, or nil. A VM's
+// own words may name no project (terminalhost.ProjectVarsError), and its reet may be from before it looked for the
+// variables in what the VM was handed.
+func (b *Broker) varsRefusal(uid int64, agent, vars string, code terminalproto.ResultCode, detail string) *ProjectVarsError {
+	const unnamed = "reet could not give this session its project's variables. "
+	if code != terminalproto.ACPUnavailable || !(vars != "" && strings.Contains(detail, vars) || strings.HasPrefix(detail, unnamed)) {
 		return nil
+	}
+	host, _, _, _ := b.st.VMSourceFor(uid, agent)
+	if why, ok := strings.CutPrefix(detail, unnamed); ok && vars != "" {
+		return &ProjectVarsError{Sentence: "reet could not give this session the variables of project " + b.projectName(uid, vars) + ". " + why}
+	}
+	if before, name, ok := strings.Cut(detail, "This machine has no value for "); ok && host != "" {
+		detail = before + "The machine that hosts this microVM did not hand it " + strings.TrimSuffix(name, ". Add it again.") + ". Stop the microVM and start it again."
+	}
+	if vars == "" {
+		return &ProjectVarsError{Sentence: detail}
 	}
 	return &ProjectVarsError{Sentence: strings.ReplaceAll(detail, vars, b.projectName(uid, vars))}
 }

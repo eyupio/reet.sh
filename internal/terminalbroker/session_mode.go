@@ -246,7 +246,7 @@ func (b *Broker) SwitchSessionMode(ctx context.Context, uid int64, session, to s
 		if err = sessionModeAck(reply); err != nil {
 			var vars *ProjectVarsError
 			if r, ok := reply.Body.(*terminalproto.Result); ok {
-				vars = b.varsRefusal(uid, in.Vars, r.Code, r.Detail)
+				vars = b.varsRefusal(uid, s.AgentID, in.Vars, r.Code, r.Detail)
 			}
 			ended := p.switchedSessionEnded(session)
 			switch {

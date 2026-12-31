@@ -90,15 +90,17 @@ func (s *server) vmForClone(ctx context.Context, id string, job *cloneJob) (vm, 
 		// Only a saved project's folder is ever sent; the host checks it is a folder in its home.
 		req.Copy = &terminalproto.VMCopy{Dir: job.like.Dir, Name: job.like.Name, NoRemote: job.like.Origin == "" && job.like.Remote == ""}
 	}
-	if s.clones.isStopped(id) {
-		return vm, host, "stopped", sentenceStartStopped
-	}
 	repo := ""
 	if job.repo != "" {
 		repo = job.owner + "/" + job.repo
 	}
-	if err := terminalbroker.NoVMVars(s.st.VMVariablesProjectFor(uid, host.ID, job.like.ID, repo)); err != nil {
-		return vm, host, "project_variables", err.Error()
+	// Asked before anything is made or recorded, and again as the VM is asked for: a busy host is waited for.
+	_, _, vars := s.terminals.VMVars(ctx, uid, host.ID, job.like.ID, repo)
+	if s.clones.isStopped(id) {
+		return vm, host, "stopped", sentenceStartStopped
+	}
+	if vars != nil {
+		return vm, host, "project_variables", vars.Error()
 	}
 	// Recorded first, so that a server that stops before the VM has its project finds it when it is back, and so that the
 	// VM keeps the YOLO rule of where its code came from even if the host's answer is lost.
@@ -110,7 +112,12 @@ func (s *server) vmForClone(ctx context.Context, id string, job *cloneJob) (vm, 
 	s.untilNotBusy(ctx, func() bool {
 		ctx, cancel := context.WithTimeout(s.baseContext(), terminalbroker.VMMakeCallTimeout)
 		defer cancel()
-		result, err = s.terminals.MakeVM(ctx, uid, host.ID, req)
+		// Not of the time that the host has for making the VM.
+		if req.Project, req.VarNames, err = s.terminals.VMVars(s.baseContext(), uid, host.ID, job.like.ID, repo); err == nil {
+			result, err = s.terminals.MakeVM(ctx, uid, host.ID, req)
+		} else {
+			result = terminalproto.VMMakeResult{}
+		}
 		return err == nil && result.Reason == terminalproto.VMMakeBusy
 	})
 	unknown := func() (store.SyncAgent, store.SyncAgent, string, string) {
@@ -118,7 +125,11 @@ func (s *server) vmForClone(ctx context.Context, id string, job *cloneJob) (vm, 
 		s.clones.leaves(id, sentence)
 		return vm, host, "vm_unknown", sentence
 	}
+	var noVars *terminalbroker.ProjectVarsError
 	switch {
+	case errors.As(err, &noVars):
+		_ = s.st.VMMade(uid, host.ID, name) // It was not asked for.
+		return vm, host, "project_variables", noVars.Sentence
 	case errors.Is(err, terminalbroker.ErrLocked):
 		return vm, host, "vm_locked", host.Host + " is locked. Unlock it on the machine first."
 	case errors.Is(err, terminalbroker.ErrReadOnly):

@@ -147,6 +147,17 @@ func (s *server) writeProjectVariables(w http.ResponseWriter, uid int64, id, mes
 	for _, h := range holding {
 		held = append(held, variableHolder{"session", h.ID, h.Title})
 	}
+	vms, err := s.st.VMsHoldingOldVariablesFor(uid, id)
+	if err != nil {
+		folderRefusal(err, "").write(w)
+		return
+	}
+	for _, h := range vms {
+		// One that reet has as shut down and that answers was started by hand, or never went down.
+		if !h.Down || s.terminals != nil && s.terminals.Ready(uid, h.ID) {
+			held = append(held, variableHolder{"vm", h.ID, h.Name})
+		}
+	}
 	state, blocked := s.variablesState(uid, p, machineLabel(names, p.Host))
 	answer := map[string]any{"variables": list, "state": state, "reason": "", "heldBy": held}
 	if blocked != nil {

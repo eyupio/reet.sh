@@ -79,7 +79,7 @@ func (f *launchAPI) fails(t *testing.T, id, code string) startView {
 func (f *launchAPI) neverHears(t *testing.T, id string) startView {
 	t.Helper()
 	got := f.fails(t, id, "machine_unavailable")
-	if !got.Uncertain || got.Sentence != "reet lost touch with that machine and does not know what became of the session. Try again finds out." {
+	if !got.Uncertain || got.Sentence != "That machine did not say in time what became of the session, so reet does not know whether it runs. Try again finds out." {
 		t.Fatalf("the start: %+v", got)
 	}
 	return got

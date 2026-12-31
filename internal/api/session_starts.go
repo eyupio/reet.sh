@@ -68,7 +68,7 @@ const (
 	// sentenceSessionOver answers a create that is sent again. Whether its session ever ran is not always known.
 	sentenceSessionOver = "The session that was asked for before is not running. Try again starts a new one."
 	// sentenceNeverHeard is that of a start that is uncertain.
-	sentenceNeverHeard = "reet lost touch with that machine and does not know what became of the session. Try again finds out."
+	sentenceNeverHeard = "That machine did not say in time what became of the session, so reet does not know whether it runs. Try again finds out."
 )
 
 var startRequestID = regexp.MustCompile(`^[a-f0-9]{32}$`)

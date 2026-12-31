@@ -482,20 +482,25 @@ func (s *server) startKeptVM(asked context.Context, uid int64, vm, host store.Sy
 	if s.terminals == nil {
 		return offline
 	}
-	if err := terminalbroker.NoVMVars(s.st.VariablesOfVMFor(uid, vm.ID)); err != nil {
-		// Its disk may hold work that is nowhere else.
-		return err.Error() + " For work that is still in " + name + ", go to " + host.Host + " and run " + command + "."
-	}
 	var result terminalproto.VMMakeResult
 	var err error
 	s.untilNotBusy(s.baseContext(), func() bool {
 		// Not a request's: a browser that leaves does not stop the machine.
 		ctx, cancel := context.WithTimeout(s.baseContext(), terminalbroker.VMMakeCallTimeout)
 		defer cancel()
-		result, err = s.terminals.MakeVM(ctx, uid, host.ID, terminalproto.VMMake{Name: name, Again: true})
+		req := terminalproto.VMMake{Name: name, Again: true}
+		if req.Project, req.VarNames, err = s.terminals.VMVarsAgain(s.baseContext(), uid, vm.ID); err == nil {
+			result, err = s.terminals.MakeVM(ctx, uid, host.ID, req)
+		}
 		return err == nil && result.Reason == terminalproto.VMMakeBusy && asked.Err() == nil
 	})
+	var noVars *terminalbroker.ProjectVarsError
 	switch {
+	case errors.Is(err, terminalbroker.ErrProjectVarsUnsupported):
+		// Its disk may hold work that is nowhere else, and that reet starts it by hand without them.
+		return err.Error() + " For work that is still in " + name + ", go to " + host.Host + " and run " + command + "."
+	case errors.As(err, &noVars):
+		return noVars.Sentence
 	case errors.Is(err, terminalbroker.ErrLocked):
 		return host.Host + " is locked. Unlock it on the machine first."
 	case errors.Is(err, terminalbroker.ErrReadOnly):

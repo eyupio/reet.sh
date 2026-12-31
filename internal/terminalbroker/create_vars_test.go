@@ -1,0 +1,182 @@
+package terminalbroker
+
+import (
+	"context"
+	"errors"
+	"strings"
+	"testing"
+
+	"github.com/eyupio/reet.sh/internal/store"
+	"github.com/eyupio/reet.sh/internal/terminalproto"
+)
+
+// varsLaunch is a machine that keeps variables and has the project Site, with one, in /srv/site.
+func varsLaunch(t *testing.T, serves bool) (*launchPeer, store.FolderProject) {
+	t.Helper()
+	caps := launchCapabilities("claude")
+	caps.ShellDir, caps.DeskShell, caps.ProjectVars = true, true, serves
+	f := launchFixture(t, caps)
+	site, err := f.st.CreateFolderProjectFor(f.uid, store.FolderProject{Host: f.agent, Dir: "/srv/site", Name: "Site"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.st.SaveProjectVariableFor(f.uid, store.ProjectVariable{ProjectID: site.ID, Host: f.agent, Name: "TOKEN", Real: true, SetAt: 1}); err != nil {
+		t.Fatal(err)
+	}
+	return f, site
+}
+
+func TestATerminalInAProjectIsSentItsVars(t *testing.T) {
+	f, site := varsLaunch(t, true)
+	agent := terminalproto.Create{Title: "Agent", Cols: 80, Rows: 24, Tool: "claude", Dir: "/srv/site"}
+	inProject := agent
+	inProject.ProjectID = site.ID
+	forged := terminalproto.Create{Title: "Agent", Cols: 80, Rows: 24, Tool: "claude", Dir: "/srv/other", Vars: site.ID}
+	for i, c := range []struct {
+		what string
+		in   terminalproto.Create
+		want string
+	}{
+		{"an agent", inProject, site.ID},
+		{"an agent whose start names no project", agent, site.ID},
+		{"a plain terminal", terminalproto.Create{Title: "Shell", Cols: 80, Rows: 24, Dir: "/srv/site/docs"}, site.ID},
+		{"a desk's shell", terminalproto.Create{Title: "Shell", Cols: 80, Rows: 24, Desk: terminalproto.DeskRef{Pane: ID(), Dir: "/srv/site"}}, site.ID},
+		{"somewhere else", terminalproto.Create{Title: "Shell", Cols: 80, Rows: 24, Dir: "/srv"}, ""},
+		{"home", terminalproto.Create{Title: "Shell", Cols: 80, Rows: 24}, ""},
+		{"a caller that names a project itself", forged, ""},
+	} {
+		if _, started, err := f.b.CreateSession(t.Context(), f.uid, f.agent, ID(), c.in); err != nil || !started {
+			t.Fatal(c.what, started, err)
+		}
+		if sent := f.sent(); len(sent) != i+1 || sent[i].Vars != c.want || sent[i].ProjectID != "" {
+			t.Errorf("%s: sent %+v, want %q", c.what, sent[len(sent)-1], c.want)
+		}
+	}
+}
+
+// The same request is the same one whatever became of the project's variables since.
+func TestARepeatedStartKeepsItsVars(t *testing.T) {
+	f, site := varsLaunch(t, true)
+	in := terminalproto.Create{Title: "Agent", Cols: 80, Rows: 24, Tool: "claude", Dir: "/srv/site"}
+	with, without := ID(), ID()
+	first, _, err := f.b.CreateSession(t.Context(), f.uid, f.agent, with, in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.st.ForgetProjectVariableFor(f.uid, site.ID, f.agent, "TOKEN"); err != nil {
+		t.Fatal(err)
+	}
+	if again, started, err := f.b.CreateSession(t.Context(), f.uid, f.agent, with, in); err != nil || started || again.ID != first.ID {
+		t.Error("with them, once they went:", again.ID, started, err)
+	}
+	if first, _, err = f.b.CreateSession(t.Context(), f.uid, f.agent, without, in); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.st.SaveProjectVariableFor(f.uid, store.ProjectVariable{ProjectID: site.ID, Host: f.agent, Name: "TOKEN", Real: true, SetAt: 2}); err != nil {
+		t.Fatal(err)
+	}
+	if again, started, err := f.b.CreateSession(t.Context(), f.uid, f.agent, without, in); err != nil || started || again.ID != first.ID {
+		t.Error("without, once there were some:", again.ID, started, err)
+	}
+	if sent := f.sent(); len(sent) != 2 {
+		t.Errorf("sent %+v", sent)
+	}
+}
+
+// Refused, never sent without them: the machine would start it and say nothing.
+func TestAMachineTooOldForVarsIsNotAsked(t *testing.T) {
+	f, _ := varsLaunch(t, false)
+	want := "fixture's reet is too old to give this session Site's variables. Update it."
+	for _, in := range []terminalproto.Create{
+		{Title: "Agent", Cols: 80, Rows: 24, Tool: "claude", Dir: "/srv/site"},
+		{Title: "Shell", Cols: 80, Rows: 24, Dir: "/srv/site"},
+	} {
+		request := ID()
+		_, _, err := f.b.CreateSession(t.Context(), f.uid, f.agent, request, in)
+		var refused *ProjectVarsError
+		if !errors.As(err, &refused) || refused.Sentence != want {
+			t.Errorf("%s: %v", in.Title, err)
+		}
+		if err := f.b.CheckCreate(f.uid, f.agent, request, in); !errors.As(err, &refused) {
+			t.Errorf("%s, only checked: %v", in.Title, err)
+		}
+		if _, err := f.st.TerminalOperationFor(f.uid, f.agent, "create", request); !errors.Is(err, store.ErrRemoteNotFound) {
+			t.Errorf("%s was recorded: %v", in.Title, err)
+		}
+	}
+	if sent := f.sent(); len(sent) != 0 {
+		t.Errorf("sent %+v", sent)
+	}
+	if _, started, err := f.b.CreateSession(t.Context(), f.uid, f.agent, ID(), terminalproto.Create{Title: "Shell", Cols: 80, Rows: 24, Dir: "/srv"}); err != nil || !started {
+		t.Error("a terminal with none:", started, err)
+	}
+}
+
+// The machine knows a project's id only, so its sentence is given the name, now and when the start is asked for again.
+func TestAMachineThatCannotGiveVarsIsQuoted(t *testing.T) {
+	f, site := varsLaunch(t, true)
+	in := terminalproto.Create{Title: "Agent", Cols: 80, Rows: 24, Tool: "claude", Dir: "/srv/site"}
+	for want, reply := range map[string]terminalproto.Result{
+		"reet could not give this session the variables of project Site. Add them again.": {Code: terminalproto.ACPUnavailable, Detail: "reet could not give this session the variables of project " + site.ID + ". Add them again."},
+		"fixture's reet is too old to give this session Site's variables. Update it.":     {Code: terminalproto.LaunchOptionUnsupported},
+	} {
+		f.reply = func(terminalproto.Create) terminalproto.Body { return reply }
+		request := ID()
+		for _, what := range []string{"at once", "asked again"} {
+			_, started, err := f.b.CreateSession(t.Context(), f.uid, f.agent, request, in)
+			var refused *ProjectVarsError
+			if started || !errors.As(err, &refused) || refused.Sentence != want {
+				t.Errorf("%s: %v, %v; want %q", what, started, err, want)
+			}
+		}
+	}
+	// A refusal of something else keeps its own words.
+	f.reply = func(terminalproto.Create) terminalproto.Body {
+		return terminalproto.Result{Code: terminalproto.ACPUnavailable, Detail: "This machine is set to VM only."}
+	}
+	var own *ACPUnavailableError
+	if _, _, err := f.b.CreateSession(t.Context(), f.uid, f.agent, ID(), in); !errors.As(err, &own) {
+		t.Error("a machine for VMs only:", err)
+	}
+}
+
+// What a machine has still to delete goes before a start of the project there, and a start waits for no other project's.
+func TestAStartWaitsForItsProjectsRemovedVars(t *testing.T) {
+	f, site := varsLaunch(t, true)
+	if err := f.st.RemovingProjectVariablesFor(f.uid, site.ID, f.agent, "TOKEN"); err != nil {
+		t.Fatal(err)
+	}
+	var asked []string
+	var fails error
+	f.b.OnProjectStart(func(_ context.Context, uid int64, projectID, agent string) error {
+		if uid != f.uid || agent != f.agent {
+			t.Error("asked of another machine", uid, agent)
+		}
+		asked = append(asked, projectID)
+		return fails
+	})
+	in := terminalproto.Create{Title: "Agent", Cols: 80, Rows: 24, Tool: "claude", Dir: "/srv/site"}
+	fails = errors.New("still there")
+	request := ID()
+	if _, _, err := f.b.CreateSession(t.Context(), f.uid, f.agent, request, in); !errors.Is(err, fails) || len(f.sent()) != 0 {
+		t.Error("a removal that failed:", err, f.sent())
+	}
+	if err := f.b.CheckCreate(f.uid, f.agent, request, in); err != nil || len(asked) != 1 {
+		t.Error("a check asked for it:", err, asked)
+	}
+	fails = nil
+	for range 2 {
+		if _, _, err := f.b.CreateSession(t.Context(), f.uid, f.agent, request, in); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, _, err := f.b.CreateSession(t.Context(), f.uid, f.agent, ID(), terminalproto.Create{Title: "Shell", Cols: 80, Rows: 24}); err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Join(asked, " "); got != site.ID+" "+site.ID {
+		t.Errorf("asked %q, want it once for each start that was not on record", got)
+	}
+	if sent := f.sent(); len(sent) != 2 || sent[0].Vars != "" {
+		t.Errorf("sent %+v", sent)
+	}
+}

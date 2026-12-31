@@ -280,6 +280,7 @@ test('why a start was refused', () => {
   assert.equal(refused(409, 'other_code', 'This project has other code by now.'), 'This project has other code by now.')
   assert.equal(refused(409, 'project_no_yolo', 'Site does not allow YOLO.'), 'Site does not allow YOLO.')
   assert.equal(refused(503, 'project_no_yolo_unread', 'Not read. Try again.'), 'Not read. Try again.')
+  assert.equal(refused(409, 'project_variables', "studio's reet is too old."), "studio's reet is too old.")
   assert.equal(refused(409, 'launch_unsupported', 'raw'), 'Update reet on that machine to start agents.')
   assert.equal(refused(401, 'start_limit', 'raw'), "You've been signed out. Sign in again to continue.")
   assert.equal(refused(403, undefined, 'terminal access requires an active browser session'), 'Terminal access requires an active browser session.')

@@ -107,6 +107,13 @@ type projectVariableView struct {
 	Removing bool     `json:"removing"`
 }
 
+// variableHolder is what still runs with a value the project no longer has.
+type variableHolder struct {
+	Kind string `json:"kind"`
+	ID   string `json:"id"`
+	Name string `json:"name"`
+}
+
 // writeProjectVariables answers the project's variables, whether they can be changed now, and message where there is one.
 func (s *server) writeProjectVariables(w http.ResponseWriter, uid int64, id, message string) {
 	p, names, err := s.variablesProject(uid, id)
@@ -131,8 +138,17 @@ func (s *server) writeProjectVariables(w http.ResponseWriter, uid int64, id, mes
 		listed[v.Name] = true
 		list = append(list, projectVariableView{v.Name, append([]string{}, v.Routes...), v.Real, v.SetAt, v.Removing})
 	}
+	holding, err := s.st.SessionsHoldingOldVariablesFor(uid, id)
+	if err != nil {
+		folderRefusal(err, "").write(w)
+		return
+	}
+	held := []variableHolder{}
+	for _, h := range holding {
+		held = append(held, variableHolder{"session", h.ID, h.Title})
+	}
 	state, blocked := s.variablesState(uid, p, machineLabel(names, p.Host))
-	answer := map[string]any{"variables": list, "state": state, "reason": "", "heldBy": []any{}}
+	answer := map[string]any{"variables": list, "state": state, "reason": "", "heldBy": held}
 	if blocked != nil {
 		answer["reason"] = blocked.sentence
 	}
@@ -392,6 +408,25 @@ func (s *server) sendOwedRemovals(ctx context.Context, uid int64, projectID, hos
 		}
 	}
 	return failed
+}
+
+// clearVariablesForStart is sendVariableRemovals before a start of the project on host, which its error refuses.
+func (s *server) clearVariablesForStart(ctx context.Context, uid int64, projectID, host string) error {
+	err := s.sendVariableRemovals(ctx, uid, projectID, host)
+	if err == nil {
+		return nil
+	}
+	name, machine, why := "This project", "that machine", "Try again."
+	if p, e := s.st.FolderProjectFor(uid, projectID); e == nil {
+		name = p.Name
+	}
+	if names, e := s.machineNames(uid); e == nil {
+		machine = machineLabel(names, host)
+	}
+	if refusal := (*projectRefusal)(nil); errors.As(err, &refusal) {
+		why = refusal.sentence
+	}
+	return &terminalbroker.ProjectVarsError{Sentence: name + "'s removed variables may still be on " + machine + ", so nothing was started. " + why, Err: err}
 }
 
 // settleVariables asks each machine that has still to delete some of a project's variables to do it, and returns why if

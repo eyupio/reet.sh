@@ -1,8 +1,10 @@
 package terminalbroker
 
 import (
+	"cmp"
 	"context"
 	"errors"
+	"strings"
 	"time"
 
 	"github.com/eyupio/reet.sh/internal/store"
@@ -75,4 +77,96 @@ func (b *Broker) SetProjectVars(ctx context.Context, uid int64, agent string, re
 		return none, ErrMachineAnswer
 	}
 	return *r, nil
+}
+
+// ProjectVarsError refuses a start that could not be given its project's variables, or whose project's removed ones
+// are not deleted yet. Nothing was started.
+type ProjectVarsError struct {
+	Sentence string
+	Err      error
+}
+
+func (e *ProjectVarsError) Error() string { return e.Sentence }
+func (e *ProjectVarsError) Unwrap() error { return e.Err }
+
+// OnProjectStart sets fn to run before a new session of a project is reserved, so that what its machine has still to
+// delete of the project's variables is gone first. Its error refuses the start. It may wait for the machine.
+func (b *Broker) OnProjectStart(fn func(ctx context.Context, uid int64, projectID, agent string) error) {
+	b.mu.Lock()
+	b.projectStart = fn
+	b.mu.Unlock()
+}
+
+// clearProjectVars runs OnProjectStart's hook for a start that is not on record.
+func (b *Broker) clearProjectVars(ctx context.Context, uid int64, agent, request string, in terminalproto.Create) error {
+	b.mu.Lock()
+	clear := b.projectStart
+	b.mu.Unlock()
+	if clear == nil {
+		return nil
+	}
+	if _, err := b.st.TerminalOperationFor(uid, agent, "create", request); !errors.Is(err, store.ErrRemoteNotFound) {
+		return err
+	}
+	id, err := b.st.SessionProjectFor(uid, agent, in.ProjectID, startDir(in))
+	if err != nil {
+		return varsUnread(err)
+	}
+	if id == "" {
+		return nil
+	}
+	return clear(ctx, uid, id, agent)
+}
+
+// startDir is the folder a create starts in, a desk's own included.
+func startDir(in terminalproto.Create) string { return cmp.Or(in.Dir, in.Desk.Dir) }
+
+// createVars is the project whose variables a start that is not on record gets, "" for none. A machine that would not
+// give them is refused here, never sent the start without them.
+func (b *Broker) createVars(uid int64, p *Peer, in terminalproto.Create) (string, error) {
+	agent := p.key.agent
+	id, err := b.st.VariablesProjectFor(uid, agent, in.ProjectID, startDir(in))
+	if err != nil {
+		return "", varsUnread(err)
+	}
+	if id == "" {
+		return "", nil
+	}
+	caps, err := b.st.RemoteCapabilitiesFor(uid, agent)
+	if err != nil || caps.Generation != p.Generation {
+		return "", ErrOffline
+	}
+	if !caps.Capabilities.ProjectVars {
+		return "", b.varsTooOld(uid, agent, id)
+	}
+	return id, nil
+}
+
+func varsUnread(err error) error {
+	return &ProjectVarsError{Sentence: "reet could not read whether this project has variables, so nothing was started. Try again.", Err: err}
+}
+
+func (b *Broker) varsTooOld(uid int64, agent, projectID string) error {
+	return &ProjectVarsError{Sentence: b.machineName(uid, agent) + "'s reet is too old to give this session " + b.projectName(uid, projectID) + "'s variables. Update it.", Err: ErrProjectVarsUnsupported}
+}
+
+func (b *Broker) projectName(uid int64, id string) string {
+	if p, err := b.st.FolderProjectFor(uid, id); err == nil {
+		return p.Name
+	}
+	return "its project"
+}
+
+// varsRefusal is the machine's refusal of a start with variables where they are the reason, or nil.
+func (b *Broker) varsRefusal(uid int64, agent string, in terminalproto.Create, code terminalproto.ResultCode, detail string) error {
+	switch {
+	case in.Vars == "":
+	case code == terminalproto.ACPUnavailable && strings.Contains(detail, in.Vars):
+		return &ProjectVarsError{Sentence: strings.ReplaceAll(detail, in.Vars, b.projectName(uid, in.Vars))}
+	// A reet that keeps variables but does not yet give them refuses so. For these two options an agent that is too old
+	// does as well, and that is the likelier then.
+	case code == terminalproto.LaunchOptionUnsupported && (in.Structured || in.Effort == "" && !in.Resume):
+		return b.varsTooOld(uid, agent, in.Vars)
+	}
+	return nil
 }

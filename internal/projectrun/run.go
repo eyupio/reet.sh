@@ -89,8 +89,10 @@ const (
 	CodeYoloNotAllowed = "yolo_not_allowed"
 	CodeYoloRefused    = "yolo_refused"
 	// CodeProjectNoYolo: the project keeps agents off YOLO; Unread when that could not be read.
-	CodeProjectNoYolo           = "project_no_yolo"
-	CodeProjectNoYoloUnread     = "project_no_yolo_unread"
+	CodeProjectNoYolo       = "project_no_yolo"
+	CodeProjectNoYoloUnread = "project_no_yolo_unread"
+	// CodeProjectVariables: the session could not be given its project's variables.
+	CodeProjectVariables        = "project_variables"
 	CodeLaunchOptionUnsupported = "launch_option_unsupported"
 	CodeToolUnavailable         = "tool_unavailable"
 	// CodeOptionNeedsUpdate: an option (base, effort, YOLO) refused because
@@ -639,7 +641,10 @@ func (o *Orchestrator) classify(uid int64, m store.RunMember, request string, se
 	var own *terminalbroker.ACPUnavailableError
 	var isolation *terminalbroker.IsolationRequiredError
 	var noYolo *terminalbroker.ProjectNoYoloError
+	var vars *terminalbroker.ProjectVarsError
 	switch {
+	case errors.As(err, &vars):
+		return CodeProjectVariables, true
 	// The machine's refusal in its own words, as a VM-only machine asked for an agent on itself gives.
 	case errors.As(err, &own):
 		return CodeMachineRefused, true

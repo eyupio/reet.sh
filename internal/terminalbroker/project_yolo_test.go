@@ -309,8 +309,10 @@ func TestACreateOnYoloIsRefusedWhereAProjectForbidsIt(t *testing.T) {
 
 	m.unreadable()
 	wantRefusal(t, create(ID(), func(*terminalproto.Create) {}), true, "reet could not read whether this project allows YOLO, so nothing was started. Try again.")
-	if err := create(ID(), func(in *terminalproto.Create) { in.Yolo = false }); err != nil {
-		t.Fatal("Ask me was refused while the setting could not be read:", err)
+	// Ask me passes the rule, and is stopped as whether the project has variables cannot be read either.
+	var vars *ProjectVarsError
+	if err := create(ID(), func(in *terminalproto.Create) { in.Yolo = false }); !errors.As(err, &vars) || vars.Sentence != "reet could not read whether this project has variables, so nothing was started. Try again." {
+		t.Fatal("Ask me while projects could not be read:", err)
 	}
 }
 

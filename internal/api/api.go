@@ -359,6 +359,7 @@ func newServer(st *store.Store, f meta.Fetcher, token string, opts ...Option) *s
 	go func() { defer s.workers.Done(); s.pushWorker() }()
 	s.terminals.OnSessionClosed(s.onSessionClosed)
 	s.terminals.OnSessionStart(s.startUnlessRemoving)
+	s.terminals.OnProjectStart(s.clearVariablesForStart)
 	s.terminals.OnChatReattach(s.reattachIsolationRefusal)
 	s.terminals.OnPeerReady(s.onPeerReady)
 	s.terminals.OnSessionBase(s.recordSessionBase)

@@ -33,6 +33,17 @@ func (s *Store) migrateProjectVariables() error {
 	if err != nil {
 		return err
 	}
+	// What a session was given, so that one that has an old value can be named once a variable is changed or removed.
+	_, err = s.db.Exec(`CREATE TABLE IF NOT EXISTS session_variables (
+		session_id TEXT NOT NULL REFERENCES terminal_sessions(id) ON DELETE CASCADE,
+		user_id INTEGER NOT NULL, project_id TEXT NOT NULL, name TEXT NOT NULL, set_at INTEGER NOT NULL,
+		PRIMARY KEY(session_id,name))`)
+	if err != nil {
+		return err
+	}
+	if _, err = s.db.Exec(`CREATE INDEX IF NOT EXISTS session_variables_project ON session_variables(user_id,project_id)`); err != nil {
+		return err
+	}
 	// A controller from before this table removes and moves projects without marking what they leave.
 	_, err = s.db.Exec(`UPDATE project_variables SET removing=1 WHERE removing=0
 		AND NOT EXISTS(SELECT 1 FROM folder_projects p WHERE p.user_id=project_variables.user_id AND p.id=project_variables.project_id AND p.host=project_variables.host)`)
@@ -144,6 +155,38 @@ func (s *Store) ForgetProjectVariableFor(uid int64, projectID, host, name string
 	}
 	_, err := s.db.Exec(`DELETE FROM project_variables WHERE user_id=?1 AND project_id=?2 AND host=?3 AND (?4='' OR name=?4) AND removing=1`, uid, projectID, host, name)
 	return err
+}
+
+// recordSessionVariables keeps which of its project's variables a session starts with, and when each was set.
+func recordSessionVariables(tx *sql.Tx, uid int64, host, sessionID, projectID string) error {
+	_, err := tx.Exec(`INSERT INTO session_variables(session_id,user_id,project_id,name,set_at)
+		SELECT ?,user_id,project_id,name,set_at FROM project_variables WHERE user_id=? AND project_id=? AND host=? AND removing=0`, sessionID, uid, projectID, host)
+	return err
+}
+
+// SessionHolding is a session that runs with a value its project no longer has.
+type SessionHolding struct{ ID, Title string }
+
+// SessionsHoldingOldVariablesFor lists the live sessions that started with a variable of the project that has been
+// replaced or removed since. One that only lacks a variable added since is not one.
+func (s *Store) SessionsHoldingOldVariablesFor(uid int64, projectID string) ([]SessionHolding, error) {
+	rows, err := s.db.Query(`SELECT t.id,t.title FROM terminal_sessions t WHERE t.user_id=?1 AND t.state IN ('creating','running','end_requested')
+		AND EXISTS(SELECT 1 FROM session_variables h WHERE h.session_id=t.id AND h.user_id=?1 AND h.project_id=?2
+			AND NOT EXISTS(SELECT 1 FROM project_variables v WHERE v.user_id=?1 AND v.project_id=?2 AND v.host=t.agent_id AND v.name=h.name AND v.set_at=h.set_at AND v.removing=0))
+		ORDER BY t.created_at,t.id`, uid, projectID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []SessionHolding
+	for rows.Next() {
+		var h SessionHolding
+		if err := rows.Scan(&h.ID, &h.Title); err != nil {
+			return nil, err
+		}
+		out = append(out, h)
+	}
+	return out, rows.Err()
 }
 
 // VariablesProjectFor is SessionProjectFor where that project has a variable to give, else "".

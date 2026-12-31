@@ -71,6 +71,8 @@ type Broker struct {
 	// reattachGate refuses to start a stopped chat's agent again: see OnChatReattach.
 	reattachGate func(uid int64, s store.TerminalSession) error
 	startGate    func(uid int64, agent, request string, in terminalproto.Create, reserve func()) error
+	// projectStart runs before a new session of a project: see OnProjectStart.
+	projectStart func(ctx context.Context, uid int64, projectID, agent string) error
 	// chatChanged hears that a chat's state changed, and what it is now: a turn began or ended, or an approval or question
 	// was asked or answered.
 	chatChanged func(uid int64, session, state string)
@@ -1258,7 +1260,12 @@ func (b *Broker) checkCreate(uid int64, agent, request string, in terminalproto.
 	// reservation below, whatever the machine advertises now: the agent may be
 	// running, and a refusal here would read as "nothing started". Only a new
 	// request is checked against the capabilities.
-	_, lookupErr := b.st.TerminalOperationFor(uid, agent, "create", request)
+	op, lookupErr := b.st.TerminalOperationFor(uid, agent, "create", request)
+	// The project whose variables it gets is worked out here alone, whatever the caller says.
+	in.Vars = ""
+	if lookupErr == nil && op.Create != nil {
+		in.Vars = op.Create.Vars
+	}
 	if launchRequested(in) && lookupErr != nil {
 		if in.Structured && b.st.ChatOffFor(uid, in.Tool) {
 			return nil, in, ErrChatOff
@@ -1352,6 +1359,13 @@ func (b *Broker) checkCreate(uid int64, agent, request string, in terminalproto.
 			}
 		}
 	}
+	if errors.Is(lookupErr, store.ErrRemoteNotFound) {
+		if in.Vars, err = b.createVars(uid, p, in); err != nil {
+			return nil, in, err
+		}
+	} else if lookupErr != nil {
+		return nil, in, lookupErr
+	}
 	return p, in, nil
 }
 
@@ -1362,6 +1376,10 @@ func (b *Broker) checkCreate(uid int64, agent, request string, in terminalproto.
 func (b *Broker) CreateSessionReserved(ctx context.Context, uid int64, agent, request string, in terminalproto.Create, reserved func(store.TerminalSession) error) (store.TerminalSession, bool, error) {
 	p, in, err := b.checkCreate(uid, agent, request, in)
 	if err != nil {
+		return store.TerminalSession{}, false, err
+	}
+	// Before the gate, which must not wait for a machine.
+	if err := b.clearProjectVars(ctx, uid, agent, request, in); err != nil {
 		return store.TerminalSession{}, false, err
 	}
 	var s store.TerminalSession
@@ -1430,6 +1448,9 @@ func (b *Broker) CreateSessionReserved(ctx context.Context, uid int64, agent, re
 		}
 		if s.State == terminalproto.Lost {
 			if op, err := b.st.TerminalOperationFor(uid, agent, "create", request); err == nil && op.State == "failed" {
+				if refusal := b.varsRefusal(uid, agent, in, op.Code, op.Detail); refusal != nil {
+					return s, false, refusal
+				}
 				switch op.Code {
 				case terminalproto.LaunchOptionUnsupported:
 					return s, false, b.machineRefusedOption(uid, agent)
@@ -1545,6 +1566,9 @@ func (b *Broker) CreateSessionReserved(ctx context.Context, uid int64, agent, re
 			refusal = store.ErrTerminalCapacity
 		default:
 			refusal = acpRefusal(r.Code, r.Detail)
+		}
+		if why := b.varsRefusal(uid, agent, in, r.Code, r.Detail); why != nil {
+			refusal = why
 		}
 	} else {
 		err = ErrOffline

@@ -649,3 +649,66 @@ func TestAnUpgradeMarksVariablesOfProjectsThatWentWithoutThem(t *testing.T) {
 		t.Errorf("to delete: %v", names)
 	}
 }
+
+func TestSessionsHoldingOldVariables(t *testing.T) {
+	s, uid, a, c := terminalFixture(t)
+	p := mustFP(t, s, uid, fp(a.ID, "/work/site"))
+	set := func(name string, at int64) {
+		t.Helper()
+		if err := s.SaveProjectVariableFor(uid, ProjectVariable{ProjectID: p.ID, Host: a.ID, Name: name, Real: true, SetAt: at}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	remove := func(name string) {
+		t.Helper()
+		if err := s.RemovingProjectVariablesFor(uid, p.ID, a.ID, name); err != nil {
+			t.Fatal(err)
+		}
+	}
+	start := func(title, vars string) string {
+		t.Helper()
+		made, _, err := s.ReserveTerminalCreateFor(uid, a.ID, syncID(), c.Generation, terminalproto.Create{Title: title, Cols: 80, Rows: 24, Dir: "/work/site", Vars: vars})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return made.ID
+	}
+	check := func(what string, want ...string) {
+		t.Helper()
+		held, err := s.SessionsHoldingOldVariablesFor(uid, p.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := []string{}
+		for _, h := range held {
+			got = append(got, h.Title)
+		}
+		if slices.Sort(got); !slices.Equal(got, want) {
+			t.Errorf("%s: %q, want %q", what, got, want)
+		}
+	}
+	set("KEY", 1)
+	set("TOKEN", 1)
+	first := start("first", p.ID)
+	start("without", "")
+	check("nothing changed")
+	set("NEW", 2)
+	check("one added")
+	set("TOKEN", 3)
+	check("one replaced", "first")
+	start("second", p.ID)
+	check("a session started since", "first")
+	remove("KEY")
+	check("one being removed", "first", "second")
+	if err := s.ForgetProjectVariableFor(uid, p.ID, a.ID, "KEY"); err != nil {
+		t.Fatal(err)
+	}
+	check("one removed", "first", "second")
+	if err := s.ObserveTerminalStateFor(uid, a.ID, first, c.Generation, terminalproto.Exited, nil); err != nil {
+		t.Fatal(err)
+	}
+	check("a session that ended", "second")
+	if held, err := s.SessionsHoldingOldVariablesFor(uid+1, p.ID); err != nil || len(held) != 0 {
+		t.Errorf("another account sees %+v, %v", held, err)
+	}
+}

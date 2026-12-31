@@ -230,6 +230,23 @@ func TestTheRealValueInAnyUsualFormIsPutBackToTheFake(t *testing.T) {
 	if Unswap(h, []Key{{Real: "0123456789abcdef012345678", Fake: "fedcba98765432100"}}); h.Get("X") != "Basic "+base64.StdEncoding.EncodeToString([]byte("me:fedcba98765432100")) {
 		t.Errorf("another length: %q", h.Get("X"))
 	}
+	// The alphabet is the whole token's: what stands beside the value may be all that tells it.
+	const real, fake = "tok_plainplainplain1", "tok_f4KeFAKEfakeFAKE"
+	for what, c := range map[string]struct {
+		enc           *base64.Encoding
+		before, after string
+	}{
+		"url-safe after":           {base64.RawURLEncoding, "me:", "\xff\xfe\xfd"},
+		"url-safe after, padded":   {base64.URLEncoding, "me:", "\xff\xfe\xfd\xff"},
+		"url-safe before":          {base64.RawURLEncoding, "\xff\xfe\xfd:", "."},
+		"url-safe before and more": {base64.RawURLEncoding, "\xfb\xef\xbe\xfb\xef\xbeab", "\xfb\xef\xbe"},
+		"standard after":           {base64.RawStdEncoding, "me:", "\xff\xfe\xfd"},
+	} {
+		h := http.Header{"X": {"sig=" + c.enc.EncodeToString([]byte(c.before+real+c.after)) + "; x"}}
+		if Unswap(h, []Key{{Real: real, Fake: fake}}); h.Get("X") != "sig="+c.enc.EncodeToString([]byte(c.before+fake+c.after))+"; x" {
+			t.Errorf("%s: %q", what, h.Get("X"))
+		}
+	}
 	// What only looks like an escape or a token stays as it is.
 	for _, v := range []string{"100%", "%zz%4", "a%20b", "dXNlcjpub3RoaW5nLW9mLWl0cy1vd24=", "%25%32%35"} {
 		h := http.Header{"X": {v}}
@@ -279,5 +296,14 @@ func TestAnUnparseableHostOrPortIsRefused(t *testing.T) {
 		if swapped, refusal := Swap(r, host, k); refusal != want || swapped != nil || r.Header.Get("Authorization") != k[0].Fake {
 			t.Errorf("%q: refusal %q", host, refusal)
 		}
+	}
+}
+
+// A guest may ask a site for as much as this: it must not hold the proxy up.
+func TestAHeaderFullOfEscapesTakesLittleMemory(t *testing.T) {
+	v := strings.Repeat("%41", 1<<20/3)
+	var text string
+	if n := testing.AllocsPerRun(1, func() { text, _, _ = unescapeAll(v) }); n > 10 || text != strings.Repeat("A", 1<<20/3) {
+		t.Errorf("%v allocations", n)
 	}
 }

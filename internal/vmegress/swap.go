@@ -229,7 +229,8 @@ func Swap(req *http.Request, host string, keys []Key) (swapped []Key, refusal st
 }
 
 // Unswap puts the fake back in place of the real value in response headers, in each form that a site is likely to show
-// it in: as it is, percent-escaped by any rule and any number of times, or in base64, escaped or not.
+// it in: as it is, percent-escaped by the usual rules, also more than once, or in base64, escaped or not. The base64 of a
+// value that was escaped first is not looked for.
 func Unswap(h http.Header, swapped []Key) {
 	for _, vals := range h {
 		for i, v := range vals {
@@ -245,8 +246,8 @@ func Unswap(h http.Header, swapped []Key) {
 
 func unswapIn(v string, k Key) string {
 	v = strings.ReplaceAll(v, k.Real, k.Fake)
-	real, _, own := unescapeAll(k.Real) // a value may itself look escaped
-	v = replaceEscaped(v, real, len(own) > 0, func(text string, i int) (int, int, string) { return i, i + len(real), k.Fake })
+	real, _, _ := unescapeAll(k.Real) // a value may itself look escaped
+	v = replaceEscaped(v, real, real != k.Real, func(text string, i int) (int, int, string) { return i, i + len(real), k.Fake })
 	for _, enc := range []*base64.Encoding{base64.RawStdEncoding, base64.RawURLEncoding} {
 		for before := range 3 {
 			// What the value alone decides of its base64, with that many bytes before it in a group of three.
@@ -260,16 +261,28 @@ func unswapIn(v string, k Key) string {
 				if (end-start)%4 == 1 {
 					end--
 				}
-				raw, err := enc.DecodeString(text[start:end])
-				if err != nil || !strings.Contains(string(raw), k.Real) {
-					return i, i + len(core), "" // no whole token, and still most of the value
+				// The value's own part is often the same in both alphabets, so the whole token says which it is in.
+				whole := start
+				for whole > 0 && isBase64Byte(text[whole-1]) && text[whole-1] != '=' {
+					whole--
 				}
-				fake := enc.EncodeToString([]byte(strings.ReplaceAll(string(raw), k.Real, k.Fake)))
-				if strings.HasPrefix(text[end:], "=") || (end-start)%4 == 0 { // one that needed none is taken for one that would have it
-					end += len(text[end:]) - len(strings.TrimLeft(text[end:], "="))
-					fake += strings.Repeat("=", (4-len(fake)%4)%4)
+				alphabets := []*base64.Encoding{base64.RawStdEncoding, base64.RawURLEncoding}
+				if strings.ContainsAny(text[whole:end], "-_") {
+					slices.Reverse(alphabets)
 				}
-				return start, end, fake
+				for _, enc := range alphabets {
+					raw, err := enc.DecodeString(text[start:end])
+					if err != nil || !strings.Contains(string(raw), k.Real) {
+						continue
+					}
+					fake := enc.EncodeToString([]byte(strings.ReplaceAll(string(raw), k.Real, k.Fake)))
+					if strings.HasPrefix(text[end:], "=") || (end-start)%4 == 0 { // one that needed none is taken for one that would have it
+						end += len(text[end:]) - len(strings.TrimLeft(text[end:], "="))
+						fake += strings.Repeat("=", (4-len(fake)%4)%4)
+					}
+					return start, end, fake
+				}
+				return i, i + len(core), "" // no whole token, and still most of the value
 			})
 		}
 	}
@@ -299,8 +312,8 @@ func replaceEscaped(v, want string, escaped bool, by func(text string, i int) (f
 		from, to, with := by(text, done+i)
 		from = max(from, done)
 		times := 0
-		for j := from; j < to; j++ {
-			times = max(times, depths[j])
+		if depths != nil {
+			times = slices.Max(append(depths[from:to:to], 0))
 		}
 		if escaped {
 			times--
@@ -315,17 +328,18 @@ func replaceEscaped(v, want string, escaped bool, by func(text string, i int) (f
 }
 
 // unescapeAll undoes s's percent-escapes, however many times it was escaped: %2B, %252B and %25252b are each a +. at is
-// where in s each byte of text began, with s's length last, and depths how many times each was escaped, for those that were.
-func unescapeAll(s string) (text string, at []int, depths map[int]int) {
+// where in s each byte of text began, with s's length last, and depths how many times each was escaped. Both are nil where
+// s has no percent sign.
+func unescapeAll(s string) (text string, at, depths []int) {
 	if !strings.Contains(s, "%") {
 		return s, nil, nil
 	}
 	b := make([]byte, 0, len(s))
-	at, depths = make([]int, 0, len(s)+1), map[int]int{}
+	at, depths = make([]int, 0, len(s)+1), make([]int, 0, len(s))
 	for i := 0; i < len(s); {
 		at = append(at, i)
 		if s[i] != '%' {
-			b = append(b, s[i])
+			b, depths = append(b, s[i]), append(depths, 0)
 			i++
 			continue
 		}
@@ -333,16 +347,13 @@ func unescapeAll(s string) (text string, at []int, depths map[int]int) {
 		for strings.HasPrefix(s[j:], "25") {
 			j, times = j+2, times+1
 		}
-		c, err := hex.DecodeString(s[j:min(j+2, len(s))])
-		if err != nil || len(c) == 0 {
-			c, times = []byte{'%'}, times-1 // the last 25 was a % of its own, or there is no escape
+		var c [1]byte
+		if n, err := hex.Decode(c[:], []byte(s[j:min(j+2, len(s))])); err != nil || n == 0 {
+			c[0], times = '%', times-1 // the last 25 was a % of its own, or there is no escape
 		} else {
 			j += 2
 		}
-		if times > 0 {
-			depths[len(b)] = times
-		}
-		b, i = append(b, c[0]), j
+		b, depths, i = append(b, c[0]), append(depths, times), j
 	}
 	return string(b), append(at, len(s)), depths
 }

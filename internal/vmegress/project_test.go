@@ -362,10 +362,12 @@ func TestAnEscapedValueIsPutBackInEveryKindOfHeader(t *testing.T) {
 // Its answer is the request, in a body.
 func TestATraceNeverCarriesAValue(t *testing.T) {
 	r := newVarsRig(t, nil)
-	for _, fake := range []string{varFake, r.gh.Fake} {
-		resp, body := r.do("TRACE /x HTTP/1.1\r\nHost: api.github.com\r\nAuthorization: Bearer " + fake + "\r\n\r\n")
-		if resp.StatusCode != 403 || !strings.Contains(body, "TRACE") || len(r.sent()) != 0 {
-			t.Fatalf("%d %q, the site saw %q", resp.StatusCode, body, r.sent())
+	for _, method := range []string{"TRACE", "trace", "Trace", "TRACK", "track"} {
+		for _, fake := range []string{varFake, r.gh.Fake} {
+			resp, body := r.do(method + " /x HTTP/1.1\r\nHost: api.github.com\r\nAuthorization: Bearer " + fake + "\r\n\r\n")
+			if resp.StatusCode != 403 || !strings.Contains(body, strings.ToUpper(method)) || len(r.sent()) != 0 {
+				t.Fatalf("%s: %d %q, the site saw %q", method, resp.StatusCode, body, r.sent())
+			}
 		}
 	}
 	if resp, _ := r.do("TRACE /x HTTP/1.1\r\nHost: api.github.com\r\n\r\n"); resp.StatusCode != 200 {

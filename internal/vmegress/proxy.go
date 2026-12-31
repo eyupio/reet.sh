@@ -439,9 +439,10 @@ func (p *Proxy) forward(scheme, host string, port int, s *stream, tr http.RoundT
 				return
 			}
 		}
-		if len(swapped) > 0 && r.Method == http.MethodTrace {
+		// A site may take the method in any case, and TRACK is another name for it.
+		if method := strings.ToUpper(r.Method); len(swapped) > 0 && (method == http.MethodTrace || method == "TRACK") {
 			// Its answer is the request, in a body.
-			line := "reet: a TRACE request may not carry " + swapped[0].Name + ", as its answer would show the key."
+			line := "reet: a " + method + " request may not carry " + swapped[0].Name + ", as its answer would show the key."
 			refused(line)
 			refuse(w, r, http.StatusForbidden, line)
 			return

@@ -280,7 +280,8 @@ it is replaced, so one that is removed and added again is a new one, and reaches
 What a removal or a change of sites stops, on a connection that is already open too (kept alive, HTTP/2 or a tunnel):
 
 - The next request, and one that is waiting for its body or would be sent again after a refusal.
-- A body that is still being sent, within a quarter of a second, as the file is not read for each piece. It never finishes.
+- A body that is still being sent, within a quarter of a second, as the file is not read for each piece. It never finishes,
+  with one exception: over HTTP/2, the last piece of a long body whose length was given can still go out within that time.
   The site has had the sign-in and what came before.
 
 What it does not stop: a request that is already on its way, an answer that is still coming, a
@@ -289,9 +290,10 @@ stay allowed for that VM until it stops. A request without a body is last checke
 handshake made, which can take up to 20 seconds. A cookie or token that the site gave in exchange for the value goes on
 working: only the site can end it.
 
-A site that sends the value back in a header has it replaced by the stand-in, as for sign-ins: as it is, percent-escaped or
-in base64. A header that has it in another encoding, and any body, is not changed, so the guest reads it there. A `TRACE`
-request that carries a stand-in is refused, as its answer is the request.
+A site that sends the value back in a header has it replaced by the stand-in, as for sign-ins: as it is, percent-escaped by
+the usual rules or in base64. A header that has it in another encoding, which the base64 of an escaped value is too, and any
+body, is not changed, so the guest reads it there. A `TRACE` or `TRACK` request that carries a stand-in is refused, as its
+answer is the request.
 
 ## Keeping values out of what the controller stores
 

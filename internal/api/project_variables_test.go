@@ -791,7 +791,9 @@ func TestRemovingAMachineRemovesItsProjectsVariables(t *testing.T) {
 		})
 		t.Run(name+" with none on record, and no answer", func(t *testing.T) {
 			f := varsFixture(t)
-			f.loseAnswers(t)
+			ordinary := terminalbroker.ProjectVarsCallTimeout
+			terminalbroker.ProjectVarsCallTimeout = 100 * time.Millisecond
+			t.Cleanup(func() { terminalbroker.ProjectVarsCallTimeout = ordinary })
 			f.answering(func(terminalproto.Body) terminalproto.Body { return nil })
 			code, out, raw := remove(t, f)
 			if code != 200 || !strings.Contains(fmt.Sprint(out["message"]), "reet agent vars clear") {

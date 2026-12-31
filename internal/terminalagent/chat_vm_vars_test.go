@@ -420,3 +420,51 @@ func TestATerminalThatWaitsForAVMsVarsHoldsUpNoInstall(t *testing.T) {
 		t.Fatalf("answered %+v", body)
 	}
 }
+
+// The controller names the project's variables as they are listed now. One that the VM started without refuses the
+// session with what to do, and one that it has and that is no longer listed does not.
+func TestASessionInAVMNeedsEachVarThatIsListed(t *testing.T) {
+	c := newGuestChats(t)
+	in := c.guestCreate()
+	in.Vars, in.VarNames = varsProject, "TOKEN"
+	if _, err := c.open("request-vars-000001", swapSession, in, true); err != nil {
+		t.Fatal(err)
+	}
+	if got := envOf(c.starts[0].BaseEnv, "TOKEN"); !slices.Equal(got, []string{"TOKEN=" + routedValue}) {
+		t.Errorf("given %q", got)
+	}
+	const want = "reet could not give this session the variables of project " + varsProject + ". The machine that hosts this microVM did not hand it ADDED. Stop the microVM and start it again."
+	in.VarNames = "ADDED,TOKEN"
+	if _, err := c.open("request-vars-000002", "session-other-00001", in, true); chatResult(err).Detail != want {
+		t.Error("a new chat:", err)
+	}
+	shells := newFakeShells()
+	sw := &agentSwitch{chats: c.chatHost, shells: shells}
+	swap := toTerminal(c.home)
+	swap.Vars, swap.VarNames = varsProject, "ADDED,TOKEN"
+	if _, err := sw.swap(t.Context(), "request-swap-000001", swapSession, swap); chatResult(err).Detail != want || len(shells.creates) != 0 {
+		t.Error("a switch:", err)
+	}
+	if _, err := c.sup.createTerminal(t.Context(), shells, "request-vars-000003", "session-other-00002", in); chatResult(err).Detail != want || len(shells.creates) != 0 {
+		t.Error("a terminal:", err)
+	}
+	// Started again since, without TOKEN and with ADDED: what the chat was recorded with does not matter.
+	guestHanded(t, map[string]string{"ADDED": varsMarker, vmhost.ProjectVarsName: "ADDED"})
+	c.restart(t)
+	c.sup.resumePersisted(c.sup.queueChats())
+	if len(c.starts) != 2 || len(envOf(c.starts[1].BaseEnv, "ADDED")) != 1 {
+		t.Fatalf("not restored with what the VM has now: %d starts", len(c.starts))
+	}
+	if _, err := c.end(swapSession); err != nil {
+		t.Fatal(err)
+	}
+	again := terminalproto.ChatReattach{Tool: "opencode", Dir: c.home, ACPSessionID: swapACP, Title: "Chat", Trust: true, Vars: varsProject, VarNames: "ADDED,TOKEN"}
+	if _, err := c.reattach("request-vars-000004", swapSession, again); !strings.Contains(chatResult(err).Detail, "did not hand it TOKEN.") {
+		t.Error("a reconnect:", err)
+	}
+	again.VarNames = "ADDED"
+	if _, err := c.reattach("request-vars-000005", swapSession, again); err != nil {
+		t.Error("a reconnect with what it has:", err)
+	}
+	noValueIn(t, c.home, c.layout, filepath.Dir(c.store.Dir))
+}

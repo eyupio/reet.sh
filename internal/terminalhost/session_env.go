@@ -142,23 +142,47 @@ func CheckProjectVars(ctx context.Context, s projectvars.Store, project, names s
 	if err != nil {
 		return err
 	}
-	return checkGivenVars(s, len(handed) > 0, project, names)
+	return checkGivenVars(s, handed, project, names)
 }
 
-// checkGivenVars is CheckProjectVars where it is known whether the VM was handed any.
-func checkGivenVars(s projectvars.Store, handed bool, project, names string) error {
-	if _, err := wrappedArgv([]string{""}, false, handed, project, names, s); err != nil || project == "" {
+// checkGivenVars is CheckProjectVars where it is known what the VM was handed.
+func checkGivenVars(s projectvars.Store, handed []projectvars.Variable, project, names string) error {
+	if project != "" && InVM() {
+		if err := CheckHandedVars(handed, project, names); err != nil {
+			return err
+		}
+	}
+	if _, err := wrappedArgv([]string{""}, false, len(handed) > 0, project, names, s); err != nil || project == "" || InVM() {
 		return err
 	}
 	_, err := ListedVars(s, project, names)
 	return err
 }
 
+// CheckHandedVars refuses a session in a VM that was not handed each variable that names lists of project. The VM keeps
+// none of its own: one that was added since it started is not there until it is started again. One it has and that is not
+// listed, as it was removed since, stays until then too and is no reason to refuse.
+func CheckHandedVars(handed []projectvars.Variable, project, names string) error {
+	for _, name := range strings.Split(names, ",") {
+		if !slices.ContainsFunc(handed, func(v projectvars.Variable) bool { return v.Name == name }) {
+			return varNotHanded(project, name)
+		}
+	}
+	return nil
+}
+
+func varNotHanded(project, name string) error {
+	return ProjectVarsError{project, errors.New("The machine that hosts this microVM did not hand it " + name + ". Stop the microVM and start it again.")}
+}
+
 // wrappedArgv is how a session's argv is given to tmux: through reet for a project with variables, whether they are kept
 // here or were handed to this VM, and for an agent on a VM, and otherwise unchanged. shell is a plain terminal. A reet
 // that cannot find its own binary starts a VM's agent as it is, without its sign-ins, but refuses one that would be
-// without its project's variables.
+// without its project's variables. In a VM the project is not named: what the VM was handed is all that there is of it.
 func wrappedArgv(argv []string, shell, handed bool, project, names string, store projectvars.Store) ([]string, error) {
+	if InVM() {
+		project = ""
+	}
 	given := project != "" || handed
 	if len(argv) == 0 || !given && (shell || !InVM()) {
 		return argv, nil

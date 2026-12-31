@@ -65,12 +65,15 @@ func withHanded(spec acpagent.Spec, env, handed []string) (acpagent.Spec, []stri
 	return acpagent.WithKeyLogin(spec, append(slices.Clone(env), handed...))
 }
 
-// varsNow is the variables that a session started now gets: in a VM those of its project, which its host handed it, and
-// those that names lists of the project it is told of, if any.
+// varsNow is the variables that a session started now gets: in a VM those of its project, which its host handed it and
+// which must be all that names lists, and elsewhere those that names lists of the project it is told of, if any.
 func (s *chatSupervisor) varsNow(ctx context.Context, project, names string) ([]projectvars.Variable, error) {
 	vars, err := terminalhost.HandedVars(ctx)
 	if err != nil || project == "" {
 		return vars, err
+	}
+	if terminalhost.InVM() {
+		return vars, terminalhost.CheckHandedVars(vars, project, names)
 	}
 	listed, err := terminalhost.ListedVars(s.opts.ProjectVars, project, names)
 	return append(vars, listed...), err

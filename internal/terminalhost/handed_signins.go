@@ -183,7 +183,7 @@ func HandedVars(ctx context.Context) ([]projectvars.Variable, error) {
 	for _, name := range handedVarNames(values) {
 		value, ok := values[name]
 		if !ok {
-			return nil, ProjectVarsError{Err: errors.New("The machine that hosts this microVM did not hand it " + name + ". Stop the microVM and start it again.")}
+			return nil, varNotHanded("", name)
 		}
 		out = append(out, projectvars.Variable{Name: name, Value: value})
 	}

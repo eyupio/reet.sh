@@ -570,3 +570,22 @@ func TestASessionOnAVMThatCannotGetItsProjectsVarsIsRefused(t *testing.T) {
 		})
 	}
 }
+
+// A terminal is refused for one that the VM was not handed, and never told the project's id: the VM holds one project's.
+func TestATerminalOnAVMNeedsEachVarThatIsListed(t *testing.T) {
+	store := guestVars(t, map[string]string{"OLD": "o", "TOKEN": varsValue, vmhost.ProjectVarsName: "OLD,TOKEN"})
+	m, _, _ := varsManager(t, store)
+	calls := recordingTmux(t, m)
+	in := terminalproto.Create{Title: "Shell", Cols: 100, Rows: 30, Vars: varsProject, VarNames: "ADDED,TOKEN"}
+	const want = "reet could not give this session the variables of project " + varsProject + ". The machine that hosts this microVM did not hand it ADDED. Stop the microVM and start it again."
+	if _, err := m.Create(context.Background(), testRequestID(1), testSessionID(1), in); err == nil || err.Error() != want || len(calls()) != 0 {
+		t.Fatalf("%v, tmux was asked %q", err, calls())
+	}
+	in.VarNames = "TOKEN"
+	if _, err := m.Create(context.Background(), testRequestID(2), testSessionID(2), in); err != nil {
+		t.Fatal(err)
+	}
+	if created := newSessionCalls(calls()); len(created) != 1 || !slices.Contains(created[0], SessionEnvCommand) || slices.Contains(created[0], "--project") {
+		t.Errorf("launch arguments: %q", created)
+	}
+}

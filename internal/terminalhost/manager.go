@@ -400,7 +400,7 @@ func (m *Manager) Create(ctx context.Context, requestID, sessionID string, in te
 	if handedErr != nil {
 		return ManagedSession{}, handedErr
 	}
-	if err := checkGivenVars(m.projectVars, len(handed) > 0, in.Vars, in.VarNames); err != nil {
+	if err := checkGivenVars(m.projectVars, handed, in.Vars, in.VarNames); err != nil {
 		return ManagedSession{}, err
 	}
 	// Resolve the agent and folder before any intent is saved: a refused launch

@@ -432,7 +432,7 @@ func (s *server) removeFolderProject(uid int64, source string, p store.FolderPro
 	return s.settleVariables(uid, p.ID) != nil, nil
 }
 
-// clearMachineVariables has the machines being removed delete their projects' variables. sentence names those that did
+// clearMachineVariables has the machines being removed delete their projects' variables, on record here or not. sentence names those that did
 // not and says what the person has to do. Those projects' variables cannot be changed until release is called, once the
 // machines are gone.
 func (s *server) clearMachineVariables(uid int64, source string, agents []string) (sentence string, release func()) {
@@ -471,13 +471,18 @@ func (s *server) clearMachineVariables(uid int64, source string, agents []string
 			unlock()
 		}
 	}
-	asks := map[string][]string{} // the projects each machine has variables of
+	asks := map[string][]string{}  // the projects each machine has variables of
+	blind := map[string][]string{} // its other projects, of which it may hold what nothing here lists, as after a restore
 	for _, id := range slices.Sorted(maps.Keys(ids)) {
 		unlocks = append(unlocks, s.variableLocks.lock(uid, id))
 		rows, err := s.st.ProjectVariablesFor(uid, id)
 		for _, agent := range agents {
 			on := slices.DeleteFunc(slices.Clone(rows), func(v store.ProjectVariable) bool { return v.Host != agent })
 			if err == nil && len(on) == 0 {
+				// One that cannot be asked gets no warning: nothing says that it holds any.
+				if ids[id].Host == agent && s.terminals != nil && s.terminals.ProjectVarsReady(uid, agent) == nil {
+					blind[agent] = append(blind[agent], id)
+				}
 				continue
 			}
 			if err != nil || s.st.RemovingProjectVariablesFor(uid, id, agent, "") != nil {
@@ -491,16 +496,21 @@ func (s *server) clearMachineVariables(uid int64, source string, agents []string
 	// All at once, each with time of its own: one that does not answer must not cost the others theirs.
 	var asking sync.WaitGroup
 	var mu sync.Mutex
-	for agent, projects := range asks {
+	for _, agent := range agents {
 		asking.Go(func() {
 			ctx, cancel := context.WithTimeout(s.baseContext(), terminalbroker.ProjectVarsCallTimeout)
 			defer cancel()
-			for _, id := range projects {
-				if s.sendOwedRemovals(ctx, uid, id, agent) != nil {
-					mu.Lock()
-					kept[agent] = true
-					mu.Unlock()
-				}
+			left := false
+			for _, id := range asks[agent] {
+				left = s.sendOwedRemovals(ctx, uid, id, agent) != nil || left
+			}
+			for _, id := range blind[agent] {
+				left = s.askForVariables(ctx, uid, agent, "", terminalproto.ProjectVars{Project: id, Remove: true}) != nil || left
+			}
+			if left {
+				mu.Lock()
+				kept[agent] = true
+				mu.Unlock()
 			}
 		})
 	}

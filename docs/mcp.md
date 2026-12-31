@@ -504,9 +504,10 @@ machine Active (installed on every machine that follows the library) and `archiv
 those machines, with a backup). A refusal carries the controller's own sentence.
 
 `reet_forget_machine` removes a machine by its exact name, from `reet_list_machines` or `reet_list_environments`: it
-deletes its scan reports and ends its enrolment, so it stops receiving skills until it is enrolled again. It is a dry
-run until `confirm: true`. On the hosted server the dry run also counts its open sessions and projects, and a machine
-with open sessions is refused unless `force: true`.
+deletes its scan reports and ends its enrolment, so it stops receiving skills until it is enrolled again. Its
+projects' variables are deleted on the machine too, if it answers. It is a dry run until `confirm: true`. On the
+hosted server the dry run also counts its open sessions and projects, and a machine with open sessions is refused
+unless `force: true`.
 
 `reet_merge_machines` merges the name `from` into `to`. When `to` is a name no machine or report has, it renames
 `from` instead and the answer says `rename: true`; a dry run says so too. `from` must be a name that exists.

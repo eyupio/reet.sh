@@ -413,7 +413,7 @@
         <div class="row">
           <div class="copy">
             <strong>Live access</strong>
-            <small>Close private access and stop new terminal authorisation and sync jobs. Installed files and running shells stay.</small>
+            <small>Close private access and stop new terminal authorisation and sync jobs. Installed files and running shells stay; its projects' variables are deleted there if it answers.</small>
           </div>
           <button class="btn" type="button" disabled={busy} onclick={onrevoke}>Revoke live access…</button>
         </div>

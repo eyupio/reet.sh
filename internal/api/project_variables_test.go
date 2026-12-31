@@ -509,6 +509,23 @@ func TestOwedRemovalsAreSentAgainToConnectedMachines(t *testing.T) {
 	}
 }
 
+// A machine is told to delete what nothing here lists, whatever became of the record of it.
+func TestDeletingAnAccountClearsWhatIsNotOnRecord(t *testing.T) {
+	f := varsFixture(t)
+	owner := f.cookie
+	member, err := f.st.CreateUser("sam@example.test", "Sam", "member", "hash")
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.uid = member.ID
+	f.project = f.addProject(t, f.addMachine(t, "desk", varsCaps()), "/home/sam/site")
+	f.keep(terminalproto.ProjectVars{Project: f.project.ID, Name: "FORGOTTEN", Value: varValue})
+	f.cookie = owner
+	if code, _, raw := f.do(t, "DELETE", fmt.Sprintf("/api/v2/admin/users?id=%d", member.ID), ""); code != 204 || raw != "" || f.onMachine(f.project.ID) != 0 {
+		t.Error(code, raw, f.onMachine(f.project.ID))
+	}
+}
+
 func TestDeletingAnAccountRemovesItsProjectsVariables(t *testing.T) {
 	for _, away := range []bool{false, true} {
 		t.Run(fmt.Sprintf("away %v", away), func(t *testing.T) {
@@ -759,6 +776,26 @@ func TestRemovingAMachineRemovesItsProjectsVariables(t *testing.T) {
 			// It can never be asked again, so nothing is left waiting for it.
 			if rows := f.rows(t); len(rows) != 0 {
 				t.Errorf("left %+v", rows)
+			}
+		})
+		// The machine may hold what nothing here lists, as after a restore.
+		t.Run(name+" with none on record", func(t *testing.T) {
+			f := varsFixture(t)
+			f.keep(terminalproto.ProjectVars{Project: f.project.ID, Name: "FORGOTTEN", Value: varValue})
+			second := f.addProject(t, f.agent, "/home/tester/second")
+			f.keep(terminalproto.ProjectVars{Project: second.ID, Name: "FORGOTTEN", Value: varValue})
+			code, out, raw := remove(t, f)
+			if code != 200 || out["message"] != nil || f.onMachine(f.project.ID) != 0 || f.onMachine(second.ID) != 0 {
+				t.Error(code, raw, f.onMachine(f.project.ID), f.onMachine(second.ID))
+			}
+		})
+		t.Run(name+" with none on record, and no answer", func(t *testing.T) {
+			f := varsFixture(t)
+			f.loseAnswers(t)
+			f.answering(func(terminalproto.Body) terminalproto.Body { return nil })
+			code, out, raw := remove(t, f)
+			if code != 200 || !strings.Contains(fmt.Sprint(out["message"]), "reet agent vars clear") {
+				t.Error(code, raw)
 			}
 		})
 		t.Run(name+" with no variables", func(t *testing.T) {

@@ -55,6 +55,9 @@ func TestPutThenReadGivesTheValueBack(t *testing.T) {
 	put(t, s, b)
 	put(t, s, a)
 	got, err := s.Read(project)
+	for i := range got {
+		got[i].ID = ""
+	}
 	if err != nil || !reflect.DeepEqual(got, []Variable{a, b}) {
 		t.Fatalf("read %#v, %v", got, err)
 	}
@@ -478,4 +481,63 @@ func TestAValueThatCannotBeStoodInForNeedsReal(t *testing.T) {
 		t.Fatal(err)
 	}
 	put(t, s, real("A", plain))
+}
+
+// Current is for a microVM's proxy, which must not send a value that it cannot tell is still that variable's.
+func TestCurrentGivesOnlyWhatIsCertainlyThere(t *testing.T) {
+	s := newStore(t)
+	const other = "project-fedcba9876543210"
+	put(t, s, routed("A", secret))
+	put(t, s, routed("B", secret+"b"))
+	first, err := s.Current(project, "A")
+	if err != nil || first.Value != secret || first.ID == "" {
+		t.Fatalf("%q %q, %v", first.Name, first.ID, err)
+	}
+	put(t, s, routed("A", secret+"2"))
+	if v, err := s.Current(project, "A"); err != nil || v.Value != secret+"2" || v.ID != first.ID {
+		t.Fatalf("replaced: %v, the same one: %v", err, v.ID == first.ID)
+	}
+	if err := s.Remove(project, "A"); err != nil {
+		t.Fatal(err)
+	}
+	put(t, s, routed("A", secret+"3"))
+	if v, err := s.Current(project, "A"); err != nil || v.ID == first.ID {
+		t.Fatalf("removed and added again: %v, taken for the one before: %v", err, v.ID == first.ID)
+	}
+	for _, ask := range [][2]string{{project, "C"}, {other, "A"}, {"../x", "A"}, {project, ""}} {
+		if v, err := s.Current(ask[0], ask[1]); err == nil || v.Value != "" {
+			t.Errorf("%v is there", ask)
+		}
+	}
+	file := s.file(project)
+	whole, err := os.ReadFile(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const entry = `{"name":"A","value":"` + secret + `","routes":["owton.io"],"setAt":5`
+	for what, text := range map[string]string{
+		"empty":                   "",
+		"null":                    "null",
+		"half written":            string(whole[:len(whole)/2]),
+		"with more after it":      string(whole) + "[]",
+		"of another shape":        `{"version":2,"variables":` + string(whole) + `}`,
+		"with a field of a later": `[` + entry + `,"until":7}]`,
+		"with two of the name":    `[` + entry + `},` + entry + `}]`,
+		"with no site":            `[{"name":"A","value":"` + secret + `"}]`,
+		"with no value":           `[{"name":"A","routes":["owton.io"]}]`,
+		"with a broad site":       `[{"name":"A","value":"` + secret + `","routes":["*.owton.io"]}]`,
+	} {
+		if err := os.WriteFile(file, []byte(text), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if v, err := s.Current(project, "A"); err == nil || v.Value != "" || strings.Contains(err.Error(), marker) {
+			t.Errorf("a file %s gave %v, %v", what, v, err)
+		}
+	}
+	if err := errors.Join(os.WriteFile(file, whole, 0600), os.Chmod(file, 0644)); err != nil {
+		t.Fatal(err)
+	}
+	if v, err := s.Current(project, "A"); err == nil || v.Value != "" {
+		t.Error("a file others can read was used")
+	}
 }

@@ -23,11 +23,10 @@ Next, in order:
 1. Done and reviewed: the small things left from part 1 (`e039a6617`), and no variables for a worktree where whose it is is
    not certain (`3b1048bd8`).
 2. Tasks 6 (terminals), 7 (chats) and 8 (hiding values in chat text) are built and approved. The review of the whole part
-   found nothing critical; what it asked for is in `a80bdfd49` to `9ed2c1cc1`, whose own check was running when this was
-   written.
+   found nothing critical; what it asked for is in `a80bdfd49` to `193a54d47`, checked by the same reviewer.
    `main` was red at #1479's merge (`verify (api-1)`): a test of part 1 raced a clock. The person chose to carry the fix in
    part 2 (`PROJECT-VARS-1B.md`), so until it is merged that job can fail again on `main`.
-3. That check, a full Go suite and a green CI.
+3. A full Go suite, a green CI, and the automatic review once the pull request is marked ready.
 4. Merge part 2: the person said "Merge when green and continue" on 31 December 2026, so once step 3 is done, merge it
    and start part 3. Until then it stays a draft.
    Something keeps marking it ready from their account; it is not them, and they asked that it be put back each time.
@@ -115,6 +114,8 @@ Each was judged minor in review.
   put the focus back, and a later notice replaces it; the activity list still has the message.
 - A terminal given variables that outlives a restart of reet is not remembered as such. Later: keep on disk, without names
   or values, the folders where one was given some.
+- The note of a session without variables is synced to disk under the chats' lock, about 1.5 ms a start. A slow disk holds
+  up the machine's chats; only taking a note out needs the sync.
 - The start of a value used as a subagent's type can show in an approval, which cuts it at 64 bytes.
 - The guard test for new ways to send chat text works by function: a second send in a listed function goes unnoticed.
 - `OPENAI_ORGANIZATION` and `OPENAI_PROJECT` are allowed: nothing here shows an agent reading them.

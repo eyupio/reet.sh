@@ -36,7 +36,7 @@ func varsCommand(t *testing.T, config string, args ...string) string {
 func TestAgentVarsListsAndClearsWhatReetSaved(t *testing.T) {
 	config := enrolledMachine(t, "https://example.invalid")
 	store := projectvars.Beside(config)
-	if out := varsCommand(t, config, "list"); out != "No project variables on this machine.\n" {
+	if out := varsCommand(t, config, "list"); out != "No project variables in "+store.Dir+".\n" {
 		t.Fatalf("%q", out)
 	}
 	save := vmChangeProjectVars(config)
@@ -54,7 +54,7 @@ func TestAgentVarsListsAndClearsWhatReetSaved(t *testing.T) {
 	if err != nil || len(saved) != 2 || saved[0].Value != varsMarker || saved[0].SetAt < before || saved[0].SetAt > time.Now().UnixMilli() {
 		t.Fatalf("saved %v %v", saved, err)
 	}
-	want := varsProject + "\n  DATABASE_URL  real value\n  OWTON_TOKEN  owton.io, api.example.com\n" +
+	want := "Project variables in " + store.Dir + ":\n" + varsProject + "\n  DATABASE_URL  real value\n  OWTON_TOKEN  owton.io, api.example.com\n" +
 		"project-000000002\n  OTHER  real value\n"
 	if out := varsCommand(t, config, "list"); out != want {
 		t.Fatalf("%q", out)
@@ -87,16 +87,21 @@ func TestAgentVarsListsAndClearsWhatReetSaved(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if err := RunAgent([]string{"vars", "list", "--config", config}, io.Discard, "test"); err == nil {
-		t.Fatal("listed a folder others can read")
+	var loose bytes.Buffer
+	err = RunAgent([]string{"vars", "list", "--config", config}, &loose, "test")
+	if err == nil || !strings.Contains(err.Error(), store.Dir) {
+		t.Fatalf("a folder others can read: %v", err)
 	}
-	if out := varsCommand(t, config, "clear"); out != "Cleared the variables of 2 projects on this machine.\n" {
+	if strings.Contains(loose.String()+err.Error(), "reet-marker") {
+		t.Fatalf("printed a value: %q %v", loose.String(), err)
+	}
+	if out := varsCommand(t, config, "clear"); out != "Cleared the variables of 2 projects in "+store.Dir+".\n" {
 		t.Fatalf("%q", out)
 	}
 	if left, err := filepath.Glob(filepath.Join(store.Dir, "*.json")); err != nil || len(left) != 0 {
 		t.Fatal(left, err)
 	}
-	if out := varsCommand(t, config, "clear"); out != "No project variables on this machine.\n" {
+	if out := varsCommand(t, config, "clear"); out != "No project variables in "+store.Dir+".\n" {
 		t.Fatalf("%q", out)
 	}
 }
@@ -134,10 +139,64 @@ func TestProjectVarsAreDeniedWhenTerminalOffOrLocked(t *testing.T) {
 		if _, err := os.Lstat(projectvars.Beside(config).Dir); !os.IsNotExist(err) {
 			t.Fatalf("%s wrote: %v", name, err)
 		}
+		store := projectvars.Beside(config)
+		if err := store.Put(varsProject, projectvars.Variable{Name: "TOKEN", Value: varsMarker, Real: true}); err != nil {
+			t.Fatal(err)
+		}
+		got = vmChangeProjectVars(config)(terminalproto.ProjectVars{Project: varsProject, Name: "TOKEN", Remove: true})
+		if got != (terminalproto.ProjectVarsResult{Reason: terminalproto.VMMakeDenied}) {
+			t.Fatalf("%s removal: %+v", name, got)
+		}
+		if left, err := store.Read(varsProject); err != nil || len(left) != 1 {
+			t.Fatalf("%s removed it: %v %v", name, left, err)
+		}
 	}
 	got := vmChangeProjectVars(filepath.Join(t.TempDir(), "agent.json"))(terminalproto.ProjectVars{Project: varsProject, Name: "TOKEN", Value: varsMarker, Real: true})
 	if got.Reason != terminalproto.VMMakeFailed || got.Detail != "reet could not read this machine's enrolment." {
 		t.Fatalf("%+v", got)
+	}
+}
+
+// A mistyped --config must not read as this machine holding nothing.
+func TestAgentVarsNamesTheFolderItLookedIn(t *testing.T) {
+	config := enrolledMachine(t, "https://example.invalid")
+	store := projectvars.Beside(config)
+	if err := store.Put(varsProject, projectvars.Variable{Name: "TOKEN", Value: varsMarker, Real: true}); err != nil {
+		t.Fatal(err)
+	}
+	was := fileBytes(t, filepath.Join(store.Dir, varsProject+".json"))
+	// A relative path is named in full.
+	t.Chdir(t.TempDir())
+	wrong, err := filepath.Abs("project-variables")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, mode := range []string{"clear", "list"} {
+		if out := varsCommand(t, "agnet.json", mode); out != "No project variables in "+wrong+".\n" {
+			t.Fatalf("%s: %q", mode, out)
+		}
+	}
+	if !bytes.Equal(was, fileBytes(t, filepath.Join(store.Dir, varsProject+".json"))) {
+		t.Fatal("cleared another folder")
+	}
+}
+
+// A project whose last variable goes while list runs is left out, not an error.
+func TestAgentVarsListSkipsAProjectThatHasGone(t *testing.T) {
+	store := projectvars.Beside(filepath.Join(t.TempDir(), "agent.json"))
+	if err := store.Put(varsProject, projectvars.Variable{Name: "TOKEN", Value: varsMarker, Real: true}); err != nil {
+		t.Fatal(err)
+	}
+	var out bytes.Buffer
+	if err := listVars(&out, store, []string{"project-000000000", varsProject}); err != nil {
+		t.Fatal(err)
+	}
+	if want := "Project variables in " + store.Dir + ":\n" + varsProject + "\n  TOKEN  real value\n"; out.String() != want {
+		t.Fatalf("%q", out.String())
+	}
+	out.Reset()
+	if err := listVars(&out, store, []string{"project-000000000"}); err != nil || out.String() != "No project variables in "+store.Dir+".\n" {
+		t.Fatalf("%v %q", err, out.String())
 	}
 }
 
@@ -176,6 +235,11 @@ func TestProjectVarsThroughTheAgentsControlWiring(t *testing.T) {
 	}
 	set := terminalproto.ProjectVars{Project: varsProject, Name: "TOKEN", Value: varsMarker, Real: true}
 	if r := ask("vars-request-000001", set); r != (terminalproto.ProjectVarsResult{}) {
+		t.Fatalf("%+v", r)
+	}
+	refused := set
+	refused.Name = "PATH"
+	if r := ask("vars-request-000004", refused); r.Reason != terminalproto.VMMakeFailed || !strings.Contains(r.Detail, "PATH") || strings.Contains(r.Detail, "reet-marker") {
 		t.Fatalf("%+v", r)
 	}
 	if r := ask("vars-request-000002", terminalproto.ProjectVars{Project: varsProject, Remove: true}); r != (terminalproto.ProjectVarsResult{}) {

@@ -12,31 +12,26 @@ request, and again when one merges, so that work can move to a new session at an
 |---|---|---|
 | Design and plan | | Approved by the person |
 | 1. Storage, messages, routes | 1 to 5 | **Merged** 31 December 2026, [#1479](https://github.com/eyupio/reet.sh/pull/1479) (`5b2c896c4`) |
-| 2. Sessions on the machine | 6 to 8 | In progress, in a draft pull request from the branch below |
-| 3. MicroVMs | 9 to 11 | Not started |
+| 2. Sessions on the machine | 6 to 8 | **Merged** 31 December 2026, [#1481](https://github.com/eyupio/reet.sh/pull/1481) (`34cc6d1c1`) |
+| 3. MicroVMs | 9 to 11 | In progress, on the branch below |
 | 4. The page, the guides, a real host | 12 to 14 | Not started |
 
-Branch: `claude/wizardly-edison-x0quw3`. On this branch terminals and chats get their variables. No page shows one.
+Branch: `claude/wizardly-edison-x0quw3`, restarted from `main` after part 2. On `main` terminals and chats get their
+variables, chats hide the values, and a microVM is refused for a project with variables. No page shows one.
 
 Next, in order:
 
-1. Done and reviewed: the small things left from part 1 (`e039a6617`), and no variables for a worktree where whose it is is
-   not certain (`3b1048bd8`).
-2. Tasks 6 (terminals), 7 (chats) and 8 (hiding values in chat text) are built and approved. The review of the whole part
-   found nothing critical; what it asked for is in `a80bdfd49` to `193a54d47`, checked by the same reviewer.
-   `main` was red at #1479's merge (`verify (api-1)`): a test of part 1 raced a clock. The person chose to carry the fix in
-   part 2 (`PROJECT-VARS-1B.md`), so until it is merged that job can fail again on `main`.
-3. A full Go suite, a green CI, and the automatic review once the pull request is marked ready.
-4. Merge part 2: the person said "Merge when green and continue" on 31 December 2026, so once step 3 is done, merge it
-   and start part 3. Until then it stays a draft.
-   Something keeps marking it ready from their account; it is not them, and they asked that it be put back each time.
-   Parts 3 and 4 each get their own pull request, and each needs the person's word.
+1. Tasks 9, 10 and 11, each with its own review, then a review of the whole part, a full Go suite and a green CI.
+2. Ask the person before merging part 3: "Merge when green and continue" was said of part 2. Pull requests stay drafts
+   until a part is finished. Something marked part 2's ready from their account; it was not them, and they asked that it
+   be put back each time.
+3. Part 4, in its own pull request.
 
 ## Read first
 
 1. The design, `docs/superpowers/specs/2026-12-31-project-variables-design.md`. It decides.
 2. The plan, `docs/superpowers/plans/2026-12-31-project-variables.md`: 14 tasks with files, names and tests.
-3. `docs/handoffs/log/PROJECT-VARS-1.md` for what part 1 does.
+3. `docs/handoffs/log/PROJECT-VARS-1.md` and `PROJECT-VARS-2.md` for what parts 1 and 2 do.
 
 ## How the person wants it done
 
@@ -44,8 +39,7 @@ Next, in order:
 - Agents and terminals get the variables, as each session starts. Only a signed-in browser may change them.
 - A fresh implementer for each task, a separate review after each, and a review of the whole at the end. Do not stop
   between tasks to ask. Ask decisions that are theirs one at a time, with a recommendation.
-- Pull requests are drafts. The fragment for removing a machine is in part 2. The feature's own comes with
-  part 4, when the page does.
+- Pull requests are drafts. The feature's own changelog fragment comes with part 4, when the page does.
 
 ## Rulings so far
 

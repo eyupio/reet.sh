@@ -337,7 +337,8 @@ starts the session; if the machine cannot start it, the page says why and nothin
 the machine is unavailable).
 
 `reet agent vm start NAME`, run on the machine, starts one again too. A machine that is locked, has VMs off or runs
-a reet from before this starts none from the web, and the page says why.
+a reet from before this starts none from the web, and the page says why. Nor does the page start one whose project has
+variables: run that command on the machine to reach work that is still in it.
 
 A VM you shut down yourself with `reet agent vm stop NAME`, or that stopped when its machine restarted, is not said
 to be kept. Its row says **not answering** after about five minutes and offers **Start it again** all the same.

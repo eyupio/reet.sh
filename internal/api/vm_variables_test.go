@@ -113,6 +113,7 @@ func (f *browseAPI) madeFrom(t *testing.T, vm store.SyncAgent) store.FolderProje
 // A VM that was shut down is not started again for a project with variables, from Machines or for a session.
 func TestAKeptVMOfAProjectWithVariablesIsNotWoken(t *testing.T) {
 	for want, breaks := range map[string]bool{noVMVariables: false, unreadVMVariables: true} {
+		want += " For work that is still in vm-1, go to studio and run reet agent vm start vm-1."
 		f, vm, _ := keptVM(t, vmAgainCaps())
 		f.madeFrom(t, vm)
 		if breaks {

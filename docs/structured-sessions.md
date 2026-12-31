@@ -510,7 +510,7 @@ an agent sends to reet itself, with a connection or token you gave it, is not hi
 **Continue with history** and a switch from a terminal bring the earlier conversation into the chat. If reet cannot tell
 which values the conversation holds, because reet has restarted since or the conversation began elsewhere, it leaves the
 conversation out and says so in the chat. The agent still has it. This does not happen to conversations that reet has only
-started without variables, nor on a machine that has never kept any.
+started as chats without variables, nor on a machine that has never kept any.
 
 A project cannot set a name that an agent reads to choose its account, provider or settings, such as `CODEX_API_KEY` or
 any that starts `OPENCODE_`, `CLAUDE_`, `AGY_` or `XDG_`, nor one that changes how programs start or which sign-in they

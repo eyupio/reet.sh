@@ -1,0 +1,192 @@
+package store
+
+import (
+	"encoding/json"
+	"path"
+	"slices"
+	"strings"
+)
+
+// ProjectVariable is what the controller knows of one of a project's variables. Its value is on the machine Host alone,
+// which is where the project was when it was saved. SetAt is the caller's clock.
+type ProjectVariable struct {
+	ProjectID, Host, Name string
+	Routes                []string
+	Real                  bool
+	SetAt                 int64
+	Removing              bool // the machine has still to delete the value; no session gets it
+}
+
+func (s *Store) migrateProjectVariables() error {
+	// No foreign key to the project: a removal waits for its machine after the project's record has gone.
+	_, err := s.db.Exec(`CREATE TABLE IF NOT EXISTS project_variables (
+		user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+		project_id TEXT NOT NULL, host TEXT NOT NULL, name TEXT NOT NULL,
+		routes TEXT NOT NULL DEFAULT '[]',
+		real_value INTEGER NOT NULL DEFAULT 0,
+		set_at INTEGER NOT NULL,
+		removing INTEGER NOT NULL DEFAULT 0,
+		PRIMARY KEY(user_id,project_id,name))`)
+	return err
+}
+
+// ProjectVariablesFor lists a project's variables by name, those being removed included.
+func (s *Store) ProjectVariablesFor(uid int64, projectID string) ([]ProjectVariable, error) {
+	return s.projectVariables(`user_id=? AND project_id=?`, uid, projectID)
+}
+
+// PendingVariableRemovalsFor lists what the machine host has still to delete, of projects that have gone too.
+func (s *Store) PendingVariableRemovalsFor(uid int64, host string) ([]ProjectVariable, error) {
+	return s.projectVariables(`user_id=? AND host=? AND removing=1`, uid, host)
+}
+
+func (s *Store) projectVariables(where string, args ...any) ([]ProjectVariable, error) {
+	rows, err := s.db.Query(`SELECT project_id,host,name,routes,real_value,set_at,removing FROM project_variables WHERE `+where+` ORDER BY project_id,name`, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []ProjectVariable{}
+	for rows.Next() {
+		var v ProjectVariable
+		var routes string
+		if err := rows.Scan(&v.ProjectID, &v.Host, &v.Name, &routes, &v.Real, &v.SetAt, &v.Removing); err != nil {
+			return nil, err
+		}
+		if err := json.Unmarshal([]byte(routes), &v.Routes); err != nil {
+			return nil, err
+		}
+		out = append(out, v)
+	}
+	return out, rows.Err()
+}
+
+// SaveProjectVariableFor records a variable its machine has saved, in place of one of the same name. It is no longer
+// being removed.
+func (s *Store) SaveProjectVariableFor(uid int64, v ProjectVariable) error {
+	routes, err := json.Marshal(v.Routes)
+	if err != nil {
+		return err
+	}
+	_, err = s.db.Exec(`INSERT INTO project_variables(user_id,project_id,host,name,routes,real_value,set_at) VALUES(?,?,?,?,?,?,?)
+		ON CONFLICT(user_id,project_id,name) DO UPDATE SET host=excluded.host,routes=excluded.routes,real_value=excluded.real_value,set_at=excluded.set_at,removing=0`,
+		uid, v.ProjectID, v.Host, v.Name, string(routes), v.Real, v.SetAt)
+	return err
+}
+
+// RemovingProjectVariablesFor marks a project's variable, or with name "" all of them, as one its machine has to delete.
+func (s *Store) RemovingProjectVariablesFor(uid int64, projectID, name string) error {
+	_, err := s.db.Exec(`UPDATE project_variables SET removing=1 WHERE user_id=?1 AND project_id=?2 AND (?3='' OR name=?3)`, uid, projectID, name)
+	return err
+}
+
+// ForgetProjectVariableFor drops what a machine says it has deleted: the variable, or with name "" all of the project's.
+// Only one still marked goes, so one saved again since the machine was asked stays. One saved and then removed again in
+// that time is marked too, and would go: whoever sends a project's changes to its machine sends them one at a time.
+func (s *Store) ForgetProjectVariableFor(uid int64, projectID, name string) error {
+	_, err := s.db.Exec(`DELETE FROM project_variables WHERE user_id=?1 AND project_id=?2 AND (?3='' OR name=?3) AND removing=1`, uid, projectID, name)
+	return err
+}
+
+// VariablesProjectFor is the project whose variables a session in dir on the machine agent gets, "" for none. projectID
+// is the project it is started for, which counts only where dir is that project's; with "" it is the deepest project
+// that dir is in. One of reet's worktrees is where the folder it was made from is, never where the worktree itself is.
+//
+// It does not ask WorkPlace.In, which is generous on purpose: No YOLO forbids, so a worktree of unknown origin is any
+// project of its name there, and no folder is any home. Here a wrong match gives one project's secrets to another's
+// agent, so what is not certain is none. An error is never none: the session must not start without them.
+func (s *Store) VariablesProjectFor(uid int64, agent, projectID, dir string) (string, error) {
+	if dir == "" {
+		return "", nil
+	}
+	dir = path.Clean(dir)
+	projects, err := s.ListFolderProjectsFor(uid)
+	if err != nil {
+		return "", err
+	}
+	worktree, source, err := s.worktreeSource(uid, agent, dir)
+	if err != nil {
+		return "", err
+	}
+	var own, made FolderProject // the deepest that holds dir, and that holds what its worktree was made from
+	for _, p := range projects {
+		if p.Host != agent || projectID != "" && p.ID != projectID {
+			continue
+		}
+		// A project above a worktree, such as a home folder, says nothing of whose worktree it is.
+		if inFolder(dir, p.Dir) && (worktree == "" || inFolder(p.Dir, worktree)) && len(p.Dir) > len(own.Dir) {
+			own = p
+		}
+		if source != "" && inFolder(source, p.Dir) && len(p.Dir) > len(made.Dir) {
+			made = p
+		}
+		// Its sessions recorded this worktree. The project may have moved since, or be a folder within the repository.
+		if projectID != "" && worktree != "" {
+			ids, err := s.worktreeProjects(uid, agent, dir)
+			if err != nil {
+				return "", err
+			}
+			if slices.Contains(ids, p.ID) {
+				made = p
+			}
+		}
+	}
+	if own.ID == "" {
+		own = made
+	}
+	return s.withVariables(uid, agent, own.ID)
+}
+
+// worktreeSource reads dir as one of reet's worktrees, or a folder in one: the worktree, and the folder that dir is a
+// copy of in the repository it was made from. worktree is "" for any other folder, and source is "" where reet has no
+// certain record.
+func (s *Store) worktreeSource(uid int64, agent, dir string) (worktree, source string, err error) {
+	home, in, found := strings.Cut(dir, "/.reet/worktrees/")
+	if !found {
+		return "", "", nil
+	}
+	at := append(strings.SplitN(in, "/", 4), "", "", "") // <project>/<repo>/<run>, and a folder within it
+	worktree = path.Join(home, "/.reet/worktrees", at[0], at[1], at[2])
+	source, _, err = s.WorktreeSourceDir(uid, agent, at[1], at[2])
+	if err != nil || source == "" {
+		return worktree, "", err
+	}
+	// A project run's record is found by its run alone, and may be a folder within the repository.
+	if source = repoFolder(source, at[1]); source != "" {
+		source = path.Join(source, at[3])
+	}
+	return worktree, source, nil
+}
+
+// VMVariablesProjectFor is the project whose variables a VM of the machine host gets, "" for none: the one it is made
+// for, or with projectID "" the machine's only project of the repository repo ("owner/name").
+func (s *Store) VMVariablesProjectFor(uid int64, host, projectID, repo string) (string, error) {
+	if projectID == "" && repo == "" {
+		return "", nil
+	}
+	projects, err := s.ListFolderProjectsFor(uid)
+	if err != nil {
+		return "", err
+	}
+	id := ""
+	for _, p := range projects {
+		if p.Host != host || projectID != "" && p.ID != projectID || projectID == "" && !strings.EqualFold(p.Repo(), repo) {
+			continue
+		}
+		if id != "" {
+			return "", nil // Two of one repository, whether or not both have variables.
+		}
+		id = p.ID
+	}
+	return s.withVariables(uid, host, id)
+}
+
+// withVariables is projectID where the project has a variable on the machine host that is not being removed, else "".
+func (s *Store) withVariables(uid int64, host, projectID string) (string, error) {
+	var has bool
+	err := s.db.QueryRow(`SELECT EXISTS(SELECT 1 FROM project_variables WHERE user_id=? AND project_id=? AND host=? AND removing=0)`, uid, projectID, host).Scan(&has)
+	if err != nil || !has {
+		return "", err
+	}
+	return projectID, nil
+}

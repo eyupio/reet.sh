@@ -1,0 +1,353 @@
+package store
+
+import (
+	"reflect"
+	"testing"
+
+	"github.com/eyupio/reet.sh/internal/terminalproto"
+)
+
+func saveVariable(t *testing.T, s *Store, uid int64, p FolderProject, name string) {
+	t.Helper()
+	if err := s.SaveProjectVariableFor(uid, ProjectVariable{ProjectID: p.ID, Host: p.Host, Name: name, Routes: []string{"example.com"}, SetAt: 1}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// madeWorktree is a worktree that a session started in dir was given, for a project or for none.
+func madeWorktree(t *testing.T, s *Store, uid int64, a SyncAgent, c RemoteAgentCapabilities, dir, project, token, repo string) string {
+	t.Helper()
+	session, _, err := s.ReserveTerminalCreateFor(uid, a.ID, syncID(), c.Generation, terminalproto.Create{Title: "T", Cols: 80, Rows: 24, Dir: dir, ProjectID: project, Worktree: token, Project: "p", Tool: "claude"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	at := "/home/tester/.reet/worktrees/p/" + repo + "/" + token
+	if err := s.RecordTerminalWorktreeFor(uid, a.ID, session.ID, at, repo); err != nil {
+		t.Fatal(err)
+	}
+	return at
+}
+
+func variableNames(t *testing.T, vs []ProjectVariable, err error) []string {
+	t.Helper()
+	if err != nil {
+		t.Fatal(err)
+	}
+	names := []string{}
+	for _, v := range vs {
+		names = append(names, v.Name)
+	}
+	return names
+}
+
+func TestProjectVariablesAreSavedMarkedAndForgotten(t *testing.T) {
+	s := newStore(t)
+	uid, other := projectUser(t, s, "a"), projectUser(t, s, "b")
+	routed := ProjectVariable{ProjectID: "p1", Host: "h1", Name: "TOKEN", Routes: []string{"a.example.com", "b.example.com"}, SetAt: 5}
+	real := ProjectVariable{ProjectID: "p1", Host: "h1", Name: "DATABASE_URL", Real: true, SetAt: 6}
+	elsewhere := ProjectVariable{ProjectID: "p2", Host: "h2", Name: "TOKEN", Real: true, SetAt: 7}
+	for _, v := range []ProjectVariable{routed, real, elsewhere} {
+		if err := s.SaveProjectVariableFor(uid, v); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got, err := s.ProjectVariablesFor(uid, "p1")
+	if err != nil || !reflect.DeepEqual(got, []ProjectVariable{real, routed}) {
+		t.Fatalf("stored: %+v %v", got, err)
+	}
+	if got, err := s.ProjectVariablesFor(other, "p1"); err != nil || len(got) != 0 {
+		t.Fatalf("another account reads %+v %v", got, err)
+	}
+
+	// Only what is marked can be forgotten, and only by its own account.
+	if err := s.ForgetProjectVariableFor(uid, "p1", ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.RemovingProjectVariablesFor(other, "p1", ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.RemovingProjectVariablesFor(uid, "p1", "TOKEN"); err != nil {
+		t.Fatal(err)
+	}
+	routed.Removing = true
+	if got, err := s.ProjectVariablesFor(uid, "p1"); err != nil || !reflect.DeepEqual(got, []ProjectVariable{real, routed}) {
+		t.Fatalf("one marked: %+v %v", got, err)
+	}
+	if got, err := s.PendingVariableRemovalsFor(uid, "h1"); err != nil || !reflect.DeepEqual(got, []ProjectVariable{routed}) {
+		t.Fatalf("pending: %+v %v", got, err)
+	}
+
+	// Saved again before the machine's answer to the removal is dealt with: the new one stays.
+	routed.Removing, routed.Routes, routed.Real, routed.SetAt = false, nil, true, 9
+	if err := s.SaveProjectVariableFor(uid, routed); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.ForgetProjectVariableFor(uid, "p1", "TOKEN"); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := s.ProjectVariablesFor(uid, "p1"); err != nil || !reflect.DeepEqual(got, []ProjectVariable{real, routed}) {
+		t.Fatalf("saved again: %+v %v", got, err)
+	}
+
+	if err := s.RemovingProjectVariablesFor(uid, "p1", ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.ForgetProjectVariableFor(other, "p1", ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.ForgetProjectVariableFor(uid, "p1", "TOKEN"); err != nil {
+		t.Fatal(err)
+	}
+	left, err := s.PendingVariableRemovalsFor(uid, "h1")
+	if names := variableNames(t, left, err); !reflect.DeepEqual(names, []string{"DATABASE_URL"}) {
+		t.Fatalf("one forgotten: %v", names)
+	}
+	if err := s.ForgetProjectVariableFor(uid, "p1", ""); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := s.ProjectVariablesFor(uid, "p1"); err != nil || len(got) != 0 {
+		t.Fatalf("all forgotten: %+v %v", got, err)
+	}
+	if got, err := s.ProjectVariablesFor(uid, "p2"); err != nil || !reflect.DeepEqual(got, []ProjectVariable{elsewhere}) {
+		t.Fatalf("another project: %+v %v", got, err)
+	}
+}
+
+func TestAProjectVariableRemovalOutlivesItsProjectAndGoesWithItsAccount(t *testing.T) {
+	s := newStore(t)
+	uid := projectUser(t, s, "a")
+	p := mustFP(t, s, uid, fp("h", "/work/site"))
+	saveVariable(t, s, uid, p, "TOKEN")
+	if err := s.RemovingProjectVariablesFor(uid, p.ID, ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.DeleteFolderProjectFor(uid, p.ID, 0); err != nil {
+		t.Fatal(err)
+	}
+	left, err := s.PendingVariableRemovalsFor(uid, "h")
+	if names := variableNames(t, left, err); !reflect.DeepEqual(names, []string{"TOKEN"}) {
+		t.Fatalf("after the project went: %v", names)
+	}
+	if err := s.DeleteUser(uid); err != nil {
+		t.Fatal(err)
+	}
+	var n int
+	if err := s.db.QueryRow(`SELECT COUNT(*) FROM project_variables`).Scan(&n); err != nil || n != 0 {
+		t.Fatalf("after the account went: %d %v", n, err)
+	}
+}
+
+func TestProjectVariablesArriveInAnOlderDatabase(t *testing.T) {
+	dir := t.TempDir()
+	s, err := Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	uid := projectUser(t, s, "a")
+	if _, err := s.db.Exec(`DROP TABLE project_variables`); err != nil {
+		t.Fatal(err)
+	}
+	s.Close()
+	for i := range 2 { // The second open finds the table and what is in it.
+		if s, err = Open(dir); err != nil {
+			t.Fatal("reopen", i, err)
+		}
+		if i == 0 {
+			saveVariable(t, s, uid, FolderProject{ID: "p", Host: "h"}, "TOKEN")
+		}
+		got, err := s.ProjectVariablesFor(uid, "p")
+		if names := variableNames(t, got, err); !reflect.DeepEqual(names, []string{"TOKEN"}) {
+			t.Fatalf("open %d: %v", i, names)
+		}
+		s.Close()
+	}
+}
+
+func TestVariablesProjectForGivesNoneUnlessItIsCertain(t *testing.T) {
+	s, uid, a, c := terminalFixture(t)
+	server, _ := terminalAgent(t, s, uid, "server")
+	stranger := projectUser(t, s, "other")
+	project := func(uid int64, host, dir, name string) FolderProject {
+		t.Helper()
+		p := mustFP(t, s, uid, FolderProject{Host: host, Dir: dir, Name: name, IsRepo: true})
+		saveVariable(t, s, uid, p, "TOKEN")
+		return p
+	}
+	site := project(uid, a.ID, "/work/site", "Site")
+	web := project(uid, a.ID, "/work/site/web", "Web")
+	bare := mustFP(t, s, uid, FolderProject{Host: a.ID, Dir: "/work/site/bare", Name: "Bare"})
+	leaving := project(uid, a.ID, "/work/leaving", "Leaving")
+	if err := s.RemovingProjectVariablesFor(uid, leaving.ID, ""); err != nil {
+		t.Fatal(err)
+	}
+	root := project(uid, a.ID, "/root", "Root")
+	home := project(uid, a.ID, "/home/tester", "Home") // every worktree of the machine is inside it
+	theirs := project(stranger, a.ID, "/theirs", "Theirs")
+	moved := project(uid, a.ID, "/work/moved", "Moved")
+	moved.Host = server.ID
+	if _, err := s.UpdateFolderProjectFor(uid, moved, 0); err != nil {
+		t.Fatal(err)
+	}
+
+	tree := madeWorktree(t, s, uid, a, c, site.Dir, "", "0123456789abcdef", "site")
+	webTree := madeWorktree(t, s, uid, a, c, web.Dir, web.ID, "0123456789abcdee", "site") // web is a folder in site's repository
+	linked := madeWorktree(t, s, uid, a, c, site.Dir, "", "0123456789abcdea", "elsewhere")
+	const unknown = "/home/tester/.reet/worktrees/p/site/0123456789abcded"
+	saved := madeWorktree(t, s, uid, a, c, site.Dir, "", "0123456789abcdeb", "site")
+	inTree := project(uid, a.ID, saved+"/docs", "In a worktree")
+
+	names := map[string]string{"": ""}
+	for _, p := range []FolderProject{site, web, bare, leaving, root, home, theirs, moved, inTree} {
+		names[p.ID] = p.Name
+	}
+	for _, tc := range []struct{ what, agent, project, dir, want string }{
+		{"its folder", a.ID, "", "/work/site", "Site"},
+		{"its folder, written otherwise", a.ID, "", "/work/x/../site/", "Site"},
+		{"inside it", a.ID, "", "/work/site/docs", "Site"},
+		{"out of it again", a.ID, "", "/work/site/../other", ""},
+		{"a folder with a longer name", a.ID, "", "/work/site2", ""},
+		{"the folder above", a.ID, "", "/work", ""},
+		{"nested, the deepest", a.ID, "", "/work/site/web/src", "Web"},
+		{"nested, the deepest has none", a.ID, "", "/work/site/bare", ""},
+		{"named, in its folder", a.ID, site.ID, "/work/site", "Site"},
+		{"named, in a project inside it", a.ID, site.ID, "/work/site/web", "Site"},
+		{"named, the folder is above", a.ID, web.ID, "/work/site", ""},
+		{"named, a folder elsewhere", a.ID, site.ID, "/root", ""},
+		{"named, no folder", a.ID, site.ID, "", ""},
+		{"named, not a project", a.ID, "nope", "/work/site", ""},
+		{"its worktree", a.ID, "", tree, "Site"},
+		{"in its worktree", a.ID, "", tree + "/docs", "Site"},
+		{"in its worktree, the folder of a nested project", a.ID, "", tree + "/web/src", "Web"},
+		{"named, its worktree", a.ID, site.ID, tree, "Site"},
+		{"named, another project's worktree", a.ID, root.ID, tree, ""},
+		{"named, the home that holds the worktree", a.ID, home.ID, tree, ""},
+		{"named, a worktree of the repository it is a folder in", a.ID, web.ID, webTree, "Web"},
+		{"named, that repository's other worktree", a.ID, web.ID, tree, ""},
+		{"beside a worktree", a.ID, "", tree + "0", ""},
+		{"a worktree with no recorded source", a.ID, "", unknown, ""},
+		{"named, a worktree with no recorded source", a.ID, site.ID, unknown, ""},
+		{"a worktree that has another name than the folder", a.ID, "", linked, ""},
+		{"where worktrees are kept", a.ID, "", "/home/tester/.reet/worktrees/p", ""},
+		{"a project saved in a worktree", a.ID, "", inTree.Dir + "/src", "In a worktree"},
+		{"beside a project saved in a worktree", a.ID, "", saved, "Site"},
+		{"a worktree on another machine", server.ID, "", tree, ""},
+		{"no folder", a.ID, "", "", ""},
+		{"a home-shaped folder", a.ID, "", "/root", "Root"},
+		{"another home-shaped folder", a.ID, "", "/home/tester/notes", "Home"},
+		{"a folder that is not absolute", a.ID, "", "work/site", ""},
+		{"another account's folder", a.ID, "", "/theirs", ""},
+		{"another account's project", a.ID, theirs.ID, "/theirs", ""},
+		{"nothing but removals", a.ID, "", "/work/leaving", ""},
+		{"named, nothing but removals", a.ID, leaving.ID, "/work/leaving", ""},
+		{"the same folder on another machine", server.ID, "", "/work/site", ""},
+		{"named, on another machine", server.ID, site.ID, "/work/site", ""},
+		{"a project that moved here without its variables", server.ID, moved.ID, "/work/moved", ""},
+		{"a project that moved away", a.ID, moved.ID, "/work/moved", ""},
+	} {
+		got, err := s.VariablesProjectFor(uid, tc.agent, tc.project, tc.dir)
+		if err != nil || names[got] != tc.want || got != "" && names[got] == "" {
+			t.Errorf("%s: %q, want %q (%v)", tc.what, names[got], tc.want, err)
+		}
+	}
+
+	// It stays its project's when the project moves on the machine.
+	web.Dir = "/moved/web"
+	if _, err := s.UpdateFolderProjectFor(uid, web, 0); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := s.VariablesProjectFor(uid, a.ID, web.ID, webTree+"/src"); err != nil || got != web.ID {
+		t.Errorf("a moved project's worktree: %q %v", names[got], err)
+	}
+}
+
+// A project run records the folder it was given, which may be one inside the repository its worktree is of.
+func TestVariablesProjectForAWorktreeOfAProjectRun(t *testing.T) {
+	s, uid, a, _ := terminalFixture(t)
+	for _, dir := range []string{"/work/site", "/work/other"} {
+		saveVariable(t, s, uid, mustFP(t, s, uid, fp(a.ID, dir)), "TOKEN")
+	}
+	run, err := s.CreateRunFor(uid, mustProject(t, s, uid, Project{Name: "P", DefaultTool: "claude", SharedPrompt: "update the docs", UseWorktrees: true, Members: []ProjectMember{{Host: a.ID, Dir: "/work/site/web"}}}).ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const token = "0123456789abcdef"
+	if _, err := s.db.Exec(`UPDATE project_run_members SET worktree_token=?,worktree_path='x' WHERE run_id=?`, token, run.ID); err != nil {
+		t.Fatal(err)
+	}
+	site, err := s.VariablesProjectFor(uid, a.ID, "", "/work/site")
+	if err != nil || site == "" {
+		t.Fatal(site, err)
+	}
+	for repo, want := range map[string]string{"site": site, "other": ""} {
+		if got, err := s.VariablesProjectFor(uid, a.ID, "", "/home/tester/.reet/worktrees/p/"+repo+"/"+token); err != nil || got != want {
+			t.Errorf("%s: %q, want %q (%v)", repo, got, want, err)
+		}
+	}
+}
+
+func TestVMVariablesProjectFor(t *testing.T) {
+	s := newStore(t)
+	uid, other := projectUser(t, s, "a"), projectUser(t, s, "b")
+	project := func(uid int64, host, dir, repo string, variables bool) FolderProject {
+		t.Helper()
+		p := mustFP(t, s, uid, FolderProject{Host: host, Dir: dir, IsRepo: true, Origin: repo})
+		if variables {
+			saveVariable(t, s, uid, p, "TOKEN")
+		}
+		return p
+	}
+	one := project(uid, "h", "/one", "acme/one", true)
+	twin := project(uid, "h", "/twin", "acme/twin", true)
+	project(uid, "h", "/twin2", "acme/twin", false)
+	away := project(uid, "h2", "/away", "acme/away", true)
+	plain := project(uid, "h", "/plain", "", true)
+	leaving := project(uid, "h", "/leaving", "acme/leaving", true)
+	theirs := project(other, "h", "/theirs", "acme/theirs", true)
+	if err := s.RemovingProjectVariablesFor(uid, leaving.ID, ""); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct{ what, project, repo, want string }{
+		{"by id", one.ID, "", one.ID},
+		{"by id, of two with its repository", twin.ID, "acme/twin", twin.ID},
+		{"by id, with no repository", plain.ID, "", plain.ID},
+		{"by repository", "", "Acme/One", one.ID},
+		{"by repository, two of it", "", "acme/twin", ""},
+		{"by repository, on another machine", "", "acme/away", ""},
+		{"by id, on another machine", away.ID, "acme/away", ""},
+		{"by an id that is gone, with a repository", "nope", "acme/one", ""},
+		{"a repository of no project", "", "acme/none", ""},
+		{"neither", "", "", ""},
+		{"by id, nothing but removals", leaving.ID, "", ""},
+		{"by repository, nothing but removals", "", "acme/leaving", ""},
+		{"another account's, by id", theirs.ID, "", ""},
+		{"another account's, by repository", "", "acme/theirs", ""},
+	} {
+		if got, err := s.VMVariablesProjectFor(uid, "h", tc.project, tc.repo); err != nil || got != tc.want {
+			t.Errorf("%s: %q, want %q (%v)", tc.what, got, tc.want, err)
+		}
+	}
+}
+
+// A lookup that cannot be read is an error, whichever part of it that is: a start must stop, not go on without.
+func TestAVariablesProjectThatCannotBeReadIsAnError(t *testing.T) {
+	for _, broken := range []string{
+		`folder_projects RENAME TO hidden`, `project_variables RENAME TO hidden`, `terminal_operations RENAME TO hidden`,
+	} {
+		s, uid, a, c := terminalFixture(t)
+		p := mustFP(t, s, uid, FolderProject{Host: a.ID, Dir: "/site", Name: "Site", Origin: "acme/site"})
+		saveVariable(t, s, uid, p, "TOKEN")
+		tree := madeWorktree(t, s, uid, a, c, p.Dir, "", "0123456789abcdef", "site")
+		if _, err := s.db.Exec(`ALTER TABLE ` + broken); err != nil {
+			t.Fatal(err)
+		}
+		if got, err := s.VariablesProjectFor(uid, a.ID, "", tree); err == nil {
+			t.Errorf("%s: %q and no error", broken, got)
+		}
+		if broken[0] == 't' {
+			continue // A VM's lookup reads no sessions.
+		}
+		if got, err := s.VMVariablesProjectFor(uid, a.ID, p.ID, ""); err == nil {
+			t.Errorf("%s, a VM: %q and no error", broken, got)
+		}
+	}
+}

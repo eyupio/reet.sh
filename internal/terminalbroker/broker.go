@@ -1262,10 +1262,7 @@ func (b *Broker) checkCreate(uid int64, agent, request string, in terminalproto.
 	// reservation below, whatever the machine advertises now: the agent may be
 	// running, and a refusal here would read as "nothing started". Only a new
 	// request is checked against the capabilities.
-	op, lookupErr := b.st.TerminalOperationFor(uid, agent, "create", request)
-	if lookupErr == nil && op.Create != nil {
-		in.Vars, in.VarNames = op.Create.Vars, op.Create.VarNames
-	}
+	_, lookupErr := b.st.TerminalOperationFor(uid, agent, "create", request)
 	if launchRequested(in) && lookupErr != nil {
 		if in.Structured && b.st.ChatOffFor(uid, in.Tool) {
 			return nil, in, ErrChatOff
@@ -1359,12 +1356,8 @@ func (b *Broker) checkCreate(uid int64, agent, request string, in terminalproto.
 			}
 		}
 	}
-	if errors.Is(lookupErr, store.ErrRemoteNotFound) {
-		if in.Vars, in.VarNames, err = b.createVars(uid, p, in); err != nil {
-			return nil, in, err
-		}
-	} else if lookupErr != nil {
-		return nil, in, lookupErr
+	if in.Vars, in.VarNames, err = b.createVars(uid, p, request, in); err != nil {
+		return nil, in, err
 	}
 	return p, in, nil
 }
@@ -1380,6 +1373,10 @@ func (b *Broker) CreateSessionReserved(ctx context.Context, uid int64, agent, re
 	}
 	// Before the gate, which must not wait for a machine.
 	if err := b.clearProjectVars(ctx, uid, agent, request, in); err != nil {
+		return store.TerminalSession{}, false, err
+	}
+	// Again, as that may have waited while one was saved or removed.
+	if in.Vars, in.VarNames, err = b.createVars(uid, p, request, in); err != nil {
 		return store.TerminalSession{}, false, err
 	}
 	var s store.TerminalSession

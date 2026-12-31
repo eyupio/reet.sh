@@ -141,6 +141,8 @@ saving, listing and removing need only `project-vars-v1`. The machine reads the 
 one of the names it refuses the start before anything is made, and names the first; one that it holds and was not told of
 is never given. The message that makes or starts a VM has the same two (`project` and `varNames`).
 
+A start that waited for the project's variables to be saved or removed works out both again afterwards.
+
 The lookup is its own and strict. It must not reuse the No YOLO rule (`WorkPlace.In`): that one matches a worktree of
 unknown origin by its repository's name, and any project at a home-shaped path. Matching too much is right for a rule
 that forbids and wrong for one that hands out secrets.

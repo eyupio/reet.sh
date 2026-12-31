@@ -122,10 +122,17 @@ func (b *Broker) clearProjectVars(ctx context.Context, uid int64, agent, request
 // startDir is the folder a create starts in, a desk's own included.
 func startDir(in terminalproto.Create) string { return cmp.Or(in.Dir, in.Desk.Dir) }
 
-// createVars is the project whose variables a start that is not on record gets and their names, "" for none. A machine that
-// would not give them is refused here, never sent the start without them.
-func (b *Broker) createVars(uid int64, p *Peer, in terminalproto.Create) (id, names string, err error) {
+// createVars is the project whose variables a start gets and their names, "" for none: what the request was recorded with,
+// or for a new one what there is now. A machine that would not give them is refused here, never sent the start without them.
+func (b *Broker) createVars(uid int64, p *Peer, request string, in terminalproto.Create) (id, names string, err error) {
 	agent := p.key.agent
+	op, err := b.st.TerminalOperationFor(uid, agent, "create", request)
+	if err == nil && op.Create != nil {
+		return op.Create.Vars, op.Create.VarNames, nil
+	}
+	if !errors.Is(err, store.ErrRemoteNotFound) {
+		return "", "", err
+	}
 	id, names, err = b.st.VariablesProjectFor(uid, agent, in.ProjectID, startDir(in))
 	if err != nil {
 		return "", "", varsUnread(err)

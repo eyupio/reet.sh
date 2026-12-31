@@ -216,3 +216,56 @@ func TestAStartOfAProjectWithTooManyVarsSaysSo(t *testing.T) {
 		t.Error(err, f.sent())
 	}
 }
+
+// A start may wait while a variable is saved or removed, and gets what there is after the wait.
+func TestAStartThatWaitedUsesWhatIsThereNow(t *testing.T) {
+	in := terminalproto.Create{Title: "Agent", Cols: 80, Rows: 24, Tool: "claude", Dir: "/srv/site"}
+	save := func(t *testing.T, f *launchPeer, id, name string) {
+		if err := f.st.SaveProjectVariableFor(f.uid, store.ProjectVariable{ProjectID: id, Host: f.agent, Name: name, Real: true, SetAt: 2}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	remove := func(t *testing.T, f *launchPeer, id string) {
+		if err := errors.Join(f.st.RemovingProjectVariablesFor(f.uid, id, f.agent, ""), f.st.ForgetProjectVariableFor(f.uid, id, f.agent, "")); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for what, c := range map[string]struct {
+		before, during func(*testing.T, *launchPeer, string)
+		names          string
+	}{
+		"the first saved":  {remove, func(t *testing.T, f *launchPeer, id string) { save(t, f, id, "TOKEN") }, "TOKEN"},
+		"another saved":    {nil, func(t *testing.T, f *launchPeer, id string) { save(t, f, id, "OTHER") }, "OTHER,TOKEN"},
+		"the last removed": {nil, remove, ""},
+	} {
+		t.Run(what, func(t *testing.T) {
+			f, site := varsLaunch(t, true)
+			if c.before != nil {
+				c.before(t, f, site.ID)
+			}
+			f.b.OnProjectStart(func(context.Context, int64, string, string) error { c.during(t, f, site.ID); return nil })
+			if _, started, err := f.b.CreateSession(t.Context(), f.uid, f.agent, ID(), in); err != nil || !started {
+				t.Fatal(started, err)
+			}
+			id := site.ID
+			if c.names == "" {
+				id = ""
+			}
+			if sent := f.sent(); len(sent) != 1 || sent[0].Vars != id || sent[0].VarNames != c.names {
+				t.Errorf("sent %+v, want %q", sent, c.names)
+			}
+		})
+	}
+	// The machine is judged again too: one that needed nothing of it before the wait may need it now.
+	f, site := varsLaunch(t, false)
+	remove(t, f, site.ID)
+	f.b.OnProjectStart(func(context.Context, int64, string, string) error { save(t, f, site.ID, "TOKEN"); return nil })
+	request := ID()
+	var refused *ProjectVarsError
+	if _, _, err := f.b.CreateSession(t.Context(), f.uid, f.agent, request, in); !errors.As(err, &refused) || len(f.sent()) != 0 {
+		t.Error("an older machine:", err, f.sent())
+	}
+	if _, err := f.st.TerminalOperationFor(f.uid, f.agent, "create", request); !errors.Is(err, store.ErrRemoteNotFound) {
+		t.Error("it was recorded:", err)
+	}
+}

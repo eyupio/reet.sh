@@ -17,6 +17,23 @@ export function checkTone(state: string): 'good' | 'bad' | 'warn' {
   if (['FAILURE', 'ERROR', 'TIMED_OUT', 'CANCELLED', 'ACTION_REQUIRED', 'STARTUP_FAILURE'].includes(state)) return 'bad'
   return 'warn'
 }
+/** What the navigation's marks for a session say in words: its changed files and its pull request's state. */
+export function signalWords(changes: SessionInsight | undefined, pull: InsightPull | undefined, now: number): string[] {
+  const words: string[] = []
+  if (changes?.changed) words.push(`${changes.changed} changed file${changes.changed === 1 ? '' : 's'}${changes.conflicts ? `, ${changes.conflicts} conflict${changes.conflicts === 1 ? '' : 's'}` : ''}${changesStale(changes, now) ? ', last known' : ''}`)
+  if (pull) words.push(`PR ${pull.number}, ${pullWord(pull)}`)
+  return words
+}
+/** Whether a read of the changed files is old enough to be called last known. */
+export function changesStale(changes: SessionInsight | undefined, now: number): boolean { return !!changes?.checkedAt && now - changes.checkedAt > 90_000 }
+/** The one thing about a pull request that most needs saying. */
+export function pullWord(pull: InsightPull): string {
+  if (pull.mergeable === 'CONFLICTING') return 'merge conflicts'
+  if (pull.review === 'CHANGES_REQUESTED') return 'changes requested'
+  if (pull.checks?.some(check => checkTone(check.state) === 'bad')) return 'checks failing'
+  if (pull.checks?.some(check => checkTone(check.state) === 'warn')) return 'checks running'
+  return pull.state.toLowerCase()
+}
 export function checkWord(state: string): string { return state.toLowerCase().replaceAll('_', ' ') || 'unknown' }
 export function checkLabel(state: string): string {
   const labels: Record<string, string> = {

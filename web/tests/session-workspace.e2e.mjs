@@ -136,6 +136,7 @@ try {
   await panel.getByRole('textbox',{name:'Filter changed files'}).fill('not-found')
   await expect(panel.getByText('No files match this filter.')).toBeVisible()
   await expect(page.locator('.session-sidebar .signals')).toContainText('42')
+  await expect(page.locator('.session-sidebar').getByRole('button',{name:/PR 42, merge conflicts$/})).toBeVisible()
   expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true)
   if(process.env.REET_UI_SCREENSHOTS){await mkdir(process.env.REET_UI_SCREENSHOTS,{recursive:true});await panel.getByRole('tab',{name:/^GitHub/}).click();await page.screenshot({path:`${process.env.REET_UI_SCREENSHOTS}/session-github-${theme}.png`});await panel.getByRole('tab',{name:'Overview',exact:true}).click();await page.screenshot({path:`${process.env.REET_UI_SCREENSHOTS}/session-overview-${theme}.png`})}
   expect(errors).toEqual([]);expect(calls.some(c=>c.view==='file'&&c.path==='src/session.ts')).toBe(true)

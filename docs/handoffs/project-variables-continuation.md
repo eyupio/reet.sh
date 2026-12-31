@@ -23,7 +23,8 @@ Next, in order:
 
 1. Done and reviewed: the small things left from part 1 (`e039a6617`), and no variables for a worktree where whose it is is
    not certain (`3b1048bd8`).
-2. Task 6 is built (`b006a3b3c`, `b2d2a4b54`). Its review asked for these fixes; look in `git log` for which are in:
+2. Task 6 is built (`b006a3b3c`, `b2d2a4b54`). Its review asked for these fixes, all made (`30dd05b24` to `c43029fdd`) and
+   being reviewed again:
    - **Important.** A machine that holds only some of the listed names starts the session without the others. The start
      carries the names under a new feature, `project-vars-start-v1`, and the machine refuses if one is missing.
    - **Important.** A start that waited for a save uses what it looked up before. Look it up again after the wait.
@@ -54,8 +55,8 @@ Next, in order:
 
 - `sendVariableRemovals` is called before any start of a project, and the start is refused if it fails (task 6). Never
   call it while holding `temporaryGate` or `importMu`.
-- One feature name, `project-vars-v1`, covers the whole. A machine refuses `Create.Vars` and `VMMake.Project` until it
-  serves them: task 6 lifts that for terminals, 7 for chats, 9 for VMs.
+- A machine refuses `Create.Vars` and `VMMake.Project` until it serves them: task 6 lifted that for terminals, 7 does for
+  chats, 9 for VMs.
 - A start needs `project-vars-start-v1`, which carries the names the controller lists; saving and removing need only
   `project-vars-v1`. Names on the machine that the controller does not list are never given. `VMMake` has the same field.
 - Messages are decoded strictly, so any further field needs a **new** feature name or it drops a part 1 machine.
@@ -72,6 +73,7 @@ Next, in order:
 - **11:** add VMs to `heldBy`, which names sessions now.
 - **7:** `session_mode.go` (about lines 377 and 391) and `chat_reattach.go` (74) build a `Create` without `Vars`. Carry
   the project there, or a swap or reattach loses them.
+  Carry `VarNames` too, and remove the chat case left in `varsRefusal`.
   Switching between terminal and chat (`internal/terminalbroker/session_mode.go` 184 too) must carry them both ways and
   rewrite `session_variables`, or refuse. Part 2 is not merged until it does.
 - **6 to 10:** log names only, never a `[]Variable`: `slog` prints the values.

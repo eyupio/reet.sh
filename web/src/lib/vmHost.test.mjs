@@ -4,7 +4,7 @@ import assert from 'node:assert/strict'
 import ts from 'typescript'
 
 const source = ts.transpileModule(readFileSync(new URL('./vmHost.ts', import.meta.url), 'utf8'), { compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 } }).outputText
-const { vmHostOff, vmHostLine, vmHostMissing, vmHostDetail, vmAgentsLine, vmsOf, vmCount, vmEndWarning, sessionMachines, vmChoice, vmUse, vmFullLine, vmLimitsForm, vmLimitsChanged, yoloRule } = await import(`data:text/javascript;base64,${Buffer.from(source).toString('base64')}`)
+const { vmHostOff, vmHostLine, vmHostMissing, vmHostDetail, vmAgentsLine, vmsOf, vmCount, vmEndWarning, sessionMachines, vmChoice, withoutVMProjects, vmUse, vmFullLine, vmLimitsForm, vmLimitsChanged, yoloRule } = await import(`data:text/javascript;base64,${Buffer.from(source).toString('base64')}`)
 
 const limits = { maxVMs: 2, cpus: 2, memoryMiB: 4096, diskGiB: 20 }
 const ago = at => `at ${at}`
@@ -203,6 +203,12 @@ test('a template that lacks agents the machine has says which, and what the mach
   assert.equal(vmAgentsLine({ ...limits, rebuilding: true }), 'Making the template again. A VM started before that is done is made from the old one.')
   assert.equal(vmAgentsLine({ ...limits, rebuildFailed: 'The template could not be made again: KVM is off.' }), 'New VMs are made from the template it already has.')
   assert.equal(vmHostDetail({ ...limits, agents: ['claude', 'codex'] }), 'Up to 2 VMs at once, each with 2 CPUs, 4 GiB of memory and a disk of up to 20 GiB. Its template has Claude Code and Codex.')
+})
+
+test('projects on microVMs are left out of the project choices', () => {
+  const projects = [{ id: 'p1', host: 'studio' }, { id: 'p2', host: 'vm-1', onVm: true }, { id: 'p3', host: 'vm-2' }]
+  assert.deepEqual(withoutVMProjects(projects).map(p => p.id), ['p1', 'p3'])
+  assert.deepEqual(withoutVMProjects([]), [])
 })
 
 test('how many VM places are taken is said before a start, and a full machine says what to do', () => {

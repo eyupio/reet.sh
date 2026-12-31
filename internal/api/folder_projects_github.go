@@ -610,12 +610,12 @@ func (s *server) folderProjectClone(w http.ResponseWriter, r *http.Request) {
 	}
 	switch job.state {
 	case cloneDone:
-		names, err := s.machineNames(uid)
+		names, vms, err := s.machineNamesAndVMs(uid)
 		if err != nil {
 			folderRefusal(err, "").write(w)
 			return
 		}
-		out := map[string]any{"state": cloneDone, "project": viewFolderProject(job.project, names)}
+		out := map[string]any{"state": cloneDone, "project": viewFolderProject(job.project, names, vms)}
 		if job.withoutSkills {
 			out["withoutSkills"] = true
 		}

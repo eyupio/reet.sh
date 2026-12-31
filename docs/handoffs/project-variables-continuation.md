@@ -22,12 +22,15 @@ Next, in order:
 
 1. Done and reviewed: the small things left from part 1 (`e039a6617`), and no variables for a worktree where whose it is is
    not certain (`3b1048bd8`).
-2. Task 6 is done and approved after one round of fixes (`b006a3b3c` to `c43029fdd`). Task 7 (chats) is
-   built (`d93a5b9d7` to `9caf0026c`) and being reviewed; task 8 follows.
+2. Task 6 (terminals, `b006a3b3c` to `c43029fdd`) and task 7 (chats, `d93a5b9d7` to `534c09a96`) are done and approved,
+   each after one round of fixes. **Task 8, which hides values in chat text, is being built. Never merge without it:** a
+   chat that prints a value would store it on the controller. The automatic review's open thread on the pull request says
+   the same: answer and resolve it when task 8 is pushed.
    `main` was red at #1479's merge (`verify (api-1)`): a test of part 1 raced a clock. The person chose to carry the fix in
    part 2 (`PROJECT-VARS-1B.md`), so until it is merged that job can fail again on `main`.
-3. Tasks 7 and 8, then a review of the whole part, a full Go suite and a green CI. **Task 6 is never merged without 7.**
+3. Task 8, then a review of the whole part, a full Go suite and a green CI.
 4. Merge part 2 when the person asks: they chose to finish and review all of it first, and to keep it a draft until then.
+   Something keeps marking it ready from their account; it is not them, and they asked that it be put back each time.
    Parts 3 and 4 each get their own pull request, and each needs the person's word.
 
 ## Read first
@@ -51,6 +54,10 @@ Next, in order:
   call it while holding `temporaryGate` or `importMu`.
 - A machine refuses `Create.Vars` and `VMMake.Project` until it serves them: task 6 lifted that for terminals, 7 does for
   chats, 9 for VMs.
+- Names that choose an agent's account, provider, settings or approvals are refused (`internal/projectvars/names.go`), at
+  the save and at every start. `GH_HOST` and `OLLAMA_HOST` stay allowed.
+- After a restart a chat is not restored if one of its names has gone, and does not get names added since until it is
+  reconnected. A removal in the middle of a switch ends the session, with its conversation kept.
 - A start needs `project-vars-start-v1`, which carries the names the controller lists; saving and removing need only
   `project-vars-v1`. Names on the machine that the controller does not list are never given. `VMMake` has the same field.
 - Messages are decoded strictly, so any further field needs a **new** feature name or it drops a part 1 machine.
@@ -65,11 +72,6 @@ Next, in order:
 ## Notes for the tasks to come
 
 - **11:** add VMs to `heldBy`, which names sessions now.
-- **7:** `session_mode.go` (about lines 377 and 391) and `chat_reattach.go` (74) build a `Create` without `Vars`. Carry
-  the project there, or a swap or reattach loses them.
-  Carry `VarNames` too, and remove the chat case left in `varsRefusal`.
-  Switching between terminal and chat (`internal/terminalbroker/session_mode.go` 184 too) must carry them both ways and
-  rewrite `session_variables`, or refuse. Part 2 is not merged until it does.
 - **6 to 10:** log names only, never a `[]Variable`: `slog` prints the values.
 - **10:** `vmegress` must not import `projectvars`, which imports it. Fresh keys come through a callback.
 - **Marker tests** for a value with sites need one longer than `reet-marker-7f3a9c21d4`, or no stand-in can be made.
@@ -78,6 +80,8 @@ Next, in order:
   A session in a worktree with no recorded project gets none once its project has been edited or reordered: say "Gets no
   project variables". After a replacement whose answer was lost, sessions with the old value are not in `heldBy`: say so.
   A path through a link inside one project into another gets the variables of the project whose path was named.
+  A restored chat that lacks a newer variable: say "Reconnect to get NAME". Factory and pipeline workers that lost a
+  variable stay down until someone opens the chat: say so in the guide.
 - **14** needs a host with KVM and the person's help. Nothing has run on a real machine, browser or KVM host.
 
 - **12:** a save refused because the machine did not confirm clearing older values answers 504 `variable_not_sent`.

@@ -180,7 +180,8 @@ func (f *browseAPI) connect(t *testing.T, agent string, caps terminalproto.Capab
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err = p.Synchronize(t.Context()); err != nil {
+	// Not cancelled with the test: a start it began may connect its VM as the test ends, and the server waits for that.
+	if err = p.Synchronize(context.WithoutCancel(t.Context())); err != nil {
 		t.Fatal(err)
 	}
 	f.peers[agent] = p

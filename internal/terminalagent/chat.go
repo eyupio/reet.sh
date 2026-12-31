@@ -126,6 +126,8 @@ type chatSupervisor struct {
 	link     *chatLink
 	sessions map[string]*chatSession
 	requests map[string]string
+	// kept are the requests whose reattach found its chat running, so that one asked again is answered the same.
+	kept     map[string]bool
 	starting map[string]string
 	// swapping maps each session a mode swap is moving to the title it is
 	// reported under meanwhile; swapEpoch counts every
@@ -218,7 +220,7 @@ func newChatSupervisor(ctx context.Context, opts terminalhost.ManagerOptions) *c
 			return acpagent.Start(ctx, opts)
 		},
 		lookPath: exec.LookPath,
-		sessions: map[string]*chatSession{}, requests: map[string]string{}, starting: map[string]string{},
+		sessions: map[string]*chatSession{}, requests: map[string]string{}, kept: map[string]bool{}, starting: map[string]string{},
 		swapping: map[string]string{}, settling: map[string]string{}, holds: map[string]int{}, stop: make(chan struct{}),
 	}
 	if opts.Layout.Dir != "" {
@@ -270,6 +272,7 @@ func (s *chatSupervisor) closeOnce() {
 		}
 		s.sessions = map[string]*chatSession{}
 		s.requests = map[string]string{}
+		s.kept = map[string]bool{}
 		s.starting = map[string]string{}
 		if s.link != nil {
 			s.link.live = false
@@ -536,9 +539,10 @@ func (h *chatHost) openChat(requestID, sessionID string, in terminalproto.Create
 		}
 		state, exit, acpID := cs.state, cs.exit, cs.acpID
 		worktreePath, worktreeRepo := cs.worktreePath, cs.worktreeRepo
+		kept := state == terminalproto.Running && h.sup.kept[requestID]
 		history := h.link.history
 		h.sup.mu.Unlock()
-		return terminalproto.SessionChanged{State: state, ExitCode: exit, ACPSessionID: reportedACP(in.Tool, acpID, history), WorktreePath: worktreePath, WorktreeRepo: worktreeRepo}, nil
+		return terminalproto.SessionChanged{State: state, ExitCode: exit, ACPSessionID: reportedACP(in.Tool, acpID, history), WorktreePath: worktreePath, WorktreeRepo: worktreeRepo, Kept: kept}, nil
 	}
 	// For a reattach (dropReplay), a session that appeared under the id since
 	// reattach checked is another start in flight for it.
@@ -1225,6 +1229,7 @@ func (s *chatSupervisor) dropLocked(sessionID string) {
 	for request, id := range s.requests {
 		if id == sessionID {
 			delete(s.requests, request)
+			delete(s.kept, request)
 		}
 	}
 }

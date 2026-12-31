@@ -46,6 +46,7 @@ func (h *chatHost) reattach(requestID, sessionID string, in terminalproto.ChatRe
 				return terminalproto.SessionChanged{}, terminalhost.ErrOperationConflict
 			case cs.state == terminalproto.Running && cs.process != nil:
 				h.sup.requests[requestID] = sessionID
+				h.sup.kept[requestID] = true
 				acpID, tool := cs.acpID, cs.tool
 				history := h.link.history
 				h.sup.mu.Unlock()

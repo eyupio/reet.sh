@@ -146,7 +146,7 @@ func (a *agentSwitch) swap(ctx context.Context, requestID, sessionID string, in 
 			sup.mu.Lock()
 			cs.quiet = false
 			sup.mu.Unlock()
-			_ = sup.markSwapRecord(sessionID, "", "", "")
+			_ = sup.markSwapRecord(sessionID, "", cs.vars, cs.varNames)
 			return terminalproto.SessionChanged{}, err
 		}
 		if retired, ok := process.(interface{ GroupRetired() bool }); ok && !retired.GroupRetired() {
@@ -252,7 +252,7 @@ func (s *chatSupervisor) recordSwapChat(sessionID, title string, in terminalprot
 }
 
 // markSwapRecord marks a chat's existing restart record as moving to mode to,
-// or clears the mark with "".
+// or clears the mark with "", with the variables of setSwapping.
 func (s *chatSupervisor) markSwapRecord(sessionID, to, vars, names string) error {
 	if s.registry == nil {
 		return nil

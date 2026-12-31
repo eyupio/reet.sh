@@ -355,8 +355,8 @@ func (r *chatRegistry) markSwap(rec chatRecord) error {
 }
 
 // setSwapping marks an existing record as moving to mode to, or clears the
-// mark with "". A mark takes the variables the swap named (vars, names), which
-// the chat gets if it is reopened. A mark refreshes the record's age, so a chat idle for days is
+// mark with "". The record takes vars and names, which the chat gets if it is
+// reopened: with a mark those the swap named, without one the chat's own. A mark refreshes the record's age, so a chat idle for days is
 // not dropped as stale before its swap settles. It never creates a record,
 // and reports a change that did not reach the disk.
 func (r *chatRegistry) setSwapping(id, to, vars, names string) error {
@@ -367,8 +367,8 @@ func (r *chatRegistry) setSwapping(id, to, vars, names string) error {
 		return nil
 	}
 	rec.Swapping = to
+	rec.Vars, rec.VarNames = vars, names
 	if to != "" {
-		rec.Vars, rec.VarNames = vars, names
 		rec.UpdatedAt = time.Now().UnixMilli()
 	}
 	r.chats[id] = rec

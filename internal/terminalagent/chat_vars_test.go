@@ -316,6 +316,16 @@ func TestAReattachedChatGetsItsVars(t *testing.T) {
 	if changed, err := v.reattach("request-vars-000003", swapSession, in); err != nil || !changed.Kept || len(v.starts) != 1 {
 		t.Error("one that runs:", changed, err, len(v.starts))
 	}
+	// Asked again by the same request, each is answered as it was.
+	for request, kept := range map[string]bool{"request-vars-000002": false, "request-vars-000003": true} {
+		if changed, err := v.reattach(request, swapSession, in); err != nil || changed.State != terminalproto.Running || changed.Kept != kept {
+			t.Errorf("%s again: %+v, %v", request, changed, err)
+		}
+	}
+	v.sup.ended(v.sup.sessions[swapSession], 0)
+	if changed, err := v.reattach("request-vars-000003", swapSession, in); err != nil || changed.Kept {
+		t.Errorf("again once it ended: %+v, %v", changed, err)
+	}
 }
 
 func TestASwitchCarriesVarsBothWays(t *testing.T) {
@@ -433,6 +443,28 @@ func TestASwitchWhoseVarsGoAsItRunsEndsTheSession(t *testing.T) {
 				t.Errorf("left as %+v, %v, %d started", s, ok, len(v.starts)-started)
 			}
 		})
+	}
+}
+
+// The chat goes on as it was, and so must its record, once it can be written again.
+func TestASwitchThatStopsNothingLeavesTheRecordsVars(t *testing.T) {
+	v := newVarsChats(t)
+	if _, err := v.open("request-vars-000001", swapSession, v.create(), true); err != nil {
+		t.Fatal(err)
+	}
+	putVar(t, v.store, "ADDED", varsMarker)
+	blockRegistryWrites(t, v.layout)
+	in := toTerminal(v.home)
+	in.Vars, in.VarNames = varsProject, "ADDED"
+	if _, err := (&agentSwitch{chats: v.chatHost, shells: newFakeShells()}).swap(t.Context(), "request-swap-000001", swapSession, in); !errors.Is(err, errSwapNotRecorded) {
+		t.Fatal(err)
+	}
+	if err := os.Remove(filepath.Join(v.layout, "structured-chats.json.tmp")); err != nil {
+		t.Fatal(err)
+	}
+	v.sup.registry.seen(swapSession)
+	if rec := recordedChatFields(t, v.layout)[swapSession]; rec["varNames"] != "TOKEN" || rec["swapping"] != nil {
+		t.Errorf("recorded as %v", rec)
 	}
 }
 

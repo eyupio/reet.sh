@@ -60,13 +60,13 @@ func TestProjectVariablesAreSavedMarkedAndForgotten(t *testing.T) {
 	}
 
 	// Only what is marked can be forgotten, and only by its own account.
-	if err := s.ForgetProjectVariableFor(uid, "p1", ""); err != nil {
+	if err := s.ForgetProjectVariableFor(uid, "p1", "h1", ""); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.RemovingProjectVariablesFor(other, "p1", ""); err != nil {
+	if err := s.RemovingProjectVariablesFor(other, "p1", "", ""); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.RemovingProjectVariablesFor(uid, "p1", "TOKEN"); err != nil {
+	if err := s.RemovingProjectVariablesFor(uid, "p1", "h1", "TOKEN"); err != nil {
 		t.Fatal(err)
 	}
 	routed.Removing = true
@@ -82,27 +82,27 @@ func TestProjectVariablesAreSavedMarkedAndForgotten(t *testing.T) {
 	if err := s.SaveProjectVariableFor(uid, routed); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.ForgetProjectVariableFor(uid, "p1", "TOKEN"); err != nil {
+	if err := s.ForgetProjectVariableFor(uid, "p1", "h1", "TOKEN"); err != nil {
 		t.Fatal(err)
 	}
 	if got, err := s.ProjectVariablesFor(uid, "p1"); err != nil || !reflect.DeepEqual(got, []ProjectVariable{real, routed}) {
 		t.Fatalf("saved again: %+v %v", got, err)
 	}
 
-	if err := s.RemovingProjectVariablesFor(uid, "p1", ""); err != nil {
+	if err := s.RemovingProjectVariablesFor(uid, "p1", "h1", ""); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.ForgetProjectVariableFor(other, "p1", ""); err != nil {
+	if err := s.ForgetProjectVariableFor(other, "p1", "h1", ""); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.ForgetProjectVariableFor(uid, "p1", "TOKEN"); err != nil {
+	if err := s.ForgetProjectVariableFor(uid, "p1", "h1", "TOKEN"); err != nil {
 		t.Fatal(err)
 	}
 	left, err := s.PendingVariableRemovalsFor(uid, "h1")
 	if names := variableNames(t, left, err); !reflect.DeepEqual(names, []string{"DATABASE_URL"}) {
 		t.Fatalf("one forgotten: %v", names)
 	}
-	if err := s.ForgetProjectVariableFor(uid, "p1", ""); err != nil {
+	if err := s.ForgetProjectVariableFor(uid, "p1", "h1", ""); err != nil {
 		t.Fatal(err)
 	}
 	if got, err := s.ProjectVariablesFor(uid, "p1"); err != nil || len(got) != 0 {
@@ -113,12 +113,81 @@ func TestProjectVariablesAreSavedMarkedAndForgotten(t *testing.T) {
 	}
 }
 
+// The old machine still holds its value until it says otherwise, whatever is saved on the new one.
+func TestAProjectVariableOwedByTheOldMachineOutlivesAMove(t *testing.T) {
+	s := newStore(t)
+	uid := projectUser(t, s, "a")
+	p := mustFP(t, s, uid, FolderProject{Host: "a", Dir: "/site", Name: "Site", Origin: "acme/site"})
+	saveVariable(t, s, uid, p, "TOKEN")
+	saveVariable(t, s, uid, p, "OTHER")
+	p.Host = "b"
+	p, err := s.UpdateFolderProjectFor(uid, p, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lookup := func(what, want string) {
+		t.Helper()
+		if got, err := s.VariablesProjectFor(uid, "b", p.ID, p.Dir); err != nil || got != want {
+			t.Errorf("%s: a session gets %q, want %q (%v)", what, got, want, err)
+		}
+		if got, err := s.VMVariablesProjectFor(uid, "b", p.ID, ""); err != nil || got != want {
+			t.Errorf("%s: a VM gets %q, want %q (%v)", what, got, want, err)
+		}
+	}
+	rows := func(what string, want ...string) {
+		t.Helper()
+		all, err := s.ProjectVariablesFor(uid, p.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := []string{}
+		for _, v := range all {
+			row := v.Name + " on " + v.Host
+			if v.Removing {
+				row += ", removing"
+			}
+			got = append(got, row)
+		}
+		if !reflect.DeepEqual(got, want) {
+			t.Fatalf("%s: %q, want %q", what, got, want)
+		}
+	}
+	lookup("live on the old machine only", "")
+	if err := s.RemovingProjectVariablesFor(uid, p.ID, "a", ""); err != nil {
+		t.Fatal(err)
+	}
+	lookup("owed by the old machine only", "")
+	saveVariable(t, s, uid, p, "TOKEN")
+	rows("saved on the new machine", "OTHER on a, removing", "TOKEN on a, removing", "TOKEN on b")
+	lookup("saved on the new machine", p.ID)
+	owed, err := s.PendingVariableRemovalsFor(uid, "a")
+	if names := variableNames(t, owed, err); !reflect.DeepEqual(names, []string{"OTHER", "TOKEN"}) {
+		t.Fatalf("owed by the old machine: %v", names)
+	}
+	if err := s.ForgetProjectVariableFor(uid, p.ID, "", ""); err == nil {
+		t.Fatal("forgetting on no machine was accepted")
+	}
+	if err := s.RemovingProjectVariablesFor(uid, p.ID, "", "TOKEN"); err != nil {
+		t.Fatal(err)
+	}
+	rows("removed everywhere", "OTHER on a, removing", "TOKEN on a, removing", "TOKEN on b, removing")
+	if err := s.ForgetProjectVariableFor(uid, p.ID, "b", ""); err != nil {
+		t.Fatal(err)
+	}
+	rows("the new machine answered", "OTHER on a, removing", "TOKEN on a, removing")
+	saveVariable(t, s, uid, p, "TOKEN")
+	if err := s.ForgetProjectVariableFor(uid, p.ID, "a", ""); err != nil {
+		t.Fatal(err)
+	}
+	rows("the old machine answered", "TOKEN on b")
+}
+
 func TestAProjectVariableRemovalOutlivesItsProjectAndGoesWithItsAccount(t *testing.T) {
 	s := newStore(t)
 	uid := projectUser(t, s, "a")
 	p := mustFP(t, s, uid, fp("h", "/work/site"))
 	saveVariable(t, s, uid, p, "TOKEN")
-	if err := s.RemovingProjectVariablesFor(uid, p.ID, ""); err != nil {
+	if err := s.RemovingProjectVariablesFor(uid, p.ID, "", ""); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.DeleteFolderProjectFor(uid, p.ID, 0); err != nil {
@@ -177,7 +246,7 @@ func TestVariablesProjectForGivesNoneUnlessItIsCertain(t *testing.T) {
 	web := project(uid, a.ID, "/work/site/web", "Web")
 	bare := mustFP(t, s, uid, FolderProject{Host: a.ID, Dir: "/work/site/bare", Name: "Bare"})
 	leaving := project(uid, a.ID, "/work/leaving", "Leaving")
-	if err := s.RemovingProjectVariablesFor(uid, leaving.ID, ""); err != nil {
+	if err := s.RemovingProjectVariablesFor(uid, leaving.ID, "", ""); err != nil {
 		t.Fatal(err)
 	}
 	root := project(uid, a.ID, "/root", "Root")
@@ -303,7 +372,7 @@ func TestVMVariablesProjectFor(t *testing.T) {
 	plain := project(uid, "h", "/plain", "", true)
 	leaving := project(uid, "h", "/leaving", "acme/leaving", true)
 	theirs := project(other, "h", "/theirs", "acme/theirs", true)
-	if err := s.RemovingProjectVariablesFor(uid, leaving.ID, ""); err != nil {
+	if err := s.RemovingProjectVariablesFor(uid, leaving.ID, "", ""); err != nil {
 		t.Fatal(err)
 	}
 	for _, tc := range []struct{ what, project, repo, want string }{

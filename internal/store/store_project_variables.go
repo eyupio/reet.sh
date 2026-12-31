@@ -2,6 +2,7 @@ package store
 
 import (
 	"encoding/json"
+	"errors"
 	"path"
 	"slices"
 	"strings"
@@ -18,7 +19,8 @@ type ProjectVariable struct {
 }
 
 func (s *Store) migrateProjectVariables() error {
-	// No foreign key to the project: a removal waits for its machine after the project's record has gone.
+	// No foreign key to the project: a removal waits for its machine after the project's record has gone. The machine is
+	// in the key so that one saved where a project has moved to leaves what the old machine has still to delete.
 	_, err := s.db.Exec(`CREATE TABLE IF NOT EXISTS project_variables (
 		user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
 		project_id TEXT NOT NULL, host TEXT NOT NULL, name TEXT NOT NULL,
@@ -26,11 +28,12 @@ func (s *Store) migrateProjectVariables() error {
 		real_value INTEGER NOT NULL DEFAULT 0,
 		set_at INTEGER NOT NULL,
 		removing INTEGER NOT NULL DEFAULT 0,
-		PRIMARY KEY(user_id,project_id,name))`)
+		PRIMARY KEY(user_id,project_id,host,name))`)
 	return err
 }
 
-// ProjectVariablesFor lists a project's variables by name, those being removed included.
+// ProjectVariablesFor lists a project's variables by name, then machine: those being removed too, and those on a machine
+// it has left. The live ones are on the machine it is on now and not Removing.
 func (s *Store) ProjectVariablesFor(uid int64, projectID string) ([]ProjectVariable, error) {
 	return s.projectVariables(`user_id=? AND project_id=?`, uid, projectID)
 }
@@ -41,7 +44,7 @@ func (s *Store) PendingVariableRemovalsFor(uid int64, host string) ([]ProjectVar
 }
 
 func (s *Store) projectVariables(where string, args ...any) ([]ProjectVariable, error) {
-	rows, err := s.db.Query(`SELECT project_id,host,name,routes,real_value,set_at,removing FROM project_variables WHERE `+where+` ORDER BY project_id,name`, args...)
+	rows, err := s.db.Query(`SELECT project_id,host,name,routes,real_value,set_at,removing FROM project_variables WHERE `+where+` ORDER BY project_id,name,host`, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -61,30 +64,35 @@ func (s *Store) projectVariables(where string, args ...any) ([]ProjectVariable, 
 	return out, rows.Err()
 }
 
-// SaveProjectVariableFor records a variable its machine has saved, in place of one of the same name. It is no longer
-// being removed.
+// SaveProjectVariableFor records a variable its machine has saved, in place of that machine's one of the same name,
+// which is no longer being removed. Another machine's stays as it is.
 func (s *Store) SaveProjectVariableFor(uid int64, v ProjectVariable) error {
 	routes, err := json.Marshal(v.Routes)
 	if err != nil {
 		return err
 	}
 	_, err = s.db.Exec(`INSERT INTO project_variables(user_id,project_id,host,name,routes,real_value,set_at) VALUES(?,?,?,?,?,?,?)
-		ON CONFLICT(user_id,project_id,name) DO UPDATE SET host=excluded.host,routes=excluded.routes,real_value=excluded.real_value,set_at=excluded.set_at,removing=0`,
+		ON CONFLICT(user_id,project_id,host,name) DO UPDATE SET routes=excluded.routes,real_value=excluded.real_value,set_at=excluded.set_at,removing=0`,
 		uid, v.ProjectID, v.Host, v.Name, string(routes), v.Real, v.SetAt)
 	return err
 }
 
-// RemovingProjectVariablesFor marks a project's variable, or with name "" all of them, as one its machine has to delete.
-func (s *Store) RemovingProjectVariablesFor(uid int64, projectID, name string) error {
-	_, err := s.db.Exec(`UPDATE project_variables SET removing=1 WHERE user_id=?1 AND project_id=?2 AND (?3='' OR name=?3)`, uid, projectID, name)
+// RemovingProjectVariablesFor marks a project's variable as one that the machine host has to delete. host "" is every
+// machine, and name "" every variable.
+func (s *Store) RemovingProjectVariablesFor(uid int64, projectID, host, name string) error {
+	_, err := s.db.Exec(`UPDATE project_variables SET removing=1 WHERE user_id=?1 AND project_id=?2 AND (?3='' OR host=?3) AND (?4='' OR name=?4)`, uid, projectID, host, name)
 	return err
 }
 
-// ForgetProjectVariableFor drops what a machine says it has deleted: the variable, or with name "" all of the project's.
+// ForgetProjectVariableFor drops what the machine host says it has deleted: the variable, or with name "" all of the
+// project's there. A machine answers for itself alone, so host is required.
 // Only one still marked goes, so one saved again since the machine was asked stays. One saved and then removed again in
 // that time is marked too, and would go: whoever sends a project's changes to its machine sends them one at a time.
-func (s *Store) ForgetProjectVariableFor(uid int64, projectID, name string) error {
-	_, err := s.db.Exec(`DELETE FROM project_variables WHERE user_id=?1 AND project_id=?2 AND (?3='' OR name=?3) AND removing=1`, uid, projectID, name)
+func (s *Store) ForgetProjectVariableFor(uid int64, projectID, host, name string) error {
+	if host == "" {
+		return errors.New("a machine is needed to forget a project's variables")
+	}
+	_, err := s.db.Exec(`DELETE FROM project_variables WHERE user_id=?1 AND project_id=?2 AND host=?3 AND (?4='' OR name=?4) AND removing=1`, uid, projectID, host, name)
 	return err
 }
 

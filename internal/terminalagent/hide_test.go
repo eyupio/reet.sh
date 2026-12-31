@@ -629,6 +629,17 @@ func TestHideLeavesACompleteTextThatOnlyStartsAValue(t *testing.T) {
 	if got := h.event(acpagent.Event{Kind: "status", State: "error", Detail: text}); got[0].Detail != text {
 		t.Errorf("a status: %q", got[0].Detail)
 	}
+	// A thought ends with an event of its own, which may say nothing more.
+	thought := acpagent.Event{Kind: "tool", ToolCallID: "thought-1", ToolKind: "think", Title: "Thinking", Status: "in_progress", Text: text}
+	told := h.event(thought)
+	thought.Status, thought.Text = "completed", ""
+	said := ""
+	for _, e := range append(told, h.event(thought)...) {
+		said += e.Text
+	}
+	if said != "See [hidden: start of TOKEN]" {
+		t.Errorf("a thought that ended there: %q", said)
+	}
 	// Only a stream that ended there, or a text that was cut there, may have held more of it.
 	if got := sentText(t, h, text); got != "See [hidden: start of TOKEN]" {
 		t.Errorf("a reply that ended there: %q", got)

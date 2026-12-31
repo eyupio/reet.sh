@@ -435,6 +435,8 @@ func (h *hider) event(e acpagent.Event) (out []acpagent.Event) {
 	end := complete
 	if goesOn {
 		end = more
+	} else if e.Kind == "tool" {
+		end = ended
 	} else if len(e.Text) > maxPiece-utf8.UTFMax {
 		end = cut
 	}

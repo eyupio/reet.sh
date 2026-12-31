@@ -285,8 +285,13 @@ func TestAFencedVMsRequestReachesOnlyItsSiteWithTheRealValue(t *testing.T) {
 	t.Cleanup(srv.Close)
 	trusted := x509.NewCertPool()
 	trusted.AddCert(srv.Certificate())
-	var log bytes.Buffer
-	p := &vmegress.Proxy{Rules: cfg.Rules, CAs: cfg.CAs, Log: &log, Upstream: &tls.Config{RootCAs: trusted, ServerName: "example.com"},
+	logged := filepath.Join(t.TempDir(), "egress.log")
+	log, err := vmegress.OpenLog(logged)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer log.Close()
+	p := &vmegress.Proxy{Rules: cfg.Rules, CAs: cfg.CAs, Log: log, Upstream: &tls.Config{RootCAs: trusted, ServerName: "example.com"},
 		Dial: func(ctx context.Context, _ string, _ int) (net.Conn, string) {
 			c, err := (&net.Dialer{}).DialContext(ctx, "tcp", srv.Listener.Addr().String())
 			if err != nil {
@@ -349,8 +354,8 @@ func TestAFencedVMsRequestReachesOnlyItsSiteWithTheRealValue(t *testing.T) {
 	}
 	cancel()
 	<-served
-	if len(seen) != 0 || strings.Contains(log.String(), vmMarker) {
-		t.Fatalf("the site saw %d more, the log has %s", len(seen), &log)
+	if b, err := os.ReadFile(logged); err != nil || len(seen) != 0 || !strings.Contains(string(b), "TOKEN was removed") || strings.Contains(string(b), vmMarker) {
+		t.Fatalf("the site saw %d more, the log has %s, %v", len(seen), b, err)
 	}
 }
 

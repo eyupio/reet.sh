@@ -162,25 +162,44 @@ func (t *keyedTrip) unchanged(so string) error {
 	return nil
 }
 
-// watchedBody is a body that is sent as it comes, which ends once a variable that went ahead of it is not what it was.
-// What the service has by then it keeps.
+// bodyCheck is how long pieces of a body go on after the machine last said that a variable is there. Asking reads a file.
+const bodyCheck = 250 * time.Millisecond
+
+// watchedBody is a body that is sent as it comes, which ends within bodyCheck of a variable that went ahead of it no longer
+// being what it was, and never finishes after that. What the service has by then it keeps.
 type watchedBody struct {
 	io.ReadCloser
-	trip *keyedTrip
+	trip  *keyedTrip
+	asked time.Time
+	cut   bool
 }
 
-func (b watchedBody) Read(p []byte) (int, error) {
+func (b *watchedBody) Read(p []byte) (int, error) {
 	n, err := b.ReadCloser.Read(p)
+	if err == nil && time.Since(b.asked) < bodyCheck {
+		return n, nil
+	}
+	b.asked = time.Now()
 	if gone := b.trip.unchanged("cut off"); gone != nil {
+		b.cut = true
 		return 0, gone
 	}
 	return n, err
 }
 
+// Close leaves a body that was cut off to the guest's server: closing it reads on for the rest, and until then the
+// transport would keep the site's connection open.
+func (b *watchedBody) Close() error {
+	if b.cut {
+		return nil
+	}
+	return b.ReadCloser.Close()
+}
+
 // send sends req, whose body is not kept.
 func (t *keyedTrip) send(req *http.Request) (*http.Response, error) {
 	if slices.ContainsFunc(t.swapped, func(k Key) bool { return k.Project != "" }) {
-		req.Body = watchedBody{req.Body, t}
+		req.Body = &watchedBody{ReadCloser: req.Body, trip: t}
 	}
 	return t.told(t.base.RoundTrip(req))
 }

@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -210,28 +211,38 @@ func TestAVariableRemovedWhileABodyIsComingIsNotSent(t *testing.T) {
 		}
 		r.noValue(t, body)
 	})
-	// One that is not kept goes to the site as it comes, sign-in first. It is cut off, and does not finish.
-	for what, body := range map[string][3]string{
-		"streamed":         {"Transfer-Encoding: chunked", "5\r\nfirst\r\n", "6\r\nsecond\r\n0\r\n\r\n"},
-		"too long to keep": {fmt.Sprint("Content-Length: ", maxRetryBody+1), "first", "second"},
+	// One that is not kept goes to the site as it comes, sign-in first. It is cut off soon, and never finishes.
+	for what, body := range map[string][4]string{
+		"streamed":         {"Transfer-Encoding: chunked", "5\r\nfirst\r\n", "4\r\nmore\r\n", ""},
+		"its end":          {"Transfer-Encoding: chunked", "5\r\nfirst\r\n", "", "0\r\n\r\n"},
+		"too long to keep": {fmt.Sprint("Content-Length: ", maxRetryBody+1), "first", "more", ""},
 	} {
 		t.Run(what, func(t *testing.T) {
-			read := make(chan string, 1)
+			read := make(chan error, 1)
 			r := newVarsRig(t, func(w http.ResponseWriter, req *http.Request) {
-				b, err := io.ReadAll(req.Body)
-				if err == nil {
-					b = append(b, " and its end"...)
-				}
-				read <- string(b)
+				_, err := io.Copy(io.Discard, req.Body)
+				read <- err
 			})
 			io.WriteString(r.raw, head+body[0]+"\r\n\r\n"+body[1])
 			r.waitSent(t, 1)
 			r.set("")
-			io.WriteString(r.raw, body[2])
-			if got := <-read; strings.Contains(got, "second") || strings.Contains(got, "its end") {
-				t.Errorf("the site read %q", got)
+			io.WriteString(r.raw, body[3])
+			tick := time.NewTicker(10 * time.Millisecond) // too slow to send all of the long one
+			defer tick.Stop()
+			for end := time.After(20 * time.Second); ; {
+				select {
+				case err := <-read:
+					if err == nil {
+						t.Error("the site had the whole body")
+					}
+					r.noValue(t)
+					return
+				case <-tick.C:
+					io.WriteString(r.raw, body[2])
+				case <-end:
+					t.Fatal("the body goes on")
+				}
 			}
-			r.noValue(t)
 		})
 	}
 }
@@ -304,6 +315,82 @@ func TestAValueThatHoldsASignInIsPutBackWhole(t *testing.T) {
 	resp, _ := r.do("GET /x HTTP/1.1\r\nHost: api.github.com\r\nX-Api-Key: " + varFake + "\r\nAuthorization: " + r.gh.Fake + "\r\n\r\n")
 	if got := resp.Header.Get("X-Echo"); got != r.gh.Fake+" "+varFake {
 		t.Fatalf("the guest was shown %q", got)
+	}
+}
+
+// Each kind of answer whose headers a guest gets, over the wire: a machine's sign-in and a project's variable alike.
+func TestAnEscapedValueIsPutBackInEveryKindOfHeader(t *testing.T) {
+	const value = "tok_x9reet-marker+dE6/gH9=jK2lM5"
+	shown := func(req *http.Request) string {
+		return "/next?key=" + url.QueryEscape(req.URL.Query().Get("key")) + "#" + req.Header.Get("Authorization")
+	}
+	for what, site := range map[string]http.HandlerFunc{
+		"redirect": func(w http.ResponseWriter, req *http.Request) {
+			w.Header().Set("Location", shown(req))
+			w.WriteHeader(http.StatusMovedPermanently)
+		},
+		"early": func(w http.ResponseWriter, req *http.Request) {
+			w.Header().Set("Link", shown(req))
+			w.WriteHeader(http.StatusEarlyHints)
+			w.Header().Del("Link")
+		},
+		"trailer": func(w http.ResponseWriter, req *http.Request) {
+			w.Header().Set("Trailer", "X-Echo")
+			io.WriteString(w, "body")
+			w.Header().Set("X-Echo", shown(req))
+		},
+	} {
+		for _, own := range []bool{false, true} {
+			r := newVarsRig(t, site)
+			r.set(value)
+			fake, i := varFake, 1
+			if own {
+				fake, i = r.gh.Fake, 0
+				r.p.Rules.Keys[0].Real = value
+			}
+			r.p.Rules.Keys[i].Routes = []Route{{Host: "api.github.com", Port: 443, Query: []string{"key"}}}
+			fmt.Fprintf(r.raw, "GET /x?key=%s HTTP/1.1\r\nHost: api.github.com\r\nConnection: close\r\nTE: trailers\r\nAuthorization: Basic %s\r\n\r\n",
+				fake, base64.StdEncoding.EncodeToString([]byte("me:"+fake)))
+			raw, _ := io.ReadAll(r.raw)
+			if len(r.sent()) != 1 || !strings.Contains(string(raw), "/next?key="+fake+"#Basic "+base64.StdEncoding.EncodeToString([]byte("me:"+fake))) {
+				t.Errorf("%s, a machine's %v: the guest got %q", what, own, raw)
+			}
+		}
+	}
+}
+
+// Its answer is the request, in a body.
+func TestATraceNeverCarriesAValue(t *testing.T) {
+	r := newVarsRig(t, nil)
+	for _, fake := range []string{varFake, r.gh.Fake} {
+		resp, body := r.do("TRACE /x HTTP/1.1\r\nHost: api.github.com\r\nAuthorization: Bearer " + fake + "\r\n\r\n")
+		if resp.StatusCode != 403 || !strings.Contains(body, "TRACE") || len(r.sent()) != 0 {
+			t.Fatalf("%d %q, the site saw %q", resp.StatusCode, body, r.sent())
+		}
+	}
+	if resp, _ := r.do("TRACE /x HTTP/1.1\r\nHost: api.github.com\r\n\r\n"); resp.StatusCode != 200 {
+		t.Fatal(resp.StatusCode)
+	}
+}
+
+// A guest that sends a body in tiny pieces must not have the machine's file read for each.
+func TestABodyInPiecesAsksForItsVariableNowAndThen(t *testing.T) {
+	r := newVarsRig(t, nil)
+	var asks atomic.Int32
+	ask := r.p.Var
+	r.p.Var = func(k Key) (string, bool) { asks.Add(1); return ask(k) }
+	start := time.Now()
+	raw := "POST /x HTTP/1.1\r\nHost: api.github.com\r\nAuthorization: Bearer " + varFake + "\r\nTransfer-Encoding: chunked\r\n\r\n"
+	io.WriteString(r.raw, raw)
+	for range 2000 {
+		io.WriteString(r.raw, "1\r\nb\r\n")
+	}
+	if resp, _ := r.do("0\r\n\r\n"); resp.StatusCode != 200 {
+		t.Fatal(resp.StatusCode)
+	}
+	// The request, its first piece and its end, and one for each time that has passed.
+	if got, most := int(asks.Load()), 4+int(time.Since(start)/bodyCheck); got > most {
+		t.Fatalf("asked %d times, want %d at most", got, most)
 	}
 }
 

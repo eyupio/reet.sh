@@ -90,7 +90,7 @@ func (s Store) Put(project string, v Variable) error {
 	v.ID = rand.Text()
 	all = slices.DeleteFunc(all, func(old Variable) bool {
 		if old.Name == v.Name {
-			v.ID = old.ID
+			v.ID = cmp.Or(old.ID, v.ID)
 		}
 		return old.Name == v.Name
 	})
@@ -102,6 +102,17 @@ func (s Store) Put(project string, v Variable) error {
 
 // Check refuses a variable that Put would, whatever is saved already. No error holds the value.
 func Check(v Variable) error {
+	if err := checkUse(v); err != nil || v.Real {
+		return err
+	}
+	if _, err := vmegress.KeepVariable(v.Value, ""); err != nil {
+		return fmt.Errorf("The value for %s is too short or plain to stand in for, so choose Real value.", v.Name)
+	}
+	return nil
+}
+
+// checkUse is Check without making a stand-in, which takes a while for a long value.
+func checkUse(v Variable) error {
 	if err := CheckName(v.Name); err != nil {
 		return err
 	}
@@ -116,9 +127,6 @@ func Check(v Variable) error {
 	}
 	if err := CheckRoutes(v.Routes); err != nil {
 		return fmt.Errorf("The sites for %s cannot be used. %w", v.Name, err)
-	}
-	if vmegress.CanFake(v.Value) != nil {
-		return fmt.Errorf("The value for %s is too short or plain to stand in for, so choose Real value.", v.Name)
 	}
 	return nil
 }
@@ -163,7 +171,7 @@ func (s Store) Read(project string) ([]Variable, error) {
 }
 
 // Current is one variable as it is now, for a microVM's proxy, or an error where that is not certain: a file with anything in
-// it that this reet does not know, or a variable that Put would refuse, is one it cannot tell the meaning of.
+// it that this reet does not know, or a variable that no VM is started with, is one it cannot tell the meaning of.
 func (s Store) Current(project, name string) (Variable, error) {
 	if !terminalproto.ValidID(project) {
 		return Variable{}, errID
@@ -185,7 +193,7 @@ func (s Store) Current(project, name string) (Variable, error) {
 	if len(all) > 1 {
 		return Variable{}, errDamaged
 	}
-	if err := Check(all[0]); err != nil {
+	if err := checkUse(all[0]); err != nil {
 		return Variable{}, err
 	}
 	return all[0], nil

@@ -541,3 +541,29 @@ func TestCurrentGivesOnlyWhatIsCertainlyThere(t *testing.T) {
 		t.Error("a file others can read was used")
 	}
 }
+
+// One saved by an older reet has no id, and must not stay without one: it would be taken for whatever has its name next.
+func TestAVariableWithoutAnIDIsGivenOneWhenItIsReplaced(t *testing.T) {
+	s := newStore(t)
+	put(t, s, routed("A", secret))
+	if err := os.WriteFile(s.file(project), []byte(`[{"name":"A","value":"`+secret+`","routes":["owton.io"],"setAt":5}]`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	put(t, s, routed("A", secret+"2"))
+	if v, err := s.Current(project, "A"); err != nil || v.ID == "" {
+		t.Fatalf("%q, %v", v.ID, err)
+	}
+}
+
+// A proxy asks at each request, so Current does not make a stand-in to see whether one can be made: Check does, before a
+// variable is saved and before a VM starts with it.
+func TestCurrentDoesNotAskForAStandIn(t *testing.T) {
+	s := newStore(t)
+	put(t, s, routed("A", secret))
+	if err := os.WriteFile(s.file(project), []byte(`[{"name":"A","value":"short","routes":["owton.io"],"setAt":5}]`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if v, err := s.Current(project, "A"); err != nil || v.Value != "short" || Check(v) == nil {
+		t.Fatal(err)
+	}
+}

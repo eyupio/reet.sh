@@ -277,7 +277,7 @@ func withProjectVars(config string, values map[string]string, keys []vmegress.Ke
 		}
 		k := vmegress.Key{Name: v.Name, Project: o.Project, ID: v.ID}
 		if k.Routes, err = parseRoutes(v.Name, v.Routes); err == nil {
-			k.Fake, err = vmegress.Keep(v.Value, kept[k.KeptAs()])
+			k.Fake, err = vmegress.KeepVariable(v.Value, kept[k.KeptAs()])
 		}
 		if err != nil {
 			return nil, nil, fmt.Errorf("%w %w", errVMVars, err)

@@ -439,6 +439,13 @@ func (p *Proxy) forward(scheme, host string, port int, s *stream, tr http.RoundT
 				return
 			}
 		}
+		if len(swapped) > 0 && r.Method == http.MethodTrace {
+			// Its answer is the request, in a body.
+			line := "reet: a TRACE request may not carry " + swapped[0].Name + ", as its answer would show the key."
+			refused(line)
+			refuse(w, r, http.StatusForbidden, line)
+			return
+		}
 		if slices.ContainsFunc(swapped, func(k Key) bool { return k.Project != "" }) {
 			// One value may hold another, and Unswap takes them in turn: the longest first, so that no end of it is left.
 			slices.SortStableFunc(swapped, func(a, b Key) int { return len(b.Real) - len(a.Real) })

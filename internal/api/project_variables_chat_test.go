@@ -210,7 +210,7 @@ func TestAChatThatTellsAValueStoresNone(t *testing.T) {
 		"agent msg_whole": "Whole: " + hidden + ".",
 		"agent msg_split": "Split: " + hidden + ".",
 		"agent msg_json":  `{"env":{"DATABASE_URL":"` + hidden + `"},"ok":true}`,
-		"agent msg_last":  "Last: " + hidden,
+		"agent msg_last":  "Last: [hidden: start of DATABASE_URL]",
 	} {
 		if text[key] != want {
 			t.Errorf("%s is stored as %q, want %q", key, text[key], want)

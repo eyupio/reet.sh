@@ -3,12 +3,11 @@
 package terminalagent
 
 import (
-	"bytes"
 	"cmp"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"unicode/utf16"
@@ -20,22 +19,21 @@ import (
 )
 
 const (
-	// minHidden is the fewest characters of a value, or of the start of one, that are hidden: fewer match ordinary text.
+	// minHidden is the fewest characters of a value that are hidden: fewer match ordinary text.
 	minHidden = 8
-	// shortestCut is under the shortest length internal/acpagent cuts a text to (safeRPCText's 200 bytes, less the part of
-	// a character it drops). A text this long may end part of the way through a value.
-	shortestCut = 196
+	// minStart is the fewest characters of the start of a value that are hidden where a text ended.
+	minStart = 4
 	// maxPiece is the text wireEvent keeps of one event.
 	maxPiece = 8 << 10
 	// maxStreams bounds the messages whose last few bytes are remembered.
 	maxStreams = 256
 )
 
-// secret is one way that a value may be written, and its variable's name.
+// secret is a value to hide, and its variable's name.
 type secret struct{ text, name string }
 
 // hider replaces the values of a chat's variables in all that its agent says, before any of it leaves the machine: the
-// controller keeps chat text. An altered or encoded copy of a value is not found, except as JSON writes it.
+// controller keeps chat text. An altered or encoded copy of a value is not found, except as JSON escapes it.
 //
 // Streamed text is held back while its end could be the start of a value. Of each message it remembers that end once it is
 // sent too, so that a value split by another event is still found. It holds values: never log one. A nil hider hides nothing.
@@ -50,17 +48,28 @@ type hider struct {
 }
 
 // told is the end of one text that comes in pieces: buf[:done] has been sent. open is set where the last of that was
-// sent as hidden, so that the rest of the same value is dropped and not named again.
+// sent as hidden, so that the rest of the same value is dropped and not named again. buf never starts inside an escape.
 type told struct {
 	buf  string
 	done int
 	open bool
 }
 
-// span is a stretch of text to hide.
+// ending is what is known of where a text ends.
+type ending int
+
+const (
+	more     ending = iota // the rest of it may follow
+	complete               // it ends as its writer ended it: `rm -r /srv/data` is not the start of /srv/data-backup
+	cut                    // its reader cut it, perhaps in a value
+	ended                  // no more of it came, and it may have been about to tell a value
+)
+
+// span is a stretch of text to hide. size is the length of the value, or of the part of it that is there with start set.
 type span struct {
-	from, to, longest int
-	name              string
+	from, to, size int
+	name           string
+	start          bool
 }
 
 // newHider is nil where there is nothing to hide.
@@ -72,13 +81,8 @@ func newHider(vars []projectvars.Variable) *hider {
 		if trimmed := strings.TrimSpace(value); utf8.RuneCountInString(trimmed) >= minHidden {
 			value = trimmed
 		}
-		if utf8.RuneCountInString(value) < minHidden {
-			continue
-		}
-		for _, text := range written(value) {
-			if !slices.ContainsFunc(h.secrets, func(s secret) bool { return s.text == text }) {
-				h.secrets = append(h.secrets, secret{text, v.Name})
-			}
+		if utf8.RuneCountInString(value) >= minHidden && !slices.ContainsFunc(h.secrets, func(s secret) bool { return s.text == value }) {
+			h.secrets = append(h.secrets, secret{value, v.Name})
 		}
 	}
 	if len(h.secrets) == 0 {
@@ -88,32 +92,124 @@ func newHider(vars []projectvars.Variable) *hider {
 	return h
 }
 
-// written is a value as it is, and inside a JSON string as the usual writers escape it.
-func written(value string) []string {
-	var plain bytes.Buffer
-	enc := json.NewEncoder(&plain)
-	enc.SetEscapeHTML(false)
-	_ = enc.Encode(value) // a string always encodes
-	inner := strings.TrimSuffix(plain.String(), "\n")
-	inner = inner[1 : len(inner)-1]
-	html, _ := json.Marshal(value)
-	var ascii strings.Builder
-	for _, r := range inner {
-		switch {
-		case r < utf8.RuneSelf:
-			ascii.WriteRune(r)
-		case r > 0xffff:
-			high, low := utf16.EncodeRune(r)
-			fmt.Fprintf(&ascii, `\u%04x\u%04x`, high, low)
-		default:
-			fmt.Fprintf(&ascii, `\u%04x`, r)
-		}
-	}
-	return []string{value, inner, string(html[1 : len(html)-1]), ascii.String(), strings.ReplaceAll(ascii.String(), "/", `\/`)}
+// reading is a text as JSON would read it inside a string, and where each part of that stands in the text.
+type reading struct {
+	text    string
+	escapes []escape
+	// rest is where an escape begins that the end of the text leaves unfinished, or the text's length.
+	rest int
 }
 
-// spans is each stretch of text that values cover. Values that overlap are hidden as one, by the longest one's name.
-func (h *hider) spans(text string) []span {
+// escape is raw[from:to], read as text[at:end].
+type escape struct{ from, to, at, end int }
+
+func read(raw string) reading {
+	i := strings.IndexByte(raw, '\\')
+	if i < 0 {
+		return reading{text: raw, rest: len(raw)}
+	}
+	var out strings.Builder
+	r := reading{rest: len(raw)}
+	for at := 0; ; {
+		out.WriteString(raw[at:i])
+		char, n := unescape(raw[i:])
+		if n < 0 {
+			r.rest = i
+			break
+		}
+		if n == 0 { // no escape, as in a text that is not JSON
+			out.WriteByte('\\')
+			at = i + 1
+		} else {
+			start := out.Len()
+			out.WriteRune(char)
+			at = i + n
+			r.escapes = append(r.escapes, escape{i, at, start, out.Len()})
+		}
+		next := strings.IndexByte(raw[at:], '\\')
+		if next < 0 {
+			out.WriteString(raw[at:])
+			break
+		}
+		i = at + next
+	}
+	r.text = out.String()
+	return r
+}
+
+// unescape reads the escape that s starts with. n is its length, 0 for none, or -1 if s ends within it.
+func unescape(s string) (char rune, n int) {
+	if len(s) == 1 {
+		return 0, -1
+	}
+	if i := strings.IndexByte(`"\/bfnrt`, s[1]); i >= 0 {
+		return rune("\"\\/\b\f\n\r\t"[i]), 2
+	}
+	char, n = hex4(s)
+	if n <= 0 || !utf16.IsSurrogate(char) {
+		return char, n
+	}
+	low, m := hex4(s[n:])
+	if m < 0 && char < 0xdc00 {
+		return 0, -1
+	}
+	if pair := utf16.DecodeRune(char, low); m > 0 && pair != utf8.RuneError {
+		return pair, n + m
+	}
+	return utf8.RuneError, n
+}
+
+// hex4 reads \uXXXX, as unescape does.
+func hex4(s string) (rune, int) {
+	for i := range 6 {
+		switch {
+		case i == len(s):
+			return 0, -1
+		case i == 0 && s[i] != '\\', i == 1 && s[i] != 'u', i > 1 && !strings.ContainsRune("0123456789abcdefABCDEF", rune(s[i])):
+			return 0, 0
+		}
+	}
+	v, _ := strconv.ParseUint(s[2:6], 16, 16)
+	return rune(v), 6
+}
+
+// raw is where in the text the character at i of the reading stands.
+func (r reading) raw(i int) int {
+	n, _ := slices.BinarySearchFunc(r.escapes, i, func(e escape, i int) int {
+		if e.end <= i {
+			return -1
+		}
+		return 1
+	})
+	if n > 0 {
+		i += r.escapes[n-1].to - r.escapes[n-1].end
+	}
+	return i
+}
+
+// round is from and to moved out of any escape that they fall in, which half of would be another character, or no JSON.
+func (r reading) round(from, to int) (int, int) {
+	outside := func(at int, end bool) int {
+		n, _ := slices.BinarySearchFunc(r.escapes, at, func(e escape, at int) int {
+			if e.to <= at {
+				return -1
+			}
+			return 1
+		})
+		if n == len(r.escapes) || r.escapes[n].from >= at {
+			return at
+		}
+		if end {
+			return r.escapes[n].to
+		}
+		return r.escapes[n].from
+	}
+	return outside(from, false), outside(to, true)
+}
+
+// spans is each stretch of text that values cover, as they are or escaped. Values that overlap are hidden as one, by the
+// longest one's name.
+func (h *hider) spans(text string, r reading) []span {
 	var found []span
 	for _, s := range h.secrets {
 		for at := 0; ; at++ {
@@ -122,7 +218,16 @@ func (h *hider) spans(text string) []span {
 				break
 			}
 			at += i
-			found = append(found, span{at, at + len(s.text), len(s.text), s.name})
+			from, to := r.round(at, at+len(s.text))
+			found = append(found, span{from: from, to: to, size: len(s.text), name: s.name})
+		}
+		for at := 0; len(r.escapes) > 0; at++ {
+			i := strings.Index(r.text[at:], s.text)
+			if i < 0 {
+				break
+			}
+			at += i
+			found = append(found, span{from: r.raw(at), to: r.raw(at + len(s.text)), size: len(s.text), name: s.name})
 		}
 	}
 	return merged(found)
@@ -143,67 +248,83 @@ func merged(found []span) []span {
 			continue
 		}
 		last.to = max(last.to, s.to)
-		if s.longest > last.longest {
-			last.longest, last.name = s.longest, s.name
+		// A whole value names it before the start of a longer one.
+		if last.start && !s.start || last.start == s.start && s.size > last.size {
+			last.start, last.size, last.name = s.start, s.size, s.name
 		}
 	}
 	return out
 }
 
-// tail is where the longest end of text that could be the start of a value begins, or len(text). With part set, partial is
-// the part of it to hide although no more of the value came: most of a value, or in a text that may have been cut, any of
-// one, in each case from minHidden characters.
-func (h *hider) tail(text string, cut bool) (from int, partial span) {
-	from = len(text)
-	if text == "" {
-		return from, partial
-	}
-	last := text[len(text)-1]
-	for _, s := range h.secrets {
-		for n := min(len(s.text)-1, len(text)); n > 0; n-- {
-			if s.text[n-1] != last || !strings.HasSuffix(text, s.text[:n]) {
-				continue
+// tail is where the longest end of text that could be the start of a value begins, or len(text), and all of the end that is
+// to be hidden as the start of one, by the longest one's name.
+func (h *hider) tail(text string, r reading, end ending) (from int, part span) {
+	from = r.rest
+	look := func(in string, raw func(int) int) {
+		if in == "" {
+			return
+		}
+		last := in[len(in)-1]
+		for _, s := range h.secrets {
+			for n := min(len(s.text)-1, len(in)); n > 0; n-- {
+				if s.text[n-1] != last || !strings.HasSuffix(in, s.text[:n]) {
+					continue
+				}
+				at := raw(len(in) - n)
+				from = min(from, at)
+				if hidesStart(s.text, n, end) {
+					if !part.start {
+						part = span{from: at, to: len(text), start: true}
+					}
+					part.from = min(part.from, at)
+					if n > part.size {
+						part.size, part.name = n, s.name
+					}
+				}
+				break
 			}
-			from = min(from, len(text)-n)
-			if n > partial.longest && (cut || 2*n >= len(s.text)) && utf8.RuneCountInString(s.text[:n]) >= minHidden {
-				partial = span{len(text) - n, len(text), n, s.name}
-			}
-			break
 		}
 	}
-	return from, partial
+	look(text, func(i int) int { i, _ = r.round(i, i); return i })
+	if len(r.text) != len(text) {
+		look(r.text, r.raw)
+	}
+	return from, part
 }
 
-// take adds piece to a stream and is what can be sent of it now: all but an end that could be the start of a value or,
-// with all set, everything. cut says that piece may have been cut short.
-func (h *hider) take(s *told, piece string, all, cut bool, label string) string {
+// hidesStart says whether value[:n], with which a text ends, is hidden: most of a value is. In a text that was cut, so is
+// what is long enough to be a value.
+func hidesStart(value string, n int, end ending) bool {
+	if end != cut && end != ended {
+		return false
+	}
+	size := utf8.RuneCountInString(value[:n])
+	return size >= minStart && 2*n >= len(value) || end == cut && size >= minHidden
+}
+
+// take adds piece to a stream and is what can be sent of it now: all but an end that could be the start of a value, or
+// everything if no more is to follow.
+func (h *hider) take(s *told, piece string, end ending, label string) string {
 	s.buf += piece
 	buf := s.buf
-	hide := h.spans(buf)
-	from, partial := h.tail(buf, cut)
+	r := read(buf)
+	hide := h.spans(buf, r)
+	from, part := h.tail(buf, r, end)
 	stop := from
-	for _, v := range hide {
-		// A value that the held end may yet be part of a longer one with.
-		if v.from < from && v.to > from {
-			stop = v.from
-		}
-	}
-	// Only a value that repeats itself without end is held for this long.
-	if len(buf)-max(stop, s.done) > 2*len(h.secrets[0].text) {
-		all = true
-	}
-	if all {
+	if end != more {
 		stop = len(buf)
-		if partial.to > 0 {
-			hide = merged(append(hide, partial))
+		if part.start {
+			hide = merged(append(hide, part))
 		}
 	}
-	if len(hide) == 0 {
-		at := max(stop, s.done)
-		keep := min(from, stop)
-		text := buf[s.done:at]
-		s.buf, s.done, s.open = strings.Clone(buf[keep:]), at-keep, s.open && at == s.done
-		return text
+	for _, v := range hide {
+		// A value that the held end may yet be part of a longer one with. One that repeats itself could go on without end,
+		// so past twice the longest value, each byte of it an escape, it is told of.
+		if v.from < stop && v.to > stop {
+			if stop = v.from; len(buf)-stop > 2*len(`\u0000`)*len(h.secrets[0].text) {
+				stop = v.to
+			}
+		}
 	}
 	var out strings.Builder
 	at, open := s.done, s.open
@@ -218,9 +339,13 @@ func (h *hider) take(s *told, piece string, all, cut bool, label string) string 
 			out.WriteString(buf[at:v.from])
 		}
 		if !open || v.from >= s.done {
-			fmt.Fprintf(&out, label, v.name)
+			name := v.name
+			if v.start {
+				name = "start of " + name
+			}
+			fmt.Fprintf(&out, label, name)
 		}
-		at, open = min(v.to, stop), true
+		at, open = v.to, true
 	}
 	if at < stop {
 		out.WriteString(buf[at:stop])
@@ -237,35 +362,40 @@ const (
 	hiddenID = "hidden-%s"
 )
 
-func (h *hider) whole(s, label string) string {
+func (h *hider) once(s string, end ending, label string) string {
 	if h == nil || s == "" {
 		return s
 	}
-	return h.take(&told{}, s, true, len(s) >= shortestCut, label)
+	return h.take(&told{}, s, end, label)
 }
 
 // text is s without the values, for a text that is told at once.
-func (h *hider) text(s string) string { return h.whole(s, hiddenText) }
+func (h *hider) text(s string) string { return h.once(s, complete, hiddenText) }
 
-// cut is text for one that may end part of the way through a value.
-func (h *hider) cut(s string) string {
-	if h == nil {
-		return s
+// upTo is text for one that was cut to limit bytes, or a little under so as to split no character, if it was longer.
+func (h *hider) upTo(s string, limit int) string {
+	if len(s) > limit-utf8.UTFMax {
+		return h.once(s, cut, hiddenText)
 	}
-	return h.take(&told{}, s, true, true, hiddenText)
+	return h.text(s)
 }
 
-// in says whether s holds a value.
-func (h *hider) in(s string) bool { return h.text(s) != s }
+// in says whether s holds a whole value.
+func (h *hider) in(s string) bool { return h != nil && len(h.spans(s, read(s))) > 0 }
 
-// inBytes says whether data, such as an image's own text, holds a value.
-func (h *hider) inBytes(data []byte) bool {
-	return h != nil && slices.ContainsFunc(h.secrets, func(s secret) bool { return bytes.Contains(data, []byte(s.text)) })
+// cutHidden is cutText without leaving part of a replacement.
+func cutHidden(s string, limit int) string {
+	out := cutText(s, limit)
+	const open = "[hidden: "
+	if at := strings.LastIndex(s[:min(len(s), len(out)+len(open)-1)], open); len(out) < len(s) && at >= 0 && at < len(out) && !strings.Contains(out[at:], "]") {
+		return out[:at]
+	}
+	return out
 }
 
 // streamed is the key of the text that an event adds to, "" for one that stands alone, and whether more of it may follow.
 // The browser and the controller join the same ones (web/src/lib/chat.ts, internal/terminalbroker/chat.go).
-func streamed(e acpagent.Event) (key string, more bool) {
+func streamed(e acpagent.Event) (key string, goesOn bool) {
 	switch {
 	case e.Kind == "agent":
 		return "agent " + e.MessageID, true
@@ -286,7 +416,7 @@ func (h *hider) event(e acpagent.Event) (out []acpagent.Event) {
 			out = append(out, leftOut(e)...)
 		}
 	}()
-	key, more := streamed(e)
+	key, goesOn := streamed(e)
 	if h.held != key {
 		out = h.release()
 	}
@@ -302,7 +432,13 @@ func (h *hider) event(e acpagent.Event) (out []acpagent.Event) {
 	if s == nil {
 		s = &told{}
 	}
-	text := h.take(s, e.Text, !more, !more && len(e.Text) >= shortestCut, hiddenText)
+	end := complete
+	if goesOn {
+		end = more
+	} else if len(e.Text) > maxPiece-utf8.UTFMax {
+		end = cut
+	}
+	text := h.take(s, e.Text, end, hiddenText)
 	if s.buf == "" {
 		delete(h.streams, key)
 	} else {
@@ -319,6 +455,11 @@ func (h *hider) event(e acpagent.Event) (out []acpagent.Event) {
 	if text == "" && e.Text != "" && e.Kind != "tool" {
 		return out
 	}
+	if !goesOn {
+		// The person's one message stays one.
+		clean.Text = text
+		return append(out, clean)
+	}
 	return append(out, pieces(clean, text)...)
 }
 
@@ -327,7 +468,7 @@ func (h *hider) release() []acpagent.Event {
 	if h == nil || h.held == "" {
 		return nil
 	}
-	text := h.take(h.streams[h.held], "", true, false, hiddenText)
+	text := h.take(h.streams[h.held], "", ended, hiddenText)
 	h.held = ""
 	if text == "" {
 		return nil
@@ -352,10 +493,19 @@ var errHeldInAnswer = errors.New("a value is in what the agent must be answered 
 // of the protocol, which drops an event with any other; Usage is numbers and a currency, and does not come here.
 func (h *hider) fields(e acpagent.Event) (acpagent.Event, error) {
 	for _, id := range []*string{&e.MessageID, &e.ToolCallID, &e.PermissionID, &e.QuestionID} {
-		*id = h.whole(*id, hiddenID)
+		*id = h.once(*id, complete, hiddenID)
 	}
-	for _, text := range []*string{&e.Title, &e.Command, &e.Path, &e.Diff, &e.Reason, &e.Detail} {
+	for _, text := range []*string{&e.Title, &e.Path, &e.Reason} {
 		*text = h.text(*text)
+	}
+	// What internal/acpagent has cut by now: an error, and what an approval is for, which it marks.
+	e.Detail = h.upTo(e.Detail, 200)
+	for _, text := range []*string{&e.Command, &e.Diff} {
+		if e.Kind == "permission" && e.Truncated {
+			*text = h.upTo(*text, 10<<10)
+		} else {
+			*text = h.text(*text)
+		}
 	}
 	if e.Kind != "tool" {
 		e.ToolKind, e.Status = h.text(e.ToolKind), h.text(e.Status)
@@ -378,18 +528,18 @@ func (h *hider) fields(e acpagent.Event) (acpagent.Event, error) {
 	}
 	if e.Question != nil {
 		q := *e.Question
-		q.Message, q.ToolCallID = h.text(q.Message), h.whole(q.ToolCallID, hiddenID)
+		q.Message, q.ToolCallID = cutHidden(h.text(q.Message), terminalproto.MaxACPQuestionMessage), h.once(q.ToolCallID, complete, hiddenID)
 		q.Fields = slices.Clone(q.Fields)
 		for i := range q.Fields {
 			f := &q.Fields[i]
-			f.Title, f.Description = h.text(f.Title), h.text(f.Description)
+			f.Title, f.Description = cutHidden(h.text(f.Title), terminalproto.MaxACPQuestionLabel), cutHidden(h.text(f.Description), terminalproto.MaxACPQuestionDescription)
 			f.Options = slices.Clone(f.Options)
 			for j := range f.Options {
 				o := &f.Options[j]
 				if h.in(o.Value) {
 					return e, errHeldInAnswer
 				}
-				o.Label, o.Description = h.text(o.Label), h.text(o.Description)
+				o.Label, o.Description = cutHidden(h.text(o.Label), terminalproto.MaxACPQuestionLabel), cutHidden(h.text(o.Description), terminalproto.MaxACPQuestionDescription)
 			}
 			if h.in(f.Key) || h.in(string(f.Kind)) {
 				return e, errHeldInAnswer
@@ -448,8 +598,8 @@ func (h *hider) commands(list []terminalproto.ACPCommand) []terminalproto.ACPCom
 		if h.in(c.Name) {
 			continue
 		}
-		c.Description = cutText(h.text(c.Description), terminalproto.MaxACPCommandDescriptionBytes)
-		c.Hint = cutText(h.text(c.Hint), terminalproto.MaxACPCommandHintBytes)
+		c.Description = cutHidden(h.text(c.Description), terminalproto.MaxACPCommandDescriptionBytes)
+		c.Hint = cutHidden(h.text(c.Hint), terminalproto.MaxACPCommandHintBytes)
 		out = append(out, c)
 	}
 	return out

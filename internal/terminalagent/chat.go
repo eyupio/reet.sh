@@ -728,7 +728,7 @@ func (h *chatHost) openChat(requestID, sessionID string, in terminalproto.Create
 	h.sup.wg.Add(1)
 	h.sup.mu.Unlock()
 	if controls, ok := process.(liveChatControls); ok {
-		state := hide.controls(controls.Controls())
+		state := controls.Controls()
 		h.sup.mu.Lock()
 		for _, o := range state.Options {
 			if o.Category == "thought_level" {
@@ -1108,7 +1108,7 @@ func (h *chatHost) question(sessionID string, a *terminalproto.ACPQuestionAnswer
 	case err == nil:
 		return terminalproto.Result{Code: terminalproto.OK}, nil
 	case errors.As(err, &invalid):
-		return terminalproto.Result{Code: terminalproto.QuestionInvalid, Detail: cutText(cs.hide.text(invalid.Error()), 200)}, nil
+		return terminalproto.Result{Code: terminalproto.QuestionInvalid, Detail: cutHidden(cs.hide.text(invalid.Error()), 200)}, nil
 	case errors.Is(err, acpagent.ErrNoQuestion):
 		return terminalproto.Result{}, terminalhost.ErrOperationConflict
 	}
@@ -1392,6 +1392,9 @@ func (s *chatSupervisor) pass(cs *chatSession, event acpagent.Event) bool {
 	if !ok {
 		if event.Kind == "question" && event.QuestionID != "" {
 			s.cancelQuestion(cs, event.QuestionID)
+			if event.Question != nil {
+				s.deliver(cs, terminalproto.ACPEvent{Kind: "notice", Bad: true, Text: "The agent asked a question that is too long to show here, so reet cancelled it."})
+			}
 		}
 		return false
 	}
@@ -1736,33 +1739,34 @@ func wireEvent(event acpagent.Event) (terminalproto.ACPEvent, bool) {
 		wire.Question = &question
 	}
 	if len(wire.Diff) > 9<<10 {
-		wire.Diff = cutText(wire.Diff, 9<<10)
+		wire.Diff = cutHidden(wire.Diff, 9<<10)
 		wire.Truncated = true
 	}
 	if len(wire.Command) > 6<<10 {
-		wire.Command = cutText(wire.Command, 6<<10)
+		wire.Command = cutHidden(wire.Command, 6<<10)
 		wire.Truncated = true
 	}
 	if len(wire.Text) > 8<<10 {
-		wire.Text = cutText(wire.Text, 8<<10)
+		wire.Text = cutHidden(wire.Text, 8<<10)
 		wire.Bad = true
 	}
 	if len(wire.Path) > 1<<10 {
-		wire.Path = cutText(wire.Path, 1<<10)
+		wire.Path = cutHidden(wire.Path, 1<<10)
 		wire.Truncated = true
 	}
 	if len(wire.Title) > 200 {
 		// The title is only a label. Some agents use the whole shell command as
 		// it, and the full text still travels in Command, so a cut title must not
 		// make the card unreviewable and disable Allow once.
-		wire.Title = cutText(wire.Title, 200)
+		wire.Title = cutHidden(wire.Title, 200)
 	}
+	wire.Detail = cutHidden(wire.Detail, 500)
 	if len(wire.Locations) > 4 {
 		wire.Locations = wire.Locations[:4]
 	}
 	for i, location := range wire.Locations {
 		if len(location) > 512 {
-			wire.Locations[i] = cutText(location, 512)
+			wire.Locations[i] = cutHidden(location, 512)
 		}
 	}
 	if !terminalproto.ACPEventSize(wire) {
@@ -1774,10 +1778,10 @@ func wireEvent(event acpagent.Event) (terminalproto.ACPEvent, bool) {
 		minimal := terminalproto.ACPEvent{Kind: "permission", PermissionID: wire.PermissionID, ToolCallID: wire.ToolCallID,
 			Title: wire.Title, ToolKind: wire.ToolKind, Path: wire.Path, Truncated: true, Asked: wire.Asked}
 		if len(minimal.Title) > 200 {
-			minimal.Title = cutText(minimal.Title, 200)
+			minimal.Title = cutHidden(minimal.Title, 200)
 		}
 		if len(minimal.Path) > 512 {
-			minimal.Path = cutText(minimal.Path, 512)
+			minimal.Path = cutHidden(minimal.Path, 512)
 		}
 		if minimal.Path == "" {
 			minimal.Path = "the workspace"
@@ -1800,7 +1804,7 @@ func chatResult(err error) terminalproto.Result {
 		// reattachDetail) trims the trailing "Start a chat only…" sentence.
 		detail := "This folder has agent extensions: " + hide.text(strings.Join(trust.Files, ", ")) + ". Start a chat only in a folder you trust."
 		if len(detail) > 480 {
-			detail = cutText(detail, 480)
+			detail = cutHidden(detail, 480)
 		}
 		return terminalproto.Result{Code: terminalproto.ACPTrustRequired, Detail: detail}
 	case errors.Is(err, acpagent.ErrVersion):
@@ -1809,7 +1813,7 @@ func chatResult(err error) terminalproto.Result {
 		var version *acpagent.VersionError
 		if errors.As(err, &version) {
 			said := *version
-			said.Found = hide.cut(said.Found)
+			said.Found = hide.upTo(said.Found, len("agent name ")+80)
 			detail = hide.text(said.Error())
 			if version.Required == "" || version.Found == "" && version.Reason != "" && version.Reason != "the agent is not installed" {
 				// Also when the probe itself failed or timed out: no version was
@@ -1820,7 +1824,7 @@ func chatResult(err error) terminalproto.Result {
 			}
 		}
 		if len(detail) > 480 {
-			detail = cutText(detail, 480)
+			detail = cutHidden(detail, 480)
 		}
 		return terminalproto.Result{Code: code, Detail: detail}
 	case errors.Is(err, acpagent.ErrCodexLogin):
@@ -1854,7 +1858,7 @@ func chatResult(err error) terminalproto.Result {
 		detail := "The agent did not use the chosen model, so the chat was not started."
 		// The adapter's own words, when it gave any, say whether the model is gone, unpaid or unknown.
 		if why := strings.Trim(strings.TrimPrefix(strings.TrimPrefix(err.Error(), acpagent.ErrModel.Error()+": "), "the current model is not confirmed"), ": "); why != "" && why != acpagent.ErrModel.Error() {
-			detail += " (" + cutText(hide.text(why), 200) + ")"
+			detail += " (" + cutHidden(hide.upTo(why, 200), 200) + ")"
 		}
 		return terminalproto.Result{Code: terminalproto.ACPUnavailable, Detail: detail}
 	default:

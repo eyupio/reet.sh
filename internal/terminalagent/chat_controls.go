@@ -60,7 +60,7 @@ func (h *chatHost) control(ctx context.Context, session string, in terminalproto
 			answer.Error = "The agent did not confirm that setting. Check its current value before trying again."
 			err = nil
 		}
-		readback := hide.controls(controls.Controls())
+		readback := controls.Controls()
 		h.sup.mu.Lock()
 		cs.model = readback.Model
 		cs.effort = ""

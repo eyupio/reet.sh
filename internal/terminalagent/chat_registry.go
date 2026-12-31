@@ -254,13 +254,13 @@ func (r *chatRegistry) setControls(id string, state terminalproto.ACPControls) b
 // overwritten by this older read.
 func (s *chatSupervisor) followAgentControls(cs *chatSession) {
 	s.mu.Lock()
-	process, hide, busy := cs.process, cs.hide, cs.changing || cs.quiet
+	process, busy := cs.process, cs.changing || cs.quiet
 	s.mu.Unlock()
 	controls, ok := process.(liveChatControls)
 	if !ok || busy || s.registry == nil {
 		return
 	}
-	state := hide.controls(controls.Controls())
+	state := controls.Controls()
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if cs.changing || cs.quiet || !s.registry.setControls(cs.id, state) {

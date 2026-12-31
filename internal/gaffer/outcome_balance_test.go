@@ -573,3 +573,18 @@ func TestRemainingBalanceForScheduling(t *testing.T) {
 		t.Fatal(b)
 	}
 }
+
+func TestRemainingBalanceRespectsClineBilling(t *testing.T) {
+	now := time.Now()
+	accounts := []terminalproto.AgentAccount{planAccount("cline", now, terminalproto.AccountLimit{UsedPercent: 100})}
+	for _, model := range []string{"cline-pass/model", "clinepass/model"} {
+		if b := RemainingBalance(accounts, "cline", model, 20, now); b.Status != "exhausted" || b.Remaining == nil || *b.Remaining != 0 {
+			t.Fatalf("%s: %+v", model, b)
+		}
+	}
+	for _, model := range []string{"", "another-provider/model"} {
+		if b := RemainingBalance(accounts, "cline", model, 20, now); b.Status != "unknown" || b.Remaining != nil || b.ReadAt != 0 {
+			t.Fatalf("%s: %+v", model, b)
+		}
+	}
+}

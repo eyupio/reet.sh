@@ -739,8 +739,11 @@ type PlanBalance struct {
 }
 
 func RemainingBalance(accounts []terminalproto.AgentAccount, tool, model string, below int, now time.Time) PlanBalance {
-	f := planLeft(accounts, tool, model, now)
+	f := planForWorker(accounts, store.GafferStageAgent{Tool: tool, Model: model}, now)
 	b := PlanBalance{Status: "unknown"}
+	if !f.signedIn {
+		return b
+	}
 	for _, a := range accounts {
 		if a.Tool == tool && a.State == terminalproto.AccountSignedIn {
 			b.ReadAt = a.LimitsAt

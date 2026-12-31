@@ -145,3 +145,18 @@ func TestControlAPIFactorySwitchAndReplay(t *testing.T) {
 		t.Fatalf("outcomes %v: %v", rows, err)
 	}
 }
+
+func TestControlAPIFencedReads(t *testing.T) {
+	s, srv, owner, _ := factoryMCPServer(t)
+	token, _ := mcpManual(t, owner, srv, "write")
+	client := &http.Client{Transport: mcpBearerTransport{token}}
+	if _, err := s.st.SetFence("https://new.example"); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"reet_list_factory", "reet_list_events"} {
+		mcpJSON(t, client, srv, "POST", "/mcp/v1/tools/"+name, map[string]any{}, 200)
+	}
+	for _, name := range []string{"reet_start_agent_session", "reet_start_outcome", "reet_send_worker_message"} {
+		mcpJSON(t, client, srv, "POST", "/mcp/v1/tools/"+name, map[string]any{}, 423)
+	}
+}

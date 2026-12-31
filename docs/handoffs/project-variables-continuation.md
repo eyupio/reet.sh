@@ -16,14 +16,22 @@ request, and again when one merges, so that work can move to a new session at an
 | 3. MicroVMs | 9 to 11 | Not started |
 | 4. The page, the guides, a real host | 12 to 14 | Not started |
 
-Branch: `claude/wizardly-edison-x0quw3`. No session uses a variable yet, and no page shows one.
+Branch: `claude/wizardly-edison-x0quw3`. On this branch terminals get their variables; chats refuse to start for a
+project that has any, until task 7. No page shows one.
 
 Next, in order:
 
-1. Done: the small things the last review of part 1 found (`e039a6617`), and a worktree gets no variables where whose it
-   is is not certain (`3b1048bd8`). Both wait for task 6's review.
-2. Tasks 6, 7 and 8, then a review of the whole part, a full Go suite and a green CI.
-3. Merge part 2 when the person asks. Parts 3 and 4 each get their own pull request, and each needs the person's word.
+1. Done and reviewed: the small things left from part 1 (`e039a6617`), and no variables for a worktree where whose it is is
+   not certain (`3b1048bd8`).
+2. Task 6 is built (`b006a3b3c`, `b2d2a4b54`). Its review asked for these fixes; look in `git log` for which are in:
+   - **Important.** A machine that holds only some of the listed names starts the session without the others. The start
+     carries the names under a new feature, `project-vars-start-v1`, and the machine refuses if one is missing.
+   - **Important.** A start that waited for a save uses what it looked up before. Look it up again after the wait.
+   - `heldBy` skips rows being removed; refuse the names `ZDOTDIR`, `CLAUDE_CONFIG_DIR` and `CODEX_HOME`; a line in
+     `docs/backups.md` about `reet agent vars clear` before removing a machine after a restore.
+3. Tasks 7 and 8, then a review of the whole part, a full Go suite and a green CI. **Task 6 is never merged without 7.**
+4. Merge part 2 when the person asks: they chose to finish and review all of it first, and to keep it a draft until then.
+   Parts 3 and 4 each get their own pull request, and each needs the person's word.
 
 ## Read first
 
@@ -46,6 +54,8 @@ Next, in order:
   call it while holding `temporaryGate` or `importMu`.
 - One feature name, `project-vars-v1`, covers the whole. A machine refuses `Create.Vars` and `VMMake.Project` until it
   serves them: task 6 lifts that for terminals, 7 for chats, 9 for VMs.
+- A start needs `project-vars-start-v1`, which carries the names the controller lists; saving and removing need only
+  `project-vars-v1`. Names on the machine that the controller does not list are never given. `VMMake` has the same field.
 - Messages are decoded strictly, so any further field needs a **new** feature name or it drops a part 1 machine.
 - Where the feature is not agreed, tasks 6 and 11 refuse the start. They must not strip the field, as `checkCreate` in
   `internal/terminalbroker/broker.go` does with `in.MCP`.
@@ -57,16 +67,19 @@ Next, in order:
 
 ## Notes for the tasks to come
 
-- **6, before any start uses the lookup:** a worktree with no recorded project follows its source folder, so it could be
-  given another project's variables if the first moved. It must give none where it is not certain.
-- **6 and 11:** fill `heldBy`, with sessions and VMs. It is always empty now.
+- **11:** add VMs to `heldBy`, which names sessions now.
 - **7:** `session_mode.go` (about lines 377 and 391) and `chat_reattach.go` (74) build a `Create` without `Vars`. Carry
   the project there, or a swap or reattach loses them.
+  Switching between terminal and chat (`internal/terminalbroker/session_mode.go` 184 too) must carry them both ways and
+  rewrite `session_variables`, or refuse. Part 2 is not merged until it does.
 - **6 to 10:** log names only, never a `[]Variable`: `slog` prints the values.
 - **10:** `vmegress` must not import `projectvars`, which imports it. Fresh keys come through a callback.
 - **Marker tests** for a value with sites need one longer than `reet-marker-7f3a9c21d4`, or no stand-in can be made.
 - **12 and 13:** show `message`. Do not poll `GET`, which counts as a write. Keep the doubt visible after a lost
   replacement. Another tab may briefly show a new name as being removed.
+  A session in a worktree with no recorded project gets none once its project has been edited or reordered: say "Gets no
+  project variables". After a replacement whose answer was lost, sessions with the old value are not in `heldBy`: say so.
+  A path through a link inside one project into another gets the variables of the project whose path was named.
 - **14** needs a host with KVM and the person's help. Nothing has run on a real machine, browser or KVM host.
 
 - **12:** a save refused because the machine did not confirm clearing older values answers 504 `variable_not_sent`.
@@ -87,6 +100,7 @@ Each was judged minor in review.
 - Variables of a machine removed by a controller older than this table stay listed as being removed. They are never used.
 - A stray backtick in a name is styled as code in toasts and the activity lists. Dismissing the notice on Machines does not
   put the focus back, and a later notice replaces it; the activity list still has the message.
+- `session_variables` is never trimmed: at most 16 small rows a session.
 - `TestTerminalPrivateLaunchStartsTheRecordedAgent` failed once on a loaded machine, then passed every time. Watch it in CI.
 
 ## Checks

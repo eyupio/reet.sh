@@ -356,17 +356,17 @@ func TestAProjectVariableRequestNeverPrintsItsValue(t *testing.T) {
 	}
 }
 
-// loseAnswers makes the machine do what it is asked and its answers to a save go missing, until the function returned is called.
+// loseAnswers makes the machine do what it is asked and not say whether it saved, until the function returned is called.
+// It says so itself, which reet treats as an answer that never came: with a short deadline instead, a slow computer can
+// reach it before the value is sent.
 func (f *varsMachine) loseAnswers(t *testing.T) (restore func()) {
 	t.Helper()
-	ordinary := terminalbroker.ProjectVarsCallTimeout
-	restore = func() { terminalbroker.ProjectVarsCallTimeout = ordinary; f.answering(f.keep) }
+	restore = func() { f.answering(f.keep) }
 	t.Cleanup(restore)
-	terminalbroker.ProjectVarsCallTimeout = 100 * time.Millisecond
 	f.answering(func(body terminalproto.Body) terminalproto.Body {
 		answer := f.keep(body)
 		if v, ok := body.(terminalproto.ProjectVars); ok && !v.Remove {
-			return nil
+			return terminalproto.ProjectVarsResult{Reason: terminalproto.VMMakeTimedOut}
 		}
 		return answer
 	})

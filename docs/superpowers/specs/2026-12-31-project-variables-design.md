@@ -169,9 +169,11 @@ that forbids and wrong for one that hands out secrets.
   on Machines. A VM whose record names no project, as it had no variables when the VM was last started, gets none by hand
   until reet has started it once.
 - **In a VM that already runs** a session is asked for with the names that are listed now, and the VM's own reet refuses it
-  where one of them was not handed to the VM, with its name and what to do: stop the VM and start it again. Only the VM
+  where one of them was not handed to the VM, with its name and what to do: stop the VM and then start it on
+  Machines in reet, as a start by hand gives only the names last asked for. Only the VM
   knows, whichever side was restarted since and whoever started the VM. One that was replaced or removed since refuses
-  nothing. A VM is not made or woken before the machine has deleted what was removed, and a failure of that refuses.
+  nothing. A repository's VM that was asked for with another project's variables starts no session for the one that is
+  the repository's now. A VM is not made or woken before the machine has deleted what was removed, and a failure of that refuses.
 - **Every way of starting counts:** a chat, an agent in its own terminal, a plain terminal, a desk's shell, a queued
   task, Factory and Gaffer's sessions, a chat brought back after a restart, and a switch between a chat and its terminal.
   Each reads the values as they are then.
@@ -268,13 +270,17 @@ a new channel into the guest, so this design does not. **(my call)**
 | Fenced VM, real value | At the VM's next start | Stays in the VM until it stops |
 | Unfenced VM | At the VM's next start | Stays in the VM until it stops |
 
-A new variable reaches a VM at its next start. After any change the page lists the running microVMs and sessions that
-still hold the old value, so the person can end them. For a VM the controller records the names it asked for, from just
-before it asks. The VM then says how long it has been up, which settles what it holds: what was asked for before its last
-boot has gone, and one that was started by hand holds the values as they were when it booted. Doubt lists a VM without
-need rather than misses one: where its answer was lost, where it is away and not on record as shut down, and where it is
-fenced and holds only a stand-in, which the controller does not know. A session in a VM is not listed beside it. When a token has leaked, the page says to revoke it at its own
-service: removing it here is not enough.
+A new variable reaches a VM at its next start. After any change the page lists the microVMs and sessions that
+may still hold the old value, so the person can end them. For a VM the controller records the names it asked for, from
+just before it asks, with when each variable was set. Only the VM's host changes that record: nothing that the VM says
+takes it off the list. The host's word that it shut the VM down does, until the VM connects or is asked for again. A VM
+that somebody then starts by hand gets the values of that moment, so from the shutdown on it is held to those. The host's
+answer to a start does not, as it is the same for a VM that ran all along with the old values, and neither does a shutdown
+whose answer was lost. An answer that a start failed keeps the record too: the VM may have started and stayed. Doubt lists
+a VM without need rather than misses one, until reet has shut it down and started it again: also one that is away and not
+known to be shut down, one stopped by hand, one whose variable was replaced between its shutdown and its next start, and
+one that is fenced and holds only a stand-in, which the controller does not know. A session in a VM is not listed beside
+it. When a token has leaked, the page says to revoke it at its own service: removing it here is not enough.
 
 For the second row the VM's proxy is given a variable's name, sites and stand-in, and no value. It reads the value from
 the machine's own file for each request that carries the stand-in, and holds it in memory while it sends that request. A

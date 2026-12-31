@@ -88,7 +88,7 @@ test('heading, pill and sidebar line', () => {
     assert.equal(s.startHeading(one), heading)
     assert.equal(s.startWord(one), pill)
   }
-  assert.equal(s.startHeading(start({ state: 'failed', uncertain: true })), 'reet lost touch with studio')
+  assert.equal(s.startHeading(start({ state: 'failed', uncertain: true })), 'reet does not know whether OpenCode started')
   assert.equal(s.startHeading(start({ state: 'failed', tool: '' })), 'The terminal did not start')
   assert.equal(s.startWord(start({ state: 'failed', uncertain: true })), 'Lost touch')
   assert.equal(s.startLine(start({ state: 'failed', uncertain: true })), 'Lost touch')

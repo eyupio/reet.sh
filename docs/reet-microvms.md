@@ -149,7 +149,8 @@ makes or starts the VM, and the machine adds the values, which never go through 
 - **An old template.** Run `reet agent vm prepare` on the machine once after updating reet there. Until then a VM for a
   project with variables is refused, and so is a VM whose disk was made from the older template.
 - **A variable added or replaced later** reaches a VM when it is next started. Until then a new session in a VM that runs
-  without a newly added one is refused, with its name: run `reet agent vm stop NAME`, then start the VM again. A session
+  without a newly added one is refused, with its name: run `reet agent vm stop NAME`, then choose
+  **Start it again** on **Machines**. `reet agent vm start` does not add a new name. A session
   is not refused for a value that was replaced or removed.
 - **A removal** first deletes the value on the machine. No VM is made or started for the project until that is done. In a
   fenced VM, requests that carry a removed variable's stand-in are refused at once. A real value stays in a VM that has it
@@ -324,7 +325,7 @@ session or terminal runs on it, no pipeline works in it and no start is on its w
 pushed and changes that were not committed go with it**, and it cannot be undone, so push what you want to keep before
 the last session ends. Ending a session on a VM says so first. A VM that reet made for a start, and one you started
 again yourself, is given 30 minutes for a session to begin: one whose start failed goes soon after that, and until then
-**Try again** and **Change the setup** start in it. Where reet lost touch with the machine a session may have begun all
+**Try again** and **Change the setup** start in it. Where the machine did not say in time what became of it, a session may have begun all
 the same, and the VM then stays as long as that session does.
 
 These are not destroyed that way:

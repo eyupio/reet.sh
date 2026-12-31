@@ -44,7 +44,7 @@ type VMMake struct {
 
 func (VMMake) kind() string { return "vm_make" }
 func (m VMMake) valid() bool {
-	return vmNameRE.MatchString(m.Name) && validStartVars(m.Project, m.VarNames) && (m.Copy == nil || !m.Again && m.Copy.valid())
+	return vmNameRE.MatchString(m.Name) && ValidStartVars(m.Project, m.VarNames) && (m.Copy == nil || !m.Again && m.Copy.valid())
 }
 
 // VMCopyFeature lets the controller ask a machine to copy a folder into a new VM and bring the VM's work back,

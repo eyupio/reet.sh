@@ -936,7 +936,7 @@ func (c Create) Validate() error {
 	validIdentity := ValidTitle(c.Title) && ValidDimensions(c.Cols, c.Rows) &&
 		c.validLaunch() && c.validWorktree() && c.validWith()
 	validBase := c.Base == "" || (c.Worktree != "" && validRefName(c.Base))
-	if !validIdentity || !validBase || !validStartVars(c.Vars, c.VarNames) {
+	if !validIdentity || !validBase || !ValidStartVars(c.Vars, c.VarNames) {
 		return ErrInvalid
 	}
 	structuredExtras := c.Resume || c.ResumeACP != "" && (c.Worktree != "" || c.Project != "" || c.Base != "")
@@ -1160,6 +1160,9 @@ type SessionChanged struct {
 	// connection that negotiated terminal-question-v1, which ForFeatures
 	// enforces.
 	TerminalQuestion *TerminalQuestion `json:"terminalQuestion,omitempty"`
+	// Kept answers a ChatReattach of a chat that was running all along: it was not started again, so it has the
+	// variables it had. Set only on a connection that negotiated project-vars-start-v1, which ForFeatures enforces.
+	Kept bool `json:"kept,omitempty"`
 }
 
 func (SessionChanged) kind() string { return "session_changed" }
@@ -1167,6 +1170,9 @@ func (s SessionChanged) valid() bool {
 	paired := (s.WorktreePath == "") == (s.WorktreeRepo == "")
 	validPair := s.WorktreePath == "" || (validDir(s.WorktreePath) && validRepoName(s.WorktreeRepo))
 	if !paired || !validPair || !validLiveDir(s.Dir) {
+		return false
+	}
+	if s.Kept && s.State != Running {
 		return false
 	}
 	if s.Base != nil && !(s.WorktreePath != "" && s.Base.Valid()) {

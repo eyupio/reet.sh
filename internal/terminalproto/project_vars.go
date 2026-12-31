@@ -12,7 +12,8 @@ import (
 const ProjectVarsFeature = "project-vars-v1"
 
 // ProjectVarsStartFeature lets the controller name in a start the project whose variables it gets, and those variables
-// (Create.Vars and VarNames, VMMake.Project and VarNames).
+// (Create.Vars and VarNames, and those of SessionMode and ChatReattach, VMMake.Project and VarNames). The machine then says
+// too whether a reconnected chat was still running (SessionChanged.Kept).
 const ProjectVarsStartFeature = "project-vars-start-v1"
 
 // SupportsProjectVars reports whether features includes project-vars-v1.
@@ -43,8 +44,8 @@ func ValidVarNames(names string) bool {
 	return true
 }
 
-// validStartVars: a start names a project and its variables, or neither.
-func validStartVars(project, names string) bool {
+// ValidStartVars: a start names a project and its variables, or neither.
+func ValidStartVars(project, names string) bool {
 	return project == "" && names == "" || ValidID(project) && ValidVarNames(names)
 }
 

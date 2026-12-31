@@ -59,5 +59,8 @@ func (s SessionChanged) ForFeatures(features string) SessionChanged {
 	if !SupportsTerminalQuestion(features) {
 		s.TerminalQuestion = nil
 	}
+	if !ParseFeatures(features).Has(ProjectVarsStartFeature) {
+		s.Kept = false
+	}
 	return s
 }

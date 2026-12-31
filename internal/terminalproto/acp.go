@@ -489,6 +489,9 @@ type SessionMode struct {
 	Trust        bool   `json:"trust,omitempty"`
 	Cols         int    `json:"cols"`
 	Rows         int    `json:"rows"`
+	// Vars and VarNames are Create's, for the side the switch opens.
+	Vars     string `json:"vars,omitempty"`
+	VarNames string `json:"varNames,omitempty"`
 }
 
 func (SessionMode) kind() string { return "session_mode" }
@@ -504,7 +507,7 @@ func (m SessionMode) valid() bool {
 	default:
 		return false
 	}
-	return ValidACPSessionIDFor(m.Tool, m.ACPSessionID) && ValidDir(m.Dir) &&
+	return ValidACPSessionIDFor(m.Tool, m.ACPSessionID) && ValidDir(m.Dir) && ValidStartVars(m.Vars, m.VarNames) &&
 		(m.Model == "" || ValidModel(m.Model)) && (m.Title == "" || ValidTitle(m.Title)) && ValidEffort(m.Effort) &&
 		(m.Provider == "" || m.To == SessionModeChat && ToolTakesProvider(m.Tool) && ValidProvider(m.Provider))
 }
@@ -524,12 +527,15 @@ type ChatReattach struct {
 	ACPSessionID string `json:"acpSessionId"`
 	Title        string `json:"title,omitempty"`
 	Trust        bool   `json:"trust,omitempty"`
+	// Vars and VarNames are Create's.
+	Vars     string `json:"vars,omitempty"`
+	VarNames string `json:"varNames,omitempty"`
 }
 
 func (ChatReattach) kind() string { return "chat_reattach" }
 func (m ChatReattach) valid() bool {
 	return (m.Effort == "" || ValidModel(m.Effort)) && (m.Provider == "" || ToolTakesProvider(m.Tool) && ValidProvider(m.Provider)) && ValidACPSessionIDFor(m.Tool, m.ACPSessionID) && ValidDir(m.Dir) &&
-		(m.Model == "" || ValidModel(m.Model)) && (m.Title == "" || ValidTitle(m.Title))
+		ValidStartVars(m.Vars, m.VarNames) && (m.Model == "" || ValidModel(m.Model)) && (m.Title == "" || ValidTitle(m.Title))
 }
 
 func validACPID(s string) bool {

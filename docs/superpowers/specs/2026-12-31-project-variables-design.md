@@ -164,7 +164,9 @@ that forbids and wrong for one that hands out secrets.
 - **In a VM:** every session in a VM made from the project, by the project's id as recorded when it was made. A VM made
   by typing a repository's name gets the variables of the one project of that repository on the machine, and none when
   more than one matches. A repository cloned into the VM later brings none. A VM the owner starts by hand with
-  `reet agent vm start` gets none, unless it is a kept VM that reet made from a project.
+  `reet agent vm start` gets none, unless it is a kept VM that reet made from a project. Until part 3 of the order of work,
+  no VM can be given any, so reet refuses instead, and says why: to make or wake a VM for a project with variables, and to
+  start a session, or start one again, in a VM that already runs.
 - **Every way of starting counts:** a chat, an agent in its own terminal, a plain terminal, a desk's shell, a queued
   task, Factory and Gaffer's sessions, a chat brought back after a restart, and a switch between a chat and its terminal.
   Each reads the values as they are then.
@@ -279,9 +281,10 @@ printed.
   every value it gave that conversation, because reet has restarted since or the conversation began elsewhere, that
   history is left out and the chat says so. The agent still has it.
 - It is not left out where reet has given the conversation none, or the machine has never kept a variable. The machine records
-  the sessions and conversations it has only started without variables (`sessions-without-variables.json`: session,
+  the chats and their conversations that it has only started without variables (`sessions-without-variables.json`: session,
   conversation and folder, the last 500). One leaves the record before anything that could reach it is given variables: the
-  session or conversation itself, or a terminal in its folder. What is not in the record is unknown.
+  session or conversation itself, or a terminal in its folder. Where the machine can neither write the record nor delete it,
+  what would be given variables is not started, and the reason says what to check. What is not in the record is unknown.
 - What cannot be cleaned is left out, and the chat says so.
 
 ## What the person sees
@@ -326,8 +329,8 @@ These go in `SECURITY.md` and, in plain words, beside the feature.
   not hidden.
 - **An old value quoted after reet restarts on the machine.** The values given before are remembered only while reet runs. The
   earlier conversation is then left out of a chat, but an agent can still repeat a replaced value from it.
-- **A conversation opened by its id in a terminal of another folder.** reet cannot tell that this terminal's variables may
-  be in it.
+- **A conversation opened in a terminal of another folder**, such as another worktree, or in **an old terminal that outlives a
+  restart of reet**, also in the same folder. reet cannot tell that this terminal's variables may be in it.
 
 ## Tests that must exist
 

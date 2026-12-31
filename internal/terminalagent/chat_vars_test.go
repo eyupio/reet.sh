@@ -436,6 +436,65 @@ func TestASwitchWhoseVarsGoAsItRunsEndsTheSession(t *testing.T) {
 	}
 }
 
+// A reet from before variables reads "chats" alone and writes back what it read. It must not find a chat there that it
+// would start without its variables and say nothing: one that it does not know of is lost, which a person can see.
+func TestAnOlderReetFindsNoChatWithVars(t *testing.T) {
+	v := newVarsChats(t)
+	if _, err := v.open("request-vars-000001", swapSession, v.create(), true); err != nil {
+		t.Fatal(err)
+	}
+	const plain = "session-other-00001"
+	v.sup.registry.remember(chatRecord{ID: plain, Title: "Chat", Tool: "opencode", Dir: v.home, ACPSID: "ses_fake000000000000000000000002"})
+	path := filepath.Join(v.layout, "structured-chats.json")
+	type olderRecord struct {
+		ID        string `json:"id"`
+		Title     string `json:"title"`
+		Tool      string `json:"tool"`
+		Dir       string `json:"dir"`
+		ACPSID    string `json:"acpSessionId"`
+		UpdatedAt int64  `json:"updatedAt"`
+	}
+	var older struct {
+		Version int           `json:"version"`
+		Chats   []olderRecord `json:"chats"`
+	}
+	data, err := os.ReadFile(path)
+	if err != nil || json.Unmarshal(data, &older) != nil || older.Version != 1 {
+		t.Fatal(err, string(data))
+	}
+	if len(older.Chats) != 1 || older.Chats[0].ID != plain {
+		t.Errorf("it would start %+v", older.Chats)
+	}
+	if kept := newChatRegistry(path).snapshot(); len(kept) != 2 || kept[0].Vars != varsProject && kept[1].Vars != varsProject {
+		t.Errorf("this one reads %+v", kept)
+	}
+	if data, err = json.Marshal(older); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if kept := newChatRegistry(path).snapshot(); len(kept) != 1 || kept[0].ID != plain {
+		t.Errorf("after an older one wrote it: %+v", kept)
+	}
+	// One that comes to have variables, or to have none, moves.
+	r := newChatRegistry(path)
+	for _, vars := range []string{varsProject, ""} {
+		names := ""
+		if vars != "" {
+			names = "TOKEN"
+		}
+		r.remember(chatRecord{ID: plain, Title: "Chat", Tool: "opencode", Dir: v.home, ACPSID: "ses_fake000000000000000000000002", Vars: vars, VarNames: names})
+		if data, err = os.ReadFile(path); err != nil || bytes.Count(data, []byte(plain)) != 1 {
+			t.Errorf("with %q it is written %s, %v", vars, data, err)
+		}
+		older.Chats = nil
+		if err := json.Unmarshal(data, &older); err != nil || (len(older.Chats) == 0) != (vars != "") {
+			t.Errorf("with %q an older one reads %+v, %v", vars, older.Chats, err)
+		}
+	}
+}
+
 // Cut short by a restart, either way: the chat that is left gets what the switch named, or does not start.
 func TestASwitchCutShortKeepsItsVars(t *testing.T) {
 	v := newVarsChats(t)

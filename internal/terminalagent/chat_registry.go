@@ -7,9 +7,11 @@ import (
 	"encoding/json"
 	"errors"
 	"io/fs"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"sort"
 	"sync"
 	"sync/atomic"
@@ -59,6 +61,9 @@ type chatRecord struct {
 type chatRegistryFile struct {
 	Version int          `json:"version"`
 	Chats   []chatRecord `json:"chats"`
+	// VarsChats are the chats with a project's variables, and are in no other list. A reet from before variables does not
+	// read them, so it finds those chats lost: it would start them without their variables and say nothing.
+	VarsChats []chatRecord `json:"varsChats,omitempty"`
 }
 
 // maxChatResumeAge bounds how stale a record may be before it is dropped. A
@@ -96,6 +101,11 @@ func (r *chatRegistry) load() {
 	}
 	for _, rec := range file.Chats {
 		if r.valid(rec) {
+			r.chats[rec.ID] = rec
+		}
+	}
+	for _, rec := range file.VarsChats {
+		if r.valid(rec) && rec.Vars != "" {
 			r.chats[rec.ID] = rec
 		}
 	}
@@ -367,10 +377,13 @@ func (r *chatRegistry) setSwapping(id, to, vars, names string) error {
 
 func (r *chatRegistry) saveLocked() error {
 	file := chatRegistryFile{Version: 1, Chats: make([]chatRecord, 0, len(r.chats))}
-	for _, rec := range r.chats {
-		file.Chats = append(file.Chats, rec)
+	for _, id := range slices.Sorted(maps.Keys(r.chats)) {
+		if rec := r.chats[id]; rec.Vars != "" {
+			file.VarsChats = append(file.VarsChats, rec)
+		} else {
+			file.Chats = append(file.Chats, rec)
+		}
 	}
-	sort.Slice(file.Chats, func(i, j int) bool { return file.Chats[i].ID < file.Chats[j].ID })
 	data, err := json.Marshal(file)
 	if err != nil {
 		return err

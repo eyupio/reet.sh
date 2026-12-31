@@ -218,13 +218,14 @@ func recordedChatFields(t *testing.T, layout string) map[string]map[string]any {
 		t.Fatal(err)
 	}
 	var file struct {
-		Chats []map[string]any `json:"chats"`
+		Chats     []map[string]any `json:"chats"`
+		VarsChats []map[string]any `json:"varsChats"`
 	}
 	if err := json.Unmarshal(data, &file); err != nil {
 		t.Fatal(err)
 	}
 	out := map[string]map[string]any{}
-	for _, c := range file.Chats {
+	for _, c := range append(file.Chats, file.VarsChats...) {
 		out[c["id"].(string)] = c
 	}
 	return out

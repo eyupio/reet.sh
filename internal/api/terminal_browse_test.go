@@ -113,6 +113,9 @@ func (f *browseAPI) connect(t *testing.T, agent string, caps terminalproto.Capab
 	}
 	var p *terminalbroker.Peer
 	p, err = f.srv.s.terminals.Connect(f.uid, agent, record.Generation, true, func(ctx context.Context, m terminalproto.Message) error {
+		if err := ctx.Err(); err != nil {
+			return err // As agenthealth.WriteControl does.
+		}
 		reply := m
 		switch op := m.Body.(type) {
 		case terminalproto.Reconcile:

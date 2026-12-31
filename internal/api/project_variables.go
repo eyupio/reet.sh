@@ -209,7 +209,7 @@ func (s *server) askForVariables(ctx context.Context, uid int64, host, machine s
 	case terminalbroker.Unheard(err), err == nil && result.Reason == terminalproto.VMMakeTimedOut:
 		sentence := "No answer came back from " + machine + ", so it is not known whether it saved " + v.Name + ". Saving it again is safe."
 		if v.Remove {
-			sentence = "No answer came back from " + machine + ", so it is not known whether the value is deleted. reet asks again when it next connects."
+			sentence = "No answer came back from " + machine + ", so it is not known whether the value is deleted. reet asks again every five minutes, and when it next connects."
 		}
 		return &projectRefusal{504, "variable_unknown", "", sentence, ""}
 	case errors.Is(err, terminalbroker.ErrNoRoom), err == nil && result.Reason == terminalproto.VMMakeBusy:
@@ -248,11 +248,19 @@ func (s *server) projectVariableSet(w http.ResponseWriter, r *http.Request) {
 		blocked.write(w)
 		return
 	}
+	v := store.ProjectVariable{ProjectID: id, Host: p.Host, Name: name, Routes: in.Routes, Real: in.Real, SetAt: time.Now().UnixMilli()}
+	// Owed before the value is sent, so that whatever becomes of the answer, or of this controller, the machine is asked
+	// to delete what nothing says it has.
+	added, err := s.st.OweProjectVariableRemovalFor(uid, v)
+	if err != nil {
+		folderRefusal(err, machine).write(w)
+		return
+	}
 	// Not the request's: a browser that leaves does not stop the machine, and what it saved must be recorded.
 	ctx, cancel := context.WithTimeout(s.baseContext(), terminalbroker.ProjectVarsCallTimeout)
 	defer cancel()
 	refusal := s.askForVariables(ctx, uid, p.Host, machine, terminalproto.ProjectVars{Project: id, Name: name, Value: string(in.Value), Routes: in.Routes, Real: in.Real})
-	v := store.ProjectVariable{ProjectID: id, Host: p.Host, Name: name, Routes: in.Routes, Real: in.Real, SetAt: time.Now().UnixMilli()}
+	v.SetAt = time.Now().UnixMilli()
 	if refusal == nil {
 		if err := s.st.SaveProjectVariableFor(uid, v); err != nil {
 			log.Printf("project variables: could not record a save: %v", err)
@@ -260,10 +268,10 @@ func (s *server) projectVariableSet(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if refusal != nil {
-		if refusal.code == "variable_unknown" {
-			// The machine may hold a value that nothing else would list, or ever ask it to delete.
-			if err := s.st.OweProjectVariableRemovalFor(uid, v); err != nil {
-				log.Printf("project variables: could not record a removal that is owed: %v", err)
+		if added && refusal.code != "variable_unknown" {
+			// The machine did not save it. A removal left behind asks it to delete nothing.
+			if err := s.st.ForgetProjectVariableFor(uid, id, p.Host, name); err != nil {
+				log.Printf("project variables: could not forget a refused save: %v", err)
 			}
 		}
 		refusal.write(w)
@@ -403,18 +411,20 @@ func (s *server) removeFolderProject(uid int64, source string, p store.FolderPro
 	return s.settleVariables(uid, p.ID) != nil, nil
 }
 
-// clearMachineVariables has the machines being removed delete their projects' variables. sentence says what the person
-// has to do where one did not. Those projects' variables cannot be changed until release is called, once the machines
-// are gone.
+// clearMachineVariables has the machines being removed delete their projects' variables. sentence names those that did
+// not and says what the person has to do. Those projects' variables cannot be changed until release is called, once the
+// machines are gone.
 func (s *server) clearMachineVariables(uid int64, source string, agents []string) (sentence string, release func()) {
-	const kept = "The machine may still hold its projects' variables on its disk. Run `reet agent vars clear` on it to delete them."
 	names, err := s.machineNames(uid)
 	if err != nil {
-		return kept, func() {}
+		return variablesKept([]string{"The machine"}), func() {}
 	}
+	kept := map[string]bool{} // by machine
 	projects, err := s.st.ListFolderProjectsFor(uid)
 	if err != nil {
-		return kept, func() {}
+		for _, agent := range agents {
+			kept[agent] = true
+		}
 	}
 	ids := map[string]store.FolderProject{}
 	for _, p := range projects {
@@ -425,7 +435,7 @@ func (s *server) clearMachineVariables(uid int64, source string, agents []string
 	for _, agent := range agents {
 		owed, err := s.st.PendingVariableRemovalsFor(uid, agent)
 		if err != nil {
-			sentence = kept
+			kept[agent] = true
 		}
 		for _, v := range owed {
 			if _, known := ids[v.ProjectID]; !known {
@@ -440,8 +450,7 @@ func (s *server) clearMachineVariables(uid int64, source string, agents []string
 			unlock()
 		}
 	}
-	ctx, cancel := context.WithTimeout(s.baseContext(), terminalbroker.ProjectVarsCallTimeout)
-	defer cancel()
+	asks := map[string][]string{} // the projects each machine has variables of
 	for _, id := range slices.Sorted(maps.Keys(ids)) {
 		unlocks = append(unlocks, s.variableLocks.lock(uid, id))
 		rows, err := s.st.ProjectVariablesFor(uid, id)
@@ -450,19 +459,49 @@ func (s *server) clearMachineVariables(uid int64, source string, agents []string
 			if err == nil && len(on) == 0 {
 				continue
 			}
-			if err == nil {
-				err = s.st.RemovingProjectVariablesFor(uid, id, agent, "")
+			if err != nil || s.st.RemovingProjectVariablesFor(uid, id, agent, "") != nil {
+				kept[agent] = true
+				continue
 			}
-			if err == nil {
-				s.auditVariablesRemoved(uid, source, ids[id], names, on)
-				err = s.sendOwedRemovals(ctx, uid, id, agent)
-			}
-			if err != nil {
-				sentence = kept
-			}
+			s.auditVariablesRemoved(uid, source, ids[id], names, on)
+			asks[agent] = append(asks[agent], id)
 		}
 	}
-	return sentence, release
+	// All at once, each with time of its own: one that does not answer must not cost the others theirs.
+	var asking sync.WaitGroup
+	var mu sync.Mutex
+	for agent, projects := range asks {
+		asking.Go(func() {
+			ctx, cancel := context.WithTimeout(s.baseContext(), terminalbroker.ProjectVarsCallTimeout)
+			defer cancel()
+			for _, id := range projects {
+				if s.sendOwedRemovals(ctx, uid, id, agent) != nil {
+					mu.Lock()
+					kept[agent] = true
+					mu.Unlock()
+				}
+			}
+		})
+	}
+	asking.Wait()
+	var left []string
+	for agent := range kept {
+		left = append(left, machineLabel(names, agent))
+	}
+	slices.Sort(left)
+	return variablesKept(slices.Compact(left)), release
+}
+
+// variablesKept says what to do about the machines that may still hold variables once reet cannot ask them. "" is none.
+func variablesKept(machines []string) string {
+	switch len(machines) {
+	case 0:
+		return ""
+	case 1:
+		return machines[0] + " may still hold its projects' variables on its disk. Run `reet agent vars clear` on it to delete them."
+	}
+	last := len(machines) - 1 // Every one is named: nothing else will say it.
+	return strings.Join(machines[:last], ", ") + " and " + machines[last] + " may still hold their projects' variables on their disks. Run `reet agent vars clear` on each to delete them."
 }
 
 // retryVariableRemovals asks the connected machines that have still variables to delete to do it, each at once so that a

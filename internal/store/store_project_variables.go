@@ -102,12 +102,17 @@ func (s *Store) SaveProjectVariableFor(uid int64, v ProjectVariable) error {
 	return err
 }
 
-// OweProjectVariableRemovalFor records a variable that its machine may have saved without reet knowing, as one it has
-// still to delete. Where that machine has one of the name on record already, live or not, that stays as it is.
-func (s *Store) OweProjectVariableRemovalFor(uid int64, v ProjectVariable) error {
-	_, err := s.db.Exec(`INSERT INTO project_variables(user_id,project_id,host,name,set_at,removing) VALUES(?,?,?,?,?,1)
+// OweProjectVariableRemovalFor records a variable that its machine may save without reet hearing of it, as one it has
+// still to delete. Where that machine has one of the name on record already, live or not, that stays as it is, and added
+// is false.
+func (s *Store) OweProjectVariableRemovalFor(uid int64, v ProjectVariable) (added bool, err error) {
+	res, err := s.db.Exec(`INSERT INTO project_variables(user_id,project_id,host,name,set_at,removing) VALUES(?,?,?,?,?,1)
 		ON CONFLICT(user_id,project_id,host,name) DO NOTHING`, uid, v.ProjectID, v.Host, v.Name, v.SetAt)
-	return err
+	if err != nil {
+		return false, err
+	}
+	n, err := res.RowsAffected()
+	return n == 1, err
 }
 
 // RemovingProjectVariablesFor marks a project's variable as one that the machine host has to delete. host "" is every

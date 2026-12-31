@@ -99,9 +99,11 @@ The machine checks all of this again. The page's own check is only for a quick a
   terminal access off, or runs a reet without the feature. The page says which. Its answer is added to `isPeerReply`.
 - The value is in the request body and the control message only. Neither is logged, stored as a receipt or retried from a
   queue. If no answer comes back the page says the save is not known to have worked, and offers to try again.
-- A save whose answer is lost stores no live variable. Where the machine has none of that name on record, the name is
-  recorded as being removed, so that whatever the machine did save is listed and deleted. Saving it again makes it live.
-  A live variable of that name stays as it was. The same goes for a save that the controller could not record.
+- Before the value is sent, the name is recorded as being removed, where the machine has none of that name on record. If
+  that cannot be recorded, nothing is sent. The machine's answer that it saved makes the variable live, and its refusal
+  drops the record. When the answer is lost, the save cannot be recorded or the controller stops meanwhile, the record
+  stays, so that whatever the machine did save is listed and deleted. Saving it again makes it live. A live variable of
+  that name stays as it was until the machine answers that it saved the new one.
 - Each change is an event with the project, the variable's name and its hosts, never the value.
 
 **Changing where a value goes needs the value again.** The machine accepts new routes, or a move to **Real value**, only
@@ -119,7 +121,7 @@ A removal that a connected machine did not answer is sent again every five minut
 
 **Removing a machine** from reet asks it to delete all of its projects' variables first. If it is away they stay on its
 disk, so the page says so and gives the command that clears them there, `reet agent vars clear`. Deleting an account
-does the same for each of its machines, and tells the admin.
+does the same for each of its machines, all at once, and tells the admin which may still hold some.
 
 **Moving a project** to another folder on the same machine keeps its variables: they belong to its id. Moving it to
 another machine leaves them behind: the old ones are removed and the page says to enter them again. Until the old

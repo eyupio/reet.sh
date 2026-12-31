@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io/fs"
 	"log/slog"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -525,6 +526,53 @@ func TestDeletingAnAccountRemovesItsProjectsVariables(t *testing.T) {
 	}
 }
 
+// Each machine is asked with time of its own, and each that is left is named, as nothing can say it afterwards.
+func TestDeletingAnAccountNamesEachMachineThatIsLeft(t *testing.T) {
+	for _, away := range []bool{false, true} {
+		t.Run(fmt.Sprintf("away %v", away), func(t *testing.T) {
+			f := varsFixture(t)
+			owner := f.cookie
+			member, err := f.st.CreateUser("sam@example.test", "Sam", "member", "hash")
+			if err != nil {
+				t.Fatal(err)
+			}
+			f.uid, f.cookie = member.ID, terminalLogin(t, f.st, member.ID)
+			machine := map[string]string{} // by project
+			for _, host := range []string{"desk", "laptop"} {
+				f.agent = f.addMachine(t, host, varsCaps())
+				f.project = f.addProject(t, f.agent, "/home/sam/site")
+				f.put(t, "OWTON_TOKEN")
+				machine[f.project.ID] = host
+				if away {
+					f.disconnect(t)
+				}
+			}
+			projects := slices.Sorted(maps.Keys(machine))
+			silent, healthy := projects[0], projects[1] // They are taken in this order.
+			ordinary := terminalbroker.ProjectVarsCallTimeout
+			terminalbroker.ProjectVarsCallTimeout = 200 * time.Millisecond
+			t.Cleanup(func() { terminalbroker.ProjectVarsCallTimeout = ordinary })
+			f.answering(func(body terminalproto.Body) terminalproto.Body {
+				if v, ok := body.(terminalproto.ProjectVars); ok && v.Project == silent {
+					return nil
+				}
+				return f.keep(body)
+			})
+			f.cookie = owner
+			code, out, raw := f.do(t, "DELETE", fmt.Sprintf("/api/v2/admin/users?id=%d", member.ID), "")
+			want := machine[silent] + " may still hold its projects' variables on its disk. Run `reet agent vars clear` on it to delete them."
+			if away {
+				want = "desk and laptop may still hold their projects' variables on their disks. Run `reet agent vars clear` on each to delete them."
+			} else if f.onMachine(healthy) != 0 {
+				t.Error("the machine that answers still has its value")
+			}
+			if code != 200 || out["message"] != want {
+				t.Error(code, raw)
+			}
+		})
+	}
+}
+
 func TestRemovingAProjectVariable(t *testing.T) {
 	f := varsFixture(t)
 	f.put(t, "OWTON_TOKEN")
@@ -555,7 +603,7 @@ func TestRemovingAProjectVariable(t *testing.T) {
 	terminalbroker.ProjectVarsCallTimeout = 100 * time.Millisecond
 	t.Cleanup(func() { terminalbroker.ProjectVarsCallTimeout = ordinary })
 	f.answering(func(terminalproto.Body) terminalproto.Body { return nil })
-	if code, _, raw := f.do(t, "DELETE", f.path("THIRD"), ""); code != 200 {
+	if code, _, raw := f.do(t, "DELETE", f.path("THIRD"), ""); code != 200 || !strings.Contains(raw, "every five minutes") {
 		t.Fatal("no answer", code, raw)
 	}
 	f.removing(t, "no answer", "THIRD")
@@ -769,6 +817,63 @@ func TestAMachineThatRefusesAVariable(t *testing.T) {
 	if rows := f.rows(t); len(rows) != 0 {
 		t.Errorf("stored %+v", rows)
 	}
+}
+
+// What a save may leave on the machine is recorded before the value is sent, so a controller that stops while it waits
+// still has it deleted.
+func TestASaveIsOwedARemovalUntilItIsKnown(t *testing.T) {
+	refuse := func(terminalproto.Body) terminalproto.Body {
+		return terminalproto.ProjectVarsResult{Reason: terminalproto.VMMakeFailed, Detail: "No."}
+	}
+	refused := func(t *testing.T, f *varsMachine) {
+		t.Helper()
+		f.answering(refuse)
+		if code, out, raw := f.do(t, "PUT", f.path("OWTON_TOKEN"), `{"value":"`+varValue+`","real":true}`); code != 422 || out["code"] != "variable_refused" {
+			t.Fatal(code, raw)
+		}
+	}
+	t.Run("while the machine answers", func(t *testing.T) {
+		f := varsFixture(t)
+		during := []store.ProjectVariable{}
+		f.answering(func(body terminalproto.Body) terminalproto.Body {
+			during, _ = f.st.ProjectVariablesFor(f.uid, f.project.ID)
+			return f.keep(body)
+		})
+		f.put(t, "OWTON_TOKEN")
+		if len(during) != 1 || during[0].Name != "OWTON_TOKEN" || !during[0].Removing {
+			t.Errorf("recorded %+v", during)
+		}
+		if rows := f.rows(t); len(rows) != 1 || rows[0].Removing || !slices.Equal(rows[0].Routes, []string{"owton.io"}) {
+			t.Errorf("saved %+v", rows)
+		}
+	})
+	t.Run("a new name is refused", func(t *testing.T) {
+		f := varsFixture(t)
+		refused(t, f)
+		f.removing(t, "refused")
+	})
+	t.Run("a name already owed is refused", func(t *testing.T) {
+		f := varsFixture(t)
+		f.lose(t, "OWTON_TOKEN")
+		refused(t, f)
+		f.removing(t, "still owed", "OWTON_TOKEN")
+	})
+	t.Run("a replacement is refused", func(t *testing.T) {
+		f := varsFixture(t)
+		f.put(t, "OWTON_TOKEN")
+		was := f.rows(t)
+		refused(t, f)
+		if rows := f.rows(t); !reflect.DeepEqual(rows, was) {
+			t.Errorf("%+v, want %+v", rows, was)
+		}
+	})
+	t.Run("it cannot be recorded", func(t *testing.T) {
+		f := varsFixture(t)
+		f.inDatabase(t, `CREATE TRIGGER refuse BEFORE INSERT ON project_variables WHEN NEW.removing=1 BEGIN SELECT RAISE(ABORT,'full'); END`)
+		if code, _, raw := f.do(t, "PUT", f.path("OWTON_TOKEN"), routedBody); code != 500 || strings.Contains(raw, varMarker) || f.asks() != 0 {
+			t.Error(code, raw, "asked", f.asks())
+		}
+	})
 }
 
 // While a project's machine is slow to answer one change, the project's other changes wait and other projects' do not.

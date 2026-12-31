@@ -134,8 +134,12 @@ machine has deleted its own, the page names it as still holding them.
 
 ## Which sessions get them
 
-The controller decides which project a session belongs to and sends only that project's id with the start, in a new field
-sent only where `project-vars-v1` was agreed. The machine reads the values itself.
+The controller decides which project a session belongs to and sends that project's id with the start, and the names of the
+variables it lists as live there, in two new fields (`vars` and `varNames`) sent only where a second feature,
+`project-vars-start-v1`, was agreed. A machine that did not agree it is refused such a start before anything is sent;
+saving, listing and removing need only `project-vars-v1`. The machine reads the values itself. Where it has no value for
+one of the names it refuses the start before anything is made, and names the first; one that it holds and was not told of
+is never given. The message that makes or starts a VM has the same two (`project` and `varNames`).
 
 The lookup is its own and strict. It must not reuse the No YOLO rule (`WorkPlace.In`): that one matches a worktree of
 unknown origin by its repository's name, and any project at a home-shaped path. Matching too much is right for a rule
@@ -165,15 +169,15 @@ the VM, a reet too old), the session does not start and the reason names the var
 
 ## How they are given
 
-**On the machine.** tmux is given `reet session-env --project <id> -- program args...`, so a command line holds an id and
-no value. That process reads the file, sets the variables and becomes the program. A plain terminal is wrapped only when
-its project has variables, and becomes the login shell it would have been. A desk's shell keeps its history wrapper. A
-chat's process gets them through the path that hands sign-ins to a VM's chats (`withHanded`), which lets those names past
+**On the machine.** tmux is given `reet session-env --project <id> --vars <names> --store <folder> -- program args...`,
+so a command line holds an id and names, and no value. That process reads the file, sets those variables and becomes the
+program. A plain terminal is wrapped only when its project has variables, and becomes the login shell it would have been.
+A desk's shell keeps its history wrapper. A chat's process gets them through the path that hands sign-ins to a VM's chats (`withHanded`), which lets those names past
 the agent's own list. The project's value replaces one already in the environment, unlike a sign-in (`HandedEnv` skips a
 name that is set). Where reet cannot find its own program to wrap with, the start is refused; `handedArgv` today goes on
 without.
 
-**In a VM.** The make and start-again messages carry the project's id. The host records it with the VM and, at each start,
+**In a VM.** The make and start-again messages carry the project's id and names. The host records it with the VM and, at each start,
 adds the project's variables to what the VM is handed. A name the project and the machine both set takes the project's
 value. The hand-over also carries the names that came from the project, under one of reet's own reserved names
 (`REET_...`), which sessions never see. A plain terminal in the VM is given those names and no machine sign-in, so today's

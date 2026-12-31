@@ -137,10 +137,10 @@ func TestAProjectVariableOwedByTheOldMachineOutlivesAMove(t *testing.T) {
 	}
 	lookup := func(what, want string) {
 		t.Helper()
-		if got, err := s.VariablesProjectFor(uid, "b", p.ID, p.Dir); err != nil || got != want {
+		if got, _, err := s.VariablesProjectFor(uid, "b", p.ID, p.Dir); err != nil || got != want {
 			t.Errorf("%s: a session gets %q, want %q (%v)", what, got, want, err)
 		}
-		if got, err := s.VMVariablesProjectFor(uid, "b", p.ID, ""); err != nil || got != want {
+		if got, _, err := s.VMVariablesProjectFor(uid, "b", p.ID, ""); err != nil || got != want {
 			t.Errorf("%s: a VM gets %q, want %q (%v)", what, got, want, err)
 		}
 	}
@@ -367,7 +367,7 @@ func TestVariablesProjectForGivesNoneUnlessItIsCertain(t *testing.T) {
 		{"a project that moved here without its variables", server.ID, moved.ID, "/work/moved", ""},
 		{"a project that moved away", a.ID, moved.ID, "/work/moved", ""},
 	} {
-		got, err := s.VariablesProjectFor(uid, tc.agent, tc.project, tc.dir)
+		got, _, err := s.VariablesProjectFor(uid, tc.agent, tc.project, tc.dir)
 		if err != nil || names[got] != tc.want || got != "" && names[got] == "" {
 			t.Errorf("%s: %q, want %q (%v)", tc.what, names[got], tc.want, err)
 		}
@@ -378,7 +378,7 @@ func TestVariablesProjectForGivesNoneUnlessItIsCertain(t *testing.T) {
 	if _, err := s.UpdateFolderProjectFor(uid, web, 0); err != nil {
 		t.Fatal(err)
 	}
-	if got, err := s.VariablesProjectFor(uid, a.ID, web.ID, webTree+"/src"); err != nil || got != web.ID {
+	if got, _, err := s.VariablesProjectFor(uid, a.ID, web.ID, webTree+"/src"); err != nil || got != web.ID {
 		t.Errorf("a moved project's worktree: %q %v", names[got], err)
 	}
 }
@@ -398,7 +398,7 @@ func TestVariablesProjectForAWorktreeRecordedForAProject(t *testing.T) {
 	tree := madeWorktree(t, s, uid, a, c, first.Dir, first.ID, "0123456789abcdef", "site")
 	check := func(what, projectID, dir, want string) {
 		t.Helper()
-		if got, err := s.VariablesProjectFor(uid, a.ID, projectID, dir); err != nil || got != want {
+		if got, _, err := s.VariablesProjectFor(uid, a.ID, projectID, dir); err != nil || got != want {
 			t.Errorf("%s: %q, want %q (%v)", what, got, want, err)
 		}
 	}
@@ -457,14 +457,14 @@ func TestVariablesProjectForAWorktreeWhoseProjectMoved(t *testing.T) {
 	}
 	check := func(what, projectID, dir, want string) {
 		t.Helper()
-		if got, err := s.VariablesProjectFor(uid, a.ID, projectID, dir); err != nil || got != want {
+		if got, _, err := s.VariablesProjectFor(uid, a.ID, projectID, dir); err != nil || got != want {
 			t.Errorf("%s: %q, want %q (%v)", what, got, want, err)
 		}
 	}
 	above := project("/work")
 	first, second := project("/work/site"), project("/other")
 	silent := madeWorktree(t, s, uid, a, c, "/work/site", "", "0123456789abcdef", "site")
-	given := worktreeOf(t, s, uid, a, c, "site", terminalproto.Create{Dir: "/work/site", Worktree: "0123456789abcdee", Project: "p", Vars: first.ID})
+	given := worktreeOf(t, s, uid, a, c, "site", terminalproto.Create{Dir: "/work/site", Worktree: "0123456789abcdee", Project: "p", Vars: first.ID, VarNames: "TOKEN"})
 	within := madeWorktree(t, s, uid, a, c, "/work/site/docs", "", "0123456789abcded", "site")
 	extra := worktreeOf(t, s, uid, a, c, "main", terminalproto.Create{Dir: "/x/main", Worktree: "0123456789abcdec", Project: "p",
 		With: terminalproto.EncodeWith([]terminalproto.WithDir{{Dir: "/work/site", Label: terminalproto.WithChange, Worktree: true}})})
@@ -507,7 +507,7 @@ func TestVariablesProjectForTwoWorktreesOfOneToken(t *testing.T) {
 		one: ids["/one/app"], two: ids["/two/app"], under + "three/app/" + token: "", "/home/else/.reet/worktrees/one/app/" + token: "",
 		under + "two/lib/" + token: ids["/extra/lib"], under + "one/lib/" + token: "",
 	} {
-		if got, err := s.VariablesProjectFor(uid, a.ID, "", dir); err != nil || got != want {
+		if got, _, err := s.VariablesProjectFor(uid, a.ID, "", dir); err != nil || got != want {
 			t.Errorf("%s: %q, want %q (%v)", dir, got, want, err)
 		}
 	}
@@ -537,7 +537,7 @@ func TestVariablesProjectForAWorktreeOfAProjectRun(t *testing.T) {
 	if _, err := s.db.Exec(`UPDATE project_run_members SET worktree_token=?,worktree_path=? WHERE run_id=?`, token, "/home/tester/.reet/worktrees/p/site/"+token, run.ID); err != nil {
 		t.Fatal(err)
 	}
-	site, err := s.VariablesProjectFor(uid, a.ID, "", "/work/site")
+	site, _, err := s.VariablesProjectFor(uid, a.ID, "", "/work/site")
 	if err != nil || site == "" {
 		t.Fatal(site, err)
 	}
@@ -548,7 +548,7 @@ func TestVariablesProjectForAWorktreeOfAProjectRun(t *testing.T) {
 		t.Fatal(err)
 	}
 	for tree, want := range map[string]string{"p/site/" + token: "", "p/site/" + token + "/web": web.ID, "p/other/" + token: "", "q/site/" + token: ""} {
-		if got, err := s.VariablesProjectFor(uid, a.ID, "", "/home/tester/.reet/worktrees/"+tree); err != nil || got != want {
+		if got, _, err := s.VariablesProjectFor(uid, a.ID, "", "/home/tester/.reet/worktrees/"+tree); err != nil || got != want {
 			t.Errorf("%s: %q, want %q (%v)", tree, got, want, err)
 		}
 	}
@@ -591,7 +591,7 @@ func TestVMVariablesProjectFor(t *testing.T) {
 		{"another account's, by id", theirs.ID, "", ""},
 		{"another account's, by repository", "", "acme/theirs", ""},
 	} {
-		if got, err := s.VMVariablesProjectFor(uid, "h", tc.project, tc.repo); err != nil || got != tc.want {
+		if got, _, err := s.VMVariablesProjectFor(uid, "h", tc.project, tc.repo); err != nil || got != tc.want {
 			t.Errorf("%s: %q, want %q (%v)", tc.what, got, tc.want, err)
 		}
 	}
@@ -609,13 +609,13 @@ func TestAVariablesProjectThatCannotBeReadIsAnError(t *testing.T) {
 		if _, err := s.db.Exec(`ALTER TABLE ` + broken); err != nil {
 			t.Fatal(err)
 		}
-		if got, err := s.VariablesProjectFor(uid, a.ID, "", tree); err == nil {
+		if got, _, err := s.VariablesProjectFor(uid, a.ID, "", tree); err == nil {
 			t.Errorf("%s: %q and no error", broken, got)
 		}
 		if broken[0] == 't' {
 			continue // A VM's lookup reads no sessions.
 		}
-		if got, err := s.VMVariablesProjectFor(uid, a.ID, p.ID, ""); err == nil {
+		if got, _, err := s.VMVariablesProjectFor(uid, a.ID, p.ID, ""); err == nil {
 			t.Errorf("%s, a VM: %q and no error", broken, got)
 		}
 	}
@@ -665,9 +665,13 @@ func TestSessionsHoldingOldVariables(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	start := func(title, vars string) string {
+	start := func(title, names string) string {
 		t.Helper()
-		made, _, err := s.ReserveTerminalCreateFor(uid, a.ID, syncID(), c.Generation, terminalproto.Create{Title: title, Cols: 80, Rows: 24, Dir: "/work/site", Vars: vars})
+		in := terminalproto.Create{Title: title, Cols: 80, Rows: 24, Dir: "/work/site", VarNames: names}
+		if names != "" {
+			in.Vars = p.ID
+		}
+		made, _, err := s.ReserveTerminalCreateFor(uid, a.ID, syncID(), c.Generation, in)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -689,14 +693,14 @@ func TestSessionsHoldingOldVariables(t *testing.T) {
 	}
 	set("KEY", 1)
 	set("TOKEN", 1)
-	first := start("first", p.ID)
+	first := start("first", "KEY,TOKEN")
 	start("without", "")
 	check("nothing changed")
 	set("NEW", 2)
 	check("one added")
 	set("TOKEN", 3)
 	check("one replaced", "first")
-	start("second", p.ID)
+	start("second", "KEY,NEW,TOKEN")
 	check("a session started since", "first")
 	remove("KEY")
 	check("one being removed", "first", "second")

@@ -48,7 +48,7 @@ func TestAStartSendsItsProjectsVariablesByIdOnly(t *testing.T) {
 		if code, _, raw := f.start(t, "One", tool); code != 200 {
 			t.Fatal(code, raw)
 		}
-		if sent := f.created(); len(sent) != i+1 || sent[i].Vars != f.project.ID || strings.Contains(fmt.Sprintf("%+v", sent[i]), varMarker) {
+		if sent := f.created(); len(sent) != i+1 || sent[i].Vars != f.project.ID || sent[i].VarNames != "OWTON_TOKEN" || strings.Contains(fmt.Sprintf("%+v", sent[i]), varMarker) {
 			t.Fatalf("sent %+v", sent)
 		}
 	}
@@ -89,14 +89,14 @@ func TestAStartThatCannotHaveItsVariablesSaysSo(t *testing.T) {
 	f := varsStartFixture(t)
 	f.put(t, "OWTON_TOKEN")
 	f.create = func(c terminalproto.Create) terminalproto.Body {
-		return terminalproto.Result{Code: terminalproto.ACPUnavailable, Detail: "reet could not give this session the variables of project " + c.Vars + ". Add them again."}
+		return terminalproto.Result{Code: terminalproto.ACPUnavailable, Detail: "reet could not give this session the variables of project " + c.Vars + ". Add it again."}
 	}
 	code, out, raw := f.start(t, "One", "claude")
-	if want := "reet could not give this session the variables of project " + f.project.Name + ". Add them again."; code != 409 || out["code"] != "project_variables" || out["error"] != want {
+	if want := "reet could not give this session the variables of project " + f.project.Name + ". Add it again."; code != 409 || out["code"] != "project_variables" || out["error"] != want {
 		t.Error("the machine's refusal", code, raw)
 	}
 	old := varsCaps()
-	old.Launch, old.ShellDir, old.Tools, old.ProjectVars = true, true, []string{"claude"}, false
+	old.Launch, old.ShellDir, old.Tools, old.ProjectVarsStart = true, true, []string{"claude"}, false
 	f.connect(t, f.agent, old)
 	asked := len(f.created())
 	code, out, raw = f.start(t, "One", "")

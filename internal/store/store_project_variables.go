@@ -189,11 +189,12 @@ func (s *Store) SessionsHoldingOldVariablesFor(uid int64, projectID string) ([]S
 	return out, rows.Err()
 }
 
-// VariablesProjectFor is SessionProjectFor where that project has a variable to give, else "".
-func (s *Store) VariablesProjectFor(uid int64, agent, projectID, dir string) (string, error) {
-	id, err := s.SessionProjectFor(uid, agent, projectID, dir)
+// VariablesProjectFor is SessionProjectFor where that project has a variable to give, with the names of those it has, joined
+// as a start carries them (terminalproto.ValidVarNames). Else both are "".
+func (s *Store) VariablesProjectFor(uid int64, agent, projectID, dir string) (id, names string, err error) {
+	id, err = s.SessionProjectFor(uid, agent, projectID, dir)
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
 	return s.withVariables(uid, agent, id)
 }
@@ -296,16 +297,16 @@ func (s *Store) worktreeVariables(uid int64, agent, worktree string) ([]string, 
 	return out, rows.Err()
 }
 
-// VMVariablesProjectFor is the project whose variables a VM of the machine host gets, "" for none: the one it is made
-// for, or with projectID "" the machine's only project of the repository repo ("owner/name").
+// VMVariablesProjectFor is the project whose variables a VM of the machine host gets, with their names as
+// VariablesProjectFor gives them, "" for none: the one it is made for, or with projectID "" the machine's only project of the repository repo ("owner/name").
 // A second clone whose remote has not been read yet is not counted: until it is, nothing says that it is one.
-func (s *Store) VMVariablesProjectFor(uid int64, host, projectID, repo string) (string, error) {
+func (s *Store) VMVariablesProjectFor(uid int64, host, projectID, repo string) (project, names string, err error) {
 	if projectID == "" && repo == "" {
-		return "", nil
+		return "", "", nil
 	}
 	projects, err := s.ListFolderProjectsFor(uid)
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
 	id := ""
 	for _, p := range projects {
@@ -313,19 +314,22 @@ func (s *Store) VMVariablesProjectFor(uid int64, host, projectID, repo string) (
 			continue
 		}
 		if id != "" {
-			return "", nil // Two of one repository, whether or not both have variables.
+			return "", "", nil // Two of one repository, whether or not both have variables.
 		}
 		id = p.ID
 	}
 	return s.withVariables(uid, host, id)
 }
 
-// withVariables is projectID where the project has a variable on the machine host that is not being removed, else "".
-func (s *Store) withVariables(uid int64, host, projectID string) (string, error) {
-	var has bool
-	err := s.db.QueryRow(`SELECT EXISTS(SELECT 1 FROM project_variables WHERE user_id=? AND project_id=? AND host=? AND removing=0)`, uid, projectID, host).Scan(&has)
-	if err != nil || !has {
-		return "", err
+// withVariables is projectID and the names of its variables on the machine host that are not being removed, or "" and ""
+// where it has none.
+func (s *Store) withVariables(uid int64, host, projectID string) (id, names string, err error) {
+	vars, err := s.projectVariables(`user_id=? AND project_id=? AND host=? AND removing=0`, uid, projectID, host)
+	if err != nil || len(vars) == 0 {
+		return "", "", err
 	}
-	return projectID, nil
+	for _, v := range vars {
+		names += "," + v.Name
+	}
+	return projectID, names[1:], nil
 }

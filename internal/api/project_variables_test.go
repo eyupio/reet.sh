@@ -40,7 +40,7 @@ type varsMachine struct {
 
 func varsCaps() terminalproto.Capabilities {
 	caps := browseCaps()
-	caps.ProjectVars = true
+	caps.ProjectVars, caps.ProjectVarsStart = true, true
 	return caps
 }
 

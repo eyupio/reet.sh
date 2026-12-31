@@ -484,7 +484,7 @@ func bodyFeatureError(body terminalproto.Body, features terminalproto.FeatureSet
 		if b.Desk != (terminalproto.DeskRef{}) && !has(terminalproto.DeskShellFeature) {
 			return terminalproto.ErrInvalid
 		}
-		if b.Vars != "" && !has(terminalproto.ProjectVarsFeature) {
+		if b.Vars != "" && !has(terminalproto.ProjectVarsStartFeature) {
 			return terminalproto.ErrInvalid
 		}
 	case *terminalproto.SessionMode:
@@ -558,7 +558,7 @@ func bodyFeatureError(body terminalproto.Body, features terminalproto.FeatureSet
 			return terminalproto.ErrInvalid
 		}
 	case *terminalproto.VMMake:
-		if !has(terminalproto.VMMakeFeature) || b.Again && !has(terminalproto.VMAgainFeature) || b.Copy != nil && !has(terminalproto.VMCopyFeature) || b.Project != "" && !has(terminalproto.ProjectVarsFeature) {
+		if !has(terminalproto.VMMakeFeature) || b.Again && !has(terminalproto.VMAgainFeature) || b.Copy != nil && !has(terminalproto.VMCopyFeature) || b.Project != "" && !has(terminalproto.ProjectVarsStartFeature) {
 			return terminalproto.ErrInvalid
 		}
 	case *terminalproto.VMEnd:

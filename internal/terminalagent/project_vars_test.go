@@ -7,22 +7,25 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/eyupio/reet.sh/internal/projectvars"
 	"github.com/eyupio/reet.sh/internal/terminalhost"
 	"github.com/eyupio/reet.sh/internal/terminalproto"
 )
 
 // Refused, not stripped: a session started without its secrets would say nothing.
 func TestProjectVarsNeedTheirFeature(t *testing.T) {
-	agreed := terminalproto.ParseFeatures(terminalproto.ProjectVarsFeature + "," + terminalproto.VMMakeFeature + "," + terminalproto.VMAgainFeature)
-	old := terminalproto.ParseFeatures(terminalproto.VMMakeFeature + "," + terminalproto.VMAgainFeature)
-	for _, body := range []terminalproto.Body{
-		&terminalproto.ProjectVars{},
-		&terminalproto.Create{Vars: "project-000000001"},
-		&terminalproto.VMMake{Name: "vm-a", Project: "project-000000001"},
-		&terminalproto.VMMake{Name: "vm-a", Again: true, Project: "project-000000001"},
+	const vms = terminalproto.VMMakeFeature + "," + terminalproto.VMAgainFeature
+	agreed := terminalproto.ParseFeatures(vms + "," + terminalproto.ProjectVarsFeature + "," + terminalproto.ProjectVarsStartFeature)
+	for _, c := range []struct {
+		body terminalproto.Body
+		old  string
+	}{
+		{&terminalproto.ProjectVars{}, vms},
+		{&terminalproto.Create{Vars: "project-000000001", VarNames: "TOKEN"}, vms + "," + terminalproto.ProjectVarsFeature},
+		{&terminalproto.VMMake{Name: "vm-a", Project: "project-000000001", VarNames: "TOKEN"}, vms + "," + terminalproto.ProjectVarsFeature},
+		{&terminalproto.VMMake{Name: "vm-a", Again: true, Project: "project-000000001", VarNames: "TOKEN"}, vms + "," + terminalproto.ProjectVarsFeature},
 	} {
-		if bodyFeatureError(body, old) == nil {
+		body := c.body
+		if bodyFeatureError(body, terminalproto.ParseFeatures(c.old)) == nil {
 			t.Errorf("%T served without the feature", body)
 		}
 		if err := bodyFeatureError(body, agreed); err != nil {
@@ -35,7 +38,7 @@ func TestProjectVarsNeedTheirFeature(t *testing.T) {
 func TestAChatNamingAProjectIsRefusedUntilItsVariablesAreServed(t *testing.T) {
 	const project = "project-000000001"
 	r := newChatDispatchRig(t)
-	headers := http.Header{terminalproto.FeatureHeader: {swapFeatures() + "," + terminalproto.ProjectVarsFeature}}
+	headers := http.Header{terminalproto.FeatureHeader: {swapFeatures() + "," + terminalproto.ProjectVarsFeature + "," + terminalproto.ProjectVarsStartFeature}}
 	handle, cleanup := FactoryWithChats(r.sup.opts, &ChatSupervisor{s: r.sup})(r.ctx, http.DefaultClient, headers, 1, r.out.send)
 	t.Cleanup(cleanup)
 	r.handle = handle
@@ -49,14 +52,14 @@ func TestAChatNamingAProjectIsRefusedUntilItsVariablesAreServed(t *testing.T) {
 		if got := r.ask(t, id, "session-shell-000001", &c).Body; got == (terminalproto.Result{Code: terminalproto.LaunchOptionUnsupported}) {
 			t.Errorf("%s without variables answered %+v", c.Title, got)
 		}
-		c.Vars = project
+		c.Vars, c.VarNames = project, "TOKEN"
 		if got := r.ask(t, id+"v", "session-shell-000001", &c).Body; got == (terminalproto.Result{Code: terminalproto.LaunchOptionUnsupported}) {
 			t.Errorf("%s with variables answered %+v", c.Title, got)
 		}
 	}
 	r.off.Store(false)
 	withVars := chat
-	withVars.Vars = project
+	withVars.Vars, withVars.VarNames = project, "TOKEN"
 	if got := r.ask(t, "request-chat-000001", lockedChat, &withVars).Body; got != (terminalproto.Result{Code: terminalproto.LaunchOptionUnsupported}) {
 		t.Errorf("a chat with variables answered %+v", got)
 	}
@@ -76,7 +79,7 @@ func TestAChatNamingAProjectIsRefusedUntilItsVariablesAreServed(t *testing.T) {
 func TestAVMNamingAProjectIsRefusedUntilItsVariablesAreServed(t *testing.T) {
 	h := holdVM(t, terminalproto.VMMakeResult{})
 	h.open()
-	handle, got, _ := browseConnector(t, vmAgainFeatures+","+terminalproto.ProjectVarsFeature, h.uses)
+	handle, got, _ := browseConnector(t, vmAgainFeatures+","+terminalproto.ProjectVarsFeature+","+terminalproto.ProjectVarsStartFeature, h.uses)
 	ask := func(id string, body *terminalproto.VMMake) terminalproto.VMMakeResult {
 		t.Helper()
 		if err := handle(context.Background(), message(id, body)); err != nil {
@@ -85,7 +88,7 @@ func TestAVMNamingAProjectIsRefusedUntilItsVariablesAreServed(t *testing.T) {
 		return next(t, got, id).Body.(terminalproto.VMMakeResult)
 	}
 	for id, again := range map[string]bool{"vm-request-0000001": false, "vm-request-0000002": true} {
-		result := ask(id, &terminalproto.VMMake{Name: "vm-a", Again: again, Project: "project-000000001"})
+		result := ask(id, &terminalproto.VMMake{Name: "vm-a", Again: again, Project: "project-000000001", VarNames: "TOKEN"})
 		if result.Reason != terminalproto.VMMakeFailed || !strings.Contains(result.Detail, "Update reet") {
 			t.Errorf("again %v: %+v", again, result)
 		}
@@ -138,9 +141,9 @@ func TestProjectVarsAreAnsweredThroughDispatch(t *testing.T) {
 
 // The person is told which project it was and what to do, in the machine's own words.
 func TestATerminalWithoutItsVariablesSaysWhy(t *testing.T) {
-	refused := terminalhost.ProjectVarsError{Project: "project-000000001", Err: projectvars.ErrNone}
+	refused := terminalhost.ProjectVarsError{Project: "project-000000001", Err: errors.New("This machine has no value for TOKEN. Add it again.")}
 	got := resultFor(refused, terminalproto.ACPFeature)
-	if got.Code != terminalproto.ACPUnavailable || got.Detail != refused.Error() || !strings.Contains(got.Detail, "project-000000001") || !strings.Contains(got.Detail, "Add them again") {
+	if got.Code != terminalproto.ACPUnavailable || got.Detail != refused.Error() || !strings.Contains(got.Detail, "project-000000001") || !strings.Contains(got.Detail, "Add it again") {
 		t.Errorf("%+v", got)
 	}
 	if got := resultFor(refused, ""); got != (terminalproto.Result{Code: terminalproto.LaunchFailed}) {

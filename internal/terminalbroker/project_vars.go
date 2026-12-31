@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"time"
 
@@ -15,7 +16,7 @@ import (
 var ProjectVarsCallTimeout = 30 * time.Second
 
 var (
-	// ErrProjectVarsUnsupported means the machine runs a reet from before project-vars-v1; nothing was sent.
+	// ErrProjectVarsUnsupported means the machine runs a reet without the feature the request needs; nothing was sent.
 	ErrProjectVarsUnsupported = errors.New("machine does not keep projects' variables")
 	// ErrProjectVarsOff means the machine is connected with terminal access off, or cannot run terminals; nothing was sent.
 	ErrProjectVarsOff = errors.New("terminal access is off on that machine")
@@ -121,25 +122,29 @@ func (b *Broker) clearProjectVars(ctx context.Context, uid int64, agent, request
 // startDir is the folder a create starts in, a desk's own included.
 func startDir(in terminalproto.Create) string { return cmp.Or(in.Dir, in.Desk.Dir) }
 
-// createVars is the project whose variables a start that is not on record gets, "" for none. A machine that would not
-// give them is refused here, never sent the start without them.
-func (b *Broker) createVars(uid int64, p *Peer, in terminalproto.Create) (string, error) {
+// createVars is the project whose variables a start that is not on record gets and their names, "" for none. A machine that
+// would not give them is refused here, never sent the start without them.
+func (b *Broker) createVars(uid int64, p *Peer, in terminalproto.Create) (id, names string, err error) {
 	agent := p.key.agent
-	id, err := b.st.VariablesProjectFor(uid, agent, in.ProjectID, startDir(in))
+	id, names, err = b.st.VariablesProjectFor(uid, agent, in.ProjectID, startDir(in))
 	if err != nil {
-		return "", varsUnread(err)
+		return "", "", varsUnread(err)
 	}
 	if id == "" {
-		return "", nil
+		return "", "", nil
 	}
 	caps, err := b.st.RemoteCapabilitiesFor(uid, agent)
 	if err != nil || caps.Generation != p.Generation {
-		return "", ErrOffline
+		return "", "", ErrOffline
 	}
-	if !caps.Capabilities.ProjectVars {
-		return "", b.varsTooOld(uid, agent, id)
+	if !caps.Capabilities.ProjectVars || !caps.Capabilities.ProjectVarsStart {
+		return "", "", b.varsTooOld(uid, agent, id)
 	}
-	return id, nil
+	if !terminalproto.ValidVarNames(names) {
+		// A machine refuses more, so its own are fewer: it lost some, and was given others since.
+		return "", "", &ProjectVarsError{Sentence: fmt.Sprintf("%s lists more than the %d variables a project may have, so nothing was started. Remove those it does not need.", b.projectName(uid, id), terminalproto.MaxProjectVars)}
+	}
+	return id, names, nil
 }
 
 func varsUnread(err error) error {
@@ -163,9 +168,9 @@ func (b *Broker) varsRefusal(uid int64, agent string, in terminalproto.Create, c
 	case in.Vars == "":
 	case code == terminalproto.ACPUnavailable && strings.Contains(detail, in.Vars):
 		return &ProjectVarsError{Sentence: strings.ReplaceAll(detail, in.Vars, b.projectName(uid, in.Vars))}
-	// A reet that keeps variables but does not yet give them refuses so. For these two options an agent that is too old
-	// does as well, and that is the likelier then.
-	case code == terminalproto.LaunchOptionUnsupported && (in.Structured || in.Effort == "" && !in.Resume):
+	// A machine does not give a chat its variables yet, and refuses so. Task 7 of
+	// docs/superpowers/plans/2026-12-31-project-variables.md removes this.
+	case code == terminalproto.LaunchOptionUnsupported && in.Structured:
 		return b.varsTooOld(uid, agent, in.Vars)
 	}
 	return nil

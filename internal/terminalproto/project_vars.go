@@ -8,9 +8,12 @@ import (
 	"unicode/utf8"
 )
 
-// ProjectVarsFeature lets the controller ask a machine to set or remove a project's variables (ProjectVars), and name
-// in a start the project whose variables it gets (Create.Vars, VMMake.Project).
+// ProjectVarsFeature lets the controller ask a machine to set or remove a project's variables (ProjectVars).
 const ProjectVarsFeature = "project-vars-v1"
+
+// ProjectVarsStartFeature lets the controller name in a start the project whose variables it gets, and those variables
+// (Create.Vars and VarNames, VMMake.Project and VarNames).
+const ProjectVarsStartFeature = "project-vars-start-v1"
 
 // SupportsProjectVars reports whether features includes project-vars-v1.
 func SupportsProjectVars(features string) bool {
@@ -23,6 +26,27 @@ const (
 	maxProjectVarRoutes = 4
 	maxProjectVarRoute  = 512
 )
+
+// MaxProjectVars is how many variables a project may have.
+const MaxProjectVars = 16
+
+// ValidVarNames reports whether names is a list of variables as a start carries it: 1 to MaxProjectVars names, none twice,
+// joined by commas. It is one string so that Create stays comparable, as With is.
+func ValidVarNames(names string) bool {
+	seen := map[string]bool{}
+	for _, name := range strings.Split(names, ",") {
+		if seen[name] || len(seen) == MaxProjectVars || !projectVarNameRE.MatchString(name) {
+			return false
+		}
+		seen[name] = true
+	}
+	return true
+}
+
+// validStartVars: a start names a project and its variables, or neither.
+func validStartVars(project, names string) bool {
+	return project == "" && names == "" || ValidID(project) && ValidVarNames(names)
+}
 
 var projectVarNameRE = regexp.MustCompile(`^[A-Z][A-Z0-9_]{0,63}$`)
 

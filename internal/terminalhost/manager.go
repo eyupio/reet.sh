@@ -395,10 +395,10 @@ func (m *Manager) Create(ctx context.Context, requestID, sessionID string, in te
 	}
 	// Read here so that a refusal comes before anything is made; the program's wrapper reads them again.
 	if in.Vars != "" {
-		if _, err := wrappedArgv([]string{""}, in.Vars, m.projectVars); err != nil {
+		if _, err := wrappedArgv([]string{""}, in.Vars, in.VarNames, m.projectVars); err != nil {
 			return ManagedSession{}, err
 		}
-		if _, err := ProjectEnv(m.projectVars, in.Vars, nil); err != nil {
+		if _, err := ProjectEnv(m.projectVars, in.Vars, in.VarNames, nil); err != nil {
 			return ManagedSession{}, err
 		}
 	}
@@ -536,7 +536,7 @@ func (m *Manager) Create(ctx context.Context, requestID, sessionID string, in te
 		argv = m.plainShellArgv()
 	}
 	if in.Tool != "" || in.Vars != "" {
-		if argv, err = wrappedArgv(argv, in.Vars, m.projectVars); err != nil {
+		if argv, err = wrappedArgv(argv, in.Vars, in.VarNames, m.projectVars); err != nil {
 			return s, err
 		}
 	}

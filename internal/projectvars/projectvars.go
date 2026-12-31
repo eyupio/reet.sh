@@ -23,7 +23,7 @@ import (
 )
 
 const (
-	maxVariables = 16
+	maxVariables = terminalproto.MaxProjectVars
 	lockName     = ".lock"
 	tempPrefix   = ".tmp-"
 )

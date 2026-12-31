@@ -30,7 +30,7 @@ func TestSessionEnvGivesAProjectsVars(t *testing.T) {
 	if err := store.Put("project-000000001", projectvars.Variable{Name: "OWTON_TOKEN", Value: value, Real: true}); err != nil {
 		t.Fatal(err)
 	}
-	cmd := exec.Command(os.Args[0], "-test.run=^TestCLIProbe$", "--", "session-env", "--project", "project-000000001", "--store", store.Dir, "--",
+	cmd := exec.Command(os.Args[0], "-test.run=^TestCLIProbe$", "--", "session-env", "--project", "project-000000001", "--vars", "OWTON_TOKEN", "--store", store.Dir, "--",
 		"/bin/sh", "-c", `printf '%s|%s' "$OWTON_TOKEN" "$1"`, "sh", "--tui")
 	cmd.Env = append(cleanHomeEnvironment(os.Environ()), "REET_CLI_PROBE=1", "OWTON_TOKEN=old")
 	if out, err := cmd.CombinedOutput(); err != nil || string(out) != value+"|--tui" {

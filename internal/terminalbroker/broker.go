@@ -1202,6 +1202,8 @@ func (b *Broker) CheckCreate(uid int64, agent, request string, in terminalproto.
 // checkCreate is every check of a create before its reservation. It returns the machine's peer, and the create as
 // that machine takes it.
 func (b *Broker) checkCreate(uid int64, agent, request string, in terminalproto.Create) (*Peer, terminalproto.Create, error) {
+	// The project whose variables it gets, and which, are worked out here alone, whatever the caller says.
+	in.Vars, in.VarNames = "", ""
 	if err := checkLaunchShape(in); err != nil {
 		return nil, in, err
 	}
@@ -1261,10 +1263,8 @@ func (b *Broker) checkCreate(uid int64, agent, request string, in terminalproto.
 	// running, and a refusal here would read as "nothing started". Only a new
 	// request is checked against the capabilities.
 	op, lookupErr := b.st.TerminalOperationFor(uid, agent, "create", request)
-	// The project whose variables it gets is worked out here alone, whatever the caller says.
-	in.Vars = ""
 	if lookupErr == nil && op.Create != nil {
-		in.Vars = op.Create.Vars
+		in.Vars, in.VarNames = op.Create.Vars, op.Create.VarNames
 	}
 	if launchRequested(in) && lookupErr != nil {
 		if in.Structured && b.st.ChatOffFor(uid, in.Tool) {
@@ -1360,7 +1360,7 @@ func (b *Broker) checkCreate(uid int64, agent, request string, in terminalproto.
 		}
 	}
 	if errors.Is(lookupErr, store.ErrRemoteNotFound) {
-		if in.Vars, err = b.createVars(uid, p, in); err != nil {
+		if in.Vars, in.VarNames, err = b.createVars(uid, p, in); err != nil {
 			return nil, in, err
 		}
 	} else if lookupErr != nil {

@@ -167,6 +167,8 @@ type AgentConfig struct {
 	vmLimits bool
 	// projectVars is project-vars-v1 negotiated.
 	projectVars bool
+	// projectVarsStart is project-vars-start-v1 negotiated.
+	projectVarsStart bool
 	// projectWork is project-work-v1 negotiated by a machine whose terminal control merges work (ProjectWork).
 	projectWork bool
 	// reconcilePartial is reconcile-partial-v1 negotiated.
@@ -1400,6 +1402,7 @@ func negotiateFeatures(cfg *AgentConfig, advertised string) {
 	cfg.vmAgents = terminalproto.SupportsVMAgents(advertised)
 	cfg.vmLimits = terminalproto.SupportsVMLimits(advertised)
 	cfg.projectVars = terminalproto.SupportsProjectVars(advertised)
+	cfg.projectVarsStart = terminalproto.ParseFeatures(advertised).Has(terminalproto.ProjectVarsStartFeature)
 	cfg.projectWork = cfg.ProjectWork && terminalproto.SupportsProjectWork(advertised)
 	cfg.reconcilePartial = terminalproto.ParseFeatures(advertised).Has(terminalproto.ReconcilePartialFeature)
 }
@@ -1681,6 +1684,9 @@ func terminalFeatures(cfg AgentConfig) string {
 	}
 	if cfg.projectVars {
 		features = append(features, terminalproto.ProjectVarsFeature)
+	}
+	if cfg.projectVarsStart {
+		features = append(features, terminalproto.ProjectVarsStartFeature)
 	}
 	if cfg.projectWork {
 		features = append(features, terminalproto.ProjectWorkFeature)
@@ -1999,7 +2005,8 @@ func capabilitiesFor(cfg AgentConfig, enabled bool, readiness terminalproto.Read
 		// Limits are changed from the controller only where it may make a VM: a terminal there could change them too.
 		VMLimits: cfg.vmLimits && control && enabled && vmHost(cfg) != nil,
 		// Kept on the machine for its sessions, so it follows terminal access, with or without VMs.
-		ProjectVars: cfg.projectVars && control && enabled,
+		ProjectVars:      cfg.projectVars && control && enabled,
+		ProjectVarsStart: cfg.projectVarsStart && control && enabled,
 		// A merge changes a folder as a terminal could, so it follows terminal access, not VMs being on.
 		ProjectWork:     cfg.projectWork && control && enabled,
 		TerminalControl: cfg.TerminalSession != nil,

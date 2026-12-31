@@ -24,6 +24,9 @@ func TestProjectVarsAreOfferedWhereTheyWereAgreed(t *testing.T) {
 			if caps.ProjectVars != agreed {
 				t.Fatalf("%q, VMs on %v: %v", advertised, vms, caps.ProjectVars)
 			}
+			if caps.ProjectVarsStart {
+				t.Fatalf("%q: starts offered without their feature", advertised)
+			}
 			if err := caps.ValidateFor(terminalFeatures(cfg)); err != nil {
 				t.Fatal(advertised, err)
 			}
@@ -35,6 +38,26 @@ func TestProjectVarsAreOfferedWhereTheyWereAgreed(t *testing.T) {
 				t.Fatalf("%q: a full queue answered %v %+v", advertised, ok, full.Body)
 			}
 		}
+	}
+}
+
+// Giving a start its variables is agreed apart from keeping them, and follows terminal access as that does.
+func TestStartsWithProjectVarsAreOfferedWhereTheyWereAgreed(t *testing.T) {
+	if runtime.GOOS != "linux" && runtime.GOOS != "darwin" {
+		t.Skip("terminal control is Linux and macOS only")
+	}
+	cfg := vmMakeConfig()
+	negotiateFeatures(&cfg, terminalproto.ProjectVarsFeature+","+terminalproto.ProjectVarsStartFeature)
+	caps := capabilities(cfg)
+	if !caps.ProjectVars || !caps.ProjectVarsStart {
+		t.Fatalf("%+v", caps)
+	}
+	if err := caps.ValidateFor(terminalFeatures(cfg)); err != nil {
+		t.Fatal(err)
+	}
+	cfg.TerminalEnabled = false
+	if caps := capabilities(cfg); caps.ProjectVarsStart {
+		t.Fatal("offered with terminal access off")
 	}
 }
 

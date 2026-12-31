@@ -57,19 +57,19 @@ func markerNowhere(t *testing.T, may []string, dirs ...string) {
 
 func TestProjectEnvPutsTheProjectsValueInPlaceOfAnother(t *testing.T) {
 	store := varsStore(t, "TOKEN", varsValue, "OTHER", "o")
-	got, err := ProjectEnv(store, varsProject, []string{"TOKEN=old", "A=1", "TOKEN=older", "TOKENS=2"})
+	got, err := ProjectEnv(store, varsProject, "OTHER,TOKEN", []string{"TOKEN=old", "A=1", "TOKEN=older", "TOKENS=2"})
 	if want := []string{"A=1", "TOKENS=2", "OTHER=o", "TOKEN=" + varsValue}; err != nil || !slices.Equal(got, want) {
 		t.Fatalf("%q, %v; want %q", got, err, want)
 	}
 }
 
 func TestSessionEnvGivesTheProjectsVariables(t *testing.T) {
-	store := varsStore(t, "TOKEN", varsValue)
+	store := varsStore(t, "TOKEN", varsValue, "UNLISTED", varsMarker)
 	signIns := handed(t, `{"GH_TOKEN":"the machine's"}`, 0o600)
-	show := `printf '%s|%s|%s' "$TOKEN" "$GH_TOKEN" "$1"`
-	given := []string{"--project", varsProject, "--store", store.Dir}
+	show := `printf '%s|%s|%s|%s' "$TOKEN" "$GH_TOKEN" "$UNLISTED" "$1"`
+	given := []string{"--project", varsProject, "--vars", "TOKEN", "--store", store.Dir}
 	out, err := sessionEnv(t, signIns, append(given, "--", "/bin/sh", "-c", show, "sh", "--project")...)
-	if want := varsValue + "|the machine's|--project"; err != nil || out != want {
+	if want := varsValue + "|the machine's||--project"; err != nil || out != want {
 		t.Fatalf("%q, %v; want %q", out, err, want)
 	}
 	loose := varsStore(t, "TOKEN", varsValue)
@@ -77,11 +77,14 @@ func TestSessionEnvGivesTheProjectsVariables(t *testing.T) {
 		t.Fatal(err)
 	}
 	for what, args := range map[string][]string{
-		"none there":       {"--project", "project-000000002", "--store", store.Dir},
-		"a loose file":     {"--project", varsProject, "--store", loose.Dir},
-		"no project":       {"--project", "", "--store", store.Dir},
-		"a relative store": {"--project", varsProject, "--store", "store"},
-		"no store":         {"--project", varsProject},
+		"none there":       {"--project", "project-000000002", "--vars", "TOKEN", "--store", store.Dir},
+		"one missing":      {"--project", varsProject, "--vars", "TOKEN,GONE", "--store", store.Dir},
+		"a loose file":     {"--project", varsProject, "--vars", "TOKEN", "--store", loose.Dir},
+		"no project":       {"--project", "", "--vars", "TOKEN", "--store", store.Dir},
+		"no names":         {"--project", varsProject, "--vars", "", "--store", store.Dir},
+		"names not given":  {"--project", varsProject, "--store", store.Dir},
+		"a relative store": {"--project", varsProject, "--vars", "TOKEN", "--store", "store"},
+		"no store":         {"--project", varsProject, "--vars", "TOKEN"},
 	} {
 		out, err := sessionEnv(t, signIns, append(args, "--", "/bin/sh", "-c", "echo ran")...)
 		if err == nil || strings.Contains(out, "ran") || strings.Contains(out, varsMarker) || !strings.Contains(out, args[1]) && !strings.Contains(out, "usage") {
@@ -117,15 +120,15 @@ func TestATerminalGetsItsProjectsVars(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	wrapper := []string{self, SessionEnvCommand, "--project", varsProject, "--store", store.Dir, "--"}
-	agent := terminalproto.Create{Title: "Claude", Cols: 100, Rows: 30, Tool: "claude", Vars: varsProject}
+	wrapper := []string{self, SessionEnvCommand, "--project", varsProject, "--vars", "TOKEN", "--store", store.Dir, "--"}
+	agent := terminalproto.Create{Title: "Claude", Cols: 100, Rows: 30, Tool: "claude", Vars: varsProject, VarNames: "TOKEN"}
 	if s, err := m.Create(context.Background(), testRequestID(1), testSessionID(1), agent); err != nil || s.State != terminalproto.Running {
 		t.Fatal(s, err)
 	}
 	if got := waitFileHas(t, record, varsMarker); got != varsValue {
 		t.Errorf("the agent got %q, want %q", got, varsValue)
 	}
-	plain := terminalproto.Create{Title: "Shell", Cols: 100, Rows: 30, Vars: varsProject}
+	plain := terminalproto.Create{Title: "Shell", Cols: 100, Rows: 30, Vars: varsProject, VarNames: "TOKEN"}
 	if s, err := m.Create(context.Background(), testRequestID(2), testSessionID(2), plain); err != nil || s.State != terminalproto.Running {
 		t.Fatal(s, err)
 	}
@@ -160,7 +163,7 @@ func TestATerminalGetsItsProjectsVars(t *testing.T) {
 func TestADeskShellWithVarsKeepsItsHistory(t *testing.T) {
 	m, home := deskShellFixture(t, "bash", map[string]string{".bash_profile": "PS1='ready> '\n"})
 	m.projectVars = varsStore(t, "TOKEN", varsValue)
-	in := terminalproto.Create{Title: "Shell", Cols: 120, Rows: 40, Desk: terminalproto.DeskRef{Pane: deskPaneA}, Vars: varsProject}
+	in := terminalproto.Create{Title: "Shell", Cols: 120, Rows: 40, Desk: terminalproto.DeskRef{Pane: deskPaneA}, Vars: varsProject, VarNames: "TOKEN"}
 	if s, err := m.Create(context.Background(), testRequestID(1), testSessionID(1), in); err != nil || s.State != terminalproto.Running {
 		t.Fatal(s, err)
 	}
@@ -186,7 +189,8 @@ func TestATerminalWhoseVarsCannotBeGivenIsRefused(t *testing.T) {
 		binary func() (string, error)
 		says   string
 	}{
-		"none there":        {varsStore(t), os.Executable, "Add them again"},
+		"none there":        {varsStore(t), os.Executable, "no value for TOKEN. Add it again."},
+		"one missing":       {varsStore(t, "OTHER", varsValue), os.Executable, "no value for TOKEN. Add it again."},
 		"a loose file":      {loose, os.Executable, "private to you"},
 		"no reet":           {kept, func() (string, error) { return "", errors.New("gone") }, "its own program"},
 		"no store at all":   {projectvars.Store{}, os.Executable, ""},
@@ -198,7 +202,7 @@ func TestATerminalWhoseVarsCannotBeGivenIsRefused(t *testing.T) {
 			calls := recordingTmux(t, m)
 			paneLogBinary = c.binary
 			t.Cleanup(func() { paneLogBinary = os.Executable })
-			for i, in := range []terminalproto.Create{{Title: "Claude", Cols: 100, Rows: 30, Tool: "claude", Vars: varsProject}, {Title: "Shell", Cols: 100, Rows: 30, Vars: varsProject}} {
+			for i, in := range []terminalproto.Create{{Title: "Claude", Cols: 100, Rows: 30, Tool: "claude", Vars: varsProject, VarNames: "TOKEN"}, {Title: "Shell", Cols: 100, Rows: 30, Vars: varsProject, VarNames: "TOKEN"}} {
 				_, err := m.Create(context.Background(), testRequestID(i+1), testSessionID(i+1), in)
 				var refused ProjectVarsError
 				if !errors.As(err, &refused) || refused.Project != varsProject || !strings.Contains(err.Error(), varsProject) || !strings.Contains(err.Error(), c.says) || strings.Contains(err.Error(), varsMarker) {
@@ -222,7 +226,7 @@ func TestATerminalWhoseVarsCannotBeGivenIsRefused(t *testing.T) {
 // A command line is read by anybody on the machine, so what starts a session is checked there too.
 func TestVarsAreNotOnTheCommandLine(t *testing.T) {
 	m, _, record := varsManager(t, varsStore(t, "TOKEN", varsValue))
-	if _, err := m.Create(context.Background(), testRequestID(1), testSessionID(1), terminalproto.Create{Title: "Claude", Cols: 100, Rows: 30, Tool: "claude", Vars: varsProject}); err != nil {
+	if _, err := m.Create(context.Background(), testRequestID(1), testSessionID(1), terminalproto.Create{Title: "Claude", Cols: 100, Rows: 30, Tool: "claude", Vars: varsProject, VarNames: "TOKEN"}); err != nil {
 		t.Fatal(err)
 	}
 	waitFileHas(t, record, varsMarker)

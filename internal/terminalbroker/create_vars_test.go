@@ -3,6 +3,7 @@ package terminalbroker
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -10,11 +11,12 @@ import (
 	"github.com/eyupio/reet.sh/internal/terminalproto"
 )
 
-// varsLaunch is a machine that keeps variables and has the project Site, with one, in /srv/site.
+// varsLaunch is a machine that keeps variables, serves saying whether it gives them to a start, and that has the project
+// Site, with one, in /srv/site.
 func varsLaunch(t *testing.T, serves bool) (*launchPeer, store.FolderProject) {
 	t.Helper()
 	caps := launchCapabilities("claude")
-	caps.ShellDir, caps.DeskShell, caps.ProjectVars = true, true, serves
+	caps.ShellDir, caps.DeskShell, caps.ProjectVars, caps.ProjectVarsStart = true, true, true, serves
 	f := launchFixture(t, caps)
 	site, err := f.st.CreateFolderProjectFor(f.uid, store.FolderProject{Host: f.agent, Dir: "/srv/site", Name: "Site"})
 	if err != nil {
@@ -28,10 +30,20 @@ func varsLaunch(t *testing.T, serves bool) (*launchPeer, store.FolderProject) {
 
 func TestATerminalInAProjectIsSentItsVars(t *testing.T) {
 	f, site := varsLaunch(t, true)
+	// Named only where they are live and on this machine.
+	for _, v := range []store.ProjectVariable{{Host: f.agent, Name: "DATABASE_URL"}, {Host: f.agent, Name: "GONE"}, {Host: "elsewhere", Name: "THERE"}} {
+		v.ProjectID, v.Real, v.SetAt = site.ID, true, 1
+		if err := f.st.SaveProjectVariableFor(f.uid, v); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := f.st.RemovingProjectVariablesFor(f.uid, site.ID, f.agent, "GONE"); err != nil {
+		t.Fatal(err)
+	}
 	agent := terminalproto.Create{Title: "Agent", Cols: 80, Rows: 24, Tool: "claude", Dir: "/srv/site"}
 	inProject := agent
 	inProject.ProjectID = site.ID
-	forged := terminalproto.Create{Title: "Agent", Cols: 80, Rows: 24, Tool: "claude", Dir: "/srv/other", Vars: site.ID}
+	forged := terminalproto.Create{Title: "Agent", Cols: 80, Rows: 24, Tool: "claude", Dir: "/srv/other", Vars: site.ID, VarNames: "TOKEN"}
 	for i, c := range []struct {
 		what string
 		in   terminalproto.Create
@@ -48,7 +60,11 @@ func TestATerminalInAProjectIsSentItsVars(t *testing.T) {
 		if _, started, err := f.b.CreateSession(t.Context(), f.uid, f.agent, ID(), c.in); err != nil || !started {
 			t.Fatal(c.what, started, err)
 		}
-		if sent := f.sent(); len(sent) != i+1 || sent[i].Vars != c.want || sent[i].ProjectID != "" {
+		names := ""
+		if c.want != "" {
+			names = "DATABASE_URL,TOKEN"
+		}
+		if sent := f.sent(); len(sent) != i+1 || sent[i].Vars != c.want || sent[i].VarNames != names || sent[i].ProjectID != "" {
 			t.Errorf("%s: sent %+v, want %q", c.what, sent[len(sent)-1], c.want)
 		}
 	}
@@ -117,8 +133,7 @@ func TestAMachineThatCannotGiveVarsIsQuoted(t *testing.T) {
 	f, site := varsLaunch(t, true)
 	in := terminalproto.Create{Title: "Agent", Cols: 80, Rows: 24, Tool: "claude", Dir: "/srv/site"}
 	for want, reply := range map[string]terminalproto.Result{
-		"reet could not give this session the variables of project Site. Add them again.": {Code: terminalproto.ACPUnavailable, Detail: "reet could not give this session the variables of project " + site.ID + ". Add them again."},
-		"fixture's reet is too old to give this session Site's variables. Update it.":     {Code: terminalproto.LaunchOptionUnsupported},
+		"reet could not give this session the variables of project Site. Add it again.": {Code: terminalproto.ACPUnavailable, Detail: "reet could not give this session the variables of project " + site.ID + ". Add it again."},
 	} {
 		f.reply = func(terminalproto.Create) terminalproto.Body { return reply }
 		request := ID()
@@ -130,7 +145,14 @@ func TestAMachineThatCannotGiveVarsIsQuoted(t *testing.T) {
 			}
 		}
 	}
-	// A refusal of something else keeps its own words.
+	// A refusal of something else keeps its own words: a machine that agreed to give them is not too old to.
+	f.reply = func(terminalproto.Create) terminalproto.Body {
+		return terminalproto.Result{Code: terminalproto.LaunchOptionUnsupported}
+	}
+	var vars *ProjectVarsError
+	if _, _, err := f.b.CreateSession(t.Context(), f.uid, f.agent, ID(), in); err == nil || errors.As(err, &vars) {
+		t.Error("an option refused:", err)
+	}
 	f.reply = func(terminalproto.Create) terminalproto.Body {
 		return terminalproto.Result{Code: terminalproto.ACPUnavailable, Detail: "This machine is set to VM only."}
 	}
@@ -178,5 +200,19 @@ func TestAStartWaitsForItsProjectsRemovedVars(t *testing.T) {
 	}
 	if sent := f.sent(); len(sent) != 2 || sent[0].Vars != "" {
 		t.Errorf("sent %+v", sent)
+	}
+}
+
+// More than a machine keeps can be listed once it has lost some and been given others.
+func TestAStartOfAProjectWithTooManyVarsSaysSo(t *testing.T) {
+	f, site := varsLaunch(t, true)
+	for i := range terminalproto.MaxProjectVars {
+		if err := f.st.SaveProjectVariableFor(f.uid, store.ProjectVariable{ProjectID: site.ID, Host: f.agent, Name: fmt.Sprintf("OTHER_%d", i), Real: true, SetAt: 1}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var refused *ProjectVarsError
+	if _, _, err := f.b.CreateSession(t.Context(), f.uid, f.agent, ID(), terminalproto.Create{Title: "Shell", Cols: 80, Rows: 24, Dir: "/srv/site"}); !errors.As(err, &refused) || !strings.HasPrefix(refused.Sentence, "Site lists more than the 16 variables") || len(f.sent()) != 0 {
+		t.Error(err, f.sent())
 	}
 }

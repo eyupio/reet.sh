@@ -577,12 +577,9 @@ func TestDeletingAnAccountNamesEachMachineThatIsLeft(t *testing.T) {
 			}
 			projects := slices.Sorted(maps.Keys(machine))
 			silent, healthy := projects[0], projects[1] // They are taken in this order.
-			ordinary := terminalbroker.ProjectVarsCallTimeout
-			terminalbroker.ProjectVarsCallTimeout = 200 * time.Millisecond
-			t.Cleanup(func() { terminalbroker.ProjectVarsCallTimeout = ordinary })
 			f.answering(func(body terminalproto.Body) terminalproto.Body {
 				if v, ok := body.(terminalproto.ProjectVars); ok && v.Project == silent {
-					return nil
+					return terminalproto.ProjectVarsResult{Reason: terminalproto.VMMakeTimedOut}
 				}
 				return f.keep(body)
 			})
@@ -914,13 +911,10 @@ func TestASaveDeletesWhatTheControllerHasForgotten(t *testing.T) {
 		code   string
 	}{
 		"refused":      {terminalproto.ProjectVarsResult{Reason: terminalproto.VMMakeFailed, Detail: "No."}, 422, "variable_refused"},
-		"not answered": {nil, 504, "variable_not_sent"},
+		"not answered": {terminalproto.ProjectVarsResult{Reason: terminalproto.VMMakeTimedOut}, 504, "variable_not_sent"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := enrolledAgain(t)
-			ordinary := terminalbroker.ProjectVarsCallTimeout
-			terminalbroker.ProjectVarsCallTimeout = 100 * time.Millisecond
-			t.Cleanup(func() { terminalbroker.ProjectVarsCallTimeout = ordinary })
 			asked := f.asks()
 			f.answering(func(terminalproto.Body) terminalproto.Body { return tc.answer })
 			code, out, raw := f.do(t, "PUT", f.path("OWTON_TOKEN"), routedBody)

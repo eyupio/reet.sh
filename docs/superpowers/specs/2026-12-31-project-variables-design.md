@@ -71,9 +71,15 @@ the project's folder on the machine. Security comes before convenience wherever 
 - Names that choose which start-up files or sign-in a session uses: `ZDOTDIR`, `CLAUDE_CONFIG_DIR` and `CODEX_HOME`.
 - The proxy and certificate names a fenced VM relies on (`vmhost.FenceEnv` and its usual relatives).
 - The names agents and GitHub sign in with: `GH_TOKEN`, `GITHUB_TOKEN`, `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`,
-  `ANTHROPIC_BASE_URL`, `ANTHROPIC_CUSTOM_HEADERS`, `CLAUDE_CODE_OAUTH_TOKEN`, `OPENAI_API_KEY`, `OPENAI_BASE_URL` and the
-  OpenCode providers' keys. A project setting one would quietly change which account an agent bills. They stay machine
+  `ANTHROPIC_BASE_URL`, `ANTHROPIC_CUSTOM_HEADERS`, `CLAUDE_CODE_OAUTH_TOKEN`, `OPENAI_API_KEY`, `OPENAI_BASE_URL`,
+  `CODEX_API_KEY`, `CLINE_API_KEY`, `CLINEPASS_API_KEY` and the OpenCode providers' keys. A project setting one would quietly change which account an agent bills. They stay machine
   sign-ins.
+- The names an agent reads to choose its account, provider or settings: any starting `CLAUDE_`, `ANTHROPIC_`, `CODEX_`,
+  `OPENCODE_`, `CLINE_`, `ANTIGRAVITY_`, `COPILOT_` or `XDG_`, and `DEFAULT_AUTH_REQUEST`, `INITIAL_AGENT_MODE` and
+  `GOOGLE_GEMINI_BASE_URL`. One could turn an agent's approvals off, or send its sign-in to another host.
+
+Each start checks the names again, in a terminal and a chat alike. One saved before its name was refused stops the start,
+with the name and why, until it is removed from the project.
 
 The machine checks all of this again. The page's own check is only for a quick answer.
 
@@ -165,11 +171,17 @@ A session that is started again is judged as a new one, each time that reet take
 
 - **A switch, and a reconnect.** What the machine has still to delete goes first, then the project and its names are looked
   up again. Where the project has variables and the machine did not agree `project-vars-start-v1`, it is refused and the
-  session stays as it was. The machine checks that both sides of a switch could have the values before it stops either. A
-  chat that was still running is not started again by a reconnect: it keeps what it has, and the machine says so (`kept`).
+  session stays as it was. The machine checks that both sides of a switch could have the values before it stops either.
+  There is one exception to a refused switch leaving the session as it was: a variable removed in the moment between that
+  check and the start. Neither side can then be started, so the session ends. The reason still names the variable, and
+  says that the session has ended and can be continued with its history. **(accepted)**
+  A chat that was still running is not started again by a reconnect: it keeps what it has, and the machine says so (`kept`).
 - **A restart of reet on the machine.** The machine brings its chats back by itself, perhaps with no controller to ask, so
   its own record of a chat (`structured-chats.json`) holds the project's id and the names the controller last gave, and no
-  value. It reads the values again. Where one of those names is no longer there, removed on purpose or lost, the chat is
+  value. Those chats are under a key of their own in the file (`varsChats`), which a reet from before variables does not
+  read. If one is put back on the machine it reports them as lost, and does not start them without their variables. It
+  leaves them out when it next writes the file, so they stay lost after an upgrade. A chat is under one key only. The
+  machine reads the values again. Where one of those names is no longer there, removed on purpose or lost, the chat is
   not started: only the controller knows which it was. Its notice names the project and the variable, and **Reconnect**
   looks both up again. One added since the chat started is not given until then.
 - **A switch cut short by a restart** leaves a chat with the names that the switch was given.

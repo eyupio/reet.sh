@@ -99,12 +99,16 @@ The machine checks all of this again. The page's own check is only for a quick a
   terminal access off, or runs a reet without the feature. The page says which. Its answer is added to `isPeerReply`.
 - The value is in the request body and the control message only. Neither is logged, stored as a receipt or retried from a
   queue. If no answer comes back the page says the save is not known to have worked, and offers to try again.
+- Where the controller has nothing on record for the project on that machine, the machine is first asked to delete all
+  that it holds for it: values that the controller has forgotten, as after a machine is removed and enrolled again, must
+  not come back into use. The save is refused if it does not answer that it did.
 - Before the value is sent, the name is recorded as being removed, where the machine has none of that name on record. If
   that cannot be recorded, nothing is sent. The machine's answer that it saved makes the variable live, and its refusal
   drops the record. When the answer is lost, the save cannot be recorded or the controller stops meanwhile, the record
   stays, so that whatever the machine did save is listed and deleted. Saving it again makes it live. A live variable of
   that name stays as it was until the machine answers that it saved the new one.
-- Each change is an event with the project, the variable's name and its hosts, never the value.
+- Each change is an event with the project, the variable's name and its hosts, never the value. A save whose answer is
+  lost is one too, marked unconfirmed.
 
 **Changing where a value goes needs the value again.** The machine accepts new routes, or a move to **Real value**, only
 with a new value in the same message. This keeps the promise the fence made: a controller that has been taken over cannot

@@ -11,6 +11,9 @@ the values. A removal asked for while the machine is away is sent when it connec
 not answer is sent again every five minutes. A name is recorded as being removed before its value is sent, and is live
 once the machine answers, so a lost answer or a restart leaves a removal that is owed.
 `reet agent vars list|clear` works on the machine.
+The first save for a project that has nothing on record there has the machine delete what it still holds for it, so a
+machine removed while away and enrolled again does not bring old values back into use. The notices of a removed or
+revoked machine, and the events of a removed machine or account, say what the machine may still hold.
 
 Checked. Tests search the database, events, log and errors for a marker value. No real machine was connected to a real
 controller for this.

@@ -56,6 +56,7 @@ the project's folder on the machine. Security comes before convenience wherever 
 
 - **Name:** the sign-in rule, `^[A-Z][A-Z0-9_]{0,63}$` (`vmhost.ValidSignIn`).
 - **Value:** the sign-in rule: one line of valid text, 1 to 8192 bytes. Keys with line breaks are not supported yet.
+  Allowing them would also need each line hidden in chat text by itself, as an agent often quotes one line of a key.
 - **Where it goes**, chosen when it is added:
   - **Only these sites:** one or more routes, in the form `--to` takes today. This is the first choice on the form.
   - **Real value:** for what cannot be swapped, such as a database password. It needs its own tick, whose words say that
@@ -253,7 +254,7 @@ chat event leaves the machine or any VM, reet replaces each exact real value of 
 `[hidden: NAME]`. Fenced VMs are included, as they hold **Real value** variables. This covers every text field of an event,
 runs before `wireEvent` cuts long fields (a cut value would no longer match), and holds when a value is split across two
 pieces of streamed text. Values under 8 characters are not replaced, as they would match ordinary text; the
-form says so. An encoded or altered copy of a value is not caught, except as JSON escapes it inside a string. Terminals are
+form says so. An encoded or altered copy of a value is not caught, except as JSON escapes it inside a string, in whichever way. Terminals are
 not changed: their output is not stored on the controller, though a pane's own log file on the machine will hold what was
 printed.
 
@@ -261,14 +262,22 @@ printed.
 
 - Streamed text is held back only while its end could be the start of a value. The next piece, any other event, the end of
   the turn and the agent's exit each release it, in its place.
-- A text that ends part of the way through a value is hidden from 8 characters where it may have been cut, and otherwise
-  where most of the value is there. A shorter start is sent as it is, so that nothing said is lost.
+- The start of a value is hidden only where a text broke off, and reads `[hidden: start of NAME]`: at the end of a streamed
+  message, where half of the value is there, and at the end of a text that was cut, from 8 characters too. Never fewer than
+  4. A complete text that ends like the start of a value is sent as it is.
+- An approval shows what will really be done. The start of a value is hidden there only where the command or change was cut,
+  and that approval cannot be allowed once. A whole value in it reads `[hidden: NAME]`.
+- In settings, commands, ids and a question's choices only a whole value counts. The machine's own record of a chat's model
+  keeps what the agent said, as a restart needs it.
 - Why a chat did not start, an agent's settings and commands, and the reason an answer was refused do not come as events,
   and are cleaned too. A picture whose file holds a value is not sent. A chat whose agent names its conversation after a
   value is not started.
-- A chat hides the values it was started with and those its session had before, in a chat or by a switch, until reet
-  restarts on that machine. After that it hides only those it is started with, and an agent may still quote an old one
-  from its own history.
+- A chat hides the values it was started with and those its session was started with before, as a chat or a terminal, until
+  reet restarts on that machine. After that it hides only those it is started with.
+- A terminal switched to a chat brings its earlier conversation. Where that began before reet last restarted, or somewhere
+  else, reet cannot know which values it holds. If the machine has ever kept a variable, the conversation is then left out
+  of the chat, and the chat says so. The agent still has it. That is any project's variable, as nothing records that a
+  project once had some.
 - What cannot be cleaned is left out, and the chat says so.
 
 ## What the person sees
@@ -308,6 +317,11 @@ These go in `SECURITY.md` and, in plain words, beside the feature.
   read-only token is the limit that matters.
 - **Data sent out through an allowed site**, or a site that repeats a sign-in back in its answer.
 - **A backup of the machine's own disk** holds the values.
+- **A value split across two messages** is only partly hidden in chat text: each message is read by itself.
+- **What an agent itself sends to reet**, with a reet connection or token that the person gave it, is not chat text and is
+  not hidden.
+- **An old value quoted after reet restarts on the machine.** The values that a session had before are remembered only while
+  reet runs. An agent can still repeat a replaced one from its own history, and a chat continued with history shows it.
 
 ## Tests that must exist
 

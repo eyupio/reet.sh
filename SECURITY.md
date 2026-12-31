@@ -73,6 +73,14 @@ This is what reet.sh trusts, what it can do to your machines, and what each swit
 - How sign-ins travel: values are kept on the machine, handed to the guest only over that VM's own channel, kept in the guest's memory and not on its disk, and never sent to the controller, written to an event or log, or passed as a process argument. Only the names of sign-ins may leave the machine.
 - This describes the code as shipped. It has not been tested against a hostile guest, and no guest escape was looked for.
 
+**Project variables in chats.** The controller stores chat text, unencrypted, so the machine replaces the values of a project's variables in what a chat's agent says before it is sent. It is a guard against accidents, not against an agent that means to tell a value. What it does not protect:
+
+- A value of under 8 characters, and a copy that is encoded, shortened or spread over lines.
+- A value split across two messages, which is only partly hidden.
+- What an agent itself sends to reet, with a reet connection or token the person gave it.
+- A replaced value that an agent quotes from its history after reet restarts on the machine. The values a session had before are remembered only while reet runs.
+- What a person types into a chat.
+
 **What a relay can see.** The relay is Tailscale's DERP relay, used through Tailcat; `REET_RELAY_MAP_URL` sets the relay map (it must be `https`, and Tailcat's default is used when it is empty). It carries WireGuard traffic that ends at the controller, so it can see IP addresses, timing, packet sizes and node keys, but not terminal bytes, chat text or credentials. That follows from how Tailcat works and was not checked in its source. The controller's private address is a long-lived capability that includes a pre-shared WireGuard key; it is sealed at rest and handed to any machine that signs in. A relay outage pauses remote access and does not end the machine's own tmux sessions. More: [docs/remote-machine-operations.md](docs/remote-machine-operations.md), [docs/structured-sessions.md](docs/structured-sessions.md), [docs/controller-sync.md](docs/controller-sync.md), [docs/factory.md](docs/factory.md).
 
 ## Hardening tips for operators

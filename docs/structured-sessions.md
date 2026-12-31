@@ -501,8 +501,15 @@ give it one of them, or its reet is too old to, the chat is not reconnected and 
 
 The controller stores what a chat says, so the machine replaces each value of the project's variables in it with
 `[hidden: NAME]` before it is sent: in replies, thoughts, tool calls, approvals and errors. It also hides the values the chat
-was started with before, until reet restarts on the machine. A value of under 8 characters is not hidden, nor is a copy
-that was encoded, shortened or spread over lines, nor one that a person types into the chat after it starts.
+was started with before, until reet restarts on the machine. After that, an agent can still quote a replaced value from its
+own history. `[hidden: start of NAME]` is where a text broke off in the middle of a value. A value of under 8 characters is
+not hidden, nor is a copy that was encoded, shortened or spread over lines, nor one that a person types into the chat after
+it starts. A value split across two messages is only partly hidden. What an agent sends to reet itself, with a connection or
+token you gave it, is not hidden.
+
+A terminal that is switched to a chat brings its earlier conversation with it. If that began before reet last restarted on
+the machine, and the machine has kept variables, reet cannot tell which values the conversation holds. It then leaves the
+conversation out and says so in the chat. The agent still has it.
 
 A project cannot set a name that an agent reads to choose its account, provider or settings, such as `CODEX_API_KEY` or
 any that starts `OPENCODE_`, `CLAUDE_`, `AGY_` or `XDG_`, nor one that changes how programs start or which sign-in they

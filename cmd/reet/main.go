@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"net"
 	"net/http"
 	pprof "net/http/pprof"
 	"net/url"
@@ -503,11 +504,35 @@ func pruneEvery(ctx context.Context, st *store.Store, keepDays int, every time.D
 	}
 }
 
+// pprofAddrLoopback refuses an address that would publish the profiles past
+// this host. A visitor who reaches /debug/pprof can read process details and
+// cause memory or CPU pressure by profiling, so the bind must stay local.
+func pprofAddrLoopback(addr string) error {
+	host, _, err := net.SplitHostPort(addr)
+	if err != nil {
+		return fmt.Errorf("REET_PPROF_ADDR %q is not a host:port address", addr)
+	}
+	if host == "" {
+		return fmt.Errorf("REET_PPROF_ADDR %q binds to every interface; use 127.0.0.1:port, [::1]:port or localhost:port", addr)
+	}
+	if host == "localhost" {
+		return nil
+	}
+	if ip := net.ParseIP(host); ip != nil && ip.IsLoopback() {
+		return nil
+	}
+	return fmt.Errorf("REET_PPROF_ADDR %q is not a loopback address; use 127.0.0.1:port, [::1]:port or localhost:port", addr)
+}
+
 // servePprof exposes Go's profiles on an opt-in local address. It is off by
 // default because the profiles reveal process details and must not be public.
 func servePprof(ctx context.Context) {
 	addr := strings.TrimSpace(os.Getenv("REET_PPROF_ADDR"))
 	if addr == "" {
+		return
+	}
+	if err := pprofAddrLoopback(addr); err != nil {
+		log.Printf("pprof refused: %v", err)
 		return
 	}
 	mux := http.NewServeMux()

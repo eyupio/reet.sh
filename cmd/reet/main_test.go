@@ -188,6 +188,30 @@ func TestHealthcheckTargetEnvironmentAndLocalOverride(t *testing.T) {
 	}
 }
 
+func TestPprofAddrRefusesABindPastLoopback(t *testing.T) {
+	for _, tc := range []struct {
+		addr string
+		ok   bool
+	}{
+		{"127.0.0.1:6060", true},
+		{"localhost:6060", true},
+		{"[::1]:6060", true},
+		{":6060", false},
+		{"0.0.0.0:6060", false},
+		{"192.168.1.5:6060", false},
+		{"example.com:6060", false},
+		{"not-an-address", false},
+	} {
+		err := pprofAddrLoopback(tc.addr)
+		if tc.ok && err != nil {
+			t.Errorf("pprofAddrLoopback(%q) refused a loopback bind: %v", tc.addr, err)
+		}
+		if !tc.ok && err == nil {
+			t.Errorf("pprofAddrLoopback(%q) accepted a non-loopback bind", tc.addr)
+		}
+	}
+}
+
 func TestVersionAnswersTheAgentUpdateProtocolProbe(t *testing.T) {
 	t.Setenv("REET_AGENT_UPDATE_PROTOCOL", "1")
 	var out bytes.Buffer

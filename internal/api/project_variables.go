@@ -263,6 +263,7 @@ func (s *server) projectVariableSet(w http.ResponseWriter, r *http.Request) {
 			if refusal.code == "variable_unknown" {
 				refusal = &projectRefusal{504, "variable_not_sent", "", "No answer came back from " + machine + ", so " + name + " was not sent to it. Try again.", ""}
 			}
+			refusal.sentence += " " + machine + " may still hold older variables of this project."
 			refusal.write(w)
 			return
 		}

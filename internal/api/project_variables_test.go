@@ -580,6 +580,9 @@ func TestDeletingAnAccountNamesEachMachineThatIsLeft(t *testing.T) {
 			if code != 200 || out["message"] != want {
 				t.Error(code, raw)
 			}
+			if events, _ := f.st.ListEvents(0, ""); !strings.Contains(fmt.Sprint(events), want) {
+				t.Error("no event says what is left", events)
+			}
 		})
 	}
 }
@@ -882,7 +885,7 @@ func TestASaveDeletesWhatTheControllerHasForgotten(t *testing.T) {
 			asked := f.asks()
 			f.answering(func(terminalproto.Body) terminalproto.Body { return tc.answer })
 			code, out, raw := f.do(t, "PUT", f.path("OWTON_TOKEN"), routedBody)
-			if code != tc.status || out["code"] != tc.code || f.asks() != asked+1 {
+			if code != tc.status || out["code"] != tc.code || f.asks() != asked+1 || !strings.Contains(raw, "studio may still hold older variables of this project") {
 				t.Error(code, raw, "asked", f.asks()-asked)
 			}
 			f.removing(t, "nothing was sent")

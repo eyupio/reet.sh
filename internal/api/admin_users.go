@@ -153,7 +153,11 @@ func (s *server) adminUserDelete(w http.ResponseWriter, r *http.Request) {
 	}
 	s.stopStarts(target.ID, 0) // One may have come meanwhile, and would wait for an answer that nobody can give.
 	s.sessionStarts.forgetAccount(target.ID)
-	s.eventRequest(r, "user-delete", "", map[string]any{"name": target.Name, "email": target.Email})
+	detail := map[string]any{"name": target.Name, "email": target.Email}
+	if left != "" {
+		detail["message"] = left // The page that would say it may be closed by now.
+	}
+	s.eventRequest(r, "user-delete", "", detail)
 	if left != "" {
 		writeJSON(w, http.StatusOK, map[string]string{"message": left})
 		return

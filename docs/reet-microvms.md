@@ -118,6 +118,24 @@ a VM started with `reet agent vm start`, which reet lists before they are there.
 Without `GH_TOKEN` a VM can clone public repositories only and cannot push, and the GitHub panel of its sessions shows no
 pull request. Without a sign-in for its agent, the agent in a VM starts signed out.
 
+### A variable of your own
+
+A microVM sees none of the machine's files or environment. A variable set in the machine's `~/.bashrc`, in Claude Code's
+`settings.json` or in Codex's `config.toml` there does not reach an agent in a VM. To give agents in VMs a token for a
+service of your own, hand it over as a sign-in, under the variable's name. Run this on the machine that hosts the VMs,
+as the user its reet agent runs as, with your own name and host:
+
+```sh
+reet agent vm signin set MY_API_TOKEN --to api.example.com
+```
+
+It asks for the value and does not show it. `--to` names where the token may be sent. A [fenced VM](#fenced-vms) needs
+it, holds only a stand-in, and may then reach that host; an unfenced VM is handed the real value.
+
+Then start the agent in a new VM: one already running does not get a new name. `reet agent vm status` lists the names
+handed over, and an agent in the new VM finds the token in `$MY_API_TOKEN`. A plain terminal in a VM is not given
+sign-ins, so check from an agent session.
+
 ## Where it shows in reet
 
 - **Machines.** Each connected machine's card says **Can run VMs**, **Cannot run VMs yet** with the machine's own

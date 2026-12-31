@@ -48,6 +48,8 @@ func (r *agentReq) handleShellCreate(op *terminalproto.Create) error {
 				_ = send(noteCtx, note)
 			})
 		}
+		// Waited for here, as an install would wait too once the gate below is held. createTerminal tells its error.
+		_ = terminalhost.AwaitHandedVars(createCtx)
 		if in.Tool == agentsoftware.OpenCodeTool {
 			release, err := lockSoftwareRead(createCtx)
 			if err != nil {

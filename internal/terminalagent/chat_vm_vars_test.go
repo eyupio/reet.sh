@@ -5,10 +5,12 @@ package terminalagent
 import (
 	"encoding/json"
 	"errors"
+	"net/http"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -321,5 +323,100 @@ func TestATerminalWhoseVarsCannotBeReadIsNotStarted(t *testing.T) {
 	// The stand-in answers any second request for a session with a conflict: here, that it was asked.
 	if _, err := c.sup.createTerminal(t.Context(), shells, "request-terminal-1", "session-terminal-01", in); !errors.Is(err, terminalhost.ErrOperationConflict) {
 		t.Errorf("one made again: %v", err)
+	}
+}
+
+// waitedFor returns once a session waits for what its VM is handed: it has asked, twice, whether that still comes.
+func waitedFor(t *testing.T) {
+	t.Helper()
+	dir, _, _ := strings.Cut(os.Getenv("PATH"), string(os.PathListSeparator)) // varsComing's
+	asked := filepath.Join(dir, "asked")
+	if err := os.WriteFile(filepath.Join(dir, "systemctl"), []byte("#!/bin/sh\necho 1 | tee -a '"+asked+"'\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for end := time.Now().Add(20 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+		if b, _ := os.ReadFile(asked); len(b) >= 4 {
+			return
+		}
+		if time.Now().After(end) {
+			t.Fatal("nothing waits for the hand-over")
+		}
+	}
+}
+
+// The wait can take minutes. What the machine's owner turns off meanwhile holds for the session that waits.
+func TestASettingTurnedOffDuringTheWaitForAVMsVarsRefusesTheStart(t *testing.T) {
+	refuses, allows := func() error { return errors.New("no") }, func() error { return nil }
+	for _, tc := range []struct {
+		name string
+		off  func(consent, yolo, host *atomic.Pointer[func() error], locked *atomic.Bool)
+		want error
+	}{
+		{"terminal access", func(consent, _, _ *atomic.Pointer[func() error], _ *atomic.Bool) { consent.Store(&refuses) }, terminalhost.ErrTerminalDisabled},
+		{"YOLO", func(_, yolo, _ *atomic.Pointer[func() error], _ *atomic.Bool) { yolo.Store(&refuses) }, terminalhost.ErrYoloRefused},
+		{"VMs only", func(_, _, host *atomic.Pointer[func() error], _ *atomic.Bool) { host.Store(&refuses) }, terminalhost.ErrVMOnly},
+		{"the lock", func(_, _, _ *atomic.Pointer[func() error], locked *atomic.Bool) { locked.Store(true) }, terminalhost.ErrLocked},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c := newGuestChats(t)
+			var consent, yolo, host atomic.Pointer[func() error]
+			var locked atomic.Bool
+			for _, p := range []*atomic.Pointer[func() error]{&consent, &yolo, &host} {
+				p.Store(&allows)
+			}
+			c.sup.opts.Consent = func() error { return (*consent.Load())() }
+			c.sup.opts.YoloConsent = func() error { return (*yolo.Load())() }
+			c.sup.opts.HostAgents = func() error { return (*host.Load())() }
+			c.sup.opts.Locked = locked.Load
+			arrive := varsComing(t)
+			in := c.guestCreate()
+			in.Yolo = true
+			opened := make(chan error, 1)
+			go func() {
+				_, err := c.open("request-vars-000001", swapSession, in, true)
+				opened <- err
+			}()
+			waitedFor(t)
+			tc.off(&consent, &yolo, &host, &locked)
+			arrive()
+			if err := <-opened; !errors.Is(err, tc.want) || len(c.starts) != 0 {
+				t.Fatalf("%v, started %d; want %v", err, len(c.starts), tc.want)
+			}
+		})
+	}
+}
+
+// An install of the agent's program waits for the starts that hold its gate, and must not wait for a VM's hand-over too.
+func TestATerminalThatWaitsForAVMsVarsHoldsUpNoInstall(t *testing.T) {
+	var off atomic.Bool
+	opts, root := realTmux(t, "#!/bin/sh\nexec sleep 600\n")
+	opts.ProjectVars = projectvars.Store{Dir: filepath.Join(t.TempDir(), "project-variables")}
+	opts.Consent = func() error {
+		if off.Load() {
+			return errors.New("no")
+		}
+		return nil
+	}
+	arrive := varsComing(t)
+	sup, out := newChatSupervisor(t.Context(), opts), &sent{}
+	headers := http.Header{terminalproto.FeatureHeader: {swapFeatures()}}
+	handle, cleanup := FactoryWithChats(opts, &ChatSupervisor{s: sup})(t.Context(), http.DefaultClient, headers, 1, out.send)
+	t.Cleanup(cleanup)
+	const request = "request-open-000001"
+	if err := handle(t.Context(), terminalproto.Message{Version: terminalproto.Version, Generation: 1, RequestID: request, SessionID: swapSession,
+		Body: &terminalproto.Create{Title: "Terminal", Cols: 100, Rows: 30, Tool: "opencode", Dir: root}}); err != nil {
+		t.Fatal(err)
+	}
+	waitedFor(t)
+	if softwareGate.TryAcquire(softwareGateTokens) {
+		softwareGate.Release(softwareGateTokens)
+	} else {
+		t.Error("the gate is held while it waits")
+	}
+	off.Store(true)
+	arrive()
+	body := out.waitFor(t, func(m terminalproto.Message) bool { return m.RequestID == request }).Body
+	if got, ok := body.(terminalproto.Result); !ok || got.Code != result(terminalhost.ErrTerminalDisabled).Code {
+		t.Fatalf("answered %+v", body)
 	}
 }

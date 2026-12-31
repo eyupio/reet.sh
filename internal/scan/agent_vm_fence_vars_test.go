@@ -25,7 +25,7 @@ import (
 	"golang.org/x/net/http2"
 )
 
-// vmRouted is long enough for a stand-in, which keeps its tok_ as it does a sign-in's, and vmSite where it may go.
+// vmRouted is long enough for a stand-in, and vmSite where it may go.
 const vmRouted, vmSite = "tok_x9" + vmMarker + "b1e8d64c0a9f5372", "api.example.com"
 
 // newFencedVars is a machine whose VMs are fenced, with a machine's sign-in, a template that takes variables, TOKEN of

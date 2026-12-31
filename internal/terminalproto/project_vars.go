@@ -60,7 +60,8 @@ func (v ProjectVars) valid() bool {
 }
 
 // String, GoString and LogValue give the project and name only, so that printing one never shows its value. A logger
-// that writes a Message or a slice of these as JSON would still write it: log neither.
+// that writes a Message or a slice of these as JSON would still write it: log neither. String is not called for %d,
+// nor for a ProjectVars held in an unexported field of another struct printed with %+v, so print neither.
 func (v ProjectVars) String() string       { return "project_vars " + v.Project + " " + v.Name }
 func (v ProjectVars) GoString() string     { return v.String() }
 func (v ProjectVars) LogValue() slog.Value { return slog.StringValue(v.String()) }

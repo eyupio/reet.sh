@@ -12,6 +12,8 @@ What changed.
   own worktree, and the broker refuses a chat on a machine that cannot make one (`ErrACPWorktreeUnsupported`).
 - `mkdocs.yml` excludes `agent-usage-review.md`, `factory-pipeline-review.md` and `ux-review.md`. No page links to them.
   The files stay in the repository. Their old addresses answer 404 once this is deployed.
+- `AGENTS.md` lets a published comparison page, and the lines that list or link to it, name other products. Four such
+  pages already did, against the rule as written. The owner approved this for published comparisons only.
 
 Checked. `mkdocs build --strict`, `scripts/check-docs.py` and the hooks' tests. No Go or web test was run (docs only).
 

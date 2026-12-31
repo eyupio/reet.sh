@@ -16,14 +16,14 @@ request, and again when one merges, so that work can move to a new session at an
 | 3. MicroVMs | 9 to 11 | Not started |
 | 4. The page, the guides, a real host | 12 to 14 | Not started |
 
-Branch: `claude/wizardly-edison-x0quw3`. On this branch terminals get their variables; chats refuse to start for a
-project that has any, until task 7. No page shows one.
+Branch: `claude/wizardly-edison-x0quw3`. On this branch terminals and chats get their variables. No page shows one.
 
 Next, in order:
 
 1. Done and reviewed: the small things left from part 1 (`e039a6617`), and no variables for a worktree where whose it is is
    not certain (`3b1048bd8`).
-2. Task 6 is done and approved after one round of fixes (`b006a3b3c` to `c43029fdd`). Task 7 is next.
+2. Task 6 is done and approved after one round of fixes (`b006a3b3c` to `c43029fdd`). Task 7 (chats) is
+   built (`d93a5b9d7` to `9caf0026c`) and being reviewed; task 8 follows.
    `main` was red at #1479's merge (`verify (api-1)`): a test of part 1 raced a clock. The person chose to carry the fix in
    part 2 (`PROJECT-VARS-1B.md`), so until it is merged that job can fail again on `main`.
 3. Tasks 7 and 8, then a review of the whole part, a full Go suite and a green CI. **Task 6 is never merged without 7.**

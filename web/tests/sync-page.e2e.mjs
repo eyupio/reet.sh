@@ -226,6 +226,30 @@ try {
   passed.push('viewer')
  }
 
+ // A machine that was removed while it was away may still hold its projects' variables, and the notice says how to delete them.
+ if (run('removed')) {
+  for (const [width, theme] of [[1280, 'light'], [390, 'dark'], [1280, 'dark'], [390, 'light']]) {
+   const w = world()
+   w.machines = w.machines.map(m => m.host === 'studio' ? {...m, listed:false} : m)
+   const {context, page, errors} = await openWorkspace(browser, {width, height:844, theme, touch:width === 390, sync, routes:{...routes(w), '/api/v2/machines': () => {
+    w.machines = w.machines.filter(m => m.host !== 'studio')
+    return {...sync, message:"studio may still hold its projects' variables on its disk. Run `reet agent vars clear` on it to delete them."}
+   }}})
+   await page.goto(`${base}/sync`)
+   await page.getByRole('button', {name:'Remove studio', exact:true}).click()
+   await page.getByRole('dialog').getByRole('button', {name:'Remove machine', exact:true}).click()
+   const notice = page.locator('.sync-page > .notice').first()
+   await expect(notice).toHaveText("Removed studio. Project files and skills on the machine are unchanged. studio may still hold its projects' variables on its disk. Run reet agent vars clear on it to delete them.")
+   await expect(notice.locator('code')).toHaveText('reet agent vars clear')
+   await expect(notice).toBeInViewport()
+   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
+   if (process.env.REET_E2E_SHOTS) await page.screenshot({path:`${process.env.REET_E2E_SHOTS}/sync-removed-${width}-${theme}.png`})
+   expect(errors).toEqual([])
+   await context.close()
+  }
+  passed.push('removed')
+ }
+
  // A blocked machine says why: allow-apply being off, or its owner having locked it, which only the agent list can tell apart.
  if (run('blocked')) {
   const w = world()

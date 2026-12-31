@@ -15,7 +15,7 @@
   import { diskPressure, fresh as healthFresh, percent, value } from './terminal/health'
   import type { Machine, SyncAgent, SyncEnvironment, SyncJob, SyncSkills, SyncState } from './api'
   import { ApiError, getSyncState, controlSyncAgent, controlSyncJob, forgetEnvironment, forgetMachine, setVMLimits, updateSyncAgent } from './api'
-  import { agentBuild, agentOnline, OFFLINE_AFTER_MS, agentGroups, agentUpdateState, agentUpdateTarget, fleetOrder, groupLabel, machineMatchesSearch, OS_NAMES, REMOVE_MACHINE_BODY, REMOVE_TOKEN_NOTE, updateAvailable, updateJobFor, updateStateLabel, type FleetPlace, type FleetSort } from './machines'
+  import { agentBuild, agentOnline, OFFLINE_AFTER_MS, agentGroups, agentUpdateState, agentUpdateTarget, fleetOrder, groupLabel, machineMatchesSearch, OS_NAMES, REMOVE_MACHINE_BODY, REMOVE_TOKEN_NOTE, removedMachine, withLeftOver, updateAvailable, updateJobFor, updateStateLabel, type FleetPlace, type FleetSort } from './machines'
   import { machineStatus } from './machineSetup'
   import MachineCommands from './MachineCommands.svelte'
   import { reenrolCommand } from './machineJoin'
@@ -75,7 +75,7 @@
     updated?: string
     onupdate: (state: SyncState) => void
     onerror: (error: unknown) => void
-    onnotice: (message: string, href?: string, action?: { label: string; run: () => void | Promise<void> }) => void
+    onnotice: (message: string, href?: string, action?: { label: string; run: () => void | Promise<void> }, stays?: boolean) => void
     /** Takes a work order pasted in Start an agent to Factory's review. */
     onworkorder?: (prompt: string, projectId: string) => void
     // The sign-in ran out inside a dialog: the page clears it and shows its sign-in card.
@@ -418,13 +418,14 @@
     return updateJobFor(snapshot.updateJobs ?? snapshot.jobs, agent.id)
   }
   // refused, when given, takes a refusal it can answer itself (true) instead of it being shown as an error.
-  async function run(key: string, fn: () => Promise<SyncState>, refused?: (error: unknown) => boolean): Promise<boolean> {
+  async function run(key: string, fn: () => Promise<SyncState>, refused?: (error: unknown) => boolean): Promise<SyncState | false> {
     if (busy) return false
     busy = key
     settingsLine = null
     try {
-      onupdate(await fn())
-      return true
+      const answer = await fn()
+      onupdate(answer)
+      return answer
     } catch (error) {
       if (refused?.(error)) return false
       if (settingsHost) settingsLine = { text: error instanceof Error ? error.message : String(error), bad: true }
@@ -434,6 +435,8 @@
       busy = ''
     }
   }
+  // What is left on the machine comes with a command to run there, so its notice stays until it is dismissed.
+  function noticeRemoved(text: string, answer: SyncState) { onnotice(text, undefined, undefined, !!answer.message) }
   function pause(agent: SyncAgent) {
     return run(`pause-${agent.id}`, () => controlSyncAgent(agent.id, agent.paused ? 'resume' : 'pause'))
   }
@@ -512,7 +515,7 @@
       body: agentFor(machine)?.legacyToken ? `${body} ${REMOVE_TOKEN_NOTE}` : body,
       confirmLabel: 'Remove machine',
       danger: true,
-      action: async () => { if (await run(`forget-${machine.host}`, () => forgetMachine(machine.host), (error) => askLoseCopies(machine.host, error, () => forgetMachine(machine.host, true)))) onnotice(`Removed ${machine.host}. Files on the machine are unchanged.`) },
+      action: async () => { const answer = await run(`forget-${machine.host}`, () => forgetMachine(machine.host), (error) => askLoseCopies(machine.host, error, () => forgetMachine(machine.host, true))); if (answer) noticeRemoved(removedMachine(machine.host, answer), answer) },
     }
   }
   // Removing a machine takes its VMs with it. The controller refuses while one holds a copy's work, and names it.
@@ -523,7 +526,7 @@
       body: `${error.message} It cannot be undone.`,
       confirmLabel: 'Remove and lose its work',
       danger: true,
-      action: async () => { if (await run(`forget-${host}`, removeAnyway)) onnotice(`Removed ${host}, and the work in its microVMs.`) },
+      action: async () => { const answer = await run(`forget-${host}`, removeAnyway); if (answer) noticeRemoved(withLeftOver(`Removed ${host}, and the work in its microVMs.`, answer), answer) },
     }
     return true
   }
@@ -583,7 +586,7 @@
       body: 'This closes private access and prevents new terminal authorization and sync jobs. Independent local tmux shells keep running. A running sync operation may finish; installed files remain.',
       confirmLabel: 'Revoke enrolment',
       danger: true,
-      action: async () => { if (await run(`revoke-${agent.id}`, () => controlSyncAgent(agent.id, 'revoke'), (error) => askLoseCopies(agent.host, error, () => controlSyncAgent(agent.id, 'revoke', true)))) onnotice(`${agent.host} is no longer enrolled.`) },
+      action: async () => { const answer = await run(`revoke-${agent.id}`, () => controlSyncAgent(agent.id, 'revoke'), (error) => askLoseCopies(agent.host, error, () => controlSyncAgent(agent.id, 'revoke', true))); if (answer) noticeRemoved(withLeftOver(`${agent.host} is no longer enrolled.`, answer), answer) },
     }
   }
   // The open row can itself be the one that moves: it then loses the focus inside it and its panel's scroll, and the

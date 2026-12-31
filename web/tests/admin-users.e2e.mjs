@@ -101,7 +101,7 @@ try {
     // What a deleted account's machines still hold is said.
     await page.getByRole('button', { name: 'Delete', exact: true }).click()
     await page.getByRole('dialog').getByRole('button', { name: 'Delete' }).click()
-    await expect(page.getByText('Account deleted. Run `reet agent vars clear`')).toBeVisible()
+    await expect(page.getByText('Account deleted. Run reet agent vars clear')).toBeVisible()
     await expect(page.getByText('Alex Morgan', { exact: true })).toHaveCount(0)
     expect(errors).toEqual([])
     await context.close()

@@ -1176,7 +1176,7 @@ export type SetupProfileRecord = { schema_version: number; name: string; revisio
 export type Machine = { aliases?: string[]; host: string; groups: SyncEnvironment[]; skillCount: number }
 export type ReleaseChannel = { version?: string; commit?: string; checkedAt?: number; error?: string }
 export type ReleaseInfo = { dev?: ReleaseChannel; latest?: ReleaseChannel }
-export type SyncState = { skillReports?: SyncSkills | null; agents?: SyncAgent[]; /** VMs, apart from the machines: Machines folds each under its host. */ vms?: SyncAgent[]; jobs?: SyncJob[]; updateJobs?: SyncJob[]; machines?: Machine[]; environments: SyncEnvironment[]; releases?: ReleaseInfo }
+export type SyncState = { skillReports?: SyncSkills | null; agents?: SyncAgent[]; /** VMs, apart from the machines: Machines folds each under its host. */ vms?: SyncAgent[]; jobs?: SyncJob[]; updateJobs?: SyncJob[]; machines?: Machine[]; environments: SyncEnvironment[]; releases?: ReleaseInfo; /** What a removal just made may have left on the machine, with the command that deletes it. */ message?: string }
 export async function getSyncState(signal?: AbortSignal): Promise<SyncState> { return (await req('/api/v2/sync', { signal })).json() }
 /** Inventory and reconcile health are separate reads. Missing health is never replaced with inventory as proof of sync. */
 export async function loadMachineState(signal?: AbortSignal): Promise<SyncState> {

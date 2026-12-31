@@ -57,7 +57,7 @@ try {
     const {page, context, errors} = await openWorkspace(browser, {width:390, height:900, theme:'dark', touch:true, sync:{...sync, vms:[{...vms[0], keptAt:0, lastSeen:Date.now() - 600000}]}, routes:{
       '/api/v2/machines/health':{serverNow:Date.now(),machines:[{agentId:'machine-studio',host:'studio',state:'connected',capabilities:{vmHost:{maxVMs:2,cpus:2,memoryMiB:4096,diskGiB:20},vmEnd:true},
         connection:{connected:true,reportFresh:true,reportAt:Date.now(),report:{scope:'host',memory:{},disk:{}}}}]},
-      '/api/v2/machines':request => { asked.push(new URL(request.url()).search); return request.url().includes('discard_work=1') ? {...sync, vms:[]} : {status:409, json:{error:lost, message:lost, code:'copy_not_brought'}} },
+      '/api/v2/machines':request => { asked.push(new URL(request.url()).search); return request.url().includes('discard_work=1') ? {...sync, vms:[], message:"studio may still hold its projects' variables on its disk."} : {status:409, json:{error:lost, message:lost, code:'copy_not_brought'}} },
       '/api/v2/terminal/sessions':{sessions:[{id:'s1',agentId:'vm-a',title:'Agent',state:'running',createdAt:1,updatedAt:1,exitCode:null}]},
       '/api/v2/sync/agents':request => { const body = request.postDataJSON(); asked.push(body); return sync },
     }})
@@ -78,7 +78,7 @@ try {
       await expect(lose).toContainText(lost)
       expect(asked).toEqual(['?host=studio'])
       await lose.getByRole('button', {name:'Remove and lose its work'}).click()
-      await expect(page.getByText('Removed studio, and the work in its microVMs.', {exact:true})).toBeVisible()
+      await expect(page.getByText("Removed studio, and the work in its microVMs. studio may still hold its projects' variables on its disk.", {exact:true})).toBeVisible()
       expect(asked).toEqual(['?host=studio', '?host=studio&discard_work=1'])
       expect(errors).toEqual([])
     } finally { await context.close() }

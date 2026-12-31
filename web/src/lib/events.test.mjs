@@ -68,6 +68,10 @@ test('folder project activity reads as plain sentences and never names a prompt'
   assert.equal(eventLabel(event('project-add', { project: 'p1', machine: 'a1', host: 'studio', folder: '/home/me/reet', name: 'reet' })), 'Added project reet (/home/me/reet on studio)')
   assert.equal(eventLabel(event('project-add', { project: 'p1', machine: 'a1', host: '', folder: '/home/me/reet', name: 'reet' })), 'Added project reet (/home/me/reet on a machine)')
   assert.equal(eventLabel(event('project-update', { project: 'p1', machine: 'a1', host: 'studio', folder: '/home/me/reet', name: 'reet' })), 'Updated project reet')
+  assert.equal(eventLabel(event('project-variable-set', { name: 'reet', host: 'studio', variable: 'OWTON_TOKEN' })), 'Set the variable OWTON_TOKEN for project reet on studio')
+  assert.equal(eventLabel(event('project-variable-set', { name: 'reet', host: 'studio', variable: 'OWTON_TOKEN', unconfirmed: true })), 'Asked studio to set the variable OWTON_TOKEN for project reet; reet could not confirm it was saved')
+  assert.equal(eventLabel(event('project-variable-remove', { name: 'reet', host: '', variable: 'OWTON_TOKEN' })), 'Removed the variable OWTON_TOKEN of project reet')
+  assert.equal(eventCategory(event('project-variable-set', {})), 'projects')
   assert.equal(eventLabel(event('project-update', { project: 'p1', name: 'reet', deliveryPolicy: { allowOpenThreads: true } })), 'Changed the delivery policy of reet')
   assert.equal(eventLabel(event('project-add', { project: 'p1', name: 'reet', folder: '/home/me/reet', host: 'studio', deliveryPolicy: { requiredChecks: 'test' } })), 'Added project reet (/home/me/reet on studio) with its own delivery policy')
   assert.equal(eventLabel(event('project-remove', { project: 'p1', machine: 'a1', host: 'studio', folder: '/home/me/reet', name: 'reet' })), 'Removed project reet; its folder on studio is untouched')
@@ -212,6 +216,12 @@ test('machine control events name the machine', () => {
   assert.equal(eventLabel(event('sync-agent-control', { host: 'laptop', action: 'pause' })), 'Paused sync on laptop')
   assert.equal(eventLabel(event('sync-agent-control', { host: 'laptop', action: 'resume' })), 'Resumed sync on laptop')
   assert.equal(eventLabel(event('sync-agent-control', { host: 'laptop', action: 'revoke' })), 'Revoked the enrolment of laptop')
+  // What a removal left on the machine is said here too, as the page that said it may be closed.
+  const left = 'laptop may still hold its projects\' variables on its disk. Run `reet agent vars clear` on it to delete them.'
+  assert.equal(eventLabel(event('sync-agent-control', { host: 'laptop', action: 'revoke', message: left })), `Revoked the enrolment of laptop. ${left}`)
+  assert.equal(eventLabel(event('user-delete', { name: 'Sam', message: left })), `Deleted Sam. ${left}`)
+  assert.equal(eventLabel(event('forget-machine', { host: 'laptop' })), 'Removed machine laptop')
+  assert.equal(eventLabel(event('forget-machine', { host: 'laptop', message: left })), `Removed machine laptop. ${left}`)
   assert.equal(eventLabel(event('sync-agent-control', { host: 'laptop', action: 'auto-update-on' })), 'Turned automatic updates on for laptop')
   assert.equal(eventLabel(event('sync-agent-control', { action: 'auto-update-off' })), 'Turned automatic updates off for a machine')
   assert.equal(eventCategory(event('sync-agent-control', { action: 'resume' })), 'agents')

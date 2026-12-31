@@ -6,6 +6,7 @@
   import { createInvite, deleteAdminUser, listAdminUsers, resetUserPassword, revokeUserTokens, transferOwner, updateAdminUser, type UserMeta } from './api'
   import ConfirmDialog from './ConfirmDialog.svelte'
   import CopyButton from './CopyButton.svelte'
+  import Sentence from './Sentence.svelte'
   import { elapsed } from './time'
 
   let { role = 'owner', currentEmail = '', onerror }: { role?: string; currentEmail?: string; onerror?: (e: unknown) => void } = $props()
@@ -222,7 +223,7 @@
   {/if}
 </section>
 
-{#if deleteNotice}<p class="muted" role="status">Account deleted. {deleteNotice}</p>{/if}
+{#if deleteNotice}<p class="muted" role="status"><Sentence text={`Account deleted. ${deleteNotice}`} /></p>{/if}
 {#if usersError}<p class="error" role="alert">{usersError} <button type="button" class="btn quiet" onclick={loadUsers}>Try again</button></p>{/if}
 <CollectionPanel label="Users" count={userCountLabel}>
   {#snippet actions()}

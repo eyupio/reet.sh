@@ -421,7 +421,7 @@
       <div class="row">
         <div class="copy">
           <strong>Remove this machine</strong>
-          <small>Remove its inventory reports, its enrolment and its session history, after ending the sessions running on it. Files on the machine stay. Enrolling it again adds it as a new machine.</small>
+          <small>Remove its inventory reports, its enrolment and its session history, after ending the sessions running on it. Project files on the machine stay. Enrolling it again adds it as a new machine.</small>
         </div>
         <button class="btn danger" type="button" disabled={busy} onclick={onforget}>Remove machine…</button>
       </div>

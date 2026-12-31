@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount } from 'svelte'
+  import { onMount, tick } from 'svelte'
   import PageHeader from '../PageHeader.svelte'
   import Sentence from '../Sentence.svelte'
   import { LOCKED_SENTENCE } from '../terminal/api'
@@ -11,7 +11,7 @@
   import { controlSyncAgent, dismissMachineCopy, forgetMachine, getSyncState, loadSyncSkills, removeMachineCopy, retryMachineSkills, undoDismissMachineCopy, UnauthorizedError, updateSyncAgent, type ReleaseInfo, type SyncAgent, type SyncMachine, type SyncSkills } from '../api'
   import { describeError } from '../contentReview'
   import { formatWhen } from '../time'
-  import { REMOVE_MACHINE_BODY } from '../machines'
+  import { REMOVE_MACHINE_BODY, removedMachine } from '../machines'
   import { activeGo, activityText, ago, agoInText, andList, differingOwnCopy, groupActivity, ledeText, machineLine, pageSentence, reachText } from './syncPage'
 
   // Sync: one sentence for every machine, a row per machine and what the machines did lately. A machine set to Follow
@@ -27,6 +27,7 @@
   let locked = $state<ReadonlySet<string>>(new Set())
   let loadError = $state('')
   let message = $state('')
+  let noticeLine = $state<HTMLElement>()
   let error = $state('')
   let busy = $state<Record<string, boolean>>({})
   let now = $state(Date.now())
@@ -129,10 +130,16 @@
     return `Showing the copy of ${f.name} in ${f.folder} on ${m.host} again.`
   })
 
-  const remove = (m: SyncMachine) => act(m, 'remove', async () => {
-    await forgetMachine(m.host)
-    return `Removed ${m.host}. Files on the machine are unchanged.`
-  })
+  async function remove(m: SyncMachine) {
+    let left = false
+    await act(m, 'remove', async () => {
+      const answer = await forgetMachine(m.host)
+      left = !!answer.message
+      return removedMachine(m.host, answer)
+    })
+    // The notice is above the machines, and holds a command to run: on a phone it would be out of sight.
+    if (left) { await tick(); noticeLine?.scrollIntoView({ block: 'center' }) }
+  }
 
   // The update is the one Machines offers: its review chooses the build, then the update is queued.
   const askUpdate = (m: SyncMachine) => act(m, 'update', async () => {
@@ -173,7 +180,7 @@
 </PageHeader>
 
 <div class="sync-page">
-  <p class="notice" role="status">{message}</p>
+  <p class="notice" role="status" bind:this={noticeLine}>{#if message}<Sentence text={message} />{/if}</p>
   {#if error}<p class="notice bad" role="alert">{error}</p>{/if}
 
   {#if loadError && !data}

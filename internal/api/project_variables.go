@@ -248,6 +248,25 @@ func (s *server) projectVariableSet(w http.ResponseWriter, r *http.Request) {
 		blocked.write(w)
 		return
 	}
+	rows, err := s.st.ProjectVariablesFor(uid, id)
+	if err != nil {
+		folderRefusal(err, "").write(w)
+		return
+	}
+	// Not the request's: a browser that leaves does not stop the machine, and what it saved must be recorded.
+	ctx, cancel := context.WithTimeout(s.baseContext(), terminalbroker.ProjectVarsCallTimeout)
+	defer cancel()
+	if !slices.ContainsFunc(rows, func(v store.ProjectVariable) bool { return v.Host == p.Host }) {
+		// It may hold some that were forgotten here, as when it was removed while away and enrolled again. The first save
+		// must not bring those back into use.
+		if refusal := s.askForVariables(ctx, uid, p.Host, machine, terminalproto.ProjectVars{Project: id, Remove: true}); refusal != nil {
+			if refusal.code == "variable_unknown" {
+				refusal = &projectRefusal{504, "variable_not_sent", "", "No answer came back from " + machine + ", so " + name + " was not sent to it. Try again.", ""}
+			}
+			refusal.write(w)
+			return
+		}
+	}
 	v := store.ProjectVariable{ProjectID: id, Host: p.Host, Name: name, Routes: in.Routes, Real: in.Real, SetAt: time.Now().UnixMilli()}
 	// Owed before the value is sent, so that whatever becomes of the answer, or of this controller, the machine is asked
 	// to delete what nothing says it has.
@@ -256,9 +275,6 @@ func (s *server) projectVariableSet(w http.ResponseWriter, r *http.Request) {
 		folderRefusal(err, machine).write(w)
 		return
 	}
-	// Not the request's: a browser that leaves does not stop the machine, and what it saved must be recorded.
-	ctx, cancel := context.WithTimeout(s.baseContext(), terminalbroker.ProjectVarsCallTimeout)
-	defer cancel()
 	refusal := s.askForVariables(ctx, uid, p.Host, machine, terminalproto.ProjectVars{Project: id, Name: name, Value: string(in.Value), Routes: in.Routes, Real: in.Real})
 	v.SetAt = time.Now().UnixMilli()
 	if refusal == nil {
@@ -267,8 +283,12 @@ func (s *server) projectVariableSet(w http.ResponseWriter, r *http.Request) {
 			refusal = &projectRefusal{504, "variable_unknown", "", "reet asked " + machine + " to save " + name + " but could not record it. Saving it again is safe.", ""}
 		}
 	}
+	detail := variableAuditDetail(p, names, v)
 	if refusal != nil {
-		if added && refusal.code != "variable_unknown" {
+		if refusal.code == "variable_unknown" {
+			detail["unconfirmed"] = true // The machine may have it all the same.
+			s.event(uid, eventSource(r), "project-variable-set", "", detail)
+		} else if added {
 			// The machine did not save it. A removal left behind asks it to delete nothing.
 			if err := s.st.ForgetProjectVariableFor(uid, id, p.Host, name); err != nil {
 				log.Printf("project variables: could not forget a refused save: %v", err)
@@ -277,7 +297,7 @@ func (s *server) projectVariableSet(w http.ResponseWriter, r *http.Request) {
 		refusal.write(w)
 		return
 	}
-	s.event(uid, eventSource(r), "project-variable-set", "", variableAuditDetail(p, names, v))
+	s.event(uid, eventSource(r), "project-variable-set", "", detail)
 	s.writeProjectVariables(w, uid, id, "")
 }
 

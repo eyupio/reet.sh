@@ -86,13 +86,9 @@ func (r *agentReq) checkFeatures() (answered bool, err error) {
 	if err := bodyFeatureError(msg.Body, features); err != nil {
 		return true, err
 	}
-	// Terminals do not read Vars yet, and one started without its secrets would say nothing.
-	if c, ok := msg.Body.(*terminalproto.Create); ok && !c.Structured && c.Vars != "" {
-		r.reply.Body = terminalproto.Result{Code: terminalproto.LaunchOptionUnsupported}
-		return true, r.send(callCtx, r.reply)
-	}
-	// Chats do not read Vars yet, and one started without its secrets would say nothing.
-	if c, ok := msg.Body.(*terminalproto.Create); ok && c.Structured && c.Vars != "" {
+	// Neither terminals nor chats read Vars yet, and one started without its secrets would say nothing. Tasks 6
+	// (terminals) and 7 (chats) of docs/superpowers/plans/2026-12-31-project-variables.md each narrow this.
+	if c, ok := msg.Body.(*terminalproto.Create); ok && c.Vars != "" {
 		r.reply.Body = terminalproto.Result{Code: terminalproto.LaunchOptionUnsupported}
 		return true, r.send(callCtx, r.reply)
 	}

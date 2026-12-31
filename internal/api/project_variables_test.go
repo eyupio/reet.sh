@@ -259,7 +259,7 @@ func TestSavingAProjectVariableKeepsItsNameAndNeverItsValue(t *testing.T) {
 		t.Error("a real value", code, raw)
 	}
 	sent := f.sentRequests()
-	if len(sent) != 2 || sent[0].(terminalproto.ProjectVars).Value != varValue || sent[0].(terminalproto.ProjectVars).Project != f.project.ID {
+	if len(sent) != 3 || !sent[0].(terminalproto.ProjectVars).Remove || sent[1].(terminalproto.ProjectVars).Value != varValue || sent[1].(terminalproto.ProjectVars).Project != f.project.ID {
 		t.Fatalf("sent %v", sent)
 	}
 
@@ -283,7 +283,7 @@ func TestSavingAProjectVariableKeepsItsNameAndNeverItsValue(t *testing.T) {
 			t.Errorf("%s: %d %s", name, code, raw)
 		}
 	}
-	if f.asks() != 2 {
+	if f.asks() != 3 {
 		t.Error("a change that breaks the rules reached the machine")
 	}
 	f.answering(func(terminalproto.Body) terminalproto.Body {
@@ -356,14 +356,20 @@ func TestAProjectVariableRequestNeverPrintsItsValue(t *testing.T) {
 	}
 }
 
-// loseAnswers makes the machine do what it is asked and its answers go missing, until the function returned is called.
+// loseAnswers makes the machine do what it is asked and its answers to a save go missing, until the function returned is called.
 func (f *varsMachine) loseAnswers(t *testing.T) (restore func()) {
 	t.Helper()
 	ordinary := terminalbroker.ProjectVarsCallTimeout
 	restore = func() { terminalbroker.ProjectVarsCallTimeout = ordinary; f.answering(f.keep) }
 	t.Cleanup(restore)
 	terminalbroker.ProjectVarsCallTimeout = 100 * time.Millisecond
-	f.answering(func(body terminalproto.Body) terminalproto.Body { f.keep(body); return nil })
+	f.answering(func(body terminalproto.Body) terminalproto.Body {
+		answer := f.keep(body)
+		if v, ok := body.(terminalproto.ProjectVars); ok && !v.Remove {
+			return nil
+		}
+		return answer
+	})
 	return restore
 }
 
@@ -401,8 +407,13 @@ func TestALostAnswerToASaveIsSaidAndSavingAgainWorks(t *testing.T) {
 	if _, out, raw := f.do(t, "GET", f.path(""), ""); len(out["variables"].([]any)) != 1 || out["variables"].([]any)[0].(map[string]any)["removing"] != true {
 		t.Error("listed", raw)
 	}
-	f.valueNowhere(t, logged.String())
+	if events := f.valueNowhere(t, logged.String()); !strings.Contains(events, "project-variable-set") || !strings.Contains(events, `"unconfirmed":true`) {
+		t.Error("no event of a save that may have worked", events)
+	}
 	f.put(t, "OWTON_TOKEN")
+	if events, _ := f.st.ListEvents(0, ""); strings.Count(fmt.Sprint(events), `"unconfirmed":true`) != 1 {
+		t.Error("a save that worked is called unconfirmed", events)
+	}
 	if rows := f.rows(t); len(rows) != 1 || rows[0].Removing {
 		t.Fatalf("saved again: %+v", rows)
 	}
@@ -669,7 +680,7 @@ func TestVariablesOfAProjectThatGoesOrMoves(t *testing.T) {
 		if code, _, raw := f.do(t, "PATCH", "/api/v2/folder-projects/"+f.project.ID, `{"dir":"/home/tester/elsewhere"}`); code != 200 {
 			t.Fatal(code, raw)
 		}
-		if rows := f.rows(t); len(rows) != 1 || rows[0].Removing || f.asks() != 1 {
+		if rows := f.rows(t); len(rows) != 1 || rows[0].Removing || f.asks() != 2 {
 			t.Errorf("lost its variables: %+v", rows)
 		}
 	})
@@ -738,6 +749,9 @@ func TestRemovingAMachineRemovesItsProjectsVariables(t *testing.T) {
 			code, out, raw := remove(t, f)
 			if code != 200 || !strings.Contains(fmt.Sprint(out["message"]), "reet agent vars clear") {
 				t.Fatal("away", code, raw)
+			}
+			if events, _ := f.st.ListEvents(0, ""); !strings.Contains(fmt.Sprint(events), "reet agent vars clear") {
+				t.Error("no event says what is left", events)
 			}
 			// It can never be asked again, so nothing is left waiting for it.
 			if rows := f.rows(t); len(rows) != 0 {
@@ -809,7 +823,12 @@ func TestAMachineThatRefusesAVariable(t *testing.T) {
 		"machine_locked": terminalproto.Result{Code: terminalproto.Locked}, "terminal_off": terminalproto.ProjectVarsResult{Reason: terminalproto.VMMakeDenied},
 		"machine_busy": terminalproto.ProjectVarsResult{Reason: terminalproto.VMMakeBusy},
 	} {
-		f.answering(func(terminalproto.Body) terminalproto.Body { return answer })
+		f.answering(func(body terminalproto.Body) terminalproto.Body {
+			if v := body.(terminalproto.ProjectVars); v.Remove {
+				return terminalproto.ProjectVarsResult{}
+			}
+			return answer
+		})
 		if status, out, raw := f.do(t, "PUT", f.path("OWTON_TOKEN"), routedBody); status != 409 || out["code"] != code {
 			t.Errorf("%s: %d %s", code, status, raw)
 		}
@@ -819,10 +838,65 @@ func TestAMachineThatRefusesAVariable(t *testing.T) {
 	}
 }
 
+// A machine that was removed while it was away keeps values that the controller has forgotten. They must not come back
+// into use when it is enrolled again and one is saved.
+func TestASaveDeletesWhatTheControllerHasForgotten(t *testing.T) {
+	enrolledAgain := func(t *testing.T) *varsMachine {
+		t.Helper()
+		f := varsFixture(t)
+		f.put(t, "OLD_TOKEN")
+		f.disconnect(t)
+		if code, _, raw := f.do(t, "DELETE", "/api/v2/machines?host=studio", ""); code != 200 {
+			t.Fatal(code, raw)
+		}
+		f.agent = f.addMachine(t, "studio", varsCaps())
+		if code, _, raw := f.do(t, "PATCH", "/api/v2/folder-projects/"+f.project.ID, `{"host":"`+f.agent+`"}`); code != 200 {
+			t.Fatal(code, raw)
+		}
+		if f.onMachine(f.project.ID) != 1 {
+			t.Fatal("the machine has lost the old one")
+		}
+		return f
+	}
+	t.Run("saved", func(t *testing.T) {
+		f := enrolledAgain(t)
+		f.put(t, "OWTON_TOKEN")
+		f.put(t, "SECOND")
+		if names := slices.Sorted(maps.Keys(f.kept[f.project.ID])); !slices.Equal(names, []string{"OWTON_TOKEN", "SECOND"}) {
+			t.Error("on the machine", names)
+		}
+	})
+	for name, tc := range map[string]struct {
+		answer terminalproto.Body
+		status int
+		code   string
+	}{
+		"refused":      {terminalproto.ProjectVarsResult{Reason: terminalproto.VMMakeFailed, Detail: "No."}, 422, "variable_refused"},
+		"not answered": {nil, 504, "variable_not_sent"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := enrolledAgain(t)
+			ordinary := terminalbroker.ProjectVarsCallTimeout
+			terminalbroker.ProjectVarsCallTimeout = 100 * time.Millisecond
+			t.Cleanup(func() { terminalbroker.ProjectVarsCallTimeout = ordinary })
+			asked := f.asks()
+			f.answering(func(terminalproto.Body) terminalproto.Body { return tc.answer })
+			code, out, raw := f.do(t, "PUT", f.path("OWTON_TOKEN"), routedBody)
+			if code != tc.status || out["code"] != tc.code || f.asks() != asked+1 {
+				t.Error(code, raw, "asked", f.asks()-asked)
+			}
+			f.removing(t, "nothing was sent")
+		})
+	}
+}
+
 // What a save may leave on the machine is recorded before the value is sent, so a controller that stops while it waits
 // still has it deleted.
 func TestASaveIsOwedARemovalUntilItIsKnown(t *testing.T) {
-	refuse := func(terminalproto.Body) terminalproto.Body {
+	refuse := func(body terminalproto.Body) terminalproto.Body {
+		if v := body.(terminalproto.ProjectVars); v.Remove {
+			return terminalproto.ProjectVarsResult{}
+		}
 		return terminalproto.ProjectVarsResult{Reason: terminalproto.VMMakeFailed, Detail: "No."}
 	}
 	refused := func(t *testing.T, f *varsMachine) {
@@ -870,8 +944,8 @@ func TestASaveIsOwedARemovalUntilItIsKnown(t *testing.T) {
 	t.Run("it cannot be recorded", func(t *testing.T) {
 		f := varsFixture(t)
 		f.inDatabase(t, `CREATE TRIGGER refuse BEFORE INSERT ON project_variables WHEN NEW.removing=1 BEGIN SELECT RAISE(ABORT,'full'); END`)
-		if code, _, raw := f.do(t, "PUT", f.path("OWTON_TOKEN"), routedBody); code != 500 || strings.Contains(raw, varMarker) || f.asks() != 0 {
-			t.Error(code, raw, "asked", f.asks())
+		if code, _, raw := f.do(t, "PUT", f.path("OWTON_TOKEN"), routedBody); code != 500 || strings.Contains(raw, varMarker) || f.onMachine(f.project.ID) != 0 {
+			t.Error(code, raw, "on the machine", f.onMachine(f.project.ID))
 		}
 	})
 }

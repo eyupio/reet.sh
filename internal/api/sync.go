@@ -170,6 +170,10 @@ func (s *server) forgetMachine(w http.ResponseWriter, r *http.Request) {
 			s.terminals.Revoke(uid, id)
 		}
 	}
-	s.eventRequest(r, "forget-machine", "", map[string]string{"host": host})
+	detail := map[string]string{"host": host}
+	if left != "" {
+		detail["message"] = left // The page that would say it may be closed by now.
+	}
+	s.eventRequest(r, "forget-machine", "", detail)
 	s.syncStateSaying(w, r, left)
 }

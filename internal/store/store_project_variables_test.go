@@ -2,6 +2,7 @@ package store
 
 import (
 	"reflect"
+	"slices"
 	"testing"
 
 	"github.com/eyupio/reet.sh/internal/terminalproto"
@@ -557,5 +558,34 @@ func TestAVariablesProjectThatCannotBeReadIsAnError(t *testing.T) {
 		if got, err := s.VMVariablesProjectFor(uid, a.ID, p.ID, ""); err == nil {
 			t.Errorf("%s, a VM: %q and no error", broken, got)
 		}
+	}
+}
+
+// A controller from before variables removes and moves a project without marking them.
+func TestAnUpgradeMarksVariablesOfProjectsThatWentWithoutThem(t *testing.T) {
+	s := newStore(t)
+	uid, other := projectUser(t, s, "a"), projectUser(t, s, "b")
+	mustFP(t, s, other, fp("h", "/gone-too"))
+	gone, moved, kept := mustFP(t, s, uid, fp("h", "/gone")), mustFP(t, s, uid, fp("h", "/moved")), mustFP(t, s, uid, fp("h", "/kept"))
+	for name, p := range map[string]FolderProject{"GONE": gone, "MOVED": moved, "KEPT": kept} {
+		saveVariable(t, s, uid, p, name)
+	}
+	for _, q := range []string{`DELETE FROM folder_projects WHERE dir='/gone'`, `UPDATE folder_projects SET host='h2' WHERE dir='/moved'`} {
+		if _, err := s.db.Exec(q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Another account's project is no reason to keep one of this account's.
+	if _, err := s.db.Exec(`UPDATE folder_projects SET id=? WHERE user_id=?`, gone.ID, other); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.migrateProjectVariables(); err != nil {
+		t.Fatal(err)
+	}
+	left, err := s.PendingVariableRemovalsFor(uid, "h")
+	names := variableNames(t, left, err)
+	slices.Sort(names)
+	if !slices.Equal(names, []string{"GONE", "MOVED"}) {
+		t.Errorf("to delete: %v", names)
 	}
 }

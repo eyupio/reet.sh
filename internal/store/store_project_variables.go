@@ -30,6 +30,12 @@ func (s *Store) migrateProjectVariables() error {
 		set_at INTEGER NOT NULL,
 		removing INTEGER NOT NULL DEFAULT 0,
 		PRIMARY KEY(user_id,project_id,host,name))`)
+	if err != nil {
+		return err
+	}
+	// A controller from before this table removes and moves projects without marking what they leave.
+	_, err = s.db.Exec(`UPDATE project_variables SET removing=1 WHERE removing=0
+		AND NOT EXISTS(SELECT 1 FROM folder_projects p WHERE p.user_id=project_variables.user_id AND p.id=project_variables.project_id AND p.host=project_variables.host)`)
 	return err
 }
 

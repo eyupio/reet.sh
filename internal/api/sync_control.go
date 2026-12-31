@@ -211,7 +211,11 @@ func (s *server) controlSyncAgent(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if mine {
-		s.eventRequest(r, "sync-agent-control", "", map[string]string{"agent": in.ID, "host": host, "action": in.Action})
+		detail := map[string]string{"agent": in.ID, "host": host, "action": in.Action}
+		if left != "" {
+			detail["message"] = left // The page that would say it may be closed by now.
+		}
+		s.eventRequest(r, "sync-agent-control", "", detail)
 	}
 	if in.Action == "revoke" {
 		s.terminals.Revoke(s.uid(r), in.ID)

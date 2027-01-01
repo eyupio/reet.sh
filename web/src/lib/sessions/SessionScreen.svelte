@@ -28,7 +28,7 @@
   import type { ChatState } from '../chat'
   import type { ChatProgressState } from '../gafferProgress'
   import SwitchModeDialog from './SwitchModeDialog.svelte'
-  import { switchesEnded } from './WhereCard.svelte'
+  import { startAttemptEnded } from './WhereCard.svelte'
   import TerminalIcon from '../terminal/TerminalIcon.svelte'
   import PanelResizer from '../shell/PanelResizer.svelte'
   import WorkspaceDialog from '../terminal/WorkspaceDialog.svelte'
@@ -307,7 +307,7 @@
       onrefresh()
     } finally {
       delete switching[target.id]
-      switchesEnded.set(target.id, (switchesEnded.get(target.id) ?? 0) + 1)
+      startAttemptEnded(target.id)
     }
   }
 

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { startAttemptEnded } from '../sessions/WhereCard.svelte'
   import Sentence from '../Sentence.svelte'
   import { SESSION_LOCKED } from '../machineLock'
   import { sessionMachines, vmEndWarning } from '../vmHost'
@@ -963,6 +964,8 @@
         : e instanceof DOMException && e.name === 'TimeoutError' ? 'Reconnecting took too long. Try again.'
         : 'reet could not be reached to reconnect this chat. Try again.'
       reattach = { ...reattach, [target.id]: { phase: 'failed', reason, ...(code ? { code } : {}), ...(detail ? { detail } : {}) } }
+    } finally {
+      startAttemptEnded(target.id)
     }
   }
   // The open chat, once lost on a machine that can reattach it, reconnects by itself: once per chat per page load, on

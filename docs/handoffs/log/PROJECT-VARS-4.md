@@ -1,7 +1,7 @@
 ## PROJECT-VARS-4: project variables in the web UI (1 January 2027)
 
-[Draft #1487](https://github.com/eyupio/reet.sh/pull/1487) implements the page and guides from tasks 12 and 13.
-Keep the PR in draft until [the KVM checks](../real-agent-checks.md#10-project-variables-on-a-kvm-host) pass.
+[#1487](https://github.com/eyupio/reet.sh/pull/1487) implements the page and guides from tasks 12 and 13.
+The [KVM checks](../real-agent-checks.md#10-project-variables-on-a-kvm-host) are still pending.
 
 ### Using the page
 
@@ -33,5 +33,13 @@ could otherwise fail to resolve a provider. Update the template and use a fresh 
 
 Task 14 needs a KVM host. This workspace has no `/dev/kvm`. The [runbook and evidence table](../real-agent-checks.md#10-project-variables-on-a-kvm-host)
 cover the agent, plain terminal, provider TUI, replacement, removal, site restrictions and storage checks.
-Record the candidate build and actual observations there, including any gaps. Check CI and review on that
-revision before marking it ready. See [the continuation](../project-variables-continuation.md) for stress cases.
+Record the candidate build and actual observations there, including any gaps. See [the continuation](../project-variables-continuation.md) for stress cases.
+
+### Review follow-up
+
+Details now waits for a successful create receipt or reconciliation before showing the requested names.
+A refused or unanswered start shows none. A confirmed session keeps its history after losing contact.
+Finishing a reconnect refreshes Details even when the chat stays lost. The store and Chromium regressions
+both reproduced the stale information before the fixes.
+
+The owner subsequently requested review and merge on green CI. The KVM checks remain outstanding.

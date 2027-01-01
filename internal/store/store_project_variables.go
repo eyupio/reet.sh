@@ -241,7 +241,13 @@ func (s *Store) SaySessionVariablesFor(uid int64, sessionID string, said *StartV
 // unknown session and another account's answer alike, as TerminalPromptFor's do.
 func (s *Store) SessionVariablesSaidFor(uid int64, sessionID string) (*StartVariables, error) {
 	var text string
-	err := s.db.QueryRow(`SELECT variables_said FROM terminal_sessions WHERE id=? AND user_id=? AND EXISTS(SELECT 1 FROM users WHERE id=? AND disabled_at=0 AND role<>'viewer')`, sessionID, uid, uid).Scan(&text)
+	// Keep the request snapshot private until a receipt or reconciliation confirms
+	// the start. A later loss of a confirmed session preserves its history.
+	err := s.db.QueryRow(`SELECT CASE WHEN EXISTS (
+		SELECT 1 FROM terminal_operations o WHERE o.session_id=t.id AND o.user_id=t.user_id
+		AND o.agent_id=t.agent_id AND o.kind='create' AND o.state='succeeded'
+	) THEN t.variables_said ELSE '' END FROM terminal_sessions t
+	WHERE t.id=? AND t.user_id=? AND EXISTS(SELECT 1 FROM users WHERE id=? AND disabled_at=0 AND role<>'viewer')`, sessionID, uid, uid).Scan(&text)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrRemoteNotFound
 	}

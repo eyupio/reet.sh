@@ -12,6 +12,7 @@ const machineNew = { ...machineLegacy, capabilities: { ...machineLegacy.capabili
 const machine = machineLegacy
 const machines = [machineLegacy]
 let row = { ...original }, next = null, failure = null, holdCreate = null
+let variables = null
 let reattachMode = 'ok', reattachHold = null
 const requests = []
 const reattachCalls = []
@@ -23,13 +24,14 @@ const browser = await chromium.launch({ headless: true, executablePath: process.
 const { context, page, errors } = await openWorkspace(browser, {
   width: 1360, height: 900, terminalStatus: active, terminalMachines: machines,
   routes: {
+    [`/api/v2/terminal/sessions/${S}/variables`]: () => ({ json: { variables } }),
     [`/api/v2/terminal/sessions/${S}/reattach`]: async req => {
       reattachCalls.push(req.method())
       reattachBodies.push(req.postData())
       if (reattachHold) await reattachHold
       // A plugin folder: refused unless the request confirms trust, as the machine does.
       if (reattachMode === 'trust-required' && req.postData() !== '{"trust":true}') return { status: 409, json: { error: TRUST_SENTENCE, code: 'chat_reattach_trust', detail: TRUST_DETAIL } }
-      if (reattachMode === 'fail-once') { reattachMode = 'ok'; return { status: 502, json: { error: 'The machine could not reattach this conversation.', code: 'chat_reattach_failed' } } }
+      if (reattachMode === 'fail-once') { variables = null; reattachMode = 'ok'; return { status: 502, json: { error: 'The machine could not reattach this conversation.', code: 'chat_reattach_failed' } } }
       // A refusal object is answered on every call.
       if (typeof reattachMode === 'object') return reattachMode
       row = { ...row, state: 'running' }
@@ -240,6 +242,24 @@ try {
     await expect(rowLabel).toContainText('Reconnecting')
     await headerContinue(false)
     held.release(); await expect(prompt).toBeEnabled() }
+
+  // A refused reconnect can clear the recorded names without changing the lost state.
+  {
+    reset(); reattachMode = 'fail-once'
+    variables = { project: 'site', names: ['CI_TOKEN'] }
+    const held = gate(); reattachHold = held.held
+    await page.goto(`${base}/sessions?agent=${A}&session=${S}`)
+    await expect(reconnecting).toBeVisible()
+    await headerContinue(false)
+    const details = page.getByRole('button', { name: 'Session details panel', exact: true })
+    if (await details.getAttribute('aria-expanded') !== 'true') await details.click()
+    const given = page.locator('[data-given]')
+    await expect(given).toContainText('CI_TOKEN')
+    held.release()
+    await expect(note).toContainText('The machine could not reattach this conversation.')
+    await expect(given).toHaveCount(0)
+    await details.click()
+  }
 
   // 3. Failure then retry: no automatic second call; Try again sends exactly one more.
   reset(); reattachMode = 'fail-once'

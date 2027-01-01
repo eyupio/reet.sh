@@ -212,3 +212,13 @@ test('requests in their final ten minutes lead, earliest deadline first, then ol
   const { entries } = run([ask('old', 11, 40), ask('edge', 10, 5), ask('soon', 2, 1), ask('elapsed', -1, 30)], [], [])
   assert.deepEqual(entries.map(e => e.id), ['session:soon', 'session:edge', 'session:old', 'session:elapsed'])
 })
+
+test('a question folded into a Factory decision keeps its deadline and leads the queue once', () => {
+  const record = outcome('o1', [piece('k', { conversationId: 'c1', sessionId: 's1' })])
+  const goal = goalRow('c1', { session: { id: 's1', agentId: 'a1', title: 'Pipe', state: 'running' } }, { sessionId: 's1', waitingOnWorker: true })
+  const ask = (id, minutes) => waitingOn(id, { pendingQuestion: { questionId: id, message: 'Go?', closesAt: NOW + minutes * MIN } })
+  const { entries } = run([ask('later', 3), ask('s1', 1)], [record], [goal])
+  assert.deepEqual(entries.map(e => e.id), ['o1.k', 'session:later'])
+  assert.equal(entries[0].item.kind, 'decision')
+  assert.equal(entries[0].question.closesAt, NOW + MIN)
+})

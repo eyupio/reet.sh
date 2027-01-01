@@ -9,7 +9,7 @@ import type { ProjectWork } from '../terminal/api'
 export type GoalNeed = { id: string; sessionId: string; title: string; where: string; href: string; reason: string; since: number; evidence?: string; chip?: string }
 
 export type WaitingEntry =
-  | { source: 'factory'; id: string; since: number; item: FactoryItem; approval?: NeedCard['approval'] }
+  | { source: 'factory'; id: string; since: number; item: FactoryItem; approval?: NeedCard['approval']; question?: NeedCard['question'] }
   | { source: 'session'; id: string; since: number; card: NeedCard }
   | { source: 'gaffer'; id: string; since: number; goal: GoalNeed }
   // Skills New on a machine, all in one entry: how many, where, and the Skills page's review of them.
@@ -34,8 +34,13 @@ export function homeWaiting(items: FactoryItem[], cards: NeedCard[], goals: Goal
   const pipelineSessions = new Set(items.map(item => item.sessionId).filter(Boolean))
   // Only a card that is in the list can speak for its goal: a finished session's card is not.
   const carded = new Set(cards.filter(card => card.kind !== 'finished').map(card => card.sessionId))
+  const questions = new Map(cards.filter(card => card.kind !== 'finished' && card.question && !card.approval && shownByItem(card))
+    .map(card => [card.sessionId, card.question]))
   const entries: WaitingEntry[] = [
-    ...waiting.map((item): WaitingEntry => ({ source: 'factory', id: item.id, since: item.since, item })),
+    ...waiting.map((item): WaitingEntry => {
+      const question = questions.get(item.sessionId)
+      return { source: 'factory', id: item.id, since: item.since, item, ...(question && answers(item) ? { question } : {}) }
+    }),
     ...cards.filter(card => card.kind !== 'finished' && !shownByItem(card)).map((card): WaitingEntry => ({ source: 'session', id: `session:${card.sessionId}`, since: card.at, card })),
     ...goals.filter(goal => !carded.has(goal.sessionId) && !pipelineSessions.has(goal.sessionId)).map((goal): WaitingEntry => ({ source: 'gaffer', id: `gaffer:${goal.id}`, since: goal.since, goal })),
   ]
@@ -58,7 +63,7 @@ const WORDS: Record<Label, [string, string]> = {
 
 // Compare only actionable deadlines. An approval takes precedence over a queued question.
 export function urgentDeadline(entry: WaitingEntry, now: number): number | undefined {
-  const request = entry.source === 'factory' ? entry.approval
+  const request = entry.source === 'factory' ? entry.approval ?? entry.question
     : entry.source === 'session' ? entry.card.approval ?? entry.card.question : undefined
   const end = request?.closesAt ?? (entry.source === 'session' ? entry.card.answerUntil : undefined)
   return end && end > now && end - now <= 10 * 60_000 ? end : undefined

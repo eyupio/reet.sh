@@ -997,6 +997,13 @@ func (s *server) folderProjectDelete(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.event(uid, eventSource(r), "project-remove", "", detail)
+	if held, err := s.variableHolders(uid, p.ID); err != nil {
+		log.Printf("folder projects: could not read what holds a removed project's variables: %v", err)
+		message += " reet could not read which sessions and microVMs may still hold its variables."
+	} else if len(held) > 0 {
+		answer["heldBy"] = held
+		message += variablesStillHeld(held)
+	}
 	answer["message"] = message
 	writeJSON(w, http.StatusOK, answer)
 }

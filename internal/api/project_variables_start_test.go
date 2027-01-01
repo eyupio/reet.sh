@@ -134,6 +134,47 @@ func TestTheVariablesPageNamesTheSessionsThatHoldAnOldValue(t *testing.T) {
 	}
 }
 
+// No page is left to list what still runs with the values of a project that is removed, so the answer names it.
+func TestRemovingAProjectNamesWhatStillHoldsItsVariables(t *testing.T) {
+	remove := func(f *varsMachine) (map[string]any, string) {
+		t.Helper()
+		code, out, raw := f.do(t, "DELETE", "/api/v2/folder-projects/"+f.project.ID, "")
+		if code != 200 {
+			t.Fatal(code, raw)
+		}
+		return out, raw
+	}
+	f := varsStartFixture(t)
+	f.put(t, "OWTON_TOKEN")
+	for _, title := range []string{"First", "Second"} {
+		if code, _, raw := f.start(t, title, "claude"); code != 200 {
+			t.Fatal(raw)
+		}
+	}
+	out, raw := remove(f)
+	if said := fmt.Sprint(out["message"]); len(out["heldBy"].([]any)) != 2 || !strings.Contains(said, "Sessions that still run with its variables, until you end them: First, Second.") || strings.Contains(said, "may still hold") || strings.Contains(raw, varMarker) {
+		t.Error(raw)
+	}
+
+	// With nothing that holds one, nothing is said.
+	f = varsStartFixture(t)
+	if code, _, raw := f.start(t, "First", "claude"); code != 200 {
+		t.Fatal(raw)
+	}
+	if out, raw := remove(f); out["heldBy"] != nil || strings.Contains(raw, "variables") {
+		t.Error("none", raw)
+	}
+
+	b, vm, p, source := keptWithVars(t, givesVars)
+	if said := wakes["a session continued on it"](t, b, vm, p); said != "" {
+		t.Fatal(said)
+	}
+	out, raw = remove(&varsMachine{browseAPI: b, project: source})
+	if want := `[map[id:` + vm.ID + ` kind:vm name:vm-1]]`; fmt.Sprint(out["heldBy"]) != want || !strings.Contains(raw, "reet microVMs that may still hold them, until you stop them: vm-1.") {
+		t.Error("a microVM", raw)
+	}
+}
+
 // A chat, its switch to the agent's terminal and its reconnect each name the variables, and say why where they cannot.
 func TestAChatIsStartedAgainWithItsProjectsVariables(t *testing.T) {
 	f := varsFixture(t)

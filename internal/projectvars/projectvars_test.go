@@ -401,6 +401,24 @@ func TestEveryRefusedName(t *testing.T) {
 	}
 }
 
+// The page says why as a name is typed, from these alone, so they must refuse what CheckName does.
+func TestRefusedIsWhatCheckNameRefuses(t *testing.T) {
+	names, starts := Refused()
+	if len(names) < 40 || len(starts) < 10 {
+		t.Fatalf("%d names and %d starts", len(names), len(starts))
+	}
+	for name, why := range names {
+		if err := CheckName(name); err == nil || err.Error() != "A project cannot set "+name+": "+why+"." {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	for start, why := range starts {
+		if err := CheckName(start + "X"); err == nil || err.Error() != "A project cannot set "+start+"X: "+why+"." {
+			t.Errorf("%s: %v", start, err)
+		}
+	}
+}
+
 // Each is one that an agent reet starts reads to choose its account, provider or settings.
 func TestAProjectCannotSetWhatAnAgentRuns(t *testing.T) {
 	for _, name := range strings.Fields(`OPENCODE_CONFIG OPENCODE_PERMISSION CLINE_API_KEY CLINE_DIR CLINEPASS_API_KEY CODEX_API_KEY

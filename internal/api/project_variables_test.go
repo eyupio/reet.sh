@@ -247,6 +247,11 @@ func TestSavingAProjectVariableKeepsItsNameAndNeverItsValue(t *testing.T) {
 	if code != 200 || out["state"] != "ready" || out["reason"] != "" || len(out["heldBy"].([]any)) != 0 {
 		t.Fatal(code, raw)
 	}
+	// What the page says of a name as it is typed, and when it is full, comes from here.
+	refused := out["refused"].(map[string]any)
+	if refused["names"].(map[string]any)["GH_TOKEN"] == nil || refused["starts"].(map[string]any)["GIT_"] == nil || out["most"] != float64(terminalproto.MaxProjectVars) {
+		t.Error("the rules", raw)
+	}
 	listed := out["variables"].([]any)[0].(map[string]any)
 	if at := int64(listed["setAt"].(float64)); at < before || at > time.Now().UnixMilli() {
 		t.Error("setAt", at)

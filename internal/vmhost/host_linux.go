@@ -68,9 +68,11 @@ func (h *Host) VarsOf(name string) (project, varNames string, handed bool, err e
 	return r.Project, r.VarNames, r.VarsHanded, nil
 }
 
-// noteVarsHanded records that the guest of this run has its project's variables.
-func (h *Host) noteVarsHanded(run record) error {
-	unlock, err := h.lock()
+// noteVarsHanded records that the guest of this run has its project's variables. Destroying another VM can hold the lock for
+// longer than lockWait, and a hand-over that is not recorded ends the VM, so it waits for as long as ctx lasts: whoever
+// serves a VM bounds that (vmSignInWait in internal/scan).
+func (h *Host) noteVarsHanded(ctx context.Context, run record) error {
+	unlock, err := h.lockUntil(ctx)
 	if err != nil {
 		return err
 	}
@@ -337,14 +339,24 @@ func virtualGiB(path string) int {
 	return int((binary.BigEndian.Uint64(header[24:]) + 1<<30 - 1) >> 30)
 }
 
+// lockWait bounds a wait for the VMs' lock. Tests replace it.
+var lockWait = 15 * time.Second
+
 // lock keeps two starts from both taking the last place, or the same name.
 func (h *Host) lock() (func(), error) {
-	for end := time.Now().Add(15 * time.Second); ; time.Sleep(100 * time.Millisecond) {
+	ctx, cancel := context.WithTimeout(context.Background(), lockWait)
+	defer cancel()
+	return h.lockUntil(ctx)
+}
+
+// lockUntil is lock with a wait that ends with ctx.
+func (h *Host) lockUntil(ctx context.Context) (func(), error) {
+	for ; ; time.Sleep(100 * time.Millisecond) {
 		f, err := filelock.Acquire(filepath.Join(h.Dir, ".lock"))
 		if err == nil {
 			return func() { f.Close() }, nil
 		}
-		if !errors.Is(err, filelock.ErrLocked) || time.Now().After(end) {
+		if !errors.Is(err, filelock.ErrLocked) || ctx.Err() != nil {
 			return nil, errors.New("this machine is busy with another VM. Try again in a moment.")
 		}
 	}
@@ -885,12 +897,12 @@ func (h *Host) place(name string) (string, error) {
 }
 
 // find gives the record of the VM called name. It waits for a start that is
-// under way, so a VM that is still being made is found and not missed.
-func (h *Host) find(name string) (record, error) {
+// under way, until ctx ends, so a VM that is still being made is found and not missed.
+func (h *Host) find(ctx context.Context, name string) (record, error) {
 	if _, err := h.place(name); err != nil {
 		return record{}, err
 	}
-	unlock, err := h.lock()
+	unlock, err := h.lockUntil(ctx)
 	if err != nil {
 		return record{}, err
 	}
@@ -912,7 +924,7 @@ func (h *Host) GiveSignIns(ctx context.Context, name string, values map[string]s
 // once its guest says it has its sign-ins. The socket is in the VM's private
 // directory, so only this user reaches it.
 func (h *Host) Serve(ctx context.Context, name string, values map[string]string, enrol func() (Enrolment, error)) (Served, error) {
-	r, err := h.find(name)
+	r, err := h.find(ctx, name)
 	if err != nil {
 		return Served{}, err
 	}
@@ -929,7 +941,7 @@ func (h *Host) Serve(ctx context.Context, name string, values map[string]string,
 				// The guest has its folder before it asks for anything, so the copy of it here only takes room.
 				keepManifest(filepath.Join(h.Dir, name, "in.tar"))
 				if r.VarNames != "" {
-					err = h.noteVarsHanded(r)
+					err = h.noteVarsHanded(ctx, r)
 				}
 			}
 			return served, err
@@ -1040,7 +1052,9 @@ func (h *Host) stop(r record, grace time.Duration) error {
 // itself down; after that, or with no grace, QEMU is ended as a power cut
 // would end it. Stopping a VM that is not running is not an error.
 func (h *Host) Stop(name string, grace time.Duration) error {
-	r, err := h.find(name)
+	ctx, cancel := context.WithTimeout(context.Background(), lockWait)
+	defer cancel()
+	r, err := h.find(ctx, name)
 	if err != nil {
 		return err
 	}

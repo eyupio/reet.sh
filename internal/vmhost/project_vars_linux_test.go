@@ -10,6 +10,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/eyupio/reet.sh/internal/filelock"
 )
 
 const varsProjectA, varsProjectB = "project-00000000a", "project-00000000b"
@@ -249,4 +251,50 @@ func TestAVMIsGivenItsVarsOnceItsGuestHasThem(t *testing.T) {
 	start(true, guest(func(conn net.Conn) { _, _ = takeSignIns(context.Background(), conn) }))
 	// Given at the last start is not given at this one.
 	start(false, guest(func(net.Conn) {}))
+}
+
+// Ending another VM can hold the machine's VMs for longer than a start waits for its turn. A guest that has its variables is
+// not shut down for that: the wait ends with what asked for it.
+func TestAHandOverWaitsForTheVMsLockUntilItsCallerGivesUp(t *testing.T) {
+	h, _ := standIns(t)
+	if _, err := h.StartWith("a", withVars(h, varsProjectA, "TOKEN")); err != nil {
+		t.Fatal(err)
+	}
+	run, err := h.read("a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ordinary := lockWait
+	t.Cleanup(func() { lockWait = ordinary })
+	lockWait = 0 // any other caller is refused at once
+	held, err := filelock.Acquire(filepath.Join(h.Dir, ".lock"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.lock(); err == nil {
+		t.Fatal("the lock was not held")
+	}
+	time.AfterFunc(300*time.Millisecond, func() { held.Close() })
+	if _, err := h.find(t.Context(), "a"); err != nil { // as a hand-over begins
+		t.Error(err)
+	}
+	if held, err = filelock.Acquire(filepath.Join(h.Dir, ".lock")); err != nil {
+		t.Fatal(err)
+	}
+	time.AfterFunc(300*time.Millisecond, func() { held.Close() })
+	if err := h.noteVarsHanded(t.Context(), run); err != nil {
+		t.Error(err)
+	}
+	if _, _, handed, err := h.VarsOf("a"); err != nil || !handed {
+		t.Errorf("not on record as handed: %v", err)
+	}
+	if held, err = filelock.Acquire(filepath.Join(h.Dir, ".lock")); err != nil {
+		t.Fatal(err)
+	}
+	defer held.Close()
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if err := h.noteVarsHanded(ctx, run); err == nil {
+		t.Error("it did not end with its caller")
+	}
 }

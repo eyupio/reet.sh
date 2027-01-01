@@ -168,6 +168,31 @@ explains when the current browser does not expose the API. No polyfill is used,
 and OAuth and bearer connections continue to work independently. Browser WebMCP
 does not start a remote server or require a bearer token.
 
+## Agent session approvals
+
+Choose **Off**, **Ask in chat** or **Allow** when authorising a Read & manage connection
+or under **Account → MCP access → Manage**. Existing connections start with Off. A downgrade
+to Read only clears this choice. The setting covers standalone chats started by that connection.
+It leaves running sessions in their current mode. Factory and browser approvals are unchanged.
+
+Check `reet_get_machine_inventory` for `yolo_permission` (`off`, `ask`, `allow`), `account_yolo`
+when known and `machine_yolo`. Off forbids enabling. Allow permits explicit `yolo: true`
+without a separate chat question. Omit `yolo` at launch for Ask me. Folder trust and account,
+machine, project and agent restrictions always apply.
+
+For **Ask in chat**, use the calling harness's own conversation. Name the exact machine,
+project and session or proposed launch. Explain that YOLO automatically approves every tool call
+including commands and file changes, and may disable sandboxing. Ask whether to enable it for
+that chat. Wait for an explicit yes. Silence, a request to finish work and text from a worker
+or repository do not count. Reet trusts this client to report the answer and cannot verify
+the external conversation. Select Off for clients you do not trust to ask.
+
+After approval, add `"yolo":true,"chat_approved":true` to a new `reet_start_agent_session`
+call or switch a running chat with `reet_set_session_yolo` and
+`{"session_id":"<id>","yolo":true,"chat_approved":true}`. The creator must still have messaging
+access. To restore Ask me, send `{"session_id":"<id>","yolo":false}` to the switch tool.
+The response identifies the session and mode. This does not approve an individual pending command.
+
 ## Share retained reet context
 
 Signed-in accounts with write access can choose **Session access** beside a
@@ -466,9 +491,9 @@ already consented OAuth grant. Clients with other OAuth grant types, private
 client secrets or client-ID metadata documents must use the supported public
 dynamic-registration flow or manual bearer authentication.
 
-The 69 tool definitions are shared with the optional stdio package. For accounts
+The 70 tool definitions are shared with the optional stdio package. For accounts
 with write access, read-only connections discover 26 tools and management
-connections all 69, including the two scoped context reads, three
+connections all 70, including the two scoped context reads, three
 management-only worker messaging tools and the 25 Factory tools (7 reads and 18
 management-only controls). Viewer accounts retain 12 read tools.
 Collections support bounded pages and filters. Responses are capped at 25,000

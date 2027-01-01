@@ -66,6 +66,9 @@ const mcpServerInstructions = "reet.sh gives you this account’s skill library,
 func mcpToolsFor(access mcpAccess) []*mcp.Tool {
 	out := make([]*mcp.Tool, 0, len(mcpToolDefinitions))
 	for _, tool := range mcpToolDefinitions {
+		if tool.Name == sessionYoloTool && access.inApp() {
+			continue
+		}
 		if access.Connection.Kind == store.MCPSessionKind && !mcpSessionTool(tool.Name) {
 			continue
 		}
@@ -80,6 +83,9 @@ func mcpToolsFor(access mcpAccess) []*mcp.Tool {
 		}
 		if !access.canWrite() && !tool.Annotations.ReadOnlyHint {
 			continue
+		}
+		if tool.Name == startAgentSessionTool && access.inApp() {
+			tool = withoutMCPYolo(tool)
 		}
 		out = append(out, tool)
 	}
@@ -612,6 +618,9 @@ func (s *server) executeMCP(ctx context.Context, api http.Handler, access mcpAcc
 	}
 	if mcpFactoryTool(name) {
 		return s.executeMCPFactory(ctx, access, name, args)
+	}
+	if name == sessionYoloTool {
+		return s.setMCPSessionYolo(ctx, access, args)
 	}
 	if name == startAgentSessionTool {
 		return s.executeMCPStartSession(ctx, access, args)

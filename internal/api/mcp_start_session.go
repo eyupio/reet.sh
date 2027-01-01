@@ -39,7 +39,7 @@ func (s *server) executeMCPStartSession(ctx context.Context, access mcpAccess, a
 		fromTurn = rid != ""
 	}
 	st, err := s.startAgentSession(access.User.ID, sessionStartInput{
-		FromTurn: fromTurn, MCPConnectionID: access.Connection.ID,
+		FromTurn: fromTurn, MCPConnectionID: access.Connection.ID, MCPYolo: args["yolo"] == true, ChatApproved: args["chat_approved"] == true,
 		RequestID: rid, Machine: str("machine"), ProjectID: str("project_id"), Folder: str("folder"), Repo: str("repo"),
 		Tool: str("agent"), Model: str("model"), Effort: str("effort"), Prompt: str("prompt"), Where: str("where"), From: str("from"), ReadOnly: readOnly,
 		By: map[bool]string{true: "gaffer", false: "mcp"}[access.inApp()],

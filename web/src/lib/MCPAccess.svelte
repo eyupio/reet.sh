@@ -1,4 +1,7 @@
 <script lang="ts">
+  import YoloPermission from './MCPYoloPermission.svelte'
+  import type { MCPYoloPermission } from './api'
+  let yoloPermission = $state<MCPYoloPermission>('off')
   import { formatWhen } from './time'
   import Skeleton from './Skeleton.svelte'
   import SessionAccess from './SessionAccess.svelte'
@@ -24,6 +27,7 @@
   let freshName = $state('')
   let editing = $state<number | null>(null)
   let editName = $state('')
+  let editYolo = $state<MCPYoloPermission>('off')
   let editScope = $state<'read' | 'write'>('read')
   let renewDays = $state(0)
   let confirmation = $state<{ title: string; body: string; label: string; run: () => Promise<void> } | null>(null)
@@ -74,12 +78,12 @@
     e.preventDefault()
     await act(async () => {
       fresh = ''
-      const result = await createMCPConnection(name.trim(), scope, days)
-      fresh = result.token; freshName = result.connection.name
+      const result = await createMCPConnection(name.trim(), scope, days, scope === 'write' ? yoloPermission : 'off')
+      yoloPermission = 'off'; fresh = result.token; freshName = result.connection.name
     }, 'Connection created. Copy its token below.')
   }
   function edit(connection: MCPConnection) {
-    editing = connection.id; editName = connection.name; editScope = access?.canWrite ? connection.scope : 'read'; renewDays = 0
+    editYolo = connection.yoloPermission ?? 'off'; editing = connection.id; editName = connection.name; editScope = access?.canWrite ? connection.scope : 'read'; renewDays = 0
   }
   function status(connection: MCPConnection): string {
     if (connection.expiresAt <= Date.now()) return 'Expired'
@@ -117,7 +121,7 @@
   async function saveEdit(e: SubmitEvent, connection: MCPConnection) {
     e.preventDefault()
     await act(async () => {
-      await updateMCPConnection(connection.id, { name: editName.trim(), scope: editScope, ...(renewDays ? { expiresInDays: renewDays } : {}) })
+      await updateMCPConnection(connection.id, { name: editName.trim(), scope: editScope, yoloPermission: editScope === 'write' ? editYolo : 'off', ...(renewDays ? { expiresInDays: renewDays } : {}) })
       editing = null
     }, 'Connection updated.')
   }
@@ -131,7 +135,7 @@
     confirmation = {
       title: `Replace the token for ${connection.name}?`,
       body: 'Its current token will stop working immediately. Copy the replacement into your client to reconnect. Permissions and expiry stay the same.', label: 'Replace token',
-      run: async () => { fresh = ''; const result = await rotateMCPConnection(connection.id); fresh = result.token; freshName = connection.name },
+      run: async () => { fresh = ''; const result = await rotateMCPConnection(connection.id); yoloPermission = 'off'; fresh = result.token; freshName = connection.name },
     }
   }
   function revoke(connection?: MCPConnection) {
@@ -223,6 +227,7 @@
                   <label>Name<input bind:value={editName} required maxlength="100" autocomplete="off" /></label>
                   <label>Permission<select aria-label="Connection permission" bind:value={editScope}><option value="read">Read only</option>{#if access.canWrite && (connection.kind === 'bearer' || connection.scope === 'write')}<option value="write">Read & manage</option>{/if}</select></label>
                   {#if connection.kind === 'bearer'}<label>Expiry<select bind:value={renewDays}><option value={0}>Keep current expiry</option><option value={30}>30 days from today</option><option value={90}>90 days from today</option></select></label>{/if}
+                  {#if editScope === 'write'}<div class="wide"><YoloPermission label="Connection YOLO permission" bind:value={editYolo} /></div>{/if}
                   {#if editScope === 'write'}<p class="hint wide">Read & manage lets this connection start agent sessions, read their messages and send follow-ups. Use Session access to change sharing or include other sessions.</p>{:else if connection.scope === 'write'}<p class="hint wide">Switching to Read only removes automatic session access.</p>{/if}
                   {#if connection.kind === 'oauth'}<p class="hint wide">To request broader OAuth permissions or renew an expired sign-in, reconnect from your AI client.</p>{/if}
                   <div class="actions wide"><button type="submit" class="btn primary" disabled={busy}>Save changes</button><button type="button" class="btn quiet" onclick={() => editing = null}>Cancel</button></div>
@@ -272,7 +277,7 @@
 
     <details class="panel manual"><summary>Manual connection with a bearer token</summary><p class="muted">For clients that ask for an Authorization header instead of OAuth. Give each client its own token.</p>
       {#if scope === 'write'}<p class="hint">Read & manage lets this connection start agent sessions, read their messages and send follow-ups. Use Session access to change sharing or include other sessions.</p>{/if}
-      <form onsubmit={create}><div class="fields"><label>Connection name<input bind:value={name} required maxlength="100" autocomplete="off" /></label><label>Permission<select aria-label="Manual connection permission" bind:value={scope}><option value="read">Read only</option>{#if access.canWrite}<option value="write">Read & manage</option>{/if}</select></label><label>Expires in<select bind:value={days}><option value={7}>7 days</option><option value={30}>30 days</option><option value={90}>90 days</option><option value={365}>1 year</option></select></label></div><div class="actions"><button type="submit" class="btn primary" disabled={busy || !access.enabled} aria-busy={busy}>{busy ? 'Saving…' : 'Create bearer token'}</button></div></form>
+      <form onsubmit={create}><div class="fields"><label>Connection name<input bind:value={name} required maxlength="100" autocomplete="off" /></label><label>Permission<select aria-label="Manual connection permission" bind:value={scope}><option value="read">Read only</option>{#if access.canWrite}<option value="write">Read & manage</option>{/if}</select></label><label>Expires in<select bind:value={days}><option value={7}>7 days</option><option value={30}>30 days</option><option value={90}>90 days</option><option value={365}>1 year</option></select></label></div>{#if scope === 'write'}<YoloPermission label="Bearer token YOLO permission" bind:value={yoloPermission} />{/if}<div class="actions"><button type="submit" class="btn primary" disabled={busy || !access.enabled} aria-busy={busy}>{busy ? 'Saving…' : 'Create bearer token'}</button></div></form>
       {#if !access.enabled}<p class="hint">Enable access above to create a manual connection.</p>{/if}
     </details>
     {#if fresh}<section class="fresh" aria-label="New bearer token" role="status"><div class="rowhead"><h3>{freshName} · token ready</h3><button type="button" class="btn quiet" onclick={() => fresh = ''}>Dismiss</button></div><p>Copy this token now. It is shown only once.</p><div class="endpoint"><code>{fresh}</code><CopyButton text={fresh} label="Copy token" /></div><p class="hint">Use <code>Authorization: Bearer YOUR_TOKEN</code> with the MCP URL above. Replacing this token invalidates the previous one immediately.</p></section>{/if}

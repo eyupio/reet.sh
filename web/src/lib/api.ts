@@ -111,7 +111,8 @@ export type AuthStatus = {
 }
 export type APIToken = { id: number; name: string; createdAt: number; lastUsedAt?: number }
 export type OperatorToken = { id: number; name: string; createdAt: number; expiresAt?: number; lastUsedAt?: number }
-export type MCPConnection = { id: number; name: string; scope: 'read' | 'write'; enabled: boolean; kind: 'bearer' | 'oauth'; createdAt: number; expiresAt: number; lastUsedAt: number; lastClient: string; approveMerges: boolean; /** reet_start_outcome may apply the crew a work order names, and reet_set_pipeline_stage may change a stage's agent, within what the project's machine can run, and reet_choose_stage_skill may choose a stage's skills. */ chooseCrew: boolean; factoryDecisions: boolean; controlFactory: boolean; stopWorkers: boolean }
+export type MCPYoloPermission = 'off' | 'ask' | 'allow'
+export type MCPConnection = { yoloPermission?: MCPYoloPermission; id: number; name: string; scope: 'read' | 'write'; enabled: boolean; kind: 'bearer' | 'oauth'; createdAt: number; expiresAt: number; lastUsedAt: number; lastClient: string; approveMerges: boolean; /** reet_start_outcome may apply the crew a work order names, and reet_set_pipeline_stage may change a stage's agent, within what the project's machine can run, and reet_choose_stage_skill may choose a stage's skills. */ chooseCrew: boolean; factoryDecisions: boolean; controlFactory: boolean; stopWorkers: boolean }
 /** What every management connection of the account may do in the Factory. */
 export type FactoryAccess = { approveMerges: boolean; chooseCrew: boolean; factoryDecisions: boolean; controlFactory: boolean; stopWorkers: boolean }
 export type MCPAccess = { factory: FactoryAccess; enabled: boolean; browserEnabled: boolean; browserScope: 'read' | 'write'; canWrite: boolean; endpoint: string; connections: MCPConnection[] }
@@ -914,10 +915,10 @@ export async function getMCPAccess(): Promise<MCPAccess> {
 export async function saveMCPAccess(settings: Partial<Pick<MCPAccess, 'enabled' | 'browserEnabled' | 'browserScope' | 'factory'>>): Promise<MCPAccess> {
   return (await req('/api/v2/mcp', { method: 'PATCH', body: json(settings) })).json()
 }
-export async function createMCPConnection(name: string, scope: string, expiresInDays: number): Promise<{ connection: MCPConnection; token: string }> {
-  return (await req('/api/v2/mcp/connections', { method: 'POST', body: json({ name, scope, expiresInDays }) })).json()
+export async function createMCPConnection(name: string, scope: string, expiresInDays: number, yoloPermission: MCPYoloPermission = 'off'): Promise<{ connection: MCPConnection; token: string }> {
+  return (await req('/api/v2/mcp/connections', { method: 'POST', body: json({ name, scope, expiresInDays, yoloPermission }) })).json()
 }
-export async function updateMCPConnection(id: number, data: { name?: string; scope?: string; enabled?: boolean; expiresInDays?: number }): Promise<MCPAccess> {
+export async function updateMCPConnection(id: number, data: { yoloPermission?: MCPYoloPermission; name?: string; scope?: string; enabled?: boolean; expiresInDays?: number }): Promise<MCPAccess> {
   return (await req(`/api/v2/mcp/connections/${id}`, { method: 'PATCH', body: json(data) })).json()
 }
 export async function rotateMCPConnection(id: number): Promise<{ connection: MCPConnection; token: string }> {
@@ -934,8 +935,8 @@ export async function revokeMCPConnection(id?: number): Promise<void> {
 export async function getMCPConsent(query: string): Promise<MCPConsent> {
   return (await req(`/api/v2/mcp/authorization?${query}`)).json()
 }
-export async function answerMCPConsent(query: string, approve: boolean, scope: string): Promise<{ redirect: string }> {
-  return (await req('/api/v2/mcp/authorization', { method: 'POST', body: json({ query, approve, scope }) })).json()
+export async function answerMCPConsent(query: string, approve: boolean, scope: string, yoloPermission: MCPYoloPermission = 'off'): Promise<{ redirect: string }> {
+  return (await req('/api/v2/mcp/authorization', { method: 'POST', body: json({ query, approve, scope, yoloPermission }) })).json()
 }
 export async function getBrowserMCPTools(): Promise<{ tools: MCPTool[] }> {
   return (await req('/api/v2/mcp/browser/tools')).json()

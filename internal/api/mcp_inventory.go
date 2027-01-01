@@ -68,7 +68,7 @@ func (s *server) machineInventory(ctx context.Context, access mcpAccess, args ma
 		}
 	}
 	now := time.Now()
-	out := map[string]any{"machine": id, "balance_below": below, "accounts_state": state, "accounts_checked_at": kept.CheckedAt}
+	out := map[string]any{"yolo_permission": cmp.Or(access.Connection.YoloPermission, "off"), "machine_yolo": caps.Yolo, "machine": id, "balance_below": below, "accounts_state": state, "accounts_checked_at": kept.CheckedAt}
 	agents := []any{}
 	for _, tool := range terminalproto.LaunchTools() {
 		chat, chatOK := caps.ChatAgent(tool)
@@ -152,5 +152,8 @@ func (s *server) machineInventory(ctx context.Context, access mcpAccess, args ma
 		plans = append(plans, map[string]any{"tool": a.Tool, "plan": a.Plan, "state": a.State, "limits_state": a.LimitsState, "read_at": a.LimitsAt, "windows": windows})
 	}
 	out["plans"] = plans
+	if setting, err := s.yoloSetting(); err == nil {
+		out["account_yolo"] = setting.Allowed
+	}
 	return out, nil
 }

@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"maps"
 	"net/url"
 	"slices"
 	"strings"
@@ -18,6 +19,17 @@ import (
 
 const startAgentSessionTool = "reet_start_agent_session"
 
+// Only external MCP connections may request YOLO at launch.
+func withoutMCPYolo(tool *mcp.Tool) *mcp.Tool {
+	clone, schema := *tool, *tool.InputSchema.(*jsonschema.Schema)
+	schema.Properties = maps.Clone(schema.Properties)
+	delete(schema.Properties, "yolo")
+	delete(schema.Properties, "chat_approved")
+	clone.InputSchema = &schema
+	clone.Description, _, _ = strings.Cut(tool.Description, " Check yolo_permission")
+	return &clone
+}
+
 // gafferToolDefinitions is every tool Gaffer could be given: reet's MCP tools. A start's request_id is optional for
 // Gaffer, which the server gives one (executeMCP); the answer carries it.
 func gafferToolDefinitions() []*mcp.Tool {
@@ -26,10 +38,10 @@ func gafferToolDefinitions() []*mcp.Tool {
 		if tool.Name != startAgentSessionTool {
 			continue
 		}
-		clone, schema := *tool, *tool.InputSchema.(*jsonschema.Schema)
+		clone := withoutMCPYolo(tool)
+		schema := clone.InputSchema.(*jsonschema.Schema)
 		schema.Required = slices.DeleteFunc(slices.Clone(schema.Required), func(v string) bool { return v == "request_id" })
-		clone.InputSchema = &schema
-		out[i] = &clone
+		out[i] = clone
 	}
 	return out
 }
@@ -58,7 +70,7 @@ var gafferStartSchema = func() *jsonschema.Resolved {
 // noEffort ends the request id of a create that is asked for once more, without the starred effort.
 const noEffort = "-no-effort"
 
-// createReviewedChat starts c on agentID, called host, as a reviewed chat with ordinary approvals: never YOLO, and
+// createReviewedChat starts c on agentID, called host, with the approval mode checked by the caller,
 // never past a folder-trust warning. It refuses, starting nothing, when the machine or its agent cannot take the chat,
 // and answers the session and where to find it. The server's own start (session_starts.go) is its caller, with the
 // start's request id: the machine is asked under it, so a create it already recorded is answered, not made again.
@@ -107,7 +119,7 @@ func (s *server) createReviewedChat(ctx context.Context, uid int64, agentID, hos
 		return nil, errors.New(host + " cannot start a " + tool + " chat. It can start: " + can + ". Nothing was started.")
 	}
 	create := c
-	create.Cols, create.Rows, create.Structured, create.Yolo, create.Trust = 100, 30, true, false, false
+	create.Cols, create.Rows, create.Structured, create.Trust = 100, 30, true, false
 	create.Title, create.TitleOrigin = terminalproto.ResolveTitle("", "", create.Tool, create.Prompt, create.Dir)
 	asked := create
 	plan := s.resolveSessionStart(startAsk{uid: uid, agentID: agentID, requestID: requestID, create: create, starred: true})
@@ -163,7 +175,7 @@ func (s *server) createReviewedChat(ctx context.Context, uid int64, agentID, hos
 	if started {
 		s.auditTerminalLaunch(uid, agentID, create, session)
 	}
-	out := map[string]any{"session": map[string]any{"id": session.ID, "agent_id": agentID, "title": session.Title, "machine": host, "agent": tool, "model": create.Model, "effort": create.Effort},
+	out := map[string]any{"session": map[string]any{"id": session.ID, "yolo": session.Yolo, "agent_id": agentID, "title": session.Title, "machine": host, "agent": tool, "model": create.Model, "effort": create.Effort},
 		"href": sessionHref(agentID, session.ID)}
 	if len(plan.Applied) > 0 {
 		out["applied"] = plan.Applied

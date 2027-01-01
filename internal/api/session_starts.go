@@ -26,6 +26,7 @@ import (
 // sessionStartInput is one start as it was asked for. Machine is the machine's id or name; at most one of ProjectID,
 // Folder and Repo names the code.
 type sessionStartInput struct {
+	MCPYolo, ChatApproved                                                    bool
 	MCPConnectionID                                                          int64 // authenticated creator only, never taken from a poll or tool arguments
 	RequestID, Machine, ProjectID, Folder, Repo, Tool, Model, Effort, Prompt string
 	Where                                                                    string // "vm", "machine", "" (the VM when vmChoiceFor offers it)
@@ -177,6 +178,11 @@ func (s *server) startAgentSession(uid int64, in sessionStartInput) (sessionStar
 		return answer(h)
 	case in.ReadOnly:
 		return refused("reet no longer holds that start. Ask again with a new request_id to start one.")
+	}
+	if in.MCPYolo {
+		if err := s.checkMCPYolo(uid, in.MCPConnectionID, "", true, in.ChatApproved); err != nil {
+			return refused(err.Error())
+		}
 	}
 	plan, sentence := s.planSessionStart(uid, in)
 	if sentence != "" {
@@ -364,7 +370,7 @@ func (s *server) planSessionStart(uid int64, in sessionStartInput) (sessionPlan,
 		choice.Only, rule = true, project.Name+" only lets agents work in a microVM"
 	}
 	plan := sessionPlan{agent: machine.ID, host: machine.Host, where: in.Where,
-		launch: terminalLaunch{AgentID: machine.ID, RequestID: in.RequestID, Tool: strings.ToLower(in.Tool), Model: in.Model, Effort: in.Effort, Prompt: in.Prompt, Structured: true}}
+		launch: terminalLaunch{Yolo: in.MCPYolo, AgentID: machine.ID, RequestID: in.RequestID, Tool: strings.ToLower(in.Tool), Model: in.Model, Effort: in.Effort, Prompt: in.Prompt, Structured: true}}
 	// A start that names no place runs in a VM, and one that cannot is refused, never moved onto the machine: that is
 	// asked for by name, so a session never runs on the machine itself without the person choosing it.
 	switch {
@@ -387,6 +393,11 @@ func (s *server) planSessionStart(uid int64, in sessionStartInput) (sessionPlan,
 		return no, machine.Host + " is offline. Try again when it's back."
 	}
 	if plan.where == "vm" {
+		if in.MCPYolo {
+			if err := terminalbroker.NoYoloStart(s.st.NoYoloVMSourceFor(uid, machine.ID, project.ID, owner+"/"+name)); err != nil {
+				return no, err.Error()
+			}
+		}
 		from := firstOf(in.From, choice.From)
 		if off := choice.Off[from]; off != "" {
 			return no, off
@@ -685,6 +696,12 @@ func (s *server) runSessionStart(uid int64, key, cloneID string, h heldStart) {
 		failed(createFailure{Sentence: sentenceShuttingDown})
 		return
 	}
+	if !fromBrowser && launch.Yolo {
+		if err := s.checkMCPYolo(uid, h.in.MCPConnectionID, "", true, h.in.ChatApproved); err != nil {
+			failed(createFailure{Sentence: err.Error()})
+			return
+		}
+	}
 	stages := 0
 	sent := launch // the create that its machine got last
 	var out startOutcome
@@ -781,10 +798,10 @@ func (s *server) browserSession(ctx context.Context, uid int64, host string, lau
 	return startOutcome{session: map[string]any{"id": session.ID, "agent_id": launch.AgentID, "title": session.Title, "machine": host, "agent": launch.Tool, "model": launch.Model, "effort": launch.Effort}}
 }
 
-// reviewedSession starts any other caller's session, as a chat that asks before it acts. again is createReviewedChat's.
+// reviewedSession starts any other caller's session, with the checked approval mode. again is createReviewedChat's.
 func (s *server) reviewedSession(ctx context.Context, uid int64, host string, launch terminalLaunch, inVM bool, again func(request string)) startOutcome {
 	out, err := s.createReviewedChat(ctx, uid, launch.AgentID, host, launch.RequestID,
-		terminalproto.Create{Tool: launch.Tool, Model: launch.Model, Effort: launch.Effort, Prompt: launch.Prompt, Dir: launch.Dir, ProjectID: launch.ProjectID}, again)
+		terminalproto.Create{Yolo: launch.Yolo, Tool: launch.Tool, Model: launch.Model, Effort: launch.Effort, Prompt: launch.Prompt, Dir: launch.Dir, ProjectID: launch.ProjectID}, again)
 	if err != nil {
 		sentence := err.Error()
 		if inVM {

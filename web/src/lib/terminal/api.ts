@@ -579,6 +579,14 @@ export type FolderProject = {
  * `note` can only be cleared (anything else is 422 `invalid_note`). */
 export type FolderProjectInput = Partial<Pick<FolderProject, 'host' | 'dir' | 'name' | 'isRepo' | 'baseBranch' | 'worktreeDefault' | 'pullLatest' | 'colour' | 'defaultTool' | 'defaultModel' | 'defaultEffort' | 'defaultYolo' | 'starterPrompt' | 'deliveryPolicy' | 'issueLabel' | 'isolation' | 'noYolo'>> & { note?: '' }
 export type RemovedFolderProject = { ok: boolean; message: string; cloneDeleted?: boolean }
+/** One of a project's variables. Its value is on the project's machine and never comes back. */
+export type ProjectVariable = { name: string; routes: string[]; real: boolean; setAt: number; removing: boolean }
+/** A session that runs with a value the project no longer has, or a microVM that may (its id is its agent's, or host/name). */
+export type VariableHolder = { kind: 'session' | 'vm'; id: string; name: string }
+/** `state` is whether they can be changed now; `reason` says why not, as a refused save would. `refused` is the names a
+ *  project may not set and the starts of more, each with why; `most` is how many it may have. */
+export type ProjectVariables = { variables: ProjectVariable[]; state: 'ready' | 'offline' | 'locked' | 'off' | 'old' | 'vm'; reason: string; heldBy: VariableHolder[]
+  refused: { names: Record<string, string>; starts: Record<string, string> }; most: number; message?: string }
 /** The rail's list; `savedWaiting` counts saved Project repositories still waiting for room (offer `importSavedProjects`). */
 export type FolderProjectList = { projects: FolderProject[]; savedWaiting: number }
 /** What bringing in the waiting saved repositories did, with the list as it now is and one sentence to show. */
@@ -662,6 +670,16 @@ export async function deleteFolderProject(id: string, version: number, signal?: 
   const body = JSON.stringify({ deleteClone: true, fingerprint: clone.fingerprint })
   return (await terminalRequest(folderProjectPath(id), { method: 'DELETE', signal: within(signal, CLONE_REMOVE_MS), headers, body })).json()
 }
+// The controller gives the machine 30 seconds for one change, after any other change to the project that is under way.
+const VARIABLE_MS = 75000
+const variablesPath = (id: string, name = ''): string => `${folderProjectPath(id)}/variables${name ? `/${encodeURIComponent(name)}` : ''}`
+/** Counts as a write: read once as the section opens, never on a timer. */
+export async function projectVariables(id: string, signal?: AbortSignal): Promise<ProjectVariables> { return (await terminalRequest(variablesPath(id), { signal: within(signal) })).json() }
+/** Sends a value to the project's machine. The name goes in the address, so it must be one that `nameProblem` takes. */
+export async function saveProjectVariable(id: string, name: string, input: { value: string; routes: string[]; real: boolean }): Promise<ProjectVariables> {
+  return (await terminalRequest(variablesPath(id, name), { method: 'PUT', signal: within(undefined, VARIABLE_MS), body: JSON.stringify(input) })).json()
+}
+export async function removeProjectVariable(id: string, name: string): Promise<ProjectVariables> { return (await terminalRequest(variablesPath(id, name), { method: 'DELETE', signal: within(undefined, VARIABLE_MS) })).json() }
 /** How long a delete that also removes the clone waits: the controller gives the machine 60 seconds. */
 export const CLONE_REMOVE_MS = 75000
 /** What the clone of a project reet cloned holds, as its machine sees it now (GET …/{id}/clone). `removable` comes with

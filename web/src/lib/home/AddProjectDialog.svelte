@@ -19,6 +19,7 @@
   import { cleanPath } from '../projects'
   import { vmChoice } from '../vmHost'
   import { cleanPolicy, policyFields, policyProblem, policyWords, samePolicy, MAX_REQUIRED_CHECKS, type PolicyFields } from '../deliveryPolicy'
+  import ProjectVariables from './ProjectVariables.svelte'
   import FolderBrowser from './FolderBrowser.svelte'
   import AddFromGitHub from './AddFromGitHub.svelte'
   import type { CloneEnd, OutstandingClone } from '../githubRepo'
@@ -54,6 +55,8 @@
   // svelte-ignore state_referenced_locally
   const initial = project
   let editing = $state(initial)
+  // The variables are read each time their fold is opened, and not before.
+  let variablesOpen = $state(false)
   const session = crypto.randomUUID()
   const life = new AbortController()
 
@@ -823,6 +826,11 @@
           </div>
         </details>{/if}
       </fieldset>
+      <!-- Outside the fieldset: a variable is saved by itself, at once, and not with the fields above. -->
+      {#if editing}<details class="fold variables" bind:open={variablesOpen}>
+        <summary>Variables</summary>
+        {#if variablesOpen}<div class="fold-body"><ProjectVariables project={editing} {machines} {onsignedout} /></div>{/if}
+      </details>{/if}
     </div>
     <footer data-shell-foot>
       <p class="chosen">{#if dir && !folderProblem}<span class="path">{dir}</span>{#if chosenRepo === 'root'}<span class="kind"><span class="vh">{' · '}</span>git repository</span>{/if}{:else}<span class="none">No folder chosen yet</span>{/if}</p>
@@ -911,6 +919,7 @@
   .pair { display: flex; gap: 12px; }
   .pair > .field { flex: 1; }
   .fold { border-top: 1px solid var(--line-soft); padding-top: 12px; }
+  .variables { margin-top: 14px; }
   summary { cursor: pointer; color: var(--muted); font-size: 14px; width: fit-content; }
   summary:hover { color: var(--ink); }
   .fold-body { display: flex; flex-direction: column; gap: 6px; margin-top: 10px; }

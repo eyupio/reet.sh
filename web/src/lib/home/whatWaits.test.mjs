@@ -189,7 +189,7 @@ test('a start that failed or asks something waits for its person, and leads to i
   assert.deepEqual([asks.kind, asks.label, asks.reasons], ['waiting', 'Needs an answer', ['question']])
   // Neither is a session that could be marked seen.
   assert.ok(entries.every(e => e.card.start && !e.card.markSeen))
-  assert.equal(runStarts([begun('u1', { uncertain: true })])[0].card.label, 'Lost touch')
+  assert.equal(runStarts([begun('u1', { uncertain: true })])[0].card.label, 'May have started')
 })
 
 test('a start that needs nobody, or that no browser asked for, does not wait', () => {

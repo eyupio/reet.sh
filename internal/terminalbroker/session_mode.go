@@ -187,8 +187,8 @@ func (b *Broker) SwitchSessionMode(ctx context.Context, uid int64, session, to s
 	}
 	in := terminalproto.SessionMode{To: to, Tool: s.Tool, Dir: s.Dir, Yolo: s.Yolo, ACPSessionID: s.ACPSessionID,
 		Trust: trust && to == terminalproto.SessionModeChat}
-	var given []store.ProjectVariable
-	if in.Vars, in.VarNames, given, err = b.sessionVars(uid, p, s); err != nil {
+	var again startedAgain
+	if in.Vars, in.VarNames, again, err = b.sessionVars(uid, p, s); err != nil {
 		return err
 	}
 	if to == terminalproto.SessionModeTerminal {
@@ -270,8 +270,7 @@ func (b *Broker) SwitchSessionMode(ctx context.Context, uid int64, session, to s
 		}
 		return err
 	}
-	// One that fails leaves what it had on record too, and the session listed for that.
-	_ = b.st.SessionStartedWithFor(uid, session, given)
+	b.startedWith(uid, session, again)
 	if err := b.st.SetTerminalStructuredFor(uid, session, to == terminalproto.SessionModeChat); err != nil {
 		// The row ended or changed meanwhile; it keeps its mode.
 		if to == terminalproto.SessionModeChat {

@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"reflect"
 	"strings"
 	"time"
 
@@ -158,16 +159,112 @@ func (b *Broker) createVars(uid int64, p *Peer, request string, in terminalproto
 	return b.varsNow(uid, p, in.ProjectID, startDir(in))
 }
 
-// sessionVars is createVars for a session that is about to be started again, as they are now. given is those, for
-// SessionStartedWithFor once its machine says that it runs with them; until then it may have either.
-func (b *Broker) sessionVars(uid int64, p *Peer, s store.TerminalSession) (id, names string, given []store.ProjectVariable, err error) {
+// startedAgain is what a session that is started again is given, and what its page said before and says after.
+type startedAgain struct {
+	given     []store.ProjectVariable
+	had, gets *store.StartVariables
+}
+
+// sessionVars is createVars for a session that is about to be started again, as they are now. Until its machine answers it
+// may have either these or what it had, so where they differ its page says neither until startedWith.
+func (b *Broker) sessionVars(uid int64, p *Peer, s store.TerminalSession) (id, names string, again startedAgain, err error) {
 	if id, names, err = b.varsNow(uid, p, sessionProject(s), s.Dir); err != nil {
-		return "", "", nil, err
+		return "", "", again, err
 	}
-	if given, err = b.st.SessionStartingWithFor(uid, s.AgentID, s.ID, id, names); err != nil {
-		return "", "", nil, VarsUnread(err)
+	if again.given, err = b.st.SessionStartingWithFor(uid, s.AgentID, s.ID, id, names); err != nil {
+		return "", "", again, VarsUnread(err)
 	}
-	return id, names, given, nil
+	again.had, _ = b.st.SessionVariablesSaidFor(uid, s.ID)
+	again.gets = b.varsSaid(uid, s.AgentID, sessionProject(s), s.Dir, id, names)
+	if !reflect.DeepEqual(again.had, again.gets) {
+		if err := b.st.SaySessionVariablesFor(uid, s.ID, nil); err != nil {
+			return "", "", again, VarsUnread(err)
+		}
+	}
+	return id, names, again, nil
+}
+
+// startedWith records that the session runs with what it was sent. One that fails leaves what it had on record too, and the
+// session listed for that.
+func (b *Broker) startedWith(uid int64, session string, again startedAgain) {
+	_ = b.st.SessionStartedWithFor(uid, session, again.given)
+	_ = b.st.SaySessionVariablesFor(uid, session, again.gets)
+}
+
+// StartVars is what a session in dir on agent would be given of its project's variables if it was started now, or why that
+// would be refused. It is worked out as the start itself does it, and asks no machine. nil is nothing to say, as where the
+// machine is away: the start is refused for that.
+func (b *Broker) StartVars(uid int64, agent, projectID, dir string) *store.StartVariables {
+	p, err := b.peer(uid, agent, true)
+	if err != nil {
+		// A VM that is shut down is started first, and its sessions are given what it is.
+		host, source, repo, err := b.st.VMSourceFor(uid, agent)
+		if err != nil || host == "" {
+			return nil
+		}
+		return b.VMStartVars(uid, host, source, repo)
+	}
+	id, names, err := b.varsNow(uid, p, projectID, dir)
+	if err != nil {
+		return varsRefused(err)
+	}
+	return b.varsSaid(uid, agent, projectID, dir, id, names)
+}
+
+// VMStartVars is StartVars for a VM that host would make for the project projectID, or else for its repository repo.
+func (b *Broker) VMStartVars(uid int64, host, projectID, repo string) *store.StartVariables {
+	id, names, err := b.vmVarsNow(uid, host, projectID, repo)
+	if err != nil {
+		return varsRefused(err)
+	}
+	return b.vmVarsSaid(uid, host, projectID, repo, id, names)
+}
+
+func varsRefused(err error) *store.StartVariables {
+	var refused *ProjectVarsError
+	if !errors.As(err, &refused) {
+		return nil
+	}
+	return &store.StartVariables{Refused: refused.Sentence}
+}
+
+// varsSaid is what a person is told of a start that gets the variables names of the project id, "" for none. Then it is
+// told why, where a project that the start looks like has some.
+func (b *Broker) varsSaid(uid int64, agent, projectID, dir, id, names string) *store.StartVariables {
+	if id != "" {
+		return &store.StartVariables{Project: b.projectName(uid, id), Names: strings.Split(names, ",")}
+	}
+	host, source, repo, err := b.st.VMSourceFor(uid, agent)
+	if err != nil {
+		return nil
+	}
+	if host != "" {
+		return b.vmVarsSaid(uid, host, source, repo, "", "")
+	}
+	if missed, err := b.st.VariablesMissedFor(uid, agent, projectID, dir); err != nil || !missed {
+		return nil
+	}
+	why := ""
+	switch {
+	case dir == "":
+		why = "it starts in the home folder, for no project"
+	case strings.Contains(dir, "/.reet/worktrees/"):
+		why = "reet is not certain which project its worktree was made from"
+	}
+	return &store.StartVariables{Why: why}
+}
+
+func (b *Broker) vmVarsSaid(uid int64, host, projectID, repo, id, names string) *store.StartVariables {
+	if id != "" {
+		return &store.StartVariables{Project: b.projectName(uid, id), Names: strings.Split(names, ",")}
+	}
+	if missed, err := b.st.VMVariablesMissedFor(uid, host, projectID, repo); err != nil || !missed {
+		return nil
+	}
+	if projectID != "" {
+		return &store.StartVariables{Why: "its project is not on " + b.machineName(uid, host) + " any more"}
+	}
+	return &store.StartVariables{Why: "more than one project on " + b.machineName(uid, host) + " is of " + repo}
 }
 
 func (b *Broker) varsNow(uid int64, p *Peer, projectID, dir string) (id, names string, err error) {
@@ -227,7 +324,11 @@ func (b *Broker) VMVars(ctx context.Context, uid int64, host, projectID, repo st
 	if err := b.clearVars(clearing, uid, id, host); err != nil {
 		return "", "", err
 	}
-	// Looked up after the wait, in which they may have changed.
+	return b.vmVarsNow(uid, host, projectID, repo) // after the wait, in which they may have changed
+}
+
+// vmVarsNow is VMVars with nothing asked of host.
+func (b *Broker) vmVarsNow(uid int64, host, projectID, repo string) (project, names string, err error) {
 	if project, names, err = b.st.VMVariablesProjectFor(uid, host, projectID, repo); err != nil {
 		return "", "", VarsUnread(err)
 	}

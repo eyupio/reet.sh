@@ -448,3 +448,69 @@ func TestAVMTooOldForVarsSaysHowToGetANewOne(t *testing.T) {
 		}
 	})
 }
+
+// said is what the chat's page says it was given: its names, "" for nothing said.
+func (f *varsChat) said(t *testing.T) string {
+	t.Helper()
+	got, err := f.b.st.SessionVariablesSaidFor(f.uid, f.chat.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got == nil {
+		return ""
+	}
+	return got.Project + ": " + strings.Join(got.Names, " ")
+}
+
+// A session's page says what it runs with, and nothing while that is not known.
+func TestASessionStartedAgainSaysWhatItHasNow(t *testing.T) {
+	eachVarsRestart(t, func(t *testing.T, f *varsChat, r varsRestart) {
+		if got := f.said(t); got != "Site: TOKEN" {
+			t.Fatal("at its start", got)
+		}
+		f.set(t, "ADDED", 2)
+		if got := f.said(t); got != "Site: TOKEN" {
+			t.Error("one added since", got)
+		}
+		r.reply(f, terminalproto.Result{Code: terminalproto.ACPUnavailable, Detail: "reet could not give this session the variables of project " + f.site.ID + ". This machine has no value for ADDED. Add it again."})
+		if err := r.run(t, f); err == nil {
+			t.Fatal("it was not refused")
+		}
+		if got := f.said(t); got != "" {
+			t.Error("left in doubt", got)
+		}
+	})
+	eachVarsRestart(t, func(t *testing.T, f *varsChat, r varsRestart) {
+		f.set(t, "ADDED", 2)
+		if err := r.run(t, f); err != nil {
+			t.Fatal(err)
+		}
+		if got := f.said(t); got != "Site: ADDED TOKEN" {
+			t.Error("started again", got)
+		}
+	})
+	eachVarsRestart(t, func(t *testing.T, f *varsChat, r varsRestart) {
+		f.remove(t, "TOKEN")
+		if err := r.run(t, f); err != nil {
+			t.Fatal(err)
+		}
+		if got := f.said(t); got != "" {
+			t.Error("its project has none now", got)
+		}
+	})
+}
+
+func TestAKeptChatSaysWhatItHad(t *testing.T) {
+	f := newVarsChat(t)
+	f.lose(t)
+	f.machine.reattach = func(_ *Peer, _ terminalproto.Message, in *terminalproto.ChatReattach) terminalproto.Body {
+		return terminalproto.SessionChanged{State: terminalproto.Running, ACPSessionID: in.ACPSessionID, Kept: true}
+	}
+	f.set(t, "ADDED", 2)
+	if err := f.b.ReattachChat(t.Context(), f.uid, f.chat.ID, false); err != nil {
+		t.Fatal(err)
+	}
+	if got := f.said(t); got != "Site: TOKEN" {
+		t.Error(got)
+	}
+}

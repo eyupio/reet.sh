@@ -990,6 +990,43 @@ try {
   await context.close()
  }
 
+ if (run('manage project menus')) {
+  for (const theme of ['light','dark']) {
+   const projects = Array.from({length:10}, (_,i) => fproject('fp'+i,'Folder '+i,'a1','/home/dev/'+i,{position:i}))
+   const {context,page,errors} = await home({theme,projects,touch:theme === 'dark'})
+   await page.route('**/api/v2/project-groups', route => route.fulfill({json:{groups:[{id:'g1',name:'Shop',colour:'',position:0,version:1}]}}))
+   await page.goto(base)
+   await rail(page).getByRole('button',{name:'Projects menu'}).click()
+   await page.getByRole('menuitem',{name:'Manage projects…'}).click()
+   const dialog = page.getByRole('dialog',{name:'Manage projects'})
+   const panel = dialog.getByRole('tabpanel')
+   for (const width of [1073,390]) {
+    await page.setViewportSize({width,height:812})
+    for (const name of ['Folder 0','Folder 2','Folder 9','group Shop']) {
+     const trigger = dialog.getByLabel('More for '+name,{exact:true})
+     await trigger.scrollIntoViewIfNeeded()
+     await trigger.click()
+     const menu = dialog.getByRole('menu')
+     await expect(menu).toBeVisible()
+     await expect.poll(() => panel.evaluate(el => {
+      const bounds = el.getBoundingClientRect()
+      const rect = el.querySelector('details[open] [role=menu]').getBoundingClientRect()
+      return rect.height > 60 && rect.top >= bounds.top && rect.bottom <= bounds.bottom &&
+       rect.left >= bounds.left && rect.right <= bounds.right
+     })).toBe(true)
+     const last = menu.getByRole('menuitem',{name:/^Remove/})
+     await last.scrollIntoViewIfNeeded()
+     await expect(last).toBeInViewport({ratio:0.99})
+     await page.keyboard.press('Escape')
+     await expect(menu).toBeHidden()
+     await expect(dialog).toBeVisible()
+    }
+   }
+   expect(errors).toEqual([])
+   await context.close()
+  }
+ }
+
  // At 1100 to 1239 px the project rail is its 56 px strip: every project is a mini button named in full, and Add stays
  // in reach. The board keeps its own column.
  if (run('narrow desktop project rail is a strip')) {

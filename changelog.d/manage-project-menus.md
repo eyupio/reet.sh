@@ -1,0 +1,1 @@
+- **Manage projects** keeps project and group menus clear of the footer. Long menus scroll so every action is in reach.

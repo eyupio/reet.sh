@@ -486,7 +486,6 @@ func TestATerminalIsNotStartedOnAReadThatFailed(t *testing.T) {
 	}
 }
 
-// Each kind of session, and what the VM's host handed it: the project's to all of them, the sign-ins to agents alone.
 func TestPlainTerminalInAFencedVMGetsTheProxy(t *testing.T) {
 	store := guestVars(t, map[string]string{"GH_TOKEN": "private"})
 	fenced(t)
@@ -500,6 +499,7 @@ func TestPlainTerminalInAFencedVMGetsTheProxy(t *testing.T) {
 	}
 }
 
+// Each kind of session, and what the VM's host handed it: the project's to all of them, the sign-ins to agents alone.
 func TestSessionsOnAVMGetItsProjectsVars(t *testing.T) {
 	fenced(t)
 	values := map[string]string{"GH_TOKEN": "the machine's", "TOKEN": varsValue, vmhost.ProjectVarsName: "TOKEN"}

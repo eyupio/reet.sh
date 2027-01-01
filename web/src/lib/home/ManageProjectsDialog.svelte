@@ -159,6 +159,36 @@
     ongroupsarrange(next.map(g => g.id), next.map(g => g.version))
   }
 
+  // Keep both kinds of menu inside the scrolling panel, clear of the tabs and footer.
+  function positionMenus(panel: HTMLElement) {
+    function place() {
+      const pop = panel.querySelector<HTMLDetailsElement>('details.pop[open]')
+      const menu = pop?.querySelector<HTMLElement>('.pop-menu')
+      if (!pop || !menu) return
+      const bounds = panel.getBoundingClientRect()
+      const trigger = pop.getBoundingClientRect()
+      if (trigger.bottom <= bounds.top || trigger.top >= bounds.bottom) {
+        pop.open = false
+        return
+      }
+      // Leave space for the 5px gap and a little clearance at the panel edge.
+      const above = trigger.top - bounds.top - 10
+      const below = bounds.bottom - trigger.bottom - 10
+      const up = below < menu.scrollHeight + 2 && above > below
+      menu.classList.toggle('above', up)
+      menu.style.setProperty('--room', Math.max(0, up ? above : below) + 'px')
+    }
+    const observer = new ResizeObserver(place)
+    observer.observe(panel)
+    panel.addEventListener('toggle', place, true)
+    panel.addEventListener('scroll', place)
+    return { destroy() {
+      observer.disconnect()
+      panel.removeEventListener('toggle', place, true)
+      panel.removeEventListener('scroll', place)
+    } }
+  }
+
   // The card menus close themselves before their choice runs, so a dialog opened from one never sits under an open menu.
   // One menu open at a time: a press elsewhere or Escape closes an open card menu before it closes the dialog.
   function outside(event: PointerEvent) {
@@ -348,7 +378,7 @@
     <div class="to-act-on"><KeptNotes /></div>
 
     {#if tab === 'projects'}
-      <div class="body" id={`${id}-panel-projects`} role="tabpanel" aria-labelledby={`${id}-tab-projects`} data-shell-body>
+      <div class="body" use:positionMenus id={`${id}-panel-projects`} role="tabpanel" aria-labelledby={`${id}-tab-projects`} data-shell-body>
         <details class="shared-vars" bind:open={sharedOpen}>
           <summary>Shared microVM variables</summary>
           {#if sharedOpen}
@@ -423,7 +453,7 @@
                 <span class="count">{items.length}</span>
                 <div class="group-tools">
                   <button type="button" class="ghost" onclick={(e) => openFromButton(e, () => openDiscover(g.id))}>Add repos</button>
-                  <details class="pop">
+                  <details class="pop" name={`${id}-menus`}>
                     <summary class="icon-btn" aria-label={`More for group ${g.name}`} title={`More for ${g.name}`}>
                       <svg aria-hidden="true" viewBox="0 0 24 24" fill="currentColor"><circle cx="5" cy="12" r="1.8" /><circle cx="12" cy="12" r="1.8" /><circle cx="19" cy="12" r="1.8" /></svg>
                     </summary>
@@ -586,7 +616,7 @@
         {#each sortedGroups as g (g.id)}<option value={g.id}>{g.name}</option>{/each}
       </select>
     </label>
-    <details class="pop">
+    <details class="pop" name={`${id}-menus`}>
       <summary class="icon-btn" aria-label={`More for ${p.name}`} title={`More for ${p.name}`}>
         <svg aria-hidden="true" viewBox="0 0 24 24" fill="currentColor"><circle cx="5" cy="12" r="1.8" /><circle cx="12" cy="12" r="1.8" /><circle cx="19" cy="12" r="1.8" /></svg>
       </summary>
@@ -698,7 +728,8 @@
   .icon-btn { display: grid; place-items: center; width: 34px; height: 34px; padding: 0; border: 0; border-radius: 8px; background: transparent; color: var(--muted); cursor: pointer; }
   .icon-btn:hover, .pop[open] .icon-btn { background: var(--line-soft); color: var(--ink); }
   .icon-btn svg { width: 16px; height: 16px; }
-  .pop-menu { position: absolute; z-index: 20; right: 0; top: calc(100% + 5px); min-width: 220px; max-height: min(420px, 60dvh); overflow-y: auto; padding: 5px; border: 1px solid var(--line-strong); border-radius: 11px; background: var(--card-raised); box-shadow: 0 16px 44px -12px var(--scrim); }
+  .pop-menu { position: absolute; z-index: 20; right: 0; top: calc(100% + 5px); min-width: 220px; max-height: min(420px, 60dvh, var(--room, 0px)); overflow-y: auto; overscroll-behavior: contain; padding: 5px; border: 1px solid var(--line-strong); border-radius: 11px; background: var(--card-raised); box-shadow: 0 16px 44px -12px var(--scrim); }
+  .pop-menu:global(.above) { top: auto; bottom: calc(100% + 5px); }
   .pop-menu button { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 34px; padding: 0 10px; border: 0; border-radius: 7px; background: transparent; color: var(--ink); font-size: 14px; text-align: left; cursor: pointer; }
   .pop-menu button:hover:not(:disabled), .pop-menu button:focus-visible { background: var(--line-soft); }
   .pop-menu button:disabled { color: var(--faint); cursor: default; }

@@ -497,6 +497,42 @@ func clearUnreadable(ctx context.Context, tx *sql.Tx, unreadable func(string) bo
 		}
 		return out, rows.Err()
 	}
+	// Older backups predate shared variables. Collect before deleting so the
+	// scan never walks rows being changed on the same SQLite connection.
+	if tableExists(ctx, tx, "shared_vm_variables") {
+		rows, err := tx.QueryContext(ctx, "SELECT user_id,name,sealed FROM shared_vm_variables")
+		if err != nil {
+			return nil, err
+		}
+		type sharedKey struct {
+			uid  int64
+			name string
+		}
+		var lost []sharedKey
+		for rows.Next() {
+			var k sharedKey
+			var sealed string
+			if err := rows.Scan(&k.uid, &k.name, &sealed); err != nil {
+				rows.Close()
+				return nil, err
+			}
+			if unreadable(sealed) {
+				lost = append(lost, k)
+			}
+		}
+		if err := rows.Close(); err != nil {
+			return nil, err
+		}
+		if err := rows.Err(); err != nil {
+			return nil, err
+		}
+		for _, k := range lost {
+			if err := removeSharedVMVarTx(ctx, tx, k.uid, k.name); err != nil {
+				return nil, err
+			}
+			cleared = append(cleared, "A shared microVM variable could not be opened and was cleared. Its owner must enter it again under Manage projects → Shared microVM variables.")
+		}
+	}
 	remotes, err := collect("backup_remotes", `SELECT id,secret_sealed FROM backup_remotes WHERE secret_sealed<>''`,
 		func(string) string { return "" })
 	if err != nil {

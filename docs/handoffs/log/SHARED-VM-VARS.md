@@ -12,3 +12,8 @@ while disconnected use the last delivered values. A running guest can retain old
 
 Checked with test machines, a simulated guest and Chromium at phone and desktop widths. A live KVM fleet and backup
 restore with a different instance key were not exercised.
+
+Review follow-up. Migration now recognises a shared scope by the exact host ID, so a controller restart keeps
+delivered copies and their running guests' credentials intact. Restore clears unreadable shared values and
+queues their removal from hosts in the same transaction. The owner must re-enter each cleared value.
+The store regression reproduced both problems and passed after the fix using a simulated unreadable secret.

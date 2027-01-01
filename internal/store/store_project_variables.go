@@ -58,7 +58,8 @@ func (s *Store) migrateProjectVariables() error {
 	}
 	// A controller from before this table removes and moves projects without marking what they leave.
 	_, err = s.db.Exec(`UPDATE project_variables SET removing=1 WHERE removing=0
-		AND NOT EXISTS(SELECT 1 FROM folder_projects p WHERE p.user_id=project_variables.user_id AND p.id=project_variables.project_id AND p.host=project_variables.host)`)
+		AND project_id<>(? || host)
+		AND NOT EXISTS(SELECT 1 FROM folder_projects p WHERE p.user_id=project_variables.user_id AND p.id=project_variables.project_id AND p.host=project_variables.host)`, terminalproto.SharedVMVarsPrefix)
 	return err
 }
 

@@ -1,6 +1,7 @@
 package store
 
 import (
+	"context"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -54,10 +55,14 @@ func (s *Store) SaveSharedVMVar(uid int64, v SharedVMVar) error {
 // RemoveSharedVMVar queues deletion even on machines that are currently offline.
 func (s *Store) RemoveSharedVMVar(uid int64, name string) error {
 	return s.withTx(func(tx *sql.Tx) error {
-		if _, err := tx.Exec("DELETE FROM shared_vm_variables WHERE user_id=? AND name=?", uid, name); err != nil {
-			return err
-		}
-		_, err := tx.Exec("UPDATE project_variables SET removing=1 WHERE user_id=? AND name=? AND project_id=(? || host)", uid, name, terminalproto.SharedVMVarsPrefix)
-		return err
+		return removeSharedVMVarTx(context.Background(), tx, uid, name)
 	})
+}
+
+func removeSharedVMVarTx(ctx context.Context, tx *sql.Tx, uid int64, name string) error {
+	if _, err := tx.ExecContext(ctx, "DELETE FROM shared_vm_variables WHERE user_id=? AND name=?", uid, name); err != nil {
+		return err
+	}
+	_, err := tx.ExecContext(ctx, "UPDATE project_variables SET removing=1 WHERE user_id=? AND name=? AND project_id=(? || host)", uid, name, terminalproto.SharedVMVarsPrefix)
+	return err
 }

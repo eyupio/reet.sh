@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onDestroy, tick } from 'svelte'
+  import { sessionStage } from '../sessionBoard'
   import AgentControl from '../AgentControl.svelte'
   import InterfaceMark from '../sessions/InterfaceMark.svelte'
   import { toolName } from '../agentLaunch'
@@ -73,6 +74,17 @@
     if (!opener.isConnected) panel?.querySelector('button')?.focus()
   }
   const id = $props.id()
+  let list: HTMLElement
+  export async function resume() {
+    const rows = groups.flatMap(group => group.sessions)
+    const index = rows.findIndex(s => sessionStage(s) === 'active')
+    if (index >= limit) limit = index + 1
+    await tick()
+    // Focus the item so the jump does not open its hover preview over the next row.
+    const row = list.querySelectorAll<HTMLLIElement>('li.session-row')[Math.max(0, index)]
+    row?.focus({ preventScroll: true })
+    row?.scrollIntoView({ block: 'center' })
+  }
   const choices = GROUP_CHOICES
   const hostOf = (agentId: string) => hostLabel(agentId, names)
   const lastKnown = (s: HomeSession) => offline.some(m => m.agentId === s.agentId)
@@ -93,7 +105,7 @@
   onDestroy(keep)
 </script>
 
-<section class="flight" aria-labelledby={`${id}-title`}>
+<section bind:this={list} class="flight" aria-labelledby={`${id}-title`}>
   <header>
     <h2 id={`${id}-title`} class="vh">{heading}</h2>
     <div class="group-by" role="radiogroup" aria-label="Group by">
@@ -123,7 +135,7 @@
               {@const status = sessionStatus(s)}
               {@const held = heldWork(s)}
               {@const owner = owners.get(s.id)}
-              <li data-status={status} data-stopped={stoppedWaiting(s) ? '' : undefined} class:expanded={expanded.includes(s.id)}
+              <li class="session-row" tabindex="-1" class:offline-row={lastKnown(s)} data-status={status} data-stopped={stoppedWaiting(s) ? '' : undefined} class:expanded={expanded.includes(s.id)}
                 onmouseleave={event => hideCard(event.currentTarget)} onfocusout={event => { if (event.relatedTarget) hideCard(event.currentTarget) }}>
                 <div class="summary">
                 <a class="row" href={sessionHref(s)} onmouseenter={(event) => showCard(event.currentTarget, s, true)} onfocus={(event) => showCard(event.currentTarget, s)}
@@ -236,9 +248,15 @@
   @media (max-width: 1099px) {
     h2 { font-size: 16px; }
   }
+  .offline-row .word { color: var(--muted); }
+  .offline-row .dot { background: none; border: 1px solid var(--muted); }
   /* Phone: the word stays; where it came from is still read out but not drawn, to keep the title readable. */
   @media (max-width: 650px), (max-height: 500px) and (pointer: coarse) and (orientation: landscape) {
-    .row { gap: 12px; min-height: 44px; padding: 8px 10px; }
+    .row { display: grid; grid-template-columns: 9px minmax(0, 1fr); gap: 2px 10px; min-height: 44px; padding: 8px 10px; }
+    .main { grid-column: 2; }
+    .headline { flex-wrap: wrap; width: 100%; row-gap: 3px; }
+    .title { flex-basis: 100%; white-space: normal; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; }
+    .state { grid-column: 2; max-width: none; text-align: left; align-items: start; }
     .mobile-age { display: none; }
   .source { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
     .age { display: none; }

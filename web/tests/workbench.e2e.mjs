@@ -819,7 +819,7 @@ try {
     const w = await open({ routes: { '/api/v2/machines/health': { serverNow: now, machines: [] }, '/api/v2/terminal/machines': { machines: [] } } })
     try {
       await w.page.goto(base)
-      const start = workbench(w.page)
+      const start = w.page.getByRole('region', { name: 'Connect your first machine' })
       await expect(start).toBeVisible()
       await expect(start.getByRole('link', { name: 'Add a machine', exact: true })).toHaveAttribute('href', '/machines#add-machine')
       await expect(start.getByRole('button', { name: 'Work with an agent', exact: true })).toHaveCount(0)
@@ -836,7 +836,7 @@ try {
     const w = await open(config)
     try {
       await w.page.goto(base)
-      if (!config.status) { await expect(w.page.getByRole('alert')).toBeVisible(); await expect(w.page.getByRole('button', { name: 'Reload page', exact: true })).toBeVisible() }
+      if (!config.status) { await expect(w.page.getByText('Waiting count incomplete')).toBeVisible(); await expect(w.page.getByRole('button', { name: 'Retry Home', exact: true })).toBeVisible() }
       else await expect(w.page.getByRole('heading', { name: 'Home', exact: true })).toBeVisible()
       await expect(workbench(w.page)).toHaveCount(0)
       expect(w.writes).toEqual([])

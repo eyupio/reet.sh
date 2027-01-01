@@ -9,7 +9,7 @@ const { homeFirstRead } = await import(`data:text/javascript;base64,${Buffer.fro
 const cases = [
   ['before the first read settles', { settled: false, failed: false, writer: true, hasSessions: false, hasHealth: false }, 'loading'],
   ['before the first read settles, writer with sessions', { settled: false, failed: true, writer: true, hasSessions: true, hasHealth: true }, 'loading'],
-  ['the first read failed with no sessions for a writer', { settled: true, failed: true, writer: true, hasSessions: false, hasHealth: true }, 'error'],
+  ['the first read failed with no sessions for a writer', { settled: true, failed: true, writer: true, hasSessions: false, hasHealth: true }, 'ready'],
   ['the first read failed with no health for a viewer', { settled: true, failed: true, writer: false, hasSessions: false, hasHealth: false }, 'error'],
   ['a writer with sessions but another read failed', { settled: true, failed: true, writer: true, hasSessions: true, hasHealth: false }, 'ready'],
   ['a viewer with health but another read failed', { settled: true, failed: true, writer: false, hasSessions: false, hasHealth: true }, 'ready'],

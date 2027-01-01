@@ -568,6 +568,7 @@ try {
    session('c1','a1','Fix the build','running',{structured:true,attention:'waiting',attentionSource:'chat',bellAt:t-MIN,changedSinceSeen:true,pendingPermission:{permissionId:'perm-aaaa00000001',title:'go test',command:'go test ./...',queued:0}}),
   ]
   await page.goto(base)
+  await needs(page).getByRole('button',{name:'View all 4'}).click()
   await expect(waitingItems(page)).toHaveCount(4)
   // A bell with nothing held open can be marked seen without opening it; the session holding an approval cannot.
   await expect(waitingItems(page).filter({hasText:'Refactor the store layer'}).getByRole('button',{name:'Mark seen: Refactor the store layer',exact:true})).toBeVisible()
@@ -1396,16 +1397,19 @@ try {
   }
  }
 
- // A first sessions read that fails leaves nothing usable to draw: Home offers Reload instead of a page that would have
- // to guess its counts. (A later poll's failure keeps what was last read.)
- if (run('a failed first sessions read offers Reload')) {
+ // Keep verified machine information and let a failed first sessions read recover inline.
+ if (run('a failed first sessions read keeps machines and retries')) {
   const {context,page,errors,box} = await home()
-  box.fail.add('sessions'); box.fail.add('projects')
+  box.fail.add('sessions')
   await page.goto(base)
-  await expect(page.getByRole('alert')).toBeVisible()
-  await expect(page.getByRole('button',{name:'Reload page'})).toBeVisible()
-  await expect(page.getByText("Couldn't read everything just now. Home tries again every 15 seconds.",{exact:true})).toHaveCount(0)
-  await expect(strip(page)).toHaveCount(0)
+  const retry = page.getByRole('button',{name:'Retry Home'})
+  await expect(retry).toBeVisible()
+  await expect(page.locator('.workspace-heading .counts')).toContainText('Waiting count incomplete')
+  await expect(strip(page)).toBeVisible()
+  box.fail.delete('sessions')
+  await retry.click()
+  await expect(retry).toHaveCount(0)
+  await expect(page.locator('.workspace-heading .counts')).toContainText('sessions open')
   expect(errors).toEqual([])
   await context.close()
  }

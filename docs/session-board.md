@@ -13,9 +13,15 @@
 
 </details>
 
-Home opens on **Waiting for you**: one list of everything that needs you, whether it
-is a [Factory](factory.md) pipeline or a session, with the one that has waited longest
-at the top. Each entry says what it needs (a decision, an approval, a merge, a
+If you are setting up an empty workspace, choose **Add a machine** to connect your first
+machine. **Show full workspace** opens the rest of Home.
+
+**Waiting for you** brings [Factory](factory.md) pipelines and sessions together.
+Approvals and questions with ten minutes or less to answer come first, in deadline
+order. The heading shows the next deadline even when the list is closed. Next come decisions blocking work, then failures, reviews and notices, oldest first
+within each group. For more than three items Home previews one on a phone or two on
+larger screens, making room for up to ten imminent deadlines. **View all** opens the
+full queue and **Show fewer** brings back the preview. Each entry says what it needs (a decision, an approval, a merge, a
 question, a failure or work to review) and carries the button that deals with it, so
 most things can be answered without opening anything. On a wide screen an entry is a
 row; on a tablet or phone it is a card. A pipeline shows its stages and, when Gaffer
@@ -44,7 +50,10 @@ pipeline on the Factory page is the item that says what became of them. If the
 desks or the Factory cannot be read, Home and Sessions show the sessions they
 could not rule out; a session the listing marks as on a desk stays out anyway.
 
-**Your work** comes next, as a **List** or a **Board**; Home remembers which you chose.
+Choose the open session count under the greeting to jump straight to **Your work**.
+Home remembers whether you chose **List** or **Board**. The shortcut takes you to
+active work in the current project selection. On the board it clears filters if
+they hide every session in the target stage. Your saved stage stays the same.
 
 Beside them, on a wide screen, side panels keep the rest in view: **Your machines**,
 **Factory, working without you** (the pipelines that are running by themselves, each a
@@ -69,6 +78,11 @@ after a day; **All session history** is always at its foot.
 The **Board** organises session work into **Backlog**, **Active**, and **Finished**. Use
 **All** to see all three columns, or choose a stage to focus on that stage alone.
 View, sort order, and compact cards are remembered in this browser per account.
+On narrow screens with active sessions, **Active** comes before **Backlog**.
+On phones, **Filters & sort** includes the sort order and compact card control.
+Compact cards show the machine alongside the project. If the machine is offline,
+the status is the last one reet received. On a narrow screen an empty backlog
+shrinks to one row while there are active sessions.
 **New session** starts now and opens the standard **Start an agent** dialog, the
 same one the project rail, the machine cards, Machines and Sessions use; a
 session to plan instead is added from the Backlog column's **+** or
@@ -177,7 +191,9 @@ the prompt.
 Machine health is in **Your machines**, and what needs you is in **Waiting for you**
 and through the bell.
 Home refreshes visible data every 15 seconds and keeps the last successful read
-when a refresh fails.
+when a refresh fails. If sessions fail to load on the first visit but machine data
+is available, Home marks the waiting count as incomplete. Choose **Retry Home**
+to read the data again.
 
 Verification:
 

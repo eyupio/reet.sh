@@ -211,7 +211,7 @@ test('state word names its source', () => {
   assert.equal(said(session('s', 'a', 'creating')), "Starting · from the session's state")
   assert.equal(said(session('s', 'a', 'end_requested')), "Ending · from the session's state")
   assert.equal(said(session('s', 'a', 'ended')), "Ended · from the session's state")
-  assert.equal(said(session('s', 'a', 'exited', { exitCode: 2 })), 'Exited 2 · from the exit code')
+  assert.equal(said(session('s', 'a', 'exited', { exitCode: 2 })), 'Exited with an error · code 2 · from the exit code')
   assert.equal(said(session('s', 'a', 'exited', { exitCode: 0 })), 'Exited 0 · from the exit code')
   assert.equal(said(session('s', 'a', 'exited')), "Exited · from the session's state")
   assert.equal(stateWord(session('s', 'a', 'lost')).word, 'Connection lost')

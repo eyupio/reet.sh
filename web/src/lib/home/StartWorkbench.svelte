@@ -3,7 +3,8 @@
   // Machines page; otherwise it is an agent session. The other ways to start stay one quiet click away, and each
   // dialog asks for everything else.
   import type { NewSessionKind } from '../terminal/NewSessionChoice.svelte'
-  let { factory, machines, canAdd, machinesHref, addHref, onchoose, onplan, onguide, quiet = false, onDesks = 0 }: {
+  let { onboarding = false, factory, machines, canAdd, machinesHref, addHref, onchoose, onplan, onguide, quiet = false, onDesks = 0 }: {
+    onboarding?: boolean
     factory: boolean
     /** How many machines the account has, and how many of them are connected; undefined until the first read. */
     machines?: { total: number; connected: number }
@@ -26,10 +27,18 @@
 </script>
 
 <section class="workbench" aria-labelledby={`${id}-heading`}>
-  <h2 id={`${id}-heading`}>Start work</h2>
+  <h2 id={`${id}-heading`}>{nothingEnrolled && canAdd && !onDesks ? 'Connect your first machine' : 'Start work'}</h2>
   {#if onDesks}<p class="guidance">Nothing running outside your Desks.</p>{/if}
-  {#if none}
-    <p class="guidance">{nothingEnrolled ? 'A session runs on one of your machines, and none is connected yet.' : 'None of your machines is connected right now.'}</p>
+  {#if onboarding}
+    <ol class="steps">
+      <li>Connect the machine where you work.</li>
+      <li>Choose an agent installed on it.</li>
+      <li>Give it your first task.</li>
+    </ol>
+    <a class="btn primary" href={addHref}>Add a machine</a>
+    <p class="guidance">Your machine stays under your control.</p>
+  {:else if none}
+    <p class="guidance">{nothingEnrolled ? 'A session runs on one of your machines. Connect one, choose an installed agent and give it a task.' : 'None of your machines is connected right now.'}</p>
     {#if nothingEnrolled && canAdd}<a class="btn primary" href={addHref}>Add a machine</a>
     {:else}<a class="btn primary" href={machinesHref}>Open Machines</a>{/if}
   {:else}
@@ -56,6 +65,9 @@
 </section>
 
 <style>
+  .steps { margin: 6px 0 12px; padding-left: 24px; color: var(--ink); text-align: left; line-height: 1.6; }
+  .steps li + li { margin-top: 6px; }
+  .steps li::marker { color: var(--accent-text); font-weight: 600; }
   .workbench{display:grid;gap:8px;justify-items:center;text-align:center;min-width:0;padding:16px 20px;border:1px dashed var(--line-strong);border-radius:14px;color:var(--ink)}
   h2{margin:0;font:600 1rem/1.4 var(--sans);overflow-wrap:anywhere}
   .choices{display:flex;flex-wrap:wrap;justify-content:center;gap:12px 24px;max-width:100%;min-width:0}

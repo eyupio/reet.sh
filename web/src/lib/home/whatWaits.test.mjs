@@ -153,7 +153,7 @@ test('a Factory stage at its usage limit is one item, whatever else names its se
 test('a project’s work waits for the person, oldest first, under its project', () => {
   const work = (id, createdAt) => ({ id, projectId: 'p1', projectName: 'billing', host: 'a1', machine: 'studio', dir: '/work/billing', vm: id, branch: `reet/vm-${id}`, patch: '', files: 2, names: ['a.go', 'b.go'], failure: '', createdAt })
   const { entries } = whatWaits([waitingOn('s1', { bellAt: NOW - 8 * MIN })], NOW, new Map(), [{ agentId: 'a1', host: 'studio' }], [], undefined, undefined, [], [work('late', NOW - MIN), work('early', NOW - 30 * MIN)])
-  assert.deepEqual(entries.map(e => e.id), ['work:early', 'session:s1', 'work:late'])
+  assert.deepEqual(entries.map(e => e.id), ['work:early', 'work:late', 'session:s1'])
   assert.equal(entries[0].source, 'work')
   assert.equal(entries[0].since, NOW - 30 * MIN)
   assert.equal(entries[0].work.branch, 'reet/vm-early')
@@ -182,8 +182,8 @@ const runStarts = (starts, sessions = []) => whatWaits(sessions, NOW, new Map(),
 test('a start that failed or asks something waits for its person, and leads to its page', () => {
   const paused = begun('p1', { state: 'paused', endedAt: undefined, steps: [{ name: 'machine', state: 'done', began: NOW - 30 * MIN }, { name: 'agent', state: 'paused', began: NOW - 2 * MIN }], pause: { kind: 'yolo', sentence: 'No YOLO there.', until: NOW + MIN } })
   const entries = runStarts([paused, begun('f1')])
-  assert.deepEqual(entries.map(e => [e.source, e.id, e.since]), [['session', 'session:start:f1', NOW - 20 * MIN], ['session', 'session:start:p1', NOW - 2 * MIN]])
-  const [failed, asks] = entries.map(e => e.card)
+  assert.deepEqual(entries.map(e => [e.source, e.id, e.since]), [['session', 'session:start:p1', NOW - 2 * MIN], ['session', 'session:start:f1', NOW - 20 * MIN]])
+  const [asks, failed] = entries.map(e => e.card)
   assert.deepEqual([failed.kind, failed.label, failed.title, failed.where, failed.age], ['failed', 'Not started', 'Start f1', 'acme/site · studio', '20m'])
   assert.equal(failed.href, '/sessions?view=terminal&agent=a1&start=f1')
   assert.deepEqual([asks.kind, asks.label, asks.reasons], ['waiting', 'Needs an answer', ['question']])
@@ -203,4 +203,22 @@ test('a start and its session are one thing that waits', () => {
   assert.deepEqual(runStarts([uncertain], [session('s1', { state: 'lost', changedSinceSeen: true, attention: 'failed' })]).map(e => e.id), ['session:start:u1'])
   // Its session turned out to run, and waits for itself.
   assert.deepEqual(runStarts([uncertain], [waitingOn('s1')]).map(e => e.id), ['session:s1'])
+})
+
+test('requests in their final ten minutes lead, earliest deadline first, then oldest first', () => {
+  const ask = (id, minutes, age) => waitingOn(id, {
+    bellAt: NOW - age * MIN, pendingQuestion: { questionId: id, message: 'Go?', closesAt: NOW + minutes * MIN },
+  })
+  const { entries } = run([ask('old', 11, 40), ask('edge', 10, 5), ask('soon', 2, 1), ask('elapsed', -1, 30)], [], [])
+  assert.deepEqual(entries.map(e => e.id), ['session:soon', 'session:edge', 'session:old', 'session:elapsed'])
+})
+
+test('a question folded into a Factory decision keeps its deadline and leads the queue once', () => {
+  const record = outcome('o1', [piece('k', { conversationId: 'c1', sessionId: 's1' })])
+  const goal = goalRow('c1', { session: { id: 's1', agentId: 'a1', title: 'Pipe', state: 'running' } }, { sessionId: 's1', waitingOnWorker: true })
+  const ask = (id, minutes) => waitingOn(id, { pendingQuestion: { questionId: id, message: 'Go?', closesAt: NOW + minutes * MIN } })
+  const { entries } = run([ask('later', 3), ask('s1', 1)], [record], [goal])
+  assert.deepEqual(entries.map(e => e.id), ['o1.k', 'session:later'])
+  assert.equal(entries[0].item.kind, 'decision')
+  assert.equal(entries[0].question.closesAt, NOW + MIN)
 })

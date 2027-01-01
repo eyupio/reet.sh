@@ -66,6 +66,8 @@ export type NeedCard = {
   age: string
   markSeen: boolean
   worktreeTarget: { agentId: string; project: string; repo: string; run: string } | null
+  /** A paused start can have a deadline even though it has no chat question. */
+  answerUntil?: number
   /** The earliest unanswered tool approval of a waiting Gaffer chat: answered from the card without opening it. */
   approval?: { permissionId: string; title: string; command: string; path: string; truncated: boolean; queued: number; closesAt?: number }
   /** The earliest unanswered typed question: shown as a preview, answered in the chat where its whole card is. */
@@ -203,6 +205,8 @@ export function sessionOwners(sessions: TerminalSession[], projects: Pick<Folder
 
 const machineName = (agentId: string, machines: Pick<MachineHealth, 'agentId' | 'host'>[]): string => machines.find(m => m.agentId === agentId)?.host || agentId
 
+const exitLabel = (code: number) => code === 0 ? 'Exited 0' : `Exited with an error · code ${code}`
+
 export function stateWord(session: Pick<TerminalSession, 'state' | 'exitCode' | 'attention' | 'attentionSource' | 'chatStatus'>): { word: string; source: string; tone: Tone } {
   const fromState = "from the session's state"
   const fromActivity = session.attentionSource === 'chat' ? 'from the chat' : 'from terminal activity'
@@ -225,11 +229,11 @@ export function stateWord(session: Pick<TerminalSession, 'state' | 'exitCode' | 
     case 'finished':
       if (stoppedWaitingChat(session)) return { word: 'Stopped waiting', source: 'from the chat', tone: 'warn' }
       if (session.attentionSource === 'chat') return { word: 'Finished', source: 'from the chat', tone: 'muted' }
-      if (typeof session.exitCode === 'number') return { word: `Exited ${session.exitCode}`, source: 'from the exit code', tone: 'muted' }
+      if (typeof session.exitCode === 'number') return { word: exitLabel(session.exitCode), source: 'from the exit code', tone: 'muted' }
       return { word: 'Finished', source: fromState, tone: 'muted' }
     case 'failed':
       if (session.state === 'lost') return { word: 'Connection lost', source: fromState, tone: 'warn' }
-      if (typeof session.exitCode === 'number') return { word: `Exited ${session.exitCode}`, source: 'from the exit code', tone: 'bad' }
+      if (typeof session.exitCode === 'number') return { word: exitLabel(session.exitCode), source: 'from the exit code', tone: 'bad' }
       return { word: 'Failed', source: session.attentionSource === 'chat' ? 'from the chat' : fromState, tone: 'bad' }
   }
   switch (session.state) {
@@ -238,7 +242,7 @@ export function stateWord(session: Pick<TerminalSession, 'state' | 'exitCode' | 
     case 'end_requested': return { word: 'Ending', source: fromState, tone: 'muted' }
     case 'ended': return { word: 'Ended', source: fromState, tone: 'muted' }
     case 'exited':
-      if (typeof session.exitCode === 'number') return { word: `Exited ${session.exitCode}`, source: 'from the exit code', tone: session.exitCode === 0 ? 'muted' : 'bad' }
+      if (typeof session.exitCode === 'number') return { word: exitLabel(session.exitCode), source: 'from the exit code', tone: session.exitCode === 0 ? 'muted' : 'bad' }
       return { word: 'Exited', source: fromState, tone: 'muted' }
     case 'lost': return { word: 'Connection lost', source: fromState, tone: 'warn' }
     default: return { word: String(session.state), source: fromState, tone: 'muted' }

@@ -17,6 +17,10 @@ try {
       release()
       await expect(page.locator('[data-loading-page="home"]')).toHaveCount(0)
       await expect(page.getByRole('heading', { name: 'Home', exact: true })).toBeVisible()
+      await expect(page.getByRole('button', { name: 'Show full workspace' })).toBeVisible()
+      await expect(page.getByRole('link', { name: 'Add a machine', exact: true })).toHaveCount(1)
+      await expect(page.getByRole('group', { name: 'Home view' })).toHaveCount(0)
+      await page.getByRole('button', { name: 'Show full workspace' }).click()
       await expect(page.getByText('Nothing is waiting for you.', { exact: true })).toBeVisible()
       expect(errors).toEqual([])
     } finally {
@@ -31,8 +35,8 @@ try {
     })
     try {
       await page.goto(base)
-      await expect(page.getByRole('alert')).toBeVisible()
-      await expect(page.getByRole('button', { name: 'Reload page' })).toBeVisible()
+      await expect(page.getByText('Waiting count incomplete')).toBeVisible()
+      await expect(page.getByRole('button', { name: 'Retry Home' })).toBeVisible()
       await expect(page.locator('[data-loading-page="home"]')).toHaveCount(0)
       await expect(page.getByText('Nothing is waiting for you.', { exact: true })).toHaveCount(0)
       await expect(page.getByText(/0 waiting for you|All quiet/)).toHaveCount(0)
@@ -64,5 +68,5 @@ try {
       await context.close()
     }
   }
-  console.log('Home refresh: the skeleton holds until the first read settles, then real content; a failed first read offers Reload instead of an empty Home. A viewer gets the cards skeleton, then their Home.')
+  console.log('Home refresh: the skeleton holds until the first read settles, then real content; a failed sessions read offers an inline retry. A viewer gets the cards skeleton, then their Home.')
 } finally { await browser.close() }

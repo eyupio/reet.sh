@@ -1691,13 +1691,19 @@ try {
     const [mark, line] = [await row.locator('.iface').boundingBox(), await row.boundingBox()]
     expect(mark.x + mark.width, `${where}: mark inside the row at ${width}px`).toBeLessThanOrEqual(line.x + line.width + 1)
    }
-   // A long title clips with an ellipsis; the mark sits beside the clipping element, whole and in view, never inside it.
+   // A long title clips with an ellipsis; the mark sits beside or below the clipping element, whole and in view, never inside it.
    const besideName = async (row, name, where) => {
     const title = row.locator(name), mark = row.locator('.iface')
-    expect(await title.evaluate(el => el.scrollWidth > el.clientWidth), `${where}: the long title is clipped at ${width}px`).toBe(true)
+    if (phone && where === 'Home') {
+     // Home gives the name two lines on phones before clipping it vertically.
+     expect(await title.evaluate(el => el.scrollHeight > el.clientHeight && getComputedStyle(el).webkitLineClamp === '2')).toBe(true)
+    } else {
+     expect(await title.evaluate(el => el.scrollWidth > el.clientWidth), `${where}: the long title is clipped at ${width}px`).toBe(true)
+    }
     expect(await mark.evaluate((el, name) => !el.closest(name), name), `${where}: the mark is not inside the clipped name`).toBe(true)
     const [t, m] = [await title.boundingBox(), await mark.boundingBox()]
-    expect(m.x, `${where}: the mark starts after the name's box at ${width}px`).toBeGreaterThanOrEqual(t.x + t.width - 1)
+    if (phone && where === 'Home') expect(m.y, 'Home: the mark sits below the two-line title').toBeGreaterThanOrEqual(t.y + t.height - 1)
+    else expect(m.x, `${where}: the mark starts after the name's box at ${width}px`).toBeGreaterThanOrEqual(t.x + t.width - 1)
     expect(m.width, `${where}: the mark keeps its width at ${width}px`).toBeGreaterThan(30)
     const line = await row.boundingBox()
     expect(m.x + m.width, `${where}: the whole mark is inside the row at ${width}px`).toBeLessThanOrEqual(line.x + line.width + 1)

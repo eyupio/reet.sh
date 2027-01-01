@@ -1355,9 +1355,12 @@ try {
       if(wide){
         // Home's glance: a stage that follows the run's YOLO can be put on Ask me, and then not back.
         await page.goto(base+'/')
+        // The busy Home queue previews two items. Open it before checking all three recovery actions.
+        const waiting=page.getByRole('region',{name:'Waiting for you',exact:true})
+        await waiting.getByRole('button',{name:/^View all [0-9]+$/}).click()
         // What waits there offers what can work, not a Try again that would be refused, and says when it changes more than the stage.
         for(const [title,says] of [['Ledger API',''],['Ledger button','The merge then waits for you.'],['One session','This puts the whole run on Ask me first.']]){
-          const row=page.getByRole('article').filter({has:page.getByRole('heading',{name:title,exact:true})}),go=row.getByRole('button',{name:'Continue on Ask me',exact:true})
+          const row=waiting.getByRole('article').filter({has:page.getByRole('heading',{name:title,exact:true})}),go=row.getByRole('button',{name:'Continue on Ask me',exact:true})
           await expect(go).toBeVisible();await expect(go).toHaveAccessibleDescription(says);await expect(row.getByRole('button',{name:'Try again',exact:true})).toHaveCount(0)
           if(says)await expect(row.getByText(says,{exact:true})).toBeVisible()
         }

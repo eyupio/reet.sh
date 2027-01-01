@@ -207,13 +207,14 @@ try {
   await page.keyboard.press('Escape')
   // Every link in the account menu is a 44 px target on a touch tablet.
   await page.locator('summary[aria-label^="Account menu"]').click()
-  const heights = await page.locator('.panel a, .panel button').evaluateAll(els=>els.map(e=>[e.textContent.trim(),e.getBoundingClientRect().height]))
+  const heights = await page.locator('details:has(summary[aria-label^="Account menu"]) .panel').locator('a, button').evaluateAll(els=>els.map(e=>[e.textContent.trim(),e.getBoundingClientRect().height]))
+  expect(heights.length).toBeGreaterThan(0)
   for (const [name,h] of heights) expect(h, `${name} target height at 834px touch`).toBeGreaterThanOrEqual(44)
   await context.close()
   // A touch screen 1100 px or wider keeps Jump in the bar, 44 px tall.
   const wide = await open({width:1180,touch:true})
   await wide.page.goto(base)
-  const field = await wide.page.locator('.jump').boundingBox()
+  const field = await wide.page.locator('header .jump').boundingBox()
   expect(field.height).toBeGreaterThanOrEqual(44)
   await wide.context.close()
  }

@@ -1,6 +1,6 @@
 // Compare the HTML shell, auth wait, lazy route and loaded page widths.
 import { chromium, expect } from '@playwright/test'
-import { openWorkspace } from './helpers/workspace.mjs'
+import { openWorkspace, terminalMachine } from './helpers/workspace.mjs'
 const base = process.env.REET_UI_URL || 'http://127.0.0.1:4173'
 const browser = await chromium.launch({ executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH || '/usr/bin/chromium', args: ['--no-sandbox'] })
 const release = []
@@ -14,7 +14,11 @@ try {
     const authGate = new Promise(resolve => (authReady = resolve))
     const pageGate = new Promise(resolve => (pageReady = resolve))
     release.push(bundleReady, authReady, pageReady)
-    const { context, page, errors } = await openWorkspace(browser, { width, gates: { '/api/v2/auth/status': authGate } })
+    // Measure the workspace with its project rail. A new account has a centred setup guide instead.
+    const { context, page, errors } = await openWorkspace(browser, {
+      width, gates: { '/api/v2/auth/status': authGate },
+      terminalMachines: path === '/' ? [terminalMachine('m1', 'studio', true)] : [],
+    })
     await context.addInitScript(collapsed => {
       localStorage.setItem('reet-token', 'boot-fixture')
       if(collapsed === null)localStorage.removeItem('reet.rail.collapsed')

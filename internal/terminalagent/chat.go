@@ -517,6 +517,9 @@ func (h *chatHost) open(requestID, sessionID string, in terminalproto.Create, ba
 // baseFresh is the connection's negotiated base-fresh-v1: without it a
 // worktree starts where a create always started it and nothing is fetched.
 func (h *chatHost) openChat(requestID, sessionID string, in terminalproto.Create, dropReplay, baseFresh bool) (terminalproto.SessionChanged, error) {
+	// In a VM that has only just started this can take minutes, so it comes before the machine's switches are checked and
+	// any lock is held. An error is told below, once a request made again has had its answer.
+	notHanded := terminalhost.AwaitHandedVars(h.sup.ctx)
 	// Every path that starts a chat (a create, a reattach, a swap) checks
 	// the machine's own switches again here, right before it starts.
 	if consent := h.sup.opts.Consent; consent != nil && consent() != nil {
@@ -553,6 +556,10 @@ func (h *chatHost) openChat(requestID, sessionID string, in terminalproto.Create
 		history := h.link.history
 		h.sup.mu.Unlock()
 		return terminalproto.SessionChanged{State: state, ExitCode: exit, ACPSessionID: reportedACP(in.Tool, acpID, history), WorktreePath: worktreePath, WorktreeRepo: worktreeRepo, Kept: kept}, nil
+	}
+	if notHanded != nil {
+		h.sup.mu.Unlock()
+		return terminalproto.SessionChanged{}, notHanded
 	}
 	// For a reattach (dropReplay), a session that appeared under the id since
 	// reattach checked is another start in flight for it.
@@ -621,7 +628,7 @@ func (h *chatHost) openChat(requestID, sessionID string, in terminalproto.Create
 	}
 	// Read here so that a refusal comes before anything is made, and again as the agent starts.
 	if spec, ok := acpagent.Lookup(in.Tool); ok {
-		if _, err := h.sup.chatVars(spec, in.Vars, in.VarNames); err != nil {
+		if _, err := h.sup.chatVars(h.sup.ctx, spec, in.Vars, in.VarNames); err != nil {
 			return terminalproto.SessionChanged{}, err
 		}
 	}
@@ -682,7 +689,7 @@ func (h *chatHost) openChat(requestID, sessionID string, in terminalproto.Create
 			return terminalproto.SessionChanged{}, err
 		}
 	}
-	vars, err := h.sup.chatVars(spec, in.Vars, in.VarNames)
+	vars, err := h.sup.chatVars(startCtx, spec, in.Vars, in.VarNames)
 	if err != nil {
 		return terminalproto.SessionChanged{}, err
 	}

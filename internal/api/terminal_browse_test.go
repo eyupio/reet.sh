@@ -83,7 +83,17 @@ func browseAPIFixture(t *testing.T, caps terminalproto.Capabilities) *browseAPI 
 	srv := New(st, deadFetcher(t), "", WithAuthMode(AuthAccounts), WithRemoteTerminals(true), WithPublicURL("https://reet.example"), WithNotify(&notify.Service{Store: st}))
 	t.Cleanup(func() { srv.Close() })
 	f := &browseAPI{srv: srv, st: st, dir: dir, uid: uid, cookie: terminalLogin(t, st, uid), peers: map[string]*terminalbroker.Peer{}}
+	// What reet asks a machine as it connects is over before a test looks at what was asked, or changes what is owed.
+	greeted := make(chan struct{}, 1)
+	srv.s.terminals.OnPeerReady(func(uid int64, agent string) {
+		srv.s.onPeerReady(uid, agent)
+		select {
+		case greeted <- struct{}{}:
+		default:
+		}
+	})
 	f.agent = f.addMachine(t, "studio", caps)
+	<-greeted
 	f.answering(func(body terminalproto.Body) terminalproto.Body {
 		if _, ok := body.(terminalproto.Browse); ok {
 			return browseHomeListing()

@@ -86,6 +86,13 @@ type StartOptions struct {
 	// CopyFrom, on a new VM, is a folder packed into the VM's in.tar under the name CopyName, with an out.raw for its
 	// work beside it. A kept VM has both disks it was made with.
 	CopyFrom, CopyName string
+	// Project is the project whose variables the VM is handed, and VarNames which of them, joined by commas: names, never
+	// a value. Both are recorded with the VM. A kept VM started with no Project keeps the one it has, and is handed none.
+	Project, VarNames string
+	// VarsTemplate is the template (TemplateID) whose reet is known to give a project's variables to its sessions and hide
+	// them in chats, or "". Whether a new VM's disk is made from that one is recorded with the disk; a kept disk keeps its own.
+	VarsTemplate string
+	takesVars    bool
 	// Ctx, when set, ends the packing of CopyFrom, so a pack that outlives its asker frees the start lock.
 	Ctx context.Context
 }
@@ -95,4 +102,10 @@ var (
 	ErrNotFenceable = errors.New("This VM was made from a template from before VMs could be fenced, and cannot run fenced.")
 	// ErrTemplateNotFenceable refuses a new VM fenced while the template cannot run fenced.
 	ErrTemplateNotFenceable = errors.New("This machine's template was made before VMs could be fenced. Make a new one with reet agent vm prepare.")
+	// ErrNoVars refuses a kept VM a project's variables where the reet in its disk does not know what they are, and
+	// ErrTemplateNoVars a new one.
+	ErrNoVars         = errors.New("The reet in this microVM is too old to be given a project's variables. Make a new template with reet agent vm prepare, and then a new microVM.")
+	ErrTemplateNoVars = errors.New("The reet in this machine's microVM template is too old to be given a project's variables. Make a new template with reet agent vm prepare.")
+	// ErrOtherProject refuses a kept VM the variables of a project that it was not made for.
+	ErrOtherProject = errors.New("This microVM was made for another project, so it was not started with this one's variables.")
 )

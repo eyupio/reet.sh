@@ -33,6 +33,9 @@ const (
 	// which is memory. GuestPort is the guest's end of its channel.
 	SignInsFile = "/run/reet/signins.json"
 	GuestPort   = "/dev/virtio-ports/reet.0"
+	// ProjectVarsName holds, joined by commas, the names among those handed that are the variables of the VM's project.
+	// It is reet's own, and no session sees it.
+	ProjectVarsName = "REET_PROJECT_VARS"
 	// What a guest sends is no more than a short line, and what a host
 	// sends no more than every value at its largest, wrapped.
 	guestLine = 256
@@ -40,22 +43,31 @@ const (
 )
 
 // FencePort is a fenced guest's end of its channel to the VM's proxy: only a
-// fenced guest has it. PortNames is where the kernel names a guest's ports,
+// fenced guest has it. VarsPort carries nothing: a guest has it where this start
+// is to hand it its project's variables, so that it can tell late from none.
+// PortNames is where the kernel names a guest's ports,
 // before udev links them under /dev. Tests point both elsewhere.
 var (
 	FencePort = "/dev/virtio-ports/reet.1"
+	VarsPort  = "/dev/virtio-ports/reet.2"
 	PortNames = "/sys/class/virtio-ports"
 )
 
 // InFencedGuest reports whether this machine is a fenced VM's guest. The
-// kernel is asked too: udev may not have made the port's link yet.
-func InFencedGuest() bool {
-	if _, err := os.Lstat(FencePort); err == nil {
+// kernel is asked too (hasPort): udev may not have made the port's link yet.
+func InFencedGuest() bool { return hasPort(FencePort) }
+
+// VarsComing reports whether this machine is a VM's guest that its host said it would hand variables at this start.
+// The port is the hypervisor's: only root in the guest could hide it or make one up.
+func VarsComing() bool { return hasPort(VarsPort) }
+
+func hasPort(port string) bool {
+	if _, err := os.Lstat(port); err == nil {
 		return true
 	}
 	names, _ := filepath.Glob(filepath.Join(PortNames, "*", "name"))
 	for _, name := range names {
-		if b, err := os.ReadFile(name); err == nil && strings.TrimSpace(string(b)) == filepath.Base(FencePort) {
+		if b, err := os.ReadFile(name); err == nil && strings.TrimSpace(string(b)) == filepath.Base(port) {
 			return true
 		}
 	}

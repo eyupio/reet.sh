@@ -43,11 +43,63 @@ type record struct {
 	Fenceable   bool   `json:"fenceable,omitempty"`
 	EgressPid   int    `json:"egressPid,omitempty"`
 	EgressStart uint64 `json:"egressStart,omitempty"`
-	// Fakes are the stand-ins a fenced start handed, by name, so the next one hands the same. Never a real value.
+	// Fakes are the stand-ins a fenced start handed, by vmegress.Key.KeptAs, so the next one hands the same. Never a real value.
 	Fakes map[string]string `json:"fakes,omitempty"`
+	// Project is the project the VM was made for, and VarNames the variables of it that this run was handed, joined by
+	// commas. Never a value. VarsHanded is whether this run's guest has said that it has them. TakesVars is the disk's
+	// mark, made with it: see StartOptions.VarsTemplate. An older reet reads the record all the same and writes it without
+	// the four, so its VM is then refused variables.
+	Project    string `json:"project,omitempty"`
+	VarNames   string `json:"varNames,omitempty"`
+	VarsHanded bool   `json:"varsHanded,omitempty"`
+	TakesVars  bool   `json:"takesVars,omitempty"`
 }
 
-// Fakes are the stand-ins name's last fenced start handed, by key name, or none.
+// VarsOf is the project that the VM name was made for, the names of the variables it was last started with and whether its
+// guest then said that it has them, or nothing for a VM that is not there.
+func (h *Host) VarsOf(name string) (project, varNames string, handed bool, err error) {
+	r, err := h.read(name)
+	if errors.Is(err, os.ErrNotExist) {
+		return "", "", false, nil
+	}
+	if err != nil {
+		return "", "", false, unreadable(filepath.Join(h.Dir, name))
+	}
+	return r.Project, r.VarNames, r.VarsHanded, nil
+}
+
+// noteVarsHanded records that the guest of this run has its project's variables. Destroying another VM can hold the lock for
+// longer than lockWait, and a hand-over that is not recorded ends the VM, so it waits for as long as ctx lasts: whoever
+// serves a VM bounds that (vmSignInWait in internal/scan).
+func (h *Host) noteVarsHanded(ctx context.Context, run record) error {
+	unlock, err := h.lockUntil(ctx)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	r, err := h.read(run.Name)
+	if err != nil {
+		return err
+	}
+	if r.QEMUPid != run.QEMUPid || r.QEMUStart != run.QEMUStart {
+		return fmt.Errorf("%s was started again meanwhile.", run.Name)
+	}
+	r.VarsHanded = true
+	return h.write(r)
+}
+
+// TemplateID tells the file that new VMs are made from now from any other that takes its place or is written into it. It
+// is "" where there is none.
+func (h *Host) TemplateID() string {
+	base := h.base()
+	info, err := os.Stat(base)
+	if err != nil {
+		return ""
+	}
+	return fmt.Sprintf("%s %d %d %d", filepath.Base(base), info.Sys().(*syscall.Stat_t).Ino, info.Size(), info.ModTime().UnixNano())
+}
+
+// Fakes are the stand-ins name's last fenced start handed, by vmegress.Key.KeptAs, or none.
 func (h *Host) Fakes(name string) map[string]string {
 	r, _ := h.read(name)
 	return r.Fakes
@@ -287,14 +339,24 @@ func virtualGiB(path string) int {
 	return int((binary.BigEndian.Uint64(header[24:]) + 1<<30 - 1) >> 30)
 }
 
+// lockWait bounds a wait for the VMs' lock. Tests replace it.
+var lockWait = 15 * time.Second
+
 // lock keeps two starts from both taking the last place, or the same name.
 func (h *Host) lock() (func(), error) {
-	for end := time.Now().Add(15 * time.Second); ; time.Sleep(100 * time.Millisecond) {
+	ctx, cancel := context.WithTimeout(context.Background(), lockWait)
+	defer cancel()
+	return h.lockUntil(ctx)
+}
+
+// lockUntil is lock with a wait that ends with ctx.
+func (h *Host) lockUntil(ctx context.Context) (func(), error) {
+	for ; ; time.Sleep(100 * time.Millisecond) {
 		f, err := filelock.Acquire(filepath.Join(h.Dir, ".lock"))
 		if err == nil {
 			return func() { f.Close() }, nil
 		}
-		if !errors.Is(err, filelock.ErrLocked) || time.Now().After(end) {
+		if !errors.Is(err, filelock.ErrLocked) || ctx.Err() != nil {
 			return nil, errors.New("this machine is busy with another VM. Try again in a moment.")
 		}
 	}
@@ -357,6 +419,9 @@ func (h *Host) StartWith(name string, o StartOptions) (VM, error) {
 		if o.Fence != nil && !o.Fenceable {
 			return VM{}, ErrTemplateNotFenceable
 		}
+		if o.takesVars = o.VarsTemplate != "" && o.VarsTemplate == h.TemplateID(); o.VarNames != "" && !o.takesVars {
+			return VM{}, ErrTemplateNoVars
+		}
 		// qemu-img would make the smaller disk without a word, and the guest
 		// would find its filesystem cut short.
 		if needs := virtualGiB(base); needs > limits.DiskGiB {
@@ -398,6 +463,15 @@ func (h *Host) StartWith(name string, o StartOptions) (VM, error) {
 		base, o.Fenceable = earlier.Base, earlier.Fenceable
 		if o.Fence != nil && !o.Fenceable {
 			return VM{}, ErrNotFenceable
+		}
+		// A VM belongs to the project it was made for. One with none on record was made before that had variables.
+		if o.Project == "" {
+			o.Project = earlier.Project
+		} else if earlier.Project != "" && o.Project != earlier.Project {
+			return VM{}, ErrOtherProject
+		}
+		if o.takesVars = earlier.TakesVars; o.VarNames != "" && !o.takesVars {
+			return VM{}, ErrNoVars
 		}
 		// A QEMU left without its proxy is not running, and must not share the disk with the next.
 		if err := h.stop(earlier, 0); err != nil {
@@ -620,7 +694,8 @@ func (h *Host) boot(name, dir, disk, base string, limits Limits, o StartOptions,
 		go func() { cmd.Wait(); close(exited) }()
 		return cmd, exited, nil
 	}
-	r := record{Name: name, Base: base, Fenced: o.Fence != nil, Fenceable: o.Fenceable}
+	r := record{Name: name, Base: base, Fenced: o.Fence != nil, Fenceable: o.Fenceable,
+		Project: o.Project, VarNames: o.VarNames, TakesVars: o.takesVars}
 	var helper *exec.Cmd
 	var passtExited, egressExited chan struct{}
 	var ends [2]*os.File // a fenced QEMU gets no file 3
@@ -634,7 +709,7 @@ func (h *Host) boot(name, dir, disk, base string, limits Limits, o StartOptions,
 		r.EgressStart, _ = processStart(r.EgressPid)
 		r.Fakes = map[string]string{}
 		for _, k := range o.Fence.Rules.Keys {
-			r.Fakes[k.Name] = k.Fake
+			r.Fakes[k.KeptAs()] = k.Fake
 		}
 	} else {
 		// An unfenced start hands real values, and keeps the fakes for the next fenced one.
@@ -682,6 +757,9 @@ func (h *Host) boot(name, dir, disk, base string, limits Limits, o StartOptions,
 		"-device", "virtio-serial-pci", "-chardev", "socket,id=c0,path=" + in("chan.sock") + ",server=on,wait=off",
 		"-device", "virtserialport,chardev=c0,name=reet.0",
 		"-qmp", "unix:" + in("qmp.sock") + ",server=on,wait=off"}
+	if o.VarNames != "" {
+		args = append(args, "-chardev", "null,id=vars", "-device", "virtserialport,chardev=vars,name=reet.2")
+	}
 	// A copied VM's folder and work disks, which the guest finds by their serials. A kept one keeps both.
 	if _, err := os.Stat(in("in.tar")); err == nil {
 		args = append(args, "-drive", "file="+in("in.tar")+",if=none,id=din,format=raw,readonly=on",
@@ -819,12 +897,12 @@ func (h *Host) place(name string) (string, error) {
 }
 
 // find gives the record of the VM called name. It waits for a start that is
-// under way, so a VM that is still being made is found and not missed.
-func (h *Host) find(name string) (record, error) {
+// under way, until ctx ends, so a VM that is still being made is found and not missed.
+func (h *Host) find(ctx context.Context, name string) (record, error) {
 	if _, err := h.place(name); err != nil {
 		return record{}, err
 	}
-	unlock, err := h.lock()
+	unlock, err := h.lockUntil(ctx)
 	if err != nil {
 		return record{}, err
 	}
@@ -846,7 +924,7 @@ func (h *Host) GiveSignIns(ctx context.Context, name string, values map[string]s
 // once its guest says it has its sign-ins. The socket is in the VM's private
 // directory, so only this user reaches it.
 func (h *Host) Serve(ctx context.Context, name string, values map[string]string, enrol func() (Enrolment, error)) (Served, error) {
-	r, err := h.find(name)
+	r, err := h.find(ctx, name)
 	if err != nil {
 		return Served{}, err
 	}
@@ -862,6 +940,9 @@ func (h *Host) Serve(ctx context.Context, name string, values map[string]string,
 			if err == nil {
 				// The guest has its folder before it asks for anything, so the copy of it here only takes room.
 				keepManifest(filepath.Join(h.Dir, name, "in.tar"))
+				if r.VarNames != "" {
+					err = h.noteVarsHanded(ctx, r)
+				}
 			}
 			return served, err
 		}
@@ -971,7 +1052,9 @@ func (h *Host) stop(r record, grace time.Duration) error {
 // itself down; after that, or with no grace, QEMU is ended as a power cut
 // would end it. Stopping a VM that is not running is not an error.
 func (h *Host) Stop(name string, grace time.Duration) error {
-	r, err := h.find(name)
+	ctx, cancel := context.WithTimeout(context.Background(), lockWait)
+	defer cancel()
+	r, err := h.find(ctx, name)
 	if err != nil {
 		return err
 	}

@@ -12,31 +12,27 @@ request, and again when one merges, so that work can move to a new session at an
 |---|---|---|
 | Design and plan | | Approved by the person |
 | 1. Storage, messages, routes | 1 to 5 | **Merged** 31 December 2026, [#1479](https://github.com/eyupio/reet.sh/pull/1479) (`5b2c896c4`) |
-| 2. Sessions on the machine | 6 to 8 | In progress, in a draft pull request from the branch below |
-| 3. MicroVMs | 9 to 11 | Not started |
+| 2. Sessions on the machine | 6 to 8 | **Merged** 31 December 2026, [#1481](https://github.com/eyupio/reet.sh/pull/1481) (`34cc6d1c1`) |
+| 3. MicroVMs | 9 to 11 | Finished and reviewed, [#1482](https://github.com/eyupio/reet.sh/pull/1482) |
 | 4. The page, the guides, a real host | 12 to 14 | Not started |
 
-Branch: `claude/wizardly-edison-x0quw3`. On this branch terminals and chats get their variables. No page shows one.
+Branch: `claude/wizardly-edison-x0quw3`, restarted from `main` after part 2. On `main` terminals and chats get their
+variables, chats hide the values, and a microVM is refused for a project with variables. No page shows one.
 
 Next, in order:
 
-1. Done and reviewed: the small things left from part 1 (`e039a6617`), and no variables for a worktree where whose it is is
-   not certain (`3b1048bd8`).
-2. Tasks 6 (terminals), 7 (chats) and 8 (hiding values in chat text) are built and approved. The review of the whole part
-   found nothing critical; what it asked for is in `a80bdfd49` to `193a54d47`, checked by the same reviewer.
-   `main` was red at #1479's merge (`verify (api-1)`): a test of part 1 raced a clock. The person chose to carry the fix in
-   part 2 (`PROJECT-VARS-1B.md`), so until it is merged that job can fail again on `main`.
-3. A full Go suite, a green CI, and the automatic review once the pull request is marked ready.
-4. Merge part 2: the person said "Merge when green and continue" on 31 December 2026, so once step 3 is done, merge it
-   and start part 3. Until then it stays a draft.
-   Something keeps marking it ready from their account; it is not them, and they asked that it be put back each time.
-   Parts 3 and 4 each get their own pull request, and each needs the person's word.
+1. Merge part 3, if #1482 is still open: GitHub green and its automatic review finished with nothing open.
+2. Restart the branch from `main` and do part 4, from task 12, in its own draft pull request.
+3. The person agreed on 31 December 2026 that both may be merged
+   without asking again, each once its reviews are clean and GitHub is green (the automatic review included), and **part 4
+   only after the run on their own server has passed**. Pull requests stay drafts until a part is finished. If one is
+   marked ready before that, put it back to draft.
 
 ## Read first
 
 1. The design, `docs/superpowers/specs/2026-12-31-project-variables-design.md`. It decides.
 2. The plan, `docs/superpowers/plans/2026-12-31-project-variables.md`: 14 tasks with files, names and tests.
-3. `docs/handoffs/log/PROJECT-VARS-1.md` for what part 1 does.
+3. `docs/handoffs/log/PROJECT-VARS-1.md`, `PROJECT-VARS-2.md` and `PROJECT-VARS-3.md` for what parts 1 to 3 do.
 
 ## How the person wants it done
 
@@ -44,8 +40,7 @@ Next, in order:
 - Agents and terminals get the variables, as each session starts. Only a signed-in browser may change them.
 - A fresh implementer for each task, a separate review after each, and a review of the whole at the end. Do not stop
   between tasks to ask. Ask decisions that are theirs one at a time, with a recommendation.
-- Pull requests are drafts. The fragment for removing a machine is in part 2. The feature's own comes with
-  part 4, when the page does.
+- Pull requests are drafts. The feature's own changelog fragment comes with part 4, when the page does.
 
 ## Rulings so far
 
@@ -61,9 +56,21 @@ Next, in order:
   is off; elsewhere it reads `[hidden: start of NAME]`. Ids, options and settings match whole values only.
 - History goes into a chat only when the machine knows what its sessions were given, by session, conversation and folder.
   The machine keeps a record, without names or values, of those started with none.
-- Until task 9 a microVM is refused for a project with variables: made, woken, or for a new, switched or reconnected
-  session in one that runs. A project set to require a microVM therefore starts no agent while it has variables.
+- A VM is sent a project's variables only when it is sure which project it is. Two projects of one repository, or none:
+  none are sent, and nothing is refused for that.
+- Nothing a guest says takes its VM off `heldBy`. The host's answer to a start says, under `project-vars-vm-v1`, whether
+  it booted the VM itself; only then do older requests go. A VM can be listed without need, so say "may still hold".
+- A session is refused in a VM that may still hold another project's values, until the host has booted it again.
 - `vars` and `varNames` are left out of the terminal registry, whose reader in an older reet is strict.
+- An unfenced VM is handed the real values with the machine's sign-ins, in the guest's memory only. A port with no name or
+  value in it (`reet.2`) tells the guest that variables are coming, so a session waits for them or is refused. The VM's
+  record says when the hand-over finished; a running VM without that is not "given".
+- A fenced VM is handed stand-ins. The proxy on the host puts the real value in, for the variable's sites only, and asks the
+  variables file at each request: gone, changed, added again or unreadable means refused, also on an open connection.
+- A variable's stand-in shows only a listed public tag (`ghp_`), the length and whether the rest is hexadecimal. Sign-ins
+  keep their own rule. A tool that checks a token's inner shape may need Real value.
+- Response headers have the value put back to the stand-in in every usual form, for sign-ins too. Bodies are not touched.
+- A template or a VM's disk whose reet does not know variables is refused, naming `reet agent vm prepare`.
 - What an agent itself sends to reet through a connection or token the person gave it is not hidden: it would need a
   proxy on the machine. The design and `SECURITY.md` say so.
 - A start needs `project-vars-start-v1`, which carries the names the controller lists; saving and removing need only
@@ -79,8 +86,12 @@ Next, in order:
 
 ## Notes for the tasks to come
 
-- **9:** replace the refusal above (`VMVariablesProjectFor` and its callers).
-- **11:** add VMs to `heldBy`, which names sessions now.
+- **12:** the page says a VM "may still hold" a value. Removing a project should name the VMs that may still hold its
+  values, since no page is left to list them. The start pill and the sidebar still say "Lost touch", where the heading now
+  says that reet does not know whether the agent started.
+- **13:** after `reet agent vm stop`, "Start it again" shows only after about five minutes. Where a project was removed and
+  its repository added again with variables, the old VM is refused: the guide says how to reach work on its disk.
+  `--unfenced-once` hands a fenced VM the real values.
 - **6 to 10:** log names only, never a `[]Variable`: `slog` prints the values.
 - **10:** `vmegress` must not import `projectvars`, which imports it. Fresh keys come through a callback.
 - **Marker tests** for a value with sites need one longer than `reet-marker-7f3a9c21d4`, or no stand-in can be made.
@@ -92,6 +103,17 @@ Next, in order:
   A restored chat that lacks a newer variable: say "Reconnect to get NAME". Factory and pipeline workers that lost a
   variable stay down until someone opens the chat: say so in the guide.
   A removed project's sessions that still run with its values are listed nowhere, since `heldBy` goes with its route.
+  Say plainly: a site that shows the value in an answer's body gives it to the agent, and so perhaps to the stored chat; a
+  cookie or token the site issued goes on working after a removal; the sites stay reachable until the VM stops; refused
+  requests show in `egress.log` and `reet agent vm status` only.
+  A VM made while its project had no variables gets none when started by hand, until reet has started it once; a hand
+  start leaves out names added since the last start. `reet agent vm prepare` is needed once, then new VMs.
+- **14, in a real VM:** time the first hand-over against the first restored chat, also on a loaded host; stop the host's
+  reet between boot and hand-over, then open a chat, an agent and a terminal; search the VM's folder, disk, console log,
+  journal and `ps` on both sides for a marker; 16 values of 8192 bytes with quotes; replace and remove a value, then start
+  the VM again; an older reet on the host and back; what the page shows while a session waits. In a fenced one, with a real
+  site: git, curl, node and python with a stand-in; a redirect that keeps a query key; a site that sets a cookie or a
+  signed `Location`; replace, remove and add again on an open connection and during a long upload.
 - **14** needs a host with KVM and the person's help. Nothing has run on a real machine, browser or KVM host.
 
 - **12:** a save refused because the machine did not confirm clearing older values answers 504 `variable_not_sent`.

@@ -65,13 +65,24 @@ func withHanded(spec acpagent.Spec, env, handed []string) (acpagent.Spec, []stri
 	return acpagent.WithKeyLogin(spec, append(slices.Clone(env), handed...))
 }
 
-// chatVars is the variables a chat of spec is told to start with, as they are now: none for a chat of no project with any.
-// One that its agent would not see is refused, as one that is not here is, and never left out.
-func (s *chatSupervisor) chatVars(spec acpagent.Spec, project, names string) ([]projectvars.Variable, error) {
-	if project == "" {
-		return nil, nil
+// varsNow is the variables that a session started now gets: in a VM those of its project, which its host handed it and
+// which must be all that names lists, and elsewhere those that names lists of the project it is told of, if any.
+func (s *chatSupervisor) varsNow(ctx context.Context, project, names string) ([]projectvars.Variable, error) {
+	vars, err := terminalhost.HandedVars(ctx)
+	if err != nil || project == "" {
+		return vars, err
 	}
-	vars, err := terminalhost.ListedVars(s.opts.ProjectVars, project, names)
+	if terminalhost.InVM() {
+		return vars, terminalhost.CheckHandedVars(vars, project, names)
+	}
+	listed, err := terminalhost.ListedVars(s.opts.ProjectVars, project, names)
+	return append(vars, listed...), err
+}
+
+// chatVars is varsNow for a chat of spec.
+// One that its agent would not see is refused, as one that is not here is, and never left out.
+func (s *chatSupervisor) chatVars(ctx context.Context, spec acpagent.Spec, project, names string) ([]projectvars.Variable, error) {
+	vars, err := s.varsNow(ctx, project, names)
 	for _, v := range vars {
 		if spec.OwnsEnv(v.Name) {
 			return nil, terminalhost.ProjectVarsError{Project: project, Err: errors.New("reet sets " + v.Name + " for " + spec.DisplayName + " itself. Give the variable another name.")}
@@ -127,10 +138,14 @@ func (s *chatSupervisor) noteGivenLocked(key string, vars []projectvars.Variable
 	}
 }
 
-// willGive takes a chat that is about to be started with vars out of the record of those without any.
+// willGive takes a chat that is about to be started with vars out of the record of those without any. In a VM, whose reet
+// keeps none of its project's, it also notes that some were given, as the history of the next boot may tell them.
 func (s *chatSupervisor) willGive(cs *chatSession, vars []projectvars.Variable) error {
 	if len(vars) == 0 {
 		return nil
+	}
+	if s.opts.ProjectVars.Remember() != nil {
+		return errWithoutVarsNotSaved
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -160,10 +175,15 @@ func (s *chatSupervisor) conversationOpened(cs *chatSession, known bool) {
 // that continue a conversation in its folder: the person can open any of them in it, and reet is not told.
 func (s *chatSupervisor) createTerminal(ctx context.Context, shells shellHost, requestID, sessionID string, in terminalproto.Create) (terminalhost.ManagedSession, error) {
 	began := time.Now().UnixMilli()
-	// Create refuses what cannot be read here.
 	// shortcut: the terminal reads the values again as it starts, so one changed in between is not noted; have it say which
 	// it read if that is ever seen.
-	vars, _ := terminalhost.ListedVars(s.opts.ProjectVars, in.Vars, in.VarNames)
+	vars, err := s.varsNow(ctx, in.Vars, in.VarNames)
+	if err != nil {
+		// What it would be given could not be hidden later. A request made again starts nothing, and has its answer.
+		if sessions, _ := shells.List(ctx); !slices.ContainsFunc(sessions, func(m terminalhost.ManagedSession) bool { return m.ID == sessionID }) {
+			return terminalhost.ManagedSession{}, err
+		}
+	}
 	dir, _ := terminalhost.ResolveDir(s.opts.Home, in.Dir)
 	conversation := conversationKey(in.Tool, in.LaunchSession)
 	if err := s.noteTerminal(sessionID, conversation, dir, vars); err != nil {
@@ -188,6 +208,9 @@ func (s *chatSupervisor) createTerminal(ctx context.Context, shells shellHost, r
 func (s *chatSupervisor) noteTerminal(sessionID, conversation, dir string, vars []projectvars.Variable) error {
 	if len(vars) == 0 {
 		return nil
+	}
+	if s.opts.ProjectVars.Remember() != nil {
+		return errWithoutVarsNotSaved
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()

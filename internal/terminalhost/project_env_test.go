@@ -14,10 +14,12 @@ import (
 	"reflect"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/eyupio/reet.sh/internal/projectvars"
 	"github.com/eyupio/reet.sh/internal/terminalproto"
+	"github.com/eyupio/reet.sh/internal/vmhost"
 )
 
 const (
@@ -295,5 +297,316 @@ func TestVarsAreNotOnTheCommandLine(t *testing.T) {
 	}
 	if bytes.Contains(out, []byte(varsMarker)) {
 		t.Error("a process shows a value")
+	}
+}
+
+// guestVars is a VM whose host handed it values, with a store that has never held one.
+func guestVars(t *testing.T, values map[string]string) projectvars.Store {
+	t.Helper()
+	asVM(t)
+	b, err := json.Marshal(values)
+	if err != nil {
+		t.Fatal(err)
+	}
+	handed(t, string(b), 0o600)
+	return projectvars.Store{Dir: filepath.Join(shortTempDir(t), "project-variables")}
+}
+
+func TestHandedVarsAreTheVMsProjects(t *testing.T) {
+	store := guestVars(t, map[string]string{"GH_TOKEN": "g", "OTHER": "o", "TOKEN": varsValue, vmhost.ProjectVarsName: "TOKEN"})
+	vars, err := HandedVars(t.Context())
+	if err != nil || len(vars) != 1 || vars[0].Name != "TOKEN" || vars[0].Value != varsValue {
+		t.Fatalf("%v, %v", vars, err)
+	}
+	// They are given apart, in place of what is set, and never as the machine's sign-ins.
+	for _, entry := range HandedEnv(nil) {
+		if strings.HasPrefix(entry, "TOKEN=") || strings.HasPrefix(entry, "REET_") {
+			t.Errorf("among the sign-ins: %s", entry)
+		}
+	}
+	if store.Ever() {
+		t.Error("reading them made the store")
+	}
+	guestVars(t, map[string]string{"GH_TOKEN": "g"})
+	if vars, err := HandedVars(t.Context()); err != nil || len(vars) != 0 {
+		t.Errorf("a VM of no project with any: %v, %v", vars, err)
+	}
+	guestVars(t, map[string]string{"TOKEN": varsValue, vmhost.ProjectVarsName: "GONE,TOKEN"})
+	if _, err := HandedVars(t.Context()); err == nil || !strings.Contains(err.Error(), "GONE") || strings.Contains(err.Error(), varsMarker) {
+		t.Errorf("one named and not there: %v", err)
+	}
+	// Nothing came, and its host never said that any would.
+	handedAt(t, filepath.Join(t.TempDir(), "none"))
+	signInsAwaited.Do(func() {})
+	if _, err := HandedVars(t.Context()); err != nil {
+		t.Errorf("one with none coming: %v", err)
+	}
+}
+
+// A plain terminal is given no sign-ins, so it does not wait for them: its host has not said that variables come.
+func TestAPlainTerminalDoesNotWaitForSignIns(t *testing.T) {
+	m, _, _ := varsManager(t, projectvars.Store{Dir: filepath.Join(shortTempDir(t), "project-variables")})
+	asVM(t)
+	handedAt(t, filepath.Join(t.TempDir(), "none"))
+	awaited, coming := signInsAwaited, signInsComing
+	t.Cleanup(func() { signInsAwaited, signInsComing = awaited, coming })
+	signInsAwaited, signInsComing = new(sync.Once), func() (bool, bool) {
+		t.Error("the unit that takes the sign-ins was asked about")
+		return false, true
+	}
+	if s, err := m.Create(t.Context(), testRequestID(1), testSessionID(1), terminalproto.Create{Title: "Shell", Cols: 100, Rows: 30}); err != nil || s.State != terminalproto.Running {
+		t.Fatal(s, err)
+	}
+	waited := true
+	if signInsAwaited.Do(func() { waited = false }); waited {
+		t.Error("it waited for the sign-ins")
+	}
+}
+
+// tokenHanded is the guest's file where TOKEN was handed as its project's.
+func tokenHanded(t *testing.T) string {
+	t.Helper()
+	b, err := json.Marshal(map[string]string{"TOKEN": varsValue, vmhost.ProjectVarsName: "TOKEN"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b)
+}
+
+// varsComing makes this VM one whose host said that it would hand it variables, by the port or only by its name in the
+// kernel. unit answers for the unit that takes them, by how often it has been asked.
+func varsComing(t *testing.T, linked bool, unit func(asks int) (coming, known bool)) {
+	t.Helper()
+	dir := t.TempDir()
+	port, names := filepath.Join(dir, "reet.2"), filepath.Join(dir, "ports")
+	if linked {
+		if err := os.WriteFile(port, nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	} else if err := errors.Join(os.MkdirAll(filepath.Join(names, "vport1p3"), 0o700), os.WriteFile(filepath.Join(names, "vport1p3", "name"), []byte("reet.2\n"), 0o600)); err != nil {
+		t.Fatal(err)
+	}
+	oldPort, oldNames, oldComing := vmhost.VarsPort, vmhost.PortNames, signInsComing
+	t.Cleanup(func() { vmhost.VarsPort, vmhost.PortNames, signInsComing = oldPort, oldNames, oldComing })
+	asks := 0
+	vmhost.VarsPort, vmhost.PortNames = port, names
+	signInsComing = func() (bool, bool) { asks++; return unit(asks) }
+	signInsAwaited.Do(func() {}) // the one wait for the sign-ins is over, and does not stand in for this one
+}
+
+func TestASessionWaitsForVarsThatAreComing(t *testing.T) {
+	both := tokenHanded(t)
+	arrive := func(path, content string) {
+		if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+			t.Error(err)
+		}
+	}
+	for what, c := range map[string]struct {
+		linked bool
+		unit   func(path string, asks int) (coming, known bool)
+		says   string // "" for given
+	}{
+		"while the unit runs": {true, func(path string, asks int) (bool, bool) {
+			if asks == 3 {
+				arrive(path, both)
+			}
+			return true, true
+		}, ""},
+		"while the unit cannot be asked about": {true, func(path string, asks int) (bool, bool) {
+			if asks == 3 {
+				arrive(path, both)
+			}
+			return false, false
+		}, ""},
+		"that came as the unit ended": {true, func(path string, _ int) (bool, bool) {
+			arrive(path, both)
+			return false, true
+		}, ""},
+		"by the kernel's name for the port": {false, func(path string, _ int) (bool, bool) {
+			arrive(path, both)
+			return true, true
+		}, ""},
+		"that never came":        {true, func(string, int) (bool, bool) { return false, true }, "then start it on Machines in reet"},
+		"with only the sign-ins": {true, func(path string, _ int) (bool, bool) { arrive(path, `{"GH_TOKEN":"g"}`); return false, true }, "then start it on Machines in reet"},
+		"in a file that is not believed": {true, func(path string, _ int) (bool, bool) {
+			arrive(path, both)
+			if err := os.Chmod(path, 0o644); err != nil {
+				t.Error(err)
+			}
+			return false, true
+		}, "then start it on Machines in reet"},
+	} {
+		t.Run(what, func(t *testing.T) {
+			asVM(t)
+			path := filepath.Join(t.TempDir(), "signins.json")
+			handedAt(t, path)
+			varsComing(t, c.linked, func(asks int) (bool, bool) { return c.unit(path, asks) })
+			for range 2 { // each session, and not only a process's first
+				vars, err := HandedVars(t.Context())
+				var refused ProjectVarsError
+				switch {
+				case c.says == "" && (err != nil || len(vars) != 1 || vars[0].Value != varsValue):
+					t.Fatalf("%v, %v", vars, err)
+				case c.says != "" && (!errors.As(err, &refused) || !strings.Contains(err.Error(), c.says) || strings.Contains(err.Error(), varsMarker)):
+					t.Fatal(err)
+				}
+			}
+		})
+	}
+	// Whoever asked has gone, or reet is ending.
+	asVM(t)
+	handedAt(t, filepath.Join(t.TempDir(), "none"))
+	ctx, cancel := context.WithCancel(t.Context())
+	varsComing(t, true, func(int) (bool, bool) { cancel(); return true, true })
+	var refused ProjectVarsError
+	if _, err := HandedVars(ctx); !errors.As(err, &refused) || !strings.Contains(err.Error(), "in a minute") {
+		t.Fatal(err)
+	}
+}
+
+// The values come between the read that failed and the check. The failure stands: what was read decides how it is wrapped.
+func TestATerminalIsNotStartedOnAReadThatFailed(t *testing.T) {
+	asVM(t)
+	path := filepath.Join(t.TempDir(), "signins.json")
+	handedAt(t, path)
+	varsComing(t, true, func(int) (bool, bool) { return false, true })
+	m, _, _ := varsManager(t, projectvars.Store{Dir: filepath.Join(shortTempDir(t), "project-variables")})
+	calls := recordingTmux(t, m)
+	content := tokenHanded(t)
+	m.yoloConsent = func() error {
+		if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+			t.Error(err)
+		}
+		return nil
+	}
+	_, err := m.Create(t.Context(), testRequestID(1), testSessionID(1), terminalproto.Create{Title: "Shell", Cols: 100, Rows: 30})
+	var refused ProjectVarsError
+	if !errors.As(err, &refused) || len(calls()) != 0 {
+		t.Fatalf("%v, tmux was asked %q", err, calls())
+	}
+}
+
+// Each kind of session, and what the VM's host handed it: the project's to all of them, the sign-ins to agents alone.
+func TestSessionsOnAVMGetItsProjectsVars(t *testing.T) {
+	values := map[string]string{"GH_TOKEN": "the machine's", "TOKEN": varsValue, vmhost.ProjectVarsName: "TOKEN"}
+	store := guestVars(t, values)
+	m, opts, record := varsManager(t, store)
+	// The pane's reet is another process, which is told the file by name.
+	wrapper := filepath.Join(filepath.Dir(record), "reet")
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(wrapper, []byte("#!/bin/sh\nREET_TEST_SIGNINS='"+handedSignInsFile+"' exec '"+self+"' \"$@\"\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	paneLogBinary = func() (string, error) { return wrapper, nil }
+	t.Cleanup(func() { paneLogBinary = os.Executable })
+	agent := filepath.Join(filepath.Dir(record), "claude")
+	show := `printf '%s|%s|%s' "$TOKEN" "$GH_TOKEN" "$REET_PROJECT_VARS" > `
+	if err := os.WriteFile(agent, []byte("#!/bin/sh\n"+show+"'"+record+".tmp'\nmv '"+record+".tmp' '"+record+"'\nexec sleep 60\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	calls := recordingTmux(t, m)
+	if s, err := m.Create(context.Background(), testRequestID(1), testSessionID(1), terminalproto.Create{Title: "Claude", Cols: 100, Rows: 30, Tool: "claude"}); err != nil || s.State != terminalproto.Running {
+		t.Fatal(s, err)
+	}
+	if got := waitFileHas(t, record, varsMarker); got != varsValue+"|the machine's|" {
+		t.Errorf("the agent got %q", got)
+	}
+	if s, err := m.Create(context.Background(), testRequestID(2), testSessionID(2), terminalproto.Create{Title: "Shell", Cols: 100, Rows: 30}); err != nil || s.State != terminalproto.Running {
+		t.Fatal(s, err)
+	}
+	shown := record + "-shell"
+	typeInShell(t, m, testSessionID(2), show+shown+`.tmp; mv `+shown+`.tmp `+shown)
+	if got := waitFileHas(t, shown, varsMarker); got != varsValue+"||" {
+		t.Errorf("the plain terminal got %q", got)
+	}
+	created := newSessionCalls(calls())
+	if len(created) != 2 || !reflect.DeepEqual(created[0][len(created[0])-4:], []string{wrapper, SessionEnvCommand, "--", agent}) ||
+		!reflect.DeepEqual(created[1][len(created[1])-6:], []string{wrapper, SessionEnvCommand, "--shell", "--", "/bin/sh", "-l"}) {
+		t.Errorf("launch arguments: %q", created)
+	}
+	for _, args := range [][]string{{"show-environment", "-g"}, {"show-environment", "-t", "=" + m.name(testSessionID(1))}, {"show-environment", "-t", "=" + m.name(testSessionID(2))}} {
+		if out, err := m.command(context.Background(), 256<<10, args...); err != nil || bytes.Contains(out, []byte(varsMarker)) {
+			t.Errorf("%q: %q, %v", args, out, err)
+		}
+	}
+	if strings.Contains(strings.Join(slices.Concat(calls()...), "\n"), varsMarker) {
+		t.Error("tmux was given a value")
+	}
+	markerNowhere(t, []string{record, shown}, opts.Home, opts.Layout.Dir, filepath.Dir(record))
+}
+
+func TestADeskShellOnAVMGetsItsProjectsVars(t *testing.T) {
+	store := guestVars(t, map[string]string{"GH_TOKEN": "the machine's", "TOKEN": varsValue, vmhost.ProjectVarsName: "TOKEN"})
+	m, _ := deskShellFixture(t, "bash", map[string]string{".bash_profile": "PS1='ready> '\n"})
+	m.projectVars = store
+	calls := recordingTmux(t, m)
+	in := terminalproto.Create{Title: "Shell", Cols: 120, Rows: 40, Desk: terminalproto.DeskRef{Pane: deskPaneA}}
+	if _, err := m.Create(context.Background(), testRequestID(1), testSessionID(1), in); err != nil {
+		t.Fatal(err)
+	}
+	if created := newSessionCalls(calls()); len(created) != 1 || !slices.Contains(created[0], SessionEnvCommand) || !slices.Contains(created[0], "--shell") {
+		t.Fatalf("launch arguments: %q", created)
+	}
+}
+
+func TestASessionOnAVMThatCannotGetItsProjectsVarsIsRefused(t *testing.T) {
+	values := map[string]string{"TOKEN": varsValue, vmhost.ProjectVarsName: "TOKEN"}
+	for what, c := range map[string]struct {
+		spoil func(*testing.T, projectvars.Store)
+		says  string
+	}{
+		"no reet": {func(t *testing.T, _ projectvars.Store) {
+			paneLogBinary = func() (string, error) { return "", errors.New("gone") }
+			t.Cleanup(func() { paneLogBinary = os.Executable })
+		}, "its own program"},
+		"one not handed": {func(t *testing.T, _ projectvars.Store) {
+			guestVars(t, map[string]string{vmhost.ProjectVarsName: "TOKEN"})
+		}, "TOKEN"},
+		"nothing handed at this start": {func(t *testing.T, _ projectvars.Store) {
+			varsComing(t, true, func(int) (bool, bool) { return false, true })
+			handedAt(t, filepath.Join(t.TempDir(), "none"))
+		}, "then start it on Machines in reet"},
+	} {
+		t.Run(what, func(t *testing.T) {
+			store := guestVars(t, values)
+			m, _, _ := varsManager(t, store)
+			calls := recordingTmux(t, m)
+			c.spoil(t, store)
+			for i, in := range []terminalproto.Create{{Title: "Claude", Cols: 100, Rows: 30, Tool: "claude"}, {Title: "Shell", Cols: 100, Rows: 30}} {
+				_, err := m.Create(context.Background(), testRequestID(i+1), testSessionID(i+1), in)
+				var refused ProjectVarsError
+				if !errors.As(err, &refused) || !strings.Contains(err.Error(), c.says) || strings.Contains(err.Error(), varsMarker) {
+					t.Errorf("%s: %v", in.Title, err)
+				}
+			}
+			if err := CheckProjectVars(t.Context(), store, "", ""); err == nil {
+				t.Error("a switch would find out once its first side has stopped")
+			}
+			if got := calls(); len(got) != 0 {
+				t.Errorf("tmux was asked %q", got)
+			}
+		})
+	}
+}
+
+// A terminal is refused for one that the VM was not handed, and never told the project's id: the VM holds one project's.
+func TestATerminalOnAVMNeedsEachVarThatIsListed(t *testing.T) {
+	store := guestVars(t, map[string]string{"OLD": "o", "TOKEN": varsValue, vmhost.ProjectVarsName: "OLD,TOKEN"})
+	m, _, _ := varsManager(t, store)
+	calls := recordingTmux(t, m)
+	in := terminalproto.Create{Title: "Shell", Cols: 100, Rows: 30, Vars: varsProject, VarNames: "ADDED,TOKEN"}
+	const want = "reet could not give this session the variables of project " + varsProject + ". The machine that hosts this microVM did not hand it ADDED. Stop the microVM and then start it on Machines in reet, which offers that after about five minutes."
+	if _, err := m.Create(context.Background(), testRequestID(1), testSessionID(1), in); err == nil || err.Error() != want || len(calls()) != 0 {
+		t.Fatalf("%v, tmux was asked %q", err, calls())
+	}
+	in.VarNames = "TOKEN"
+	if _, err := m.Create(context.Background(), testRequestID(2), testSessionID(2), in); err != nil {
+		t.Fatal(err)
+	}
+	if created := newSessionCalls(calls()); len(created) != 1 || !slices.Contains(created[0], SessionEnvCommand) || slices.Contains(created[0], "--project") {
+		t.Errorf("launch arguments: %q", created)
 	}
 }

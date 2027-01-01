@@ -3,10 +3,13 @@
 package projectvars
 
 import (
+	"bytes"
 	"cmp"
+	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"log/slog"
 	"os"
@@ -45,6 +48,9 @@ type Variable struct {
 	Routes []string `json:"routes,omitempty"` // empty only with Real
 	Real   bool     `json:"real,omitempty"`
 	SetAt  int64    `json:"setAt"`
+	// ID stays when the value or the sites are replaced, and is another once the variable has been removed and its name is
+	// added again. It is made here, and is none for one saved by an older reet.
+	ID string `json:"id,omitempty"`
 }
 
 // String, GoString and LogValue give the name only, so that printing a Variable never shows its value. LogValue does
@@ -81,7 +87,13 @@ func (s Store) Put(project string, v Variable) error {
 	if err != nil && !errors.Is(err, ErrNone) {
 		return err
 	}
-	all = slices.DeleteFunc(all, func(old Variable) bool { return old.Name == v.Name })
+	v.ID = rand.Text()
+	all = slices.DeleteFunc(all, func(old Variable) bool {
+		if old.Name == v.Name {
+			v.ID = cmp.Or(old.ID, v.ID)
+		}
+		return old.Name == v.Name
+	})
 	if len(all) >= maxVariables {
 		return fmt.Errorf("A project holds at most %d variables. Remove one before adding %s.", maxVariables, v.Name)
 	}
@@ -90,6 +102,24 @@ func (s Store) Put(project string, v Variable) error {
 
 // Check refuses a variable that Put would, whatever is saved already. No error holds the value.
 func Check(v Variable) error {
+	if err := CheckUse(v); err != nil || v.Real {
+		return err
+	}
+	_, err := StandIn(v, "")
+	return err
+}
+
+// StandIn is vmegress.KeepVariable for v, which is not a real value. No error holds the value.
+func StandIn(v Variable, kept string) (string, error) {
+	fake, err := vmegress.KeepVariable(v.Value, kept)
+	if err != nil {
+		return "", fmt.Errorf("The value for %s is too short or plain to stand in for, so choose Real value.", v.Name)
+	}
+	return fake, nil
+}
+
+// CheckUse is Check without making a stand-in, which takes a while for a long value.
+func CheckUse(v Variable) error {
 	if err := CheckName(v.Name); err != nil {
 		return err
 	}
@@ -103,10 +133,7 @@ func Check(v Variable) error {
 		return nil
 	}
 	if err := CheckRoutes(v.Routes); err != nil {
-		return err
-	}
-	if vmegress.CanFake(v.Value) != nil {
-		return fmt.Errorf("The value for %s is too short or plain to stand in for, so choose Real value.", v.Name)
+		return fmt.Errorf("The sites for %s cannot be used. %w", v.Name, err)
 	}
 	return nil
 }
@@ -150,8 +177,51 @@ func (s Store) Read(project string) ([]Variable, error) {
 	return s.load(project, true)
 }
 
+// Current is one variable as it is now, for a microVM's proxy, or an error where that is not certain: a file with anything in
+// it that this reet does not know, or a variable that no VM is started with, is one it cannot tell the meaning of.
+func (s Store) Current(project, name string) (Variable, error) {
+	if !terminalproto.ValidID(project) {
+		return Variable{}, errID
+	}
+	b, err := s.bytes(project, true)
+	if err != nil {
+		return Variable{}, err
+	}
+	var all []Variable
+	d := json.NewDecoder(bytes.NewReader(b))
+	d.DisallowUnknownFields()
+	if d.Decode(&all) != nil || d.Decode(new(json.RawMessage)) != io.EOF {
+		return Variable{}, errDamaged
+	}
+	all = slices.DeleteFunc(all, func(v Variable) bool { return v.Name != name })
+	if len(all) == 0 {
+		return Variable{}, ErrNone
+	}
+	if len(all) > 1 {
+		return Variable{}, errDamaged
+	}
+	if err := CheckUse(all[0]); err != nil {
+		return Variable{}, err
+	}
+	return all[0], nil
+}
+
 // load is Read; with mustBePrivate unset it takes a file whose permissions were loosened, which only removal may.
 func (s Store) load(project string, mustBePrivate bool) ([]Variable, error) {
+	b, err := s.bytes(project, mustBePrivate)
+	if err != nil {
+		return nil, err
+	}
+	var all []Variable
+	// The decoder's error is dropped: it can quote what it was reading.
+	if json.Unmarshal(b, &all) != nil {
+		return nil, errDamaged
+	}
+	return all, nil
+}
+
+// bytes is what a project's file holds, or ErrNone.
+func (s Store) bytes(project string, mustBePrivate bool) ([]byte, error) {
 	err := private(s.Dir, mustBePrivate)
 	if err == nil {
 		err = private(s.file(project), mustBePrivate)
@@ -167,18 +237,33 @@ func (s Store) load(project string, mustBePrivate bool) ([]Variable, error) {
 	} else if err != nil {
 		return nil, errStorage
 	}
-	var all []Variable
-	// The decoder's error is dropped: it can quote what it was reading.
-	if json.Unmarshal(b, &all) != nil {
-		return nil, errDamaged
-	}
-	return all, nil
+	return b, nil
 }
 
 // Ever says whether this machine may have kept a variable: the folder outlives the last of them.
 func (s Store) Ever() bool {
 	_, err := os.Stat(s.Dir)
 	return !errors.Is(err, fs.ErrNotExist)
+}
+
+// Remember makes Ever true from now on, for a machine that is given values which it does not keep here: a microVM.
+// It lasts through a power cut.
+func (s Store) Remember() error {
+	if _, err := os.Stat(s.Dir); err == nil { // Ever is also true of a folder that cannot be looked at
+		return nil
+	}
+	if err := os.MkdirAll(s.Dir, 0700); err != nil {
+		return errStorage
+	}
+	parent, err := os.Open(filepath.Dir(s.Dir))
+	if err != nil {
+		return errStorage
+	}
+	defer parent.Close()
+	if parent.Sync() != nil {
+		return errStorage
+	}
+	return nil
 }
 
 // Projects is the ids of the projects with variables here.

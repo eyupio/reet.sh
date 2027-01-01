@@ -43,13 +43,16 @@ func (r *agentReq) handleVMMake(op *terminalproto.VMMake) error {
 		r.reply.Body = terminalproto.VMMakeResult{Reason: terminalproto.VMMakeDenied}
 		return r.send(callCtx, r.reply)
 	}
-	req, makeVM, limit := *op, opts.MakeVM, vmMakeAnswerAfter-vmMakeStopBefore
+	req, makeVM, limit, boots := *op, opts.MakeVM, vmMakeAnswerAfter-vmMakeStopBefore, r.features.Has(terminalproto.ProjectVarsVMFeature)
 	return r.aside(callCtx, r.reply, vmSlot, &vmsRunning, vmMakeAnswerAfter,
 		terminalproto.VMMakeResult{Reason: terminalproto.VMMakeBusy}, terminalproto.VMMakeResult{Reason: terminalproto.VMMakeTimedOut},
 		func(ctx context.Context) terminalproto.Body {
 			ctx, cancel := context.WithTimeout(ctx, limit)
 			defer cancel()
-			return makeVM(ctx, req)
+			result := makeVM(ctx, req)
+			// A controller from before project-vars-vm-v1 refuses a field it does not know.
+			result.Booted = result.Booted && boots
+			return result
 		})
 }
 

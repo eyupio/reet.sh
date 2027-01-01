@@ -303,36 +303,148 @@ func TestASwitchThatEndsTheSessionOverItsVarsSaysWhy(t *testing.T) {
 	}
 }
 
-// A VM cannot be given variables yet, so a session in one is not started again without those of the project it was made from.
-func TestASessionInAVMOfAProjectWithVarsIsNotStartedAgain(t *testing.T) {
+// inVM makes the fixture's machine a VM on studio, made from the project Source, which has TOKEN and not the VM's own.
+func (f *varsChat) inVM(t *testing.T) store.FolderProject {
+	t.Helper()
+	f.remove(t, "TOKEN")
+	return vmOf(t, f.b.st, f.uid, f.agent)
+}
+
+// vmOf makes agent a VM on studio, made from the project Source there, which has TOKEN.
+func vmOf(t *testing.T, st *store.Store, uid int64, agent string) store.FolderProject {
+	t.Helper()
+	host, _, err := st.EnrollSyncAgent(uid, "studio", "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	source, err := st.CreateFolderProjectFor(uid, store.FolderProject{Host: host.ID, Dir: "/srv/source", Name: "Source"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SaveProjectVariableFor(uid, store.ProjectVariable{ProjectID: source.ID, Host: host.ID, Name: "TOKEN", Real: true, SetAt: 1}); err != nil {
+		t.Fatal(err)
+	}
+	db, err := sql.Open("sqlite", "file:"+filepath.Join(st.Path(), "reet.db")+"?_pragma=busy_timeout(5000)")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if _, err := db.Exec(`UPDATE sync_agents SET parent_id=?,source_project_id=? WHERE id=?`, host.ID, source.ID, agent); err != nil {
+		t.Fatal(err)
+	}
+	return source
+}
+
+// The VM is told what the project lists now, and says itself whether it was handed that. What the machine has still to
+// delete is no reason to wait: the VM has it until it stops.
+func TestASessionInAVMIsStartedAgainWithWhatItsProjectLists(t *testing.T) {
 	eachVarsRestart(t, func(t *testing.T, f *varsChat, r varsRestart) {
-		f.remove(t, "TOKEN")
-		host, _, err := f.b.st.EnrollSyncAgent(f.uid, "studio", "test")
+		source := f.inVM(t)
+		if err := f.b.st.SaveProjectVariableFor(f.uid, store.ProjectVariable{ProjectID: source.ID, Host: source.Host, Name: "GONE", Real: true, SetAt: 1}); err != nil {
+			t.Fatal(err)
+		}
+		if err := f.b.st.RemovingProjectVariablesFor(f.uid, source.ID, "", "GONE"); err != nil {
+			t.Fatal(err)
+		}
+		f.b.OnProjectStart(func(_ context.Context, _ int64, project, _ string) error {
+			if project == source.ID {
+				return errors.New("asked")
+			}
+			return nil
+		})
+		if err := r.run(t, f); err != nil {
+			t.Fatal(err)
+		}
+		if id, names := r.sent(f.machine.sent()[0].Body); id != source.ID || names != "TOKEN" {
+			t.Errorf("sent %q, %q", id, names)
+		}
+	})
+}
+
+// A repository's VM may have been handed the variables of a project that is gone, under the names that its next one has.
+func TestAVMAskedForWithAnotherProjectsVarsStartsNoSession(t *testing.T) {
+	eachVarsRestart(t, func(t *testing.T, f *varsChat, r varsRestart) {
+		source := f.inVM(t)
+		vm, err := f.b.st.SyncAgentsWithVMsFor(f.uid)
 		if err != nil {
 			t.Fatal(err)
 		}
-		source, err := f.b.st.CreateFolderProjectFor(f.uid, store.FolderProject{Host: host.ID, Dir: "/srv/source", Name: "Source"})
+		name := ""
+		for _, a := range vm {
+			if a.ID == f.agent {
+				name, _, _ = strings.Cut(a.Host, ".")
+			}
+		}
+		other, err := f.b.st.CreateFolderProjectFor(f.uid, store.FolderProject{Host: source.Host, Dir: "/srv/other", Name: "Other"})
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := f.b.st.SaveProjectVariableFor(f.uid, store.ProjectVariable{ProjectID: source.ID, Host: host.ID, Name: "TOKEN", Real: true, SetAt: 1}); err != nil {
+		if err := f.b.st.SaveProjectVariableFor(f.uid, store.ProjectVariable{ProjectID: other.ID, Host: source.Host, Name: "TOKEN", Real: true, SetAt: 1}); err != nil {
 			t.Fatal(err)
 		}
-		db, err := sql.Open("sqlite", "file:"+filepath.Join(f.b.st.Path(), "reet.db")+"?_pragma=busy_timeout(5000)")
-		if err != nil {
+		if _, err := f.b.st.VMStartingWithFor(f.uid, source.Host, name, other.ID, "TOKEN", 1); err != nil {
 			t.Fatal(err)
 		}
-		defer db.Close()
-		if _, err := db.Exec(`UPDATE sync_agents SET parent_id=?,source_project_id=? WHERE id=?`, host.ID, source.ID, f.agent); err != nil {
-			t.Fatal(err)
-		}
-		before := len(f.machine.sent())
 		var refused *ProjectVarsError
-		if err := r.run(t, f); !errors.As(err, &refused) || !strings.HasPrefix(refused.Sentence, "reet cannot give a microVM this project's variables yet.") {
-			t.Errorf("%v", err)
+		if err := r.run(t, f); !errors.As(err, &refused) || !strings.Contains(refused.Sentence, "another project of its repository") || len(f.machine.sent()) != 0 {
+			t.Errorf("%v, sent %+v", err, f.machine.sent())
 		}
-		if after := len(f.machine.sent()); after != before {
-			t.Errorf("the VM was sent %d messages", after-before)
+	})
+}
+
+// A VM's refusal says what to do about the VM, with the project's name, whichever reet it has.
+func TestAVMThatWasNotHandedItsVarsIsQuoted(t *testing.T) {
+	const want = "reet could not give this session the variables of project Source. The machine that hosts this microVM did not hand it TOKEN. Stop the microVM and then start it on Machines in reet, which offers that after about five minutes."
+	for what, says := range map[string]func(id string) string{
+		"this reet": func(id string) string {
+			return "reet could not give this session the variables of project " + id + ". The machine that hosts this microVM did not hand it TOKEN. Stop the microVM and then start it on Machines in reet, which offers that after about five minutes."
+		},
+		"one that names no project": func(string) string {
+			return "reet could not give this session its project's variables. The machine that hosts this microVM did not hand it TOKEN. Stop the microVM and then start it on Machines in reet, which offers that after about five minutes."
+		},
+		"one from before microVMs had any": func(id string) string {
+			return "reet could not give this session the variables of project " + id + ". This machine has no value for TOKEN. Add it again."
+		},
+	} {
+		t.Run(what, func(t *testing.T) {
+			eachVarsRestart(t, func(t *testing.T, f *varsChat, r varsRestart) {
+				source := f.inVM(t)
+				r.reply(f, terminalproto.Result{Code: terminalproto.ACPUnavailable, Detail: says(source.ID)})
+				var refused *ProjectVarsError
+				if err := r.run(t, f); !errors.As(err, &refused) || refused.Sentence != want {
+					t.Errorf("%v, want %q", err, want)
+				}
+			})
+			f := launchFixture(t, func() terminalproto.Capabilities {
+				caps := launchCapabilities("claude")
+				caps.ProjectVars, caps.ProjectVarsStart = true, true
+				return caps
+			}())
+			source := vmOf(t, f.st, f.uid, f.agent)
+			f.reply = func(terminalproto.Create) terminalproto.Body {
+				return terminalproto.Result{Code: terminalproto.ACPUnavailable, Detail: says(source.ID)}
+			}
+			request, in := ID(), terminalproto.Create{Title: "Agent", Cols: 80, Rows: 24, Tool: "claude", Dir: "/srv/site"}
+			for _, when := range []string{"at once", "asked again"} {
+				var refused *ProjectVarsError
+				if _, started, err := f.b.CreateSession(t.Context(), f.uid, f.agent, request, in); started || !errors.As(err, &refused) || refused.Sentence != want {
+					t.Errorf("a new session, %s: %v, want %q", when, err, want)
+				}
+			}
+			if sent := f.sent(); len(sent) != 1 || sent[0].Vars != source.ID || sent[0].VarNames != "TOKEN" {
+				t.Errorf("sent %+v", sent)
+			}
+		})
+	}
+}
+
+func TestAVMTooOldForVarsSaysHowToGetANewOne(t *testing.T) {
+	eachVarsRestart(t, func(t *testing.T, f *varsChat, r varsRestart) {
+		f.inVM(t)
+		f.tooOld(t)
+		var refused *ProjectVarsError
+		if err := r.run(t, f); !errors.As(err, &refused) || !strings.HasSuffix(refused.Sentence, "'s reet is too old to give this session Source's variables. Run reet agent vm prepare on the machine that hosts it, then start in a new microVM.") || len(f.machine.sent()) != 0 {
+			t.Error(err, len(f.machine.sent()))
 		}
 	})
 }

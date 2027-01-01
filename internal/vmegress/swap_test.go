@@ -2,8 +2,11 @@ package vmegress
 
 import (
 	"encoding/base64"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
+	"regexp"
 	"strings"
 	"testing"
 )
@@ -175,6 +178,93 @@ func TestTheRealValueInAResponseHeaderIsPutBackToTheFake(t *testing.T) {
 	}
 }
 
+// A site shows a sign-in back as it had it, or escaped or encoded by whatever wrote its answer.
+func TestTheRealValueInAnyUsualFormIsPutBackToTheFake(t *testing.T) {
+	lower := func(s string) string {
+		return regexp.MustCompile("%[0-9A-F]{2}").ReplaceAllStringFunc(s, strings.ToLower)
+	}
+	twice := func(s string) string { return url.QueryEscape(url.QueryEscape(s)) }
+	forms := map[string]struct{ write, read func(string) string }{
+		"plain":                {func(s string) string { return s }, nil},
+		"query":                {url.QueryEscape, unescape(1)},
+		"query, lower-case":    {func(s string) string { return lower(url.QueryEscape(s)) }, unescape(1)},
+		"path":                 {url.PathEscape, unescape(1)},
+		"path, lower-case":     {func(s string) string { return lower(url.PathEscape(s)) }, unescape(1)},
+		"an address in one":    {twice, unescape(2)},
+		"the same, lower-case": {func(s string) string { return lower(twice(s)) }, unescape(2)},
+	}
+	for i, enc := range base64Encodings {
+		for _, user := range []string{"", "u", "me", "x-access-token", "\xfb\xff\xfe"} {
+			write := func(s string) string { return enc.EncodeToString([]byte(user + ":" + s)) }
+			read := func(s string) string { b, _ := enc.DecodeString(s); return strings.TrimPrefix(string(b), user+":") }
+			forms[fmt.Sprintf("base64 %d of %q", i, user)] = struct{ write, read func(string) string }{write, read}
+			forms[fmt.Sprintf("escaped base64 %d of %q", i, user)] = struct{ write, read func(string) string }{
+				func(s string) string { return url.QueryEscape(write(s)) }, func(s string) string { return read(unescape(1)(s)) }}
+		}
+	}
+	for _, real := range []string{"tok_aB3+dE6/gH9=jK2lM5", "tok_plainplainplain1", "p%41ss%w#rd&and\"more%2", "0123456789abcdef0123456789abcdef0"} {
+		fake := "tok_f4KeFAKEfakeFAKEfake"
+		if url.QueryEscape(real) != real { // a stand-in is of the same kind
+			fake = "tok_f4K+/=eFAKEfakeFAKE"
+		}
+		fake += strings.Repeat("F", max(0, len(real)-len(fake)))
+		fake = fake[:len(real)]
+		k := []Key{{Name: "TOKEN", Real: real, Fake: fake}}
+		for what, form := range forms {
+			for around, cut := range map[string][2]string{"": {}, "cookie": {"auth=", "; Path=/"}, "address": {"https://a.example/x/?a=%2B&key=", "&b=1"}, "scheme": {"Basic ", ""}} {
+				h := http.Header{"X": {cut[0] + form.write(real) + cut[1] + " " + form.write(real)}}
+				Unswap(h, k)
+				got, ok := strings.CutPrefix(h.Get("X"), cut[0])
+				got, again, both := strings.Cut(got, cut[1]+" ")
+				if form.read != nil {
+					got, again = form.read(got), form.read(again)
+				}
+				if !ok || !both || got != fake || again != fake {
+					t.Errorf("%s, in %q, of %q: %q", what, around, real, h.Get("X"))
+				}
+			}
+		}
+	}
+	// A stand-in that was kept while the value changed may be of another length.
+	h := http.Header{"X": {"Basic " + base64.StdEncoding.EncodeToString([]byte("me:0123456789abcdef012345678"))}}
+	if Unswap(h, []Key{{Real: "0123456789abcdef012345678", Fake: "fedcba98765432100"}}); h.Get("X") != "Basic "+base64.StdEncoding.EncodeToString([]byte("me:fedcba98765432100")) {
+		t.Errorf("another length: %q", h.Get("X"))
+	}
+	// The alphabet is the whole token's: what stands beside the value may be all that tells it.
+	const real, fake = "tok_plainplainplain1", "tok_f4KeFAKEfakeFAKE"
+	for what, c := range map[string]struct {
+		enc           *base64.Encoding
+		before, after string
+	}{
+		"url-safe after":           {base64.RawURLEncoding, "me:", "\xff\xfe\xfd"},
+		"url-safe after, padded":   {base64.URLEncoding, "me:", "\xff\xfe\xfd\xff"},
+		"url-safe before":          {base64.RawURLEncoding, "\xff\xfe\xfd:", "."},
+		"url-safe before and more": {base64.RawURLEncoding, "\xfb\xef\xbe\xfb\xef\xbeab", "\xfb\xef\xbe"},
+		"standard after":           {base64.RawStdEncoding, "me:", "\xff\xfe\xfd"},
+	} {
+		h := http.Header{"X": {"sig=" + c.enc.EncodeToString([]byte(c.before+real+c.after)) + "; x"}}
+		if Unswap(h, []Key{{Real: real, Fake: fake}}); h.Get("X") != "sig="+c.enc.EncodeToString([]byte(c.before+fake+c.after))+"; x" {
+			t.Errorf("%s: %q", what, h.Get("X"))
+		}
+	}
+	// What only looks like an escape or a token stays as it is.
+	for _, v := range []string{"100%", "%zz%4", "a%20b", "dXNlcjpub3RoaW5nLW9mLWl0cy1vd24=", "%25%32%35"} {
+		h := http.Header{"X": {v}}
+		if Unswap(h, []Key{{Real: "tok_aB3+dE6/gH9=jK2lM5", Fake: "tok_f4KeFAKEfakeFAKEfake"}}); h.Get("X") != v {
+			t.Errorf("%q became %q", v, h.Get("X"))
+		}
+	}
+}
+
+func unescape(times int) func(string) string {
+	return func(s string) string {
+		for range times {
+			s, _ = url.QueryUnescape(s)
+		}
+		return s
+	}
+}
+
 func TestDotSegmentsCannotEscapeAPathRoute(t *testing.T) {
 	k := swapKeys()
 	k[0].Routes = []Route{{Host: "api.github.com", Path: "/repos/"}}
@@ -205,6 +295,60 @@ func TestAnUnparseableHostOrPortIsRefused(t *testing.T) {
 		r.Header.Set("Authorization", k[0].Fake)
 		if swapped, refusal := Swap(r, host, k); refusal != want || swapped != nil || r.Header.Get("Authorization") != k[0].Fake {
 			t.Errorf("%q: refusal %q", host, refusal)
+		}
+	}
+}
+
+// A guest may ask a site for as much as this: it must not hold the proxy up.
+func TestAHeaderFullOfEscapesTakesLittleMemory(t *testing.T) {
+	v := strings.Repeat("%41", 1<<20/3)
+	var text string
+	if n := testing.AllocsPerRun(1, func() { text, _, _ = unescapeAll(v) }); n > 10 || text != strings.Repeat("A", 1<<20/3) {
+		t.Errorf("%v allocations", n)
+	}
+}
+
+// One token that has the value again and again and is in neither alphabet is read once, not once for each.
+func TestALongTokenInMixedAlphabetsIsReadOnce(t *testing.T) {
+	const real, fake = "tok_plainplainplain1", "tok_f4KeFAKEfakeFAKE"
+	one := base64.RawStdEncoding.EncodeToString([]byte("me:" + real + "."))
+	n := func(times int) float64 {
+		v := strings.Repeat(one, times) + "-_+/"
+		return testing.AllocsPerRun(1, func() {
+			h := http.Header{"X": {v}}
+			Unswap(h, []Key{{Real: real, Fake: fake}})
+			for lead := range 4 {
+				token := h.Get("X")[lead:]
+				raw, _ := base64.RawStdEncoding.DecodeString(token[:len(token)/4*4-8])
+				if strings.Contains(string(raw), real) || strings.Contains(token, one[8:24]) {
+					t.Fatal("the value came through")
+				}
+			}
+		})
+	}
+	if few, many := n(16), n(4096); many > few+100 {
+		t.Errorf("%v allocations for 16 of them and %v for 4096", few, many)
+	}
+}
+
+// One that decodes and has nearly the value, again and again, is not read for each. The value is still found after that,
+// also in the same token where it stands at another place in a group of four.
+func TestALongTokenWithoutTheValueIsReadOnce(t *testing.T) {
+	const real, fake = "tok_plainplainplain1", "tok_f4KeFAKEfakeFAKE"
+	enc := base64.RawStdEncoding.EncodeToString
+	near, value, hidden := enc([]byte("me:tok_plainplainplain2.")), enc([]byte("me:"+real+".")), enc([]byte("me:"+fake+"."))
+	for what, between := range map[string]string{"in another token": "; ", "in the same one": "A"} {
+		n := func(times int) float64 {
+			v := strings.Repeat(near, times) + between + value
+			return testing.AllocsPerRun(1, func() {
+				h := http.Header{"X": {v}}
+				if Unswap(h, []Key{{Real: real, Fake: fake}}); !strings.HasSuffix(h.Get("X"), between+hidden) {
+					t.Fatalf("%s: %q", what, h.Get("X")[max(0, len(h.Get("X"))-80):])
+				}
+			})
+		}
+		if few, many := n(16), n(4096); many > few+100 {
+			t.Errorf("%s: %v allocations for 16 of them and %v for 4096", what, few, many)
 		}
 	}
 }

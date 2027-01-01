@@ -725,6 +725,9 @@ func (s *chatSupervisor) resumeChat(rec chatRecord) {
 // it waits behind the others.
 func (s *chatSupervisor) startQueued(q queuedChat) {
 	rec, cs := q.rec, q.cs
+	// A VM's chats are brought back as it starts, perhaps before it has been handed its project's variables. That wait
+	// comes before the checks, and is not the start's. An error is told below.
+	_ = terminalhost.AwaitHandedVars(s.ctx)
 	// A locked machine starts nothing, and keeps the record for after an unlock.
 	if s.isLocked() {
 		s.ended(cs, -1)
@@ -791,14 +794,18 @@ func (s *chatSupervisor) startQueued(q queuedChat) {
 	why := "This chat could not be restored after reet restarted on the machine. You can try Continue with history again, or start a new chat."
 	// The names are those the controller last gave. One that has been removed since is not here, so the chat does not
 	// start: the controller, which knows what the project has now, names them again when it is reconnected.
-	vars, err := s.chatVars(spec, rec.Vars, rec.VarNames)
+	project, names := rec.Vars, rec.VarNames
+	if terminalhost.InVM() {
+		project, names = "", "" // The VM may have been started again since, and was handed what was listed then.
+	}
+	vars, err := s.chatVars(startCtx, spec, project, names)
 	var process chatProcess
 	if err == nil {
 		err = s.willGive(cs, vars)
 	}
 	if err != nil {
 		why = "This chat was not restored after reet restarted on the machine. " + err.Error()
-		if !errors.Is(err, errWithoutVarsNotSaved) {
+		if gone := (terminalhost.NoVarValue{}); errors.As(err, &gone) {
 			why += " If it was removed on purpose, reconnect the chat."
 		}
 	} else {

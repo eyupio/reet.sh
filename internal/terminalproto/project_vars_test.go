@@ -120,8 +120,25 @@ func TestProjectVarsResultAndCapability(t *testing.T) {
 	if err := caps.ValidateFor(ProjectVarsFeature + "," + ProjectVarsStartFeature); err != nil {
 		t.Fatal(err)
 	}
+	caps.ProjectVarsVM = true
+	if caps.ValidateFor(ProjectVarsFeature+","+ProjectVarsStartFeature) == nil {
+		t.Fatal("VMs accepted without their feature")
+	}
 	if err := caps.Validate(); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// Only a VM that runs was booted.
+func TestAMachineSaysItBootedOnlyAVMThatRuns(t *testing.T) {
+	for result, want := range map[VMMakeResult]bool{
+		{Booted: true}:                                    true,
+		{Booted: true, Reason: VMMakeTimedOut}:            false,
+		{Booted: true, Reason: VMMakeFailed, Detail: "x"}: false,
+	} {
+		if result.valid() != want {
+			t.Errorf("%+v: valid %v", result, !want)
+		}
 	}
 }
 

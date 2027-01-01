@@ -775,9 +775,17 @@ func (p *Peer) Receive(m terminalproto.Message) error {
 	// not permission to recreate it; the next reconciliation resolves it.
 	// A late worktree answer is likewise dropped: status is read again before
 	// any remove, and a remove's outcome is read again by asking for status.
-	if _, ok := m.Body.(*terminalproto.Result); ok {
-		// A create refused after its call gave up is no longer starting; the
-		// next reconciliation settles its row.
+	if r, ok := m.Body.(*terminalproto.Result); ok {
+		// A create refused after its call gave up is no longer starting. The reason is kept for whoever asks again.
+		// What is no refusal is left to the next reconciliation.
+		p.mu.Lock()
+		create := p.creates[m.RequestID]
+		p.mu.Unlock()
+		if create != nil && rejectedTerminalResult(r) {
+			if err := p.b.st.FailTerminalCreateWithResultFor(p.key.uid, p.key.agent, m.RequestID, p.Generation, *r); err != nil {
+				log.Printf("terminal: could not fail the create %s that was refused late: %v", m.RequestID, err)
+			}
+		}
 		p.settleCreate(m.RequestID)
 	}
 	switch m.Body.(type) {
@@ -1444,11 +1452,13 @@ func (b *Broker) CreateSessionReserved(ctx context.Context, uid int64, agent, re
 			if err == nil && settled {
 				b.auditYoloLaunch(uid, agent, in, s)
 			}
-			return s, err == nil && s.State != terminalproto.Creating && s.State != terminalproto.Lost, err
+			if err != nil || s.State != terminalproto.Lost {
+				return s, settled && err == nil, err
+			}
 		}
 		if s.State == terminalproto.Lost {
 			if op, err := b.st.TerminalOperationFor(uid, agent, "create", request); err == nil && op.State == "failed" {
-				if refusal := b.varsRefusal(uid, in.Vars, op.Code, op.Detail); refusal != nil {
+				if refusal := b.varsRefusal(uid, agent, in.Vars, op.Code, op.Detail); refusal != nil {
 					return s, false, refusal
 				}
 				switch op.Code {
@@ -1567,7 +1577,7 @@ func (b *Broker) CreateSessionReserved(ctx context.Context, uid int64, agent, re
 		default:
 			refusal = acpRefusal(r.Code, r.Detail)
 		}
-		if why := b.varsRefusal(uid, in.Vars, r.Code, r.Detail); why != nil {
+		if why := b.varsRefusal(uid, agent, in.Vars, r.Code, r.Detail); why != nil {
 			refusal = why
 		}
 	} else {

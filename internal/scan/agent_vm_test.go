@@ -1303,7 +1303,7 @@ func TestAControllerMakesAVM(t *testing.T) {
 		got = e
 		return vmhost.Served{Asked: true, Enrolled: err == nil, Refused: err}, nil
 	}
-	if r := makeVM(t, t.Context(), config, "vm-a"); r != (terminalproto.VMMakeResult{}) {
+	if r := makeVM(t, t.Context(), config, "vm-a"); r != (terminalproto.VMMakeResult{Booted: true}) {
 		t.Fatalf("the answer: %+v", r)
 	}
 	if vms, _ := h.List(); len(vms) != 1 || vms[0].Name != "vm-a" || !vms[0].Running {
@@ -1523,7 +1523,7 @@ func TestAVMThatWasAnsweredForCarriesNoMark(t *testing.T) {
 	}
 	vmController(t, config, 200, `{"code":"`+aChildCode+`","expiresAt":1,"host":"vm-a.studio"}`)
 	asking(t, "ok")
-	if r := makeVM(t, t.Context(), config, "vm-a"); r != (terminalproto.VMMakeResult{}) || len(marks()) != 0 {
+	if r := makeVM(t, t.Context(), config, "vm-a"); r != (terminalproto.VMMakeResult{Booted: true}) || len(marks()) != 0 {
 		t.Fatalf("made: %+v, marks %v", r, marks())
 	}
 	asking(t, "failed")
@@ -2067,7 +2067,7 @@ func keptVM(t *testing.T) (config string, h *vmhost.Host, asked, handed *[]strin
 
 func TestAControllerStartsAKeptVMAgain(t *testing.T) {
 	config, h, asked, handed := keptVM(t)
-	if r := againVM(t, config, "vm-a"); r != (terminalproto.VMMakeResult{}) {
+	if r := againVM(t, config, "vm-a"); r != (terminalproto.VMMakeResult{Booted: true}) {
 		t.Fatalf("the answer: %+v", r)
 	}
 	if vms, _ := h.List(); len(vms) != 1 || vms[0].Name != "vm-a" || !vms[0].Running {
@@ -2077,7 +2077,7 @@ func TestAControllerStartsAKeptVMAgain(t *testing.T) {
 	if len(*handed) != 1 || (*handed)[0] != "vm-a A_KEY=one" || len(*asked) != 0 {
 		t.Fatalf("handed %v, the controller was asked %v", *handed, *asked)
 	}
-	// Running already, it is done: nothing is handed twice.
+	// Running already, it is done: nothing is handed twice, and this request did not boot it.
 	if r := againVM(t, config, "vm-a"); r != (terminalproto.VMMakeResult{}) || len(*handed) != 1 {
 		t.Fatalf("a second time: %+v, handed %v", r, *handed)
 	}

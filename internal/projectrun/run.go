@@ -209,8 +209,8 @@ type Config struct {
 	Poll time.Duration
 	// Wake is asked, once per check, for a machine that is not connected: for a VM that was shut down with its work
 	// it starts the VM again and waits for it. It answers "" when the machine is back, else the sentence that says why
-	// not. Nil means a machine that is not connected is only waited for.
-	Wake func(ctx context.Context, uid int64, agent string) string
+	// not, and a code where the member is to fail with that at once. Nil means a machine that is not connected is only waited for.
+	Wake func(ctx context.Context, uid int64, agent string) (code, why string)
 	// Paused, when it returns true, stops the orchestrator starting any
 	// member. A member it leaves stays pending, so Resume picks it up once
 	// Paused is false again. Nil means never paused.
@@ -504,10 +504,14 @@ func (o *Orchestrator) precheck(uid int64, agent string, deadline time.Time) str
 				woke = true
 				// The wake ends with the member's wait, however slow the machine is.
 				ctx, cancel := context.WithDeadline(o.ctx, deadline)
-				if why := o.cfg.Wake(ctx, uid, agent); why != "" {
+				code, why := o.cfg.Wake(ctx, uid, agent)
+				cancel()
+				if why != "" {
 					o.cfg.Logf("project run: machine %s was not woken: %s", agent, why)
 				}
-				cancel()
+				if code != "" {
+					return code
+				}
 				continue
 			}
 			code = CodeMachineUnavailable

@@ -230,7 +230,7 @@ func TestAChatIsRefusedAVariableThatReetSetsForItsAgent(t *testing.T) {
 	v := newVarsChats(t)
 	putVar(t, v.store, "DISABLE_TELEMETRY", varsMarker)
 	spec, _ := acpagent.Lookup("claude")
-	if _, err := v.sup.chatVars(spec, varsProject, "DISABLE_TELEMETRY"); err == nil || !strings.Contains(err.Error(), "DISABLE_TELEMETRY") {
+	if _, err := v.sup.chatVars(t.Context(), spec, varsProject, "DISABLE_TELEMETRY"); err == nil || !strings.Contains(err.Error(), "DISABLE_TELEMETRY") {
 		t.Error(err)
 	}
 }

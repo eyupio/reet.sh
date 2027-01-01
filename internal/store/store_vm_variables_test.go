@@ -315,3 +315,22 @@ func TestAVMThatWasNeverMadeLeavesNothing(t *testing.T) {
 		t.Errorf("%d rows, %v", left(), err)
 	}
 }
+
+// It may run without them: the request that says so may have failed for that.
+func TestAKeptVMFromBeforeItsProjectHadVariablesMayLackThem(t *testing.T) {
+	f := newVMVars(t)
+	lacks := func(what string, want int) {
+		t.Helper()
+		got, old, err := f.VMVariablesInDoubtFor(f.uid, f.vm, []string{"TOKEN"})
+		if err != nil || old || len(got) != want {
+			t.Errorf("%s: %v %v %v", what, got, old, err)
+		}
+	}
+	lacks("never asked for", 1)
+	asked := f.asks(t, f.site.ID, "TOKEN", 10)
+	lacks("started again, and refused", 1)
+	if err := f.VMBootedFor(f.uid, f.host, "vm-1", asked); err != nil {
+		t.Fatal(err)
+	}
+	lacks("booted for it", 0)
+}

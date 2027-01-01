@@ -29,6 +29,12 @@ func (s *Store) VMStartingWithFor(uid int64, host, vm, projectID, names string, 
 		if err := tx.QueryRow(`SELECT MAX(?,COALESCE(MAX(asked_at)+1,0)) FROM vm_variables WHERE user_id=? AND host=? AND vm=?`, at, uid, host, vm).Scan(&asked); err != nil {
 			return err
 		}
+		// A VM that is there with nothing on record was started without any. That stays in doubt until its host boots it for this.
+		if _, err := tx.Exec(`INSERT INTO vm_variables(user_id,host,vm,asked_at,project_id,name,set_at)
+			SELECT ?1,?2,?3,?4-1,'','',0 WHERE ?5<>'' AND NOT EXISTS(SELECT 1 FROM vm_variables WHERE user_id=?1 AND host=?2 AND vm=?3)
+				AND EXISTS(SELECT 1 FROM sync_agents a WHERE a.user_id=?1 AND a.parent_id=?2 AND a.gone_at=0 AND `+vmNameOfHost+`=?3)`, uid, host, vm, asked, projectID); err != nil {
+			return err
+		}
 		if _, err := tx.Exec(`INSERT INTO vm_variables(user_id,host,vm,asked_at,project_id,name,set_at)
 			SELECT ?1,?2,?3,?4,?5,'',0 WHERE ?5<>'' OR EXISTS(SELECT 1 FROM vm_variables WHERE user_id=?1 AND host=?2 AND vm=?3)`, uid, host, vm, asked, projectID); err != nil {
 			return err

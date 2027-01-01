@@ -337,7 +337,7 @@ func keptWithVars(t *testing.T, host func(*terminalproto.Capabilities)) (f *brow
 			chatting(&guest)
 			givesVars(&guest)
 			f.connect(t, vm.ID, guest)
-			return terminalproto.VMMakeResult{}
+			return terminalproto.VMMakeResult{Booted: true}
 		}
 		return terminalproto.ProjectVarsResult{}
 	})

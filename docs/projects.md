@@ -140,6 +140,95 @@ made by typing a repository's name follows a project of that repository on the s
 repository the project is. A repository you clone later into a microVM that exists already is looked up the same way,
 but only as an agent starts on YOLO, not before the clone, and only while its project in that microVM is saved in reet.
 
+## A project's variables
+
+Save a project's tokens and passwords once, and the agents and terminals reet opens for it find them in their environment.
+The values are kept on the project's own machine. The controller passes a value on as you save it and keeps only its name,
+its sites and its date, so reet can never show it again.
+
+To add one:
+
+1. On Home, open the project's menu, choose **Edit**, then open **Variables**.
+2. Choose **Add**. Type a name such as `API_TOKEN` and paste the value, which is one line.
+3. Under **Only these sites**, give the hosts it may be sent to, one on a line, up to four. Tick **Real value** instead for
+   something that is not sent to a website as a sign-in, such as a database password. A token that goes in a header other
+   than `Authorization` or `X-Api-Key`, or in the address, needs `api.example.com?header=X-Token` or
+   `api.example.com?query=key`.
+4. Choose **Save variable**. The machine has to be connected and unlocked.
+
+Sites limit a variable **only in a [fenced microVM](reet-microvms.md#fenced-vms)**. There the agent holds a stand-in, and the
+machine puts the real value in on the way to those sites. Everywhere else, and always with **Real value**, the session
+holds the real value and can send it anywhere.
+
+A project may have 16 variables. Some names are refused, such as `PATH`, and `GH_TOKEN` or `ANTHROPIC_API_KEY`, which an
+agent or GitHub signs in with. Only the account that owns the project can add, replace or remove them, in a signed-in
+browser.
+
+### Which sessions get them
+
+- **A session started for the project** in its folder, in a folder inside it, or in a worktree reet made from it.
+- **A session started by folder alone** gets those of the project that folder is in, the nearest where projects are nested.
+- **A session in a microVM** gets those of the project the microVM was made from:
+  [which project that is](reet-microvms.md#a-projects-own-variables).
+- **However it was started.** You, a queued task, Factory, Gaffer and an MCP connection that may start agents all count.
+- **Extra folders** given to a session bring none of their own variables.
+- **When reet is not certain** which project a session belongs to, it gives none. An agent you start yourself outside reet
+  gets none either.
+
+**Start an agent** says what the session will get, for example **Gets 2 variables from Example** with their names, or
+**Gets no project variables** with the reason. It says nothing where the project has none. **New terminal** does not say.
+Afterwards the session's details say what it was **Started with**, also when the project has changed since. That row is
+missing where reet has no certain record, as for a session from before this.
+
+If a variable cannot be given, the session does not start and the reason names it.
+
+### Replace or remove one
+
+**Replace** asks for the value again, also when you change only its sites. **Remove** deletes it from the machine. A machine
+that is away deletes it when it connects, and until then the variable says **Being removed**.
+
+| Where the session runs | A new value is used | A removed one is gone |
+| --- | --- | --- |
+| On the machine | by sessions started from then on | from sessions started from then on; one that runs keeps it until it ends |
+| In a fenced microVM, limited to sites | from the next request; if you changed its sites, its requests are refused until the microVM is next started | at once: its requests are refused |
+| In any other microVM, or saved as a real value | at the microVM's next start | when the microVM stops; until then new sessions in it have it too |
+
+**Variables** lists the sessions and microVMs that may still hold an old value. End each session, and stop each microVM.
+
+**If a value has leaked, change it at its own service.** Removing it from reet does not cancel it. A cookie or token that the
+site gave out in return for it goes on working too, until the site ends it.
+
+Moving a project to another folder on the same machine keeps its variables. Moving it to another machine does not: enter
+them again there. Removing the project deletes them from its machine, once reet reaches it.
+
+### On the machine itself
+
+```sh
+reet agent vars list
+reet agent vars clear
+```
+
+Run them as the user the reet agent runs as. `list` prints each project's id with its variables' names and sites, never a
+value. `clear` deletes every project's variables there, at once and without asking. reet still lists them, so a session for
+such a project is refused until you save them again or remove them. Sessions that run keep what they have.
+
+### What this does not protect
+
+- **On the machine, projects are not kept apart.** An agent there runs as the same user as reet, so it can read other
+  projects' variables too. Only microVMs keep them apart.
+- **The values are not encrypted on the machine's disk.** They are in files that only that user can read. A backup of the
+  disk has them too.
+- **An agent can do whatever the token allows**, on the sites you gave. Give it a token that can do little.
+- **A site can show the value.** If its answer has the value in its body, an agent in a fenced microVM then has it, and may
+  repeat it in the chat, which the controller stores.
+- **Chats hide values, as a guard against accidents only.** One under 8 characters is not hidden, nor one that is encoded,
+  shortened, or typed by you into the chat. What a terminal prints is not hidden.
+  [SECURITY.md](https://github.com/eyupio/reet.sh/blob/main/SECURITY.md) has the full list.
+- **Names and sites are not secret.** Each change is in Activity with both, which API tokens and every MCP connection
+  can read, and so can an export.
+- **A controller that has been taken over** sees each value typed from then on. It can also start agents that use the values
+  a machine has. `reet agent lock`, run on the machine, stops it starting anything there.
+
 ## The rail
 
 On a desktop the project list is Home's own left column. The primary tabs (Home, Sessions, Factory, Desks,
@@ -809,6 +898,9 @@ project reet; its folder on studio is untouched", "Removed project site and dele
 /home/me/reet/repos/acme/site on studio", "Moved saved Project Site into the rail as 2
 projects" and "Browsed folders from ~ (3 pages)". The old runs' `project-run`, `project-run-retry`,
 `terminal-launch` and `worktree-remove` rows are unchanged.
+
+`project-variable-set` and `project-variable-remove` record a variable's name, its sites or that it is a real value, and the
+project and machine. Neither has a value.
 
 ## Known limits
 

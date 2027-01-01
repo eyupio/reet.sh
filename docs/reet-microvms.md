@@ -120,6 +120,11 @@ pull request. Without a sign-in for its agent, the agent in a VM starts signed o
 
 ### A variable of your own
 
+**For one project**, save it under the project's **Variables**: see [A project's variables](projects.md#a-projects-variables).
+Only the microVMs made from that project get it, and what follows is not needed.
+
+**For every VM on a machine**, whichever its project, hand it over as one of the machine's sign-ins, as below.
+
 A microVM sees none of the machine's files or environment. A variable set in the machine's `~/.bashrc`, in Claude Code's
 `settings.json` or in Codex's `config.toml` there does not reach an agent in a VM. To give agents in VMs a token for a
 service of your own, hand it over as a sign-in, under the variable's name. Run this on the machine that hosts the VMs,
@@ -141,20 +146,35 @@ sign-ins, so check from an agent session.
 A variable that belongs to one project reaches only the VMs made from that project. reet asks for them by name when it
 makes or starts the VM, and the machine adds the values, which never go through the controller.
 
-- **An unfenced VM** holds every real value.
+**Once after you update reet on the machine**, run this, then use new microVMs for projects that have variables:
+
+```sh
+reet agent vm prepare
+```
+
+- **An unfenced VM** holds every real value. So does a fenced one started once with `--unfenced-once`.
 - **A [fenced VM](#fenced-vms)** holds a stand-in for a variable that is limited to sites, and its proxy puts the real
-  value in only on the way to those sites. A variable saved as a real value is handed to a fenced VM as it is.
+  value in only on the way to those sites. A variable saved as a real value is handed to a fenced VM as it is. The VM may
+  reach a variable's sites until it stops, also after you remove the variable.
 - **Which project.** A VM made from a project, or from a copy of its folder, gets that project's variables. One made by
   a repository's name gets those of the one project of that repository on the machine, and none where there are two.
-- **An old template.** Run `reet agent vm prepare` on the machine once after updating reet there. Until then a VM for a
-  project with variables is refused, and so is a VM whose disk was made from the older template.
-- **A variable added or replaced later** reaches a VM when it is next started. Until then a new session in a VM that runs
-  without a newly added one is refused, with its name: run `reet agent vm stop NAME`, then choose
-  **Start it again** on **Machines**, which shows about five minutes after the stop. `reet agent vm start` does not add a
-  new name. A session is not refused for a value that was replaced or removed.
+- **An old template.** Until you run `reet agent vm prepare`, a VM for a project with variables is refused. A VM whose disk
+  was made from the older template is refused also afterwards.
+- **A variable added or replaced later** reaches a VM when it is next started. One that is limited to sites has its new
+  value in a fenced VM from the next request. If you changed its sites too, its requests are refused until the VM is next
+  started. A new session in a VM that runs without a newly added one is refused, with its name: run
+  `reet agent vm stop NAME`, then choose **Start it again** on **Machines**, which shows about five minutes after the
+  stop. `reet agent vm start` does not add a new name. A session is not refused for a value that was replaced or removed.
 - **A removal** first deletes the value on the machine. No VM is made or started for the project until that is done. In a
   fenced VM, requests that carry a removed variable's stand-in are refused at once. A real value stays in a VM that has it
-  until the VM stops. If a token has leaked, revoke it at its own service.
+  until the VM stops, and new sessions there have it too. Work in Factory whose microVM was stopped by then, or whose
+  chat reet was bringing back, may stay stopped until you open its chat and choose **Reconnect**. If a token has leaked,
+  revoke it at its own service.
+- **A refused request** tells the agent why: `reet: NAME was removed or changed in reet, so this request was not sent.`
+  reet's own pages do not show it, but the VM's `egress.log` has it. `reet agent vm status` lists the variables that a site itself
+  refused, as when a token has expired.
+- **Going back to an older reet** on the machine, then saving or removing a variable there, can make a fenced VM that runs
+  refuse the project's variables. Update the machine, then stop the VM and choose **Start it again**.
 - **Another project.** Where a VM was made by a repository's name, and that repository has a new project on the machine
   since, the VM may still hold the old project's variables, and a session in it is refused. Start in a new VM. If the new
   project has no variables you can also stop this one and choose **Start it again** on **Machines**, about five minutes

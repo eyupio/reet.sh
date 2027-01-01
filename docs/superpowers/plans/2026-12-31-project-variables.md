@@ -312,28 +312,32 @@ with part 2. It also has the host say whether it booted the VM (`VMMakeResult.Bo
 `web/tests/project-variables.e2e.mjs`. Modify `AddProjectDialog.svelte`, and `web/tests/ci-gaffer-settings.txt` with the
 seconds the suite takes.
 
-- [ ] Write failing unit tests for the wording of each `state`, for a refused name as it is typed, and for `heldBy`.
-- [ ] Write the browser suite: add, replace and remove; the value field is a password field with autocomplete off, is empty
+- [x] Write failing unit tests for the wording of each `state`, for a refused name as it is typed, and for `heldBy`.
+- [x] Write the browser suite: add, replace and remove; the value field is a password field with autocomplete off, is empty
   after a save and is never in the page again; **Real value** needs its own tick; changing hosts asks for the value; focus
   returns to the row after a dialog; 390 px and desktop, light and dark, by keyboard.
-- [ ] Implement the section as the spec draws it, shown only when editing a saved project. When the machine's VMs are not
+- [x] Implement the section as the spec draws it, shown only when editing a saved project. When the machine's VMs are not
   fenced, each row says the real value goes everywhere.
-- [ ] Run `npm run check`, the unit tests and the suite against a built page. Expected: 0 errors, PASS. Commit.
+- [x] Run `npm run check`, the unit tests and the suite against a built page. Expected: 0 errors, PASS. Commit.
 
 ### Task 13: The start sheet, the session page and the guides
 
 **Files:** Modify `StartAgentDialog.svelte`, `SessionScreen.svelte`, the start answer in `internal/api/session_starts.go`,
 `docs/projects.md`, `docs/reet-microvms.md`, `docs/mcp.md`, `SECURITY.md`. Create `changelog.d/project-variables.md`.
 
-- [ ] Write failing tests: **Gets 2 variables from Example** with the names; **Gets no project variables** where the project
+- [x] Write failing tests: **Gets 2 variables from Example** with the names; **Gets no project variables** where the project
   has some and this start would not get them; nothing where it has none; the same on the session's page; an agent started
   by an MCP connection gets them, and the MCP access page says so.
-- [ ] Implement, and write the guides from the spec's "What this does not protect". Point "A variable of your own" in
+- [x] Implement, and write the guides from the spec's "What this does not protect". Point "A variable of your own" in
   `docs/reet-microvms.md` at this first.
 - [ ] Run `mkdocs build --strict`, `python3 scripts/check-docs.py`, `npm run check`, `go test ./...`. Expected: PASS. Commit.
   **Open part 4.**
 
+See the [stage 4 check results](../../handoffs/log/PROJECT-VARS-4.md) for the outstanding Go check.
+
 ### Task 14: A run on a real host
+
+Use the [runbook and results table](../../handoffs/real-agent-checks.md#10-project-variables-on-a-kvm-host).
 
 It needs a machine with KVM, which the cloud container does not have.
 

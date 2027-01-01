@@ -148,7 +148,8 @@ its sites and its date, so reet can never show it again.
 
 To add one:
 
-1. On Home, open the project's menu, choose **Edit**, then open **Variables**.
+1. On Home or in **Manage projects**, open the saved project's menu, choose **Edit**, then expand **Variables**.
+   For a microVM, edit the original project on its host.
 2. Choose **Add**. Type a name such as `API_TOKEN` and paste the value, which is one line.
 3. Under **Only these sites**, give the hosts it may be sent to, one on a line, up to four. Tick **Real value** instead for
    something that is not sent to a website as a sign-in, such as a database password. A token that goes in a header other
@@ -156,8 +157,14 @@ To add one:
    `api.example.com?query=key`.
 4. Choose **Save variable**. The machine has to be connected and unlocked.
 
-A session started from then on has it in its environment, so an agent or a script there can use it like this:
-`curl -H "Authorization: Bearer $API_TOKEN" https://api.example.com`
+Save each variable separately. You can close the editor without pressing **Save changes**. Start a fresh session
+to use the value. In Bash, pass the header through standard input to keep it out of the command's arguments.
+Use your own endpoint and keep shell tracing off.
+
+```bash
+set +x
+printf 'Authorization: Bearer %s\n' "$API_TOKEN" | curl -q --header @- https://api.example.com
+```
 
 Sites limit a variable **only in a [fenced microVM](reet-microvms.md#fenced-vms)**. There the agent holds a stand-in, and the
 machine puts the real value in on the way to those sites. Everywhere else the session holds the real value and can send it

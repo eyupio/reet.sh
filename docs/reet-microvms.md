@@ -348,6 +348,13 @@ leave it or close the browser: reet's server makes the VM and opens the shell. S
 [A plain terminal](start-agent-session.md#a-plain-terminal). A desk's shell has no such page, so keep the desk open
 until its VM is there.
 
+In a fenced VM the shell inherits the proxy and certificate settings. A tool you start by hand must support the
+HTTP proxy. If it reports `EAI_AGAIN`, run
+`test "$HTTPS_PROXY" = http://127.0.0.1:3128 && echo proxy-present` in that shell.
+A fenced VM has no network device for direct DNS lookups. On the host, check `reet agent vm status` and
+`reet agent vm allow list`. Open a new terminal after updating the guest. The shell receives the project's variables
+but does not inherit the machine's agent sign-ins.
+
 What ends the VM is the same as for an agent: when no session or terminal uses it, reet destroys it, or brings a
 copy's work back first and keeps it if that fails. An empty VM holds nothing to bring back and is simply removed when
 nothing uses it.

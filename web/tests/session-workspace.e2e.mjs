@@ -568,6 +568,24 @@ try {
   if(expected&&process.env.REET_UI_SCREENSHOTS){await mkdir(process.env.REET_UI_SCREENSHOTS,{recursive:true});await row.scrollIntoViewIfNeeded();await page.screenshot({path:`${process.env.REET_UI_SCREENSHOTS}/session-${what}-${width}-${theme}.png`})}
   expect(errors).toEqual([]);await context.close()
  }
+ // A switch that fails part-way leaves the session as it was, but the server is not sure any more what it runs with.
+ {
+  let asked=0,given={project:'reet',names:['CI_TOKEN']}
+  const {page,context,panel,errors}=await open(1600,'dark',true,null,{session:{attention:'quiet',acpSessionId:'ses_fixture00000000000000001'},routes:{
+   '/api/v2/terminal/machines':{machines:[{...machine,capabilities:{...caps,sessionMode:true}}]},
+   [`/api/v2/terminal/sessions/${session.id}/variables`]:()=>{asked++;return {json:{variables:given}}},
+   [`/api/v2/terminal/sessions/${session.id}/mode`]:()=>{given=null;return {status:502,json:{error:'The machine could not switch this session.'}}}}})
+  const row=panel.locator('[data-given]')
+  await expect(row).toContainText('CI_TOKEN')
+  await page.evaluate(()=>window.__insightStream.emit('chat',{seq:900,kind:'status',state:'idle'}))
+  await page.getByRole('button',{name:'Session actions',exact:true}).click()
+  await page.getByLabel('Session interface',{exact:true}).selectOption('terminal')
+  await page.getByRole('alertdialog').getByRole('button',{name:/^Switch to/}).click()
+  await expect(page.getByText('The machine could not switch this session.')).toBeVisible()
+  await expect(row).toHaveCount(0)
+  expect(asked).toBe(2)
+  expect(errors).toEqual([]);await context.close()
+ }
  // The base branch appears next to the branch once the pull request read has named it.
  {
   const {page,context,panel,errors}=await open(1600,'dark',true,null,{pull:{base:'main'}})

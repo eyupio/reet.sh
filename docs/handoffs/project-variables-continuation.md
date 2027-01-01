@@ -15,8 +15,8 @@ request, and again when one merges, so that work can move to a new session at an
 | 2. Sessions on the machine | 6 to 8 | **Merged** 31 December 2026, [#1481](https://github.com/eyupio/reet.sh/pull/1481) (`34cc6d1c1`) |
 | 3. MicroVMs | 9 to 11 | **Merged** 1 January 2027, [#1482](https://github.com/eyupio/reet.sh/pull/1482) (`ca5c6b5ea`) |
 | 4. The page, the guides, a real host | 12 | Finished and reviewed, in [#1487](https://github.com/eyupio/reet.sh/pull/1487) |
-| 13 | Finished and reviewed, same pull request |
-| 14 | Not run: the person's server |
+| | 13 | Finished and reviewed, same pull request |
+| | 14 | Not run: the person's server |
 
 Branch: `claude/wizardly-edison-x0quw3`, restarted from `main` after part 3. On `main` sessions on the machine and in
 microVMs get their project's variables. The page that saves them (Edit a project, Variables) is on the branch only.

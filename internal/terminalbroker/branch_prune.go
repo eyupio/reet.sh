@@ -36,6 +36,21 @@ type BranchPruneError struct{ Reason terminalproto.BranchesReason }
 
 func (e *BranchPruneError) Error() string { return "branch prune refused: " + string(e.Reason) }
 
+// branchPruneRefusal turns the reason in a machine's answer into the error the
+// caller sees, nil when the machine did what was asked. A plan and a prune share
+// it, so the same refusal reads the same at both steps.
+func branchPruneRefusal(reason terminalproto.BranchesReason) error {
+	switch reason {
+	case "":
+		return nil
+	case terminalproto.BranchesConflict:
+		return ErrBranchPruneBusy
+	case terminalproto.BranchesDenied:
+		return ErrBranchPruneDenied
+	}
+	return &BranchPruneError{Reason: reason}
+}
+
 // CheckBranchPrunePlan applies the protocol's own rules to a plan request.
 func CheckBranchPrunePlan(req terminalproto.BranchPrunePlan) error {
 	return validWorktreeRequest(req)
@@ -63,15 +78,10 @@ func (b *Broker) BranchPrunePlan(ctx context.Context, uid int64, agent string, r
 	if !ok {
 		return terminalproto.BranchPrunePlanResult{}, ErrMachineAnswer
 	}
-	switch r.Reason {
-	case "":
-		return *r, nil
-	case terminalproto.BranchesConflict:
-		return terminalproto.BranchPrunePlanResult{}, ErrBranchPruneBusy
-	case terminalproto.BranchesDenied:
-		return terminalproto.BranchPrunePlanResult{}, ErrBranchPruneDenied
+	if err := branchPruneRefusal(r.Reason); err != nil {
+		return terminalproto.BranchPrunePlanResult{}, err
 	}
-	return terminalproto.BranchPrunePlanResult{}, &BranchPruneError{Reason: r.Reason}
+	return *r, nil
 }
 
 // PruneBranches asks the machine to delete the branches named in req that are
@@ -93,13 +103,8 @@ func (b *Broker) PruneBranches(ctx context.Context, uid int64, agent string, req
 	if !ok {
 		return terminalproto.BranchPruneResult{}, ErrMachineAnswer
 	}
-	switch r.Reason {
-	case "":
-		return *r, nil
-	case terminalproto.BranchesConflict:
-		return terminalproto.BranchPruneResult{}, ErrBranchPruneBusy
-	case terminalproto.BranchesDenied:
-		return terminalproto.BranchPruneResult{}, ErrBranchPruneDenied
+	if err := branchPruneRefusal(r.Reason); err != nil {
+		return terminalproto.BranchPruneResult{}, err
 	}
-	return terminalproto.BranchPruneResult{}, &BranchPruneError{Reason: r.Reason}
+	return *r, nil
 }

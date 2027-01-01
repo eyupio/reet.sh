@@ -13,7 +13,7 @@ request, and again when one merges, so that work can move to a new session at an
 | Design and plan | | Approved by the person |
 | 1. Storage, messages, routes | 1 to 5 | **Merged** 31 December 2026, [#1479](https://github.com/eyupio/reet.sh/pull/1479) (`5b2c896c4`) |
 | 2. Sessions on the machine | 6 to 8 | **Merged** 31 December 2026, [#1481](https://github.com/eyupio/reet.sh/pull/1481) (`34cc6d1c1`) |
-| 3. MicroVMs | 9 to 11 | Built and each task approved, [#1482](https://github.com/eyupio/reet.sh/pull/1482); the review of the whole part is next |
+| 3. MicroVMs | 9 to 11 | Finished and reviewed, [#1482](https://github.com/eyupio/reet.sh/pull/1482) |
 | 4. The page, the guides, a real host | 12 to 14 | Not started |
 
 Branch: `claude/wizardly-edison-x0quw3`, restarted from `main` after part 2. On `main` terminals and chats get their
@@ -21,19 +21,18 @@ variables, chats hide the values, and a microVM is refused for a project with va
 
 Next, in order:
 
-1. Tasks 9 (unfenced microVMs), 10 (fenced ones) and 11 (the controller names the VM's project, `6a443cc8d` to
-   `910077f6c`) are done and approved. On the branch a microVM gets its project's variables.
-2. The review of the whole part, one round of fixes, a full Go suite and a green CI.
-3. Merge part 3, then part 4 in its own pull request. The person agreed on 31 December 2026 that both may be merged
+1. Merge part 3, if #1482 is still open: GitHub green and its automatic review finished with nothing open.
+2. Restart the branch from `main` and do part 4, from task 12, in its own draft pull request.
+3. The person agreed on 31 December 2026 that both may be merged
    without asking again, each once its reviews are clean and GitHub is green (the automatic review included), and **part 4
-   only after the run on their own server has passed**. Pull requests stay drafts until a part is finished. Something
-   marked part 2's ready from their account; it was not them, and they asked that it be put back each time.
+   only after the run on their own server has passed**. Pull requests stay drafts until a part is finished. If one is
+   marked ready before that, put it back to draft.
 
 ## Read first
 
 1. The design, `docs/superpowers/specs/2026-12-31-project-variables-design.md`. It decides.
 2. The plan, `docs/superpowers/plans/2026-12-31-project-variables.md`: 14 tasks with files, names and tests.
-3. `docs/handoffs/log/PROJECT-VARS-1.md` and `PROJECT-VARS-2.md` for what parts 1 and 2 do.
+3. `docs/handoffs/log/PROJECT-VARS-1.md`, `PROJECT-VARS-2.md` and `PROJECT-VARS-3.md` for what parts 1 to 3 do.
 
 ## How the person wants it done
 
@@ -91,8 +90,9 @@ Next, in order:
   values, since no page is left to list them. The start pill and the sidebar still say "Lost touch", where the heading now
   says that reet does not know whether the agent started.
 - **13:** after `reet agent vm stop`, "Start it again" shows only after about five minutes. Where a project was removed and
-  its repository added again with variables, the old VM is refused: say how to reach work on its disk.
-- **11:** add VMs to `heldBy`, which names sessions now.
+  its repository added again with variables, the old VM is refused: the guide says how to reach work on its disk.
+  `--unfenced-once` hands a fenced VM the real values. The changelog fragment also names the new sentence for a start that
+  got no answer in time.
 - **6 to 10:** log names only, never a `[]Variable`: `slog` prints the values.
 - **10:** `vmegress` must not import `projectvars`, which imports it. Fresh keys come through a callback.
 - **Marker tests** for a value with sites need one longer than `reet-marker-7f3a9c21d4`, or no stand-in can be made.

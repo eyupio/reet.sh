@@ -255,9 +255,9 @@ try {
     // status and conversation as one, and the composer's toolbar stays pinned at the foot instead of being clipped.
     await page.setViewportSize({ width: 390, height: 560 })
     await expect(page.getByRole('button', { name: 'Prompts', exact: true })).toBeVisible()
-    const bar = await page.locator('.composer-bar').boundingBox()
-    expect(bar.y + bar.height).toBeLessThanOrEqual(560)
-    expect(await page.locator('.composer').evaluate(node => node.scrollHeight <= node.clientHeight + 1)).toBe(true)
+    // The workspace measures the new height in the next frame, which can come after the first look at it.
+    await expect.poll(() => page.locator('.composer-bar').evaluate(node => node.getBoundingClientRect().bottom)).toBeLessThanOrEqual(560)
+    await expect.poll(() => page.locator('.composer').evaluate(node => node.scrollHeight <= node.clientHeight + 1)).toBe(true)
     await context.close()
   }
 

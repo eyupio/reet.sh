@@ -71,6 +71,9 @@ export async function openWorkspace(browser, {width, height=812, theme='light', 
   if(path==='/api/v2/profile/model-favourites')return json(modelFavourites())
   if(/^\/api\/v2\/machines\/[^/]+\/models$/.test(path))return json(modelList({state:'unsupported', models:[]}))
   if(/^\/api\/v2\/machines\/[^/]+\/models\/refresh$/.test(path))return json(modelList({state:'unsupported', models:[]}))
+  // What an agent would load on a machine, and with start=1 what a start gets of its project's variables: no skills, and a
+  // project without variables, unless a test answers the route itself.
+  if(/^\/api\/v2\/machines\/[^/]+\/skills$/.test(path))return json({skills:[],machineSeen:now,host:''})
   // Every machine's kept model list for one agent (Gaffer settings' crew): none unless a test answers the route itself.
   if(path==='/api/v2/models')return json({machines:[]})
   if(path==='/api/v2/terminal/status')return json(terminalStatus)

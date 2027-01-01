@@ -311,6 +311,8 @@ const api = async route => {
     const turn = { id: body.id, conversationId: cid, requestRevision: body.revision, prompt: body.text, answer: gafferReply, state: 'completed', providerId: 'p', providerName: 'Fake', model: 'fake', inputTokens: 0, outputTokens: 0, usageReported: false, cut: false, startedAt: now, updatedAt: now, finishedAt: now }
     row?.turns.push(turn); data = turn
   }
+  // Start an agent: no skills there, and a project without variables.
+  else if (/^\/api\/v2\/machines\/[^/]+\/skills$/.test(path)) data = { skills: [], machineSeen: 1, host: '' }
   else return route.fulfill({ status: 404, json: { error: `Unmocked ${path}` } })
   await route.fulfill({ json: data })
 }

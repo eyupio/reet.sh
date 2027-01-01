@@ -155,6 +155,9 @@ makes or starts the VM, and the machine adds the values, which never go through 
 - **A removal** first deletes the value on the machine. No VM is made or started for the project until that is done. In a
   fenced VM, requests that carry a removed variable's stand-in are refused at once. A real value stays in a VM that has it
   until the VM stops. If a token has leaked, revoke it at its own service.
+- **Another project.** Where a VM was made by a repository's name, and that repository has a new project on the machine
+  since, the VM may still hold the old project's variables, and a session in it is refused. Start in a new VM. If the new
+  project has no variables you can also stop this one and choose **Start it again** on **Machines**.
 - **`reet agent vm start NAME`** gives a VM the variables reet last asked for, with their values as they are now. A VM that
   was made while its project had none gets none that way: start it from reet once, on **Machines** or with a session.
 

@@ -147,8 +147,13 @@ variables it lists as live there, in two new fields (`vars` and `varNames`) sent
 `project-vars-start-v1`, was agreed. A machine that did not agree it is refused such a start before anything is sent;
 saving, listing and removing need only `project-vars-v1`. The machine reads the values itself. Where it has no value for
 one of the names it refuses the start before anything is made, and names the first; one that it holds and was not told of
-is never given. The message that makes or starts a VM has the same two (`project` and `varNames`), and so have the
-messages that switch a session between its chat and its terminal and that reconnect a chat (`vars` and `varNames`).
+is never given. The messages that switch a session between its chat and its terminal and that reconnect a chat have the
+same two.
+
+The message that makes or starts a VM has them as well (`project` and `varNames`), under a third feature,
+`project-vars-vm-v1`, as a machine that gives them to sessions may be from before it could give them to a VM. Such a
+machine is refused before it is asked, with "Update it". Under the same feature the machine says in its answer whether it
+booted the VM for that request (`booted`): never for a VM that ran already, nor for one that failed.
 
 A start that waited for the project's variables to be saved or removed works out both again afterwards.
 
@@ -172,8 +177,10 @@ that forbids and wrong for one that hands out secrets.
   where one of them was not handed to the VM, with its name and what to do: stop the VM and then start it on
   Machines in reet, as a start by hand gives only the names last asked for. Only the VM
   knows, whichever side was restarted since and whoever started the VM. One that was replaced or removed since refuses
-  nothing. A repository's VM that was asked for with another project's variables starts no session for the one that is
-  the repository's now. A VM is not made or woken before the machine has deleted what was removed, and a failure of that refuses.
+  nothing. A repository's VM that may still hold another project's variables starts no session for the one that is the
+  repository's now, whether or not that has any. It does once its host has booted it since. The host boots it for no other
+  project's variables, so where the new project has some the person starts in a new microVM, and where it has none they can
+  stop this one and start it on Machines. A VM is not made or woken before the machine has deleted what was removed, and a failure of that refuses.
 - **Every way of starting counts:** a chat, an agent in its own terminal, a plain terminal, a desk's shell, a queued
   task, Factory and Gaffer's sessions, a chat brought back after a restart, and a switch between a chat and its terminal.
   Each reads the values as they are then.
@@ -273,14 +280,22 @@ a new channel into the guest, so this design does not. **(my call)**
 A new variable reaches a VM at its next start. After any change the page lists the microVMs and sessions that
 may still hold the old value, so the person can end them. For a VM the controller records the names it asked for, from
 just before it asks, with when each variable was set. Only the VM's host changes that record: nothing that the VM says
-takes it off the list. The host's word that it shut the VM down does, until the VM connects or is asked for again. A VM
-that somebody then starts by hand gets the values of that moment, so from the shutdown on it is held to those. The host's
-answer to a start does not, as it is the same for a VM that ran all along with the old values, and neither does a shutdown
-whose answer was lost. An answer that a start failed keeps the record too: the VM may have started and stayed. Doubt lists
-a VM without need rather than misses one, until reet has shut it down and started it again: also one that is away and not
-known to be shut down, one stopped by hand, one whose variable was replaced between its shutdown and its next start, and
-one that is fenced and holds only a stand-in, which the controller does not know. A session in a VM is not listed beside
-it. When a token has leaked, the page says to revoke it at its own service: removing it here is not enough.
+takes it off the list. The host does so with its word on one of two things:
+
+- **It booted the VM** for the controller's request: the VM was not running, and has been handed all that was asked for.
+  What was asked for before then goes. The request itself stays and is compared as before, so a value replaced between the
+  request and the boot lists the VM, as the host may have given either. A request made meanwhile stays too. Each has its
+  own place in the order, also in one millisecond.
+- **It shut the VM down.** The VM is off the list until it connects or is asked for again. One that somebody then starts by
+  hand gets the values of that moment, so from the shutdown on it is held to those. reet hears of such a start only by the
+  VM's own connection: a VM that was started by hand and stays silent is not listed.
+
+An answer that the VM runs, without the word that it was booted, changes nothing, as it may have run all along with the
+old values. A lost answer changes nothing either, nor does one that a start failed: the VM may have started and stayed.
+Doubt lists a VM without need rather than misses one, until reet has started it again: also one that is away and not
+known to be shut down, one stopped by hand, and one that is fenced and holds only a stand-in, which the controller does
+not know. A session in a VM is not listed beside it. When a token has leaked, the page says to revoke it at its own
+service: removing it here is not enough.
 
 For the second row the VM's proxy is given a variable's name, sites and stand-in, and no value. It reads the value from
 the machine's own file for each request that carries the stand-in, and holds it in memory while it sends that request. A

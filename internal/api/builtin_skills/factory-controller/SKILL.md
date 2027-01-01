@@ -12,7 +12,7 @@ each stage and move the pipeline on.
 
 Use MCP or the JSON API with the same connection. Read [api.md](api.md) for the schemas, balance checks
 and standalone agent sessions. For a standalone chat follow only that session procedure. For Factory,
-check `reet_list_machines` and `reet_list_crew_options` before choosing agents. Without credentials,
+check `reet_list_machines`, `reet_get_machine_inventory` (management access) and `reet_list_crew_options` before choosing agents. Without credentials,
 print a work order for the person to paste using the factory-contract skill.
 
 ## If you were given an outcome id

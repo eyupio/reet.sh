@@ -463,9 +463,9 @@ already consented OAuth grant. Clients with other OAuth grant types, private
 client secrets or client-ID metadata documents must use the supported public
 dynamic-registration flow or manual bearer authentication.
 
-The 68 tool definitions are shared with the optional stdio package. For accounts
+The 69 tool definitions are shared with the optional stdio package. For accounts
 with write access, read-only connections discover 26 tools and management
-connections all 68, including the two separately granted context reads, three
+connections all 69, including the two separately granted context reads, three
 management-only worker messaging tools and the 25 Factory tools (7 reads and 18
 management-only controls). Viewer accounts retain 12 read tools.
 Collections support bounded pages and filters. Responses are capped at 25,000
@@ -490,6 +490,24 @@ long gone, and `compact: true` leaves out each environment's per-skill content r
 `content.skillCount` in its place.
 
 ## Machines
+
+With management access call `reet_get_machine_inventory` with `{"machine":"<id from reet_list_machines>"}`.
+Use the hosted `/mcp` endpoint. If a client lists only old library tools, refresh its tools and check its
+server URL and scope against `GET /mcp/v1/tools`. Reconnect with the person's approval if needed.
+
+- `agents[]` gives `tool`, `terminal`, `chat`, `terminal_efforts`, `chat_efforts` and cached model counts.
+  These describe capabilities. Check machine health separately and use crew options for Factory eligibility.
+- `preferences` includes session, worktree, pull_latest, cline_source, favourites, efforts, tiers, factory
+  (pipelines_at_once of 0 means unlimited) and the default gaffer provider and model when configured.
+  Saved defaults may be missing on a machine. They never grant permission to merge or run work.
+- `plans[]` gives tool, plan, state, limits_state, read_at and windows with kind, label, status,
+  remaining_percent and resets_at. Times are epoch milliseconds, zero means unreported.
+  Treat refused or renew as unverified. A null percentage is unknown. A cached report may outlive a connection.
+- Repeat with `{"machine":"<id>","agent":"opencode","limit":20,"offset":0}` for each tool including
+  terminal-only agents. Follow `next_offset` while `has_more`. Each item gives model, name, provider,
+  balance and optional efforts (empty means none). Check `agent.models_state`, `models_read_at` and
+  `models_more` for stale or partial lists. Only use the matching plan for billing. OpenCode's
+  `ollama-cloud/` models use ollama, `opencode-go/` uses opencode and other providers are unknown.
 
 `reet_list_machines` says which of your machines are up. It lists one row for each enrolled machine: `id`, `name`,
 `online` (control connection to this controller now), `locked`, `paused`, `terminal_access`, `version`, `commit`, `last_seen`,

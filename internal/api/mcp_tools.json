@@ -3971,9 +3971,84 @@
     }
   },
   {
+    "name": "reet_get_machine_inventory",
+    "title": "Read agents, models, preferences and plan balances",
+    "description": "Management scope. Use machine from reet_list_machines. With no agent, returns agents (terminal and chat capabilities, efforts, model counts), preferences (session, favourites, efforts, tiers in backup order, worktree and Factory defaults), balance_below and plans with sign-in state, limits_state and windows (remaining_percent, resets_at and read_at in epoch ms). With agent, page through actual model items by next_offset while has_more. Model efforts override agent efforts when present, [] means none. Prefer each model balance over the general plan. Avoid exhausted, prefer a healthy backup to low and verify stale or unknown before spending. Checks recent machine reports as needed. Starts nothing. Returns {data: object} as structured content and text. Pages contain items, count, total_count, has_more and next_offset.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "machine": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "agent": {
+          "type": "string",
+          "enum": [
+            "claude",
+            "codex",
+            "opencode",
+            "cline",
+            "antigravity",
+            "copilot"
+          ]
+        },
+        "limit": {
+          "default": 20,
+          "description": "Maximum items per page (1–100).",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 100
+        },
+        "offset": {
+          "default": 0,
+          "description": "Page offset; follow next_offset until has_more is false.",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "response_format": {
+          "default": "json",
+          "description": "JSON or a Markdown JSON code block.",
+          "type": "string",
+          "enum": [
+            "json",
+            "markdown"
+          ]
+        }
+      },
+      "required": [
+        "machine"
+      ],
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false
+    },
+    "outputSchema": {
+      "type": "object",
+      "properties": {
+        "data": {
+          "type": "object",
+          "properties": {},
+          "additionalProperties": {}
+        }
+      },
+      "required": [
+        "data"
+      ],
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": true
+    }
+  },
+  {
     "name": "reet_list_machines",
     "title": "List machines and their health",
-    "description": "List the machines enrolled to this account, one row each: id, name, online (control connection to this controller now), locked, paused, terminal_access (on or off), version and commit of its build, last_seen, live_sessions (sessions on it not yet closed; none for a read-only account), aliases (names merged into this machine), enrolled_via (code, session, token or open), sync (online: polled in the last five minutes, state and failed: how many skills failed), tools (agents found on the machine), chat_tools (those with a chat adapter available) and health, its last report when it has sent one: cpu_percent, memory_used_percent, disk_free_bytes, uptime_seconds, fresh and age_ms. health is absent when the controller holds no report for the machine. read_at is the controller’s clock at this read, in epoch milliseconds like last_seen. No machine is asked anything: this is what the controller already knows. No file path, command or session text is included. Does not change anything. Returns {data: object} as structured content and text. Pages contain items, count, total_count, has_more and next_offset.",
+    "description": "Use reet_get_machine_inventory with each id for model and balance details with management scope. List the machines enrolled to this account, one row each: id, name, online (control connection to this controller now), locked, paused, terminal_access (on or off), version and commit of its build, last_seen, live_sessions (sessions on it not yet closed; none for a read-only account), aliases (names merged into this machine), enrolled_via (code, session, token or open), sync (online: polled in the last five minutes, state and failed: how many skills failed), tools (agents found on the machine), chat_tools (those with a chat adapter available) and health, its last report when it has sent one: cpu_percent, memory_used_percent, disk_free_bytes, uptime_seconds, fresh and age_ms. health is absent when the controller holds no report for the machine. read_at is the controller’s clock at this read, in epoch milliseconds like last_seen. No machine is asked anything: this is what the controller already knows. No file path, command or session text is included. Does not change anything. Returns {data: object} as structured content and text. Pages contain items, count, total_count, has_more and next_offset.",
     "inputSchema": {
       "type": "object",
       "properties": {

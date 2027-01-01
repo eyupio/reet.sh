@@ -15,6 +15,24 @@ Keep it out of prompts, URLs and logs. Use the same connection throughout. A bro
 
 ## Choose a machine and crew
 
+With management access call `reet_get_machine_inventory` with `{"machine":"<id from reet_list_machines>"}`.
+Use the hosted `/mcp` endpoint. If a client lists only old library tools, refresh its tools and check its
+server URL and scope against `GET /mcp/v1/tools`. Reconnect with the person's approval if needed.
+
+- `agents[]` gives `tool`, `terminal`, `chat`, `terminal_efforts`, `chat_efforts` and cached model counts.
+  These describe capabilities. Check machine health separately and use crew options for Factory eligibility.
+- `preferences` includes session, worktree, pull_latest, cline_source, favourites, efforts, tiers, factory
+  (pipelines_at_once of 0 means unlimited) and the default gaffer provider and model when configured.
+  Saved defaults may be missing on a machine. They never grant permission to merge or run work.
+- `plans[]` gives tool, plan, state, limits_state, read_at and windows with kind, label, status,
+  remaining_percent and resets_at. Times are epoch milliseconds, zero means unreported.
+  Treat refused or renew as unverified. A null percentage is unknown. A cached report may outlive a connection.
+- Repeat with `{"machine":"<id>","agent":"opencode","limit":20,"offset":0}` for each tool including
+  terminal-only agents. Follow `next_offset` while `has_more`. Each item gives model, name, provider,
+  balance and optional efforts (empty means none). Check `agent.models_state`, `models_read_at` and
+  `models_more` for stale or partial lists. Only use the matching plan for billing. OpenCode's
+  `ollama-cloud/` models use ollama, `opencode-go/` uses opencode and other providers are unknown.
+
 Call `reet_list_machines` with `{}`. Choose an online, unlocked, unpaused machine with terminal_access and the
 required chat_tools. Call `reet_list_crew_options` with exactly one of `{"machine":"<id>"}` or
 `{"project_id":"<id>"}` from `reet_list_factory_projects`. Match `agents[].tool` to the start's `agent`.

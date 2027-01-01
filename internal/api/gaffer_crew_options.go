@@ -86,6 +86,22 @@ func savedCrewTiers(crew store.GafferCrew) []string {
 	return savedTiers
 }
 
+func reportedChatEfforts(caps terminalproto.Capabilities, chat terminalproto.ACPAgent) []string {
+	levels := []string{}
+	if caps.ACPStartOptions && caps.ACPAgentOptions {
+		for _, o := range chat.Options {
+			if o.Category == terminalproto.AgentOptionThoughtLevel {
+				for _, v := range o.Values {
+					if v != "" && v != "default" && !slices.Contains(levels, v) {
+						levels = append(levels, v)
+					}
+				}
+			}
+		}
+	}
+	return levels
+}
+
 // crewOptionsOn is crewOptions for one machine, or one microVM.
 func (s *server) crewOptionsOn(uid int64, agentID string) (options []crewOption, note string, err error) {
 	options = []crewOption{}
@@ -117,17 +133,7 @@ func (s *server) crewOptionsOn(uid int64, agentID string) (options []crewOption,
 			continue
 		}
 		opt := crewOption{Tool: tool, Name: terminalproto.ToolName(tool), Models: []string{}, Efforts: []string{}, SignInNotFound: noSignIn[tool]}
-		if caps.ACPStartOptions && caps.ACPAgentOptions {
-			for _, o := range chat.Options {
-				if o.Category == terminalproto.AgentOptionThoughtLevel {
-					for _, v := range o.Values {
-						if v != "" && v != "default" && !slices.Contains(opt.Efforts, v) {
-							opt.Efforts = append(opt.Efforts, v)
-						}
-					}
-				}
-			}
-		}
+		opt.Efforts = reportedChatEfforts(caps, chat)
 		row, found, err := s.st.MachineModelsFor(uid, agentID, tool)
 		if err != nil {
 			return nil, "", err

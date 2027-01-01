@@ -9,3 +9,5 @@
   by itself, unless it was made with `--setup` or `--image`: run `reet agent vm prepare` with the same options there. Use
   new microVMs for projects that have variables. `reet agent vars list` and `reet agent vars clear`, run on a machine, show the names it keeps and delete
   them all. See [A project's variables](docs/projects.md#a-projects-variables) for what this does not protect.
+
+  Session details only shows variables after a confirmed start and refreshes them after a failed reconnect.

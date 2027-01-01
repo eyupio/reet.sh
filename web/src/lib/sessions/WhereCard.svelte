@@ -1,8 +1,10 @@
 <script module lang="ts">
   import { SvelteMap } from 'svelte/reactivity'
-  /** How many switches between chat and terminal have ended, by session. One that fails may change what its server says the
-   *  session was given, and nothing else of it. */
-  export const switchesEnded = new SvelteMap<string, number>()
+  // Even a failed switch or reconnect can invalidate the server's record.
+  const startsEnded = new SvelteMap<string, number>()
+  export function startAttemptEnded(id: string) {
+    startsEnded.set(id, (startsEnded.get(id) ?? 0) + 1)
+  }
 </script>
 
 <script lang="ts">
@@ -36,8 +38,8 @@
   // What this session's worktree was cut from, as the machine reported it at the start. Only a base that differs from
   // GitHub's, or one GitHub was never reached for, says anything (baseNotice.ts).
   const startedFrom = $derived(baseSentence({ base: session.baseName, relation: session.baseRelation, start: session.baseStart }, host))
-  // Only a start changes what a session was given: its own, or a switch or a reconnect. A switch counts as soon as it ends.
-  const startKey = $derived(`${session.id} ${session.state} ${session.structured} ${switchesEnded.get(session.id) ?? 0}`)
+  // Only a start changes what a session was given: its own, or a switch or a reconnect.
+  const startKey = $derived(`${session.id} ${session.state} ${session.structured} ${startsEnded.get(session.id) ?? 0}`)
   let given = $state.raw<StartVariables | null>(null), givenTo = $state('')
   $effect(() => {
     const key = startKey, id = untrack(() => session.id), stop = new AbortController()

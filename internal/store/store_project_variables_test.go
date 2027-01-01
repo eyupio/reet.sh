@@ -723,3 +723,38 @@ func TestSessionsHoldingOldVariables(t *testing.T) {
 		t.Errorf("another account sees %+v, %v", held, err)
 	}
 }
+
+func TestSessionVariablesRequireConfirmedCreate(t *testing.T) {
+	s, uid, a, c := terminalFixture(t)
+	for _, success := range []bool{false, true} {
+		request := syncID()
+		session, _, err := s.ReserveTerminalCreateFor(uid, a.ID, request, c.Generation, terminalproto.Create{Title: "Shell", Cols: 80, Rows: 24})
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := &StartVariables{Names: []string{"TOKEN"}}
+		if err := s.SaySessionVariablesFor(uid, session.ID, want); err != nil {
+			t.Fatal(err)
+		}
+		check := func(expected *StartVariables) {
+			t.Helper()
+			if got, err := s.SessionVariablesSaidFor(uid, session.ID); err != nil || !reflect.DeepEqual(got, expected) {
+				t.Errorf("got %v, %v, want %v", got, err, expected)
+			}
+		}
+		check(nil)
+		if !success {
+			if err := s.FailTerminalCreateFor(uid, a.ID, request, c.Generation, terminalproto.Unavailable); err != nil {
+				t.Fatal(err)
+			}
+			check(nil)
+			continue
+		}
+		for _, state := range []terminalproto.SessionState{terminalproto.Running, terminalproto.Lost} {
+			if err := s.ObserveTerminalStateFor(uid, a.ID, session.ID, c.Generation, state, nil); err != nil {
+				t.Fatal(err)
+			}
+			check(want)
+		}
+	}
+}

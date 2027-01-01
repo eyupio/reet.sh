@@ -14,12 +14,12 @@ request, and again when one merges, so that work can move to a new session at an
 | 1. Storage, messages, routes | 1 to 5 | **Merged** 31 December 2026, [#1479](https://github.com/eyupio/reet.sh/pull/1479) (`5b2c896c4`) |
 | 2. Sessions on the machine | 6 to 8 | **Merged** 31 December 2026, [#1481](https://github.com/eyupio/reet.sh/pull/1481) (`34cc6d1c1`) |
 | 3. MicroVMs | 9 to 11 | **Merged** 1 January 2027, [#1482](https://github.com/eyupio/reet.sh/pull/1482) (`ca5c6b5ea`) |
-| 4. Web UI and guides | 12 and 13 | Implemented in [#1487](https://github.com/eyupio/reet.sh/pull/1487). Includes fenced shell proxy settings. |
+| 4. Web UI and guides | 12 and 13 | **Merged** 1 January 2027, [#1487](https://github.com/eyupio/reet.sh/pull/1487) (`bfc4386`). Includes fenced shell proxy settings. |
 | 4. Real-host verification | 14 | Pending on a KVM machine. [Runbook and results](real-agent-checks.md#10-project-variables-on-a-kvm-host). |
 
-The PR branch is `claude/wizardly-edison-x0quw3`. The owner requested review and merge on green CI.
+The owner requested merge on green CI. All 51 active checks passed.
 The KVM run is still pending. Review fixes cover unconfirmed creates and reconnects that leave a chat lost. The checks against fixtures are recorded in
-[PROJECT-VARS-4](log/PROJECT-VARS-4.md). The separate account-wide microVM defaults feature is outside this PR.
+[PROJECT-VARS-4](log/PROJECT-VARS-4.md). Account-wide defaults are tracked in [#1490](https://github.com/eyupio/reet.sh/pull/1490).
 
 ### What to do next
 
@@ -28,7 +28,7 @@ The KVM run is still pending. Review fixes cover unconfirmed creates and reconne
    or gaps in that checklist. Never include tokens, VM environments or complete logs.
 2. Address failures and check the latest GitHub run and review. Confirm that a failed mode switch clears the displayed
    variable names and a project terminal can reach the fenced proxy with and without project variables.
-3. Record the merge commit here when it lands. Keep task 14 open until the real-host results are recorded.
+3. Keep task 14 open until the real-host results are recorded.
 
 ## Read first
 

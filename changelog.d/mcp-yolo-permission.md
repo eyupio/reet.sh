@@ -1,0 +1,1 @@
+- **Choose whether a connected client can enable YOLO**. Keep it off, trust the client to ask in your chat first, or allow it to enable YOLO for agent sessions it starts. Choose when connecting or change it later under MCP access.

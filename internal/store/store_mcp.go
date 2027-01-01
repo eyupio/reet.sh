@@ -8,14 +8,15 @@ import (
 
 // MCPConnection stores only a credential hash; its secret is returned once by the API.
 type MCPConnection struct {
-	ID         int64  `json:"id"`
-	Name       string `json:"name"`
-	Scope      string `json:"scope"`
-	Enabled    bool   `json:"enabled"`
-	CreatedAt  int64  `json:"createdAt"`
-	ExpiresAt  int64  `json:"expiresAt"`
-	LastUsedAt int64  `json:"lastUsedAt"`
-	Kind       string `json:"kind"`
+	YoloPermission string `json:"yoloPermission"`
+	ID             int64  `json:"id"`
+	Name           string `json:"name"`
+	Scope          string `json:"scope"`
+	Enabled        bool   `json:"enabled"`
+	CreatedAt      int64  `json:"createdAt"`
+	ExpiresAt      int64  `json:"expiresAt"`
+	LastUsedAt     int64  `json:"lastUsedAt"`
+	Kind           string `json:"kind"`
 	// LastClient is the name a client gave about itself when it last connected, or "". Only MCPConnections and
 	// MCPConnectionFor fill it.
 	LastClient string `json:"lastClient"`
@@ -59,7 +60,7 @@ func (s *Store) migrateMCP() error {
 		}
 	}
 	// Add columns for installations that first enabled the bearer-token bridge.
-	for _, c := range []struct{ table, ddl string }{{"mcp_access", "browser_enabled INTEGER NOT NULL DEFAULT 0"}, {"mcp_access", "browser_scope TEXT NOT NULL DEFAULT 'read'"}, {"mcp_connections", "kind TEXT NOT NULL DEFAULT 'bearer'"}, {"mcp_connections", "approve_merges INTEGER NOT NULL DEFAULT 0"}, {"mcp_connections", "choose_crew INTEGER NOT NULL DEFAULT 0"}, {"mcp_connections", "factory_decisions INTEGER NOT NULL DEFAULT 0"}, {"mcp_connections", "control_factory INTEGER NOT NULL DEFAULT 0"}, {"mcp_connections", "session_id TEXT NOT NULL DEFAULT ''"}, {"mcp_connections", "last_client TEXT NOT NULL DEFAULT ''"}, {"mcp_access", "approve_merges INTEGER NOT NULL DEFAULT 0"}, {"mcp_access", "choose_crew INTEGER NOT NULL DEFAULT 0"}, {"mcp_access", "factory_decisions INTEGER NOT NULL DEFAULT 0"}, {"mcp_access", "control_factory INTEGER NOT NULL DEFAULT 0"}, {"mcp_access", "stop_workers INTEGER NOT NULL DEFAULT 0"}} {
+	for _, c := range []struct{ table, ddl string }{{"mcp_access", "browser_enabled INTEGER NOT NULL DEFAULT 0"}, {"mcp_access", "browser_scope TEXT NOT NULL DEFAULT 'read'"}, {"mcp_connections", "yolo_permission TEXT NOT NULL DEFAULT 'off'"}, {"mcp_connections", "kind TEXT NOT NULL DEFAULT 'bearer'"}, {"mcp_connections", "approve_merges INTEGER NOT NULL DEFAULT 0"}, {"mcp_connections", "choose_crew INTEGER NOT NULL DEFAULT 0"}, {"mcp_connections", "factory_decisions INTEGER NOT NULL DEFAULT 0"}, {"mcp_connections", "control_factory INTEGER NOT NULL DEFAULT 0"}, {"mcp_connections", "session_id TEXT NOT NULL DEFAULT ''"}, {"mcp_connections", "last_client TEXT NOT NULL DEFAULT ''"}, {"mcp_access", "approve_merges INTEGER NOT NULL DEFAULT 0"}, {"mcp_access", "choose_crew INTEGER NOT NULL DEFAULT 0"}, {"mcp_access", "factory_decisions INTEGER NOT NULL DEFAULT 0"}, {"mcp_access", "control_factory INTEGER NOT NULL DEFAULT 0"}, {"mcp_access", "stop_workers INTEGER NOT NULL DEFAULT 0"}} {
 		ok, err := hasColumn(s.db, c.table, strings.Fields(c.ddl)[0])
 		if err != nil {
 			return err
@@ -121,7 +122,21 @@ func (s *Store) CreateMCPConnection(userID int64, name, scope, hash string, expi
 // CreateMCPConnectionOfKind makes a bearer connection ("bearer") or one for a Factory stage's chat (MCPSessionKind),
 // which is read only, ends within SessionMCPLifetime and works only once BindMCPConnectionSession names its session.
 func (s *Store) CreateMCPConnectionOfKind(userID int64, kind, name, scope, hash string, expiresAt int64) (MCPConnection, error) {
+	return s.createMCPConnection(userID, kind, name, scope, hash, expiresAt, "off")
+}
+
+func (s *Store) CreateMCPWithPermission(userID int64, name, scope, hash string, expiresAt int64, yoloPermission string) (MCPConnection, error) {
+	return s.createMCPConnection(userID, "bearer", name, scope, hash, expiresAt, yoloPermission)
+}
+
+func (s *Store) createMCPConnection(userID int64, kind, name, scope, hash string, expiresAt int64, yoloPermission string) (MCPConnection, error) {
 	name = strings.TrimSpace(name)
+	if yoloPermission == "" {
+		yoloPermission = "off"
+	}
+	if yoloPermission != "off" && (scope != "write" || kind != "bearer" || (yoloPermission != "ask" && yoloPermission != "allow")) {
+		return MCPConnection{}, ErrNotFound
+	}
 	if err := validMCP(name, scope, expiresAt); err != nil {
 		return MCPConnection{}, err
 	}
@@ -134,8 +149,8 @@ func (s *Store) CreateMCPConnectionOfKind(userID int64, kind, name, scope, hash 
 	default:
 		return MCPConnection{}, errors.New("unknown connection kind")
 	}
-	c := MCPConnection{Name: name, Scope: scope, Kind: kind, Enabled: true, CreatedAt: now(), ExpiresAt: expiresAt}
-	res, err := s.db.Exec(`INSERT INTO mcp_connections(user_id,name,hash,scope,kind,created_at,expires_at) VALUES(?,?,?,?,?,?,?)`, userID, name, hash, scope, kind, c.CreatedAt, expiresAt)
+	c := MCPConnection{YoloPermission: yoloPermission, Name: name, Scope: scope, Kind: kind, Enabled: true, CreatedAt: now(), ExpiresAt: expiresAt}
+	res, err := s.db.Exec(`INSERT INTO mcp_connections(user_id,name,hash,scope,kind,created_at,expires_at,yolo_permission) VALUES(?,?,?,?,?,?,?,?)`, userID, name, hash, scope, kind, c.CreatedAt, expiresAt, yoloPermission)
 	if err != nil {
 		return c, err
 	}
@@ -155,7 +170,7 @@ func (s *Store) BindMCPConnectionSession(userID, id int64, sessionID string) err
 // MCPConnections lists the account's own connections. A session connection is reet's, made for one stage's chat,
 // and is not listed.
 func (s *Store) MCPConnections(userID int64) ([]MCPConnection, error) {
-	rows, err := s.db.Query(`SELECT c.id,c.name,c.scope,c.enabled,c.created_at,c.expires_at,c.last_used_at,c.kind,c.last_client,COALESCE(a.approve_merges,0),COALESCE(a.choose_crew,0),COALESCE(a.factory_decisions,0),COALESCE(a.control_factory,0),COALESCE(a.stop_workers,0) FROM mcp_connections c LEFT JOIN mcp_access a ON a.user_id=c.user_id WHERE c.user_id=? AND c.revoked_at=0 AND c.kind<>'session' ORDER BY c.created_at DESC,c.id DESC`, userID)
+	rows, err := s.db.Query(`SELECT c.id,c.name,c.scope,c.enabled,c.created_at,c.expires_at,c.last_used_at,c.kind,c.last_client,c.yolo_permission,COALESCE(a.approve_merges,0),COALESCE(a.choose_crew,0),COALESCE(a.factory_decisions,0),COALESCE(a.control_factory,0),COALESCE(a.stop_workers,0) FROM mcp_connections c LEFT JOIN mcp_access a ON a.user_id=c.user_id WHERE c.user_id=? AND c.revoked_at=0 AND c.kind<>'session' ORDER BY c.created_at DESC,c.id DESC`, userID)
 	if err != nil {
 		return nil, err
 	}
@@ -163,7 +178,7 @@ func (s *Store) MCPConnections(userID int64) ([]MCPConnection, error) {
 	out := []MCPConnection{}
 	for rows.Next() {
 		var c MCPConnection
-		if err := rows.Scan(&c.ID, &c.Name, &c.Scope, &c.Enabled, &c.CreatedAt, &c.ExpiresAt, &c.LastUsedAt, &c.Kind, &c.LastClient, &c.ApproveMerges, &c.ChooseCrew, &c.FactoryDecisions, &c.ControlFactory, &c.StopWorkers); err != nil {
+		if err := rows.Scan(&c.ID, &c.Name, &c.Scope, &c.Enabled, &c.CreatedAt, &c.ExpiresAt, &c.LastUsedAt, &c.Kind, &c.LastClient, &c.YoloPermission, &c.ApproveMerges, &c.ChooseCrew, &c.FactoryDecisions, &c.ControlFactory, &c.StopWorkers); err != nil {
 			return nil, err
 		}
 		out = append(out, c.withFactoryClamp())
@@ -172,13 +187,17 @@ func (s *Store) MCPConnections(userID int64) ([]MCPConnection, error) {
 }
 
 func (s *Store) UpdateMCPConnection(userID, id int64, name, scope string, enabled bool, expiresAt int64) error {
+	return s.UpdateMCPWithPermission(userID, id, name, scope, enabled, expiresAt, nil)
+}
+
+func (s *Store) UpdateMCPWithPermission(userID, id int64, name, scope string, enabled bool, expiresAt int64, yoloPermission *string) error {
 	// Pausing an expired credential is still allowed; callers only extend expiry explicitly.
 	validName := strings.TrimSpace(name) != "" && len(name) <= 100
 	validScope := scope == "read" || scope == "write"
-	if !validName || !validScope {
+	if !validName || !validScope || (yoloPermission != nil && *yoloPermission != "off" && (*yoloPermission != "ask" && *yoloPermission != "allow" || scope != "write")) {
 		return errors.New("invalid connection name or scope")
 	}
-	res, err := s.db.Exec(`UPDATE mcp_connections SET name=?,scope=?,enabled=?,expires_at=? WHERE id=? AND user_id=? AND revoked_at=0 AND kind<>'session'`, strings.TrimSpace(name), scope, enabled, expiresAt, id, userID)
+	res, err := s.db.Exec(`UPDATE mcp_connections SET name=?,scope=?,enabled=?,expires_at=?,yolo_permission=CASE WHEN ?='write' THEN COALESCE(?,yolo_permission) ELSE 'off' END WHERE id=? AND user_id=? AND revoked_at=0 AND kind<>'session'`, strings.TrimSpace(name), scope, enabled, expiresAt, scope, yoloPermission, id, userID)
 	return mcpChanged(res, err)
 }
 
@@ -220,6 +239,7 @@ func setMCPFactoryAccess(db execer, userID int64, f FactoryAccess) error {
 // withFactoryClamp keeps the account's Factory access only on a management connection that is not reet's own session one.
 func (c MCPConnection) withFactoryClamp() MCPConnection {
 	if c.Scope != "write" || c.Kind == "session" {
+		c.YoloPermission = "off"
 		c.ApproveMerges, c.ChooseCrew, c.FactoryDecisions, c.ControlFactory, c.StopWorkers = false, false, false, false, false
 	}
 	return c
@@ -228,8 +248,8 @@ func (c MCPConnection) withFactoryClamp() MCPConnection {
 // MCPConnectionFor reads one of the account's connections by id, revoked and session ones included, so a caller can tell a revoked one by RevokedAt.
 func (s *Store) MCPConnectionFor(userID, id int64) (MCPConnection, error) {
 	var c MCPConnection
-	err := s.db.QueryRow(`SELECT c.id,c.name,c.scope,c.enabled,c.created_at,c.expires_at,c.last_used_at,c.kind,c.last_client,COALESCE(a.approve_merges,0),COALESCE(a.choose_crew,0),COALESCE(a.factory_decisions,0),COALESCE(a.control_factory,0),COALESCE(a.stop_workers,0),c.revoked_at FROM mcp_connections c LEFT JOIN mcp_access a ON a.user_id=c.user_id WHERE c.id=? AND c.user_id=?`, id, userID).
-		Scan(&c.ID, &c.Name, &c.Scope, &c.Enabled, &c.CreatedAt, &c.ExpiresAt, &c.LastUsedAt, &c.Kind, &c.LastClient, &c.ApproveMerges, &c.ChooseCrew, &c.FactoryDecisions, &c.ControlFactory, &c.StopWorkers, &c.RevokedAt)
+	err := s.db.QueryRow(`SELECT c.id,c.name,c.scope,c.enabled,c.created_at,c.expires_at,c.last_used_at,c.kind,c.last_client,c.yolo_permission,COALESCE(a.approve_merges,0),COALESCE(a.choose_crew,0),COALESCE(a.factory_decisions,0),COALESCE(a.control_factory,0),COALESCE(a.stop_workers,0),c.revoked_at FROM mcp_connections c LEFT JOIN mcp_access a ON a.user_id=c.user_id WHERE c.id=? AND c.user_id=?`, id, userID).
+		Scan(&c.ID, &c.Name, &c.Scope, &c.Enabled, &c.CreatedAt, &c.ExpiresAt, &c.LastUsedAt, &c.Kind, &c.LastClient, &c.YoloPermission, &c.ApproveMerges, &c.ChooseCrew, &c.FactoryDecisions, &c.ControlFactory, &c.StopWorkers, &c.RevokedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return c, ErrNotFound
 	}
@@ -272,7 +292,7 @@ func (s *Store) MCPUser(hash string, at int64) (User, MCPConnection, bool, error
 // ones included, and each Factory stage's session leaves one behind.
 const mcpUserSQL = `SELECT u.id,u.email,u.name,u.role,u.disabled_at,c.id,c.name,
 	 CASE WHEN c.kind='oauth' AND (SELECT scope FROM mcp_oauth_access WHERE hash=? AND connection_id=c.id)='read' THEN 'read' ELSE c.scope END,
-	 c.enabled,c.created_at,c.expires_at,c.last_used_at,c.kind,c.last_client,a.approve_merges,a.choose_crew,a.factory_decisions,a.control_factory,a.stop_workers
+	 c.enabled,c.created_at,c.expires_at,c.last_used_at,c.kind,c.last_client,c.yolo_permission,a.approve_merges,a.choose_crew,a.factory_decisions,a.control_factory,a.stop_workers
 	 FROM mcp_connections c JOIN users u ON u.id=c.user_id JOIN mcp_access a ON a.user_id=u.id
 	 WHERE c.id IN (SELECT id FROM mcp_connections WHERE hash=? UNION ALL SELECT connection_id FROM mcp_oauth_access WHERE hash=?)
 	 AND ((c.kind='bearer' AND c.hash=?) OR (c.kind='session' AND c.hash=? AND c.scope='read' AND EXISTS (SELECT 1 FROM terminal_sessions t WHERE t.id=c.session_id AND t.user_id=c.user_id AND t.state IN ('creating','running'))) OR EXISTS (SELECT 1 FROM mcp_oauth_access t WHERE t.connection_id=c.id AND t.hash=? AND t.expires_at>? AND (?='' OR t.resource=?)))
@@ -282,7 +302,7 @@ func (s *Store) MCPUserFor(hash string, at int64, resource string) (User, MCPCon
 	var u User
 	var c MCPConnection
 	err := s.db.QueryRow(mcpUserSQL, hash, hash, hash, hash, hash, hash, at, resource, resource, at).
-		Scan(&u.ID, &u.Email, &u.Name, &u.Role, &u.DisabledAt, &c.ID, &c.Name, &c.Scope, &c.Enabled, &c.CreatedAt, &c.ExpiresAt, &c.LastUsedAt, &c.Kind, &c.LastClient, &c.ApproveMerges, &c.ChooseCrew, &c.FactoryDecisions, &c.ControlFactory, &c.StopWorkers)
+		Scan(&u.ID, &u.Email, &u.Name, &u.Role, &u.DisabledAt, &c.ID, &c.Name, &c.Scope, &c.Enabled, &c.CreatedAt, &c.ExpiresAt, &c.LastUsedAt, &c.Kind, &c.LastClient, &c.YoloPermission, &c.ApproveMerges, &c.ChooseCrew, &c.FactoryDecisions, &c.ControlFactory, &c.StopWorkers)
 	if errors.Is(err, sql.ErrNoRows) {
 		return u, c, false, nil
 	}
@@ -323,4 +343,21 @@ func (s *Store) SaveMCPSettings(userID int64, browser bool, scope string, enable
 		}
 		return nil
 	})
+}
+
+// MCPYoloPermissionFor rechecks the connection after any wait for a clone or VM.
+// Switching a live chat also requires the creator record and a current messaging grant.
+func (s *Store) MCPYoloPermissionFor(uid, id int64, session string) (string, error) {
+	var mode string
+	err := s.db.QueryRow(`SELECT c.yolo_permission FROM mcp_connections c
+ JOIN users u ON u.id=c.user_id JOIN mcp_access a ON a.user_id=c.user_id
+ WHERE c.user_id=? AND c.id=? AND c.kind IN ('oauth','bearer') AND c.scope='write'
+ AND u.role<>'viewer' AND u.disabled_at=0 AND a.enabled=1 AND c.enabled=1 AND c.revoked_at=0 AND c.expires_at>?
+ AND (?='' OR EXISTS (SELECT 1 FROM mcp_started_sessions m JOIN worker_message_grants w ON w.session_id=m.session_id
+ WHERE m.connection_id=c.id AND m.session_id=? AND w.user_id=c.user_id AND w.kind='mcp'
+ AND w.subject=CAST(c.id AS TEXT) AND w.enabled=1))`, uid, id, now(), session, session).Scan(&mode)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", ErrNotFound
+	}
+	return mode, err
 }

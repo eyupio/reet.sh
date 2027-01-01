@@ -35,7 +35,7 @@ func TestControlAPIUsesConnectionAndToolContracts(t *testing.T) {
 			tool := v.(map[string]any)
 			names[tool["name"].(string)] = tool["inputSchema"] != nil
 		}
-		if !names["reet_list_crew_options"] || names["reet_start_outcome"] != tc.write || names["reet_start_agent_session"] != tc.write || names["reet_send_worker_message"] != tc.write || names["reet_remove_skill"] {
+		if !names["reet_list_crew_options"] || names["reet_start_outcome"] != tc.write || names["reet_start_agent_session"] != tc.write || names[sessionYoloTool] != tc.write || names["reet_send_worker_message"] != tc.write || names["reet_remove_skill"] {
 			t.Fatal(names)
 		}
 		args := map[string]any{"machine": m.agent}

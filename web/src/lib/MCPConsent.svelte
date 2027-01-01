@@ -1,4 +1,7 @@
 <script lang="ts">
+  import YoloPermission from './MCPYoloPermission.svelte'
+  import type { MCPYoloPermission } from './api'
+  let yoloPermission = $state<MCPYoloPermission>('off')
   import { onMount } from 'svelte'
   import { answerMCPConsent, getMCPConsent, signInEnded, type MCPConsent } from './api'
   const query = location.search.slice(1)
@@ -13,7 +16,7 @@
   onMount(() => { void load() })
   async function answer(approve: boolean) {
     busy = true; error = ''
-    try { const result = await answerMCPConsent(query, approve, scope); location.assign(result.redirect) }
+    try { const result = await answerMCPConsent(query, approve, scope, scope === 'write' ? yoloPermission : 'off'); location.assign(result.redirect) }
     catch (e) { busy = false; if (signInEnded(e)) return; error = e instanceof Error ? e.message : 'Could not complete the connection.'; busy = false }
   }
 </script>
@@ -30,6 +33,7 @@
       <label class="choice"><input type="radio" name="scope" bind:group={scope} value="read" /><span><strong>Read your library</strong><small>Skills, personal notes, tags, machine inventories, sync plans and accessible lists.</small></span></label>
       {#if info.scope === 'write' && info.canWrite}<label class="choice"><input type="radio" name="scope" bind:group={scope} value="write" /><span><strong>Read and manage</strong><small>Manage skills, notes, tags and lists. Start agent sessions, read their messages and send follow-ups. Other sessions need separate sharing.</small></span></label>{/if}
     </div>
+    {#if scope === 'write' && info.canWrite}<YoloPermission label="Connection YOLO permission" bind:value={yoloPermission} />{/if}
     <div class="details"><p><strong>Your control stays here.</strong> This does not grant access to account settings, passwords, API credentials, backups or administration. It does not install or execute skills.</p><p>Authorization lasts 30 days. Pause or revoke it at any time in Account → MCP access.</p>{#if !info.enabled}<p>Approving turns MCP access on for your account. Existing connections resume unless you paused them individually.</p>{/if}</div>
     <p class="callback">Return to <strong>{info.callbackHost}</strong> after approval. Client names are provided by the connecting app; approve only a connection you started.</p>
     <div class="actions"><button type="button" class="btn" disabled={busy} onclick={() => answer(false)}>Cancel</button><button type="button" class="btn primary" disabled={busy} onclick={() => answer(true)} aria-busy={busy}>{busy ? 'Connecting…' : scope === 'write' ? 'Allow read & manage' : 'Allow read access'}</button></div>

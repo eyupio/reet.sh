@@ -256,9 +256,10 @@ func (s *server) oauthConsentInfo(w http.ResponseWriter, r *http.Request) {
 
 func (s *server) oauthConsent(w http.ResponseWriter, r *http.Request) {
 	var in struct {
-		Query   string `json:"query"`
-		Approve bool   `json:"approve"`
-		Scope   string `json:"scope"`
+		Query          string `json:"query"`
+		Approve        bool   `json:"approve"`
+		YoloPermission string `json:"yoloPermission"`
+		Scope          string `json:"scope"`
 	}
 	if !decodeLenientJSON(w, r, &in) {
 		return
@@ -288,6 +289,10 @@ func (s *server) oauthConsent(w http.ResponseWriter, r *http.Request) {
 			writeErr(w, 400, "choose read or write access")
 			return
 		}
+		if in.YoloPermission != "" && in.YoloPermission != "off" && (in.Scope != "write" || in.YoloPermission != "ask" && in.YoloPermission != "allow") {
+			writeErr(w, 400, "choose a YOLO permission with Read & manage")
+			return
+		}
 		notAllowed := a.Scope != "write" || s.role(r) == "viewer"
 		if in.Scope == "write" && notAllowed {
 			writeErr(w, 403, "write access is not available for this request")
@@ -303,7 +308,7 @@ func (s *server) oauthConsent(w http.ResponseWriter, r *http.Request) {
 			writeErr(w, 500, "could not authorize connection")
 			return
 		}
-		c, err := s.st.CreateMCPConnection(s.uid(r), a.Client.Name, in.Scope, auth.HashToken(raw), time.Now().Add(30*24*time.Hour).UnixMilli())
+		c, err := s.st.CreateMCPWithPermission(s.uid(r), a.Client.Name, in.Scope, auth.HashToken(raw), time.Now().Add(30*24*time.Hour).UnixMilli(), in.YoloPermission)
 		if err != nil {
 			writeErr(w, 500, "could not authorize connection")
 			return
@@ -318,7 +323,7 @@ func (s *server) oauthConsent(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		out.Set("code", code)
-		s.eventRequest(r, "mcp-authorize", "", map[string]any{"name": a.Client.Name, "scope": in.Scope})
+		s.eventRequest(r, "mcp-authorize", "", map[string]any{"yoloPermission": c.YoloPermission, "name": a.Client.Name, "scope": in.Scope})
 	}
 	redirect.RawQuery = out.Encode()
 	w.Header().Set("Cache-Control", "no-store")

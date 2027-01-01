@@ -85,6 +85,25 @@ try {
     await context.close()
   }
 
+  if (run('YOLO permission')) {
+    for (const [width, theme] of [[1440, 'light'], [390, 'dark']]) {
+      const { context, page, api, errors } = await open({ width, theme, touch: width < 500 })
+      await page.goto(`${base}/account/mcp`)
+      await page.getByRole('button', { name: 'Manage', exact: true }).first().click()
+      const edit = page.locator('.edit-form')
+      const mode = edit.locator('select[aria-label="Connection YOLO permission"]')
+      await expect(mode).toHaveValue('off')
+      await mode.selectOption('allow')
+      await expect(edit).toContainText('without asking you again')
+      await mode.selectOption('ask')
+      await expect(edit).toContainText('Reet cannot verify that conversation')
+      await edit.getByRole('button', { name: 'Save changes' }).click()
+      await expect.poll(() => api.sent.at(-1)?.yoloPermission).toBe('ask')
+      expect(errors).toEqual([])
+      await context.close()
+    }
+  }
+
   if (run('connect card')) {
     for (const [width, theme] of [[1440, 'light'], [1440, 'dark'], [390, 'light'], [390, 'dark']]) {
       const { context, page, errors } = await open({ width, height: width < 500 ? 844 : 1000, theme, touch: width < 500 })
@@ -103,7 +122,10 @@ try {
       await expect(page.getByText('✓ The MCP service is on and answering for your account. Your client still has to reach the URL above.', { exact: true })).toBeVisible()
       await expect(page.getByText('Client: Claude Desktop 0.9', { exact: false })).toBeVisible()
       await page.getByRole('button', { name: 'Manage', exact: true }).first().click()
-      await expect(page.locator('.edit-form')).toContainText('read their messages and send follow-ups')
+      const edit = page.locator('.edit-form')
+      await expect(edit).toContainText('read their messages and send follow-ups')
+      await expect(edit).toContainText('YOLO for agent sessions')
+      await expect(edit).toContainText('This client cannot turn on YOLO.')
       await expect(page.getByText('Client: not seen yet', { exact: false })).toBeVisible()
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
       expect(errors).toEqual([])

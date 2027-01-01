@@ -272,9 +272,10 @@ func mcpExpiry(days int) (int64, error) {
 
 func (s *server) mcpCreate(w http.ResponseWriter, r *http.Request) {
 	var in struct {
-		Name          string `json:"name"`
-		Scope         string `json:"scope"`
-		ExpiresInDays int    `json:"expiresInDays"`
+		YoloPermission string `json:"yoloPermission"`
+		Name           string `json:"name"`
+		Scope          string `json:"scope"`
+		ExpiresInDays  int    `json:"expiresInDays"`
 	}
 	if !decodeLenientJSON(w, r, &in) {
 		return
@@ -300,12 +301,16 @@ func (s *server) mcpCreate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	secret := "reet_mcp_" + raw
-	c, err := s.st.CreateMCPConnection(s.uid(r), in.Name, in.Scope, auth.HashToken(secret), expires)
+	if in.YoloPermission != "" && in.YoloPermission != "off" && in.Scope != "write" {
+		writeErr(w, 400, "YOLO requires Read & manage")
+		return
+	}
+	c, err := s.st.CreateMCPWithPermission(s.uid(r), in.Name, in.Scope, auth.HashToken(secret), expires, in.YoloPermission)
 	if err != nil {
 		writeErr(w, 400, "use a name of 1–100 characters and read or write permission")
 		return
 	}
-	s.eventRequest(r, "mcp-create", "", map[string]any{"name": c.Name, "scope": c.Scope})
+	s.eventRequest(r, "mcp-create", "", map[string]any{"yoloPermission": c.YoloPermission, "name": c.Name, "scope": c.Scope})
 	w.Header().Set("Cache-Control", "no-store")
 	writeJSON(w, 200, map[string]any{"connection": c, "token": secret})
 }
@@ -336,10 +341,11 @@ func (s *server) mcpUpdate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var in struct {
-		Name          *string `json:"name"`
-		Scope         *string `json:"scope"`
-		Enabled       *bool   `json:"enabled"`
-		ExpiresInDays *int    `json:"expiresInDays"`
+		YoloPermission *string `json:"yoloPermission"`
+		Name           *string `json:"name"`
+		Scope          *string `json:"scope"`
+		Enabled        *bool   `json:"enabled"`
+		ExpiresInDays  *int    `json:"expiresInDays"`
 	}
 	if !decodeLenientJSON(w, r, &in) {
 		return
@@ -379,11 +385,15 @@ func (s *server) mcpUpdate(w http.ResponseWriter, r *http.Request) {
 		}
 		c.ExpiresAt = expiry
 	}
-	if err := s.st.UpdateMCPConnection(s.uid(r), c.ID, c.Name, c.Scope, c.Enabled, c.ExpiresAt); err != nil {
+	if in.YoloPermission != nil && *in.YoloPermission != "off" && (c.Scope != "write" || s.role(r) == "viewer") {
+		writeErr(w, 403, "YOLO requires Read & manage")
+		return
+	}
+	if err := s.st.UpdateMCPWithPermission(s.uid(r), c.ID, c.Name, c.Scope, c.Enabled, c.ExpiresAt, in.YoloPermission); err != nil {
 		writeErr(w, 400, "use a name of 1–100 characters and read or write permission")
 		return
 	}
-	s.eventRequest(r, "mcp-update", "", map[string]any{"name": c.Name, "scope": c.Scope, "enabled": c.Enabled})
+	s.eventRequest(r, "mcp-update", "", map[string]any{"yoloPermission": in.YoloPermission, "name": c.Name, "scope": c.Scope, "enabled": c.Enabled})
 	s.mcpStatus(w, r)
 }
 

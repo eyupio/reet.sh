@@ -48,6 +48,9 @@ test('a value too short to hide in a chat', () => {
 test('sites, and where a value may go', () => {
   assert.deepEqual(v.sitesOf(' owton.io\napi.owton.io, x.example.com\n\n'), ['owton.io', 'api.owton.io', 'x.example.com'])
   assert.deepEqual(v.sitesOf('owton.io Owton.io\napi.owton.io owton.io'), ['owton.io', 'api.owton.io'])
+  // Only a host's name reads the same in capitals: the microVM compares a path and a query's name letter by letter.
+  assert.deepEqual(v.sitesOf('API.Example.com/Repos/Foo?query=apiKey api.example.com/repos/foo?query=apiKey Api.example.com?header=X-Key api.example.com/Repos/Foo?query=apiKey'),
+    ['api.example.com/Repos/Foo?query=apiKey', 'api.example.com/repos/foo?query=apiKey', 'api.example.com?header=X-Key'])
   assert.equal(v.whereLine(row()), 'In a fenced microVM, only sent to owton.io')
   assert.equal(v.whereLine(row({ routes: ['a.io', 'b.io', 'c.io'] })), 'In a fenced microVM, only sent to a.io, b.io and c.io')
   assert.equal(v.whereLine(row({ real: true, routes: [] })), 'Real value, in a fenced microVM too')
@@ -117,4 +120,9 @@ test('what may hold an old value is named, with where it opens', () => {
 test('a removal says what it does not do', () => {
   assert.match(v.removeBody('OWTON_TOKEN', 'studio', true), /revoke it at its own service: removing it here is not enough\.$/)
   assert.match(v.removeBody('OWTON_TOKEN', 'studio', false), /studio keeps the value until reet can delete it there\.$/)
+})
+
+test('what is said before a move, where nothing can be saved in a microVM', () => {
+  assert.equal(v.moveLine({ host: 'laptop' }), 'Variables do not move with a project. Enter any that it has again on laptop.')
+  assert.equal(v.moveLine({ host: 'vm-1.studio', parentId: 'a1' }), 'Variables do not move with a project.')
 })

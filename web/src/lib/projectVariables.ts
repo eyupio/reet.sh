@@ -27,8 +27,9 @@ export function pasteProblem(text: string): { refuse: boolean; say: string } {
 
 export const shortValue = (value: string): boolean => value !== '' && Array.from(value).length < HIDDEN_FROM
 
-/** The sites typed, one on a line or parted by spaces or commas, each once. */
-export const sitesOf = (text: string): string[] => [...new Set(text.toLowerCase().split(/[\s,]+/).filter(Boolean))]
+/** The sites typed, one on a line or parted by spaces or commas, each once. Only the host is made lower case: a path and
+ *  the names after `?` are compared letter by letter where the value is swapped in. */
+export const sitesOf = (text: string): string[] => [...new Set(text.split(/[\s,]+/).filter(Boolean).map(site => site.replace(/^[^/?]+/, host => host.toLowerCase())))]
 
 const and = (items: string[]): string => items.length > 1 ? `${items.slice(0, -1).join(', ')} and ${items.at(-1)}` : items.join('')
 
@@ -108,5 +109,5 @@ export function removeBody(name: string, machine: string, ready: boolean): strin
 
 /** In each confirmation that removes a project, which does not know whether it has any. */
 export const projectRemovalLine = (machine: string): string => `Any variables it has are deleted from ${machine} once reet reaches it. Sessions and microVMs that run now may keep them.`
-/** Beside the machine, while an edit moves the project to another. */
-export const moveLine = (machine: string): string => `Variables do not move with a project. Enter any that it has again on ${machine}.`
+/** Beside the machine, while an edit moves the project to another. A microVM (it has a parent) can keep none. */
+export const moveLine = (machine: { host: string; parentId?: string }): string => `Variables do not move with a project.${machine.parentId ? '' : ` Enter any that it has again on ${machine.host}.`}`

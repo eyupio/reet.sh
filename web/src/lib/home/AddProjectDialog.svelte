@@ -657,7 +657,7 @@
             </select>
           </div>
           {#if block && machine}<p class="machine-note" id={`${id}-machine-note`}><Sentence text={block} /></p>{/if}
-          {#if editing && machine && host !== editing.host}<p class="hint warn" role="status">{moveLine(machine.host)}</p>{/if}
+          {#if editing && machine && host !== editing.host}<p class="hint warn" role="status">{moveLine(machine)}</p>{/if}
           {#if machines.length === 0}<p class="hint">No machine is enrolled yet. <a href={machinesAt('add-machine')}>Add a machine</a> first.</p>{/if}
         </div>
 

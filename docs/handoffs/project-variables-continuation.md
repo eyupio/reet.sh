@@ -13,7 +13,7 @@ request, and again when one merges, so that work can move to a new session at an
 | Design and plan | | Approved by the person |
 | 1. Storage, messages, routes | 1 to 5 | **Merged** 31 December 2026, [#1479](https://github.com/eyupio/reet.sh/pull/1479) (`5b2c896c4`) |
 | 2. Sessions on the machine | 6 to 8 | **Merged** 31 December 2026, [#1481](https://github.com/eyupio/reet.sh/pull/1481) (`34cc6d1c1`) |
-| 3. MicroVMs | 9 to 11 | In progress, on the branch below |
+| 3. MicroVMs | 9 to 11 | Built and each task approved, [#1482](https://github.com/eyupio/reet.sh/pull/1482); the review of the whole part is next |
 | 4. The page, the guides, a real host | 12 to 14 | Not started |
 
 Branch: `claude/wizardly-edison-x0quw3`, restarted from `main` after part 2. On `main` terminals and chats get their
@@ -21,10 +21,9 @@ variables, chats hide the values, and a microVM is refused for a project with va
 
 Next, in order:
 
-1. Tasks 9 (unfenced microVMs, `0d7492689` to `4332da54c`) and 10 (fenced ones, `70fd4913d` to `bd2e566c7`) are done and
-   approved, each after one round of fixes. **Nothing reaches them yet:** `terminalbroker.NoVMVars` still refuses every
-   microVM for a project with variables.
-2. Task 11 lifts that and names the project. Then a review of the whole part, a full Go suite and a green CI.
+1. Tasks 9 (unfenced microVMs), 10 (fenced ones) and 11 (the controller names the VM's project, `6a443cc8d` to
+   `910077f6c`) are done and approved. On the branch a microVM gets its project's variables.
+2. The review of the whole part, one round of fixes, a full Go suite and a green CI.
 3. Merge part 3, then part 4 in its own pull request. The person agreed on 31 December 2026 that both may be merged
    without asking again, each once its reviews are clean and GitHub is green (the automatic review included), and **part 4
    only after the run on their own server has passed**. Pull requests stay drafts until a part is finished. Something
@@ -58,8 +57,11 @@ Next, in order:
   is off; elsewhere it reads `[hidden: start of NAME]`. Ids, options and settings match whole values only.
 - History goes into a chat only when the machine knows what its sessions were given, by session, conversation and folder.
   The machine keeps a record, without names or values, of those started with none.
-- Until task 9 a microVM is refused for a project with variables: made, woken, or for a new, switched or reconnected
-  session in one that runs. A project set to require a microVM therefore starts no agent while it has variables.
+- A VM is sent a project's variables only when it is sure which project it is. Two projects of one repository, or none:
+  none are sent, and nothing is refused for that.
+- Nothing a guest says takes its VM off `heldBy`. The host's answer to a start says, under `project-vars-vm-v1`, whether
+  it booted the VM itself; only then do older requests go. A VM can be listed without need, so say "may still hold".
+- A session is refused in a VM that may still hold another project's values, until the host has booted it again.
 - `vars` and `varNames` are left out of the terminal registry, whose reader in an older reet is strict.
 - An unfenced VM is handed the real values with the machine's sign-ins, in the guest's memory only. A port with no name or
   value in it (`reet.2`) tells the guest that variables are coming, so a session waits for them or is refused. The VM's
@@ -85,10 +87,11 @@ Next, in order:
 
 ## Notes for the tasks to come
 
-- **11:** replace the refusal above (`VMVariablesProjectFor` and its callers). A guest's refusal comes back without a
-  project id, so `varsRefusal` does not match it. List VMs that were still starting when a value changed. A session that
-  waits for a VM's hand-over can outlast the controller's own limit and shows as starting until the machine answers.
-  `SECURITY.md` and the guides still say that microVMs cannot have variables.
+- **12:** the page says a VM "may still hold" a value. Removing a project should name the VMs that may still hold its
+  values, since no page is left to list them. The start pill and the sidebar still say "Lost touch", where the heading now
+  says that reet does not know whether the agent started.
+- **13:** after `reet agent vm stop`, "Start it again" shows only after about five minutes. Where a project was removed and
+  its repository added again with variables, the old VM is refused: say how to reach work on its disk.
 - **11:** add VMs to `heldBy`, which names sessions now.
 - **6 to 10:** log names only, never a `[]Variable`: `slog` prints the values.
 - **10:** `vmegress` must not import `projectvars`, which imports it. Fresh keys come through a callback.

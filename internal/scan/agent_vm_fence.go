@@ -269,7 +269,7 @@ func withProjectVars(config string, values map[string]string, keys []vmegress.Ke
 		}
 		// The machine's own key of this name goes: the guest is not handed its stand-in.
 		keys = slices.DeleteFunc(keys, func(k vmegress.Key) bool { return k.Name == v.Name })
-		if err := projectvars.Check(v); err != nil {
+		if err := projectvars.CheckUse(v); err != nil { // StandIn refuses the rest that Check would
 			return nil, nil, fmt.Errorf("%w %w", errVMVars, err)
 		}
 		if v.Real {
@@ -277,7 +277,7 @@ func withProjectVars(config string, values map[string]string, keys []vmegress.Ke
 		}
 		k := vmegress.Key{Name: v.Name, Project: o.Project, ID: v.ID}
 		if k.Routes, err = parseRoutes(v.Name, v.Routes); err == nil {
-			k.Fake, err = vmegress.KeepVariable(v.Value, kept[k.KeptAs()])
+			k.Fake, err = projectvars.StandIn(v, kept[k.KeptAs()])
 		}
 		if err != nil {
 			return nil, nil, fmt.Errorf("%w %w", errVMVars, err)

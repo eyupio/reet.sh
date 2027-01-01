@@ -3,6 +3,7 @@ package scan
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
 	"crypto/tls"
 	"crypto/x509"
 	"errors"
@@ -400,5 +401,39 @@ func TestAFencedVMsVarsAreLeftNowhereOnItsHost(t *testing.T) {
 	// What an older reet reads of the record is as it was: stand-ins by name, one of them with a space in it.
 	if fakes := m.h.Fakes("vm-a"); fakes["ANTHROPIC_API_KEY"] == "" || len(fakes) != 2 {
 		t.Fatalf("kept %v", fakes)
+	}
+}
+
+// countedRandom is what stand-ins are made from, and how many bytes of it were used.
+type countedRandom struct {
+	io.Reader
+	used int
+}
+
+func (c *countedRandom) Read(p []byte) (int, error) {
+	n, err := c.Reader.Read(p)
+	c.used += n
+	return n, err
+}
+
+// One takes a while for a long value, and the start makes them with the machine's VMs held to it.
+func TestOneStandInIsMadeForEachVariable(t *testing.T) {
+	m := newFencedVars(t)
+	value := strings.Repeat("0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ", 20)
+	m.route(t, "TOKEN", value, vmSite)
+	random := &countedRandom{Reader: rand.Reader}
+	rand.Reader = random
+	t.Cleanup(func() { rand.Reader = random.Reader })
+	if _, err := vmegress.KeepVariable(value, ""); err != nil {
+		t.Fatal(err)
+	}
+	one := random.used
+	random.used = 0
+	o := vmhost.StartOptions{Project: vmProjectA, VarNames: "TOKEN", Fence: &vmegress.Config{}}
+	if _, keys, err := withProjectVars(m.config, nil, nil, nil, o); err != nil || len(keys) != 1 {
+		t.Fatal(len(keys), err)
+	}
+	if random.used > one*3/2 {
+		t.Errorf("%d bytes, where one stand-in takes %d", random.used, one)
 	}
 }

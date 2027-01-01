@@ -102,17 +102,24 @@ func (s Store) Put(project string, v Variable) error {
 
 // Check refuses a variable that Put would, whatever is saved already. No error holds the value.
 func Check(v Variable) error {
-	if err := checkUse(v); err != nil || v.Real {
+	if err := CheckUse(v); err != nil || v.Real {
 		return err
 	}
-	if _, err := vmegress.KeepVariable(v.Value, ""); err != nil {
-		return fmt.Errorf("The value for %s is too short or plain to stand in for, so choose Real value.", v.Name)
-	}
-	return nil
+	_, err := StandIn(v, "")
+	return err
 }
 
-// checkUse is Check without making a stand-in, which takes a while for a long value.
-func checkUse(v Variable) error {
+// StandIn is vmegress.KeepVariable for v, which is not a real value. No error holds the value.
+func StandIn(v Variable, kept string) (string, error) {
+	fake, err := vmegress.KeepVariable(v.Value, kept)
+	if err != nil {
+		return "", fmt.Errorf("The value for %s is too short or plain to stand in for, so choose Real value.", v.Name)
+	}
+	return fake, nil
+}
+
+// CheckUse is Check without making a stand-in, which takes a while for a long value.
+func CheckUse(v Variable) error {
 	if err := CheckName(v.Name); err != nil {
 		return err
 	}
@@ -193,7 +200,7 @@ func (s Store) Current(project, name string) (Variable, error) {
 	if len(all) > 1 {
 		return Variable{}, errDamaged
 	}
-	if err := checkUse(all[0]); err != nil {
+	if err := CheckUse(all[0]); err != nil {
 		return Variable{}, err
 	}
 	return all[0], nil

@@ -21,6 +21,7 @@
 </div>
 
 <style>
+  .kept:empty { position: absolute; width: 1px; height: 1px; overflow: hidden; }
   .kept:focus:not(:focus-visible) { outline: none; }
   .note { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; margin: 0 0 12px; padding: 10px 6px 10px 14px; border: 1px solid var(--warn); border-radius: 8px; background: var(--card); }
   p { margin: 0; padding: 6px 0; min-width: 0; color: var(--ink); font-size: 14px; line-height: 1.45; overflow-wrap: anywhere; }

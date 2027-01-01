@@ -22,4 +22,4 @@ home-followups 28
 home-waiting 144
 gaffer-widget-ux 64
 launcher-rows 6
-project-variables 18
+project-variables 30

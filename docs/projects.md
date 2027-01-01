@@ -254,7 +254,7 @@ such a project is refused until you save them again or remove them. Sessions tha
     - `reet agent lock`, run on the machine, stops it starting any more of that: the machine refuses new sessions, terminals,
       microVMs and changes to variables from its controller. It does not stop what the controller left running there. That
       can still read the files, and can run `reet agent unlock`. `reet agent lock --end-sessions` also ends every session
-      and microVM that reet runs there.
+      and shuts down every microVM that reet runs there.
 
 ## The rail
 

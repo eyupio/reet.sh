@@ -97,6 +97,7 @@ try {
     const q=await openWorkspace(browser,{width:390,routes:quiet.routes})
     try {
       await q.page.goto(base+'/')
+      await q.page.getByRole('button',{name:'Show full workspace'}).click()
       await expect(q.page.getByRole('region',{name:'Waiting for you',exact:true})).toContainText('Nothing is waiting for you.')
       await expect(q.page.locator('.problem')).toHaveCount(0)
       expect(q.errors).toEqual([])

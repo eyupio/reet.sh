@@ -568,6 +568,7 @@ try {
    session('c1','a1','Fix the build','running',{structured:true,attention:'waiting',attentionSource:'chat',bellAt:t-MIN,changedSinceSeen:true,pendingPermission:{permissionId:'perm-aaaa00000001',title:'go test',command:'go test ./...',queued:0}}),
   ]
   await page.goto(base)
+  await needs(page).getByRole('button',{name:'View all 4'}).click()
   await expect(waitingItems(page)).toHaveCount(4)
   // A bell with nothing held open can be marked seen without opening it; the session holding an approval cannot.
   await expect(waitingItems(page).filter({hasText:'Refactor the store layer'}).getByRole('button',{name:'Mark seen: Refactor the store layer',exact:true})).toBeVisible()

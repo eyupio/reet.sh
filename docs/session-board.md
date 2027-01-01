@@ -18,8 +18,10 @@ machine. **Show full workspace** opens the rest of Home.
 
 **Waiting for you** brings [Factory](factory.md) pipelines and sessions together.
 Approvals and questions with ten minutes or less to answer come first, in deadline
-order. The heading shows the next deadline even when the list is closed. The rest
-stay in order of arrival, oldest first. Each entry says what it needs (a decision, an approval, a merge, a
+order. The heading shows the next deadline even when the list is closed. Next come decisions blocking work, then failures, reviews and notices, oldest first
+within each group. For more than three items Home previews one on a phone or two on
+larger screens, making room for up to ten imminent deadlines. **View all** opens the
+full queue and **Show fewer** brings back the preview. Each entry says what it needs (a decision, an approval, a merge, a
 question, a failure or work to review) and carries the button that deals with it, so
 most things can be answered without opening anything. On a wide screen an entry is a
 row; on a tablet or phone it is a card. A pipeline shows its stages and, when Gaffer
@@ -76,6 +78,7 @@ after a day; **All session history** is always at its foot.
 The **Board** organises session work into **Backlog**, **Active**, and **Finished**. Use
 **All** to see all three columns, or choose a stage to focus on that stage alone.
 View, sort order, and compact cards are remembered in this browser per account.
+On narrow screens with active sessions, **Active** comes before **Backlog**.
 On phones, **Filters & sort** includes the sort order and compact card control.
 Compact cards show the machine alongside the project. If the machine is offline,
 the status is the last one reet received. On a narrow screen an empty backlog

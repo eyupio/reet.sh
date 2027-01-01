@@ -170,3 +170,16 @@ test('a pipeline approval deadline survives collapse and an elapsed deadline sto
   assert.equal(w.waitingSummary([entry], 90000), 'Next deadline in under a minute')
   assert.match(w.waitingSummary([entry], 120000), /1 approval/)
 })
+
+test('priority groups keep upcoming deadlines visible, with older arrivals first within a group', () => {
+  const entries = [
+    {source:'skills', id:'notice', since:1},
+    {source:'work', id:'review', since:2},
+    {source:'session', id:'failure', since:3, card:card('failed', 'failed', 3)},
+    {source:'factory', id:'decision', since:5, item:item('p', 'decision', 'waiting', 5)},
+    {source:'session', id:'question', since:4, card:card('ask', 'waiting', 4, {reasons:['question']})},
+    {source:'factory', id:'deadline', since:6, item:item('a', 'approval', 'waiting', 6), approval:{closesAt:60000}},
+  ]
+  assert.deepEqual(entries.sort((a,b)=>w.compareWaiting(a,b,100)).map(e=>e.id),
+    ['deadline','question','decision','failure','review','notice'])
+})

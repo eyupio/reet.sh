@@ -120,7 +120,12 @@
   const filtered = $derived(sortBoard(filterBoard(scoped, filters, { machines: machineNames, projects: projectNames }), sort))
   const count = $derived(filterCount(filters))
   const hasFilters = $derived(count > 0 || !!filters.query.trim())
-  const columns = $derived(STAGES.filter(stage => view === 'board' || stage.id === view))
+  let stacked = $state(false)
+  const columns = $derived.by(() => {
+    if (view !== 'board') return STAGES.filter(stage => stage.id === view)
+    if (!stacked || !counts.active) return STAGES
+    return [...STAGES].sort((a, b) => Number(b.id === 'active') - Number(a.id === 'active'))
+  })
   const counts = $derived(Object.fromEntries(STAGES.map(stage => [stage.id, filtered.filter(item => item.stage === stage.id).length])))
   const filterGroups = $derived([
     { key: 'machines' as const, label: 'Machine', options: [...new Set([...machines.map(m => m.agentId), ...all.map(i => i.agentId)])].map(value => ({ value, label: machineNames.get(value) || value })) },
@@ -381,6 +386,13 @@
     finally { deleteBusy = false }
   }
   onMount(() => {
+    const query = matchMedia('(max-width: 850px)')
+    const syncWidth = () => { stacked = query.matches }
+    syncWidth()
+    query.addEventListener('change', syncWidth)
+    return () => query.removeEventListener('change', syncWidth)
+  })
+  onMount(() => {
     try {
       const p = JSON.parse(localStorage.getItem(`reet.sessionBoard.${userId}`) || '{}')
       if (['board', 'backlog', 'active', 'finished'].includes(p.view)) preferredView = view = p.view
@@ -439,7 +451,7 @@
   <div class="live" role="status">{#if notice}<p class="notice"><Sentence text={notice} /></p>{/if}</div>
   {#if problem}<p class="problem" role="alert">{problem} <button onclick={() => void load()}>Try again</button></p>{/if}
   <div class="board" class:focused={view !== 'board'} class:compact>
-    {#each columns as stage}
+    {#each columns as stage (stage.id)}
       {@const items = filtered.filter(item => item.stage === stage.id)}
       <section class="stage {stage.id}" class:brief={stage.id === 'backlog' && view === 'board' && !hasFilters && drafts !== undefined && !problem && !items.length && counts.active > 0} class:drop-target={stage.id === 'active' && !!dragDraft} class:drop-ready={stage.id === 'active' && dropActive} aria-labelledby={`${id}-${stage.id}`} ondragover={stage.id === 'active' ? activeOver : undefined} ondragleave={stage.id === 'active' ? activeLeave : undefined} ondrop={stage.id === 'active' ? activeDrop : undefined}>
         <header class="stage-head"><span class="stage-mark"><BoardIcon name={stage.id} size={15}/></span><h3 tabindex="-1" id={`${id}-${stage.id}`}>{stage.label}</h3><span class="stage-count">{items.length}</span>{#if stage.id === 'backlog'}<button aria-label="Add session to backlog" onclick={e => composer = { draft: null, opener: e.currentTarget }}><BoardIcon name="plus" /><span class="plan-label">Plan a session</span></button>{/if}</header>

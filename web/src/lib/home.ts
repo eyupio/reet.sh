@@ -66,6 +66,8 @@ export type NeedCard = {
   age: string
   markSeen: boolean
   worktreeTarget: { agentId: string; project: string; repo: string; run: string } | null
+  /** A paused start can have a deadline even though it has no chat question. */
+  answerUntil?: number
   /** The earliest unanswered tool approval of a waiting Gaffer chat: answered from the card without opening it. */
   approval?: { permissionId: string; title: string; command: string; path: string; truncated: boolean; queued: number; closesAt?: number }
   /** The earliest unanswered typed question: shown as a preview, answered in the chat where its whole card is. */

@@ -60,8 +60,21 @@ const WORDS: Record<Label, [string, string]> = {
 export function urgentDeadline(entry: WaitingEntry, now: number): number | undefined {
   const request = entry.source === 'factory' ? entry.approval
     : entry.source === 'session' ? entry.card.approval ?? entry.card.question : undefined
-  const end = request?.closesAt
+  const end = request?.closesAt ?? (entry.source === 'session' ? entry.card.answerUntil : undefined)
   return end && end > now && end - now <= 10 * 60_000 ? end : undefined
+}
+
+// Deadlines outrank decision requests, then failures, reviews and informational notices.
+// The age and stable ID tie-breakers are shared by Home and the bell.
+const priority: Record<Label, number> = {
+  decision: 1, approval: 1, question: 1, blocked: 1, gaffer: 1,
+  failed: 2, stopped: 2, uncertain: 2, unwatched: 2, unavailable: 2,
+  review: 3, merge: 3, delivery: 3, held: 3, work: 3,
+  skills: 4, waiting: 4,
+}
+export function compareWaiting(a: WaitingEntry, b: WaitingEntry, now: number): number {
+  const deadline = (urgentDeadline(a, now) ?? Number.MAX_SAFE_INTEGER) - (urgentDeadline(b, now) ?? Number.MAX_SAFE_INTEGER)
+  return deadline || priority[labelOf(a)] - priority[labelOf(b)] || a.since - b.since || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)
 }
 
 export function deadlineSummary(entries: WaitingEntry[], now: number): string {

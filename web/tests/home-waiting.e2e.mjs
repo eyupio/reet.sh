@@ -2,7 +2,7 @@ import {chromium,expect} from '@playwright/test'
 import {mkdir} from 'node:fs/promises'
 import {openWorkspace} from './helpers/workspace.mjs'
 
-// Home's one list of what is waiting: Factory pipelines and sessions together, oldest first, each with its action. On a
+// Home's one list of what is waiting: Factory pipelines and sessions together, in priority order, each with its action. On a
 // wide screen the Factory rows and the session rows line up (chip, stages and buttons each in a fixed column); on a tablet
 // and a phone each is a card with no sideways scroll, and the Projects button narrows the list.
 const base=process.env.REET_UI_URL||'http://127.0.0.1:4173',shots=process.env.REET_UI_SCREENSHOTS||'/tmp/reet-home-waiting'
@@ -89,13 +89,23 @@ function onDesk(f,{only=false,fail=false}={}){
  // they ask does not decide the run.
  for(const id of ['desk-idle','desk-ask','s-b'])f.routes[`/api/v2/terminal/sessions/${id}/attachments`]={ticket:`ticket-${id}`}
 }
-async function open(width,theme='light',change=()=>{},height){
+async function expandQueue(page){
+ const region=page.getByRole('region',{name:'Waiting for you',exact:true})
+ await expect(region).toBeVisible()
+ const expand=region.locator('.attention-window button').first()
+ if(await expand.count()){
+  await expand.click()
+  await page.evaluate(()=>scrollTo(0,0))
+ }
+}
+async function open(width,theme='light',change=()=>{},height,expand=true){
  const f=fixture();change(f)
  const w=await openWorkspace(browser,{width,height:height||(width<500?844:width<1000?1112:900),theme,touch:width<1000,routes:f.routes})
  // Keep age labels relative to the fixture even when earlier browser cases take over a minute.
  await w.page.clock.setFixedTime(now)
  await w.page.addInitScript(()=>{window.EventSource=class{addEventListener(){}close(){}}})
  await w.page.goto(`${base}/`)
+ if(expand)await expandQueue(w.page)
  return {...w,f}
 }
 const section=(page,name)=>page.getByRole('region',{name,exact:true})
@@ -111,9 +121,12 @@ try{
   const w=await open(390,'dark',f=>{
    f.box.sessions.find(s=>s.id==='ask-session').pendingQuestion.closesAt=now+2*MIN
    f.routes['/api/v2/terminal/machines'].machines[0].ready=false
-  }),page=w.page
+  },undefined,false),page=w.page
   try{
+   await expect(entries(page)).toHaveCount(1)
    await expect(entries(page).first()).toContainText('Portal sign-in copy')
+   await expect(section(page,'Waiting for you').getByRole('button',{name:'View all 5'})).toBeVisible()
+   expect((await page.locator('.stage.active').boundingBox()).y).toBeLessThan((await page.locator('.stage.backlog').boundingBox()).y)
    await expect(head(page,'Waiting for you')).toContainText('Next deadline in 2 minutes')
    await expect(page.locator('.stage.backlog .empty')).toBeHidden()
    const jump=page.getByRole('button',{name:'4 sessions open',exact:true})
@@ -133,13 +146,13 @@ try{
    expect(await noSideways(page)).toBe(true)
   }finally{await w.context.close()}
  }
- // The list: five entries, oldest first, its header saying what kinds wait; the finished session is not one of them.
+ // The list: five entries, in priority order, its header saying what kinds wait; the finished session is not one of them.
  {
   const w=await open(1440),page=w.page
   try{
    const waiting=section(page,'Waiting for you')
    await expect(entries(page)).toHaveCount(5)
-   await expect(entries(page).locator('h3')).toHaveText(['Export docs','Export API','Stages when collapsed','Speed up the runner pool','Portal sign-in copy'])
+   await expect(entries(page).locator('h3')).toHaveText(['Export API','Stages when collapsed','Portal sign-in copy','Speed up the runner pool','Export docs'])
    await expect(head(page,'Waiting for you')).toHaveAttribute('aria-expanded','true')
    await expect(head(page,'Waiting for you')).toContainText('· 5')
    await expect(head(page,'Waiting for you')).toContainText('1 decision, 1 approval, 1 merge, 1 question, 1 failed · oldest 50 min')
@@ -181,6 +194,7 @@ try{
    await expect(working).toHaveAttribute('aria-expanded','false')
    await expect(working).toContainText('Export button')
    await page.reload()
+   await expandQueue(page)
    await expect(head(page,'Factory, working without you')).toHaveAttribute('aria-expanded','false')
    expect(JSON.parse(await page.evaluate(k=>localStorage.getItem(k),sessionsKey))).toMatchObject({waiting:true,working:false})
    // Your machines is open the first time, beside the list, and only the item at the top of the list has a filled button.
@@ -201,6 +215,7 @@ try{
    await expect(page.locator('.session-card',{hasText:'Rename tunlx hosts'}).locator('.unseen')).toHaveText('Not seen yet')
    await page.reload()
    await expect(views.getByRole('button',{name:'Board',exact:true})).toHaveAttribute('aria-pressed','true')
+   await expandQueue(page)
    await details.click()
    await expect(page).toHaveURL(new RegExp(`/factory\\?pipeline=${oid}\\.c$`))
    expect(w.state.unexpected).toEqual([]);expect(w.errors).toEqual([])
@@ -287,24 +302,24 @@ try{
   const w=await open(1440,'light',answering),page=w.page
   const focused=()=>page.evaluate(()=>document.activeElement?.closest('.waiting-list > li')?.querySelector('h3')?.textContent??document.activeElement?.tagName)
   try{
-   await expect(entries(page).locator('h3')).toHaveText(['Export docs','Export API','Stages when collapsed','Speed up the runner pool','Portal sign-in copy','Billing tidy-up','Release notes'])
+   await expect(entries(page).locator('h3')).toHaveText(['Export API','Stages when collapsed','Portal sign-in copy','Release notes','Speed up the runner pool','Export docs','Billing tidy-up'])
    // Allow once on the pipeline's approval: the next entry takes the focus.
    await entries(page).filter({hasText:'Stages when collapsed'}).getByRole('button',{name:'Allow once'}).click()
    await expect(entries(page)).toHaveCount(6)
-   await expect.poll(focused).toBe('Speed up the runner pool')
-   // Mark seen: the next entry.
+   await expect.poll(focused).toBe('Portal sign-in copy')
+   // Mark seen on the last entry returns to the previous one.
    await entries(page).filter({hasText:'Billing tidy-up'}).getByRole('button',{name:'Mark seen: Billing tidy-up',exact:true}).click()
    await expect(entries(page)).toHaveCount(5)
-   await expect.poll(focused).toBe('Release notes')
-   // The last entry answered: the one before it.
+   await expect.poll(focused).toBe('Export docs')
+   // The next entry follows the answered approval.
    await entries(page).filter({hasText:'Release notes'}).getByRole('button',{name:'Allow once'}).click()
    await expect(entries(page)).toHaveCount(4)
-   await expect.poll(focused).toBe('Portal sign-in copy')
+   await expect.poll(focused).toBe('Speed up the runner pool')
    // A confirmed choice that moves a pipeline on: the next entry.
    await entries(page).filter({hasText:'Export API'}).getByRole('button',{name:/^Move to next stage/}).click()
    await page.getByRole('dialog',{name:'Move “Export API” on to review?'}).getByRole('button',{name:'Move on',exact:true}).click()
    await expect(entries(page)).toHaveCount(3)
-   await expect.poll(focused).toBe('Speed up the runner pool')
+   await expect.poll(focused).toBe('Portal sign-in copy')
    expect(w.state.unexpected).toEqual([]);expect(w.errors).toEqual([])
   }finally{await w.context.close()}
  }
@@ -392,7 +407,7 @@ try{
    await page.getByRole('dialog',{name:'Projects'}).getByRole('button',{name:/^portal/}).click()
    await expect(page.getByRole('button',{name:'Projects: portal',exact:true})).toBeVisible()
    await expect(entries(page)).toHaveCount(2)
-   await expect(entries(page).locator('h3')).toHaveText(['Speed up the runner pool','Portal sign-in copy'])
+   await expect(entries(page).locator('h3')).toHaveText(['Portal sign-in copy','Speed up the runner pool'])
    await expect(section(page,'Factory, working without you')).toHaveCount(0)
    expect(await noSideways(page)).toBe(true)
    expect(w.state.unexpected).toEqual([]);expect(w.errors).toEqual([])
@@ -454,18 +469,20 @@ try{
    expect(w.state.unexpected).toEqual([]);expect(w.errors).toEqual([])
   }finally{await w.context.close()}
  }
- // A new project starts the list at its first ten again.
+ // A new project starts the list at its preview again.
  {
   const many=f=>{for(let i=0;i<12;i++)f.box.sessions.push({agentId:'a1',tool:'claude',model:'m',structured:true,createdAt:now-3*3600000,exitCode:2,dir:'/work',id:`many-${i}`,title:`Lost run ${i}`,state:'exited',updatedAt:now-(30+i)*MIN,projectId:'p2',attention:'failed',attentionSource:'terminal',changedSinceSeen:true})}
   const w=await open(834,'light',many),page=w.page
   try{
    await expect(entries(page)).toHaveCount(10)
-   await section(page,'Waiting for you').getByRole('button',{name:'Show 7 more',exact:true}).click()
+   await section(page,'Waiting for you').getByRole('button',{name:'View all 17',exact:true}).click()
    await expect(entries(page)).toHaveCount(17)
    await page.getByRole('button',{name:'Projects: all',exact:true}).click()
    await page.getByRole('dialog',{name:'Projects'}).getByRole('button',{name:/^portal/}).click()
+   await expect(entries(page)).toHaveCount(2)
+   await section(page,'Waiting for you').getByRole('button',{name:'Show 8 more',exact:true}).click()
    await expect(entries(page)).toHaveCount(10)
-   await expect(section(page,'Waiting for you').getByRole('button',{name:'Show 4 more',exact:true})).toBeVisible()
+   await expect(section(page,'Waiting for you').getByRole('button',{name:'View all 14',exact:true})).toBeVisible()
    expect(w.state.unexpected).toEqual([]);expect(w.errors).toEqual([])
   }finally{await w.context.close()}
  }
@@ -635,7 +652,7 @@ try{
    expect(w.state.unexpected).toEqual([]);expect(w.errors).toEqual([])
   }finally{await w.context.close()}
  }
- // Skills New on a machine wait as one entry, oldest sighting first among the rest, that opens their review on the Skills
+ // Skills New on a machine wait as one entry, after decisions and reviews, that opens their review on the Skills
  // page. The bell lists it too. It belongs to no project, so a project's narrowing keeps it; it fits a phone in dark.
  for(const [width,theme] of [[1440,'light'],[1024,'dark'],[390,'dark']]){
   const copy=(host,seenAt)=>({agentId:`agent-${host}`,host,folder:'~/.agents/skills',digest:'d',seenAt})
@@ -643,7 +660,7 @@ try{
   const page=w.page
   try{
    await expect(entries(page)).toHaveCount(6)
-   const entry=entries(page).first()
+   const entry=entries(page).last()
    const link=entry.getByRole('link',{name:/2 new skills on Elitebook/})
    await expect(link).toHaveAttribute('href','/skills?review=new')
    await expect(link).toContainText('Keep or archive them on the Skills page')
@@ -769,7 +786,7 @@ try{
   try{
    const item=entries(page).filter({hasText:'Import CSV'})
    await expect(entries(page)).toHaveCount(6)
-   await expect(entries(page).first()).toContainText('Import CSV')
+   await expect(entries(page).nth(3)).toContainText('Import CSV')
    await expect(item).toContainText('Not sure it started')
    await expect(item).toContainText('reet cannot tell whether it started')
    await expect(item).not.toContainText('Failed')
@@ -924,7 +941,7 @@ try{
    try{
     await page.addInitScript(()=>{window.EventSource=class{addEventListener(){}close(){}}})
     await page.goto(`${base}/`)
-    await expect(entries(page)).toHaveCount(5)
+    await expect(entries(page)).toHaveCount(width<600?1:2)
     await prepare(page)
     await page.evaluate(()=>document.fonts.ready)
     await page.waitForTimeout(600)
@@ -938,5 +955,5 @@ try{
   await shoot(390,'dark','390-dark',async()=>{},812)
   console.log('ok - Home captures saved')
  }
- console.log('Home waiting: five entries oldest first with the summary, a pipeline’s session once with Allow and Deny, the finished session left to Continue working and the board as not seen yet, the title and bell at 5, Move to next stage confirmed and posted once, Factory working without you closed then remembered, both views kept, nothing waiting in one line, rows lined up at 1440 light and dark, cards narrowed by Projects at 834, 390 and 320, Details a link, the bell listing what it counts with links to the Factory, paging back to ten on a new project, a desk shell never in Waiting for you, the title or the bell, its pane still opening from the desk, a gone pane explained, Resume desk and Open Desks above what waits at 390 and 834 in both themes, only desk shells not called nothing running, a failed desk read still keeping them out, skills new on a machine as one entry opening their review, ok')
+ console.log('Home waiting: five entries in priority order with the summary, a pipeline’s session once with Allow and Deny, the finished session left to Continue working and the board as not seen yet, the title and bell at 5, Move to next stage confirmed and posted once, Factory working without you closed then remembered, both views kept, nothing waiting in one line, rows lined up at 1440 light and dark, cards narrowed by Projects at 834, 390 and 320, Details a link, the bell listing what it counts with links to the Factory, paging back to the preview on a new project, a desk shell never in Waiting for you, the title or the bell, its pane still opening from the desk, a gone pane explained, Resume desk and Open Desks above what waits at 390 and 834 in both themes, only desk shells not called nothing running, a failed desk read still keeping them out, skills new on a machine as one entry opening their review, ok')
 }finally{await browser.close()}

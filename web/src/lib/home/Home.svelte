@@ -36,7 +36,7 @@
   import PipelineChoices, { usable } from '../factory/PipelineChoices.svelte'
   import { askMeInstead, askMeNote, inSection, stageCaption, type FactoryItem } from '../factory/factoryList'
   import { readSections, writeSections } from '../factory/sectionMemory'
-  import { waitingSummary, workingSummary, type WaitingEntry } from './homeWaiting'
+  import { urgentDeadline, waitingSummary, workingSummary, type WaitingEntry } from './homeWaiting'
   import { whatWaits } from './whatWaits'
   import WorkWaitingItem from './WorkWaitingItem.svelte'
   import { offDesks, type DeskRef } from './deskSessions'
@@ -216,12 +216,12 @@
     if (event.pointerType === 'mouse') heldOrder = new Map(waiting.map((entry, index) => [entry.id, index]))
   }
   const working = $derived(inSection(items, 'working').filter(item => inScope(item.projectId)))
-  // The list shows ten at first and ten more each time.
+  // Preview imminent deadlines up to the usual page size.
   const WAITING_PAGE = 10
-  let waitingLimit = $state(WAITING_PAGE)
-  // A new project or group starts the list at its first ten again.
+  let waitingLimit = $state(0)
+  // A new project or group starts with its own preview.
   const scopeKey = $derived(scope ? `${scope.kind}:${scope.id}` : '')
-  $effect(() => { void scopeKey; heldOrder = undefined; waitingLimit = WAITING_PAGE })
+  $effect(() => { void scopeKey; heldOrder = undefined; waitingLimit = 0 })
   // What waits and works in each project, whatever the page is narrowed to, for the Projects button of a narrow screen.
   const projectCounts = $derived.by(() => {
     const counts = new Map<string, { waiting: number; working: number }>()
@@ -242,7 +242,7 @@
   const anyDesk = $derived(!!desks?.some(d => !d.template))
   const openLabel = $derived(openSessions ? `${openSessions} ${openSessions === 1 ? 'session' : 'sessions'} open` : '')
   const countsLine = $derived([
-    sessionsFailed || factoryFailed ? 'Waiting count incomplete' : waiting.length ? `${waiting.length} waiting for you` : '',
+    sessionsFailed || (factoryFailed && !waiting.length) ? 'Waiting count incomplete' : waiting.length ? `${waiting.length} waiting for you` : '',
     working.length ? `${working.length} ${working.length === 1 ? 'pipeline' : 'pipelines'} working` : '',
     openLabel,
     deskShells ? `${deskShells} ${deskShells === 1 ? 'shell' : 'shells'} on Desks${desksFailed ? ' (last known)' : ''}` : '',
@@ -458,6 +458,17 @@
   const PHONE = '(max-width: 599px)'
   let phone = $state(typeof matchMedia === 'function' && matchMedia(PHONE).matches)
 
+  const previewSize = $derived(waiting.length <= 3 ? waiting.length : Math.max(phone ? 1 : 2,
+    Math.min(WAITING_PAGE, waiting.filter(entry => urgentDeadline(entry, now) !== undefined).length)))
+  const shownCount = $derived(Math.min(waiting.length, Math.max(waitingLimit, previewSize)))
+  async function showWaiting(amount: number) {
+    const previous = shownCount
+    waitingLimit = amount
+    await tick()
+    if (shownCount > previous) waitingList?.children[previous]?.querySelector<HTMLElement>('a[href], button:not([disabled])')?.focus()
+    else document.querySelector<HTMLButtonElement>('section[aria-label="Waiting for you"] button[aria-expanded]')?.focus()
+  }
+
   let homeView = $state<'board' | 'continue'>('board')
   let homeViewChosen = $state(false)
   let continueGroup = $state<GroupBy>('project')
@@ -476,6 +487,10 @@
   const showWorkbench = $derived(sessions !== undefined && !sessionsFailed && !scope && continueGroups.length === 0)
   const workbenchVisible = $derived(homeView === 'continue' && showWorkbench)
   let showWorkspace = $state(false)
+  // Clearing the last request must not send an existing user back into setup.
+  $effect(() => {
+    if (allWaiting.length || followups?.goals.length || anyDesk || working.length || cards.length || sessions?.length || projects?.length || backlogCount) showWorkspace = true
+  })
   const onboarding = $derived(!showWorkspace && !homeViewChosen && workbenchVisible && canAdd && !problem &&
     health !== undefined && !cards.length && !terminals?.length && !sessions?.length && !projects?.length &&
     !allWaiting.length && !working.length && !anyDesk && !planCount && !savedWaiting && backlogCount === 0)
@@ -831,8 +846,8 @@
         <div class="workspace-summary"><span>{connected.length} {connected.length === 1 ? 'machine' : 'machines'} connected</span></div>
       {/if}
     </header>
-    <div class="live" role="status" aria-live="polite">{#if movedShown}<p class="notice">{writer ? (narrow ? 'Projects now live on the Sessions screen.' : 'Projects now live in the rail on Home.') : 'Projects are on Home for accounts that can start sessions.'}</p>{/if}{#if problem}<p class="problem">{sessionsFailed ? "Couldn’t read your sessions. Some requests may be missing." : problem}
-      <button class="jump" onclick={() => void load(true)}>Retry Home</button></p>{/if}</div>
+    <div class="live" role="status" aria-live="polite">{#if movedShown}<p class="notice">{writer ? (narrow ? 'Projects now live on the Sessions screen.' : 'Projects now live in the rail on Home.') : 'Projects are on Home for accounts that can start sessions.'}</p>{/if}{#if problem}<p class="problem">{sessionsFailed ? "Couldn’t read your sessions. Some requests may be missing." : problem}</p>
+      <button class="jump" onclick={() => void load(true)}>Retry Home</button>{/if}</div>
     {#if writer}
       <div class="live" role="status" aria-live="polite">{#if notice}<p class="notice" class:bad={notice.bad}><Sentence text={notice.text} />{#if notice.href}{' '}<a href={notice.href}>Open it</a>{/if}</p>{/if}{#if waitingNotice}<p class="vh">{waitingNotice}</p>{/if}</div>
       <div class="body" class:beside>
@@ -842,9 +857,22 @@
           <MarkAllSeen entries={waiting} onseen={markAllSeen} />
           {#if waiting.length}
             <ul class="waiting-list" class:rows={!narrow} class:cards={narrow} bind:this={waitingList} onpointerenter={holdOrder} onpointerleave={() => heldOrder = undefined}>
-              {#each waiting.slice(0, waitingLimit) as entry (entry.id)}<li>{@render waitingEntry(entry)}</li>{/each}
+              {#each waiting.slice(0, shownCount) as entry (entry.id)}<li>{@render waitingEntry(entry)}</li>{/each}
             </ul>
-            {#if waiting.length > WAITING_PAGE}<div class="attention-window"><span>Showing {Math.min(waitingLimit, waiting.length)} of {waiting.length}</span><button type="button" onclick={() => waitingLimit = waitingLimit < waiting.length ? waitingLimit + WAITING_PAGE : WAITING_PAGE}>{waitingLimit < waiting.length ? `Show ${Math.min(WAITING_PAGE, waiting.length - waitingLimit)} more` : 'Show fewer'}</button>{#if waitingLimit < waiting.length}<button type="button" onclick={async event => { const panel = event.currentTarget.parentElement; waitingLimit = waiting.length; await tick(); panel?.querySelector('button')?.focus() }}>View all {waiting.length}</button>{/if}</div>{/if}
+            {#if waiting.length > previewSize}
+              <div class="attention-window">
+                <span>Showing {shownCount} of {waiting.length}</span>
+                {#if shownCount < waiting.length}
+                  {@const next = Math.max(WAITING_PAGE, shownCount + (waitingLimit ? WAITING_PAGE : 0))}
+                  {#if next < waiting.length && next > shownCount}
+                    <button type="button" onclick={() => showWaiting(next)}>Show {next - shownCount} more</button>
+                  {/if}
+                  <button type="button" onclick={() => showWaiting(waiting.length)}>View all {waiting.length}</button>
+                {:else}
+                  <button type="button" onclick={() => showWaiting(0)}>Show fewer</button>
+                {/if}
+              </div>
+            {/if}
           {:else}<p class="none">{sessionsFailed || factoryFailed ? 'Nothing that could be read is waiting for you.' : 'Nothing is waiting for you.'}</p>{/if}
         </ListSection>
       {/if}
@@ -862,7 +890,7 @@
       {/if}
       {#if homeView === 'continue'}<div class="work-list">
         {#if scope}<p class="continue-scope">{scopeName} <button type="button" class="btn" onclick={() => (scope = null)}>Show all projects</button></p>{/if}
-        {#if showWorkbench}<StartWorkbench factory={accounts} onDesks={deskShells} machines={health === undefined ? undefined : { total: cards.length, connected: connected.length }} {canAdd} quiet={guideShowing} onguide={guideBack ? () => void firstRun?.restore() : undefined}
+        {#if showWorkbench}<StartWorkbench {onboarding} factory={accounts} onDesks={deskShells} machines={health === undefined ? undefined : { total: cards.length, connected: connected.length }} {canAdd} quiet={guideShowing} onguide={guideBack ? () => void firstRun?.restore() : undefined}
           machinesHref="/machines" addHref={machinesAt(accounts ? 'add-machine' : 'connect-machine')} onchoose={startFromWorkbench} onplan={() => void planFromWorkbench()} />{:else}<InFlight bind:this={flight} heading="Continue working" onDesks={deskShells} {factory} groups={continueGroups} {owners} projects={projects ?? []} machines={health ?? []} names={named} offline={continueOffline} {now} loaded={sessions !== undefined} failed={sessionsFailed}
           groupBy={continueGroup} onchoose={value => (continueGroup = value)} {projectColours} terminals={known} {removeDefault} {factorySessionEndDefault}
           onchanged={() => load(true)} onnotice={value => (notice = value)} onsignedout={() => { life.abort(); onsignedout(new UnauthorizedError()) }} />{/if}

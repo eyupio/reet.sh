@@ -11,3 +11,7 @@ backlog when work is active and put sort and density inside Filters & sort. The 
 Checked with the frontend unit suite, Svelte checks, Vite and Chromium fixtures. Includes light and dark themes,
 320 and 390 px phones, desktop, saved preferences, partial reads, deadline order and offline sessions.
 No live machine or agent was used. The existing unused CSS selector warning in SteeringRows remains.
+
+The preview of a busy queue shows one item on a phone and two on larger screens, with room for up to ten urgent
+requests. The bell and Home share priority groups and use age within each group. Opening the full list keeps
+keyboard users near the newly revealed items. The stacked board puts active sessions above the backlog.

@@ -5,7 +5,7 @@ import { startHref, type MachineHealth, type ProjectWork, type SessionStart, typ
 import { startRows, startWord } from '../terminal/starts'
 import { approvalOf, foldGafferGoals, needsYou, shortAge, type NeedCard, type SessionOwner } from '../home'
 import { factoryItems, type FactoryItem } from '../factory/factoryList'
-import { urgentDeadline, homeWaiting, type GoalNeed, type WaitingEntry } from './homeWaiting'
+import { compareWaiting, homeWaiting, type GoalNeed, type WaitingEntry } from './homeWaiting'
 import { offDesks, type DeskRef } from './deskSessions'
 import { deliveryChip, deliveryStop } from '../factory/stops'
 
@@ -70,8 +70,7 @@ export function whatWaits(
   const skills = newSkillsEntry(newSkills)
   if (skills) entries.push(skills)
   entries.push(...work.map((item): WaitingEntry => ({ source: 'work', id: `work:${item.id}`, since: item.createdAt, work: item })))
-  entries.sort((a, b) => (urgentDeadline(a, now) ?? Number.MAX_SAFE_INTEGER) - (urgentDeadline(b, now) ?? Number.MAX_SAFE_INTEGER)
-    || a.since - b.since || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
+  entries.sort((a, b) => compareWaiting(a, b, now))
   return { entries, items, cards }
 }
 
@@ -83,6 +82,7 @@ function startCards(starts: SessionStart[], now: number): NeedCard[] {
     return {
       kind: failed ? 'failed' : 'waiting', reasons: [failed ? 'failed' : 'question'], label: startWord(start), tone: failed ? 'bad' : 'warn',
       sessionId: `start:${start.requestId}`, start: true, agentId: start.machine.agentId, title: start.title, where: [start.repo, start.machine.host].filter(Boolean).join(' · '),
+      answerUntil: failed ? undefined : start.pause?.until,
       href: startHref(start), at, age: shortAge(Math.max(0, now - at)), markSeen: false, worktreeTarget: null,
     }
   })

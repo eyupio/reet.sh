@@ -91,8 +91,7 @@ Next, in order:
   says that reet does not know whether the agent started.
 - **13:** after `reet agent vm stop`, "Start it again" shows only after about five minutes. Where a project was removed and
   its repository added again with variables, the old VM is refused: the guide says how to reach work on its disk.
-  `--unfenced-once` hands a fenced VM the real values. The changelog fragment also names the new sentence for a start that
-  got no answer in time.
+  `--unfenced-once` hands a fenced VM the real values.
 - **6 to 10:** log names only, never a `[]Variable`: `slog` prints the values.
 - **10:** `vmegress` must not import `projectvars`, which imports it. Fresh keys come through a callback.
 - **Marker tests** for a value with sites need one longer than `reet-marker-7f3a9c21d4`, or no stand-in can be made.

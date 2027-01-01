@@ -20,7 +20,7 @@ Checked. Each task and the whole had their own review; what was found is summed 
 real boot on QEMU without KVM, with a small guest of their own, for both kinds of microVM. No KVM host, no template made by
 `reet agent vm prepare`, and no real outside site was used: that is task 14.
 
-Left. The page (task 12), the guides and the changelog fragment (13) and the run on a real host (14). What a microVM does
+Left. The page (task 12), the guides and the feature's own changelog fragment (13) and the run on a real host (14). What a microVM does
 not protect is in `SECURITY.md` and in the design.
 
 To carry on in a new session, start from [project-variables-continuation.md](../project-variables-continuation.md).

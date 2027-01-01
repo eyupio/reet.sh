@@ -267,31 +267,31 @@ func TestAHandOverWaitsForTheVMsLockUntilItsCallerGivesUp(t *testing.T) {
 	ordinary := lockWait
 	t.Cleanup(func() { lockWait = ordinary })
 	lockWait = 0 // any other caller is refused at once
-	held, err := filelock.Acquire(filepath.Join(h.Dir, ".lock"))
-	if err != nil {
-		t.Fatal(err)
+	hold := func() *os.File {
+		t.Helper()
+		held, err := filelock.Acquire(filepath.Join(h.Dir, ".lock"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return held
 	}
+	first := hold()
 	if _, err := h.lock(); err == nil {
 		t.Fatal("the lock was not held")
 	}
-	time.AfterFunc(300*time.Millisecond, func() { held.Close() })
+	time.AfterFunc(300*time.Millisecond, func() { first.Close() })
 	if _, err := h.find(t.Context(), "a"); err != nil { // as a hand-over begins
 		t.Error(err)
 	}
-	if held, err = filelock.Acquire(filepath.Join(h.Dir, ".lock")); err != nil {
-		t.Fatal(err)
-	}
-	time.AfterFunc(300*time.Millisecond, func() { held.Close() })
+	second := hold()
+	time.AfterFunc(300*time.Millisecond, func() { second.Close() })
 	if err := h.noteVarsHanded(t.Context(), run); err != nil {
 		t.Error(err)
 	}
 	if _, _, handed, err := h.VarsOf("a"); err != nil || !handed {
 		t.Errorf("not on record as handed: %v", err)
 	}
-	if held, err = filelock.Acquire(filepath.Join(h.Dir, ".lock")); err != nil {
-		t.Fatal(err)
-	}
-	defer held.Close()
+	defer hold().Close()
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
 	if err := h.noteVarsHanded(ctx, run); err == nil {

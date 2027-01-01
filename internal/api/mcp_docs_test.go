@@ -28,7 +28,7 @@ func TestMCPDocsNameEveryToolAndCountThem(t *testing.T) {
 		return len(mcpToolsFor(mcpAccess{User: store.User{Role: role}, Connection: store.MCPConnection{Scope: scope}}))
 	}
 	want := fmt.Sprintf("The %d tool definitions are shared with the optional stdio package. For accounts with write access, "+
-		"read-only connections discover %d tools and management connections all %d, including the two separately granted context reads, "+
+		"read-only connections discover %d tools and management connections all %d, including the two scoped context reads, "+
 		"three management-only worker messaging tools and the %d Factory tools (%d reads and %d management-only controls). "+
 		"Viewer accounts retain %d read tools.",
 		len(mcpToolDefinitions), offered("member", "read"), offered("member", "write"),

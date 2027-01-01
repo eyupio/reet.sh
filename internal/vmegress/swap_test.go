@@ -330,3 +330,25 @@ func TestALongTokenInMixedAlphabetsIsReadOnce(t *testing.T) {
 		t.Errorf("%v allocations for 16 of them and %v for 4096", few, many)
 	}
 }
+
+// One that decodes and has nearly the value, again and again, is not read for each. The value is still found after that,
+// also in the same token where it stands at another place in a group of four.
+func TestALongTokenWithoutTheValueIsReadOnce(t *testing.T) {
+	const real, fake = "tok_plainplainplain1", "tok_f4KeFAKEfakeFAKE"
+	enc := base64.RawStdEncoding.EncodeToString
+	near, value, hidden := enc([]byte("me:tok_plainplainplain2.")), enc([]byte("me:"+real+".")), enc([]byte("me:"+fake+"."))
+	for what, between := range map[string]string{"in another token": "; ", "in the same one": "A"} {
+		n := func(times int) float64 {
+			v := strings.Repeat(near, times) + between + value
+			return testing.AllocsPerRun(1, func() {
+				h := http.Header{"X": {v}}
+				if Unswap(h, []Key{{Real: real, Fake: fake}}); !strings.HasSuffix(h.Get("X"), between+hidden) {
+					t.Fatalf("%s: %q", what, h.Get("X")[max(0, len(h.Get("X"))-80):])
+				}
+			})
+		}
+		if few, many := n(16), n(4096); many > few+100 {
+			t.Errorf("%s: %v allocations for 16 of them and %v for 4096", what, few, many)
+		}
+	}
+}

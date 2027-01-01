@@ -253,12 +253,14 @@ func unswapIn(v string, k Key) string {
 			// What the value alone decides of its base64, with that many bytes before it in a group of three.
 			lead := []int{0, 2, 3}[before]
 			core := enc.EncodeToString(append(make([]byte, before), k.Real...))[lead : (before+len(k.Real))*8/6]
-			mixed := 0 // where a token ends that neither alphabet decodes: it is read once, however often it has the value
+			// Where a token ends that was read and had no value to put the fake for, by where in a group of four its reading
+			// began, as the value may still stand at another: so each is read at most four times, however often it has core.
+			var read [4]int
 			v = replaceEscaped(v, core, false, func(text string, i int) (int, int, string) {
-				if i < mixed {
-					return i, i + len(core), ""
-				}
 				start, end := max(0, i-lead), i+len(core)
+				if i < read[start%4] {
+					return i, end, ""
+				}
 				for end < len(text) && isBase64Byte(text[end]) && text[end] != '=' {
 					end++
 				}
@@ -274,10 +276,8 @@ func unswapIn(v string, k Key) string {
 				if strings.ContainsAny(text[whole:end], "-_") {
 					slices.Reverse(alphabets)
 				}
-				decoded := false
 				for _, enc := range alphabets {
 					raw, err := enc.DecodeString(text[start:end])
-					decoded = decoded || err == nil
 					if err != nil || !strings.Contains(string(raw), k.Real) {
 						continue
 					}
@@ -288,9 +288,7 @@ func unswapIn(v string, k Key) string {
 					}
 					return start, end, fake
 				}
-				if !decoded {
-					mixed = end
-				}
+				read[start%4] = end
 				return i, i + len(core), "" // no whole token, and still most of the value
 			})
 		}

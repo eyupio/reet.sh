@@ -474,8 +474,7 @@ func (s *server) workIsBack(uid int64, name string, host store.SyncAgent) string
 // and otherwise the sentence that says why it may not, with a code as wakeKeptVM.
 func (s *server) startKeptVM(asked context.Context, uid int64, vm, host store.SyncAgent) (code, sentence string) {
 	name, _, _ := strings.Cut(vm.Host, ".")
-	command := "reet agent vm start " + name
-	byHand := command + " on it."
+	byHand := "reet agent vm start " + name + " on it."
 	cannot := host.Host + " cannot start a VM from here: its reet is from before this, VMs are off on it, or terminal access is off. Run " + byHand
 	unknown := host.Host + " did not answer in time, so " + name + " may or may not be running. Try again."
 	offline := host.Host + " is not connected, so " + name + " cannot be started from here. Connect it, or run " + byHand
@@ -495,8 +494,7 @@ func (s *server) startKeptVM(asked context.Context, uid int64, vm, host store.Sy
 	var noVars *terminalbroker.ProjectVarsError
 	switch {
 	case errors.Is(err, terminalbroker.ErrProjectVarsUnsupported):
-		// Its disk may hold work that is nowhere else, and that reet starts it by hand without them.
-		return "project_variables", err.Error() + " For work that is still in " + name + ", go to " + host.Host + " and run " + command + "."
+		return "project_variables", err.Error() + " Work that is still in " + name + " stays on its disk."
 	case errors.As(err, &noVars):
 		return "project_variables", noVars.Sentence
 	case errors.Is(err, terminalbroker.ErrLocked):

@@ -219,7 +219,8 @@ site gave out in return for it goes on working too, until the site ends it.
 
 Moving a project to another folder on the same machine keeps its variables. Moving it to another machine does not: enter
 them again there. Removing the project deletes them from its machine, once reet reaches it. Sessions and microVMs that run
-may keep its values. reet names them once, as you remove it, and no page lists them after that.
+may keep its values. reet names them once, as you remove it, and no page lists them after that. **Start an agent** and the
+session's details can still say that a microVM may hold removed or replaced variables, without naming them.
 
 ### On the machine itself
 
@@ -250,9 +251,10 @@ such a project is refused until you save them again or remove them. Sessions tha
     - It can start agents that use the values a machine has, and open a terminal there and read the files they are in.
     - It cannot send a value that is limited to sites to a new site from a fenced microVM. It can open a new site to one, by
       adding a variable for that site, and a **Real value** in the microVM could then be sent to it.
-    - `reet agent lock`, run on the machine, stops all of that: the machine refuses new sessions, terminals, microVMs and
-      changes to variables from its controller. What runs already keeps its values, until you run
-      `reet agent lock --end-sessions`.
+    - `reet agent lock`, run on the machine, stops it starting any more of that: the machine refuses new sessions, terminals,
+      microVMs and changes to variables from its controller. It does not stop what the controller left running there. That
+      can still read the files, and can run `reet agent unlock`. `reet agent lock --end-sessions` also ends every session
+      and microVM that reet runs there.
 
 ## The rail
 

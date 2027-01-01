@@ -191,9 +191,11 @@ func (b *Broker) startedWith(uid int64, session string, again startedAgain) {
 	_ = b.st.SaySessionVariablesFor(uid, session, again.gets)
 }
 
-// stillHas puts back what the session's page said, where it certainly goes on as it was: its machine was never asked, or said
-// no before it stopped anything. It sends the same codes for what fails later, when it may have gone back to the old side
-// with the new variables, so any other refusal leaves the page with nothing. A machine that was locked as it switched is one.
+// stillHas puts back what the session's page said, where it goes on as it was: its machine was never asked, or said no before
+// it stopped anything. Any other refusal leaves the page with nothing, as the machine may have gone back to the old side with
+// the new variables, also where it was locked as it switched.
+// shortcut: the new side checks trust and variables once more after the old one stopped, and answers the same. Something has
+// to change in that moment for it to refuse only then. Have the machine say which it was if that is ever seen.
 func (b *Broker) stillHas(uid int64, session string, again startedAgain, reply terminalproto.Message, err error) {
 	var vars *ProjectVarsError
 	r, _ := reply.Body.(*terminalproto.Result)
@@ -267,7 +269,7 @@ func (b *Broker) vmInDoubt(uid int64, agent string, said *store.StartVariables, 
 		doubts = append(doubts, "This microVM may not have "+strings.Join(lacks, ", ")+" yet. Stop it and start it on Machines, or start in a new one.")
 	}
 	if old {
-		doubts = append(doubts, "This microVM may also still hold variables that were removed or replaced. Stop it to clear them.")
+		doubts = append(doubts, "This microVM may still hold variables that were removed or replaced. Stop it if it runs, then start it on Machines to clear them.")
 	}
 	if len(doubts) == 0 {
 		return said

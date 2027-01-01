@@ -164,7 +164,7 @@ func TestTheStartSheetSaysWhatAKeptVMWillGet(t *testing.T) {
 		}
 	}
 	const lacks = "This microVM may not have ADDED yet. Stop it and start it on Machines, or start in a new one."
-	const old = "This microVM may also still hold variables that were removed or replaced. Stop it to clear them."
+	const old = "This microVM may still hold variables that were removed or replaced. Stop it if it runs, then start it on Machines to clear them."
 	both, had := `"names":["ADDED","TOKEN"],"project":"source"}`, `"names":["TOKEN"],"project":"source"}`
 	f.setVariable(t, source, "ADDED", 2)
 	says("one added", `{"doubt":"`+lacks+`",`+both, "{"+had)

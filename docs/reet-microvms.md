@@ -151,7 +151,8 @@ makes or starts the VM, and the machine adds the values from its own files. The 
 - It makes its template again by itself, [as above](#turn-it-on), and you have nothing to run.
 - A template made with `--setup FILE` or `--image FILE`, or one from before reet kept which reet it holds, is left as it is by
   an update: run `reet agent vm prepare` yourself, with the same options. Without them your additions are lost.
-- `reet agent vm status` says which reet the template holds, and gives the command if it is not the machine's.
+- `reet agent vm status` says which reet the template holds, and gives the command if it is not the machine's. If it names
+  no reet, the template is from before that was kept: run `reet agent vm prepare`.
 - A VM keeps the reet it was made with, so one made before that cannot be given variables. Start in a new one.
 
 - **An unfenced VM** holds every real value. So does a fenced one started once with `--unfenced-once`.

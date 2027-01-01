@@ -551,7 +551,7 @@ try {
   await expect(agreed.panel.locator('.where')).not.toContainText('Started from')
   expect(agreed.errors).toEqual([]);await agreed.context.close()
  }
- const OLD='This microVM may also still hold variables that were removed or replaced. Stop it to clear them.'
+ const OLD='This microVM may still hold variables that were removed or replaced. Stop it if it runs, then start it on Machines to clear them.'
  // What it was given of its project's variables, as reet recorded it at its start: names and never a value. With nothing on
  // record, or an answer that failed, the row is not there: that is not that it got none.
  for(const [width,theme] of [[390,'light'],[390,'dark'],[1440,'light'],[1440,'dark']])for(const [what,answer,expected,label='Started with'] of [

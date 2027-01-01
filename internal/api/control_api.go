@@ -11,7 +11,7 @@ import (
 // Only expose operations needed to plan, run and follow work.
 func controlTool(name string) bool {
 	switch name {
-	case startAgentSessionTool, "reet_list_machines", "reet_list_events":
+	case inventoryTool, startAgentSessionTool, "reet_list_machines", "reet_list_events":
 		return true
 	}
 	return mcpFactoryTool(name) || mcpWorkerTool(name) || mcpContextTool(name)

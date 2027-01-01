@@ -74,6 +74,9 @@ func (s *server) mcpListMachines(access mcpAccess, args map[string]any) (map[str
 				}
 			}
 			row["chat_tools"] = chat
+			if vm := caps.Capabilities.VMHost; vm != nil {
+				row["vm"] = map[string]any{"ready": len(vm.Missing) == 0, "running": vm.Running, "limit": vm.MaxVMs}
+			}
 			row["locked"] = caps.Capabilities.Locked
 			row["terminal_access"] = s.terminalEnabled() && caps.Capabilities.TerminalEnabled
 		}
@@ -86,6 +89,8 @@ func (s *server) mcpListMachines(access mcpAccess, args map[string]any) (map[str
 						health["cpu_percent"] = tenth(*v)
 					}
 					if total, free := r.Memory.Total.Value, r.Memory.Available.Value; total != nil && free != nil && *total > 0 {
+						health["memory_total_bytes"] = int64(*total)
+						health["memory_available_bytes"] = int64(*free)
 						health["memory_used_percent"] = tenth((*total - *free) / *total * 100)
 					}
 					if v := r.Disk.Available.Value; v != nil {

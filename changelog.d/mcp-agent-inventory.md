@@ -1,0 +1,1 @@
+- External agents with management access can use `reet_get_machine_inventory` to read terminal and chat agents, model lists, effort choices, saved preferences and remaining plan windows. OpenCode models served by Ollama Cloud now report their own allowance over MCP.

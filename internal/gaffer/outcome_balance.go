@@ -739,7 +739,29 @@ type PlanBalance struct {
 }
 
 func RemainingBalance(accounts []terminalproto.AgentAccount, tool, model string, below int, now time.Time) PlanBalance {
+	// OpenCode reports its Go plan separately from Ollama Cloud. Other
+	// providers have no matching allowance in the machine report.
+	if tool == "opencode" && model != "" {
+		switch {
+		case strings.HasPrefix(model, "ollama-cloud/"):
+			tool = terminalproto.OllamaAccountTool
+		case !strings.HasPrefix(model, "opencode-go/"):
+			return PlanBalance{Status: "unknown"}
+		}
+	}
 	f := planForWorker(accounts, store.GafferStageAgent{Tool: tool, Model: model}, now)
+	return describeBalance(accounts, tool, below, f)
+}
+
+// WindowBalance applies the same freshness and reset rules to one provider window.
+func WindowBalance(a terminalproto.AgentAccount, w terminalproto.AccountLimit, below int, now time.Time) PlanBalance {
+	w.Label = ""
+	a.Limits = []terminalproto.AccountLimit{w}
+	accounts := []terminalproto.AgentAccount{a}
+	return describeBalance(accounts, a.Tool, below, planLeft(accounts, a.Tool, "", now))
+}
+
+func describeBalance(accounts []terminalproto.AgentAccount, tool string, below int, f planFigure) PlanBalance {
 	b := PlanBalance{Status: "unknown"}
 	if !f.signedIn {
 		return b

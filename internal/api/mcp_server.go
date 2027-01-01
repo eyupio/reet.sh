@@ -55,7 +55,7 @@ func mcpSchema(read any) any {
 }
 
 const mcpServerInstructions = "reet.sh gives you this account’s skill library, its shared context and, with management scope, its Factory. " +
-	"Before starting a session or outcome, check reet_list_machines and reet_list_crew_options for supported models, efforts, saved preferences and remaining balance. Avoid exhausted choices and prefer healthy saved backups. " +
+	"Before starting a session or outcome, check reet_list_machines, reet_get_machine_inventory (management scope, including terminal agents and provider windows) and reet_list_crew_options for supported models, efforts, saved preferences and remaining balance. Avoid exhausted choices and prefer healthy saved backups. " +
 	"Read before you change: list tools and read one record before acting on it. A refusal is a rule, not a failure to retry: " +
 	"say it in plain words and name the switch the person can turn on. A Factory refusal that names a Factory access switch means " +
 	"the person can turn that switch on under Account → MCP access, Factory access; a refusal that names a permission on one connection " +
@@ -69,7 +69,7 @@ func mcpToolsFor(access mcpAccess) []*mcp.Tool {
 		if access.Connection.Kind == store.MCPSessionKind && !mcpSessionTool(tool.Name) {
 			continue
 		}
-		if mcpWorkerTool(tool.Name) && !access.canWrite() {
+		if (mcpWorkerTool(tool.Name) || tool.Name == inventoryTool) && !access.canWrite() {
 			continue
 		}
 		if mcpContextTool(tool.Name) && access.User.Role == "viewer" {
@@ -615,6 +615,9 @@ func (s *server) executeMCP(ctx context.Context, api http.Handler, access mcpAcc
 	}
 	if name == startAgentSessionTool {
 		return s.executeMCPStartSession(ctx, access, args)
+	}
+	if name == inventoryTool {
+		return s.machineInventory(ctx, access, args)
 	}
 	if name == "reet_list_machines" {
 		return s.mcpListMachines(access, args)

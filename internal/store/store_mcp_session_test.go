@@ -104,3 +104,56 @@ func TestASessionConnectionLivesWithItsSession(t *testing.T) {
 		t.Fatalf("another account's connection: %v", err)
 	}
 }
+
+// Every MCP request asks whose its token is, and a connection's row is kept after it is revoked, one for each Factory
+// stage. Finding the row by reading them all makes each request slower for every stage ever run.
+func TestAnMCPTokenIsLookedUpByItsHashAndNotByReadingEveryConnection(t *testing.T) {
+	s, _, _, _ := terminalFixture(t)
+	rows, err := s.db.Query(`EXPLAIN QUERY PLAN `+mcpUserSQL, "h", "h", "h", "h", "h", "h", 0, "", "", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	var steps []string
+	for rows.Next() {
+		var detail string
+		if err := rows.Scan(new(int), new(int), new(int), &detail); err != nil {
+			t.Fatal(err)
+		}
+		steps = append(steps, detail)
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
+	plan := strings.Join(steps, " | ")
+	if strings.Contains(plan, "SCAN") || !strings.Contains(plan, "SEARCH c USING INTEGER PRIMARY KEY") {
+		t.Errorf("plan is %q, want the connection found by its hash and no table read whole", plan)
+	}
+}
+
+func BenchmarkMCPUserPastRevokedConnections(b *testing.B) {
+	s, err := Open(b.TempDir())
+	if err != nil {
+		b.Fatal(err)
+	}
+	defer s.Close()
+	u, err := s.CreateUser("mcp@example.com", "MCP", "member", "hash")
+	if err != nil {
+		b.Fatal(err)
+	}
+	if err := s.SetMCPEnabled(u.ID, true); err != nil {
+		b.Fatal(err)
+	}
+	if _, err := s.db.Exec(`WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<5000)
+		INSERT INTO mcp_connections(user_id,name,hash,scope,kind,created_at,expires_at,revoked_at) SELECT ?,'Stage','old-'||i,'read','session',0,1,1 FROM n`, u.ID); err != nil {
+		b.Fatal(err)
+	}
+	if _, err := s.CreateMCPConnection(u.ID, "Laptop", "write", "live", time.Now().Add(time.Hour).UnixMilli()); err != nil {
+		b.Fatal(err)
+	}
+	for b.Loop() {
+		if _, _, ok, err := s.MCPUser("live", time.Now().UnixMilli()); err != nil || !ok {
+			b.Fatal(ok, err)
+		}
+	}
+}

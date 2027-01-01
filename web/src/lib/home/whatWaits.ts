@@ -5,7 +5,7 @@ import { startHref, type MachineHealth, type ProjectWork, type SessionStart, typ
 import { startRows, startWord } from '../terminal/starts'
 import { approvalOf, foldGafferGoals, needsYou, shortAge, type NeedCard, type SessionOwner } from '../home'
 import { factoryItems, type FactoryItem } from '../factory/factoryList'
-import { homeWaiting, type GoalNeed, type WaitingEntry } from './homeWaiting'
+import { urgentDeadline, homeWaiting, type GoalNeed, type WaitingEntry } from './homeWaiting'
 import { offDesks, type DeskRef } from './deskSessions'
 import { deliveryChip, deliveryStop } from '../factory/stops'
 
@@ -70,7 +70,8 @@ export function whatWaits(
   const skills = newSkillsEntry(newSkills)
   if (skills) entries.push(skills)
   entries.push(...work.map((item): WaitingEntry => ({ source: 'work', id: `work:${item.id}`, since: item.createdAt, work: item })))
-  entries.sort((a, b) => a.since - b.since || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
+  entries.sort((a, b) => (urgentDeadline(a, now) ?? Number.MAX_SAFE_INTEGER) - (urgentDeadline(b, now) ?? Number.MAX_SAFE_INTEGER)
+    || a.since - b.since || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
   return { entries, items, cards }
 }
 

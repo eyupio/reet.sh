@@ -26,10 +26,10 @@
 </script>
 
 <section class="workbench" aria-labelledby={`${id}-heading`}>
-  <h2 id={`${id}-heading`}>Start work</h2>
+  <h2 id={`${id}-heading`}>{nothingEnrolled && canAdd && !onDesks ? 'Connect your first machine' : 'Start work'}</h2>
   {#if onDesks}<p class="guidance">Nothing running outside your Desks.</p>{/if}
   {#if none}
-    <p class="guidance">{nothingEnrolled ? 'A session runs on one of your machines, and none is connected yet.' : 'None of your machines is connected right now.'}</p>
+    <p class="guidance">{nothingEnrolled ? 'A session runs on one of your machines. Connect one, choose an installed agent and give it a task.' : 'None of your machines is connected right now.'}</p>
     {#if nothingEnrolled && canAdd}<a class="btn primary" href={addHref}>Add a machine</a>
     {:else}<a class="btn primary" href={machinesHref}>Open Machines</a>{/if}
   {:else}

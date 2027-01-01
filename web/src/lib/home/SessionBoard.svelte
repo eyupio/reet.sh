@@ -75,6 +75,8 @@
   }
   let drafts = $state<SessionDraft[] | undefined>(), problem = $state(''), notice = $state('')
   let view = $state<BoardView>('board'), sort = $state('newest'), compact = $state(true)
+  // Resume is a temporary jump. A later density or sort change keeps the chosen stage.
+  let preferredView: BoardView = 'board'
   let filters = $state(emptyFilters()), filtersOpen = $state(false)
   // Cards start as a scan-friendly summary of their core details; only the card's own prompt or branch needs opening.
   let expanded = $state<string[]>([])
@@ -150,7 +152,7 @@
     if (!opener.isConnected) panel?.querySelector('button')?.focus()
   }
   function preferences() {
-    try { localStorage.setItem(`reet.sessionBoard.${userId}`, JSON.stringify({ view, sort, compact })) } catch { /* The view still works without storage. */ }
+    try { localStorage.setItem(`reet.sessionBoard.${userId}`, JSON.stringify({ view: preferredView, sort, compact })) } catch { /* The view still works without storage. */ }
   }
   const imageKey = (draft: Pick<SessionDraft, 'id' | 'version'>) => `${draft.id}:${draft.version}`
   // A draft that was edited or started no longer needs the images of its earlier versions.
@@ -199,7 +201,17 @@
     const images = imageCache[imageKey(draft)] ?? await loadDraftImages(draft)
     if (images?.length) lightbox = { items: images.map(image => ({ url: image.data, name: image.name })), index }
   }
-  function setView(next: BoardView) { view = next; preferences() }
+  // Jump without saving a different stage or changing the selected project.
+  export async function resume() {
+    const stage = scoped.some(item => item.stage === 'active') ? 'active' : 'finished'
+    if (!counts[stage]) clear()
+    if (view !== 'board') view = stage
+    await tick()
+    const heading = document.getElementById(`${id}-${stage}`)
+    heading?.focus({ preventScroll: true })
+    heading?.scrollIntoView({ block: 'start' })
+  }
+  function setView(next: BoardView) { preferredView = view = next; preferences() }
   function toggleDetails(key: string) {
     expanded = expanded.includes(key) ? expanded.filter(k => k !== key) : [...expanded, key]
   }
@@ -371,7 +383,7 @@
   onMount(() => {
     try {
       const p = JSON.parse(localStorage.getItem(`reet.sessionBoard.${userId}`) || '{}')
-      if (['board', 'backlog', 'active', 'finished'].includes(p.view)) view = p.view
+      if (['board', 'backlog', 'active', 'finished'].includes(p.view)) preferredView = view = p.view
       if (['newest', 'oldest', 'title'].includes(p.sort)) sort = p.sort
       if (typeof p.compact === 'boolean') compact = p.compact
     } catch { /* Default to the full board. */ }
@@ -390,6 +402,9 @@
     <h2 class:vh={embedded} id={`${id}-heading`}>Your work, in good order.</h2>
     {#if !embedded}<button class="btn primary new-session" aria-label="New session" onclick={e => onstart(e.currentTarget)}><BoardIcon name="plus" />New session</button>{/if}
   </header>
+  {#snippet displayOptions()}
+    <div class="display"><label><span class="vh">Sort sessions</span><select bind:value={sort} onchange={preferences}><option value="newest">Recently updated</option><option value="oldest">Oldest first</option><option value="title">Title A–Z</option></select></label><button class="density" class:on={compact} aria-label="Compact cards" aria-pressed={compact} onclick={() => { compact = !compact; preferences() }}><span></span><span></span><span></span></button></div>
+  {/snippet}
   <div class="toolbar">
     <div class="views" role="group" aria-label="Session view">
       <button class:selected={view === 'board'} aria-pressed={view === 'board'} onclick={() => setView('board')}>All</button>
@@ -397,10 +412,11 @@
     </div>
     <label class="search"><BoardIcon name="search" /><input type="search" bind:value={filters.query} placeholder="Find a session…" aria-label="Search sessions" />{#if filters.query}<button aria-label="Clear search" onclick={() => filters.query = ''}><BoardIcon name="close" size={13}/></button>{/if}</label>
     <div class="filter-anchor">
-      <button class="filter-button" class:applied={count > 0} bind:this={filterButton} aria-expanded={filtersOpen} aria-controls={`${id}-filters`} onclick={() => filtersOpen = !filtersOpen}><BoardIcon name="filter" />Filters{#if count}<span>{count}</span>{/if}</button>
+      <button class="filter-button" class:applied={count > 0} bind:this={filterButton} aria-expanded={filtersOpen} aria-controls={`${id}-filters`} onclick={() => filtersOpen = !filtersOpen}><BoardIcon name="filter" />Filters<span class="phone-label">&amp; sort</span>{#if count}<span>{count}</span>{/if}</button>
       {#if filtersOpen}
         <div class="filter-panel" id={`${id}-filters`} bind:this={filterPanel}>
           <div class="filter-head"><strong>Make it your workspace</strong><button aria-label="Close filters" onclick={() => closeFilters(true)}><BoardIcon name="close" /></button></div>
+          <div class="phone-display"><strong>Display</strong>{@render displayOptions()}</div>
           <p>Choose several in a group. Combine groups to narrow down.</p>
           <div class="filter-groups">{#each filterGroups as group}<fieldset><legend>{group.label}</legend>{#if !group.options.length}<span class="no-options">No sessions yet</span>{/if}{#each group.options as option}<label><input type="checkbox" aria-label={option.label} checked={filters[group.key].includes(option.value)} onchange={() => toggle(group.key, option.value)} /><span>{option.label}</span><small aria-hidden="true">{all.filter(item => (group.key === 'machines' ? item.agentId : group.key === 'projects' ? item.projectId || 'none' : group.key === 'agents' ? item.tool || 'shell' : item.model || 'default') === option.value).length}</small></label>{/each}</fieldset>{/each}</div>
           <div class="extra-filters"><label><input type="checkbox" bind:checked={filters.attention} />Needs attention</label><label><input type="checkbox" bind:checked={filters.images} />Has reference images</label></div>
@@ -408,7 +424,7 @@
         </div>
       {/if}
     </div>
-    <div class="display"><label><span class="vh">Sort sessions</span><select bind:value={sort} onchange={preferences}><option value="newest">Recently updated</option><option value="oldest">Oldest first</option><option value="title">Title A–Z</option></select></label><button class="density" class:on={compact} aria-label="Compact cards" aria-pressed={compact} onclick={() => { compact = !compact; preferences() }}><span></span><span></span><span></span></button></div>
+    <div class="wide-display">{@render displayOptions()}</div>
   </div>
   {#if scopeIds !== undefined}
     <div class="scope" role="status" aria-live="polite">
@@ -425,8 +441,8 @@
   <div class="board" class:focused={view !== 'board'} class:compact>
     {#each columns as stage}
       {@const items = filtered.filter(item => item.stage === stage.id)}
-      <section class="stage {stage.id}" class:drop-target={stage.id === 'active' && !!dragDraft} class:drop-ready={stage.id === 'active' && dropActive} aria-labelledby={`${id}-${stage.id}`} ondragover={stage.id === 'active' ? activeOver : undefined} ondragleave={stage.id === 'active' ? activeLeave : undefined} ondrop={stage.id === 'active' ? activeDrop : undefined}>
-        <header class="stage-head"><span class="stage-mark"><BoardIcon name={stage.id} size={15}/></span><h3 id={`${id}-${stage.id}`}>{stage.label}</h3><span class="stage-count">{items.length}</span>{#if stage.id === 'backlog'}<button aria-label="Add session to backlog" onclick={e => composer = { draft: null, opener: e.currentTarget }}><BoardIcon name="plus" /></button>{/if}</header>
+      <section class="stage {stage.id}" class:brief={stage.id === 'backlog' && view === 'board' && !hasFilters && drafts !== undefined && !problem && !items.length && counts.active > 0} class:drop-target={stage.id === 'active' && !!dragDraft} class:drop-ready={stage.id === 'active' && dropActive} aria-labelledby={`${id}-${stage.id}`} ondragover={stage.id === 'active' ? activeOver : undefined} ondragleave={stage.id === 'active' ? activeLeave : undefined} ondrop={stage.id === 'active' ? activeDrop : undefined}>
+        <header class="stage-head"><span class="stage-mark"><BoardIcon name={stage.id} size={15}/></span><h3 tabindex="-1" id={`${id}-${stage.id}`}>{stage.label}</h3><span class="stage-count">{items.length}</span>{#if stage.id === 'backlog'}<button aria-label="Add session to backlog" onclick={e => composer = { draft: null, opener: e.currentTarget }}><BoardIcon name="plus" /><span class="plan-label">Plan a session</span></button>{/if}</header>
         <p class="stage-hint">{stage.id === 'active' && dropActive ? 'Drop to start it on its machine.' : stage.hint}</p>
         <div class="cards" aria-busy={stage.id === 'backlog' && drafts === undefined && !problem || stage.id !== 'backlog' && sessions === undefined && !sessionsFailed}>
           {#if stage.id !== 'backlog' && sessions === undefined && sessionsFailed}
@@ -446,12 +462,13 @@
               {@const hasDetails = true}
               {@const detailOpen = expanded.includes(item.key)}
               {@const detailId = `${id}-${stage.id}-${index}-details`}
-              <article class="session-card" class:expanded={detailOpen} class:retrying={draft?.starting} class:attention={session?.attention === 'waiting'} class:starting={working === draft?.id} class:dragging={!!draft && dragDraft === draft.id} data-status={session ? sessionStatus(session) : undefined} data-stopped={session && stoppedWaiting(session) ? '' : undefined} draggable={draft ? !draft.starting && !working && !loadingId : undefined} ondragstart={draft ? event => dragStart(event, draft) : undefined} ondragend={draft ? dragEnd : undefined}>
-                <div class="card-top"><span class="project-label" title={project?.name ?? item.dir}><BoardIcon name="folder" size={13}/>{project?.name || (item.projectId ? 'Removed project' : item.dir.split('/').filter(Boolean).at(-1) || 'Home folder')}</span>{#if draft?.idea}<span class="idea-badge">Idea</span>{/if}{#if session}<InterfaceMark {session} />{/if}{#if session && factory.get(session.id)}{@const member = factory.get(session.id)!}<a class="factory-badge" href={member.key ? `/factory#pipeline-${member.outcomeId}-${member.key}` : '/factory'} title={`Part of a Factory pipeline: ${member.pipeline}. Outcome: ${member.objective}`}>{factoryBadge(member)}</a>{/if}{#if session && sessionAgent(factory.get(session.id), session)}{@const agent = sessionAgent(factory.get(session.id), session)!}<AgentControl compact name={agent.name} client={agent.client} />{/if}{#if draft?.imageCount}<button type="button" class="image-count" aria-label={`Preview ${draft.imageCount} reference ${draft.imageCount === 1 ? 'image' : 'images'}`} aria-haspopup="dialog" onpointerenter={event => showImagePreview(draft, event.currentTarget)} onpointerleave={() => hideImagePreview(160)} onfocus={event => showImagePreview(draft, event.currentTarget, false)} onblur={() => hideImagePreview()} onclick={() => void openImageLightbox(draft)}><BoardIcon name="image" size={13}/>{draft.imageCount}</button>{/if}</div><div class="card-tools">{#if hasDetails}<button type="button" class="disclosure" aria-expanded={detailOpen} aria-controls={detailId} aria-label={`${detailOpen ? 'Hide' : 'Show'} details for ${item.title}`} title={detailOpen ? 'Hide details' : 'Show details'} onclick={() => toggleDetails(item.key)}><span class="disclosure-text" aria-hidden="true">{detailOpen ? 'Hide' : 'Details'}</span><BoardIcon name="chevron" size={13}/></button>{/if}{#if session}<button class="more" aria-label={`Actions for ${item.title}`} onclick={e => void actions?.openMenu(e, session)}><BoardIcon name="more"/></button>{/if}</div>
+              {@const host = machineNames.get(item.agentId) || health.find(m => m.agentId === item.agentId)?.host || item.agentId}
+              <article class="session-card" class:offline={!!session && offline.has(item.agentId)} class:expanded={detailOpen} class:retrying={draft?.starting} class:attention={session?.attention === 'waiting'} class:starting={working === draft?.id} class:dragging={!!draft && dragDraft === draft.id} data-status={session ? sessionStatus(session) : undefined} data-stopped={session && stoppedWaiting(session) ? '' : undefined} draggable={draft ? !draft.starting && !working && !loadingId : undefined} ondragstart={draft ? event => dragStart(event, draft) : undefined} ondragend={draft ? dragEnd : undefined}>
+                <div class="card-top"><span class="project-label" title={project?.name ?? item.dir}><BoardIcon name="folder" size={13}/>{project?.name || (item.projectId ? 'Removed project' : item.dir.split('/').filter(Boolean).at(-1) || 'Home folder')}</span>{#if session && compact && !detailOpen}<span class="compact-host">{host}</span>{#if offline.has(item.agentId)}<span class="offline-label">Offline</span>{/if}{/if}{#if draft?.idea}<span class="idea-badge">Idea</span>{/if}{#if session}<InterfaceMark {session} />{/if}{#if session && factory.get(session.id)}{@const member = factory.get(session.id)!}<a class="factory-badge" href={member.key ? `/factory#pipeline-${member.outcomeId}-${member.key}` : '/factory'} title={`Part of a Factory pipeline: ${member.pipeline}. Outcome: ${member.objective}`}>{factoryBadge(member)}</a>{/if}{#if session && sessionAgent(factory.get(session.id), session)}{@const agent = sessionAgent(factory.get(session.id), session)!}<AgentControl compact name={agent.name} client={agent.client} />{/if}{#if draft?.imageCount}<button type="button" class="image-count" aria-label={`Preview ${draft.imageCount} reference ${draft.imageCount === 1 ? 'image' : 'images'}`} aria-haspopup="dialog" onpointerenter={event => showImagePreview(draft, event.currentTarget)} onpointerleave={() => hideImagePreview(160)} onfocus={event => showImagePreview(draft, event.currentTarget, false)} onblur={() => hideImagePreview()} onclick={() => void openImageLightbox(draft)}><BoardIcon name="image" size={13}/>{draft.imageCount}</button>{/if}</div><div class="card-tools">{#if hasDetails}<button type="button" class="disclosure" aria-expanded={detailOpen} aria-controls={detailId} aria-label={`${detailOpen ? 'Hide' : 'Show'} details for ${item.title}`} title={detailOpen ? 'Hide details' : 'Show details'} onclick={() => toggleDetails(item.key)}><span class="disclosure-text" aria-hidden="true">{detailOpen ? 'Hide' : 'Details'}</span><BoardIcon name="chevron" size={13}/></button>{/if}{#if session}<button class="more" aria-label={`Actions for ${item.title}`} onclick={e => void actions?.openMenu(e, session)}><BoardIcon name="more"/></button>{/if}</div>
                 <h4>{#if session}<a href={sessionHref(session)}>{item.title}</a>{:else}<button onclick={e => draft && void edit(draft, e.currentTarget)} disabled={!!loadingId || !!draft?.starting}>{item.title}</button>{/if}</h4>
                 {#if hasDetails}<div class="details" class:open={detailOpen} id={detailId} inert={!detailOpen}><div class="details-inner">{#if draft}<p class="prompt-preview">{detailText}</p>{:else}<p class="prompt-preview">{detailText}{session?.promptMore ? '…' : ''}</p>{#if session?.worktreeBranch}<p class="branch" title={session.worktreeBranch}>↳ {session.worktreeBranch}</p>{/if}{/if}</div></div>{/if}
-                <div class="item-metadata" inert={compact && !detailOpen}><div class="agent-meta"><span class="agent-icon">{item.tool ? toolName(item.tool).slice(0, 1) : '›'}</span><strong>{item.tool ? toolName(item.tool) : 'Shell'}</strong><span class="model" title={modelLabel(item.model) || 'Agent default'}>{modelLabel(item.model) || 'Agent default'}</span>{#if item.effort}<span class="effort">{effortWord(item.effort)}</span>{/if}</div>
-                <div class="machine-line"><BoardIcon name="machine" size={13}/><span>{machineNames.get(item.agentId) || health.find(m => m.agentId === item.agentId)?.host || item.agentId}</span>{#if offline.has(item.agentId)}<span class="offline-label">Offline{session ? ' · last known' : ''}</span>{/if}</div>
+                <div class="item-metadata"><div class="agent-meta"><span class="agent-icon">{item.tool ? toolName(item.tool).slice(0, 1) : '›'}</span><strong>{item.tool ? toolName(item.tool) : 'Shell'}</strong><span class="model" title={modelLabel(item.model) || 'Agent default'}>{modelLabel(item.model) || 'Agent default'}</span>{#if item.effort}<span class="effort">{effortWord(item.effort)}</span>{/if}</div>
+                <div class="machine-line"><BoardIcon name="machine" size={13}/><span>{host}</span>{#if offline.has(item.agentId)}<span class="offline-label">Offline</span>{/if}</div>
                 </div>
                 <footer class="card-foot">
                   {#if draft}
@@ -520,7 +537,7 @@
   .search:focus-within { outline: 2px solid var(--focus); outline-offset: 2px; }.search button, .filter-head button { border: 0; padding: 4px; background: transparent; color: var(--muted); cursor: pointer; }
   .search input::-webkit-search-cancel-button { display: none; }
   .filter-anchor { position: relative; }.filter-button { display: flex; align-items: center; gap: 8px; min-height: 36px; border: 1px solid var(--line); border-radius: 8px; background: var(--card); color: var(--muted); font: 500 14px var(--sans); padding: 6px 12px; cursor: pointer; }
-  .filter-button.applied { border-color: var(--accent-text); color: var(--accent-text); }.filter-button > span { background: var(--accent-wash); padding: 0 6px; border-radius: 4px; font-variant-numeric: tabular-nums; }
+  .filter-button.applied { border-color: var(--accent-text); color: var(--accent-text); }.filter-button > span:not(.phone-label) { background: var(--accent-wash); padding: 0 6px; border-radius: 4px; font-variant-numeric: tabular-nums; }
   .result-count { margin-left: auto; align-self: center; font-size: 14px; font-variant-numeric: tabular-nums; color: var(--muted); white-space: nowrap; }
   .filter-panel { position: absolute; top: calc(100% + 8px); right: 0; width: min(540px, calc(100vw - 48px)); border: 1px solid var(--line-strong); border-radius: 12px; background: var(--card); box-shadow: 0 12px 50px var(--scrim); padding: 16px; z-index: 25; max-height: min(580px, 72dvh); overflow-y: auto; }
   .filter-head { display: flex; align-items: center; justify-content: space-between; font-size: 14px; }.filter-panel > p { font-size: 14px; color: var(--muted); margin: 4px 0 16px; }
@@ -575,6 +592,8 @@
   .compact .session-card:not(.expanded) .card-top { grid-column: 1; grid-row: 2; min-height: 24px; padding-right: 0; }
   .compact .session-card:not(.expanded) .card-tools { position: static; grid-column: 3; grid-row: 1 / 3; align-self: center; }
   .compact .session-card:not(.expanded) .card-foot { grid-column: 2; grid-row: 2; flex-wrap: wrap; max-width: 260px; border: 0; padding: 0; gap: 8px; }
+  .compact .session-card:not(.expanded) h4 a { text-decoration: underline; text-decoration-color: var(--line-strong); text-underline-offset: 3px; }
+  .compact .session-card:not(.expanded) h4 a:hover { text-decoration-color: currentColor; }
   .compact .session-card:not(.expanded) .item-metadata, .compact .session-card:not(.expanded) .details { display: none; }
   .compact .session-card:not(.expanded) .card-actions .edit, .compact .session-card:not(.expanded) .card-actions .delete, .compact .session-card:not(.expanded) .open-session { display: none; }
   .order { border-top: 1px solid var(--line-soft); margin-top: 8px; padding-top: 8px; }
@@ -588,6 +607,7 @@
     .compact .session-card:not(.expanded) .card-foot, .compact .session-card:not(.expanded).retrying .card-foot { grid-column: 1; grid-row: 2; justify-content: flex-start; row-gap: 0; max-width: none; }
     .compact .session-card:not(.expanded) .card-foot > .session-age { flex-basis: auto; }
     .compact .session-card:not(.expanded) .card-top { grid-row: 3; }
+
     .compact .session-card:not(.expanded) .card-tools { position: absolute; top: 0; right: 0; }
   }
   .compact .disclosure-text { display: none; }
@@ -642,4 +662,33 @@
   }
   @media (prefers-reduced-motion: reduce) { .session-card, .details, .disclosure :global(svg) { transition: none; } }
 @media(pointer:coarse){.board-foot a{min-height:44px}}
+  .compact-host { overflow-wrap: anywhere; }
+  .compact-host::before { content: '· '; }
+  .compact .session-card:not(.expanded) .offline-label { margin-left: 0; }
+  .compact .session-card:not(.expanded):has(.compact-host) .card-top { column-gap: 4px; }
+  .compact .session-card:not(.expanded):has(.compact-host) .project-label :global(svg) { display: none; }
+  .compact .session-card:not(.expanded):has(.compact-host) { padding: 5px 6px; }
+  .session-card.offline .status { color: var(--muted); background: transparent; border-color: var(--line); }
+  .session-card.offline .status i { background: transparent; border: 1px solid currentColor; }
+  .stage-head h3 { scroll-margin-top: calc(var(--top, 64px) + 16px); }
+  .wide-display { margin-left: auto; }
+  .phone-display, .phone-label, .plan-label { display: none; }
+  @media (max-width: 850px) {
+    .stage.brief { min-height: 0; padding-block: 4px; }
+    .brief .cards, .brief .stage-hint { display: none; }
+    .brief .stage-head { margin: 0; }
+    .brief .stage-head > button { display: flex; width: auto; min-height: 44px; margin: 0 0 0 auto; gap: 6px; color: var(--accent-text); }
+    .brief .plan-label { display: inline; }
+  }
+  @media (max-width: 650px) {
+    .wide-display { display: none; }
+    .phone-display, .phone-label { display: block; }
+    .phone-display { border-block: 1px solid var(--line); margin-block: 12px; padding-block: 8px; }
+    .phone-display label { min-width: 0; }
+    .phone-display select { max-width: 100%; }
+    .card-foot { flex-wrap: wrap; }
+  }
+  @media (pointer: coarse) {
+    .views button, .open-session, .disclosure, .more { min-width: 44px; min-height: 44px; justify-content: center; }
+  }
 </style>

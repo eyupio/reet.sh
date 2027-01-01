@@ -106,6 +106,33 @@ const entries=page=>section(page,'Waiting for you').locator('.waiting-list > li'
 const right=async locator=>{const box=await locator.boundingBox();return box.x+box.width}
 const noSideways=page=>page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)
 try{
+ // A short deadline outranks age. The shortcut respects the current layout and a saved stage.
+ {
+  const w=await open(390,'dark',f=>{
+   f.box.sessions.find(s=>s.id==='ask-session').pendingQuestion.closesAt=now+2*MIN
+   f.routes['/api/v2/terminal/machines'].machines[0].ready=false
+  }),page=w.page
+  try{
+   await expect(entries(page).first()).toContainText('Portal sign-in copy')
+   await expect(head(page,'Waiting for you')).toContainText('Next deadline in 2 minutes')
+   await expect(page.locator('.stage.backlog .empty')).toBeHidden()
+   const jump=page.getByRole('button',{name:'4 sessions open',exact:true})
+   await page.locator('.views button').last().click()
+   await jump.click()
+   await expect(page.locator('.stage.active h3')).toBeFocused()
+   const first=page.locator('.stage.active .session-card').first()
+   await expect(first).toBeInViewport()
+   await expect(first.locator('.compact-host')).toHaveText('Workshop')
+   await expect(first.locator('.offline-label:visible')).toHaveText('Offline')
+   expect(await page.evaluate(()=>JSON.parse(localStorage.getItem('reet.sessionBoard.1')).view)).toBe('finished')
+   await page.locator('.home-views button').first().click()
+   await jump.click()
+   await expect(page.locator('.flight .session-row:focus')).toBeInViewport()
+   const sizes=await page.locator('.flight .title').evaluateAll(nodes=>nodes.map(n=>n.scrollWidth<=n.clientWidth+1&&n.scrollHeight<=n.clientHeight+1))
+   expect(sizes).toEqual([true,true,true,true,true])
+   expect(await noSideways(page)).toBe(true)
+  }finally{await w.context.close()}
+ }
  // The list: five entries, oldest first, its header saying what kinds wait; the finished session is not one of them.
  {
   const w=await open(1440),page=w.page

@@ -204,3 +204,11 @@ test('a start and its session are one thing that waits', () => {
   // Its session turned out to run, and waits for itself.
   assert.deepEqual(runStarts([uncertain], [waitingOn('s1')]).map(e => e.id), ['session:s1'])
 })
+
+test('requests in their final ten minutes lead, earliest deadline first, then oldest first', () => {
+  const ask = (id, minutes, age) => waitingOn(id, {
+    bellAt: NOW - age * MIN, pendingQuestion: { questionId: id, message: 'Go?', closesAt: NOW + minutes * MIN },
+  })
+  const { entries } = run([ask('old', 11, 40), ask('edge', 10, 5), ask('soon', 2, 1), ask('elapsed', -1, 30)], [], [])
+  assert.deepEqual(entries.map(e => e.id), ['session:soon', 'session:edge', 'session:old', 'session:elapsed'])
+})

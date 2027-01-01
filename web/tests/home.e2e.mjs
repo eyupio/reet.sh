@@ -1352,16 +1352,19 @@ try {
   }
  }
 
- // A first sessions read that fails leaves nothing usable to draw: Home offers Reload instead of a page that would have
- // to guess its counts. (A later poll's failure keeps what was last read.)
- if (run('a failed first sessions read offers Reload')) {
+ // Keep verified machine information and let a failed first sessions read recover inline.
+ if (run('a failed first sessions read keeps machines and retries')) {
   const {context,page,errors,box} = await home()
-  box.fail.add('sessions'); box.fail.add('projects')
+  box.fail.add('sessions')
   await page.goto(base)
-  await expect(page.getByRole('alert')).toBeVisible()
-  await expect(page.getByRole('button',{name:'Reload page'})).toBeVisible()
-  await expect(page.getByText("Couldn't read everything just now. Home tries again every 15 seconds.",{exact:true})).toHaveCount(0)
-  await expect(strip(page)).toHaveCount(0)
+  const retry = page.getByRole('button',{name:'Retry Home'})
+  await expect(retry).toBeVisible()
+  await expect(page.locator('.workspace-heading .counts')).toContainText('Waiting count incomplete')
+  await expect(strip(page)).toBeVisible()
+  box.fail.delete('sessions')
+  await retry.click()
+  await expect(retry).toHaveCount(0)
+  await expect(page.locator('.workspace-heading .counts')).toContainText('sessions open')
   expect(errors).toEqual([])
   await context.close()
  }

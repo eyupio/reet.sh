@@ -151,6 +151,7 @@
   let board = $state<SessionBoard>(), planningButton = $state<HTMLButtonElement>()
   let backlogCount = $state<number | undefined>()
   let now = $state(Date.now())
+  let sessionsFailed = $state(false), projectsFailed = $state(false), groupsFailed = $state(false)
   let problem = $state('')
   // Home's first read decides the whole page: the skeleton or an error until it settles, then content. Later polls
   // keep whatever is on screen.
@@ -204,14 +205,23 @@
   const projectOf = (entry: WaitingEntry) => entry.source === 'factory' ? entry.item.projectId : entry.source === 'skills' ? '' : entry.source === 'work' ? entry.work.projectId : sessionProject.get(entry.source === 'session' ? entry.card.sessionId : entry.goal.sessionId) ?? ''
   const inScope = (projectId: string) => scopedIds === undefined || scopedIds.includes(projectId)
   // New skills belong to no project: their entry shows whatever the page is narrowed to.
-  const waiting = $derived(allWaiting.filter(entry => entry.source === 'skills' || inScope(projectOf(entry))))
+  // A deadline crossing the ten-minute mark must not swap the buttons under a pointer.
+  let heldOrder = $state<Map<string, number>>()
+  const waiting = $derived.by(() => {
+    const entries = allWaiting.filter(entry => entry.source === 'skills' || inScope(projectOf(entry)))
+    const order = heldOrder
+    return order ? entries.sort((a, b) => (order.get(a.id) ?? order.size) - (order.get(b.id) ?? order.size)) : entries
+  })
+  function holdOrder(event: PointerEvent) {
+    if (event.pointerType === 'mouse') heldOrder = new Map(waiting.map((entry, index) => [entry.id, index]))
+  }
   const working = $derived(inSection(items, 'working').filter(item => inScope(item.projectId)))
   // The list shows ten at first and ten more each time.
   const WAITING_PAGE = 10
   let waitingLimit = $state(WAITING_PAGE)
   // A new project or group starts the list at its first ten again.
   const scopeKey = $derived(scope ? `${scope.kind}:${scope.id}` : '')
-  $effect(() => { void scopeKey; waitingLimit = WAITING_PAGE })
+  $effect(() => { void scopeKey; heldOrder = undefined; waitingLimit = WAITING_PAGE })
   // What waits and works in each project, whatever the page is narrowed to, for the Projects button of a narrow screen.
   const projectCounts = $derived.by(() => {
     const counts = new Map<string, { waiting: number; working: number }>()
@@ -230,14 +240,23 @@
   const deskShells = $derived(liveDesks.reduce((n, d) => n + d.live, 0))
   const resumeDesk = $derived(desks?.find(d => !d.template && d.id === lastDesk))
   const anyDesk = $derived(!!desks?.some(d => !d.template))
+  const openLabel = $derived(openSessions ? `${openSessions} ${openSessions === 1 ? 'session' : 'sessions'} open` : '')
   const countsLine = $derived([
-    // With nothing waiting the section below says so; the head says what else is going on.
-    waiting.length ? `${waiting.length} waiting for you` : '',
+    sessionsFailed || factoryFailed ? 'Waiting count incomplete' : waiting.length ? `${waiting.length} waiting for you` : '',
     working.length ? `${working.length} ${working.length === 1 ? 'pipeline' : 'pipelines'} working` : '',
-    openSessions ? `${openSessions} ${openSessions === 1 ? 'session' : 'sessions'} open` : '',
-    // Shells on a desk are running even though Home's lists leave them out; a failed read says its count is last known.
+    openLabel,
     deskShells ? `${deskShells} ${deskShells === 1 ? 'shell' : 'shells'} on Desks${desksFailed ? ' (last known)' : ''}` : '',
-  ].filter(Boolean).join(' · ') || (factoryFailed || sessions === undefined ? '' : 'All quiet'))
+  ].filter(Boolean))
+  let flight = $state<InFlight>()
+  async function revealWorkspace() {
+    showWorkspace = true
+    await tick()
+    planningButton?.parentElement?.querySelector<HTMLButtonElement>('[aria-pressed=true]')?.focus()
+  }
+  function resumeWork() {
+    if (homeView === 'board') void board?.resume()
+    else void flight?.resume()
+  }
   const greeting = $derived([t('microcopy.greeting'), name.trim().split(/\s+/)[0]].filter(Boolean).join(', '))
   const connected = $derived(cards.filter(reporting))
   // The first connected machine, as the terminal list reports it: the one the first-session guide is about.
@@ -260,6 +279,7 @@
   let waitingShut = $state(false)
   const waitingOpen = $derived(!!opened.waiting || (!waiting.length && !waitingShut))
   function toggleWaiting() {
+    heldOrder = undefined
     if (waitingOpen) { waitingShut = true; if (opened.waiting) toggleSection('waiting') }
     else { waitingShut = false; toggleSection('waiting') }
   }
@@ -360,7 +380,6 @@
   let healthReadable = accounts
   const fromAgents = (s: SyncState, at: number): MachineHealth[] =>
     (s.agents ?? []).map(a => ({ agentId: a.id, host: a.host, state: agentOnline(a, at) ? 'connected' : 'never_connected' }))
-  let sessionsFailed = $state(false), projectsFailed = $state(false), groupsFailed = $state(false)
 
   // Each load has a generation. A poll is skipped while another load runs; an explicit refresh (after a start or a save)
   // supersedes it, and an answer from an older load is dropped so it never overwrites a newer list.
@@ -450,13 +469,17 @@
   // The panels sit beside the work where both have room, and under it where they do not. The room is the column's own, as
   // the project rail can be dragged or folded; the board's three stages need more of it than the list does.
   let columnWidth = $state(0)
-  const beside = $derived(anyPanel && !narrow && columnWidth >= (homeView === 'board' ? 1088 : 948))
   const continueSessions = $derived((listed ?? []).filter(s => scopedIds === undefined || scopedIds.includes(s.projectId ?? '')))
   const continueGroups = $derived(inFlight(continueSessions, owners, named, continueGroup, now))
   const continueOffline = $derived((health ?? []).filter(m => m.state !== 'connected' && continueSessions.some(s => s.agentId === m.agentId)).map(m => ({agentId: m.agentId, host: m.host})))
   const projectColours = $derived(new Map((projects ?? []).map(p => [p.id, p.colour])))
   const showWorkbench = $derived(sessions !== undefined && !sessionsFailed && !scope && continueGroups.length === 0)
   const workbenchVisible = $derived(homeView === 'continue' && showWorkbench)
+  let showWorkspace = $state(false)
+  const onboarding = $derived(!showWorkspace && !homeViewChosen && workbenchVisible && canAdd && !problem &&
+    health !== undefined && !cards.length && !terminals?.length && !sessions?.length && !projects?.length &&
+    !allWaiting.length && !working.length && !anyDesk && !planCount && !savedWaiting && backlogCount === 0)
+  const beside = $derived(!onboarding && anyPanel && !narrow && columnWidth >= (homeView === 'board' ? 1088 : 948))
   // A genuinely empty account starts with useful choices. Existing work, explicit view preferences and project handoffs
   // keep their view; a failed backlog read is not mistaken for an empty one. This automatic choice is never persisted.
   $effect(() => {
@@ -765,12 +788,12 @@
   {/if}
 {/snippet}
 
-<div class="home" class:writer class:tight={writer && layout.compact} class:rail-collapsed={railCollapsed} style:--rail-width={`${railWidth}px`}>
+<div class="home" class:onboarding class:writer class:tight={writer && layout.compact} class:rail-collapsed={railCollapsed} style:--rail-width={`${railWidth}px`}>
 
   <!-- On a desktop the project list is Home's left column. On a tablet or phone it lives on the Sessions screen, and Home
        keeps only what adds a project from the launch sentence. -->
   {#if writer}
-    <ProjectRailHost bind:this={host} rail={!narrow} {projects} {groups} failed={projectsFailed} {savedWaiting} {sessions} {sessionsFailed} reporting={machineReporting} {running} known={sessions !== undefined} {worktrees}
+    <ProjectRailHost bind:this={host} rail={!narrow && !onboarding} {projects} {groups} failed={projectsFailed} {savedWaiting} {sessions} {sessionsFailed} reporting={machineReporting} {running} known={sessions !== undefined} {worktrees}
       chosen={launchProject ?? chosen} {selecting} {selected} onselecting={setSelecting} ontoggle={toggleSelected} onchoose={(project) => chooseProject(project)}
       {scope} onscope={(next) => (scope = next)} collapsed={railCollapsed} oncollapsed={setRailCollapsed} {userId}
       width={railWidth} onwidth={setRailWidth} onwidthcommit={commitRailWidth} onpick={(project) => { chooseProject(project); scope = { kind: 'project', id: project.id } }}
@@ -787,60 +810,72 @@
       {#if writer}
         <h1 class="vh">Home</h1>
         <p class="greeting">{greeting}.</p>
-        <p class="counts">{countsLine}</p>
-        <div class="home-tools">
-          {#if narrow && (projects ?? []).length}<span class="picker"><ProjectPicker projects={projects ?? []} counts={projectCounts} chosen={scope?.kind === 'project' ? scope.id : ''} group={scope?.kind === 'group' ? scopeName : ''} onchoose={id => (scope = id ? { kind: 'project', id } : null)}/></span>{/if}
-          <!-- Back to the desk last opened here, above everything that waits, so a phone reaches it without scrolling. -->
-          {#if resumeDesk}<a class="btn resume-desk" href={`/desks/${encodeURIComponent(resumeDesk.id)}`}>Resume desk {resumeDesk.name}</a>
-          {:else if anyDesk || desksFailed}<a class="btn resume-desk" href="/desks">Open Desks</a>{/if}
-          <HomeCustomise {layout} onchange={setLayout} />
-        </div>
-        {#if !workbenchVisible}<button type="button" class="btn primary home-start" onclick={event => { notice = null; projectStart = { opener: event.currentTarget } }}>New session</button>{/if}
+        {#if !onboarding}
+          <p class="counts">
+            {#each countsLine as label, index}
+              {#if index}{' · '}{/if}{#if label === openLabel}<button class="jump" onclick={resumeWork}>{label}</button>{:else}{label}{/if}
+            {:else}All quiet{/each}
+          </p>
+          <div class="home-tools">
+            {#if narrow && (projects ?? []).length}<span class="picker"><ProjectPicker projects={projects ?? []} counts={projectCounts} chosen={scope?.kind === 'project' ? scope.id : ''} group={scope?.kind === 'group' ? scopeName : ''} onchoose={id => (scope = id ? { kind: 'project', id } : null)}/></span>{/if}
+            <!-- Back to the desk last opened here, above everything that waits, so a phone reaches it without scrolling. -->
+            {#if resumeDesk}<a class="btn resume-desk" href={`/desks/${encodeURIComponent(resumeDesk.id)}`}>Resume desk {resumeDesk.name}</a>
+            {:else if anyDesk || desksFailed}<a class="btn resume-desk" href="/desks">Open Desks</a>{/if}
+            <HomeCustomise {layout} onchange={setLayout} />
+          </div>
+          {#if !workbenchVisible}<button type="button" class="btn primary home-start" onclick={event => { notice = null; projectStart = { opener: event.currentTarget } }}>New session</button>{/if}
+        {/if}
       {:else}
         <h1>Home</h1>
         <p class="welcome-note">Your sessions and plans.</p>
         <div class="workspace-summary"><span>{connected.length} {connected.length === 1 ? 'machine' : 'machines'} connected</span></div>
       {/if}
     </header>
-    <div class="live" role="status" aria-live="polite">{#if movedShown}<p class="notice">{writer ? (narrow ? 'Projects now live on the Sessions screen.' : 'Projects now live in the rail on Home.') : 'Projects are on Home for accounts that can start sessions.'}</p>{/if}{#if problem}<p class="problem">{problem}</p>{/if}</div>
+    <div class="live" role="status" aria-live="polite">{#if movedShown}<p class="notice">{writer ? (narrow ? 'Projects now live on the Sessions screen.' : 'Projects now live in the rail on Home.') : 'Projects are on Home for accounts that can start sessions.'}</p>{/if}{#if problem}<p class="problem">{sessionsFailed ? "Couldn’t read your sessions. Some requests may be missing." : problem}
+      <button class="jump" onclick={() => void load(true)}>Retry Home</button></p>{/if}</div>
     {#if writer}
       <div class="live" role="status" aria-live="polite">{#if notice}<p class="notice" class:bad={notice.bad}><Sentence text={notice.text} />{#if notice.href}{' '}<a href={notice.href}>Open it</a>{/if}</p>{/if}{#if waitingNotice}<p class="vh">{waitingNotice}</p>{/if}</div>
       <div class="body" class:beside>
       <div class="main">
-      <ListSection size="lead" name="Waiting for you" count={waiting.length} summary={waitingSummary(waiting, now)} open={waitingOpen} ontoggle={toggleWaiting}>
-        <MarkAllSeen entries={waiting} onseen={markAllSeen} />
-        {#if waiting.length}
-          <ul class="waiting-list" class:rows={!narrow} class:cards={narrow} bind:this={waitingList}>
-            {#each waiting.slice(0, waitingLimit) as entry (entry.id)}<li>{@render waitingEntry(entry)}</li>{/each}
-          </ul>
-          {#if waiting.length > WAITING_PAGE}<div class="attention-window"><span>Showing {Math.min(waitingLimit, waiting.length)} of {waiting.length}</span><button type="button" onclick={() => waitingLimit = waitingLimit < waiting.length ? waitingLimit + WAITING_PAGE : WAITING_PAGE}>{waitingLimit < waiting.length ? `Show ${Math.min(WAITING_PAGE, waiting.length - waitingLimit)} more` : 'Show fewer'}</button>{#if waitingLimit < waiting.length}<button type="button" onclick={async event => { const panel = event.currentTarget.parentElement; waitingLimit = waiting.length; await tick(); panel?.querySelector('button')?.focus() }}>View all {waiting.length}</button>{/if}</div>{/if}
-        {:else}<p class="none">{factoryFailed ? 'Nothing that could be read is waiting for you.' : 'Nothing is waiting for you.'}</p>{/if}
-      </ListSection>
+      {#if !onboarding}
+        <ListSection size="lead" name="Waiting for you" count={sessionsFailed || factoryFailed ? 'incomplete' : waiting.length} summary={waitingSummary(waiting, now)} open={waitingOpen} ontoggle={toggleWaiting}>
+          <MarkAllSeen entries={waiting} onseen={markAllSeen} />
+          {#if waiting.length}
+            <ul class="waiting-list" class:rows={!narrow} class:cards={narrow} bind:this={waitingList} onpointerenter={holdOrder} onpointerleave={() => heldOrder = undefined}>
+              {#each waiting.slice(0, waitingLimit) as entry (entry.id)}<li>{@render waitingEntry(entry)}</li>{/each}
+            </ul>
+            {#if waiting.length > WAITING_PAGE}<div class="attention-window"><span>Showing {Math.min(waitingLimit, waiting.length)} of {waiting.length}</span><button type="button" onclick={() => waitingLimit = waitingLimit < waiting.length ? waitingLimit + WAITING_PAGE : WAITING_PAGE}>{waitingLimit < waiting.length ? `Show ${Math.min(WAITING_PAGE, waiting.length - waitingLimit)} more` : 'Show fewer'}</button>{#if waitingLimit < waiting.length}<button type="button" onclick={async event => { const panel = event.currentTarget.parentElement; waitingLimit = waiting.length; await tick(); panel?.querySelector('button')?.focus() }}>View all {waiting.length}</button>{/if}</div>{/if}
+          {:else}<p class="none">{sessionsFailed || factoryFailed ? 'Nothing that could be read is waiting for you.' : 'Nothing is waiting for you.'}</p>{/if}
+        </ListSection>
+      {/if}
       <FirstRun bind:this={firstRun} machine={firstMachine} {sessions} projects={projects ?? []} {userId} bind:showing={guideShowing} bind:back={guideBack} onterminal={opener => startFromWorkbench('terminal', opener)} onstart={(prompt, opener, projectId) => { notice = null; agentStart = { opener, agentId: firstMachine?.agentId, project: projects?.find(p => p.id === projectId), prompt } }} onchanged={() => void load(true)} onsignedout={() => { life.abort(); onsignedout(new UnauthorizedError()) }} />
       <!-- The guide's own running session hides the workbench, where this link otherwise lives. -->
       {#if guideBack && !showWorkbench}<div class="guide-back"><button type="button" class="btn quiet" onclick={() => void firstRun?.restore()}>Show the first-session guide</button></div>{/if}
-      <div class="work-head">
-        <h2>Your work</h2>
-        <div class="home-views" role="group" aria-label="Home view">
-          <button type="button" aria-pressed={homeView === 'continue'} onclick={() => chooseHomeView('continue')}>List</button>
-          <button type="button" bind:this={planningButton} aria-pressed={homeView === 'board'} onclick={() => chooseHomeView('board')}>Board</button>
+      {#if !onboarding}
+        <div class="work-head">
+          <h2>Your work</h2>
+          <div class="home-views" role="group" aria-label="Home view">
+            <button type="button" aria-pressed={homeView === 'continue'} onclick={() => chooseHomeView('continue')}>List</button>
+            <button type="button" bind:this={planningButton} aria-pressed={homeView === 'board'} onclick={() => chooseHomeView('board')}>Board</button>
+          </div>
         </div>
-      </div>
+      {/if}
       {#if homeView === 'continue'}<div class="work-list">
         {#if scope}<p class="continue-scope">{scopeName} <button type="button" class="btn" onclick={() => (scope = null)}>Show all projects</button></p>{/if}
         {#if showWorkbench}<StartWorkbench factory={accounts} onDesks={deskShells} machines={health === undefined ? undefined : { total: cards.length, connected: connected.length }} {canAdd} quiet={guideShowing} onguide={guideBack ? () => void firstRun?.restore() : undefined}
-          machinesHref="/machines" addHref={machinesAt(accounts ? 'add-machine' : 'connect-machine')} onchoose={startFromWorkbench} onplan={() => void planFromWorkbench()} />{:else}<InFlight heading="Continue working" onDesks={deskShells} {factory} groups={continueGroups} {owners} projects={projects ?? []} machines={health ?? []} names={named} offline={continueOffline} {now} loaded={sessions !== undefined} failed={sessionsFailed}
+          machinesHref="/machines" addHref={machinesAt(accounts ? 'add-machine' : 'connect-machine')} onchoose={startFromWorkbench} onplan={() => void planFromWorkbench()} />{:else}<InFlight bind:this={flight} heading="Continue working" onDesks={deskShells} {factory} groups={continueGroups} {owners} projects={projects ?? []} machines={health ?? []} names={named} offline={continueOffline} {now} loaded={sessions !== undefined} failed={sessionsFailed}
           groupBy={continueGroup} onchoose={value => (continueGroup = value)} {projectColours} terminals={known} {removeDefault} {factorySessionEndDefault}
           onchanged={() => load(true)} onnotice={value => (notice = value)} onsignedout={() => { life.abort(); onsignedout(new UnauthorizedError()) }} />{/if}
       </div>
       {/if}
+      {#if onboarding}<button class="jump workspace-toggle" onclick={revealWorkspace}>Show full workspace</button>{/if}
       <div hidden={homeView !== 'board'}>
       <SessionBoard bind:this={board} embedded {factory} {userId} sessions={listed} {sessionsFailed} projects={projects ?? []} machines={terminals ?? []} {known} health={health ?? []} {profile} {now} initialProject={launchProject ?? chosen} {removeDefault} {factorySessionEndDefault} onbacklog={count => (backlogCount = count)} onworkorder={reviewOrder}
         scopeIds={scopedIds} scopeKind={scope?.kind} scopeName={scopeName} onclearscope={() => (scope = null)}
         onchanged={() => load(true)} onstart={(opener) => startNewSession(opener)} onsignedout={() => { life.abort(); onsignedout(new UnauthorizedError()) }} />
       </div>
       </div>
-      <aside class="side" aria-label="Side panels" hidden={!anyPanel}>
+      <aside class="side" aria-label="Side panels" hidden={onboarding || !anyPanel}>
         {#each panels as id (id)}{@render sidePanel(id)}{/each}
       </aside>
       </div>
@@ -928,6 +963,10 @@
   .workspace-heading:not(.writer) h1, .greeting { font: 500 2rem/1.2 var(--serif); margin: 0; }
   .greeting { grid-area: hello; min-width: 0; letter-spacing: -0.02em; overflow-wrap: anywhere; }
   .counts { grid-area: counts; min-width: 0; margin: 0; color: var(--muted); font-size: 0.9375rem; font-variant-numeric: tabular-nums; }
+  .jump { padding: 0; border: 0; background: none; color: var(--accent-text); font: inherit; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
+  .jump:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+  .workspace-toggle { align-self: center; color: var(--muted); }
+  @media (pointer: coarse) { .jump { min-height: 44px; } }
   .home-tools { grid-area: tools; display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px; min-width: 0; }
   .home-start { grid-area: start; margin-left: 8px; }
   .home-tools :global(.btn), .home-start { min-height: 44px; padding: 8px 14px; border-radius: 8px; font: 500 14px var(--sans); white-space: nowrap; }
@@ -1064,4 +1103,7 @@
     .home { --top: 57px; }
     .column { padding: 12px 16px 0; gap: 12px; }
   }
+  .home.writer.onboarding { grid-template-columns: minmax(0, 1fr); }
+  .home.writer.onboarding > .column { grid-column: 1; width: 100%; max-width: 640px; margin: 0 auto; padding-top: 6vh; box-sizing: border-box; }
+  .onboarding .greeting { grid-column: 1 / -1; text-align: center; }
 </style>

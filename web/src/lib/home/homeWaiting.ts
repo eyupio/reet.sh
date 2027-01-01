@@ -56,6 +56,21 @@ const WORDS: Record<Label, [string, string]> = {
   skills: ['new skill', 'new skills'], work: ['change ready', 'changes ready'],
 }
 
+// Compare only actionable deadlines. An approval takes precedence over a queued question.
+export function urgentDeadline(entry: WaitingEntry, now: number): number | undefined {
+  const request = entry.source === 'factory' ? entry.approval
+    : entry.source === 'session' ? entry.card.approval ?? entry.card.question : undefined
+  const end = request?.closesAt
+  return end && end > now && end - now <= 10 * 60_000 ? end : undefined
+}
+
+export function deadlineSummary(entries: WaitingEntry[], now: number): string {
+  const next = entries.reduce((first, entry) => Math.min(first, urgentDeadline(entry, now) ?? Infinity), Infinity)
+  if (!Number.isFinite(next)) return ''
+  const minutes = Math.floor((next - now) / 60_000)
+  return 'Next deadline in ' + (minutes ? `${minutes} minute${minutes === 1 ? '' : 's'}` : 'under a minute')
+}
+
 function labelOf(entry: WaitingEntry): Label {
   if (entry.source === 'skills') return 'skills'
   if (entry.source === 'work') return 'work'
@@ -75,6 +90,8 @@ function labelOf(entry: WaitingEntry): Label {
 /** "1 decision, 2 approvals · oldest 1 h": how many of each kind wait, and for how long the oldest has. */
 export function waitingSummary(entries: WaitingEntry[], now: number): string {
   if (!entries.length) return ''
+  const deadline = deadlineSummary(entries, now)
+  if (deadline) return deadline
   const counts = new Map<Label, number>()
   // The new-skills entry counts each skill it holds.
   for (const entry of entries) counts.set(labelOf(entry), (counts.get(labelOf(entry)) ?? 0) + (entry.source === 'skills' ? entry.count : 1))

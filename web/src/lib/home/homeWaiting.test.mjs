@@ -163,3 +163,10 @@ test('a pipeline waiting for its machine is counted as waiting for a machine', (
   const out = w.homeWaiting([item('o.a', 'unavailable', 'waiting', HOUR)], [])
   assert.equal(w.waitingSummary(out, 2 * HOUR), '1 waiting for a machine · oldest 1 h')
 })
+
+test('a pipeline approval deadline survives collapse and an elapsed deadline stops counting down', () => {
+  const entry = { source: 'factory', item: { kind: 'approval' }, since: 0, approval: { closesAt: 120000 } }
+  assert.equal(w.waitingSummary([entry], 0), 'Next deadline in 2 minutes')
+  assert.equal(w.waitingSummary([entry], 90000), 'Next deadline in under a minute')
+  assert.match(w.waitingSummary([entry], 120000), /1 approval/)
+})

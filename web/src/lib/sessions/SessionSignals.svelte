@@ -1,12 +1,12 @@
 <script lang="ts">
   import { ensurePullInsight, sessionInsights } from './insightStore'
-  import { checkTone } from '../sessionInsights'
+  import { changesStale, checkTone, pullWord } from '../sessionInsights'
   import InsightIcon from './InsightIcon.svelte'
   let { sessionId, now, canInspect = false, active = false }: { sessionId: string; now: number; canInspect?: boolean; active?: boolean } = $props()
   const data = $derived($sessionInsights[sessionId])
   const status = $derived(data?.status)
   const github = $derived(data?.github)
-  const stale = $derived(!!status?.checkedAt && now - status.checkedAt > 90_000)
+  const stale = $derived(changesStale(status, now))
   const pr = $derived(github?.pull)
   const failed = $derived(pr?.checks?.some(c => checkTone(c.state) === 'bad'))
   const pending = $derived(pr?.checks?.some(c => checkTone(c.state) === 'warn'))
@@ -23,10 +23,11 @@
     return () => clearInterval(timer)
   })
 </script>
+<!-- The row these marks sit in is named in words (signalWords), and its name replaces what is inside it. -->
 {#if status?.changed || pr}
   <span class="signals" class:stale>
-    {#if status?.changed}<span class:bad={!!status.conflicts} title={`${status.changed} changed files${status.conflicts ? `; ${status.conflicts} conflicts` : ''}${stale ? ' · last known' : ''}`} aria-label={`${status.changed} changed files${status.conflicts ? `, ${status.conflicts} conflicts` : ''}${stale ? ', last known' : ''}`}><InsightIcon name="changes" />{status.changed}</span>{/if}
-    {#if pr}<span class:bad={blocked} class:warn={!blocked && pending} class:good={healthy} class:stale={githubStale} title={`PR #${pr.number} · ${pr.mergeable === 'CONFLICTING' ? 'merge conflicts' : pr.review === 'CHANGES_REQUESTED' ? 'changes requested' : failed ? 'checks failing' : pending ? 'checks running' : pr.state.toLowerCase()} ${githubStale ? ' · last known' : ''} · last checked ${new Date(github!.checkedAt || 0).toLocaleTimeString()}`} aria-label={`PR ${pr.number}, ${pr.mergeable === 'CONFLICTING' ? 'merge conflicts' : pr.review === 'CHANGES_REQUESTED' ? 'changes requested' : failed ? 'checks failing' : pending ? 'checks running' : pr.state.toLowerCase()}`}><InsightIcon name="github" />{pr.number}</span>{/if}
+    {#if status?.changed}<span class:bad={!!status.conflicts} title={`${status.changed} changed files${status.conflicts ? `; ${status.conflicts} conflicts` : ''}${stale ? ' · last known' : ''}`}><InsightIcon name="changes" />{status.changed}</span>{/if}
+    {#if pr}<span class:bad={blocked} class:warn={!blocked && pending} class:good={healthy} class:stale={githubStale} title={`PR #${pr.number} · ${pullWord(pr)} ${githubStale ? ' · last known' : ''} · last checked ${new Date(github!.checkedAt || 0).toLocaleTimeString()}`}><InsightIcon name="github" />{pr.number}</span>{/if}
   </span>
 {/if}
 <style>

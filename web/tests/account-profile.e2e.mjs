@@ -272,6 +272,39 @@ try {
     await context.close()
   }
 
+  if (run('unread profile')) {
+    // Until the saved preferences are read there is no form: saving the page's own defaults would replace them.
+    const { context, page, patches } = await open({ saved: { timezone: 'Asia/Tokyo', hostedPrefix: 'acme-', factorySessionEndMode: 'leave' } })
+    let down = true, reads = 0, release
+    const held = new Promise(done => { release = done })
+    await page.route('**/api/v2/profile', async route => {
+      if (!down) return route.fallback()
+      // The shell's own read comes first and holds the whole page; only the form's is kept waiting.
+      if (++reads > 1) await held
+      return route.fulfill({ status: 500, json: { error: 'could not read your profile' } })
+    })
+    await page.goto(`${base}/account/profile`)
+    const form = page.locator('#profile-form'), save = panel(page).getByRole('button', { name: 'Save profile' })
+    await expect(panel(page)).toBeVisible()
+    await expect(form).toHaveCount(0)
+    await expect(save).toHaveCount(0)
+    await expect(panel(page).getByRole('status', { name: 'Reading your preferences…' })).toBeVisible()
+    release()
+    await expect(panel(page).getByRole('heading', { name: 'Your preferences could not be read.' })).toBeVisible()
+    await expect(form).toHaveCount(0)
+    await expect(save).toHaveCount(0)
+    down = false
+    await panel(page).getByRole('button', { name: 'Try again' }).click()
+    await expect(form.getByLabel('Time zone')).toHaveValue('Asia/Tokyo')
+    await expect(page.getByText('could not read your profile')).toHaveCount(0)
+    await form.getByLabel('Theme').selectOption('dark')
+    await save.click()
+    await expect(page.getByText('Reet, defaults saved.', { exact: false })).toBeVisible()
+    expect(patches).toHaveLength(1)
+    expect(patches[0]).toMatchObject({ theme: 'dark', timezone: 'Asia/Tokyo', hostedPrefix: 'acme-', factorySessionEndMode: 'leave' })
+    await context.close()
+  }
+
   if (run('read-only account')) {
     // It chooses how reet looks to it; the settings a writer's sessions go by are shown and stay as they are.
     const { context, page, errors, patches } = await open({ role: 'viewer', saved: { terminalRemoveOnClose: true } })

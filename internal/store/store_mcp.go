@@ -267,15 +267,21 @@ func (s *Store) MCPUser(hash string, at int64) (User, MCPConnection, bool, error
 	return s.MCPUserFor(hash, at, "")
 }
 
-func (s *Store) MCPUserFor(hash string, at int64, resource string) (User, MCPConnection, bool, error) {
-	var u User
-	var c MCPConnection
-	err := s.db.QueryRow(`SELECT u.id,u.email,u.name,u.role,u.disabled_at,c.id,c.name,
+// mcpUserSQL starts from the connections the hash can name, both found by their unique indexes. The OR of the three
+// kinds below cannot use one, so without c.id IN (...) every MCP request reads every connection ever made, revoked
+// ones included, and each Factory stage's session leaves one behind.
+const mcpUserSQL = `SELECT u.id,u.email,u.name,u.role,u.disabled_at,c.id,c.name,
 	 CASE WHEN c.kind='oauth' AND (SELECT scope FROM mcp_oauth_access WHERE hash=? AND connection_id=c.id)='read' THEN 'read' ELSE c.scope END,
 	 c.enabled,c.created_at,c.expires_at,c.last_used_at,c.kind,c.last_client,a.approve_merges,a.choose_crew,a.factory_decisions,a.control_factory,a.stop_workers
 	 FROM mcp_connections c JOIN users u ON u.id=c.user_id JOIN mcp_access a ON a.user_id=u.id
-	 WHERE ((c.kind='bearer' AND c.hash=?) OR (c.kind='session' AND c.hash=? AND c.scope='read' AND EXISTS (SELECT 1 FROM terminal_sessions t WHERE t.id=c.session_id AND t.user_id=c.user_id AND t.state IN ('creating','running'))) OR EXISTS (SELECT 1 FROM mcp_oauth_access t WHERE t.connection_id=c.id AND t.hash=? AND t.expires_at>? AND (?='' OR t.resource=?)))
-	 AND c.revoked_at=0 AND c.enabled=1 AND c.expires_at>? AND a.enabled=1 AND u.disabled_at=0`, hash, hash, hash, hash, at, resource, resource, at).
+	 WHERE c.id IN (SELECT id FROM mcp_connections WHERE hash=? UNION ALL SELECT connection_id FROM mcp_oauth_access WHERE hash=?)
+	 AND ((c.kind='bearer' AND c.hash=?) OR (c.kind='session' AND c.hash=? AND c.scope='read' AND EXISTS (SELECT 1 FROM terminal_sessions t WHERE t.id=c.session_id AND t.user_id=c.user_id AND t.state IN ('creating','running'))) OR EXISTS (SELECT 1 FROM mcp_oauth_access t WHERE t.connection_id=c.id AND t.hash=? AND t.expires_at>? AND (?='' OR t.resource=?)))
+	 AND c.revoked_at=0 AND c.enabled=1 AND c.expires_at>? AND a.enabled=1 AND u.disabled_at=0`
+
+func (s *Store) MCPUserFor(hash string, at int64, resource string) (User, MCPConnection, bool, error) {
+	var u User
+	var c MCPConnection
+	err := s.db.QueryRow(mcpUserSQL, hash, hash, hash, hash, hash, hash, at, resource, resource, at).
 		Scan(&u.ID, &u.Email, &u.Name, &u.Role, &u.DisabledAt, &c.ID, &c.Name, &c.Scope, &c.Enabled, &c.CreatedAt, &c.ExpiresAt, &c.LastUsedAt, &c.Kind, &c.LastClient, &c.ApproveMerges, &c.ChooseCrew, &c.FactoryDecisions, &c.ControlFactory, &c.StopWorkers)
 	if errors.Is(err, sql.ErrNoRows) {
 		return u, c, false, nil

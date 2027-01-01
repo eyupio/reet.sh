@@ -991,7 +991,7 @@
   .workspace-heading:not(.writer) h1, .greeting { font: 500 2rem/1.2 var(--serif); margin: 0; }
   .greeting { grid-area: hello; min-width: 0; letter-spacing: -0.02em; overflow-wrap: anywhere; }
   .counts { grid-area: counts; min-width: 0; margin: 0; color: var(--muted); font-size: 0.9375rem; font-variant-numeric: tabular-nums; }
-  .jump { padding: 0; border: 0; background: none; color: var(--accent-text); font: inherit; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
+  .jump { min-height: 28px; padding: 0; border: 0; background: none; color: var(--accent-text); font: inherit; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
   .jump:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
   .workspace-toggle { align-self: center; color: var(--muted); }
   @media (pointer: coarse) { .jump { min-height: 44px; } }

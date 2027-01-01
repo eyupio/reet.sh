@@ -120,7 +120,7 @@ func (s *server) createReviewedChat(ctx context.Context, uid int64, agentID, hos
 	}
 	create = plan.Create
 	// What the VM can start is read from its last report, so it is booted only for a start that passed those checks.
-	if asleep := s.wakeKeptVM(ctx, uid, agentID); asleep != "" {
+	if _, asleep := s.wakeKeptVM(ctx, uid, agentID); asleep != "" {
 		return nil, errors.New(asleep + " No session was started.")
 	}
 	session, started, err := s.terminals.CreateSession(ctx, uid, agentID, requestID, create)

@@ -170,3 +170,55 @@ func TestAFakeKeepsASeparatorNoAlphabetHoldsWhereItIs(t *testing.T) {
 		t.Error("a value whose made-up part is too short was taken")
 	}
 }
+
+// A variable may be a phrase that a person made up. Its stand-in says how long it is and whether it is all hexadecimal.
+func TestAVariablesStandInKeepsOnlyAPublicTag(t *testing.T) {
+	tail := randomOf(alnum, 40)
+	for real, tag := range map[string]string{
+		"correct-horse-battery-staple":       "",
+		"hunter_secret_" + tail:              "",
+		"tok_" + tail:                        "",
+		"skills-" + tail:                     "",
+		"GHP_" + tail:                        "",
+		"my.pass:phrase/with#odd&ones+in=it": "",
+		"eyJhbGciOi." + tail + "." + tail:    "",
+		"ghp_" + tail:                        "ghp_",
+		"github_pat_11" + tail:               "github_pat_",
+		"sk-my-own-words-" + tail:            "sk-",
+		"sk-ant-words-" + tail:               "sk-ant-",
+		"sk-proj-" + tail:                    "sk-proj-",
+		"sk_live_" + tail:                    "sk_live_",
+		"xoxb-1234-" + tail:                  "xoxb-",
+		randomOf(hexLower, 40):               "",
+	} {
+		got, err := KeepVariable(real, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		rest, ok := strings.CutPrefix(got, tag)
+		want := alnum
+		if !strings.ContainsFunc(real, func(r rune) bool { return !strings.ContainsRune(hexLower, r) }) {
+			want = hexLower
+		}
+		if !ok || len(got) != len(real) || strings.ContainsFunc(rest, func(r rune) bool { return !strings.ContainsRune(want, r) }) || copiesAWindow(real, rest) {
+			t.Errorf("%q: %q", real, got)
+		}
+		same := 0
+		for range 20 {
+			if again, _ := KeepVariable(real, ""); again[len(tag):len(tag)+4] == real[len(tag):len(tag)+4] {
+				same++
+			}
+		}
+		if same > 2 {
+			t.Errorf("%q: what follows %q is kept", real, tag)
+		}
+		if again, err := KeepVariable(real, got); err != nil || again != got {
+			t.Errorf("%q: %q, was %q", real, again, got)
+		}
+	}
+	for _, bad := range []string{"shrt", "ghp_shrt", "one two three four five", "p\u00e4ssw\u00f6rter-und-mehr"} {
+		if got, err := KeepVariable(bad, ""); err == nil || strings.Contains(err.Error(), bad) {
+			t.Errorf("%q: %q, %v", bad, got, err)
+		}
+	}
+}

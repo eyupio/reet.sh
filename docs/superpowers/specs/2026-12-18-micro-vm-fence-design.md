@@ -220,9 +220,11 @@ because the agent's own streams and git pushes are long. **(decided)**
 - Bodies are not searched. **(my call)**
 - A fake key in a request to a host its key is not routed to: the request is refused with 403 and never sent.
 - Response headers, informational (1xx) responses' headers and trailers are searched for the real values of keys
-  swapped into that request and put back to the fake. Only the plain form is searched: a real value that comes back
-  escaped or re-encoded (a query value in `Location`, a re-encoded Basic token) is a stated limit for now. Bodies are
-  not searched; this is a stated limit. **(my call)**
+  swapped into that request and put back to the fake: as they are, percent-escaped by the usual rules, also more than once (a
+  query value in `Location`), and in base64 of either alphabet, padded or not, also escaped (a Basic login). A value that a
+  site encodes in another way (hexadecimal, JSON escapes, a hash, base64 of the escaped value) is not found, nor one in a
+  header's name. Bodies are not searched; this is a stated limit, and why a `TRACE` or `TRACK` request that carries a key is
+  refused. **(my call)**
 - HTTP/1.1 and HTTP/2 are spoken on both legs where the guest and upstream offer them. WebSocket upgrades on a host
   with a key are swapped at the handshake and then spliced.
 

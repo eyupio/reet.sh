@@ -169,6 +169,8 @@ type AgentConfig struct {
 	projectVars bool
 	// projectVarsStart is project-vars-start-v1 negotiated.
 	projectVarsStart bool
+	// projectVarsVM is project-vars-vm-v1 negotiated.
+	projectVarsVM bool
 	// projectWork is project-work-v1 negotiated by a machine whose terminal control merges work (ProjectWork).
 	projectWork bool
 	// reconcilePartial is reconcile-partial-v1 negotiated.
@@ -1403,6 +1405,7 @@ func negotiateFeatures(cfg *AgentConfig, advertised string) {
 	cfg.vmLimits = terminalproto.SupportsVMLimits(advertised)
 	cfg.projectVars = terminalproto.SupportsProjectVars(advertised)
 	cfg.projectVarsStart = terminalproto.ParseFeatures(advertised).Has(terminalproto.ProjectVarsStartFeature)
+	cfg.projectVarsVM = terminalproto.ParseFeatures(advertised).Has(terminalproto.ProjectVarsVMFeature)
 	cfg.projectWork = cfg.ProjectWork && terminalproto.SupportsProjectWork(advertised)
 	cfg.reconcilePartial = terminalproto.ParseFeatures(advertised).Has(terminalproto.ReconcilePartialFeature)
 }
@@ -1687,6 +1690,9 @@ func terminalFeatures(cfg AgentConfig) string {
 	}
 	if cfg.projectVarsStart {
 		features = append(features, terminalproto.ProjectVarsStartFeature)
+	}
+	if cfg.projectVarsVM {
+		features = append(features, terminalproto.ProjectVarsVMFeature)
 	}
 	if cfg.projectWork {
 		features = append(features, terminalproto.ProjectWorkFeature)
@@ -2007,6 +2013,7 @@ func capabilitiesFor(cfg AgentConfig, enabled bool, readiness terminalproto.Read
 		// Kept on the machine for its sessions, so it follows terminal access, with or without VMs.
 		ProjectVars:      cfg.projectVars && control && enabled,
 		ProjectVarsStart: cfg.projectVarsStart && control && enabled,
+		ProjectVarsVM:    cfg.projectVarsVM && control && enabled,
 		// A merge changes a folder as a terminal could, so it follows terminal access, not VMs being on.
 		ProjectWork:     cfg.projectWork && control && enabled,
 		TerminalControl: cfg.TerminalSession != nil,

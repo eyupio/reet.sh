@@ -335,6 +335,9 @@ type Capabilities struct {
 	// ProjectVarsStart is sent only when project-vars-start-v1 was negotiated, where ProjectVars is: the machine gives a
 	// start the variables that it names (Create.VarNames).
 	ProjectVarsStart bool `json:"projectVarsStart,omitempty"`
+	// ProjectVarsVM is sent only when project-vars-vm-v1 was negotiated, where ProjectVars is: the machine gives a VM the
+	// variables that it is asked for with (VMMake.VarNames), and says whether it booted it. VMs need not be on.
+	ProjectVarsVM bool `json:"projectVarsVm,omitempty"`
 	// ProjectWork is sent only when project-work-v1 was negotiated: the machine can merge or discard work that
 	// landed beside a folder.
 	ProjectWork     bool      `json:"projectWork,omitempty"`
@@ -494,6 +497,9 @@ func (c Capabilities) Validate() error {
 	}
 	if c.ProjectVarsStart {
 		features = append(features, ProjectVarsStartFeature)
+	}
+	if c.ProjectVarsVM {
+		features = append(features, ProjectVarsVMFeature)
 	}
 	if c.SoftwareMirrorFirst {
 		features = append(features, SoftwareMirrorFirstFeature)
@@ -673,6 +679,9 @@ func (c Capabilities) ValidateFor(features string) error {
 		return ErrInvalid
 	}
 	if c.ProjectVarsStart && !ParseFeatures(features).Has(ProjectVarsStartFeature) {
+		return ErrInvalid
+	}
+	if c.ProjectVarsVM && !ParseFeatures(features).Has(ProjectVarsVMFeature) {
 		return ErrInvalid
 	}
 	if c.ProjectWork && !SupportsProjectWork(features) {

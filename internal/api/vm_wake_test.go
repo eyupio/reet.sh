@@ -196,7 +196,7 @@ func TestTwoWakesOfOneKeptVMStartItOnce(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			if sentence := f.srv.s.wakeKeptVM(t.Context(), f.uid, vm.ID); sentence != "" {
+			if _, sentence := f.srv.s.wakeKeptVM(t.Context(), f.uid, vm.ID); sentence != "" {
 				t.Error(sentence)
 			}
 		}()

@@ -293,6 +293,9 @@ for a key with a `Project`.
 
 ### Task 11: The controller names the VM's project
 
+The VM's fields go under a feature of their own, `project-vars-vm-v1`, and not `project-vars-start-v1`, which was released
+with part 2. It also has the host say whether it booted the VM (`VMMakeResult.Booted`), without which `heldBy` never ends.
+
 **Files:** Modify `internal/api/folder_projects_vm.go`, `sync_control.go` (`startKeptVM`), the Factory path in
 `internal/gaffer/outcome_vm.go` if it does not go through these. Tests beside each.
 

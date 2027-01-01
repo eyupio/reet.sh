@@ -117,7 +117,7 @@ func TestAVariableSavedBeforeItsNameWasRefusedStopsTheStart(t *testing.T) {
 		t.Fatal(err)
 	}
 	for what, err := range map[string]error{
-		"the check": CheckProjectVars(store, project, "CODEX_API_KEY,TOKEN"),
+		"the check": CheckProjectVars(t.Context(), store, project, "CODEX_API_KEY,TOKEN"),
 		"the start": RunWithHandedEnv([]string{"--project", project, "--vars", "CODEX_API_KEY,TOKEN", "--store", store.Dir, "--", "/nonexistent/program"}),
 	} {
 		var refused ProjectVarsError
@@ -125,7 +125,7 @@ func TestAVariableSavedBeforeItsNameWasRefusedStopsTheStart(t *testing.T) {
 			t.Errorf("%s: %v", what, err)
 		}
 	}
-	if err := CheckProjectVars(store, project, "TOKEN"); err != nil {
+	if err := CheckProjectVars(t.Context(), store, project, "TOKEN"); err != nil {
 		t.Error("one that is not given stops nothing:", err)
 	}
 }

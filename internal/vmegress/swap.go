@@ -2,6 +2,7 @@ package vmegress
 
 import (
 	"encoding/base64"
+	"encoding/hex"
 	"net"
 	"net/http"
 	"net/url"
@@ -227,16 +228,139 @@ func Swap(req *http.Request, host string, keys []Key) (swapped []Key, refusal st
 	return swapped, ""
 }
 
-// Unswap puts the fake back in place of the real value in response headers.
+// Unswap puts the fake back in place of the real value in response headers, in each form that a site is likely to show
+// it in: as it is, percent-escaped by the usual rules, also more than once, or in base64, escaped or not. The base64 of a
+// value that was escaped first is not looked for.
 func Unswap(h http.Header, swapped []Key) {
 	for _, vals := range h {
 		for i, v := range vals {
 			for _, k := range swapped {
 				if k.Real != "" {
-					v = strings.ReplaceAll(v, k.Real, k.Fake)
+					v = unswapIn(v, k)
 				}
 			}
 			vals[i] = v
 		}
 	}
+}
+
+func unswapIn(v string, k Key) string {
+	v = strings.ReplaceAll(v, k.Real, k.Fake)
+	real, _, _ := unescapeAll(k.Real) // a value may itself look escaped
+	v = replaceEscaped(v, real, real != k.Real, func(text string, i int) (int, int, string) { return i, i + len(real), k.Fake })
+	for _, enc := range []*base64.Encoding{base64.RawStdEncoding, base64.RawURLEncoding} {
+		for before := range 3 {
+			// What the value alone decides of its base64, with that many bytes before it in a group of three.
+			lead := []int{0, 2, 3}[before]
+			core := enc.EncodeToString(append(make([]byte, before), k.Real...))[lead : (before+len(k.Real))*8/6]
+			// Where a token ends that was read and had no value to put the fake for, by where in a group of four its reading
+			// began, as the value may still stand at another: so each is read at most four times, however often it has core.
+			var read [4]int
+			v = replaceEscaped(v, core, false, func(text string, i int) (int, int, string) {
+				start, end := max(0, i-lead), i+len(core)
+				if i < read[start%4] {
+					return i, end, ""
+				}
+				for end < len(text) && isBase64Byte(text[end]) && text[end] != '=' {
+					end++
+				}
+				if (end-start)%4 == 1 {
+					end--
+				}
+				// The value's own part is often the same in both alphabets, so the whole token says which it is in.
+				whole := start
+				for whole > 0 && isBase64Byte(text[whole-1]) && text[whole-1] != '=' {
+					whole--
+				}
+				alphabets := []*base64.Encoding{base64.RawStdEncoding, base64.RawURLEncoding}
+				if strings.ContainsAny(text[whole:end], "-_") {
+					slices.Reverse(alphabets)
+				}
+				for _, enc := range alphabets {
+					raw, err := enc.DecodeString(text[start:end])
+					if err != nil || !strings.Contains(string(raw), k.Real) {
+						continue
+					}
+					fake := enc.EncodeToString([]byte(strings.ReplaceAll(string(raw), k.Real, k.Fake)))
+					if strings.HasPrefix(text[end:], "=") || (end-start)%4 == 0 { // one that needed none is taken for one that would have it
+						end += len(text[end:]) - len(strings.TrimLeft(text[end:], "="))
+						fake += strings.Repeat("=", (4-len(fake)%4)%4)
+					}
+					return start, end, fake
+				}
+				read[start%4] = end
+				return i, i + len(core), "" // no whole token, and still most of the value
+			})
+		}
+	}
+	return v
+}
+
+// replaceEscaped puts what by gives in place of each want that v holds once nothing in it is escaped, and escapes that as
+// often as what it replaces was. by is given that text and where want is in it, and gives which part to replace.
+func replaceEscaped(v, want string, escaped bool, by func(text string, i int) (from, to int, with string)) string {
+	text, at, depths := unescapeAll(v)
+	if !strings.Contains(text, want) {
+		return v
+	}
+	orig := func(i int) int {
+		if at == nil {
+			return i
+		}
+		return at[i]
+	}
+	var b strings.Builder
+	done := 0
+	for {
+		i := strings.Index(text[done:], want)
+		if i < 0 {
+			break
+		}
+		from, to, with := by(text, done+i)
+		from = max(from, done)
+		times := 0
+		if depths != nil {
+			times = slices.Max(append(depths[from:to:to], 0))
+		}
+		if escaped {
+			times--
+		}
+		for range min(times, 8) { // each makes it longer, and a guest may ask for thousands
+			with = url.QueryEscape(with)
+		}
+		b.WriteString(v[orig(done):orig(from)] + with)
+		done = to
+	}
+	return b.String() + v[orig(done):]
+}
+
+// unescapeAll undoes s's percent-escapes, however many times it was escaped: %2B, %252B and %25252b are each a +. at is
+// where in s each byte of text began, with s's length last, and depths how many times each was escaped. Both are nil where
+// s has no percent sign.
+func unescapeAll(s string) (text string, at, depths []int) {
+	if !strings.Contains(s, "%") {
+		return s, nil, nil
+	}
+	b := make([]byte, 0, len(s))
+	at, depths = make([]int, 0, len(s)+1), make([]int, 0, len(s))
+	for i := 0; i < len(s); {
+		at = append(at, i)
+		if s[i] != '%' {
+			b, depths = append(b, s[i]), append(depths, 0)
+			i++
+			continue
+		}
+		j, times := i+1, 1
+		for strings.HasPrefix(s[j:], "25") {
+			j, times = j+2, times+1
+		}
+		var c [1]byte
+		if n, err := hex.Decode(c[:], []byte(s[j:min(j+2, len(s))])); err != nil || n == 0 {
+			c[0], times = '%', times-1 // the last 25 was a % of its own, or there is no escape
+		} else {
+			j += 2
+		}
+		b, depths, i = append(b, c[0]), append(depths, times), j
+	}
+	return string(b), append(at, len(s)), depths
 }

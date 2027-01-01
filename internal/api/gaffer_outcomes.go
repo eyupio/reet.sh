@@ -1191,7 +1191,7 @@ func (o outcomeStarter) StartOutcomeSession(ctx context.Context, uid int64, in g
 	create = plan.Create
 	// A stage in a VM that was shut down with its work starts the VM again first; nothing is sent until it is back.
 	if !s.terminalCreateRecorded(uid, in.AgentID, in.RequestID) {
-		if asleep := s.wakeKeptVM(ctx, uid, in.AgentID); asleep != "" {
+		if _, asleep := s.wakeKeptVM(ctx, uid, in.AgentID); asleep != "" {
 			return "", "", errors.New(asleep + " No session was started.")
 		}
 	}

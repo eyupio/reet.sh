@@ -217,7 +217,7 @@ var startedAgain = map[string]func(t *testing.T, f *browseAPI, vm store.SyncAgen
 		}
 	},
 	"for a session": func(t *testing.T, f *browseAPI, vm store.SyncAgent) {
-		if sentence := f.srv.s.wakeKeptVM(t.Context(), f.uid, vm.ID); sentence != "" {
+		if _, sentence := f.srv.s.wakeKeptVM(t.Context(), f.uid, vm.ID); sentence != "" {
 			t.Fatal(sentence)
 		}
 	},

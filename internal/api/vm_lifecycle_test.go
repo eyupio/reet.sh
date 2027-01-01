@@ -29,7 +29,7 @@ func TestAVMWhoseWorkCameBackIsNotStartedAgain(t *testing.T) {
 	if code, out := f.control(t, vm.ID, "start"); code != http.StatusConflict || out["error"] != want {
 		t.Fatal(code, out)
 	}
-	if why := f.srv.s.wakeKeptVM(t.Context(), f.uid, vm.ID); why != want {
+	if _, why := f.srv.s.wakeKeptVM(t.Context(), f.uid, vm.ID); why != want {
 		t.Fatalf("a session on it: %q", why)
 	}
 	if sent := f.vmMakesSent(); len(sent) != 0 {

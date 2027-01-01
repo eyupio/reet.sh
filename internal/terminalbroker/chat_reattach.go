@@ -230,7 +230,7 @@ func (b *Broker) reattachChat(ctx context.Context, uid int64, session string, tr
 	changed, err := reattachAck(reply)
 	if err != nil {
 		if r, ok := reply.Body.(*terminalproto.Result); ok {
-			if why := b.varsRefusal(uid, in.Vars, r.Code, r.Detail); why != nil {
+			if why := b.varsRefusal(uid, s.AgentID, in.Vars, r.Code, r.Detail); why != nil {
 				return why
 			}
 		}

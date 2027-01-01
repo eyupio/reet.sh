@@ -79,7 +79,7 @@ func (f *launchAPI) fails(t *testing.T, id, code string) startView {
 func (f *launchAPI) neverHears(t *testing.T, id string) startView {
 	t.Helper()
 	got := f.fails(t, id, "machine_unavailable")
-	if !got.Uncertain || got.Sentence != "reet lost touch with that machine and does not know what became of the session. Try again finds out." {
+	if !got.Uncertain || got.Sentence != "That machine did not say in time what became of the session, so reet does not know whether it runs. Try again finds out." {
 		t.Fatalf("the start: %+v", got)
 	}
 	return got
@@ -742,14 +742,8 @@ func TestTryAgainIsNotStartedWhileItsSessionIsStarting(t *testing.T) {
 		if err := p.Receive(terminalproto.Message{Version: terminalproto.Version, Generation: p.Generation, RequestID: create, SessionID: sessions[0].ID, Body: &terminalproto.Result{Code: terminalproto.LaunchFailed}}); err != nil {
 			t.Fatal(err)
 		}
-		// The broker keeps no late refusal. That the agent is not there is what the machine says when it is asked next.
-		got := b.startEnds(t, id)
-		if got.Uncertain {
-			b.neverHears(t, id)
-			id = b.triedAgain(t, id, "")
-			got = b.fails(t, id, "")
-		}
-		if got.Uncertain || got.Sentence != sentenceSessionOver || len(f.createsSent()) != 1 {
+		// Its reason is kept, for whoever asks what became of it.
+		if got := b.fails(t, id, "folder_unavailable"); got.Uncertain || len(f.createsSent()) != 1 {
 			t.Fatalf("the start: %+v, asked for %+v", got, f.createsSent())
 		}
 		b.starts(t, b.triedAgain(t, id, ""), vm.ID)

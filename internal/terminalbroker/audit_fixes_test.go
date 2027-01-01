@@ -184,6 +184,44 @@ func TestLateCreateRefusalLetsReconcileSettleTheRow(t *testing.T) {
 	}
 }
 
+// A VM may still be taking its project's variables when a session in it is asked for, for longer than the call lasts. The
+// row settles by the late answer alone, and a request made again starts no second one and is told why.
+func TestACreateRefusedAfterItsCallGaveUpSettlesAndSaysWhy(t *testing.T) {
+	b, p, uid, agent, creates := slowMachineFixture(t, true, func() bool { return true })
+	old := callTimeout
+	callTimeout = 100 * time.Millisecond
+	defer func() { callTimeout = old }()
+	request, in := ID(), terminalproto.Create{Title: "Build", Cols: 80, Rows: 24}
+	s, started, err := b.CreateSession(t.Context(), uid, agent, request, in)
+	if started || !Unheard(err) || s.State != terminalproto.Creating {
+		t.Fatal(s.State, started, err)
+	}
+	callTimeout = old
+	sent := <-creates
+	const why = "reet could not give this session its project's variables. The machine that hosts this microVM did not hand it any when it started. Stop the microVM and then start it on Machines in reet, which offers that after about five minutes."
+	again := make(chan error, 1)
+	go func() {
+		_, _, err := b.CreateSession(t.Context(), uid, agent, request, in)
+		again <- err
+	}()
+	if err := p.Receive(answer(t, sent, terminalproto.Result{Code: terminalproto.ACPUnavailable, Detail: why})); err != nil {
+		t.Fatal(err)
+	}
+	if row, err := b.st.TerminalSessionFor(uid, s.ID); err != nil || row.State != terminalproto.Lost {
+		t.Errorf("the row is %v, %v", row.State, err)
+	}
+	var refused *ProjectVarsError
+	if err := <-again; !errors.As(err, &refused) || refused.Sentence != why {
+		t.Errorf("asked again meanwhile: %v", err)
+	}
+	if _, _, err := b.CreateSession(t.Context(), uid, agent, request, in); !errors.As(err, &refused) || refused.Sentence != why {
+		t.Errorf("asked again since: %v", err)
+	}
+	if len(creates) != 0 {
+		t.Error("the machine was asked for a second one")
+	}
+}
+
 func TestFailedSynchronizeKeepsAReadyPeerReady(t *testing.T) {
 	answers := true
 	var mu sync.Mutex

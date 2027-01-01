@@ -128,3 +128,45 @@ func Keep(real, kept string) (string, error) {
 	}
 	return kept, nil
 }
+
+// publicTags are starts that say only what kind of token follows, which some tools look for.
+var publicTags = []string{"ghp_", "gho_", "ghu_", "ghs_", "ghr_", "github_pat_", "glpat-", "sk-", "sk-ant-", "sk-ant-api03-", "sk-ant-oat01-",
+	"sk-proj-", "sk-svcacct-", "sk_live_", "sk_test_", "pk_live_", "pk_test_", "rk_live_", "rk_test_", "whsec_", "xoxb-", "xoxp-", "xapp-",
+	"npm_", "pypi-", "hf_", "shpat_", "shpss_", "SG."}
+
+// KeepVariable is Keep for a project's variable, which may be a phrase that a person made up. Its stand-in shows a public
+// tag, the length, and whether the rest is all hexadecimal: none of its words, nor where it has a - or a dot.
+func KeepVariable(real, kept string) (string, error) {
+	if strings.ContainsFunc(real, func(r rune) bool { return r <= ' ' || r > '~' }) {
+		return "", errors.New("the value uses characters no key has")
+	}
+	tag := publicTag(real)
+	shape := strings.Map(func(r rune) rune {
+		if strings.ContainsRune(alnum, r) {
+			return r
+		}
+		return 'x'
+	}, real[len(tag):])
+	for {
+		// shape has no tag of its own, and is of one alphabet.
+		rest, err := Fake(shape)
+		if err != nil {
+			return "", err
+		}
+		if kept != "" && kept != real && !copiesAWindow(real, kept[len(publicTag(kept)):]) {
+			return kept, nil
+		}
+		if !copiesAWindow(real, rest) {
+			return tag + rest, nil
+		}
+	}
+}
+
+func publicTag(s string) (tag string) {
+	for _, t := range publicTags {
+		if strings.HasPrefix(s, t) && len(t) > len(tag) {
+			tag = t
+		}
+	}
+	return tag
+}

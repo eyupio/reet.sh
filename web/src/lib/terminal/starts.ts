@@ -87,7 +87,7 @@ export function stepText(start: SessionStart, step: StartStep, project?: string)
 export function startHeading(start: SessionStart): string {
   switch (start.state) {
     case 'stopping': return 'Stopping…'
-    case 'failed': return start.uncertain ? `reet lost touch with ${start.machine.host}` : `${capital(start)} did not start`
+    case 'failed': return start.uncertain ? `reet does not know whether ${tool(start)} started` : `${capital(start)} did not start`
     case 'stopped': return `Stopped before ${tool(start)} started`
     case 'started': return readyLine(start)
     default: return `Getting ${tool(start)} ready`

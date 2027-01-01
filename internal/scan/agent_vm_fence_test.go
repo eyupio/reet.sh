@@ -429,7 +429,7 @@ func TestAFencedStartHandsFakesAndTheAuthority(t *testing.T) {
 	}
 	vmOK(t, config, "fence", "on")
 	vmOK(t, config, "start", "a")
-	if r := makeVM(t, t.Context(), config, "b"); r != (terminalproto.VMMakeResult{}) {
+	if r := makeVM(t, t.Context(), config, "b"); r != (terminalproto.VMMakeResult{Booted: true}) {
 		t.Fatalf("the controller's start: %+v", r)
 	}
 	if vms, _ := h.List(); len(vms) != 2 || !vms[0].Fenced || !vms[0].Running || !vms[1].Fenced || !vms[1].Running {

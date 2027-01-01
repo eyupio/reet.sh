@@ -310,6 +310,9 @@ func (s *Store) BeginRemoteConnectionFor(uid int64, agentID, instanceID string, 
 				}
 			}
 		}
+		if err := vmConnectedTx(tx, uid, agentID); err != nil {
+			return err
+		}
 		c = RemoteAgentCapabilities{agentID, generation + 1, instanceID, caps, now()}
 		raw, _ := json.Marshal(caps)
 		_, err = tx.Exec(`INSERT INTO remote_agent_capabilities(agent_id,user_id,generation,instance_id,capabilities,observed_at) VALUES(?,?,?,?,?,?) ON CONFLICT(agent_id) DO UPDATE SET generation=excluded.generation,instance_id=excluded.instance_id,capabilities=excluded.capabilities,observed_at=excluded.observed_at`, agentID, uid, c.Generation, instanceID, string(raw), c.ObservedAt)

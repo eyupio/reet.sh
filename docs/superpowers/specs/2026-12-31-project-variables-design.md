@@ -147,8 +147,13 @@ variables it lists as live there, in two new fields (`vars` and `varNames`) sent
 `project-vars-start-v1`, was agreed. A machine that did not agree it is refused such a start before anything is sent;
 saving, listing and removing need only `project-vars-v1`. The machine reads the values itself. Where it has no value for
 one of the names it refuses the start before anything is made, and names the first; one that it holds and was not told of
-is never given. The message that makes or starts a VM has the same two (`project` and `varNames`), and so have the
-messages that switch a session between its chat and its terminal and that reconnect a chat (`vars` and `varNames`).
+is never given. The messages that switch a session between its chat and its terminal and that reconnect a chat have the
+same two.
+
+The message that makes or starts a VM has them as well (`project` and `varNames`), under a third feature,
+`project-vars-vm-v1`, as a machine that gives them to sessions may be from before it could give them to a VM. Such a
+machine is refused before it is asked, with "Update it". Under the same feature the machine says in its answer whether it
+booted the VM for that request (`booted`): never for a VM that ran already, nor for one that failed.
 
 A start that waited for the project's variables to be saved or removed works out both again afterwards.
 
@@ -164,9 +169,19 @@ that forbids and wrong for one that hands out secrets.
 - **In a VM:** every session in a VM made from the project, by the project's id as recorded when it was made. A VM made
   by typing a repository's name gets the variables of the one project of that repository on the machine, and none when
   more than one matches. A repository cloned into the VM later brings none. A VM the owner starts by hand with
-  `reet agent vm start` gets none, unless it is a kept VM that reet made from a project. Until part 3 of the order of work,
-  no VM can be given any, so reet refuses instead, and says why: to make or wake a VM for a project with variables, and to
-  start a session, or start one again, in a VM that already runs.
+  `reet agent vm start` gets none, unless it is a kept VM that reet made from a project. That one gets the names it
+  was last given, with their values as they are now. Where one has gone it is not started, and the reason says to start it
+  on Machines. A VM whose record names no project, as it had no variables when the VM was last started, gets none by hand
+  until reet has started it once.
+- **In a VM that already runs** a session is asked for with the names that are listed now, and the VM's own reet refuses it
+  where one of them was not handed to the VM, with its name and what to do: stop the VM and then start it on
+  Machines in reet, as a start by hand gives only the names last asked for. Only the VM
+  knows, whichever side was restarted since and whoever started the VM. One that was replaced or removed since refuses
+  nothing. A repository's VM that may still hold another project's variables starts no session for the one that is the
+  repository's now, whether or not that has any. It does once its host has booted it since. The host boots it for no other
+  project's variables, so where the new project has some the person starts in a new microVM, and where it has none they can
+  stop this one and start it on Machines. Machines offers that once the VM has not answered for about five minutes, as the
+  refusals say. A VM is not made or woken before the machine has deleted what was removed, and a failure of that refuses.
 - **Every way of starting counts:** a chat, an agent in its own terminal, a plain terminal, a desk's shell, a queued
   task, Factory and Gaffer's sessions, a chat brought back after a restart, and a switch between a chat and its terminal.
   Each reads the values as they are then.
@@ -214,19 +229,42 @@ agent would not see it. The project's value replaces one already in the environm
 name that is set). Where reet cannot find its own program to wrap with, the start is refused; `handedArgv` today goes on
 without.
 
-**In a VM.** The make and start-again messages carry the project's id and names. The host records it with the VM and, at each start,
+**In a VM.** The make and start-again messages carry the project's id and names. The host records them with the VM and, at each start,
 adds the project's variables to what the VM is handed. A name the project and the machine both set takes the project's
 value. The hand-over also carries the names that came from the project, under one of reet's own reserved names
 (`REET_...`), which sessions never see. A plain terminal in the VM is given those names and no machine sign-in, so today's
 rule for sign-ins stands. A guest from an older template would give the names to agents and say nothing of terminals, so
-the host records which reet each VM's disk was made with. It refuses to start one too old, and says to make the template
-again (`reet agent vm prepare`).
+`reet agent vm prepare` records which template file it made with a reet that knows them, and every disk made from that file
+is marked. Another file put in its place gives no mark. The host refuses variables to a disk without the mark, and says to
+make the template again. A VM recorded for one project is not started for another.
+
+The record says that the variables were handed over only once the guest has said that it has them. Asked to start a VM that
+already runs, the host refuses, and names the first variable asked for that is not on record as handed over: the VM may run
+for another project or for none, have fewer, or still be starting.
+
+The host also tells the guest as it boots that variables are coming, without a name or a value: such a VM has one more
+virtio port (`reet.2`). While the guest has the port and not the variables, a session waits for as long as the guest's unit
+is still taking them, and is then refused, with what to do. A VM without the port waits for nothing new. Only root in the
+guest could hide the port or make one up. That changes its own VM's sessions only, which are refused or start without the
+variables, and gives it no value.
+
+The values sit where the VM's sign-ins do: in the memory of the host's reet while it starts the VM, on the VM's private
+channel, and in a file in the guest's memory (`/run/reet`), which each start replaces whole. The host reads them last, once a
+copied folder is packed and only the boot is left. Neither the VM's record on the
+host nor its disk is given one. A VM started by hand that does not take its variables is shut down again.
 
 **In a fenced VM.** A variable with routes becomes a key with a stand-in and those routes in that VM's proxy only. Its
-hosts are allowed for that VM. A **Real value** variable is handed as it is. A value too short or plain to stand in for is
-refused when it is saved, not at the start. A route here must be a full host name: no IP address, no `*`, no
-`localhost` and no single-label name. At most 4 per variable. **(my call)** A name that resolves to a private address is
-refused when it is dialled, as now. `--project-cap` is not used: it is for hosts with no key, and nothing enforces it yet.
+hosts are allowed for that VM. A **Real value** variable is handed as it is. A value too short or plain to stand in for
+is refused when it is saved, not at the start. A route here must be a full host name: no IP address, no `*`, no
+`localhost` and no single-label name. The start checks both again, and refuses by name a variable that has neither sites
+nor **Real value**, or a stand-in for which cannot be made. A stand-in is random and is another in each VM. It keeps no
+word of the value, which may be a phrase that a person made up. What it shows is a public tag that some tools look for,
+where the value begins with one of a short list (`ghp_`, `sk-ant-`: `publicTags` in `internal/vmegress/fake.go`), the
+value's length, and whether the rest is all hexadecimal. A project's variable takes the place of a machine sign-in of
+its name, whose key that VM's proxy is then not given. At most 4 per variable. **(my call)** A name that resolves to a
+private address is refused when it is dialled, as now. A site that is the controller, or one of its relays, is passed
+through unread before keys are looked at, so its stand-in goes out unchanged and nothing says why. The guide says so. `--project-cap` is not used: it is for hosts with no key, and
+nothing enforces it yet.
 
 **In an unfenced VM** every variable is the real value and routes limit nothing. The page says so beside each variable
 when the machine's VMs are not fenced.
@@ -238,16 +276,56 @@ a new channel into the guest, so this design does not. **(my call)**
 | --- | --- | --- |
 | On the machine | New sessions get it | Gone for new sessions; a running one keeps it until it ends |
 | Fenced VM, only these sites | Used from the next request | Requests that carry it are refused at once |
+| Fenced VM, only these sites, saved without an id by a reet from before a microVM was given variables | It gets an id, so requests from a VM that runs are refused until its next start | Requests that carry it are refused at once |
 | Fenced VM, real value | At the VM's next start | Stays in the VM until it stops |
 | Unfenced VM | At the VM's next start | Stays in the VM until it stops |
 
-A new variable reaches a VM at its next start. After any change the page lists the running microVMs and sessions that
-still hold the old value, so the person can end them. When a token has leaked, the page says to revoke it at its own
+A new variable reaches a VM at its next start. After any change the page lists the microVMs and sessions that
+may still hold the old value, so the person can end them. For a VM the controller records the names it asked for, from
+just before it asks, with when each variable was set. Only the VM's host changes that record: nothing that the VM says
+takes it off the list. The host does so with its word on one of two things:
+
+- **It booted the VM** for the controller's request: the VM was not running, and has been handed all that was asked for.
+  What was asked for before then goes. The request itself stays and is compared as before, so a value replaced between the
+  request and the boot lists the VM, as the host may have given either. A request made meanwhile stays too. Each has its
+  own place in the order, also in one millisecond.
+- **It shut the VM down.** The VM is off the list until it connects or is asked for again. One that somebody then starts by
+  hand gets the values of that moment, so from the shutdown on it is held to those. reet hears of such a start only by the
+  VM's own connection: a VM that was started by hand and stays silent is not listed.
+
+An answer that the VM runs, without the word that it was booted, changes nothing, as it may have run all along with the
+old values. A lost answer changes nothing either, nor does one that a start failed: the VM may have started and stayed.
+What a VM that never enrolled was asked for is forgotten after an hour, once its host is connected: a host removes what it
+did not finish making, also as its reet starts.
+Doubt lists a VM without need rather than misses one, until reet has started it again: also one that is away and not
+known to be shut down, one stopped by hand, and one that is fenced and holds only a stand-in, which the controller does
+not know. A session in a VM is not listed beside it. When a token has leaked, the page says to revoke it at its own
 service: removing it here is not enough.
 
-The second row needs a change to the proxy. Today, when a key is gone or its routes changed, `Proxy.resolve`
-(`internal/vmegress/live.go`) goes on sending the value it started with. For a project's variable it must refuse instead,
-or a value removed or narrowed would still go to its old hosts.
+For the second row the VM's proxy is given a variable's name, sites and stand-in, and no value. It reads the value from
+the machine's own file for each request that carries the stand-in, and holds it in memory while it sends that request. A
+sign-in whose settings cannot be read goes on with the value it started with. A variable does not: the request is
+refused, and nothing reaches the site, unless the file is private, whole and of a form this reet knows, and has under
+that project and name the same variable for the same sites. Each variable has a random id in the file, which stays when
+it is replaced, so one that is removed and added again is a new one, and reaches a VM at its next start.
+
+What a removal or a change of sites stops, on a connection that is already open too (kept alive, HTTP/2 or a tunnel):
+
+- The next request, and one that is waiting for its body or would be sent again after a refusal.
+- A body that is still being sent, within a quarter of a second, as the file is not read for each piece. It never finishes,
+  with one exception: over HTTP/2, the last piece of a long body whose length was given can still go out within that time.
+  The site has had the sign-in and what came before.
+
+What it does not stop: a request that is already on its way, an answer that is still coming, a
+WebSocket that is already open, as the value went only when it was opened, and other traffic to the variable's sites, which
+stay allowed for that VM until it stops. A request without a body is last checked before the site is dialled and the TLS
+handshake made, which can take up to 20 seconds. A cookie or token that the site gave in exchange for the value goes on
+working: only the site can end it.
+
+A site that sends the value back in a header has it replaced by the stand-in, as for sign-ins: as it is, percent-escaped by
+the usual rules or in base64. A header that has it in another encoding, which the base64 of an escaped value is too, and any
+body, is not changed, so the guest reads it there. A `TRACE` or `TRACK` request that carries a stand-in is refused, as its
+answer is the request.
 
 ## Keeping values out of what the controller stores
 
@@ -285,6 +363,11 @@ printed.
   conversation and folder, the last 500). One leaves the record before anything that could reach it is given variables: the
   session or conversation itself, or a terminal in its folder. Where the machine can neither write the record nor delete it,
   what would be given variables is not started, and the reason says what to check. What is not in the record is unknown.
+- A chat in a VM hides the values the VM was handed, by the same rules. The VM keeps no variable of its own, so its reet
+  notes that some were given (an empty `project-variables` folder) before it gives the first. From then on what it does not
+  know is left out there too, also after the VM is started again.
+- In a fenced VM that is the stand-in, which is hidden in the same way. The guest does not know the real value, so it cannot
+  hide one that a site shows it in an answer's body and the agent then repeats.
 - What cannot be cleaned is left out, and the chat says so.
 
 ## What the person sees
@@ -322,7 +405,9 @@ These go in `SECURITY.md` and, in plain words, beside the feature.
   enrolled with it, so this is written down, not prevented.
 - **Use of a value where it is allowed.** An agent can do whatever the token can do on the sites it is routed to. A
   read-only token is the limit that matters.
-- **Data sent out through an allowed site**, or a site that repeats a sign-in back in its answer.
+- **Data sent out through an allowed site.**
+- **A site that shows the value in the body of its answer** gives it to the agent, in a fenced VM too, and so perhaps to the
+  chat that is stored on the controller. The VM does not know the value, so it cannot hide it.
 - **A backup of the machine's own disk** holds the values.
 - **A value split across two messages** is only partly hidden in chat text: each message is read by itself.
 - **What an agent itself sends to reet**, with a reet connection or token that the person gave it, is not chat text and is
@@ -331,6 +416,8 @@ These go in `SECURITY.md` and, in plain words, beside the feature.
   earlier conversation is then left out of a chat, but an agent can still repeat a replaced value from it.
 - **A conversation opened in a terminal of another folder**, such as another worktree, or in **an old terminal that outlives a
   restart of reet**, also in the same folder. reet cannot tell that this terminal's variables may be in it.
+- **A microVM whose own reet was put back to an older one.** The host goes by the reet that the disk was made with. An older
+  reet in the guest gives the variables to agents and hides none of them in its chats.
 
 ## Tests that must exist
 

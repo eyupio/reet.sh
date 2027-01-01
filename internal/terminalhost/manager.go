@@ -322,6 +322,9 @@ func (m *Manager) Create(ctx context.Context, requestID, sessionID string, in te
 			}
 		}
 	}
+	// Here and not under a lock, as a VM that has only just started may still be taking them. An error is told below, once
+	// a request made again has had its answer.
+	handed, handedErr := HandedVars(ctx)
 	// A worktree is made (or, on a retry with a new request id, adopted) last
 	// before the intent is saved, and the agent starts in it. Until tmux has
 	// shown that no session was started, a worktree this call created is
@@ -394,10 +397,11 @@ func (m *Manager) Create(ctx context.Context, requestID, sessionID string, in te
 		return ManagedSession{}, ErrSessionCapacity
 	}
 	// Read here so that a refusal comes before anything is made; the program's wrapper reads them again.
-	if in.Vars != "" {
-		if err := CheckProjectVars(m.projectVars, in.Vars, in.VarNames); err != nil {
-			return ManagedSession{}, err
-		}
+	if handedErr != nil {
+		return ManagedSession{}, handedErr
+	}
+	if err := checkGivenVars(m.projectVars, handed, in.Vars, in.VarNames); err != nil {
+		return ManagedSession{}, err
 	}
 	// Resolve the agent and folder before any intent is saved: a refused launch
 	// (ErrLaunchUnavailable, reported as launch_failed) leaves no registry entry,
@@ -530,13 +534,11 @@ func (m *Manager) Create(ctx context.Context, requestID, sessionID string, in te
 			args = append(args, "-e", entry)
 		}
 	}
-	if in.Vars != "" && len(argv) == 0 {
+	if (in.Vars != "" || len(handed) > 0) && len(argv) == 0 {
 		argv = m.plainShellArgv()
 	}
-	if in.Tool != "" || in.Vars != "" {
-		if argv, err = wrappedArgv(argv, in.Vars, in.VarNames, m.projectVars); err != nil {
-			return s, err
-		}
+	if argv, err = wrappedArgv(argv, in.Tool == "", len(handed) > 0, in.Vars, in.VarNames, m.projectVars); err != nil {
+		return s, err
 	}
 	args = append(args, argv...)
 	for i := range args {

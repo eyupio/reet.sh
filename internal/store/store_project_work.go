@@ -73,6 +73,19 @@ func (s *Store) VMMade(uid int64, host, name string) error {
 	return err
 }
 
+// VMNeverMadeFor is VMMade for one that is gone, or never came to be: what it was asked to start with goes too. A VM that
+// has enrolled by now keeps that, as it may run.
+func (s *Store) VMNeverMadeFor(uid int64, host, name string) error {
+	return s.withTx(func(tx *sql.Tx) error {
+		if _, err := tx.Exec(`DELETE FROM vm_making WHERE user_id=? AND host=? AND name=?`, uid, host, name); err != nil {
+			return err
+		}
+		_, err := tx.Exec(`DELETE FROM vm_variables AS h WHERE h.user_id=?1 AND h.host=?2 AND h.vm=?3
+			AND NOT EXISTS(SELECT 1 FROM sync_agents a WHERE a.user_id=?1 AND a.parent_id=?2 AND a.gone_at=0 AND `+vmNameOfHost+`=?3)`, uid, host, name)
+		return err
+	})
+}
+
 // VMsMaking lists every account's, oldest first.
 func (s *Store) VMsMaking() ([]VMInMaking, error) {
 	rows, err := s.db.Query(`SELECT user_id,host,name,created_at FROM vm_making ORDER BY created_at`)

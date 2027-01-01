@@ -564,7 +564,7 @@ func bodyFeatureError(body terminalproto.Body, features terminalproto.FeatureSet
 			return terminalproto.ErrInvalid
 		}
 	case *terminalproto.VMMake:
-		if !has(terminalproto.VMMakeFeature) || b.Again && !has(terminalproto.VMAgainFeature) || b.Copy != nil && !has(terminalproto.VMCopyFeature) || b.Project != "" && !has(terminalproto.ProjectVarsStartFeature) {
+		if !has(terminalproto.VMMakeFeature) || b.Again && !has(terminalproto.VMAgainFeature) || b.Copy != nil && !has(terminalproto.VMCopyFeature) || b.Project != "" && !has(terminalproto.ProjectVarsVMFeature) {
 			return terminalproto.ErrInvalid
 		}
 	case *terminalproto.VMEnd:

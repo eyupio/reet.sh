@@ -163,7 +163,7 @@ func TestASessionWaitsWhileItsVMIsTakingItsSignIns(t *testing.T) {
 	asks := 0
 	start := func(limit time.Duration, answer func() bool) {
 		signInsAwaited, signInsWait, asks = new(sync.Once), limit, 0
-		signInsComing = func() bool { asks++; return answer() }
+		signInsComing = func() (bool, bool) { asks++; return answer(), true }
 	}
 	still, over := func() bool { return true }, func() bool { return false }
 

@@ -78,7 +78,7 @@ try {
     expect(await buttons(card)).toEqual(['Start, asking me first', 'Stop'])
 
     await see('uncertain')
-    await heading('reet lost touch with studio', '1 min 1 s')
+    await heading('reet does not know whether OpenCode started', '1 min 1 s')
     await expect(card).not.toContainText('Nothing was sent to it')
     expect(await buttons(card)).toEqual(['Try again', 'Sessions', 'Dismiss'])
     await expect(card.locator('.foot')).toHaveText('Your prompt and choices are kept for 24 hours, or until reet restarts.') // a session may be running in vm-42e0
@@ -688,7 +688,7 @@ try {
     await context.close()
   }
 
-  // One that reet lost touch with may have begun its session, which is under Sessions.
+  // One whose machine did not answer in time may have begun its session, which is under Sessions.
   {
     const { context, page, card } = await open({ width: 1440, sessions }, 'uncertain')
     await expect(pill(page)).toHaveText('Lost touch')

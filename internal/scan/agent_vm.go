@@ -79,6 +79,9 @@ type vmSettings struct {
 	TemplateFenceable bool `json:"templateFenceable,omitempty"`
 	// TemplateCopies is whether the template has reet-work.service, so a folder can be copied into a VM.
 	TemplateCopies bool `json:"templateCopies,omitempty"`
+	// TemplateVars is the template whose reet knows a project's variables (vmhost.StartOptions.VarsTemplate). It names the
+	// file, as another put there by hand may hold an older reet. An older reet that makes the template again drops it.
+	TemplateVars string `json:"templateVars,omitempty"`
 	// TemplateSetup is whether the template was made with a --setup script. reet keeps no copy of the script.
 	TemplateSetup bool `json:"templateSetup,omitempty"`
 	// TemplateImage is whether the template was made from an --image of the owner's own, which reet does not keep. Nil
@@ -498,10 +501,11 @@ func vmBring(ctx context.Context, config string, c agentConfig, h *vmhost.Host, 
 // hands it its sign-ins again: they were in its memory only. It makes no VM
 // and removes none. One that does not take its sign-ins is shut down again,
 // so that it is still what its controller calls it: kept.
-func vmAgain(ctx context.Context, config, version string, c agentConfig, h *vmhost.Host, name string) terminalproto.VMMakeResult {
+func vmAgain(ctx context.Context, config, version string, c agentConfig, h *vmhost.Host, req terminalproto.VMMake) terminalproto.VMMakeResult {
 	failed := func(format string, a ...any) terminalproto.VMMakeResult {
 		return terminalproto.VMMakeResult{Reason: terminalproto.VMMakeFailed, Detail: vmPlain(format, a...)}
 	}
+	name := req.Name
 	// A kept disk starts on the base it was made from, so no template is needed.
 	if missing := vmCheck(h, c, false); len(missing) > 0 {
 		return failed("This machine cannot host VMs now. %s", strings.Join(missing, " "))
@@ -516,6 +520,10 @@ func vmAgain(ctx context.Context, config, version string, c agentConfig, h *vmho
 			continue
 		}
 		if vm.Running {
+			// It keeps what it was handed until it stops. One that was handed none of this project's would say nothing.
+			if missing := vmVarNotGiven(h, req); missing != "" {
+				return failed("%s is already running and has not been given this project's variable %s. If it is still starting, try again in a minute. If not, stop it and then start it on Machines in reet, which offers that after about five minutes.", name, missing)
+			}
 			return terminalproto.VMMakeResult{}
 		}
 		kept = true
@@ -524,7 +532,7 @@ func vmAgain(ctx context.Context, config, version string, c agentConfig, h *vmho
 		return failed("This machine has no VM called %s.", name)
 	}
 	h.Refuse = vmRefuseLocked(config)
-	values, err := vmStart(ctx, config, version, c, h, name, false, vmhost.StartOptions{})
+	values, err := vmStart(ctx, config, version, c, h, name, false, vmhost.StartOptions{Project: req.Project, VarNames: req.VarNames})
 	if errors.Is(err, vmhost.ErrNotFenceable) {
 		return failed("%s", vmNotFenceable(name))
 	}
@@ -541,7 +549,22 @@ func vmAgain(ctx context.Context, config, version string, c agentConfig, h *vmho
 		}
 		return failed("%s started and did not take its sign-ins, so it was shut down again.", name)
 	}
-	return terminalproto.VMMakeResult{}
+	return terminalproto.VMMakeResult{Booted: true}
+}
+
+// vmVarNotGiven is the first variable req asks for that its VM, which runs, is not on record as having taken, or "".
+func vmVarNotGiven(h *vmhost.Host, req terminalproto.VMMake) string {
+	if req.VarNames == "" {
+		return ""
+	}
+	project, names, handed, err := h.VarsOf(req.Name)
+	given := strings.Split(names, ",")
+	for _, name := range strings.Split(req.VarNames, ",") {
+		if err != nil || !handed || project != req.Project || !slices.Contains(given, name) {
+			return name
+		}
+	}
+	return ""
 }
 
 // vmMake is a VM made because the controller asked: what reet agent vm start
@@ -566,7 +589,7 @@ func vmMake(config, version string) func(context.Context, terminalproto.VMMake) 
 			return failed("%v", err)
 		}
 		if again {
-			return vmAgain(ctx, config, version, c, h, name)
+			return vmAgain(ctx, config, version, c, h, req)
 		}
 		if missing := vmCheck(h, c, true); len(missing) > 0 {
 			return failed("This machine cannot host VMs yet. %s", strings.Join(missing, " "))
@@ -606,6 +629,7 @@ func vmMake(config, version string) func(context.Context, terminalproto.VMMake) 
 			marked = true
 			return nil
 		}
+		copied.Project, copied.VarNames = req.Project, req.VarNames
 		values, err := vmStart(ctx, config, version, c, h, name, false, copied)
 		if err != nil {
 			if marked {
@@ -637,7 +661,7 @@ func vmMake(config, version string) func(context.Context, terminalproto.VMMake) 
 			why = name + " enrolled and did not finish setting itself up."
 		case served.Enrolled && err == nil:
 			os.Remove(mark)
-			return terminalproto.VMMakeResult{}
+			return terminalproto.VMMakeResult{Booted: true}
 		case req.Copy != nil && ctx.Err() != nil:
 			// The window closed: packing, booting and unpacking the copy took it, whatever the guest got to.
 			why = vmTooSlow(*req.Copy)
@@ -1114,12 +1138,15 @@ func runVMTakeSignIns(args []string, out io.Writer) error {
 		// A chat on a model its OpenCode does not know is refused, and says so; the rest of the VM is as it should be.
 		fmt.Fprintf(out, "REET-VM: OpenCode was not given this machine's models: %v\n", err)
 	}
-	// These are for this step alone. What is known of a Claude sign-in stays: each session's start reads it.
+	// These are for this step alone. What is known of a Claude sign-in stays, and which are the project's variables: each
+	// session's start reads it.
 	maps.DeleteFunc(values, func(name, _ string) bool {
-		return strings.HasPrefix(name, "REET_") && !strings.HasPrefix(name, "REET_CLAUDE_")
+		return strings.HasPrefix(name, "REET_") && !strings.HasPrefix(name, "REET_CLAUDE_") && name != vmhost.ProjectVarsName
 	})
-	b, err := json.Marshal(values)
-	if err != nil {
+	var b bytes.Buffer
+	encode := json.NewEncoder(&b)
+	encode.SetEscapeHTML(false) // or values full of < and & would make a file too long for its reader, which passes it by
+	if err := encode.Encode(values); err != nil {
 		return err
 	}
 	if err := os.MkdirAll(filepath.Dir(*to), 0o755); err != nil {
@@ -1131,7 +1158,7 @@ func runVMTakeSignIns(args []string, out io.Writer) error {
 		return err
 	}
 	defer os.Remove(tmp.Name()) // gone already once it has been moved into place
-	_, err = tmp.Write(b)
+	_, err = tmp.Write(b.Bytes())
 	if err == nil {
 		err = tmp.Chown(uid, gid)
 	}
@@ -1945,8 +1972,8 @@ func runVMCommandPrepare(cmd *vmCommand, c agentConfig, h *vmhost.Host, path str
 		if s.VMs == nil {
 			s.VMs = &vmSettings{}
 		}
-		// It has the bridge and reet-work.service.
-		s.VMs.TemplateAgent, s.VMs.TemplateFenceable, s.VMs.TemplateCopies = "none", true, true
+		// It has the bridge and reet-work.service, and this reet.
+		s.VMs.TemplateAgent, s.VMs.TemplateFenceable, s.VMs.TemplateCopies, s.VMs.TemplateVars = "none", true, true, h.TemplateID()
 		s.VMs.TemplateSetup, s.VMs.TemplateImage, s.VMs.TemplateReet = cmd.set["setup"], new(cmd.set["image"]), reet
 		s.VMs.TemplateAgents = vmInOrder(agents)
 		if slices.Contains(agents, "claude") {
@@ -1988,7 +2015,16 @@ func runVMCommandStart(cmd *vmCommand, c agentConfig, h *vmhost.Host, path strin
 			made = made && vm.Name != name
 		}
 	}
-	values, err := vmStart(context.Background(), path, version, c, h, name, cmd.unfencedOnce, vmhost.StartOptions{})
+	// One that reet made for a project is that project's still, whoever starts it.
+	var o vmhost.StartOptions
+	var err error
+	if o.Project, o.VarNames, _, err = h.VarsOf(name); err != nil {
+		return err
+	}
+	values, err := vmStart(context.Background(), path, version, c, h, name, cmd.unfencedOnce, o)
+	if gone := (terminalhost.NoVarValue{}); errors.Is(err, errVMVars) && errors.As(err, &gone) {
+		return fmt.Errorf("%w If one was removed on purpose, start the VM again on Machines in reet.", err)
+	}
 	if errors.Is(err, vmhost.ErrNotFenceable) && !made {
 		return errors.New(vmNotFenceable(name))
 	}
@@ -2004,6 +2040,11 @@ func runVMCommandStart(cmd *vmCommand, c agentConfig, h *vmhost.Host, path strin
 		fmt.Fprintf(out, "Started %s.\n", name)
 	}
 	names, _ := c.VMs.signIns()
+	if o.VarNames != "" {
+		names = append(names, strings.Split(o.VarNames, ",")...)
+		sort.Strings(names)
+		names = slices.Compact(names)
+	}
 	if _, ok := values[claudeLoginName]; ok && !slices.Contains(names, claudeLoginName) {
 		names = append(names, claudeLoginName)
 	}
@@ -2018,6 +2059,13 @@ func runVMCommandStart(cmd *vmCommand, c agentConfig, h *vmhost.Host, path strin
 	interrupted := stopped.Err() != nil // read before stop, which ends it too
 	cancel()
 	stop()
+	if err != nil && o.VarNames != "" {
+		// Unlike a sign-in, which an agent says it lacks, a variable would be missing and nothing would say so.
+		if err := h.Stop(name, vmStopGrace); err != nil {
+			return fmt.Errorf("%s started and did not take its project's variables. It could not be shut down again: %v", name, err)
+		}
+		return fmt.Errorf("%s started and did not take its project's variables, so it was shut down again.", name)
+	}
 	switch as := enrolledAs.Load(); {
 	case served.Refused != nil:
 		fmt.Fprintf(out, "%s was not enrolled: %v\n", name, served.Refused)

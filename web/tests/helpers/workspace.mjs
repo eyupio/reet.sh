@@ -82,6 +82,8 @@ export async function openWorkspace(browser, {width, height=812, theme='light', 
   if(/^\/api\/v2\/terminal\/sessions\/[^/]+\/chat\/controls$/.test(path))return json({controls:{configuring:false,working:false,waiting:false,compacting:false,steering:false,model:'',options:[]}})
   // The agent's slash commands: none announced unless a test answers the route itself.
   if(/^\/api\/v2\/terminal\/sessions\/[^/]+\/chat\/commands$/.test(path))return json({commands:[]})
+  // What a session was given of its project's variables: nothing on record unless a test answers the route itself.
+  if(/^\/api\/v2\/terminal\/sessions\/[^/]+\/variables$/.test(path))return json({variables:null})
   if(path==='/api/v2/session-backlog')return json({drafts:[]})
   // The Usage page's read: nothing counted yet, and no agents listed. A test that wants figures answers the route itself.
   if(path==='/api/v2/skill-buddy/recommendations')return json({skills:[],stage:'',editable:true,scope:'fixture'})

@@ -15,7 +15,8 @@
  import { launchEfforts, effortHelp, launchSource, terminalSource } from './terminal/launchOptions'
  import { chatAdapterHint, chatAdapterInstall, HINTED_TOOLS } from './chatAdapter'
  import { accountFor, startHint, type MachineAccounts } from './agentAccounts'
- import { machineAccounts, machineSkills } from './terminal/api'
+ import { machineAccounts, machineSkills, type StartPlace, type StartVariables } from './terminal/api'
+ import { givenLine } from './projectVariables'
  import { missingSkills } from './terminal/skills'
  import { resolveStartSource, sourceLabel, sourceOptions } from './clineSource'
  import Sentence from './Sentence.svelte'
@@ -623,12 +624,28 @@
  }
  // The skills this agent cannot load on the chosen machine. A failed read leaves it empty and blocks nothing.
  let lacking = $state<string[]>([])
+ // Where this start would work, as start() sends it. Undefined while that is not chosen, and for a clone on the machine:
+ // what it clones is no project yet.
+ const startPlace = $derived.by((): StartPlace & { dir?: string } | undefined => {
+  if (kept) return { vm: kept.agentId }
+  const repo = githubVisible && ghParsed ? `${ghParsed.owner}/${ghParsed.repo}` : ''
+  if (inVM) return repo ? { vm: 'new', repo } : pickedProject ? { vm: 'new', project: pickedProject.id } : undefined
+  // One that is saved on the machine already is started on, not cloned.
+  const on = repo && machine ? repoProject(allProjects, { host: machine.agentId, repo }) : pickedProject
+  if (on) return on.host === machine?.agentId ? { project: on.id, dir: on.dir } : undefined
+  return folderVisible && (dir || folderChoice !== TYPED) ? { dir } : undefined
+ })
+ const placeKey = $derived(JSON.stringify([machine?.agentId, startPlace]))
+ // What it gets of its project's variables: names only, and for the place that they were asked for.
+ let gets = $state.raw<{ place: string; variables?: StartVariables }>()
+ const given = $derived(gets?.place === placeKey ? gets.variables : undefined)
  $effect(() => {
-  const target = machine?.agentId, agent = chosenTool, chat = structured, folder = dir
+  const target = machine?.agentId, agent = chosenTool, chat = structured, place = placeKey
+  const { dir: folder = dir, ...start } = startPlace ?? {}, asks = startPlace ? start : undefined
   if (!target || !agent || operation) { lacking = []; return }
   const stop = new AbortController()
   const timer = setTimeout(() => {
-   machineSkills(target, agent, chat, stop.signal, folder).then(answer => { if (!stop.signal.aborted) lacking = answer.missing ?? [] }, () => { if (!stop.signal.aborted) lacking = [] })
+   machineSkills(target, agent, chat, stop.signal, folder, asks).then(answer => { if (!stop.signal.aborted) { lacking = answer.missing ?? []; gets = { place, variables: answer.variables } } }, () => { if (!stop.signal.aborted) { lacking = []; gets = undefined } })
   }, 250)
   return () => { clearTimeout(timer); stop.abort() }
  })
@@ -1234,6 +1251,10 @@
       onstate={(state, key) => { latestState = state; latestStateKey = key }}
       onchange={(choice) => { latestOverride = choice === 'github'; baseYes = ''; baseAsked = ''; baseOpen = false; edited() }} />
    {/if}
+   {#if given?.refused}<p class="hint gets-refused" role="status" data-gets><span aria-hidden="true">!</span> {given.refused}</p>
+   {:else if given?.names && given.names.length > 4}
+    <details class="with" data-gets><summary>Gets {givenLine(given)}</summary><p class="hint gets-names">{given.names.join(', ')}</p></details>
+   {:else if given}<p class="hint" role="status" data-gets>Gets {givenLine(given)}{#if given.names}<span class="gets-names">: {given.names.join(', ')}</span>{:else if given.why}: {given.why}.{/if}</p>{/if}
    {#if withOffered.length}
     <details class="with" aria-labelledby={`${id}-with-label`} aria-describedby={`${id}-with-why`}>
      <summary><span id={`${id}-with-label`}>Also in this session <span class="optional">(optional)</span></span>{#if withChosen.length}<span class="with-count">{withChosen.map(p => p.name).join(', ')}</span>{/if}</summary>
@@ -1512,7 +1533,8 @@
  .reason { margin: 0; color: var(--bad); font-size: 0.875rem; line-height: 1.5; }
  /* A choice not made yet is the next step, not a mistake: it reads as guidance until something is actually wrong. */
  .reason.hint { color: var(--muted); }
- .missing-skills, .gone-pictures, .left-out { color: var(--warn); }
+ .missing-skills, .gets-refused, .gone-pictures, .left-out { color: var(--warn); }
+ .gets-names { font-family: var(--mono); overflow-wrap: anywhere; }
  .held { display: grid; gap: 4px; margin: 0; padding: 0; list-style: none; font-size: 0.875rem; }
  .held li { padding: 8px 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--card); white-space: pre-wrap; overflow-wrap: anywhere; }
  /* What is happening gets the row of its buttons, under the plan. */

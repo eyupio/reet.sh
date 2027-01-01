@@ -185,6 +185,9 @@ test('machineSkills asks for the agent on the machine', async () => {
   calls = fetchReplying(200, answer)
   await api.machineSkills('a1', 'claude', false, undefined, '/work/repo')
   assert.equal(calls[0].url, '/api/v2/machines/a1/skills?tool=claude&dir=%2Fwork%2Frepo')
+  calls = fetchReplying(200, answer)
+  await api.machineSkills('a1', 'claude', false, undefined, '', { vm: 'new', repo: 'acme/site', project: '' })
+  assert.equal(calls[0].url, '/api/v2/machines/a1/skills?tool=claude&start=1&vm=new&repo=acme%2Fsite')
 })
 
 test('pendingLine says how many Active skills have not arrived and why', () => {

@@ -123,6 +123,9 @@ test('a removal says what it does not do', () => {
 })
 
 test('what is said before a move, where nothing can be saved in a microVM', () => {
+  assert.equal(v.givenLine({ project: 'Example', names: ['A', 'B'] }), '2 variables from Example')
+  assert.equal(v.givenLine({ project: 'Example', names: ['A'] }), '1 variable from Example')
+  assert.equal(v.givenLine({ why: 'it starts in the home folder, for no project' }), 'no project variables')
   assert.equal(v.moveLine({ host: 'laptop' }), 'Variables do not move with a project. Enter any that it has again on laptop.')
   assert.equal(v.moveLine({ host: 'vm-1.studio', parentId: 'a1' }), 'Variables do not move with a project.')
 })

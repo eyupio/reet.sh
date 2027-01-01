@@ -253,6 +253,14 @@
       </section>
     {/if}
 
+    <!-- Every account with a write role, and not a switch: whatever may start an agent gives it them. -->
+    {#if access.canWrite}
+      <section class="panel" aria-labelledby="variables-mcp-title">
+        <h3 id="variables-mcp-title">Project variables</h3>
+        <p class="hint">An agent that a Read & manage connection starts gets its project’s variables, and so does one that Factory or Gaffer starts. It can use what they open, and can repeat a value it holds. No connection can add, replace or remove one, or ask reet for its value. Any connection can read a variable’s name and sites in Activity, where each change is recorded.</p>
+      </section>
+    {/if}
+
     <section class="panel" aria-labelledby="browser-mcp-title">
       <div class="rowhead"><div><h3 id="browser-mcp-title">Browser WebMCP</h3><p class="muted">Let a browser assistant work with the reet.sh page you have open.</p></div><span class="badge subtle">{browserSupported ? 'Available in this browser' : 'Requires a compatible browser'}</span></div>
       <p class="hint">Uses your signed-in session. Read-only by default; when management is allowed, each change asks for your confirmation on this page. Tools are removed when you sign out.</p>

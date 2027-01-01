@@ -478,11 +478,17 @@ const withTimeout = (signal?: AbortSignal) => signal ? AbortSignal.any([signal, 
 /** Records that a skill row of the session's list was inserted, so the session and its project remember it. */
 export async function skillUsed(sessionId: string, skillId: string): Promise<void> { await terminalRequest(`/api/v2/terminal/sessions/${encodeURIComponent(sessionId)}/skills/used`, { method: 'POST', body: JSON.stringify({ skillId }), signal: AbortSignal.timeout(15000) }) }
 export async function getSessionSkills(sessionId: string, signal?: AbortSignal): Promise<SessionSkills> { return (await terminalRequest(`/api/v2/terminal/sessions/${encodeURIComponent(sessionId)}/skills`, { signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(15000)]) : AbortSignal.timeout(15000) })).json() }
-/** The skills an agent would load on a machine before any session exists, for the start dialog. `chat` is a chat, not a terminal. */
-export async function machineSkills(agentId: string, tool: string, chat: boolean, signal?: AbortSignal, dir = ''): Promise<SessionSkills> {
+/** What a start gets of its project's variables, by name only; or none, and why where reet knows; or why it would be refused. */
+export type StartVariables = { project?: string; names?: string[]; why?: string; refused?: string }
+/** Where a start works, for what it gets: a folder (`dir`) for a project, a kept microVM's id, or a 'new' one for a project or repository. */
+export type StartPlace = { project?: string; repo?: string; vm?: string }
+/** The skills an agent would load on a machine before any session exists, for the start dialog. `chat` is a chat, not a terminal.
+ *  With `start`, also what that start gets of its project's variables. */
+export async function machineSkills(agentId: string, tool: string, chat: boolean, signal?: AbortSignal, dir = '', start?: StartPlace): Promise<SessionSkills & { variables?: StartVariables }> {
   const p = new URLSearchParams({ tool })
   if (chat) p.set('chat', '1')
   if (dir) p.set('dir', dir)
+  if (start) { p.set('start', '1'); for (const [key, value] of Object.entries(start)) if (value) p.set(key, value) }
   return (await terminalRequest(`/api/v2/machines/${encodeURIComponent(agentId)}/skills?${p}`, { signal: withTimeout(signal) })).json()
 }
 
@@ -993,6 +999,11 @@ export async function cleanWorktrees(items: Pick<SweepItem, 'agentId' | 'project
 export async function sessionPrompt(id: string, signal?: AbortSignal): Promise<string> {
   const body: { prompt?: unknown } = await (await terminalRequest(`/api/v2/terminal/sessions/${encodeURIComponent(id)}/prompt`, { signal })).json()
   return typeof body.prompt === 'string' ? body.prompt : ''
+}
+
+/** What a session was given of its project's variables at its start. Null: nothing is on record, which is not that it had none. */
+export async function sessionVariables(id: string, signal?: AbortSignal): Promise<StartVariables | null> {
+  return (await (await terminalRequest(`/api/v2/terminal/sessions/${encodeURIComponent(id)}/variables`, { signal: withTimeout(signal) })).json()).variables ?? null
 }
 
 export type NativeViewInfo = { available: boolean; reason?: string }

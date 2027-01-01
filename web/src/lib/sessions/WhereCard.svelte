@@ -1,6 +1,8 @@
 <script lang="ts">
+  import { untrack } from 'svelte'
   import type { FleetCard } from '../home'
-  import type { TerminalSession } from '../terminal/api'
+  import { sessionVariables, type StartVariables, type TerminalSession } from '../terminal/api'
+  import { givenLine } from '../projectVariables'
   import { safeInsightURL } from '../sessionInsights'
   import { baseSentence } from '../baseNotice'
   import { effortWord } from '../catalogue'
@@ -27,6 +29,14 @@
   // What this session's worktree was cut from, as the machine reported it at the start. Only a base that differs from
   // GitHub's, or one GitHub was never reached for, says anything (baseNotice.ts).
   const startedFrom = $derived(baseSentence({ base: session.baseName, relation: session.baseRelation, start: session.baseStart }, host))
+  // Only a start changes what a session was given: its own, or a switch or a reconnect, which change its state or its kind.
+  const startKey = $derived(`${session.id} ${session.state} ${session.structured}`)
+  let given = $state.raw<StartVariables | null>(null), givenTo = $state('')
+  $effect(() => {
+    const key = startKey, id = untrack(() => session.id), stop = new AbortController()
+    sessionVariables(id, stop.signal).catch(() => null).then(answer => { if (!stop.signal.aborted) { given = answer; givenTo = key } })
+    return () => stop.abort()
+  })
 </script>
 
 <dl class="where">
@@ -38,6 +48,9 @@
   <div><dt>Agent</dt><dd title={agent}>{agent || 'Not recorded'}</dd></div>
   <div><dt>Started</dt><dd>{started}</dd></div>
   {#if startedFrom}<div class="wrap from"><dt>Started from</dt><dd class="full">{startedFrom}</dd></div>{/if}
+  {#if given && givenTo === startKey}
+    <div class="wrap from" data-given><dt>Started with</dt><dd>{givenLine(given)}</dd>{#if given.names?.length}<dd class="full mono">{given.names.join(', ')}</dd>{:else if given.why}<dd class="full">{given.why}</dd>{/if}</div>
+  {/if}
 </dl>
 
 <style>
@@ -58,7 +71,7 @@
   .wrap{flex-wrap:wrap}
   .full{flex:1 0 100%;justify-content:space-between}
   /* The notice is a sentence, so it wraps and reads left to right under its own label. */
-  .from>.full{justify-content:flex-start;white-space:normal;text-align:left;line-height:1.5;color:var(--ink-soft);overflow:visible}
+  .from>.full{justify-content:flex-start;white-space:normal;text-align:left;line-height:1.5;color:var(--ink-soft);overflow:visible;overflow-wrap:anywhere}
   a:focus-visible{outline:2px solid var(--focus);outline-offset:2px;border-radius:3px}
   @media(pointer:coarse){.where>div,.where>.copyable{min-height:44px}a{display:inline-flex;align-items:center;min-height:44px}}
 </style>

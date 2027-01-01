@@ -1,4 +1,4 @@
-import type { ProjectVariable, ProjectVariables, VariableHolder } from './terminal/api'
+import type { ProjectVariable, ProjectVariables, StartVariables, VariableHolder } from './terminal/api'
 
 // What the Variables section says (home/ProjectVariables.svelte). No function here takes a value, but for the two that say
 // what is wrong with one and never repeat it.
@@ -111,3 +111,6 @@ export function removeBody(name: string, machine: string, ready: boolean): strin
 export const projectRemovalLine = (machine: string): string => `Any variables it has are deleted from ${machine} once reet reaches it. Sessions and microVMs that run now may keep them.`
 /** Beside the machine, while an edit moves the project to another. A microVM (it has a parent) can keep none. */
 export const moveLine = (machine: { host: string; parentId?: string }): string => `Variables do not move with a project.${machine.parentId ? '' : ` Enter any that it has again on ${machine.host}.`}`
+
+/** What a start got, or will get: "2 variables from Example", or "no project variables". */
+export const givenLine = (v: StartVariables): string => v.names?.length ? `${v.names.length} variable${v.names.length === 1 ? '' : 's'} from ${v.project}` : 'no project variables'

@@ -525,6 +525,13 @@ func (m *Manager) Create(ctx context.Context, requestID, sessionID string, in te
 	}
 	reportStage(ctx, terminalproto.StageStarting)
 	args := []string{"new-session", "-d", "-s", m.name(sessionID), "-x", integer(in.Cols), "-y", integer(in.Rows), "-c", tmuxLiteral(dir), "-e", "HOME=" + m.home}
+	if in.Tool == "" {
+		// The tmux server starts with a limited environment. Give shells the
+		// fenced guest's fixed proxy settings, never its handed sign-ins.
+		for _, entry := range guestFenceEnv() {
+			args = append(args, "-e", entry)
+		}
+	}
 	if in.Tool == "" && in.Desk.Pane != "" {
 		// A desk pane's plain shell keeps a history of its own through the
 		// desk wrapper; without one it starts exactly as any plain shell.

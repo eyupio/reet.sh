@@ -487,7 +487,21 @@ func TestATerminalIsNotStartedOnAReadThatFailed(t *testing.T) {
 }
 
 // Each kind of session, and what the VM's host handed it: the project's to all of them, the sign-ins to agents alone.
+func TestPlainTerminalInAFencedVMGetsTheProxy(t *testing.T) {
+	store := guestVars(t, map[string]string{"GH_TOKEN": "private"})
+	fenced(t)
+	m, _, record := varsManager(t, store)
+	if _, err := m.Create(t.Context(), testRequestID(1), testSessionID(1), terminalproto.Create{Title: "Shell", Cols: 100, Rows: 30}); err != nil {
+		t.Fatal(err)
+	}
+	typeInShell(t, m, testSessionID(1), `printf 'ready|%s|%s|%s|%s' "$HTTPS_PROXY" "$NODE_EXTRA_CA_CERTS" "$NODE_USE_ENV_PROXY" "$GH_TOKEN" > `+record+`.tmp; mv `+record+`.tmp `+record)
+	if got := waitFileHas(t, record, "ready"); got != "ready|http://127.0.0.1:3128|/etc/ssl/certs/ca-certificates.crt|1|" {
+		t.Errorf("the plain terminal got %q", got)
+	}
+}
+
 func TestSessionsOnAVMGetItsProjectsVars(t *testing.T) {
+	fenced(t)
 	values := map[string]string{"GH_TOKEN": "the machine's", "TOKEN": varsValue, vmhost.ProjectVarsName: "TOKEN"}
 	store := guestVars(t, values)
 	m, opts, record := varsManager(t, store)
@@ -518,8 +532,8 @@ func TestSessionsOnAVMGetItsProjectsVars(t *testing.T) {
 		t.Fatal(s, err)
 	}
 	shown := record + "-shell"
-	typeInShell(t, m, testSessionID(2), show+shown+`.tmp; mv `+shown+`.tmp `+shown)
-	if got := waitFileHas(t, shown, varsMarker); got != varsValue+"||" {
+	typeInShell(t, m, testSessionID(2), `printf '%s|%s|%s|%s' "$TOKEN" "$GH_TOKEN" "$REET_PROJECT_VARS" "$https_proxy" > `+shown+`.tmp; mv `+shown+`.tmp `+shown)
+	if got := waitFileHas(t, shown, varsMarker); got != varsValue+"|||http://127.0.0.1:3128" {
 		t.Errorf("the plain terminal got %q", got)
 	}
 	created := newSessionCalls(calls())

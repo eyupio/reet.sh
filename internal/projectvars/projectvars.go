@@ -242,7 +242,7 @@ func (s Store) Ever() bool {
 // Remember makes Ever true from now on, for a machine that is given values which it does not keep here: a microVM.
 // It lasts through a power cut.
 func (s Store) Remember() error {
-	if s.Ever() {
+	if _, err := os.Stat(s.Dir); err == nil { // Ever is also true of a folder that cannot be looked at
 		return nil
 	}
 	if err := os.MkdirAll(s.Dir, 0700); err != nil {

@@ -514,7 +514,7 @@ func TestCurrentGivesOnlyWhatIsCertainlyThere(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	const entry = `{"name":"A","value":"` + secret + `","routes":["owton.io"],"setAt":5`
+	const entry = `{"name":"A","value":"` + secret + `","routes":["example.com"],"setAt":5`
 	for what, text := range map[string]string{
 		"empty":                   "",
 		"null":                    "null",
@@ -524,8 +524,8 @@ func TestCurrentGivesOnlyWhatIsCertainlyThere(t *testing.T) {
 		"with a field of a later": `[` + entry + `,"until":7}]`,
 		"with two of the name":    `[` + entry + `},` + entry + `}]`,
 		"with no site":            `[{"name":"A","value":"` + secret + `"}]`,
-		"with no value":           `[{"name":"A","routes":["owton.io"]}]`,
-		"with a broad site":       `[{"name":"A","value":"` + secret + `","routes":["*.owton.io"]}]`,
+		"with no value":           `[{"name":"A","routes":["example.com"]}]`,
+		"with a broad site":       `[{"name":"A","value":"` + secret + `","routes":["*.example.com"]}]`,
 	} {
 		if err := os.WriteFile(file, []byte(text), 0600); err != nil {
 			t.Fatal(err)
@@ -546,7 +546,7 @@ func TestCurrentGivesOnlyWhatIsCertainlyThere(t *testing.T) {
 func TestAVariableWithoutAnIDIsGivenOneWhenItIsReplaced(t *testing.T) {
 	s := newStore(t)
 	put(t, s, routed("A", secret))
-	if err := os.WriteFile(s.file(project), []byte(`[{"name":"A","value":"`+secret+`","routes":["owton.io"],"setAt":5}]`), 0600); err != nil {
+	if err := os.WriteFile(s.file(project), []byte(`[{"name":"A","value":"`+secret+`","routes":["example.com"],"setAt":5}]`), 0600); err != nil {
 		t.Fatal(err)
 	}
 	put(t, s, routed("A", secret+"2"))
@@ -560,7 +560,7 @@ func TestAVariableWithoutAnIDIsGivenOneWhenItIsReplaced(t *testing.T) {
 func TestCurrentDoesNotAskForAStandIn(t *testing.T) {
 	s := newStore(t)
 	put(t, s, routed("A", secret))
-	if err := os.WriteFile(s.file(project), []byte(`[{"name":"A","value":"short","routes":["owton.io"],"setAt":5}]`), 0600); err != nil {
+	if err := os.WriteFile(s.file(project), []byte(`[{"name":"A","value":"short","routes":["example.com"],"setAt":5}]`), 0600); err != nil {
 		t.Fatal(err)
 	}
 	if v, err := s.Current(project, "A"); err != nil || v.Value != "short" || Check(v) == nil {

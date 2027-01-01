@@ -9,6 +9,7 @@
   import { UnauthorizedError } from '../api'
   import { approvalOf, projectRunning, projectWorktrees } from '../home'
   import { clampRailWidth, RAIL_DEFAULT, readWidth } from '../shell/workspaceLayout'
+  import KeptNotes from '../home/KeptNotes.svelte'
   import ProjectRailHost from '../home/ProjectRailHost.svelte'
   import { GAFFER_GOALS_CHANGED } from '../gafferContext'
   import { onAttentionChanged, signalAttentionChanged } from '../attentionSignal'
@@ -860,6 +861,7 @@
     {#if narrow && (projects ?? []).length}<div class="projects"><ProjectPicker projects={projects ?? []} counts={projectCounts} chosen={scope?.kind === 'project' ? scope.id : ''} group={scope?.kind === 'group' ? scopeName : ''} onchoose={id => (scope = id ? { kind: 'project', id } : null)}/></div>{/if}
     {#if scope}<p class="scope"><span>Showing <strong>{scopeName}</strong>{scope.kind === 'project' ? '. A new outcome starts in this project.' : '.'}</span> <button type="button" class="btn quiet" onclick={() => (scope = null)}>Show all projects</button></p>{/if}
   {/if}
+  <KeptNotes />
   {#if notice}<div class="notice" class:bad bind:this={noticeBox}><p role={bad ? 'alert' : 'status'}>{notice}{#if savedTemplate?.notice === notice}{' '}<button class="inline" type="button" onclick={() => { templateWanted = savedTemplate!.id; templatesOpen = true }}>Open it in Templates</button>{/if}</p><button class="inline" type="button" aria-label="Dismiss this message" onclick={() => notice = ''}>Dismiss</button></div>{/if}
   {#if queuePaused}<section class="notice" aria-label="Queue paused"><p><strong>The queue is paused.</strong> No new pipeline or stage starts until you resume it. Agents already at work go on.</p><button class="btn" type="button" disabled={pausing} onclick={() => void pauseQueue(false)}>Resume queue</button></section>{/if}
   {#if error && records.length}<p role="alert" class="warning">{error} Showing the last successful read.</p>{/if}

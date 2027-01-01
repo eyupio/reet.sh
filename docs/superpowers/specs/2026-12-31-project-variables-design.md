@@ -372,19 +372,23 @@ printed.
 
 ## What the person sees
 
-On the project's page, under its settings:
+In the project's Edit dialog, under its settings:
 
 ```
 Variables                                              + Add
 Added to agents and terminals reet opens for this project.
+Each is saved or removed at once, not with Save changes.
 
-OWTON_TOKEN     only sent to owton.io      Replace  Remove
-DATABASE_URL    ! real value               Replace  Remove
+Outside a fenced microVM an agent holds the real value, and on
+the machine itself it could read other projects' variables too.
 
-An agent running on the machine itself holds the real value,
-and could read other projects' variables. Use a fenced microVM
-for anything sensitive.
+OWTON_TOKEN     In a fenced microVM, only sent to owton.io   Replace  Remove
+DATABASE_URL    ! Real value, in a fenced microVM too        Replace  Remove
 ```
+
+A row says "In a fenced microVM, only sent to …", and not only "only sent to …", because the controller does not know
+whether a machine's microVMs are fenced: the machine does not report it. To say of a machine that its microVMs are not,
+it would have to, under a new feature of the terminal protocol.
 
 The form has a name, a value (a password field, with autocomplete off), and the two choices for where it goes. It follows
 `AGENTS.md`: design tokens, 44 px targets, light and dark, 390 px and desktop.

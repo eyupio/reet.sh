@@ -534,6 +534,8 @@ export type FolderProject = {
   machine: string
   /** True when the project is on a reet microVM: Start an agent and a Factory outcome do not offer it. */
   onVm?: boolean
+  /** What a move to another machine left behind, in the answer to that change alone. */
+  message?: string
   dir: string; name: string; isRepo: boolean; baseBranch: string; worktreeDefault: WorktreeDefault
   /** Whether a fresh worktree starts from GitHub's latest code: 'inherit' uses the account's setting. */
   pullLatest: PullLatest
@@ -578,7 +580,8 @@ export type FolderProject = {
 /** A create sends host (the machine's enrollment id) and dir at least; an update sends only what changed (absent keeps, "" clears a text field).
  * `note` can only be cleared (anything else is 422 `invalid_note`). */
 export type FolderProjectInput = Partial<Pick<FolderProject, 'host' | 'dir' | 'name' | 'isRepo' | 'baseBranch' | 'worktreeDefault' | 'pullLatest' | 'colour' | 'defaultTool' | 'defaultModel' | 'defaultEffort' | 'defaultYolo' | 'starterPrompt' | 'deliveryPolicy' | 'issueLabel' | 'isolation' | 'noYolo'>> & { note?: '' }
-export type RemovedFolderProject = { ok: boolean; message: string; cloneDeleted?: boolean }
+/** `warn`: the message says what is left to do, such as sessions that still hold its variables. */
+export type RemovedFolderProject = { ok: boolean; message: string; cloneDeleted?: boolean; warn?: boolean }
 /** One of a project's variables. Its value is on the project's machine and never comes back. */
 export type ProjectVariable = { name: string; routes: string[]; real: boolean; setAt: number; removing: boolean }
 /** A session that runs with a value the project no longer has, or a microVM that may (its id is its agent's, or host/name). */

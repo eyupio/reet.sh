@@ -1,27 +1,21 @@
-<script module lang="ts">
-  import { SvelteMap } from 'svelte/reactivity'
-  import type { Doubt } from '../projectVariables'
-
-  // The changes whose answers were lost, by project and name, so that closing the dialog does not hide them. Names and sites
-  // only. shortcut: they are gone when the page is loaded again, keep them on the server if people miss them then.
-  const doubts = new SvelteMap<string, Doubt>()
-</script>
-
 <script lang="ts">
-  import { onMount, tick } from 'svelte'
+  import { onMount, tick, untrack } from 'svelte'
   import ConfirmDialog from '../ConfirmDialog.svelte'
   import Sentence from '../Sentence.svelte'
   import Skeleton from '../Skeleton.svelte'
-  import { REMOVING_LINE, doubtLine, heldRows, lostSentence, outcome, removeBody, settled, whereLine } from '../projectVariables'
+  import { REMOVING_LINE, doubtLine, heldRows, lostSentence, outcome, removeBody, whereLine, judge, type Doubt } from '../projectVariables'
+  import { doubts, endedAway, setDoubt } from '../projectNotes.svelte'
   import { projectVariables, refusalSentence, removeProjectVariable, saveProjectVariable, type FolderProject, type ProjectVariables, type TerminalMachine } from '../terminal/api'
   import { agoLabel, formatWhen } from '../time'
   import VariableDialog, { type Refused, type VariableInput } from './VariableDialog.svelte'
 
   // A project's variables (docs/superpowers/specs/2026-12-31-project-variables-design.md, "What the person sees"). The values
   // are on the project's machine: what is read here is names, sites and dates, and a value only passes through VariableDialog.
-  let { project, machines, onsignedout }: {
+  let { project, machines, onchanged, onsignedout }: {
     project: FolderProject
     machines: TerminalMachine[]
+    /** A variable was saved or removed. */
+    onchanged?: () => void
     onsignedout?: (error: unknown) => void
   } = $props()
 
@@ -32,8 +26,7 @@
   let section = $state<HTMLElement>(), addButton = $state<HTMLButtonElement>()
   let data = $state.raw<ProjectVariables | null>(null)
   let failed = $state(''), said = $state(''), bad = $state(false)
-  let removing = $state('')
-  // The change this page waits for: its row is not in doubt yet.
+  // The one change this page waits for: its row is not in doubt yet, and no other can be made.
   let sending = $state('')
   // The server refused a change to this account (it became read-only while the page was open): what is listed stays, to look at.
   let lookOnly = $state(false)
@@ -59,46 +52,54 @@
   function show(answer: ProjectVariables) {
     data = answer
     failed = ''
-    for (const [key, doubt] of doubts) if (key === keyOf(doubt.name) && settled(doubt, answer.variables)) doubts.delete(key)
+    for (const [key, doubt] of doubts) {
+      const left = judge(doubt, answer.variables)
+      if (key === keyOf(doubt.name) && left !== doubt) setDoubt(key, left)
+    }
   }
+  // Of two reads, or a read and a change, only the later one's list is shown.
+  let latest = 0
   async function read() {
+    const mine = ++latest
     failed = ''
     try {
       const answer = await projectVariables(project.id, life.signal)
-      if (!life.signal.aborted) show(answer)
+      if (!life.signal.aborted && mine === latest) show(answer)
     } catch (e) {
-      if (life.signal.aborted) return
+      if (life.signal.aborted || mine !== latest) return
       if ((e as { status?: number }).status === 401) onsignedout?.(e)
       failed = refusalSentence(e)
     }
   }
-  onMount(() => {
-    void read()
-    return () => life.abort()
+  // As it opens, and again when a change that an earlier one left under way has ended.
+  $effect(() => {
+    endedAway.get(project.id)
+    untrack(() => void read())
   })
+  onMount(() => () => life.abort())
 
   // One change. It is doubted from before it is sent until its answer comes, whatever becomes of this page meanwhile.
   async function change(doubt: Omit<Doubt, 'was' | 'answered' | 'at'>, send: () => Promise<ProjectVariables>): Promise<Refused | null> {
     const key = keyOf(doubt.name), before = doubts.get(key)
     const was = data?.variables.find(v => v.name === doubt.name && !v.removing)?.setAt ?? null
     const now: Doubt = { ...doubt, was, answered: false, at: Date.now() }
-    doubts.set(key, now)
+    setDoubt(key, now)
     sending = doubt.name
     said = ''
     try {
       const answer = await send()
-      doubts.delete(key)
+      setDoubt(key, null)
       sending = ''
-      if (!life.signal.aborted) { show(answer); bad = false }
+      if (life.signal.aborted) ended()
+      else { latest++; show(answer); bad = false; onchanged?.() }
       return null
     } catch (e) {
       sending = ''
-      const { lost, again, code } = outcome(e)
-      const sentence = lost && !code ? lostSentence(doubt.name, doubt.kind) : refusalSentence(e)
-      if (lost) doubts.set(key, { ...now, answered: !!code })
-      else if (before) doubts.set(key, before) // refused, so what was not known before still is not
-      else doubts.delete(key)
-      if (life.signal.aborted) return null
+      const { lost, answered, again } = outcome(e)
+      const sentence = lost && !answered ? lostSentence(doubt.name, doubt.kind) : refusalSentence(e)
+      // Refused, what was not known before still is not.
+      setDoubt(key, lost ? { ...now, answered, was: answered ? undefined : was } : before)
+      if (life.signal.aborted) { ended(); return null }
       const { status, field } = e as { status?: number; field?: string }
       if (status === 401) onsignedout?.(e)
       if (status === 403) lookOnly = true
@@ -108,6 +109,8 @@
     }
   }
 
+  const ended = () => endedAway.set(project.id, (endedAway.get(project.id) ?? 0) + 1)
+
   async function save(name: string, input: VariableInput): Promise<Refused | null> {
     const refused = await change({ name, kind: 'save', routes: input.routes, real: input.real }, () => saveProjectVariable(project.id, name, input))
     if (!refused) said = `${name} is saved on ${machine}.`
@@ -115,20 +118,25 @@
   }
   async function remove(name: string) {
     const v = rows.find(r => r.name === name)
-    if (!v || removing) return
-    removing = name
-    const refused = await change({ name, kind: 'remove', routes: v.routes, real: v.real }, () => removeProjectVariable(project.id, name))
-    removing = ''
+    if (!v || sending) return
+    const going = change({ name, kind: 'remove', routes: v.routes, real: v.real }, () => removeProjectVariable(project.id, name))
+    await tick()
+    const row = rowOf(name)
+    row?.focus() // its button is off while this runs
+    const refused = await going
     if (life.signal.aborted) return
     bad = !!refused
     said = refused ? refused.sentence : rows.some(r => r.name === name) ? '' : `${name} is removed.`
-    void focusRow(name)
+    // By now the person may be somewhere else, typing.
+    const at = document.activeElement
+    if (!at || at === document.body || row?.contains(at)) void focusRow(name)
   }
 
+  const rowOf = (name: string) => section?.querySelector<HTMLElement>(`[data-variable="${CSS.escape(name)}"]`)
   // After a dialog the focus goes to the row it was about, and where that has gone to Add.
   async function focusRow(name: string) {
     await tick()
-    const row = name ? section?.querySelector<HTMLElement>(`[data-variable="${CSS.escape(name)}"]`) : null
+    const row = name ? rowOf(name) : null
     const target = row?.querySelector<HTMLElement>('button:not(:disabled)') ?? row ?? (addButton?.disabled ? section : addButton) ?? section
     target?.focus()
   }
@@ -143,37 +151,38 @@
     {:else}<Skeleton shape="rows" count={2} label="Loading variables…" />{/if}
   {:else}
     <div class="top">
-      <p class="line">{#if rows.length}Added to agents and terminals reet opens for this project. The values are kept on {machine}, and reet never shows one again.{:else if data.state === 'vm'}None here.{:else}None yet. Save a token or password here and agents and terminals that reet opens for this project get it. Its value is kept on {machine}, and reet never shows it again.{/if}</p>
-      {#if !lookOnly && data.state !== 'vm'}<button type="button" class="btn" bind:this={addButton} disabled={!ready || full} aria-describedby={!ready ? `${id}-why` : full ? `${id}-full` : undefined}
+      <p class="line">{#if rows.length}Added to agents and terminals reet opens for this project. The values are kept on {machine}, and reet never shows one again.{:else if data.state === 'vm'}None here.{:else}None yet. Save a token or password here and agents and terminals that reet opens for this project get it. Its value is kept on {machine}, and reet never shows it again.{/if}{#if data.state !== 'vm'}{' '}Each is saved or removed at once, not with Save changes.{/if}</p>
+      {#if !lookOnly && data.state !== 'vm'}<button type="button" class="btn" bind:this={addButton} disabled={!ready || full || !!sending} aria-describedby={!ready ? `${id}-why` : full ? `${id}-full` : undefined}
         onclick={() => { said = ''; form = { name: '', routes: [], real: false } }}><span aria-hidden="true">+</span> Add<span class="vh"> a variable</span></button>{/if}
     </div>
     {#if data.reason}<p class="line warn" id={`${id}-why`}><span aria-hidden="true">!</span> <Sentence text={data.reason} /></p>{/if}
     {#if full && ready}<p class="line" id={`${id}-full`}>That is {data.most}, the most a project may have. Remove one to add another.</p>{/if}
-    {#if data.message}<p class="line warn" role="status"><span aria-hidden="true">!</span> <Sentence text={data.message} /></p>{/if}
-    {#if failed}<p class="line bad" role="alert"><Sentence text={failed} /></p>{/if}
+    <p class="line warn live" role="status">{#if data.message}<span aria-hidden="true">!</span>{' '}<Sentence text={data.message} />{/if}</p>
+    <p class="line bad live" role="alert">{#if failed}<Sentence text={failed} />{/if}</p>
+    {#if data.state !== 'vm'}<p class="line">Outside a fenced microVM an agent holds the real value, and on the machine itself it could read other projects' variables too.</p>{/if}
 
     {#if rows.length}
       <ul class="rows" aria-label="Variables of this project">
         {#each rows as v (v.name)}
-          <li data-variable={v.name} tabindex="-1" aria-busy={removing === v.name}>
+          <li data-variable={v.name} tabindex="-1" aria-busy={sending === v.name}>
             <div class="what">
               <p class="name">{v.name}</p>
-              {#if v.doubt}<p class="line warn"><span aria-hidden="true">!</span> {doubtLine(v.doubt)}</p>
+              {#if v.doubt}<p class="line warn"><span aria-hidden="true">!</span> {doubtLine(v.doubt, !!v.setAt && !v.removing)}</p>
               {:else if v.removing}<p class="line warn"><span aria-hidden="true">…</span> {REMOVING_LINE}</p>{/if}
-              <p class="line"><span class:warn={v.real}>{#if v.real}<span aria-hidden="true">!</span>{' '}{/if}{whereLine(v)}</span>{#if v.setAt && !v.removing}{' · '}<time datetime={new Date(v.setAt).toISOString()} title={formatWhen(v.setAt)}>set {agoLabel(v.setAt)}</time>{/if}</p>
+              <p class="line"><span class:warn={v.real}>{#if v.real}<span aria-hidden="true">!</span>{' '}{/if}{whereLine(v)}</span>{#if v.setAt && !v.removing}<span class="dot">{' · '}</span><time datetime={new Date(v.setAt).toISOString()} title={formatWhen(v.setAt)}>set {agoLabel(v.setAt)}</time>{/if}</p>
             </div>
             {#if !lookOnly && data.state !== 'vm' && (!v.removing || v.doubt)}
               {@const word = v.doubt && (v.removing || !v.setAt) ? 'Save again' : 'Replace'}
               <div class="acts">
-                <button type="button" class="btn quiet" disabled={!ready || !!removing} aria-label={`${word}: ${v.name}`} onclick={() => { said = ''; form = { name: v.name, routes: v.routes, real: v.real } }}>{word}</button>
-                {#if v.setAt && !v.removing}<button type="button" class="btn quiet danger" disabled={!!removing} aria-busy={removing === v.name} aria-label={`Remove: ${v.name}`} onclick={() => (asking = v.name)}>{removing === v.name ? 'Removing…' : 'Remove'}</button>{/if}
+                <button type="button" class="btn quiet" disabled={!ready || !!sending} aria-label={`${word}: ${v.name}`} onclick={() => { said = ''; form = { name: v.name, routes: v.routes, real: v.real } }}>{word}</button>
+                {#if v.setAt && !v.removing}<button type="button" class="btn quiet danger" disabled={!!sending} aria-busy={sending === v.name} aria-label={`Remove: ${v.name}`} onclick={() => (asking = v.name)}>{sending === v.name ? 'Removing…' : 'Remove'}</button>{/if}
               </div>
             {/if}
           </li>
         {/each}
       </ul>
     {/if}
-    <p class="said line" class:bad role="status" aria-live="polite">{#if said}{#if !bad}<span aria-hidden="true">✓</span>{' '}{/if}<Sentence text={said} />{/if}</p>
+    <p class="said line live" class:bad role="status" aria-live="polite">{#if said}{#if !bad}<span aria-hidden="true">✓</span>{' '}{/if}<Sentence text={said} />{/if}</p>
 
     {#if held.length}
       <section class="held" aria-labelledby={`${id}-held`}>
@@ -188,7 +197,6 @@
         {/if}
       </section>
     {/if}
-    {#if rows.length}<p class="line">An agent on the machine itself, or in a microVM that is not fenced, holds the real value. On the machine it could read other projects' variables too. Use a fenced microVM for anything sensitive.</p>{/if}
   {/if}
 </div>
 
@@ -209,7 +217,8 @@
   .line { margin: 0; color: var(--muted); font-size: 14px; line-height: 1.45; overflow-wrap: anywhere; }
   .warn { color: var(--warn); }
   .bad { color: var(--bad); }
-  .said:empty { display: none; }
+  /* There before they have something to say, so that it is announced. Empty, one takes no room. */
+  .live:empty { margin-top: -12px; }
   .said:not(.bad) { color: var(--ink); }
   ul { margin: 0; padding: 0; list-style: none; }
   .rows { border: 1px solid var(--line); border-radius: 10px; background: var(--bg); }
@@ -226,6 +235,8 @@
   .held code { color: var(--muted); font-size: 14px; }
   @media (pointer: coarse) { .held a { display: inline-flex; align-items: center; min-height: 44px; } }
   @media (max-width: 650px) {
+    .dot { display: none; }
+    time { display: block; }
     .top { flex-direction: column; gap: 10px; }
     .rows { background: var(--card); }
     .rows li { flex-direction: column; align-items: stretch; gap: 0; padding: 12px 14px 2px; }

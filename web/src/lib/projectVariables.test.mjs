@@ -37,6 +37,8 @@ test('pasted lines are never dropped in silence', () => {
     assert.ok(refuse && say.includes('has 3 lines, so nothing was pasted') && !say.includes('marker'), say)
   }
   assert.equal(v.pasteProblem('a\n\n').refuse, true)
+  for (const text of [' a', 'a ', '\ta', 'a\u00a0']) assert.deepEqual(v.pasteProblem(text), { refuse: false, say: 'It starts or ends with a space, which is kept.' })
+  assert.deepEqual(v.pasteProblem('a \n'), { refuse: false, say: 'The line break at the end was left out. It starts or ends with a space, which is kept.' })
 })
 
 test('a value too short to hide in a chat', () => {
@@ -45,47 +47,60 @@ test('a value too short to hide in a chat', () => {
 
 test('sites, and where a value may go', () => {
   assert.deepEqual(v.sitesOf(' owton.io\napi.owton.io, x.example.com\n\n'), ['owton.io', 'api.owton.io', 'x.example.com'])
+  assert.deepEqual(v.sitesOf('owton.io Owton.io\napi.owton.io owton.io'), ['owton.io', 'api.owton.io'])
   assert.equal(v.whereLine(row()), 'In a fenced microVM, only sent to owton.io')
   assert.equal(v.whereLine(row({ routes: ['a.io', 'b.io', 'c.io'] })), 'In a fenced microVM, only sent to a.io, b.io and c.io')
   assert.equal(v.whereLine(row({ real: true, routes: [] })), 'Real value, in a fenced microVM too')
 })
 
-test('a doubt stays until what the server lists settles it', () => {
-  // A replacement: the old value's date says nothing of the new one.
-  assert.equal(v.settled(doubt(), [row()]), false)
-  assert.equal(v.settled(doubt(), [row({ setAt: 101 })]), true)
-  assert.equal(v.settled(doubt(), [row({ removing: true })]), true)
-  // A first save: what is listed as being removed is what it left behind.
+test('a doubt that reet answered is judged from the list read after it', () => {
+  // Nothing is known of the time before the answer: another tab may have saved the same name.
+  const unread = doubt({ was: undefined })
+  assert.deepEqual(v.judge(unread, [row({ setAt: 250 })]), { ...unread, was: 250 })
+  assert.deepEqual(v.judge(unread, [row({ removing: true })]), { ...unread, was: null })
+  assert.equal(v.judge(unread, []), null)
+  // From then on a change is one that was made after it.
+  assert.deepEqual(v.judge(doubt(), [row()]), doubt())
+  assert.equal(v.judge(doubt(), [row({ setAt: 101 })]), null)
+  assert.equal(v.judge(doubt(), [row({ removing: true })]), null)
   const first = doubt({ was: null })
-  assert.equal(v.settled(first, [row({ removing: true })]), false)
-  assert.equal(v.settled(first, [row()]), true)
-  assert.equal(v.settled(first, []), true)
-  // No answer from reet itself: it may not have begun.
-  const unheard = doubt({ was: null, answered: false })
-  assert.equal(v.settled(unheard, [], 2000), false)
-  assert.equal(v.settled(unheard, [], 1000 + 91_000), true)
+  assert.deepEqual(v.judge(first, [row({ removing: true })]), first)
+  assert.equal(v.judge(first, [row()]), null)
+})
+
+test('with no answer a date cannot say whose save it was', () => {
+  for (const was of [100, null]) {
+    const unheard = doubt({ was, answered: false })
+    for (const setAt of [100, 999999]) assert.deepEqual(v.judge(unheard, [row({ setAt })], 1000 + 91_000), unheard)
+    assert.deepEqual(v.judge(unheard, [], 2000), unheard)
+    assert.equal(v.judge(unheard, [], 1000 + 91_000), null)
+  }
+  assert.equal(v.judge(doubt({ answered: false }), [row({ removing: true })]), null)
+  const first = doubt({ was: null, answered: false })
+  assert.deepEqual(v.judge(first, [row({ removing: true })]), first)
   const removal = doubt({ kind: 'remove', answered: false })
-  assert.equal(v.settled(removal, [row()]), false)
-  assert.equal(v.settled(removal, [row({ removing: true })]), true)
-  assert.equal(v.settled(removal, []), true)
+  assert.deepEqual(v.judge(removal, [row()]), removal)
+  assert.equal(v.judge(removal, [row({ removing: true })]), null)
+  assert.equal(v.judge(removal, []), null)
 })
 
 test('each doubt says what is not known and what to do', () => {
-  assert.match(v.doubtLine(doubt()), /not known whether the new value was saved\. Replace it again.*may not be listed here\.$/)
-  assert.match(v.doubtLine(doubt({ was: null })), /not known whether it was saved\. Save it again/)
-  assert.match(v.doubtLine(doubt({ kind: 'remove' })), /not known whether it was removed\. Remove it again/)
+  assert.match(v.doubtLine(doubt(), true), /not known whether the new value was saved\. Replace it again.*may not be listed here\.$/)
+  assert.match(v.doubtLine(doubt(), false), /not known whether it was saved\. Save it again/)
+  assert.match(v.doubtLine(doubt({ kind: 'remove' }), true), /not known whether it was removed\. Remove it again/)
 })
 
 test('which failures leave a doubt, and which are refusals', () => {
-  const of = (status, code) => { const { lost, again } = v.outcome({ status, code }); return [lost, again] }
-  assert.deepEqual(of(504, 'variable_unknown'), [true, true])
-  assert.deepEqual(of(502, undefined), [true, true])
-  assert.deepEqual(v.outcome(new TypeError('Failed to fetch')), { lost: true, again: true, code: '' })
-  assert.deepEqual(of(504, 'variable_not_sent'), [false, true])
-  assert.deepEqual(of(422, 'invalid_value'), [false, true])
-  assert.deepEqual(of(409, 'machine_offline'), [false, true])
-  assert.deepEqual(of(429, 'project_rate_limited'), [false, true])
-  for (const status of [401, 403, 404]) assert.deepEqual(of(status, undefined), [false, false])
+  const of = (status, code) => { const { lost, answered, again } = v.outcome({ status, code }); return [lost, answered, again] }
+  assert.deepEqual(of(504, 'variable_unknown'), [true, true, true])
+  assert.deepEqual(of(502, undefined), [true, false, true])
+  // A server error with a code of its own says nothing of the machine.
+  assert.deepEqual(of(500, 'internal'), [true, false, true])
+  assert.deepEqual(of(503, 'store_busy'), [true, false, true])
+  assert.deepEqual(v.outcome(new TypeError('Failed to fetch')), { lost: true, answered: false, again: true })
+  assert.deepEqual(of(504, 'variable_not_sent'), [false, false, true])
+  for (const [status, code] of [[422, 'invalid_value'], [409, 'machine_offline'], [429, 'project_rate_limited']]) assert.deepEqual(of(status, code), [false, false, true])
+  for (const status of [401, 403, 404]) assert.deepEqual(of(status, undefined), [false, false, false])
 })
 
 test('what may hold an old value is named, with where it opens', () => {

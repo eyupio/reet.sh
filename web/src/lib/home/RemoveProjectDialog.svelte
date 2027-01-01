@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount, tick } from 'svelte'
   import { shell } from '../dialogShell'
+  import { projectRemovalLine } from '../projectVariables'
   import { cloneFolder, parseGitHubRepo } from '../githubRepo'
   import { CLONE_REMOVE_CODES, deleteFolderProject, projectClone, refusalCode, TerminalError, type FolderProject, type ProjectClone, type RemovedFolderProject } from '../terminal/api'
 
@@ -125,7 +126,7 @@
 <dialog bind:this={dialog} use:shell={{ sheet: 'bottom' }} aria-labelledby={titleId} oncancel={(e) => { e.preventDefault(); cancel() }} onclose={closed}>
   <div class="box" data-shell-card>
     <h2 id={titleId}>Remove {project.name} from reet?</h2>
-    <p>It leaves the rail. Its sessions and any worktrees stay on {machine}.</p>
+    <p>It leaves the rail. Its sessions and any worktrees stay on {machine}.{#if !project.onVm}{' '}{projectRemovalLine(machine)}{/if}</p>
     {#if offered}
       <label class="also">
         <input type="checkbox" bind:checked={also} disabled={busy} aria-describedby={`${titleId}-ignored`} />

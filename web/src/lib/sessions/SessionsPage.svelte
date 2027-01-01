@@ -8,6 +8,7 @@
   import { getProfile, listGafferOutcomes, UnauthorizedError } from '../api'
   import { stoppedDevice } from '../push'
   import CommandLibrary from '../terminal/CommandLibrary.svelte'
+  import KeptNotes from '../home/KeptNotes.svelte'
   import ProjectRailHost from '../home/ProjectRailHost.svelte'
   import ProjectWorktrees from '../home/ProjectWorktrees.svelte'
   import { GROUP_CHOICES, needingIds, needsYou, projectWorktrees, railState, sessionOwners, shortAge, stateWord, type GroupBy } from '../home'
@@ -331,6 +332,7 @@
     {/if}
   </div>
 
+  <KeptNotes />
   <!-- One reserved line for the notice and "Checking…", so the rows below never move when a read starts or ends (a tap
        aimed at a row lands on it). -->
   <div class="status-line">

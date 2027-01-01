@@ -40,7 +40,7 @@ function server(variables = [], over = {}) {
   const routes = {
     '/api/v2/terminal/status': { configured: true, available: true, reason: '' },
     '/api/v2/terminal/sessions': { sessions: [] },
-    '/api/v2/terminal/machines': { machines: [{ agentId: 'a1', host: 'studio', ready: true, serverEnabled: true, capabilities: caps }, { agentId: 'v1', host: 'vm-7f2c.studio', parentId: 'a1', ready: true, serverEnabled: true, capabilities: caps }] },
+    '/api/v2/terminal/machines': { machines: [{ agentId: 'a1', host: 'studio', ready: true, serverEnabled: true, capabilities: caps }, { agentId: 'v1', host: 'vm-7f2c.studio', parentId: 'a1', ready: true, serverEnabled: true, capabilities: caps }, { agentId: 'a2', host: 'laptop', ready: true, serverEnabled: true, capabilities: caps }] },
     '/api/v2/folder-projects': { projects: [project], savedWaiting: 0 },
     '/api/v2/project-groups': { groups: [] },
     '/api/v2/settings/yolo': { allowed: false },
@@ -101,6 +101,11 @@ const paste = (page, text) => field(page, /^(New value|Value)$/).evaluate((el, t
 }, text)
 // Scrolls the dialog's own body, and not the dialog with its heading.
 const toTop = el => { const body = el.closest('[data-shell-body]'); body.scrollTop += el.closest('details').getBoundingClientRect().top - body.getBoundingClientRect().top }
+// What the form and the section say later must be in a region that is there, and not hidden, before it does.
+const silentRegions = part => part.evaluate(part => [...part.querySelectorAll('[role=status], [role=alert], [aria-live]')].filter(el => getComputedStyle(el).display === 'none' || getComputedStyle(el).visibility === 'hidden').length)
+/** A change whose answer waits for the function that this returns. */
+const holding = box => { let go; box.hold = new Promise(resolve => { go = resolve }); return () => { box.hold = null; go() } }
+const kept = page => page.getByRole('region', { name: 'To act on' })
 const done = async app => { expect(app.errors).toEqual([]); await app.context.close() }
 
 try {
@@ -117,7 +122,9 @@ try {
     await page.keyboard.press('Enter')
     await expect(field(page, 'Name')).toBeFocused()
     await page.keyboard.type('owton_token')
-    await expect(field(page, 'Name')).toHaveValue('OWTON_TOKEN')
+    // Shown in capitals, and not rewritten under the keyboard: some double letters then.
+    await expect(field(page, 'Name')).toHaveValue('owton_token')
+    await expect(field(page, 'Name')).toHaveCSS('text-transform', 'uppercase')
     await page.keyboard.press('Tab')
     const value = field(page, 'Value')
     await expect(value).toBeFocused()
@@ -149,12 +156,165 @@ try {
     await page.keyboard.press('Escape')
     await expect(form(page)).toHaveCount(0)
     await expect(dialog(page)).toBeVisible()
-    await dialog(page).getByRole('button', { name: 'Close' }).click()
+    await dialog(page).getByRole('button', { name: 'Close' }).first().click()
     await nowhere(app, box, 'closed')
     await edit(page)
     await expect(row(page, 'OWTON_TOKEN')).toBeVisible()
     await nowhere(app, box, 'reopened')
     expect(box.reads).toBe(2)
+    await done(app)
+  }
+
+  // Two tabs: the list that this one read is out of date as its own save goes missing. The other tab's date settles nothing.
+  if (run('two-tabs')) {
+    const s = server([variable('OWTON_TOKEN'), variable('ONE')]), { box } = s, a = await open(s), b = await open(s)
+    const replace = async (page, name) => {
+      await row(page, name).getByRole('button', { name: `Replace: ${name}` }).click()
+      await field(page, 'New value').fill(VALUE)
+      await page.keyboard.press('Enter')
+    }
+    const addOne = async (page, name) => {
+      await add(page).click()
+      await field(page, 'Name').fill(name)
+      await field(page, 'Value').fill(VALUE)
+      await field(page, 'Only these sites').fill('owton.io')
+      await field(page, 'Value').press('Enter')
+    }
+    const doubt = 'It is not known whether the new value was saved. Replace it again to be sure.'
+    await replace(b.page, 'OWTON_TOKEN')
+    await expect(form(b.page)).toHaveCount(0)
+    box.next = refuse(504, 'variable_unknown', UNKNOWN)
+    await replace(a.page, 'OWTON_TOKEN')
+    await expect(form(a.page).getByRole('alert')).toHaveText(UNKNOWN)
+    await expect(row(a.page, 'OWTON_TOKEN')).toContainText('set just now')
+    await expect(row(a.page, 'OWTON_TOKEN')).toContainText(doubt)
+    await form(a.page).getByRole('button', { name: 'Cancel' }).click()
+    // Add, with a name that the other tab has just saved.
+    await addOne(b.page, 'NEW_TOKEN')
+    await expect(form(b.page)).toHaveCount(0)
+    box.next = refuse(504, 'variable_unknown', UNKNOWN.replace('OWTON_TOKEN', 'NEW_TOKEN'))
+    await addOne(a.page, 'NEW_TOKEN')
+    await expect(form(a.page).getByRole('alert')).toContainText('not known')
+    await expect(row(a.page, 'NEW_TOKEN')).toContainText(doubt)
+    await form(a.page).getByRole('button', { name: 'Cancel' }).click()
+    // No answer from reet at all, and a date that is the other tab's.
+    await replace(b.page, 'ONE')
+    await expect(form(b.page)).toHaveCount(0)
+    await a.page.route(`**${VARS}/ONE`, route => route.abort(), { times: 1 })
+    await replace(a.page, 'ONE')
+    await expect(form(a.page).getByRole('alert')).toHaveText('reet did not confirm whether ONE was saved. Saving it again is safe.')
+    await expect(row(a.page, 'ONE')).toContainText(doubt)
+    await form(a.page).getByRole('button', { name: 'Cancel' }).click()
+    // The doubts outlive a reload, with names and never a value.
+    await a.page.reload()
+    await edit(a.page)
+    for (const name of ['OWTON_TOKEN', 'NEW_TOKEN', 'ONE']) await expect(row(a.page, name)).toContainText(doubt)
+    expect(await a.page.evaluate(() => JSON.stringify({ ...sessionStorage }))).toContain('NEW_TOKEN')
+    await nowhere(a, box, 'reloaded with doubts')
+    // A save that reet confirms settles one, for good.
+    await replace(a.page, 'ONE')
+    await expect(row(a.page, 'ONE')).not.toContainText('not known')
+    await a.page.reload()
+    await edit(a.page)
+    await expect(row(a.page, 'OWTON_TOKEN')).toContainText(doubt)
+    await expect(row(a.page, 'ONE')).not.toContainText('not known')
+    await done(a); await done(b)
+  }
+
+  // A change that takes its time: the focus is the person's, nothing else can be changed, and a dialog that was closed
+  // meanwhile and opened again reads the list once more when it ends.
+  if (run('slow')) {
+    const s = server([variable('ONE'), variable('OWTON_TOKEN')]), { box } = s, app = await open(s), { page } = app
+    const remove = async name => {
+      await row(page, name).getByRole('button', { name: `Remove: ${name}` }).click()
+      await page.getByRole('button', { name: 'Remove variable' }).click()
+    }
+    await expect(section(page)).toContainText('Each is saved or removed at once, not with Save changes.')
+    const cancel = dialog(page).locator('footer').getByRole('button').first()
+    await expect(cancel).toHaveText('Cancel')
+    let go = holding(box)
+    await remove('ONE')
+    await expect(row(page, 'ONE')).toBeFocused()
+    await expect(row(page, 'ONE').getByRole('button', { name: 'Remove: ONE' })).toHaveText('Removing…')
+    for (const button of [add(page), row(page, 'OWTON_TOKEN').getByRole('button', { name: /Replace/ }), row(page, 'OWTON_TOKEN').getByRole('button', { name: /Remove/ })]) await expect(button).toBeDisabled()
+    const name = dialog(page).getByRole('textbox', { name: /^Name/ })
+    await name.click()
+    await page.keyboard.type(' two')
+    go()
+    await expect(row(page, 'ONE')).toHaveCount(0)
+    await page.keyboard.type(' words')
+    await expect(name).toBeFocused()
+    await expect(name).toHaveValue('Example two words')
+    await expect(form(page)).toHaveCount(0)
+    // It is done already, so the footer's button undoes nothing.
+    await expect(cancel).toHaveText('Close')
+    // Not moved away, the focus goes to Add as its row goes.
+    go = holding(box)
+    await remove('OWTON_TOKEN')
+    await expect(row(page, 'OWTON_TOKEN')).toBeFocused()
+    go()
+    await expect(row(page, 'OWTON_TOKEN')).toHaveCount(0)
+    await expect(add(page)).toBeFocused()
+    // A first save: the server lists it as being removed until the machine has it.
+    await add(page).click()
+    await field(page, 'Name').fill('NEW_TOKEN')
+    await field(page, 'Value').fill(VALUE)
+    await field(page, 'Only these sites').fill('owton.io')
+    go = holding(box)
+    box.variables = [variable('NEW_TOKEN', { removing: true })]
+    await field(page, 'Value').press('Enter')
+    await expect.poll(() => box.changes.length).toBe(3)
+    await dialog(page).evaluate(el => el.close())
+    await expect(page.locator('input[type=password]')).toHaveCount(0)
+    await nowhere(app, box, 'left while saving')
+    await edit(page)
+    await expect(row(page, 'NEW_TOKEN')).toContainText('It is not known whether it was saved.')
+    go()
+    await expect(row(page, 'NEW_TOKEN')).toContainText('set just now')
+    await expect(row(page, 'NEW_TOKEN')).not.toContainText(/not known|Being removed/)
+    await done(app)
+  }
+
+  // What the form tells a screen reader, and what it does with spaces and a site named twice.
+  if (run('form')) {
+    const s = server(), { box } = s, app = await open(s), { page } = app
+    expect(await silentRegions(section(page))).toBe(0)
+    const note = await section(page).getByText('holds the real value').boundingBox()
+    expect(note.y).toBeLessThan((await add(page).boundingBox()).y + 200)
+    await add(page).click()
+    expect(await silentRegions(form(page))).toBe(0)
+    await expect(form(page).getByRole('checkbox', { name: 'Real value', exact: true })).toHaveAccessibleDescription(/^An agent in a fenced microVM will hold the real value/)
+    const save = form(page).getByRole('button', { name: 'Save variable' })
+    await save.click()
+    await expect(field(page, 'Name')).toHaveAccessibleDescription(/Give the variable a name\./)
+    await field(page, 'Name').fill('new_token ')
+    await save.click()
+    await expect(field(page, 'Value')).toHaveAccessibleDescription(/Enter the value\./)
+    await expect(field(page, 'Name')).not.toHaveAccessibleDescription(/Enter the value/)
+    await paste(page, ` ${VALUE}`)
+    await expect(form(page)).toContainText('It starts or ends with a space, which is kept.')
+    await save.click()
+    await expect(field(page, 'Only these sites')).toHaveAccessibleDescription(/Name at least one site/)
+    await field(page, 'Only these sites').fill('owton.io\nOwton.io\nowton.io')
+    await save.click()
+    await expect(row(page, 'NEW_TOKEN')).toBeVisible()
+    expect(box.changes).toEqual([{ method: 'PUT', name: 'NEW_TOKEN', body: { value: ` ${VALUE}`, routes: ['owton.io'], real: false } }])
+    await nowhere(app, box, 'saved with a space')
+    await done(app)
+  }
+
+  // Moving the project leaves them behind, which is said before the save and kept on the page after it.
+  if (run('moved')) {
+    const s = server([variable('OWTON_TOKEN')]), { box } = s, app = await open(s, { fold: false }), { page } = app
+    const before = 'Variables do not move with a project. Enter any that it has again on laptop.'
+    await expect(dialog(page)).not.toContainText('Variables do not move')
+    await dialog(page).getByLabel('Machine').selectOption('a2')
+    await expect(dialog(page)).toContainText(before)
+    const message = 'Its variables did not move: enter OWTON_TOKEN again on laptop. studio still holds variables of this project until reet can delete them there.'
+    box.onProject = request => request.method() === 'PATCH' ? { ...project, host: 'a2', machine: 'laptop', version: 2, message } : undefined
+    await dialog(page).getByRole('button', { name: 'Save changes' }).click()
+    await expect(dialog(page)).toHaveCount(0)
+    await expect(kept(page)).toContainText(message)
     await done(app)
   }
 
@@ -263,7 +423,7 @@ try {
     await nowhere(app, box, 'cancelled after a lost answer')
     const doubt = 'It is not known whether the new value was saved. Replace it again to be sure.'
     await expect(row(page, 'OWTON_TOKEN')).toContainText(doubt)
-    await dialog(page).getByRole('button', { name: 'Close' }).click()
+    await dialog(page).getByRole('button', { name: 'Close' }).first().click()
     await edit(page)
     await expect(row(page, 'OWTON_TOKEN')).toContainText(doubt)
     // A refusal settles nothing.
@@ -285,7 +445,7 @@ try {
     await field(page, 'Value').fill(VALUE)
     await field(page, 'Only these sites').fill('owton.io')
     await form(page).getByRole('button', { name: 'Save variable' }).click()
-    await expect(form(page).getByRole('alert')).toHaveText('No answer came back from reet, so it is not known whether NEW_TOKEN was saved. Saving it again is safe.')
+    await expect(form(page).getByRole('alert')).toHaveText('reet did not confirm whether NEW_TOKEN was saved. Saving it again is safe.')
     await form(page).getByRole('button', { name: 'Cancel' }).click()
     await expect(row(page, 'NEW_TOKEN')).toContainText('It is not known whether it was saved. Save it again to use it.')
     await nowhere(app, box, 'no answer from reet')
@@ -350,13 +510,27 @@ try {
   // Removing the project: the page says what the answer says, as nothing lists it afterwards.
   if (run('project')) {
     const s = server([variable('OWTON_TOKEN')]), { box } = s, app = await open(s), { page } = app
-    await dialog(page).getByRole('button', { name: 'Close' }).click()
+    await dialog(page).getByRole('button', { name: 'Close' }).first().click()
     const message = 'Project removed. Its sessions and any worktrees stay on studio. Sessions that still run with its variables, until you end them: Fix the login page. reet microVMs that may still hold them, until you stop them: vm-7f2c.'
-    box.onProject = request => request.method() === 'DELETE' ? { ok: true, message, heldBy: [] } : undefined
+    box.onProject = request => request.method() === 'DELETE' ? { ok: true, message, warn: true } : undefined
     await page.getByRole('button', { name: 'More for Example', exact: true }).first().click()
     await page.getByRole('menuitem', { name: 'Remove from reet' }).click()
+    const before = 'Any variables it has are deleted from studio once reet reaches it. Sessions and microVMs that run now may keep them.'
+    await expect(page.getByRole('dialog')).toContainText(before)
     await page.getByRole('dialog').getByRole('button', { name: 'Remove from reet' }).click()
-    await expect(page.getByText(message)).toBeVisible()
+    await expect(kept(page)).toContainText(message)
+    // It is no passing note: what the page says next, and loading it again, leave it.
+    await page.getByRole('button', { name: 'Add a project' }).first().click()
+    await page.getByRole('dialog').getByRole('button', { name: 'Cancel' }).click()
+    await expect(kept(page)).toContainText(message)
+    expect((await contrastOf(kept(page))).least).toBeGreaterThanOrEqual(4.5)
+    await page.reload()
+    await expect(kept(page)).toContainText(message)
+    await kept(page).getByRole('button', { name: 'Dismiss this message' }).click()
+    await expect(page.getByText(message)).toHaveCount(0)
+    await page.reload()
+    await expect(page.getByRole('button', { name: 'Add a project' }).first()).toBeVisible()
+    await expect(page.getByText(message)).toHaveCount(0)
     await done(app)
   }
 
@@ -457,6 +631,23 @@ try {
       await page.keyboard.press('Escape')
       await nowhere(app, s.box, `looked at ${width} ${theme}`)
       await done(app)
+      // What a removal left, on the page that has the rail.
+      const gone = server([])
+      gone.box.onProject = request => request.method() === 'DELETE' ? { ok: true, warn: true, message: 'Project removed. Its sessions and any worktrees stay on studio. Sessions that still run with its variables, until you end them: Fix the login page.' } : undefined
+      const left = await open(gone, { width, theme, fold: false, scale: shots ? 2 : undefined })
+      await dialog(left.page).getByLabel('Machine').selectOption('a2')
+      await expect(dialog(left.page).getByText('Variables do not move')).toBeVisible()
+      if (shots) await left.page.screenshot({ path: `${shots}/move-${width}-${theme}.png` })
+      await dialog(left.page).getByRole('button', { name: 'Close' }).click()
+      await left.page.getByRole('button', { name: 'More for Example', exact: true }).first().click()
+      await left.page.getByRole('menuitem', { name: 'Remove from reet' }).click()
+      await expect(left.page.getByRole('dialog')).toContainText('Any variables it has are deleted')
+      if (shots) { await left.page.waitForTimeout(250); await left.page.screenshot({ path: `${shots}/remove-project-${width}-${theme}.png` }) }
+      await left.page.getByRole('dialog').getByRole('button', { name: 'Remove from reet' }).click()
+      await expect(kept(left.page)).toBeVisible()
+      await fits(kept(left.page), 'what a removal left')
+      if (shots) await left.page.screenshot({ path: `${shots}/project-removed-${width}-${theme}.png` })
+      await done(left)
       if (shots) for (const [name, variables, over] of [
         ['none-yet', [], {}], ['offline', [variable('OWTON_TOKEN'), variable('DATABASE_URL', { real: true, routes: [], removing: true })], { state: 'offline', reason: "reet can't change variables on studio while it is offline." }],
         ['too-old', [], { state: 'old', reason: 'Update reet on studio to keep variables there.' }],

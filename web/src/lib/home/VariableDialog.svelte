@@ -30,13 +30,17 @@
   let dialog = $state<HTMLDialogElement>(), nameField = $state<HTMLInputElement>(), valueField = $state<HTMLInputElement>(), sitesField = $state<HTMLTextAreaElement>()
   // svelte-ignore state_referenced_locally
   const existing = variable.name
-  let name = $state(existing)
+  // Shown in capitals by its style: a field that is rewritten while it is typed in doubles letters under some keyboards.
+  let typedName = $state(existing)
+  const name = $derived(typedName.trim().toUpperCase())
   // svelte-ignore state_referenced_locally
   let sites = $state(variable.routes.join('\n')), real = $state(variable.real)
   let busy = $state(false), error = $state(''), wrong = $state('')
   // What is said of the value, never the value.
   let short = $state(false), pasted = $state(''), notPasted = $state(false)
   const nameWrong = $derived(name && !existing ? nameProblem(name, refused) : '')
+
+  const errorOf = (field: string) => error && wrong === field ? ` ${id}-error` : ''
 
   function empty() { if (valueField) valueField.value = ''; short = false }
   function typed() {
@@ -104,8 +108,8 @@
     {#if !existing}
       <div class="field">
         <label for={`${id}-name`}>Name</label>
-        <input form="" id={`${id}-name`} class="mono" bind:this={nameField} bind:value={() => name, v => { name = v.toUpperCase() }} oninput={edited} onkeydown={enter} disabled={busy} placeholder="API_TOKEN"
-          autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" aria-invalid={!!nameWrong || wrong === 'name'} aria-describedby={`${id}-name-note`} />
+        <input form="" id={`${id}-name`} class="mono capitals" bind:this={nameField} bind:value={typedName} oninput={edited} onkeydown={enter} disabled={busy} placeholder="API_TOKEN"
+          autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" aria-invalid={!!nameWrong || wrong === 'name'} aria-describedby={`${id}-name-note${errorOf('name')}`} />
         <p class="hint" class:bad={!!nameWrong} id={`${id}-name-note`} aria-live="polite">{#if nameWrong}{nameWrong}{:else if live.includes(name)}{replacesLine(name)}{/if}</p>
       </div>
     {/if}
@@ -116,7 +120,7 @@
       <input form="" id={`${id}-value`} class="mono" type="password" bind:this={valueField} oninput={typed} onkeydown={enter} disabled={busy}
         onpaste={(e) => brought(e, e.clipboardData)} ondrop={(e) => brought(e, e.dataTransfer)}
         autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" data-1p-ignore data-bwignore data-lpignore="true" data-form-type="other"
-        aria-invalid={notPasted || wrong === 'value'} aria-describedby={`${id}-value-hint ${id}-value-note`} />
+        aria-invalid={notPasted || wrong === 'value'} aria-describedby={`${id}-value-hint ${id}-value-note${errorOf('value')}`} />
       <p class="hint" id={`${id}-value-hint`}>One line. It goes to {machine} and is kept there.</p>
       <p class="hint" class:bad={notPasted} class:warn={!notPasted && short} id={`${id}-value-note`} aria-live="polite">{#if pasted}{pasted}{/if}{#if short}{' '}<span aria-hidden="true">!</span> Under {HIDDEN_FROM} characters reet does not hide it if an agent repeats it in a chat.{/if}</p>
     </div>
@@ -125,16 +129,16 @@
       <div class="field">
         <label for={`${id}-sites`}>Only these sites</label>
         <textarea form="" id={`${id}-sites`} class="mono" bind:this={sitesField} bind:value={sites} oninput={edited} disabled={busy} rows="2" placeholder="api.example.com"
-          autocomplete="off" autocapitalize="off" spellcheck="false" aria-invalid={wrong === 'routes'} aria-describedby={`${id}-sites-hint`}></textarea>
+          autocomplete="off" autocapitalize="off" spellcheck="false" aria-invalid={wrong === 'routes'} aria-describedby={`${id}-sites-hint${errorOf('routes')}`}></textarea>
         <p class="hint" id={`${id}-sites-hint`}>One on a line, up to {MOST_SITES}. In a fenced microVM the agent holds a stand-in, and the value goes only to these. Anywhere else the session holds the real value.</p>
       </div>
     {/if}
     <label class="real">
-      <input form="" type="checkbox" bind:checked={real} onchange={edited} disabled={busy} aria-describedby={`${id}-real-hint`} />
-      <span><strong>Real value</strong><span class="hint" class:warn={real} id={`${id}-real-hint`}>{#if real}<span aria-hidden="true">!</span>{' '}{/if}An agent in a fenced microVM will hold the real value, and could send it to any site that microVM reaches. For what cannot be swapped, such as a database password.</span></span>
+      <input form="" type="checkbox" bind:checked={real} onchange={edited} disabled={busy} aria-labelledby={`${id}-real`} aria-describedby={`${id}-real-hint`} />
+      <span><strong id={`${id}-real`}>Real value</strong><span class="hint" class:warn={real} id={`${id}-real-hint`}>{#if real}<span aria-hidden="true">!</span>{' '}{/if}An agent in a fenced microVM will hold the real value, and could send it to any site that microVM reaches. For what cannot be swapped, such as a database password.</span></span>
     </label>
 
-    <div class="status" role="alert">{#if error}<p class="hint bad"><Sentence text={error} /></p>{/if}</div>
+    <div class="status" role="alert" id={`${id}-error`}>{#if error}<p class="hint bad"><Sentence text={error} /></p>{/if}</div>
     <div class="actions" data-shell-foot>
       <button type="button" class="btn quiet" disabled={busy} onclick={cancel}>Cancel</button>
       <button type="button" class="btn primary" disabled={busy} aria-busy={busy} onclick={() => void save()}>{busy ? 'Saving…' : existing ? 'Replace value' : 'Save variable'}</button>
@@ -155,7 +159,9 @@
   textarea { line-height: 1.45; }
   textarea[aria-invalid='true'] { border-color: var(--bad); }
   .hint { margin: 0; color: var(--muted); font-size: 14px; line-height: 1.45; }
-  .hint:empty { display: none; }
+  /* A live region stays there while it is empty, and takes no room. */
+  .field > .hint:empty { margin-top: -6px; }
+  .capitals { text-transform: uppercase; }
   .warn { color: var(--warn); }
   .bad { color: var(--bad); }
   .real { display: flex; align-items: flex-start; gap: 10px; margin-top: 16px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; cursor: pointer; }

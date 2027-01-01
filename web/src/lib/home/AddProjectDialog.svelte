@@ -19,6 +19,7 @@
   import { cleanPath } from '../projects'
   import { vmChoice } from '../vmHost'
   import { cleanPolicy, policyFields, policyProblem, policyWords, samePolicy, MAX_REQUIRED_CHECKS, type PolicyFields } from '../deliveryPolicy'
+  import { moveLine } from '../projectVariables'
   import ProjectVariables from './ProjectVariables.svelte'
   import FolderBrowser from './FolderBrowser.svelte'
   import AddFromGitHub from './AddFromGitHub.svelte'
@@ -56,7 +57,7 @@
   const initial = project
   let editing = $state(initial)
   // The variables are read each time their fold is opened, and not before.
-  let variablesOpen = $state(false)
+  let variablesOpen = $state(false), variablesChanged = $state(false)
   const session = crypto.randomUUID()
   const life = new AbortController()
 
@@ -656,6 +657,7 @@
             </select>
           </div>
           {#if block && machine}<p class="machine-note" id={`${id}-machine-note`}><Sentence text={block} /></p>{/if}
+          {#if editing && machine && host !== editing.host}<p class="hint warn" role="status">{moveLine(machine.host)}</p>{/if}
           {#if machines.length === 0}<p class="hint">No machine is enrolled yet. <a href={machinesAt('add-machine')}>Add a machine</a> first.</p>{/if}
         </div>
 
@@ -829,7 +831,7 @@
       <!-- Outside the fieldset: a variable is saved by itself, at once, and not with the fields above. -->
       {#if editing}<details class="fold variables" bind:open={variablesOpen}>
         <summary>Variables</summary>
-        {#if variablesOpen}<div class="fold-body"><ProjectVariables project={editing} {machines} {onsignedout} /></div>{/if}
+        {#if variablesOpen}<div class="fold-body"><ProjectVariables project={editing} {machines} {onsignedout} onchanged={() => (variablesChanged = true)} /></div>{/if}
       </details>{/if}
     </div>
     <footer data-shell-foot>
@@ -837,7 +839,7 @@
       <p class="status" class:bad={failed} class:quiet={!message} role="status" aria-live="polite" aria-atomic="true">{message || 'The machine decides whether it can open each folder.'}</p>
       <div class="actions">
         {#if stale}<button type="button" class="ghost reload" bind:this={reloadButton} onclick={reload} disabled={busy}>Load the latest version</button>{/if}
-        <button type="button" class="cancel" onclick={close} disabled={busy}>Cancel</button>
+        <button type="button" class="cancel" onclick={close} disabled={busy}>{variablesChanged ? 'Close' : 'Cancel'}</button>
         <button type="submit" class="submit" bind:this={submitButton} disabled={busy || stale || !ready} aria-busy={busy}>
           {#if busy}{editing ? 'Saving…' : 'Adding…'}{:else if operation?.lost}Try again{:else if editing}Save changes{:else}<span class="wide">Add project</span><span class="narrow">Add this project</span>{/if}
         </button>

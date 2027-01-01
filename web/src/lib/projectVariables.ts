@@ -17,18 +17,18 @@ export function nameProblem(name: string, refused: ProjectVariables['refused']):
   return why ? `A project cannot set ${name}: ${why}.` : ''
 }
 
-/** What is said when text with a line break is pasted as a value; '' where there is none. A break at the very end comes with
- *  many copied tokens, and the field leaves it out by itself. */
+/** What is said of text pasted as a value; '' where there is nothing to say. A line break at the very end comes with many
+ *  copied tokens, and the field leaves it out by itself. A space at either end cannot be seen there, and may belong. */
 export function pasteProblem(text: string): { refuse: boolean; say: string } {
-  const lines = text.replace(/(\r\n|\r|\n)$/, '').split(/\r\n|\r|\n/).length
+  const one = text.replace(/(\r\n|\r|\n)$/, ''), lines = one.split(/\r\n|\r|\n/).length
   if (lines > 1) return { refuse: true, say: `A value is one line. That has ${lines} lines, so nothing was pasted. A key with line breaks cannot be kept here yet.` }
-  return { refuse: false, say: /[\r\n]$/.test(text) ? 'The line break at the end was left out.' : '' }
+  return { refuse: false, say: [one !== text && 'The line break at the end was left out.', one.trim() !== one && 'It starts or ends with a space, which is kept.'].filter(Boolean).join(' ') }
 }
 
 export const shortValue = (value: string): boolean => value !== '' && Array.from(value).length < HIDDEN_FROM
 
-/** The sites typed, one on a line or parted by spaces or commas. */
-export const sitesOf = (text: string): string[] => text.split(/[\s,]+/).filter(Boolean)
+/** The sites typed, one on a line or parted by spaces or commas, each once. */
+export const sitesOf = (text: string): string[] => [...new Set(text.toLowerCase().split(/[\s,]+/).filter(Boolean))]
 
 const and = (items: string[]): string => items.length > 1 ? `${items.slice(0, -1).join(', ')} and ${items.at(-1)}` : items.join('')
 
@@ -42,9 +42,10 @@ export function whereLine(v: Pick<ProjectVariable, 'real' | 'routes'>): string {
 export type Doubt = {
   name: string
   kind: 'save' | 'remove'
-  /** When the variable had been set as it was sent; null where the project had none of that name. */
-  was: number | null
-  /** reet answered that it does not know. Otherwise no answer came from reet either, and it may still be at it. */
+  /** When the variable had been set, and null where the project had none of that name. Of one that reet answered it is not
+   *  known until the list is read after it: another tab may have changed the variable since this one read it. */
+  was?: number | null
+  /** reet answered that it does not know, and so recorded nothing. Otherwise it may have, or may still be at it. */
   answered: boolean
   at: number
   routes: string[]
@@ -53,38 +54,38 @@ export type Doubt = {
 // Longer than the controller takes over one change (ProjectVarsCallTimeout, 30 s, with one more waiting before it).
 const ENDED_AFTER = 90_000
 
-/** Whether what the server lists now settles a doubt. */
-export function settled(doubt: Doubt, variables: ProjectVariable[], now = Date.now()): boolean {
+/** What is left of a doubt once the server has listed `variables`; null when that settles it. */
+export function judge(doubt: Doubt, variables: ProjectVariable[], now = Date.now()): Doubt | null {
   const row = variables.find(v => v.name === doubt.name)
   // A removal is recorded before the machine is asked.
-  if (doubt.kind === 'remove') return !row || row.removing
-  if (!row) return doubt.answered || now - doubt.at > ENDED_AFTER
-  // One being removed is what a lost first save leaves. One that was there is being removed only because somebody asked.
-  if (row.removing) return doubt.was !== null
-  return row.setAt !== doubt.was
+  if (doubt.kind === 'remove') return !row || row.removing ? null : doubt
+  if (!row) return doubt.answered || now - doubt.at > ENDED_AFTER ? null : doubt
+  // A date cannot say whose save it was. One that was there is being removed only because somebody asked, and one that was
+  // not, because its first save was lost.
+  if (!doubt.answered) return row.removing && doubt.was !== null ? null : doubt
+  const set = row.removing ? null : row.setAt
+  if (doubt.was === undefined) return { ...doubt, was: set }
+  return doubt.was === set ? doubt : null
 }
 
-export function doubtLine(doubt: Doubt): string {
+/** `live`: whether the project has a variable of that name now. */
+export function doubtLine(doubt: Doubt, live: boolean): string {
   if (doubt.kind === 'remove') return 'It is not known whether it was removed. Remove it again.'
-  if (doubt.was === null) return 'It is not known whether it was saved. Save it again to use it.'
+  if (!live) return 'It is not known whether it was saved. Save it again to use it.'
   return 'It is not known whether the new value was saved. Replace it again to be sure. Until then a session with the old value may not be listed here.'
 }
 
 export const REMOVING_LINE = 'Being removed. The machine keeps its value until reet can delete it there.'
 
-/** What a failed change comes to. `lost`: whether it was made is not known. `again`: the person can try the same again, so
- *  what they typed stays in its field. */
-export function outcome(error: unknown): { lost: boolean; again: boolean; code: string } {
+/** What a failed change comes to. `lost`: whether it was made is not known. `answered`: reet says so itself. `again`: the
+ *  person can try the same again, so what they typed stays in its field. */
+export function outcome(error: unknown): { lost: boolean; answered: boolean; again: boolean } {
   const { status = 0, code = '' } = (error ?? {}) as { status?: number; code?: string }
-  // A 504 `variable_not_sent` is a refusal: reet says that the value did not leave it.
-  const lost = code === 'variable_unknown' || !code && (!status || status >= 500)
-  return { lost, again: ![401, 403, 404].includes(status), code }
+  // `variable_not_sent` is a refusal: reet says that the value did not leave it.
+  return { lost: (!status || status >= 500) && code !== 'variable_not_sent', answered: code === 'variable_unknown', again: ![401, 403, 404].includes(status) }
 }
 
-export function lostSentence(name: string, kind: Doubt['kind']): string {
-  return kind === 'remove' ? `No answer came back from reet, so it is not known whether ${name} was removed. Removing it again is safe.`
-    : `No answer came back from reet, so it is not known whether ${name} was saved. Saving it again is safe.`
-}
+export const lostSentence = (name: string, kind: Doubt['kind']): string => `reet did not confirm whether ${name} was ${kind === 'remove' ? 'removed. Removing' : 'saved. Saving'} it again is safe.`
 
 /** What may still hold an old value, as the section lists it: where it opens, and what to do. */
 export type Held = { key: string; kind: VariableHolder['kind']; name: string; href: string; host: string }
@@ -104,3 +105,8 @@ export const replacesLine = (name: string): string => `This project already has 
 export function removeBody(name: string, machine: string, ready: boolean): string {
   return `New sessions stop getting it. One that runs now can keep it until it ends, and a microVM until it stops. If ${name} has leaked, revoke it at its own service: removing it here is not enough.${ready ? '' : ` ${machine} keeps the value until reet can delete it there.`}`
 }
+
+/** In each confirmation that removes a project, which does not know whether it has any. */
+export const projectRemovalLine = (machine: string): string => `Any variables it has are deleted from ${machine} once reet reaches it. Sessions and microVMs that run now may keep them.`
+/** Beside the machine, while an edit moves the project to another. */
+export const moveLine = (machine: string): string => `Variables do not move with a project. Enter any that it has again on ${machine}.`

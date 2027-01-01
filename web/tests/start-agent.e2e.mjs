@@ -139,7 +139,7 @@ const parts=d=>({
  opt:name=>d.getByRole('combobox',{name:'Agent',exact:true}).locator('option').filter({hasText:new RegExp('^'+name.replace(/[.*+?^${}()|[\]\\]/g,'\\$&')+'( ·|$)')}),
  pick:name=>d.getByRole('combobox',{name:'Agent',exact:true}).selectOption({label:name}),
  chosen:name=>expect(d.getByRole('combobox',{name:'Agent',exact:true}).locator('option:checked')).toHaveText(new RegExp('^'+name+'( ·.*)?$')),
- status:d.getByRole('status'),
+ status:d.locator('p.status[role="status"]'),
  plan:d.getByRole('list',{name:'What happens when you press Start',exact:true}).locator('.what'),
  kept:d.getByText('The prompt is kept with the session record and is visible to other users of that machine in its process list.',{exact:true}),
  trust:d.getByRole('checkbox',{name:/^I trust this folder/}),

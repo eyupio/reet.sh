@@ -141,6 +141,18 @@ Then start the agent in a new VM: one already running does not get a new name. `
 handed over, and an agent in the new VM finds the token in `$MY_API_TOKEN`. A plain terminal in a VM is not given
 sign-ins, so check from an agent session.
 
+### Shared microVM variables
+
+Open **Manage projects → Shared microVM variables → Add a variable**. A shared value goes to agents and terminals
+in every microVM across your account, including on machines you enrol later. Only share values you trust every
+project to use. A project's own value and site restrictions take precedence for the same name. The combined limit
+is 16 distinct names, subject to space alongside the machine's sign-ins.
+
+The controller keeps an encrypted copy under its instance key. Each host keeps a private local copy. Update the
+host agents and use a template that supports variables. Offline hosts catch up when they reconnect. A VM you
+start locally before then can still get old values. Restart running microVMs to pick up changes. On a fenced VM,
+a value limited to sites uses the same proxy protections as a project's own variable. Unfenced VMs get real values.
+
 ### A project's own variables
 
 A variable that belongs to one project reaches only the VMs made from that project. reet asks for them by name when it

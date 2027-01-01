@@ -113,6 +113,28 @@ const kept = page => page.getByRole('region', { name: 'To act on' })
 const done = async app => { expect(app.errors).toEqual([]); await app.context.close() }
 
 try {
+  if (run('shared')) for (const width of [1440, 390]) {
+    const s = server(), path = '/api/v2/folder-projects/account-microvm-variables/variables'
+    s.routes[path] = s.routes[VARS]
+    s.routes[path + '/NEW_TOKEN'] = s.routes[VARS + '/NEW_TOKEN']
+    const app = await open(s, { width, fold: false }), { page } = app
+    await dialog(page).getByRole('button', { name: 'Close' }).first().click()
+    await page.getByRole('button', { name: 'Projects menu' }).first().click()
+    await page.getByRole('menuitem', { name: 'Manage projects…' }).click()
+    const manage = page.getByRole('dialog', { name: 'Manage projects' })
+    await manage.getByText('Shared microVM variables', { exact: true }).click()
+    await expect(manage).toContainText('including future hosts')
+    await manage.getByRole('button', { name: /Add a variable/ }).click()
+    await field(page, 'Name').fill('NEW_TOKEN')
+    await field(page, 'Value').fill(VALUE)
+    await field(page, 'Only these sites').fill('owton.io')
+    await form(page).getByRole('button', {name:'Save variable'}).click()
+    await expect(manage.locator('[data-variable="NEW_TOKEN"]')).toBeVisible()
+    await nowhere(app, s.box, 'shared value')
+    expect(await manage.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true)
+    await done(app)
+  }
+
   // By keyboard alone: none yet, add, and the same read again. Nothing else of the project is saved with it.
   if (run('add')) {
     const s = server(), { box } = s, app = await open(s, { fold: false }), { page } = app

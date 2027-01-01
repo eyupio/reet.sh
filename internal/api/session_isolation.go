@@ -371,6 +371,7 @@ func (s *server) onPeerReady(uid int64, agentID string) {
 	// SyncAgentsFor leaves VMs out: one is made for one job, which should not share its start with listing models.
 	if machines, err := s.st.SyncAgentsFor(uid); err == nil && slices.ContainsFunc(machines, func(a store.SyncAgent) bool { return a.ID == agentID }) {
 		s.kickModels(uid, agentID)
+		s.updateSharedVMHost(uid, agentID)
 	}
 	const maxCleanups = 50
 	sessions, err := s.st.TerminalCleanupCandidatesFor(uid, agentID, maxCleanups)

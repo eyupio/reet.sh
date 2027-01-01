@@ -2040,8 +2040,8 @@ func runVMCommandStart(cmd *vmCommand, c agentConfig, h *vmhost.Host, path strin
 		fmt.Fprintf(out, "Started %s.\n", name)
 	}
 	names, _ := c.VMs.signIns()
-	if o.VarNames != "" {
-		names = append(names, strings.Split(o.VarNames, ",")...)
+	if values[vmhost.ProjectVarsName] != "" {
+		names = append(names, strings.Split(values[vmhost.ProjectVarsName], ",")...)
 		sort.Strings(names)
 		names = slices.Compact(names)
 	}
@@ -2059,7 +2059,7 @@ func runVMCommandStart(cmd *vmCommand, c agentConfig, h *vmhost.Host, path strin
 	interrupted := stopped.Err() != nil // read before stop, which ends it too
 	cancel()
 	stop()
-	if err != nil && o.VarNames != "" {
+	if err != nil && values[vmhost.ProjectVarsName] != "" {
 		// Unlike a sign-in, which an agent says it lacks, a variable would be missing and nothing would say so.
 		if err := h.Stop(name, vmStopGrace); err != nil {
 			return fmt.Errorf("%s started and did not take its project's variables. It could not be shut down again: %v", name, err)

@@ -1,6 +1,7 @@
 package store
 
 import (
+	"github.com/eyupio/reet.sh/internal/terminalproto"
 	"testing"
 	"time"
 )
@@ -333,4 +334,25 @@ func TestAKeptVMFromBeforeItsProjectHadVariablesMayLackThem(t *testing.T) {
 		t.Fatal(err)
 	}
 	lacks("booted for it", 0)
+}
+
+func TestSharedVMVariablesRecordOnlyInheritedNames(t *testing.T) {
+	f := newVMVars(t)
+	scope := terminalproto.SharedVMVarsPrefix + f.host
+	save := func(name string, at int64) {
+		if err := f.SaveProjectVariableFor(f.uid, ProjectVariable{ProjectID: scope, Host: f.host, Name: name, Real: true, SetAt: minutes(at)}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	save("TOKEN", 1)
+	save("REGION", 1)
+	f.asks(t, f.site.ID, "TOKEN", 2)
+	save("TOKEN", 3)
+	if old, err := f.VMsHoldingOldVariablesFor(f.uid, scope); err != nil || len(old) != 0 {
+		t.Fatal(old, err)
+	}
+	save("REGION", 4)
+	if old, err := f.VMsHoldingOldVariablesFor(f.uid, scope); err != nil || len(old) != 1 || old[0].ID != f.vm {
+		t.Fatal(old, err)
+	}
 }

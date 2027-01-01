@@ -27,6 +27,10 @@ import (
 func (s *server) projectVariablesAccess(next http.HandlerFunc) http.HandlerFunc {
 	return s.browserOnly("change a project's variables", "Project variables need accounts.", s.requireWriter(s.folderProjectWrite(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
+		if r.PathValue("id") == sharedVMID {
+			s.sharedVMVariables(w, r)
+			return
+		}
 		next(w, r)
 	})))
 }
@@ -464,6 +468,12 @@ func (s *server) sendOwedRemovals(ctx context.Context, uid int64, projectID, hos
 
 // clearVariablesForStart is sendVariableRemovals before a start of the project on host, which its error refuses.
 func (s *server) clearVariablesForStart(ctx context.Context, uid int64, projectID, host string) error {
+	if projectID == terminalproto.SharedVMVarsPrefix+host {
+		if err := s.syncSharedVMVars(ctx, uid, host); err != nil {
+			return &terminalbroker.ProjectVarsError{Sentence: "The shared microVM variables could not be updated. Check Manage projects and the machine connection before starting again.", Err: err}
+		}
+		return nil
+	}
 	err := s.sendVariableRemovals(ctx, uid, projectID, host)
 	if err == nil {
 		return nil
@@ -542,6 +552,8 @@ func (s *server) clearMachineVariables(uid int64, source string, agents []string
 		}
 	}
 	for _, agent := range agents {
+		scope := terminalproto.SharedVMVarsPrefix + agent
+		ids[scope] = store.FolderProject{ID: scope, Host: agent, Name: "Shared microVM variables"}
 		owed, err := s.st.PendingVariableRemovalsFor(uid, agent)
 		if err != nil {
 			kept[agent] = true
@@ -568,6 +580,12 @@ func (s *server) clearMachineVariables(uid int64, source string, agents []string
 			on := slices.DeleteFunc(slices.Clone(rows), func(v store.ProjectVariable) bool { return v.Host != agent })
 			if err == nil && len(on) == 0 {
 				// One that cannot be asked gets no warning: nothing says that it holds any.
+				if strings.HasPrefix(id, terminalproto.SharedVMVarsPrefix) {
+					caps, err := s.st.RemoteCapabilitiesFor(uid, agent)
+					if err != nil || !caps.Capabilities.SharedVMVars {
+						continue
+					}
+				}
 				if ids[id].Host == agent && s.terminals != nil && s.terminals.ProjectVarsReady(uid, agent) == nil {
 					blind[agent] = append(blind[agent], id)
 				}

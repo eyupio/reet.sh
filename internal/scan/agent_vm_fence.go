@@ -22,6 +22,7 @@ import (
 	"github.com/eyupio/reet.sh/internal/agenthealth"
 	"github.com/eyupio/reet.sh/internal/projectvars"
 	"github.com/eyupio/reet.sh/internal/terminalhost"
+	"github.com/eyupio/reet.sh/internal/terminalproto"
 	"github.com/eyupio/reet.sh/internal/vmegress"
 	"github.com/eyupio/reet.sh/internal/vmhost"
 	"github.com/tailscale/tailcat"
@@ -167,7 +168,7 @@ func vmStart(ctx context.Context, config, version string, c agentConfig, h *vmho
 	}
 	if !fenced {
 		_, values := c.VMs.signIns()
-		return startWithVars(config, h, name, o, values, nil)
+		return startWithVars(config, c.ID, h, name, o, values, nil)
 	}
 	got := <-asked
 	if got.err != nil {
@@ -194,20 +195,26 @@ func vmStart(ctx context.Context, config, version string, c agentConfig, h *vmho
 		return nil, err
 	}
 	o.Fence = &cfg
-	return startWithVars(config, h, name, o, values, kept)
+	return startWithVars(config, c.ID, h, name, o, values, kept)
 }
 
 // startWithVars starts name and gives what its guest is to be handed: signIns, which are its machine's, and the project's
 // variables that o lists. Where it is fenced, o.Fence has the machine's keys, and kept its stand-ins of before.
-func startWithVars(config string, h *vmhost.Host, name string, o vmhost.StartOptions, signIns, kept map[string]string) (map[string]string, error) {
+func startWithVars(config, host string, h *vmhost.Host, name string, o vmhost.StartOptions, signIns, kept map[string]string) (map[string]string, error) {
 	var own []vmegress.Key
 	if o.Fence != nil {
 		own = o.Fence.Rules.Keys
 	}
+	shared, err := sharedNames(config, host, o.VarNames)
+	if err != nil {
+		return nil, err
+	}
+	o.SharedVars = shared != ""
 	var values map[string]string
 	withVars := func() (err error) {
 		var keys []vmegress.Key
-		if values, keys, err = withProjectVars(config, maps.Clone(signIns), slices.Clone(own), kept, o); err == nil && o.Fence != nil {
+		values, keys, err = withVMDefaults(config, host, shared, maps.Clone(signIns), slices.Clone(own), kept, o)
+		if err == nil && o.Fence != nil {
 			o.Fence.Rules.Keys = keys
 		}
 		return err
@@ -227,8 +234,63 @@ func startWithVars(config string, h *vmhost.Host, name string, o vmhost.StartOpt
 		}
 		return withVars()
 	}
-	_, err := h.StartWith(name, o)
+	_, err = h.StartWith(name, o)
 	return withOpenCodeModels(withGitIdentity(values)), err
+}
+
+// sharedNames excludes overrides before any route or stand-in is created. The
+// host's own enrolment selects the file, including for a local CLI start.
+func sharedNames(config, host, projectNames string) (string, error) {
+	if host == "" {
+		return "", nil
+	}
+	vars, err := projectvars.Beside(config).Read(terminalproto.SharedVMVarsPrefix + host)
+	if errors.Is(err, projectvars.ErrNone) {
+		return "", nil
+	}
+	if err != nil {
+		return "", fmt.Errorf("%w %w", errVMVars, err)
+	}
+	var names []string
+	overrides := strings.Split(projectNames, ",")
+	for _, v := range vars {
+		if !slices.Contains(overrides, v.Name) {
+			names = append(names, v.Name)
+		}
+	}
+	shared := strings.Join(names, ",")
+	if shared != "" && !terminalproto.ValidVarNames(joinVarNames(shared, projectNames)) {
+		return "", fmt.Errorf("%w Check the shared names. A microVM can take at most %d different variables.", errVMVars, terminalproto.MaxProjectVars)
+	}
+	return shared, nil
+}
+
+func joinVarNames(a, b string) string {
+	if a == "" {
+		return b
+	}
+	if b == "" {
+		return a
+	}
+	return a + "," + b
+}
+
+func withVMDefaults(config, host, shared string, values map[string]string, keys []vmegress.Key, kept map[string]string, o vmhost.StartOptions) (map[string]string, []vmegress.Key, error) {
+	if shared == "" {
+		return withProjectVars(config, values, keys, kept, o)
+	}
+	defaults := o
+	defaults.Project, defaults.VarNames = terminalproto.SharedVMVarsPrefix+host, shared
+	values, keys, err := withProjectVars(config, values, keys, kept, defaults)
+	if err != nil {
+		return nil, nil, err
+	}
+	values, keys, err = withProjectVars(config, values, keys, kept, o)
+	if err != nil {
+		return nil, nil, err
+	}
+	values[vmhost.ProjectVarsName] = joinVarNames(shared, o.VarNames)
+	return values, keys, nil
 }
 
 // errVMVars is a VM that could not be given its project's variables. What wraps it says why, and holds no value.

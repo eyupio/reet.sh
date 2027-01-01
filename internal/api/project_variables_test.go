@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/eyupio/reet.sh/internal/auth"
+	"github.com/eyupio/reet.sh/internal/sealed"
 	"github.com/eyupio/reet.sh/internal/store"
 	"github.com/eyupio/reet.sh/internal/terminalbroker"
 	"github.com/eyupio/reet.sh/internal/terminalproto"
@@ -1076,5 +1077,46 @@ func TestAProjectsVariableChangesAreMadeOneAtATime(t *testing.T) {
 				t.Errorf("left %+v, and %d on the machine", rows, f.onMachine(slow))
 			}
 		})
+	}
+}
+
+func TestSharedVMVariableAccess(t *testing.T) {
+	caps := varsCaps()
+	caps.ProjectVarsVM, caps.SharedVMVars, caps.VMMake = true, true, true
+	f := &varsMachine{browseAPI: browseAPIFixture(t, caps), kept: map[string]map[string]string{}}
+	f.answering(f.keep)
+	f.srv.s.gafferSealer, _ = sealed.NewSealer(strings.Repeat("test-key-", 8), "test")
+	f.project.ID = sharedVMID
+	second := f.addMachine(t, "second", caps)
+	f.put(t, "TOKEN")
+	future := f.addMachine(t, "future", caps)
+	f.srv.s.updateSharedVMHost(f.uid, future)
+	if f.onMachine(terminalproto.SharedVMVarsPrefix+future) != 1 {
+		t.Fatal("new host did not receive the shared key")
+	}
+	for _, host := range []string{f.agent, second} {
+		if f.onMachine(terminalproto.SharedVMVarsPrefix+host) != 1 {
+			t.Fatal("missing on", host)
+		}
+	}
+	if code, _, raw := f.do(t, "GET", f.path(""), ""); code != 200 || strings.Contains(raw, varMarker) || !strings.Contains(raw, "TOKEN") {
+		t.Fatalf("listing: %d %s", code, raw)
+	}
+	if rows, err := f.st.SharedVMVarsFor(f.uid); err != nil || len(rows) != 1 || strings.Contains(rows[0].Sealed, varMarker) {
+		t.Fatal("secret not sealed")
+	}
+	f.disconnect(t)
+	if code, _, raw := f.do(t, "DELETE", f.path("TOKEN"), ""); code != 200 || !strings.Contains(raw, "studio") {
+		t.Fatal(code, raw)
+	}
+	if f.onMachine(terminalproto.SharedVMVarsPrefix+f.agent) != 1 {
+		t.Fatal("offline machine changed")
+	}
+	f.connect(t, f.agent, caps)
+	f.srv.s.updateSharedVMHost(f.uid, f.agent)
+	for _, host := range []string{f.agent, second, future} {
+		if f.onMachine(terminalproto.SharedVMVarsPrefix+host) != 0 {
+			t.Fatal("not removed", host)
+		}
 	}
 }

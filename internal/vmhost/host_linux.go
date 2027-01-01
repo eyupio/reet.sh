@@ -419,7 +419,7 @@ func (h *Host) StartWith(name string, o StartOptions) (VM, error) {
 		if o.Fence != nil && !o.Fenceable {
 			return VM{}, ErrTemplateNotFenceable
 		}
-		if o.takesVars = o.VarsTemplate != "" && o.VarsTemplate == h.TemplateID(); o.VarNames != "" && !o.takesVars {
+		if o.takesVars = o.VarsTemplate != "" && o.VarsTemplate == h.TemplateID(); (o.SharedVars || o.VarNames != "") && !o.takesVars {
 			return VM{}, ErrTemplateNoVars
 		}
 		// qemu-img would make the smaller disk without a word, and the guest
@@ -470,7 +470,7 @@ func (h *Host) StartWith(name string, o StartOptions) (VM, error) {
 		} else if earlier.Project != "" && o.Project != earlier.Project {
 			return VM{}, ErrOtherProject
 		}
-		if o.takesVars = earlier.TakesVars; o.VarNames != "" && !o.takesVars {
+		if o.takesVars = earlier.TakesVars; (o.SharedVars || o.VarNames != "") && !o.takesVars {
 			return VM{}, ErrNoVars
 		}
 		// A QEMU left without its proxy is not running, and must not share the disk with the next.
@@ -757,7 +757,7 @@ func (h *Host) boot(name, dir, disk, base string, limits Limits, o StartOptions,
 		"-device", "virtio-serial-pci", "-chardev", "socket,id=c0,path=" + in("chan.sock") + ",server=on,wait=off",
 		"-device", "virtserialport,chardev=c0,name=reet.0",
 		"-qmp", "unix:" + in("qmp.sock") + ",server=on,wait=off"}
-	if o.VarNames != "" {
+	if o.SharedVars || o.VarNames != "" {
 		args = append(args, "-chardev", "null,id=vars", "-device", "virtserialport,chardev=vars,name=reet.2")
 	}
 	// A copied VM's folder and work disks, which the guest finds by their serials. A kept one keeps both.

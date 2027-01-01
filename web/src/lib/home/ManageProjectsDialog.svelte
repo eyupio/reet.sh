@@ -440,7 +440,7 @@
                 <span class="count">{items.length}</span>
                 <div class="group-tools">
                   <button type="button" class="ghost" onclick={(e) => openFromButton(e, () => openDiscover(g.id))}>Add repos</button>
-                  <details class="pop">
+                  <details class="pop" name={`${id}-menus`}>
                     <summary class="icon-btn" aria-label={`More for group ${g.name}`} title={`More for ${g.name}`}>
                       <svg aria-hidden="true" viewBox="0 0 24 24" fill="currentColor"><circle cx="5" cy="12" r="1.8" /><circle cx="12" cy="12" r="1.8" /><circle cx="19" cy="12" r="1.8" /></svg>
                     </summary>
@@ -603,7 +603,7 @@
         {#each sortedGroups as g (g.id)}<option value={g.id}>{g.name}</option>{/each}
       </select>
     </label>
-    <details class="pop">
+    <details class="pop" name={`${id}-menus`}>
       <summary class="icon-btn" aria-label={`More for ${p.name}`} title={`More for ${p.name}`}>
         <svg aria-hidden="true" viewBox="0 0 24 24" fill="currentColor"><circle cx="5" cy="12" r="1.8" /><circle cx="12" cy="12" r="1.8" /><circle cx="19" cy="12" r="1.8" /></svg>
       </summary>

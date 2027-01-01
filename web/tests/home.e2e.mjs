@@ -1000,6 +1000,13 @@ try {
    await page.getByRole('menuitem',{name:'Manage projects…'}).click()
    const dialog = page.getByRole('dialog',{name:'Manage projects'})
    const panel = dialog.getByRole('tabpanel')
+   // Keyboard activation has no pointerdown to dismiss the previous menu.
+   await dialog.getByLabel('More for Folder 0',{exact:true}).press('Enter')
+   await expect(dialog.getByRole('menu',{name:'Folder 0'})).toBeVisible()
+   await dialog.getByLabel('More for Folder 1',{exact:true}).press('Space')
+   await expect(dialog.locator('details[open]')).toHaveCount(1)
+   await expect(dialog.getByRole('menu',{name:'Folder 1'})).toHaveCSS('max-height',/^[1-9]/)
+   await page.keyboard.press('Escape')
    for (const width of [1073,390]) {
     await page.setViewportSize({width,height:812})
     for (const name of ['Folder 0','Folder 2','Folder 9','group Shop']) {

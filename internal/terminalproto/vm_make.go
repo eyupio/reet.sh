@@ -36,7 +36,7 @@ type VMMake struct {
 	// Copy copies the folder Dir into the new VM. It is sent only where vm-copy-v1 was agreed, and never with Again.
 	Copy *VMCopy `json:"copy,omitempty"`
 	// Project is the id of the project whose variables the VM gets, for a new VM and with Again. It is sent only
-	// where project-vars-start-v1 was agreed.
+	// where project-vars-vm-v1 was agreed.
 	Project string `json:"project,omitempty"`
 	// VarNames is the variables the controller lists for Project, as Create.VarNames is for Vars.
 	VarNames string `json:"varNames,omitempty"`
@@ -113,10 +113,16 @@ func (r VMMakeReason) valid() bool {
 type VMMakeResult struct {
 	Reason VMMakeReason `json:"reason,omitempty"`
 	Detail string       `json:"detail,omitempty"`
+	// Booted is the machine's word that the VM was not running and that it booted it for this request, and handed it all
+	// that it was asked for with. Without it the VM may have run all along. Set only on a connection that negotiated
+	// project-vars-vm-v1.
+	Booted bool `json:"booted,omitempty"`
 }
 
-func (VMMakeResult) kind() string  { return "vm_make_result" }
-func (r VMMakeResult) valid() bool { return validVMAnswer(r.Reason, r.Detail) }
+func (VMMakeResult) kind() string { return "vm_make_result" }
+func (r VMMakeResult) valid() bool {
+	return validVMAnswer(r.Reason, r.Detail) && !(r.Booted && r.Reason != "")
+}
 
 // validVMAnswer is the rule for a machine's answer about a VM: a known
 // reason or none, and a sentence only with a failure.

@@ -103,7 +103,7 @@ func (m *varsMachine) run(t *testing.T, req terminalproto.VMMake) terminalproto.
 func (m *varsMachine) gets(t *testing.T, req terminalproto.VMMake, want map[string]string) {
 	t.Helper()
 	m.handed = nil
-	if r := m.run(t, req); r != (terminalproto.VMMakeResult{}) {
+	if r := m.run(t, req); r != (terminalproto.VMMakeResult{Booted: true}) {
 		t.Fatalf("%+v: %+v", req, r)
 	}
 	if len(m.handed) != 1 {
@@ -201,7 +201,7 @@ func TestAVMsVarsAreItsOwnProjects(t *testing.T) {
 func TestAVMWhoseVarsCannotBeGivenIsNotStarted(t *testing.T) {
 	made := terminalproto.VMMake{Name: "vm-a", Project: vmProjectA, VarNames: "TOKEN"}
 	keep := func(t *testing.T, m *varsMachine) {
-		if r := m.run(t, made); r != (terminalproto.VMMakeResult{}) {
+		if r := m.run(t, made); r != (terminalproto.VMMakeResult{Booted: true}) {
 			t.Fatal(r)
 		}
 		m.stop(t, "vm-a")
@@ -280,7 +280,7 @@ func TestAVarInPlaceOfASignInTakesNoRoom(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if r := m.run(t, terminalproto.VMMake{Name: "vm-a", Project: vmProjectA, VarNames: "A_KEY,TOKEN"}); r != (terminalproto.VMMakeResult{}) {
+	if r := m.run(t, terminalproto.VMMake{Name: "vm-a", Project: vmProjectA, VarNames: "A_KEY,TOKEN"}); r != (terminalproto.VMMakeResult{Booted: true}) {
 		t.Fatal(r)
 	}
 }
@@ -293,7 +293,7 @@ func TestATemplateWhoseReetKnowsNoVarsIsRefusedThem(t *testing.T) {
 	}
 	made := terminalproto.VMMake{Name: "vm-a", Project: vmProjectA, VarNames: "TOKEN"}
 	m.refuses(t, made, vmTooOld)
-	if r := m.run(t, terminalproto.VMMake{Name: "vm-a"}); r != (terminalproto.VMMakeResult{}) {
+	if r := m.run(t, terminalproto.VMMake{Name: "vm-a"}); r != (terminalproto.VMMakeResult{Booted: true}) {
 		t.Fatal(r)
 	}
 	m.stop(t, "vm-a")
@@ -311,7 +311,7 @@ func TestAVMFencedLaterIsHandedAStandIn(t *testing.T) {
 	m := newFencedVars(t)
 	vmOK(t, m.config, "fence", "off")
 	made := fencedMake("vm-a", "TOKEN")
-	if r := m.run(t, made); r != (terminalproto.VMMakeResult{}) || len(m.handed) != 1 || m.handed[0]["TOKEN"] != vmRouted {
+	if r := m.run(t, made); r != (terminalproto.VMMakeResult{Booted: true}) || len(m.handed) != 1 || m.handed[0]["TOKEN"] != vmRouted {
 		t.Fatalf("%+v, handed %d times", r, len(m.handed))
 	}
 	m.stop(t, "vm-a")
@@ -329,7 +329,7 @@ func TestAVMFencedLaterIsHandedAStandIn(t *testing.T) {
 // It would run without them and say nothing.
 func TestAVMStartedByHandThatDoesNotTakeItsVarsIsShutDown(t *testing.T) {
 	m := newVarsMachine(t)
-	if r := m.run(t, terminalproto.VMMake{Name: "vm-a", Project: vmProjectA, VarNames: "TOKEN"}); r != (terminalproto.VMMakeResult{}) {
+	if r := m.run(t, terminalproto.VMMake{Name: "vm-a", Project: vmProjectA, VarNames: "TOKEN"}); r != (terminalproto.VMMakeResult{Booted: true}) {
 		t.Fatal(r)
 	}
 	m.stop(t, "vm-a")
@@ -424,7 +424,8 @@ func TestARunningVMIsNotSaidToHaveVarsItWasNotGiven(t *testing.T) {
 	refused := func(what, name string) {
 		t.Helper()
 		m.handed = nil
-		if r := m.run(t, wake); r.Reason != terminalproto.VMMakeFailed || !strings.Contains(r.Detail, "already running") || !strings.Contains(r.Detail, name) || len(m.handed) != 0 {
+		want := vmFailed("vm-a is already running and has not been given this project's variable " + name + ". If it is still starting, try again in a minute. If not, stop it and then start it on Machines in reet.")
+		if r := m.run(t, wake); r != want || len(m.handed) != 0 {
 			t.Errorf("%s: %+v, handed %v", what, r, m.handed)
 		}
 	}
@@ -447,7 +448,7 @@ func TestARunningVMIsNotSaidToHaveVarsItWasNotGiven(t *testing.T) {
 		refused("during a hand-over", "SITE")
 		return serve(ctx, h, name, values, enrol)
 	}
-	if r := m.run(t, wake); r != (terminalproto.VMMakeResult{}) || !during {
+	if r := m.run(t, wake); r != (terminalproto.VMMakeResult{Booted: true}) || !during {
 		t.Fatalf("%+v, %v", r, during)
 	}
 	if r := m.run(t, wake); r != (terminalproto.VMMakeResult{}) {
@@ -502,7 +503,7 @@ func packedVar(t *testing.T, what string, change func(*testing.T, *varsMachine),
 		close(answered)
 		<-changed
 		if strings.HasPrefix(what, "replaced") {
-			if r != (terminalproto.VMMakeResult{}) || len(m.handed) != 1 || m.handed[0]["TOKEN"] != vmMarker+"-new" {
+			if r != (terminalproto.VMMakeResult{Booted: true}) || len(m.handed) != 1 || m.handed[0]["TOKEN"] != vmMarker+"-new" {
 				t.Fatalf("%+v, handed %v", r, m.handed)
 			}
 			return

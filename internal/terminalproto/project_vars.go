@@ -11,10 +11,14 @@ import (
 // ProjectVarsFeature lets the controller ask a machine to set or remove a project's variables (ProjectVars).
 const ProjectVarsFeature = "project-vars-v1"
 
-// ProjectVarsStartFeature lets the controller name in a start the project whose variables it gets, and those variables
-// (Create.Vars and VarNames, and those of SessionMode and ChatReattach, VMMake.Project and VarNames). The machine then says
+// ProjectVarsStartFeature lets the controller name in a session's start the project whose variables it gets, and those
+// variables (Create.Vars and VarNames, and those of SessionMode and ChatReattach). The machine then says
 // too whether a reconnected chat was still running (SessionChanged.Kept).
 const ProjectVarsStartFeature = "project-vars-start-v1"
+
+// ProjectVarsVMFeature is the same for a VM (VMMake.Project and VarNames), and lets the machine say that it booted the VM
+// (VMMakeResult.Booted).
+const ProjectVarsVMFeature = "project-vars-vm-v1"
 
 // SupportsProjectVars reports whether features includes project-vars-v1.
 func SupportsProjectVars(features string) bool {

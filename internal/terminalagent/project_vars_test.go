@@ -15,7 +15,7 @@ import (
 func TestProjectVarsNeedTheirFeature(t *testing.T) {
 	const vms = terminalproto.VMMakeFeature + "," + terminalproto.VMAgainFeature
 	const chats = terminalproto.SessionModeFeature + "," + terminalproto.ACPFeature + "," + terminalproto.ChatReattachFeature
-	agreed := terminalproto.ParseFeatures(vms + "," + chats + "," + terminalproto.ProjectVarsFeature + "," + terminalproto.ProjectVarsStartFeature)
+	agreed := terminalproto.ParseFeatures(vms + "," + chats + "," + terminalproto.ProjectVarsFeature + "," + terminalproto.ProjectVarsStartFeature + "," + terminalproto.ProjectVarsVMFeature)
 	for _, c := range []struct {
 		body terminalproto.Body
 		old  string
@@ -24,8 +24,8 @@ func TestProjectVarsNeedTheirFeature(t *testing.T) {
 		{&terminalproto.Create{Vars: "project-000000001", VarNames: "TOKEN"}, vms + "," + terminalproto.ProjectVarsFeature},
 		{&terminalproto.SessionMode{Vars: "project-000000001", VarNames: "TOKEN"}, terminalproto.SessionModeFeature + "," + terminalproto.ProjectVarsFeature},
 		{&terminalproto.ChatReattach{Vars: "project-000000001", VarNames: "TOKEN"}, terminalproto.ACPFeature + "," + terminalproto.ChatReattachFeature + "," + terminalproto.ProjectVarsFeature},
-		{&terminalproto.VMMake{Name: "vm-a", Project: "project-000000001", VarNames: "TOKEN"}, vms + "," + terminalproto.ProjectVarsFeature},
-		{&terminalproto.VMMake{Name: "vm-a", Again: true, Project: "project-000000001", VarNames: "TOKEN"}, vms + "," + terminalproto.ProjectVarsFeature},
+		{&terminalproto.VMMake{Name: "vm-a", Project: "project-000000001", VarNames: "TOKEN"}, vms + "," + terminalproto.ProjectVarsFeature + "," + terminalproto.ProjectVarsStartFeature},
+		{&terminalproto.VMMake{Name: "vm-a", Again: true, Project: "project-000000001", VarNames: "TOKEN"}, vms + "," + terminalproto.ProjectVarsFeature + "," + terminalproto.ProjectVarsStartFeature},
 	} {
 		body := c.body
 		if bodyFeatureError(body, terminalproto.ParseFeatures(c.old)) == nil {
@@ -40,7 +40,7 @@ func TestProjectVarsNeedTheirFeature(t *testing.T) {
 // The machine's own code is given the project and the names, and no value: it reads those itself.
 func TestAVMNamingAProjectReachesTheMachine(t *testing.T) {
 	var asked []terminalproto.VMMake
-	handle, got, _ := browseConnector(t, vmAgainFeatures+","+terminalproto.ProjectVarsFeature+","+terminalproto.ProjectVarsStartFeature, func(o *terminalhost.ManagerOptions) {
+	handle, got, _ := browseConnector(t, vmAgainFeatures+","+terminalproto.ProjectVarsFeature+","+terminalproto.ProjectVarsStartFeature+","+terminalproto.ProjectVarsVMFeature, func(o *terminalhost.ManagerOptions) {
 		o.MakeVM = func(_ context.Context, req terminalproto.VMMake) terminalproto.VMMakeResult {
 			asked = append(asked, req)
 			return terminalproto.VMMakeResult{Reason: terminalproto.VMMakeFailed, Detail: "why"}
@@ -54,6 +54,23 @@ func TestAVMNamingAProjectReachesTheMachine(t *testing.T) {
 		}
 		if result := next(t, got, id).Body.(terminalproto.VMMakeResult); result.Detail != "why" || len(asked) != i+1 || asked[i] != want {
 			t.Errorf("again %v: %+v, asked %+v", again, result, asked)
+		}
+	}
+}
+
+// A controller from before the feature refuses an answer with a field it does not know.
+func TestABootIsSaidOnlyWithItsFeature(t *testing.T) {
+	for features, want := range map[string]bool{vmAgainFeatures: false, vmAgainFeatures + "," + terminalproto.ProjectVarsVMFeature: true} {
+		handle, got, _ := browseConnector(t, features, func(o *terminalhost.ManagerOptions) {
+			o.MakeVM = func(context.Context, terminalproto.VMMake) terminalproto.VMMakeResult {
+				return terminalproto.VMMakeResult{Booted: true}
+			}
+		})
+		if err := handle(context.Background(), message("vm-request-0000001", &terminalproto.VMMake{Name: "vm-a", Again: true})); err != nil {
+			t.Fatal(err)
+		}
+		if result := next(t, got, "vm-request-0000001").Body.(terminalproto.VMMakeResult); result.Booted != want {
+			t.Errorf("with %q: %+v", features, result)
 		}
 	}
 }

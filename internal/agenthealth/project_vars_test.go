@@ -61,6 +61,31 @@ func TestStartsWithProjectVarsAreOfferedWhereTheyWereAgreed(t *testing.T) {
 	}
 }
 
+// Giving a VM its variables is agreed apart from giving them to sessions. It is offered with VMs off too: a machine with
+// them off is not one whose reet is too old.
+func TestVMsWithProjectVarsAreOfferedWhereTheyWereAgreed(t *testing.T) {
+	if runtime.GOOS != "linux" && runtime.GOOS != "darwin" {
+		t.Skip("terminal control is Linux and macOS only")
+	}
+	const starts = terminalproto.ProjectVarsFeature + "," + terminalproto.ProjectVarsStartFeature
+	for advertised, agreed := range map[string]bool{starts: false, starts + "," + terminalproto.ProjectVarsVMFeature: true} {
+		cfg := vmMakeConfig()
+		negotiateFeatures(&cfg, advertised)
+		cfg.vmHostNow = nil
+		caps := capabilities(cfg)
+		if caps.ProjectVarsVM != agreed {
+			t.Errorf("%q: %v", advertised, caps.ProjectVarsVM)
+		}
+		if err := caps.ValidateFor(terminalFeatures(cfg)); err != nil {
+			t.Error(advertised, err)
+		}
+		cfg.TerminalEnabled = false
+		if capabilities(cfg).ProjectVarsVM {
+			t.Error("offered with terminal access off")
+		}
+	}
+}
+
 // Terminal access turned off since the connection began refuses the change.
 func TestProjectVarsAreDeniedWithTerminalAccessOff(t *testing.T) {
 	cfg := vmMakeConfig()

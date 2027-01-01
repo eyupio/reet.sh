@@ -63,7 +63,7 @@ func (m *varsMachine) fencedStart(t *testing.T, req terminalproto.VMMake) (map[s
 	t.Helper()
 	m.handed = nil
 	os.Remove(filepath.Join(m.h.Dir, req.Name, "given.json"))
-	if r := m.run(t, req); r != (terminalproto.VMMakeResult{}) || len(m.handed) != 1 {
+	if r := m.run(t, req); r != (terminalproto.VMMakeResult{Booted: true}) || len(m.handed) != 1 {
 		t.Fatalf("%+v, handed %d times", r, len(m.handed))
 	}
 	return m.handed[0], egressGiven(t, m.h, req.Name)

@@ -17,7 +17,7 @@ import (
 func vmVarsHost(t *testing.T, serves bool) (*browsePeer, store.FolderProject) {
 	t.Helper()
 	caps := vmMakeCapabilities()
-	caps.VMAgain, caps.ProjectVars, caps.ProjectVarsStart = true, true, serves
+	caps.VMAgain, caps.ProjectVars, caps.ProjectVarsStart, caps.ProjectVarsVM = true, true, true, serves
 	f := browseFixture(t, caps)
 	site, err := f.st.CreateFolderProjectFor(f.uid, store.FolderProject{Host: f.agent, Dir: "/srv/site", Name: "Site", IsRepo: true, Origin: "acme/site"})
 	if err != nil {

@@ -39,7 +39,7 @@ func (b *Broker) MakeVM(ctx context.Context, uid int64, agent string, req termin
 	if !caps.VMMake || req.Again && !caps.VMAgain || req.Copy != nil && (caps.VMHost == nil || !caps.VMHost.Copy) {
 		return terminalproto.VMMakeResult{}, ErrVMMakeUnsupported
 	}
-	if req.Project != "" && !(caps.ProjectVars && caps.ProjectVarsStart) {
+	if req.Project != "" && !(caps.ProjectVars && caps.ProjectVarsVM) {
 		return terminalproto.VMMakeResult{}, b.varsTooOld(uid, agent, "a microVM", req.Project)
 	}
 	// On record before it is asked, as an answer may be lost, and taken back only where the VM was surely not started.

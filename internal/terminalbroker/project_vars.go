@@ -233,7 +233,7 @@ func (b *Broker) VMVars(ctx context.Context, uid int64, host, projectID, repo st
 	if err != nil {
 		return "", "", VarsUnread(err)
 	}
-	if !caps.Capabilities.ProjectVars || !caps.Capabilities.ProjectVarsStart {
+	if !caps.Capabilities.ProjectVars || !caps.Capabilities.ProjectVarsVM {
 		return "", "", b.varsTooOld(uid, host, "a microVM", project)
 	}
 	return project, names, b.varsTooMany(uid, project, names)

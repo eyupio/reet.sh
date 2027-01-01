@@ -549,7 +549,7 @@ func vmAgain(ctx context.Context, config, version string, c agentConfig, h *vmho
 		}
 		return failed("%s started and did not take its sign-ins, so it was shut down again.", name)
 	}
-	return terminalproto.VMMakeResult{}
+	return terminalproto.VMMakeResult{Booted: true}
 }
 
 // vmVarNotGiven is the first variable req asks for that its VM, which runs, is not on record as having taken, or "".
@@ -661,7 +661,7 @@ func vmMake(config, version string) func(context.Context, terminalproto.VMMake) 
 			why = name + " enrolled and did not finish setting itself up."
 		case served.Enrolled && err == nil:
 			os.Remove(mark)
-			return terminalproto.VMMakeResult{}
+			return terminalproto.VMMakeResult{Booted: true}
 		case req.Copy != nil && ctx.Err() != nil:
 			// The window closed: packing, booting and unpacking the copy took it, whatever the guest got to.
 			why = vmTooSlow(*req.Copy)

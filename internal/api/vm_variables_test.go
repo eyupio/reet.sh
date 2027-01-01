@@ -22,7 +22,7 @@ import (
 
 // givesVars is a machine that keeps variables and gives them to what it starts.
 func givesVars(caps *terminalproto.Capabilities) {
-	caps.ProjectVars, caps.ProjectVarsStart = true, true
+	caps.ProjectVars, caps.ProjectVarsStart, caps.ProjectVarsVM = true, true, true
 }
 
 func copyingVars(caps *terminalproto.Capabilities) { copying(caps); givesVars(caps) }
@@ -191,29 +191,23 @@ func TestANewVMIsAskedForWithItsProjectsVariables(t *testing.T) {
 }
 
 func TestANewVMIsRefusedWhereItsVariablesCannotBeGiven(t *testing.T) {
-	const part2 = "This machine's reet cannot give a microVM a project's variables yet. Update reet on this machine."
-	keepsOnly := func(caps *terminalproto.Capabilities) { copying(caps); caps.ProjectVars = true }
-	says := func(string) terminalproto.Body {
-		return terminalproto.VMMakeResult{Reason: terminalproto.VMMakeFailed, Detail: part2}
-	}
+	sessionsOnly := func(caps *terminalproto.Capabilities) { copyingVars(caps); caps.ProjectVarsVM = false }
 	for name, start := range newVMs {
 		for _, tc := range []struct {
 			what   string
 			host   vmCloneHost
 			breaks bool
 			want   string
-			asked  int
 		}{
-			{"too old", vmCloneHost{caps: keepsOnly}, false, "studio's reet is too old to give a microVM site's variables. Update it.", 0},
-			{"not read", vmCloneHost{caps: copyingVars}, true, "reet could not read whether this project has variables, so nothing was started. Try again.", 0},
-			{"gives them to sessions only", vmCloneHost{caps: copyingVars, refuse: says}, false, "studio could not start a VM. " + part2, 1},
+			{"gives them to sessions only", vmCloneHost{caps: sessionsOnly}, false, "studio's reet is too old to give a microVM site's variables. Update it."},
+			{"not read", vmCloneHost{caps: copyingVars}, true, "reet could not read whether this project has variables, so nothing was started. Try again."},
 		} {
 			t.Run(name+"/"+tc.what, func(t *testing.T) {
 				f, like := vmHost(t, tc.host)
 				if tc.breaks {
 					f.breakVariables(t)
 				}
-				if said := start(t, f, like); !strings.HasPrefix(said, tc.want) || len(f.vmMakesSent()) != tc.asked {
+				if said := start(t, f, like); !strings.HasPrefix(said, tc.want) || len(f.vmMakesSent()) != 0 {
 					t.Errorf("%q, want %q, studio was asked for %+v", said, tc.want, f.vmMakesSent())
 				}
 				// Nothing is left half made.
@@ -376,7 +370,7 @@ func TestAKeptVMIsStartedAgainWithItsProjectsVariables(t *testing.T) {
 }
 
 func TestAKeptVMThatCannotBeGivenItsVariablesStaysDown(t *testing.T) {
-	keepsOnly := func(caps *terminalproto.Capabilities) { caps.ProjectVars = true }
+	keepsOnly := func(caps *terminalproto.Capabilities) { caps.ProjectVars, caps.ProjectVarsStart = true, true }
 	for name, wake := range wakes {
 		for _, tc := range []struct {
 			what, want string

@@ -156,9 +156,17 @@ To add one:
    `api.example.com?query=key`.
 4. Choose **Save variable**. The machine has to be connected and unlocked.
 
+A session started from then on has it in its environment, so an agent or a script there can use it like this:
+`curl -H "Authorization: Bearer $API_TOKEN" https://api.example.com`
+
 Sites limit a variable **only in a [fenced microVM](reet-microvms.md#fenced-vms)**. There the agent holds a stand-in, and the
-machine puts the real value in on the way to those sites. Everywhere else, and always with **Real value**, the session
-holds the real value and can send it anywhere.
+machine puts the real value in on the way to those sites. Everywhere else the session holds the real value and can send it
+anywhere. With **Real value** a fenced microVM holds it too, and can send it to any site that it may reach.
+
+`reet agent vm status`, run on the machine, says whether its microVMs start fenced. `reet agent vm fence on` turns that on
+for all of them, whatever their project. Each then reaches only the [sites the machine
+allows](reet-microvms.md#fenced-vms) and those of its project's variables, and holds stand-ins for its sign-ins, except any
+that you hand over as they are. Those that run stay unfenced until they stop.
 
 A project may have 16 variables. Some names are refused, such as `PATH`, and `GH_TOKEN` or `ANTHROPIC_API_KEY`, which an
 agent or GitHub signs in with. Only the account that owns the project can add, replace or remove them, in a signed-in
@@ -172,15 +180,25 @@ browser.
   [which project that is](reet-microvms.md#a-projects-own-variables).
 - **However it was started.** You, a queued task, Factory, Gaffer and an MCP connection that may start agents all count.
 - **Extra folders** given to a session bring none of their own variables.
+- **A folder reached through a link** counts as the path that was named, not as the one that the link leads to.
 - **When reet is not certain** which project a session belongs to, it gives none. An agent you start yourself outside reet
   gets none either.
 
-**Start an agent** says what the session will get, for example **Gets 2 variables from Example** with their names, or
-**Gets no project variables** with the reason. It says nothing where the project has none. **New terminal** does not say.
-Afterwards the session's details say what it was **Started with**, also when the project has changed since. That row is
-missing where reet has no certain record, as for a session from before this.
+**Start an agent** says what reet will ask the machine to give, for example **Gets 2 variables from Example** with their
+names, or **Gets no project variables**, with the reason where reet knows it. It says nothing where it finds no variables for
+the start, and says so if it could not look. **New terminal** does not say.
+
+Only a microVM knows what it was handed. So for one that runs, **Start an agent** also says which variables it may not have
+yet, and for any that may hold removed or replaced ones it says that, also where there is nothing else to say.
+
+Afterwards the session's details say what it was **Started with**, by name, also when the project has changed since. While it
+runs in a microVM that may hold removed or replaced variables, they say that too. What it started with is missing where reet
+has no certain record, as for a session from before this, or one whose switch between chat and terminal failed part-way.
 
 If a variable cannot be given, the session does not start and the reason names it.
+
+A chat that the machine brings back by itself, after reet or the machine restarts, gets the variables that it had by name.
+One added since reaches it only once you choose **Reconnect**, and where one was removed the chat does not start until you do.
 
 ### Replace or remove one
 
@@ -193,13 +211,15 @@ that is away deletes it when it connects, and until then the variable says **Bei
 | In a fenced microVM, limited to sites | from the next request; if you changed its sites, its requests are refused until the microVM is next started | at once: its requests are refused |
 | In any other microVM, or saved as a real value | at the microVM's next start | when the microVM stops; until then new sessions in it have it too |
 
-**Variables** lists the sessions and microVMs that may still hold an old value. End each session, and stop each microVM.
+**Variables** lists the sessions and microVMs that reet knows may still hold an old value. End each session, and stop each
+microVM. If the machine's answer to a replacement was lost, sessions that have the old value may not be listed.
 
 **If a value has leaked, change it at its own service.** Removing it from reet does not cancel it. A cookie or token that the
 site gave out in return for it goes on working too, until the site ends it.
 
 Moving a project to another folder on the same machine keeps its variables. Moving it to another machine does not: enter
-them again there. Removing the project deletes them from its machine, once reet reaches it.
+them again there. Removing the project deletes them from its machine, once reet reaches it. Sessions and microVMs that run
+may keep its values. reet names them once, as you remove it, and no page lists them after that.
 
 ### On the machine itself
 
@@ -226,8 +246,13 @@ such a project is refused until you save them again or remove them. Sessions tha
   [SECURITY.md](https://github.com/eyupio/reet.sh/blob/main/SECURITY.md) has the full list.
 - **Names and sites are not secret.** Each change is in Activity with both, which API tokens and every MCP connection
   can read, and so can an export.
-- **A controller that has been taken over** sees each value typed from then on. It can also start agents that use the values
-  a machine has. `reet agent lock`, run on the machine, stops it starting anything there.
+- **A controller that has been taken over** sees each value typed from then on.
+    - It can start agents that use the values a machine has, and open a terminal there and read the files they are in.
+    - It cannot send a value that is limited to sites to a new site from a fenced microVM. It can open a new site to one, by
+      adding a variable for that site, and a **Real value** in the microVM could then be sent to it.
+    - `reet agent lock`, run on the machine, stops all of that: the machine refuses new sessions, terminals, microVMs and
+      changes to variables from its controller. What runs already keeps its values, until you run
+      `reet agent lock --end-sessions`.
 
 ## The rail
 

@@ -292,3 +292,26 @@ func TestANewVMIsListedWhileItStarts(t *testing.T) {
 		t.Error(held, err)
 	}
 }
+
+func TestAVMThatWasNeverMadeLeavesNothing(t *testing.T) {
+	f := newVMVars(t)
+	left := func() (rows int) {
+		t.Helper()
+		if err := f.db.QueryRow(`SELECT (SELECT COUNT(*) FROM vm_variables)+(SELECT COUNT(*) FROM vm_making)`).Scan(&rows); err != nil {
+			t.Fatal(err)
+		}
+		return rows
+	}
+	f.start(t, 10)
+	asked := left()
+	if err := f.VMNeverMadeFor(f.uid, f.host, "vm-1"); err != nil || left() != asked {
+		t.Errorf("one that has enrolled: %d rows of %d, %v", left(), asked, err)
+	}
+	f.exec(t, `UPDATE sync_agents SET host='vm-0.studio' WHERE id='`+f.vm+`'`)
+	if err := f.VMMaking(f.uid, f.host, "vm-1", f.site.ID, ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.VMNeverMadeFor(f.uid, f.host, "vm-1"); err != nil || left() != 0 {
+		t.Errorf("%d rows, %v", left(), err)
+	}
+}

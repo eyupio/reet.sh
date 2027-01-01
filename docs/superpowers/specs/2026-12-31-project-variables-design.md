@@ -295,6 +295,8 @@ takes it off the list. The host does so with its word on one of two things:
 
 An answer that the VM runs, without the word that it was booted, changes nothing, as it may have run all along with the
 old values. A lost answer changes nothing either, nor does one that a start failed: the VM may have started and stayed.
+What a VM that never enrolled was asked for is forgotten after an hour, once its host is connected: a host removes what it
+did not finish making, also as its reet starts.
 Doubt lists a VM without need rather than misses one, until reet has started it again: also one that is away and not
 known to be shut down, one stopped by hand, and one that is fenced and holds only a stand-in, which the controller does
 not know. A session in a VM is not listed beside it. When a token has leaked, the page says to revoke it at its own

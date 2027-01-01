@@ -289,6 +289,9 @@ func (s *server) sweepTemporaryProjects(now time.Time) {
 // sweepUnfinishedVMs destroys the VMs a start made and never finished with, as when the server stopped in the middle
 // of one: nothing uses such a VM, and it holds a place on its host. A VM a person made is never among them.
 func (s *server) sweepUnfinishedVMs(now time.Time) {
+	if s.terminals == nil {
+		return // no machine can be asked
+	}
 	making, err := s.st.VMsMaking()
 	if err != nil {
 		return
@@ -302,10 +305,12 @@ func (s *server) sweepUnfinishedVMs(now time.Time) {
 			continue
 		}
 		i := slices.IndexFunc(vms, func(vm store.SyncAgent) bool { name, _, _ := strings.Cut(vm.Host, "."); return name == m.Name })
-		if i >= 0 && !s.endUnfinishedVM(m, vms[i].ID) {
-			continue // asked again at the next look
+		// One that never enrolled may still run while its host is away: a host removes what it did not finish making as its
+		// reet starts.
+		if i < 0 && !s.terminals.Ready(m.UserID, m.Host) || i >= 0 && !s.endUnfinishedVM(m, vms[i].ID) {
+			continue // looked at again next time
 		}
-		_ = s.st.VMMade(m.UserID, m.Host, m.Name)
+		_ = s.st.VMNeverMadeFor(m.UserID, m.Host, m.Name)
 	}
 }
 

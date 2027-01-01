@@ -408,13 +408,15 @@ func TestAHostsTimeForAVMStartsAfterTheRemovals(t *testing.T) {
 	wait, every := vmBusyWait, vmBusyEvery
 	vmBusyWait, vmBusyEvery = time.Hour, time.Millisecond
 	t.Cleanup(func() { vmBusyWait, vmBusyEvery = wait, every })
-	// slow has f take longer over a removal than it may over a VM, and then make it.
+	// short gives a VM hardly any time until a removal is answered, so a limit that began before that has passed. Whatever the
+	// machine answers about a VM has the ordinary one.
+	short := func() { terminalbroker.VMMakeCallTimeout = 50 * time.Millisecond }
 	slow := func(f *browseAPI, before func(terminalproto.VMMake) terminalproto.Body, made func() terminalproto.Body) {
-		terminalbroker.VMMakeCallTimeout = 2 * time.Second
 		f.answering(func(body terminalproto.Body) terminalproto.Body {
 			switch op := body.(type) {
 			case terminalproto.ProjectVars:
 				time.Sleep(terminalbroker.VMMakeCallTimeout + 100*time.Millisecond)
+				terminalbroker.VMMakeCallTimeout = ordinary
 				return terminalproto.ProjectVarsResult{}
 			case terminalproto.VMMake:
 				if said := before(op); said != nil {
@@ -432,6 +434,7 @@ func TestAHostsTimeForAVMStartsAfterTheRemovals(t *testing.T) {
 			t.Fatal(err)
 		}
 		slow(f, func(terminalproto.VMMake) terminalproto.Body { return nil }, func() terminalproto.Body { return terminalproto.VMMakeResult{Booted: true} })
+		short()
 		if code, out := f.control(t, vm.ID, "start"); code != http.StatusOK {
 			t.Error(code, out)
 		}
@@ -448,6 +451,7 @@ func TestAHostsTimeForAVMStartsAfterTheRemovals(t *testing.T) {
 			if err := f.st.RemovingProjectVariablesFor(f.uid, like.ID, "", "OLD"); err != nil {
 				t.Error(err)
 			}
+			short()
 			return terminalproto.VMMakeResult{Reason: terminalproto.VMMakeBusy}
 		}, func() terminalproto.Body {
 			return terminalproto.VMMakeResult{Reason: terminalproto.VMMakeFailed, Detail: "It was heard."}
@@ -683,6 +687,55 @@ func TestAVMWithAnotherProjectsVariablesStartsNoSessionUntilItsHostBootsIt(t *te
 				t.Error(code, out)
 			}
 		})
+	}
+}
+
+// What a VM that was never made was asked for goes with it. One that may run stays listed: its host is away and has not
+// cleared it, or it is there and in use.
+func TestTheSweepForgetsTheVariablesOfAVMThatWasNeverMade(t *testing.T) {
+	f := &varsMachine{browseAPI: vmDestroyFixture(t, vmAgainCaps())}
+	f.project = f.savedLike(t, "acme/site")
+	used := f.addVM(t, f.agent, "vm-used")
+	f.vmProject(t, used)
+	making := func(name string) {
+		t.Helper()
+		if err := f.st.VMMaking(f.uid, f.agent, name, f.project.ID, ""); err != nil {
+			t.Fatal(err)
+		}
+	}
+	holding := func() (names []string) {
+		t.Helper()
+		held, err := f.st.VMsHoldingOldVariablesFor(f.uid, f.project.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, h := range held {
+			names = append(names, h.Name)
+		}
+		return names
+	}
+	f.setVariable(t, f.project, "TOKEN", 1)
+	for _, name := range []string{"vm-never", "vm-used"} {
+		making(name)
+		if _, err := f.st.VMStartingWithFor(f.uid, f.agent, name, f.project.ID, "TOKEN", 2); err != nil {
+			t.Fatal(err)
+		}
+	}
+	f.setVariable(t, f.project, "TOKEN", 3)
+	both := []string{"vm-never", "vm-used"}
+	if got := holding(); !slices.Equal(got, both) {
+		t.Fatalf("as they start: %q", got)
+	}
+	later := time.Now().Add(vmMakingWait + time.Minute)
+	f.disconnect(t)
+	if f.srv.s.sweepUnfinishedVMs(later); !slices.Equal(holding(), both) {
+		t.Errorf("with their host away: %q", holding())
+	}
+	f.connect(t, f.agent, vmAgainCaps())
+	f.srv.s.sweepUnfinishedVMs(later)
+	making("vm-never") // one of its name now, which has been asked for with nothing
+	if got := holding(); !slices.Equal(got, both[1:]) {
+		t.Errorf("after the sweep: %q", got)
 	}
 }
 

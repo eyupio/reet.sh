@@ -5,7 +5,7 @@ session-board 60
 compact-work-items 14
 attention-contract 21
 terminal-question 1
-vm-start 71
+vm-start 90
 navigation 27
 loading 11
 loading-width 34

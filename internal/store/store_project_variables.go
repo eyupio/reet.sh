@@ -211,6 +211,56 @@ func addSessionVariables(tx *sql.Tx, uid int64, sessionID string, given []Projec
 	return nil
 }
 
+// StartVariables is what a start gets of its project's variables, in the words of a person: what Start an agent says before
+// it, and the session's page after it. It has names and never a value, and nil is that there is nothing to say. Only the
+// account's own browser is given one: it is in no session, start or event.
+type StartVariables struct {
+	Project string   `json:"project,omitempty"`
+	Names   []string `json:"names,omitempty"` // none of them where its project has some that this start does not get
+	Why     string   `json:"why,omitempty"`   // and why, where reet knows
+	Refused string   `json:"refused,omitempty"`
+	Doubt   string   `json:"doubt,omitempty"` // what reet cannot be sure of beside it; of a session's page it is as it is now, and not on record
+}
+
+// SaySessionVariablesFor records what a session's page says that it was given. It is as it was at that start, whatever has
+// become of the project since.
+func (s *Store) SaySessionVariablesFor(uid int64, sessionID string, said *StartVariables) error {
+	text := ""
+	if said != nil {
+		b, err := json.Marshal(said)
+		if err != nil {
+			return err
+		}
+		text = string(b)
+	}
+	_, err := s.db.Exec(`UPDATE terminal_sessions SET variables_said=? WHERE id=? AND user_id=?`, text, sessionID, uid)
+	return err
+}
+
+// SessionVariablesSaidFor is what SaySessionVariablesFor recorded, nil for a session of which nothing is on record. An
+// unknown session and another account's answer alike, as TerminalPromptFor's do.
+func (s *Store) SessionVariablesSaidFor(uid int64, sessionID string) (*StartVariables, error) {
+	var text string
+	// Keep the request snapshot private until a receipt or reconciliation confirms
+	// the start. A later loss of a confirmed session preserves its history.
+	err := s.db.QueryRow(`SELECT CASE WHEN EXISTS (
+		SELECT 1 FROM terminal_operations o WHERE o.session_id=t.id AND o.user_id=t.user_id
+		AND o.agent_id=t.agent_id AND o.kind='create' AND o.state='succeeded'
+	) THEN t.variables_said ELSE '' END FROM terminal_sessions t
+	WHERE t.id=? AND t.user_id=? AND EXISTS(SELECT 1 FROM users WHERE id=? AND disabled_at=0 AND role<>'viewer')`, sessionID, uid, uid).Scan(&text)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, ErrRemoteNotFound
+	}
+	if err != nil || text == "" {
+		return nil, err
+	}
+	var said StartVariables
+	if err := json.Unmarshal([]byte(text), &said); err != nil {
+		return nil, err
+	}
+	return &said, nil
+}
+
 // SessionHolding is a session that runs with a value its project no longer has.
 type SessionHolding struct{ ID, Title string }
 
@@ -302,6 +352,37 @@ func (s *Store) SessionProjectFor(uid int64, agent, projectID, dir string) (stri
 	return own.ID, nil
 }
 
+// VariablesMissedFor reports whether a start that SessionProjectFor finds no certain project for looks like one of a
+// project that has variables, so that a person can be told that it gets none. It gives none itself, so it may match as
+// generously as No YOLO does.
+func (s *Store) VariablesMissedFor(uid int64, agent, projectID, dir string) (bool, error) {
+	id, err := s.SessionProjectFor(uid, agent, projectID, dir)
+	if err != nil || id != "" {
+		return false, err
+	}
+	have, err := s.projectsWithVariables(uid)
+	if err != nil || len(have) == 0 {
+		return false, err
+	}
+	p, err := s.noYoloAt(uid, have, agent, projectID, dir)
+	return p != nil, err
+}
+
+// projectsWithVariables is the projects that have a variable to give on the machine they are on.
+func (s *Store) projectsWithVariables(uid int64) ([]FolderProject, error) {
+	projects, err := s.ListFolderProjectsFor(uid)
+	if err != nil {
+		return nil, err
+	}
+	vars, err := s.projectVariables(`user_id=? AND removing=0`, uid)
+	if err != nil {
+		return nil, err
+	}
+	return slices.DeleteFunc(projects, func(p FolderProject) bool {
+		return !slices.ContainsFunc(vars, func(v ProjectVariable) bool { return v.ProjectID == p.ID && v.Host == p.Host })
+	}), nil
+}
+
 // worktreeSource reads dir as one of reet's worktrees, or a folder in one: the worktree, and the folder that dir is a
 // copy of in the repository it was made from, which from describes. worktree is "" for any other folder, and source is ""
 // where reet has no certain record. A session's create that cannot be parsed is no record, not an error (WorktreeSourceDir).
@@ -366,6 +447,18 @@ func (s *Store) VMProjectFor(uid int64, host, projectID, repo string) (string, e
 		id = p.ID
 	}
 	return id, nil
+}
+
+// VMVariablesMissedFor is VariablesMissedFor for a VM that VMProjectFor finds no certain project for.
+func (s *Store) VMVariablesMissedFor(uid int64, host, projectID, repo string) (bool, error) {
+	id, err := s.VMProjectFor(uid, host, projectID, repo)
+	if err != nil || id != "" {
+		return false, err
+	}
+	have, err := s.projectsWithVariables(uid)
+	return slices.ContainsFunc(have, func(p FolderProject) bool {
+		return projectID != "" && p.ID == projectID || projectID == "" && repo != "" && p.Host == host && strings.EqualFold(p.Repo(), repo)
+	}), err
 }
 
 // VMVariablesProjectFor is VMProjectFor where that project has a variable to give, with the names of those it has as

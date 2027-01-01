@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"maps"
 	"net/http"
+	"net/url"
 	"path/filepath"
 	"slices"
 	"sort"
@@ -63,6 +64,9 @@ type SessionSkills struct {
 	// session started; Reload says what the agent needs to see them.
 	Changed []string `json:"changed,omitempty"`
 	Reload  string   `json:"reload,omitempty"`
+	// Variables is what the start that the sheet is about gets of its project's variables, as that start decides it. Only
+	// machineSkills fills it in, for the owner's browser.
+	Variables *store.StartVariables `json:"variables,omitempty"`
 }
 
 // reloadNote is what a running session of tool needs done to see skills that
@@ -346,7 +350,9 @@ func (s *server) terminalSessionSkills(w http.ResponseWriter, r *http.Request) {
 
 // machineSkills lists the skills an agent would load on a machine before any
 // session exists, for the start dialog: the same list a session there gets,
-// for the agent in ?tool= (and ?chat=1 for a chat) running in ?dir=. It only reads.
+// for the agent in ?tool= (and ?chat=1 for a chat) running in ?dir=. It only reads. With ?start=1 it adds what such a
+// start gets of its project's variables: in ?dir= for ?project= if that is named, or with ?vm= in that kept VM or a "new"
+// one for ?project= or ?repo=.
 func (s *server) machineSkills(w http.ResponseWriter, r *http.Request) {
 	agentID := r.PathValue("agentId")
 	tool := r.URL.Query().Get("tool")
@@ -373,7 +379,25 @@ func (s *server) machineSkills(w http.ResponseWriter, r *http.Request) {
 		terminalError(w, err)
 		return
 	}
+	if q := r.URL.Query(); q.Get("start") == "1" && s.terminals != nil {
+		out.Variables = s.startVariables(uid, agentID, tool, q)
+	}
 	writeJSON(w, 200, out)
+}
+
+func (s *server) startVariables(uid int64, agentID, tool string, q url.Values) *store.StartVariables {
+	project := q.Get("project")
+	switch vm := q.Get("vm"); vm {
+	case "":
+		// The start itself finds the project that a typed folder is, this way.
+		create := terminalproto.Create{Tool: tool, Dir: q.Get("dir"), ProjectID: project}
+		s.isolateWorktree(uid, agentID, "", &create)
+		return s.terminals.StartVars(uid, agentID, create.ProjectID, create.Dir)
+	case "new":
+		return s.terminals.VMStartVars(uid, agentID, project, q.Get("repo"))
+	default:
+		return s.terminals.StartVars(uid, vm, project, "")
+	}
 }
 
 // sessionSkillsFor builds the catalogue for an agent running in dir on the

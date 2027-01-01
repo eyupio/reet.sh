@@ -60,6 +60,7 @@ await page.route('**/api/**',async route=>{
   else data=modelFavourites(favourites)
  }
  else if(path===`/api/v2/machines/${A}/skills`){machineSkillReads.push(new URL(req.url()).search);data=machineSkillAnswer}
+ else if(/^\/api\/v2\/machines\/[^/]+\/skills$/.test(path))data={skills:[],host:'',machineSeen:1}
  // A skill written and never published is listed only when the request carries library=1.
  else if(path==='/api/skills')data={skills:new URL(req.url()).searchParams.get('library')==='1'?[librarySkill('pdf'),librarySkill('draft-only'),librarySkill('review')]:[librarySkill('pdf')],counts:{all:3,active:0,archived:0}}
  else if(path==='/api/v2/terminal/prompts')data={prompts:[{id:'prompt-codex',title:'Codex review',description:'',body:'Review the current change.',category:'',tool:'codex',model:'gpt-5-codex',effort:'medium',revision:1,createdAt:now,updatedAt:now}]}
@@ -138,7 +139,7 @@ const parts=d=>({
  opt:name=>d.getByRole('combobox',{name:'Agent',exact:true}).locator('option').filter({hasText:new RegExp('^'+name.replace(/[.*+?^${}()|[\]\\]/g,'\\$&')+'( ·|$)')}),
  pick:name=>d.getByRole('combobox',{name:'Agent',exact:true}).selectOption({label:name}),
  chosen:name=>expect(d.getByRole('combobox',{name:'Agent',exact:true}).locator('option:checked')).toHaveText(new RegExp('^'+name+'( ·.*)?$')),
- status:d.getByRole('status'),
+ status:d.locator('p.status[role="status"]'),
  plan:d.getByRole('list',{name:'What happens when you press Start',exact:true}).locator('.what'),
  kept:d.getByText('The prompt is kept with the session record and is visible to other users of that machine in its process list.',{exact:true}),
  trust:d.getByRole('checkbox',{name:/^I trust this folder/}),

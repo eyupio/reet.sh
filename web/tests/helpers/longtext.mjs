@@ -148,6 +148,7 @@ export async function installApi(page, { status = null, extra = {} } = {}) {
     if (path === '/api/v2/machines/health') return json({ serverNow: Date.now(), machines: [] })
     if (path === '/api/v2/terminal/status') return json({ configured: true, available: true, reason: '' })
     if (path === '/api/v2/terminal/machines') return json({ machines: tmachines })
+    if (/^\/api\/v2\/terminal\/sessions\/[^/]+\/variables$/.test(path)) return json({ variables: null })
     if (path === '/api/v2/terminal/sessions' && method === 'GET') return json({ sessions })
     // The Sessions page reads the desks once, to mark a session that is on one. None here.
     if (path === '/api/v2/desks' && method === 'GET') return json({ desks: [] })
@@ -172,6 +173,7 @@ export async function installApi(page, { status = null, extra = {} } = {}) {
     if (path === '/api/v2/folder-projects' && method === 'GET') return json({ projects: folderProjects, savedWaiting: 0 })
     if (path === '/api/v2/project-groups' && method === 'GET') return json({ groups: [] })
     let f = path.match(/^\/api\/v2\/folder-projects\/([^/]+)$/); if (f) return json({ ...(folderProjects.find(p => p.id === f[1]) || folderProjects[0]), starterPrompt: 'Read the README and tidy the tests' })
+    if (/^\/api\/v2\/folder-projects\/[^/]+\/variables$/.test(path)) return json({ variables: [{ name: 'A'.repeat(64), routes: [`${'a'.repeat(60)}.example.com`], real: false, setAt: now - 86400000, removing: false }], state: 'ready', reason: '', heldBy: [{ kind: 'session', id: 'session-long80', name: SESSION80 }, { kind: 'vm', id: 'vm80', name: 'v'.repeat(60) }], refused: { names: {}, starts: {} }, most: 16 })
     if (/^\/api\/v2\/machines\/[^/]+\/browse$/.test(path)) return json({ path: '/home/dev', home: '/home/dev', parent: '', repo: 'none', repoTop: '', entries: [{ name: 'work', dir: true, repoRoot: false, hidden: false }, { name: 'a_really_long_folder_name_without_any_spaces_at_all_for_the_list', dir: true, repoRoot: true, hidden: false }], more: false, partial: false, scanned: 2, omitted: 0 })
     if (path === '/api/v2/projects' && method === 'GET') return json({ projects })
     let m = path.match(/^\/api\/v2\/projects\/([^/]+)$/); if (m) return json(projects.find(p => p.id === m[1]) || projects[0])

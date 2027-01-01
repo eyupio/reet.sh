@@ -1404,6 +1404,11 @@ func (b *Broker) CreateSessionReserved(ctx context.Context, uid int64, agent, re
 	if err != nil {
 		return s, false, err
 	}
+	if created {
+		// Snapshot the requested names now. The store exposes them only after a confirmed create.
+		said, _ := b.varsSaid(uid, agent, in.ProjectID, startDir(in), in.Vars, in.VarNames)
+		_ = b.st.SaySessionVariablesFor(uid, s.ID, said)
+	}
 	if created && reserved != nil {
 		if hookErr := reserved(s); hookErr != nil {
 			// Nothing was sent: the reservation is refused here, so the

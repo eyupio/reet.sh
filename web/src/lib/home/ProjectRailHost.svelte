@@ -8,11 +8,13 @@
   import { clonedProject, lostCloneLine, outstandingClone, rememberClone, watchClone, type CloneEnd, type OutstandingClone } from '../githubRepo'
   import { cloneStatus, createProjectGroup, deleteFolderProject, deleteProjectGroup, folderProjectList, getFolderProject, importSavedProjects, refusalSentence, reorderFolderProjects,
     reorderProjectGroups, setFolderProjectGroup, terminalMachines, updateFolderProject, updateProjectGroup, keepFolderProject, TerminalError,
-    type FolderProject, type ProjectGroup, type TerminalMachine, type TerminalSession } from '../terminal/api'
+    type FolderProject, type ProjectGroup, type RemovedFolderProject, type TerminalMachine, type TerminalSession } from '../terminal/api'
   import AddProjectDialog from './AddProjectDialog.svelte'
   import ManageProjectsDialog from './ManageProjectsDialog.svelte'
   import ProjectGroupDialog from './ProjectGroupDialog.svelte'
   import ProjectRail from './ProjectRail.svelte'
+  import { keepNote } from '../projectNotes.svelte'
+  import { projectRemovalLine } from '../projectVariables'
   import RemoveProjectDialog from './RemoveProjectDialog.svelte'
   import { RAIL_DEFAULT } from '../shell/workspaceLayout'
   import ProjectWorktrees from './ProjectWorktrees.svelte'
@@ -202,6 +204,7 @@
   function added(p: FolderProject, wasEdit: boolean) {
     onsettle([...(projects ?? []).filter(x => x.id !== p.id), p].sort((a, b) => a.position - b.position))
     onnotice({ text: wasEdit ? `Sorted. ${p.name} saved.` : addedLine(p.name) })
+    if (p.message) keepNote(p, p.message)
   }
   // After a remove the focus goes to the card now in its place (or the one before, or Add); a refused remove gives it back
   // to the control that opened the confirmation.
@@ -215,15 +218,16 @@
     try {
       // The page's own signal ends after seconds; bringing a VM's work back and destroying it take minutes.
       const answer = await deleteFolderProject(project.id, project.version, discardWork || project.copiedFrom ? leaving.signal : signal(), discardWork ? { discardWork: true } : project.copiedFrom ? { bringsWork: true } : undefined)
-      await removed(project, at, answer.message)
+      await removed(project, at, answer)
     } catch (e) {
       if (!discardWork && e instanceof TerminalError && e.code === 'copy_bring_failed' && e.folder) losing = { opener, project, folder: e.folder, sentence: e.message }
       else removeRefused(e, opener)
     } finally { pending.delete(project.id) }
   }
-  async function removed(project: FolderProject, at: number, message: string) {
+  async function removed(project: FolderProject, at: number, answer: RemovedFolderProject) {
     onsettle((projects ?? []).filter(p => p.id !== project.id))
-    onnotice({ text: message })
+    if (answer.warn) { onnotice(null); keepNote(project, answer.message) }
+    else onnotice({ text: answer.message })
     await tick()
     const shown = (el: HTMLElement) => el.getClientRects().length > 0
     // Manage projects keeps the focus in its own dialog: the rail behind it is not where the person is working.
@@ -492,12 +496,12 @@
   {@const p = removing.project}
   <RemoveProjectDialog project={p} onsignedout={signOut}
     onplain={() => { const target = p, opener = removing?.opener ?? null; removing = null; void remove(target, opener) }}
-    onremoved={(answer) => { const target = p, at = (projects ?? []).findIndex(x => x.id === p.id); removing = null; onnotice(null); void removed(target, at, answer.message) }}
+    onremoved={(answer) => { const target = p, at = (projects ?? []).findIndex(x => x.id === p.id); removing = null; onnotice(null); void removed(target, at, answer) }}
     onrefused={(e) => { const opener = removing?.opener ?? null; removing = null; removeRefused(e, opener) }}
     oncancel={() => { const o = removing?.opener; removing = null; o?.focus() }} />
 {:else if removing}
   {@const p = removing.project}
-  <ConfirmDialog title={`Remove ${p.name} from reet?`} body={`It leaves the rail. Its sessions and any worktrees stay on ${p.machine || 'its machine'}, and the folder isn't touched.`}
+  <ConfirmDialog title={`Remove ${p.name} from reet?`} body={`It leaves the rail. Its sessions and any worktrees stay on ${p.machine || 'its machine'}, and the folder isn't touched.${p.onVm ? '' : ` ${projectRemovalLine(p.machine || 'its machine')}`}`}
     confirmLabel="Remove from reet" danger onconfirm={() => { const target = p, opener = removing?.opener ?? null; removing = null; void remove(target, opener) }} oncancel={() => { const o = removing?.opener; removing = null; o?.focus() }} />
 {/if}
 {#if losing}

@@ -218,9 +218,8 @@ func ghEnvironment() []string {
 	return append(append(gitEnvironment(os.Environ()), handedGitHubEnv()...), guestFenceEnv()...)
 }
 
-// guestFenceEnv is the proxy a fenced guest goes out by, for the git and gh
-// reet runs itself: their environment is cut to HOME, PATH and LANG, so the
-// agent's own proxy settings never reach them.
+// guestFenceEnv restores the fixed proxy and CA settings for plain shells
+// and Git commands that start with a limited environment.
 func guestFenceEnv() []string {
 	if !vmhost.InFencedGuest() {
 		return nil

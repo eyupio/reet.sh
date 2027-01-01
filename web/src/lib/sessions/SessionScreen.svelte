@@ -28,6 +28,7 @@
   import type { ChatState } from '../chat'
   import type { ChatProgressState } from '../gafferProgress'
   import SwitchModeDialog from './SwitchModeDialog.svelte'
+  import { startAttemptEnded } from './WhereCard.svelte'
   import TerminalIcon from '../terminal/TerminalIcon.svelte'
   import PanelResizer from '../shell/PanelResizer.svelte'
   import WorkspaceDialog from '../terminal/WorkspaceDialog.svelte'
@@ -304,7 +305,10 @@
       }
       notice = { text: e instanceof TerminalError && e.message ? e.message : 'The session could not be switched. Try again in a moment.', bad: true }
       onrefresh()
-    } finally { delete switching[target.id] }
+    } finally {
+      delete switching[target.id]
+      startAttemptEnded(target.id)
+    }
   }
 
   // The context panel is a docked column beside the terminal from 1100 px (never in theatre view); below that, and in

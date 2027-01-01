@@ -448,3 +448,102 @@ func TestAVMTooOldForVarsSaysHowToGetANewOne(t *testing.T) {
 		}
 	})
 }
+
+// said is what the chat's page says it was given: its names, "" for nothing said.
+func (f *varsChat) said(t *testing.T) string {
+	t.Helper()
+	got, err := f.b.st.SessionVariablesSaidFor(f.uid, f.chat.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got == nil {
+		return ""
+	}
+	return got.Project + ": " + strings.Join(got.Names, " ")
+}
+
+// A session's page says what it runs with, and nothing while that is not known.
+func TestASessionStartedAgainSaysWhatItHasNow(t *testing.T) {
+	eachVarsRestart(t, func(t *testing.T, f *varsChat, r varsRestart) {
+		if got := f.said(t); got != "Site: TOKEN" {
+			t.Fatal("at its start", got)
+		}
+		f.set(t, "ADDED", 2)
+		if got := f.said(t); got != "Site: TOKEN" {
+			t.Error("one added since", got)
+		}
+		r.reply(f, terminalproto.Result{Code: terminalproto.ACPUnavailable, Detail: "reet could not give this session the variables of project " + f.site.ID + ". This machine has no value for ADDED. Add it again."})
+		if err := r.run(t, f); err == nil {
+			t.Fatal("it was not refused")
+		}
+		if got := f.said(t); got != "Site: TOKEN" {
+			t.Error("refused, so it goes on as it was", got)
+		}
+		r.reply(f, terminalproto.Result{Code: terminalproto.ACPTrustRequired, Detail: "This folder has agent extensions: a."})
+		if err := r.run(t, f); err == nil {
+			t.Fatal("it was not refused")
+		}
+		if got := f.said(t); got != "Site: TOKEN" {
+			t.Error("its folder is not trusted", got)
+		}
+		// Either side may have been started with either, as the machine does not say at what point it failed.
+		r.reply(f, terminalproto.Result{Code: terminalproto.ACPUnavailable, Detail: "The agent did not start."})
+		if err := r.run(t, f); err == nil {
+			t.Fatal("it did not fail")
+		}
+		if got := f.said(t); got != "" {
+			t.Error("left in doubt", got)
+		}
+		r.reply(f, terminalproto.Result{Code: terminalproto.ACPTrustRequired, Detail: "This folder has agent extensions: a."})
+		if err := r.run(t, f); err == nil {
+			t.Fatal("it was not refused")
+		}
+		if got := f.said(t); got != "" {
+			t.Error("still in doubt", got)
+		}
+	})
+	eachVarsRestart(t, func(t *testing.T, f *varsChat, r varsRestart) {
+		f.set(t, "ADDED", 2)
+		if err := r.run(t, f); err != nil {
+			t.Fatal(err)
+		}
+		if got := f.said(t); got != "Site: ADDED TOKEN" {
+			t.Error("started again", got)
+		}
+	})
+	eachVarsRestart(t, func(t *testing.T, f *varsChat, r varsRestart) {
+		f.remove(t, "TOKEN")
+		if err := r.run(t, f); err != nil {
+			t.Fatal(err)
+		}
+		if got := f.said(t); got != "" {
+			t.Error("its project has none now", got)
+		}
+	})
+}
+
+func TestAKeptChatSaysWhatItHad(t *testing.T) {
+	f := newVarsChat(t)
+	f.lose(t)
+	f.machine.reattach = func(_ *Peer, _ terminalproto.Message, in *terminalproto.ChatReattach) terminalproto.Body {
+		return terminalproto.SessionChanged{State: terminalproto.Running, ACPSessionID: in.ACPSessionID, Kept: true}
+	}
+	f.set(t, "ADDED", 2)
+	if err := f.b.ReattachChat(t.Context(), f.uid, f.chat.ID, false); err != nil {
+		t.Fatal(err)
+	}
+	if got := f.said(t); got != "Site: TOKEN" {
+		t.Error(got)
+	}
+}
+
+// None, where reet cannot say why, is still something to say: that is not the same as a project without any.
+func TestAMachineIsInNoDoubtOfItsVars(t *testing.T) {
+	f := newVarsChat(t)
+	if got := f.b.vmInDoubt(f.uid, f.agent, &store.StartVariables{}, true); got == nil || got.Doubt != "" {
+		t.Error(got)
+	}
+	if got := f.b.vmInDoubt(f.uid, f.agent, nil, true); got != nil {
+		t.Error(got)
+	}
+}

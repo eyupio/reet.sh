@@ -90,8 +90,8 @@ test('heading, pill and sidebar line', () => {
   }
   assert.equal(s.startHeading(start({ state: 'failed', uncertain: true })), 'reet does not know whether OpenCode started')
   assert.equal(s.startHeading(start({ state: 'failed', tool: '' })), 'The terminal did not start')
-  assert.equal(s.startWord(start({ state: 'failed', uncertain: true })), 'Lost touch')
-  assert.equal(s.startLine(start({ state: 'failed', uncertain: true })), 'Lost touch')
+  assert.equal(s.startWord(start({ state: 'failed', uncertain: true })), 'May have started')
+  assert.equal(s.startLine(start({ state: 'failed', uncertain: true })), 'May have started')
 
   const running = (name, over) => start({ ...over, steps: [step(name, 'running')] })
   assert.equal(s.startLine(running('machine')), 'Starting · microVM')
@@ -239,10 +239,10 @@ test('a start that the server let go of', () => {
   const minute = 60000
   const said = (one, ago = 1000) => { const last = s.letGo(one, ago); return [s.startWord(last), s.startTone(last), last.code] }
   assert.deepEqual(said(start()), ['Not started', 'failed', 'start_restarted'])
-  assert.deepEqual(said(start({ session: { id: 's1' } })), ['Lost touch', 'failed', undefined])
+  assert.deepEqual(said(start({ session: { id: 's1' } })), ['May have started', 'failed', undefined])
   // Last seen a minute ago or more, it may have begun its session since.
   assert.deepEqual(said(start(), minute - 1), ['Not started', 'failed', 'start_restarted'])
-  assert.deepEqual(said(start(), minute), ['Lost touch', 'failed', undefined])
+  assert.deepEqual(said(start(), minute), ['May have started', 'failed', undefined])
   const over = start({ state: 'failed', endedAt: 3, code: 'invalid_repo' })
   assert.equal(s.letGo(over, 2 * minute), over)
 })

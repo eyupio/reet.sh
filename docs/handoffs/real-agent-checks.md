@@ -128,6 +128,107 @@ Back up the target machines' own copies first.
 
 Also check that a backup taken while a batch is waiting does not contain the copied text (restore it elsewhere and search).
 
+## 10. Project variables on a KVM host
+
+**Stage 4, task 14, pending.** No live result has been recorded. Run this on a test machine with KVM and a disposable
+project. Use a separate unfenced test machine or a clean lab with no other sign-ins or workloads. Changing the fence
+affects every new VM on that host. Keep production fencing in place.
+
+### Prepare the test
+
+1. Record the controller build, host agent build, template version, date and machine alias. On the host, run
+   `reet agent vm status`. Confirm the machine can start VMs and the template contains the build under test.
+   [Update the template](../reet-microvms.md#a-projects-own-variables) if necessary. Use fresh VMs.
+2. Use two HTTPS hosts you control. The first must return 204 for a matching bearer token and 401 for any other
+   token. It must never echo or log the header or redirect the request. The second must be absent from the host's
+   allowed sites and routes. Check with `reet agent vm allow list`. Record the hostnames and status codes only.
+3. Make a fresh disposable token in a password manager, with the prefix `stage4_` and 48 random letters and digits.
+   Configure the first endpoint to recognise it. Keep the value out of chat, screenshots, shell history and tickets.
+4. In **Manage projects**, choose the original project's **Edit → Variables → Add**. Use the name `STAGE4_TOKEN`,
+   paste the value, enter just the first hostname under **Only these sites**, leave **Real value** off and choose
+   **Save variable**. Reopen the project. The name and site should be there and the value should be absent.
+
+### Run the same probe in an agent and a terminal
+
+Start an agent and a separate plain terminal from that project. In each, run the following with the test URL
+substituted. For an agent, ask it to run this exact check and return just the classification and status. The
+command feeds the header through standard input. Do not use `env`, shell tracing, verbose HTTP output or an
+argument containing the expanded token.
+
+```bash
+set +x
+case ${STAGE4_TOKEN-} in
+  '') echo absent ;;
+  stage4_*) echo real ;;
+  *) echo stand-in ;;
+esac
+if [ -n "${STAGE4_TOKEN-}" ]; then
+  printf 'Authorization: Bearer %s\n' "$STAGE4_TOKEN" |
+    curl -q --silent --show-error --max-time 15 --header @- \
+      --output /dev/null --write-out 'HTTP %{http_code}\n' https://probe.example.com/check
+fi
+```
+
+| Where | Expected in both sessions |
+| --- | --- |
+| New fenced VM | `stand-in` and HTTP 204. The endpoint accepted the real value even though the guest only held a substitute. |
+| On the host | `real` and HTTP 204. No proxy restriction is expected. |
+| New unfenced lab VM | `real` and HTTP 204. Use the same project setup on that test host. |
+| Unrelated project without variables | `absent` and no request. |
+
+For the fenced runs, also check the following before ending either session.
+
+- Run `curl -q -sS --max-time 15 -o /dev/null https://blocked.example.com/` with the second hostname and **no
+  header**. Expect a refused CONNECT and a matching refusal in the host's VM egress log. A DNS failure or timeout
+  is not proof of a refusal. Check that the shell inherited the bridge with
+  `test "$HTTPS_PROXY" = http://127.0.0.1:3128 && echo proxy-present`. Start a TUI by hand as well. A provider
+  already allowed on this machine should answer without a DNS error.
+- Replace the token on the test endpoint and in the project, keeping the same site. The same running fenced sessions
+  should get 204 on the next request. Remove the variable and run the probe again in those same sessions. Expect
+  403 from reet and no authenticated request at the endpoint. Adding the name back must not revive the old stand-in.
+  Check **Details** for the warning about older values and start a fresh VM to check the new one.
+- On the host and unfenced lab VM a process that already has the real token may retain it. After removal, use a
+  new session and a fresh VM to verify `absent`. Revoke the disposable token at the endpoint regardless of outcome.
+
+### Check for stored values
+
+Run this in a trusted Bash shell outside reet on the controller and on each test host. Supply the real paths to the
+controller data directory (including SQLite WAL), log files, the agent's configuration directory and VM files as
+applicable. Use the hidden prompt for each disposable token, including the replacement. The scan prints file names
+only. Check logs in the service journal separately with the same pattern and a bounded time range.
+
+```bash
+set +x
+read -r -s -p 'Disposable marker: ' marker
+printf '\n'
+if [[ $marker == stage4_?* ]]; then
+  grep -arlF -f <(printf '%s\n' "$marker") -- /path/to/data /path/to/logs
+  printf 'grep exit %s\n' "$?"
+fi
+unset marker
+```
+
+Exit 1 means no matches, 0 means inspect the listed paths, and 2 means the scan was incomplete. While a value is
+saved, the only expected reet match is the machine's private `project-variables` file. Check again after removal.
+Include the controller and agent journals, guest console, process arguments, tmux environment and the project
+checkout in the inspection. Scan guest files from inside the guest or on a read-only mounted copy after shutdown.
+A raw search of a compressed disk image alone cannot rule out a match. Report a match by path and component only.
+
+### Record the result
+
+Replace **Pending** with the date, build IDs, machine alias, observed classifications and HTTP codes, refusal
+evidence, scan result and any gaps. Keep failures here until checked again. A skipped item is still pending.
+
+| Check | Result |
+| --- | --- |
+| Fenced agent, plain terminal and manually launched TUI | Pending |
+| Other host refused, replacement, removal and re-add | Pending |
+| Direct host, unfenced VM and unrelated project | Pending |
+| Controller, host and guest storage and log checks | Pending |
+
+For the remaining stress cases, see the [stage 4 continuation](project-variables-continuation.md#notes-for-the-tasks-to-come).
+End the scratch sessions, remove test variables and dispose of the test project and endpoint credentials.
+
 ## Reporting
 
 For each failure, send what is under "If it fails, send", the `reet` version on the machine and the controller, and which agent

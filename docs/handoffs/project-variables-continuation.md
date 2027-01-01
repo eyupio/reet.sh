@@ -1,6 +1,6 @@
 # Project variables: continue here
 
-Updated 31 December 2026. A fresh session needs only this repository: nothing in an earlier container is required. Trust
+Updated 1 January 2027. A fresh session needs only this repository: nothing in an earlier container is required. Trust
 `git log` and the pull request over this page where they disagree, then correct the page.
 
 **Keep this page current.** The person asked for it: update "Where it stands" and add new rulings in every push to a pull
@@ -13,20 +13,22 @@ request, and again when one merges, so that work can move to a new session at an
 | Design and plan | | Approved by the person |
 | 1. Storage, messages, routes | 1 to 5 | **Merged** 31 December 2026, [#1479](https://github.com/eyupio/reet.sh/pull/1479) (`5b2c896c4`) |
 | 2. Sessions on the machine | 6 to 8 | **Merged** 31 December 2026, [#1481](https://github.com/eyupio/reet.sh/pull/1481) (`34cc6d1c1`) |
-| 3. MicroVMs | 9 to 11 | Finished and reviewed, [#1482](https://github.com/eyupio/reet.sh/pull/1482) |
-| 4. The page, the guides, a real host | 12 to 14 | Not started |
+| 3. MicroVMs | 9 to 11 | **Merged** 1 January 2027, [#1482](https://github.com/eyupio/reet.sh/pull/1482) (`ca5c6b5ea`) |
+| 4. Web UI and guides | 12 and 13 | Implemented in [#1487](https://github.com/eyupio/reet.sh/pull/1487). Includes fenced shell proxy settings. |
+| 4. Real-host verification | 14 | Pending on a KVM machine. [Runbook and results](real-agent-checks.md#10-project-variables-on-a-kvm-host). |
 
-Branch: `claude/wizardly-edison-x0quw3`, restarted from `main` after part 2. On `main` terminals and chats get their
-variables, chats hide the values, and a microVM is refused for a project with variables. No page shows one.
+The PR branch is `claude/wizardly-edison-x0quw3`. The owner requested review and merge on green CI.
+The KVM run is still pending. Review fixes cover unconfirmed creates and reconnects that leave a chat lost. The checks against fixtures are recorded in
+[PROJECT-VARS-4](log/PROJECT-VARS-4.md). The separate account-wide microVM defaults feature is outside this PR.
 
-Next, in order:
+### What to do next
 
-1. Merge part 3, if #1482 is still open: GitHub green and its automatic review finished with nothing open.
-2. Restart the branch from `main` and do part 4, from task 12, in its own draft pull request.
-3. The person agreed on 31 December 2026 that both may be merged
-   without asking again, each once its reviews are clean and GitHub is green (the automatic review included), and **part 4
-   only after the run on their own server has passed**. Pull requests stay drafts until a part is finished. If one is
-   marked ready before that, put it back to draft.
+1. Run the [stage 4 checks](real-agent-checks.md#10-project-variables-on-a-kvm-host) on the candidate build. Use a
+   disposable project, a fresh template and test-only credentials. Include the stress cases below. Record actual results
+   or gaps in that checklist. Never include tokens, VM environments or complete logs.
+2. Address failures and check the latest GitHub run and review. Confirm that a failed mode switch clears the displayed
+   variable names and a project terminal can reach the fenced proxy with and without project variables.
+3. Record the merge commit here when it lands. Keep task 14 open until the real-host results are recorded.
 
 ## Read first
 
@@ -114,13 +116,19 @@ Next, in order:
   the VM again; an older reet on the host and back; what the page shows while a session waits. In a fenced one, with a real
   site: git, curl, node and python with a stand-in; a redirect that keeps a query key; a site that sets a cookie or a
   signed `Location`; replace, remove and add again on an open connection and during a long upload.
-- **14** needs a host with KVM and the person's help. Nothing has run on a real machine, browser or KVM host.
+- **14** needs a host with KVM and the person's help. Chromium has exercised the UI with fixtures. The KVM and live provider checks are pending.
 
 - **12:** a save refused because the machine did not confirm clearing older values answers 504 `variable_not_sent`.
 
 ## Known and left
 
 Each was judged minor in review.
+
+- **The page:** two projects with the same name get the same warning text. Kept warnings go when the tab closes, and name
+  sessions without a link. A save that was never answered keeps its note until the variable is replaced or removed.
+  `owton.io` and `owton.io:443` count as two sites. The controller does not know whether a machine's VMs are fenced, so a
+  row says "In a fenced microVM, only sent to ...". `terminal-focus.e2e.mjs` failed once in a review run and then passed
+  twice: find the cause if it fails again.
 
 - `private()` accepts a folder where a file is meant; `os.Chmod` on `.lock` follows a link swapped in after the check, only
   where others can already write to the folder; removing by name trusts what a group-writable file then holds.

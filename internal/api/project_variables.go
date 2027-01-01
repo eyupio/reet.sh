@@ -138,25 +138,15 @@ func (s *server) writeProjectVariables(w http.ResponseWriter, uid int64, id, mes
 		listed[v.Name] = true
 		list = append(list, projectVariableView{v.Name, append([]string{}, v.Routes...), v.Real, v.SetAt, v.Removing})
 	}
-	holding, err := s.st.SessionsHoldingOldVariablesFor(uid, id)
+	held, err := s.variableHolders(uid, id)
 	if err != nil {
 		folderRefusal(err, "").write(w)
 		return
-	}
-	held := []variableHolder{}
-	for _, h := range holding {
-		held = append(held, variableHolder{"session", h.ID, h.Title})
-	}
-	vms, err := s.st.VMsHoldingOldVariablesFor(uid, id)
-	if err != nil {
-		folderRefusal(err, "").write(w)
-		return
-	}
-	for _, h := range vms {
-		held = append(held, variableHolder{"vm", h.ID, h.Name})
 	}
 	state, blocked := s.variablesState(uid, p, machineLabel(names, p.Host))
 	answer := map[string]any{"variables": list, "state": state, "reason": "", "heldBy": held}
+	refusedNames, refusedStarts := projectvars.Refused()
+	answer["refused"], answer["most"] = map[string]any{"names": refusedNames, "starts": refusedStarts}, terminalproto.MaxProjectVars
 	if blocked != nil {
 		answer["reason"] = blocked.sentence
 	}
@@ -164,6 +154,60 @@ func (s *server) writeProjectVariables(w http.ResponseWriter, uid int64, id, mes
 		answer["message"] = message
 	}
 	writeJSON(w, http.StatusOK, answer)
+}
+
+// variableHolders lists what still runs, or may, with a value the project no longer has. The project may be gone.
+func (s *server) variableHolders(uid int64, id string) ([]variableHolder, error) {
+	held := []variableHolder{}
+	sessions, err := s.st.SessionsHoldingOldVariablesFor(uid, id)
+	if err != nil {
+		return nil, err
+	}
+	for _, h := range sessions {
+		held = append(held, variableHolder{"session", h.ID, h.Title})
+	}
+	vms, err := s.st.VMsHoldingOldVariablesFor(uid, id)
+	if err != nil {
+		return nil, err
+	}
+	for _, h := range vms {
+		held = append(held, variableHolder{"vm", h.ID, h.Name})
+	}
+	return held, nil
+}
+
+// variablesStillHeld names what may go on using the variables of a project that was removed, after which no page lists
+// it. "" is nothing.
+func variablesStillHeld(held []variableHolder) (sentence string) {
+	names := map[string][]string{}
+	for _, h := range held {
+		names[h.Kind] = append(names[h.Kind], h.Name)
+	}
+	if sessions := names["session"]; len(sessions) > 0 {
+		sentence += " Sessions that still run with its variables, until you end them: " + strings.Join(sessions, ", ") + "."
+	}
+	if vms := names["vm"]; len(vms) > 0 {
+		sentence += " reet microVMs that may still hold them, until you stop them: " + strings.Join(vms, ", ") + "."
+	}
+	return sentence
+}
+
+// variablesToEnterAgain names the variables that a project had on the machine it moved away from: a value never leaves the
+// machine it was saved on. "" is none. In a microVM none can be saved.
+func variablesToEnterAgain(rows []store.ProjectVariable, from, to string, toVM bool) string {
+	var had []string
+	for _, v := range rows {
+		if v.Host == from && !v.Removing {
+			had = append(had, v.Name)
+		}
+	}
+	if len(had) == 0 {
+		return ""
+	}
+	if toVM {
+		return "Its variables did not move: " + strings.Join(had, ", ") + "."
+	}
+	return "Its variables did not move: enter " + strings.Join(had, ", ") + " again on " + to + "."
 }
 
 // variablesLeftBehind says which machines other than the project's own, host, still hold variables of it. "" is none.

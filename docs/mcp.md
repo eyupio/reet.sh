@@ -85,6 +85,12 @@ switch (for example **May choose the crew for Factory work**) and says it is
 under **Account → MCP access, Factory access**. A client can then explain the
 refusal in plain words and ask you to turn that switch on, rather than retrying.
 
+**Project variables.** An agent that a Read & manage connection starts gets its [project's
+variables](projects.md#a-projects-variables), and so does one that Factory or Gaffer starts. There is no switch for it. The
+agent can use what they open, and can repeat a value it holds. No connection can add, replace or remove a variable, or ask
+reet for its value. Any connection, a read only one included, can read a variable's name and sites with
+`reet_list_events`, as each change is recorded in Activity.
+
 A session reet starts for a Factory stage has exactly two reet tools, both read-only: `reet_recommend_skills` and
 `reet_load_skill`, and nothing else. reet passes them only when the stage's machine runs a reet that takes them, the
 stage's agent says it can use an HTTP MCP server, and MCP access is on for your account; otherwise the worker has no

@@ -70,6 +70,8 @@ func (s *Store) migrateTerminal() error {
 		// the session, and when (Unix milliseconds).
 		{"terminal_sessions", "live_dir TEXT NOT NULL DEFAULT ''"},
 		{"terminal_sessions", "live_dir_at INTEGER NOT NULL DEFAULT 0"},
+		// What its page says it was given of its project's variables (StartVariables), "" where there is nothing to say.
+		{"terminal_sessions", "variables_said TEXT NOT NULL DEFAULT ''"},
 	} {
 		ok, err := hasColumn(s.db, c.table, strings.Fields(c.ddl)[0])
 		if err != nil {

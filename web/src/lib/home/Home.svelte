@@ -45,6 +45,7 @@
   import MarkAllSeen from '../shell/MarkAllSeen.svelte'
   import { deliveryHref, short } from '../gafferOutcome'
   import type { GafferOutcome as Outcome, GafferOutcomeSession } from '../api'
+  import KeptNotes from './KeptNotes.svelte'
   import ProjectRailHost from './ProjectRailHost.svelte'
   import NewSessionChoice, { type NewSessionKind } from '../terminal/NewSessionChoice.svelte'
   import LaunchDialog from './LaunchDialog.svelte'
@@ -804,6 +805,7 @@
     </header>
     <div class="live" role="status" aria-live="polite">{#if movedShown}<p class="notice">{writer ? (narrow ? 'Projects now live on the Sessions screen.' : 'Projects now live in the rail on Home.') : 'Projects are on Home for accounts that can start sessions.'}</p>{/if}{#if problem}<p class="problem">{problem}</p>{/if}</div>
     {#if writer}
+      <KeptNotes />
       <div class="live" role="status" aria-live="polite">{#if notice}<p class="notice" class:bad={notice.bad}><Sentence text={notice.text} />{#if notice.href}{' '}<a href={notice.href}>Open it</a>{/if}</p>{/if}{#if waitingNotice}<p class="vh">{waitingNotice}</p>{/if}</div>
       <div class="body" class:beside>
       <div class="main">

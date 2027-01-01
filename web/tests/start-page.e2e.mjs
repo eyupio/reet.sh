@@ -691,7 +691,7 @@ try {
   // One whose machine did not answer in time may have begun its session, which is under Sessions.
   {
     const { context, page, card } = await open({ width: 1440, sessions }, 'uncertain')
-    await expect(pill(page)).toHaveText('Lost touch')
+    await expect(pill(page)).toHaveText('May have started')
     await button(card, 'Sessions').click()
     await expect(page).toHaveURL(`${base}/sessions?view=terminal`)
     await expect(card).toHaveCount(0)
@@ -754,7 +754,7 @@ try {
     await let_go('asked')
     await expect(stage).toContainText(NOT_HELD)
     expect(await offers()).toEqual([['Open session', '/sessions?agent=v1&session=s1']])
-    await expect(pill(page)).toHaveText('Lost touch')
+    await expect(pill(page)).toHaveText('May have started')
     await let_go('agent')
     await expect(stage).toContainText('reet restarted while this was starting.')
     expect(await offers()).toEqual([['Sessions', '/sessions']])
@@ -798,7 +798,7 @@ try {
       const ways = page.locator('.start-stage .gone a')
       expect(await ways.evaluateAll(all => all.map(one => one.target)), name).toEqual([buttons.length > 1 ? '_blank' : ''])
     }
-    await expect(pill(page)).toHaveText('Lost touch')
+    await expect(pill(page)).toHaveText('May have started')
     await expect(boxOf(page)).not.toBeEditable()
     if (width === 390) for (const press of await page.locator('.start-stage .gone .btn').all()) expect((await press.boundingBox()).height).toBeGreaterThanOrEqual(44)
     if (shots) await page.screenshot({ path: `${shots}/let-go-${width}-${theme}.png` })

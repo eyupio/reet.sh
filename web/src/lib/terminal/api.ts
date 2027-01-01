@@ -478,11 +478,18 @@ const withTimeout = (signal?: AbortSignal) => signal ? AbortSignal.any([signal, 
 /** Records that a skill row of the session's list was inserted, so the session and its project remember it. */
 export async function skillUsed(sessionId: string, skillId: string): Promise<void> { await terminalRequest(`/api/v2/terminal/sessions/${encodeURIComponent(sessionId)}/skills/used`, { method: 'POST', body: JSON.stringify({ skillId }), signal: AbortSignal.timeout(15000) }) }
 export async function getSessionSkills(sessionId: string, signal?: AbortSignal): Promise<SessionSkills> { return (await terminalRequest(`/api/v2/terminal/sessions/${encodeURIComponent(sessionId)}/skills`, { signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(15000)]) : AbortSignal.timeout(15000) })).json() }
-/** The skills an agent would load on a machine before any session exists, for the start dialog. `chat` is a chat, not a terminal. */
-export async function machineSkills(agentId: string, tool: string, chat: boolean, signal?: AbortSignal, dir = ''): Promise<SessionSkills> {
+/** What a start gets of its project's variables, by name only; or none, and why where reet knows; or why it would be refused.
+ *  `doubt` is what reet cannot be sure of, beside that or alone. */
+export type StartVariables = { project?: string; names?: string[]; why?: string; refused?: string; doubt?: string }
+/** Where a start works, for what it gets: a folder (`dir`) for a project, a kept microVM's id, or a 'new' one for a project or repository. */
+export type StartPlace = { project?: string; repo?: string; vm?: string }
+/** The skills an agent would load on a machine before any session exists, for the start dialog. `chat` is a chat, not a terminal.
+ *  With `start`, also what that start gets of its project's variables. */
+export async function machineSkills(agentId: string, tool: string, chat: boolean, signal?: AbortSignal, dir = '', start?: StartPlace): Promise<SessionSkills & { variables?: StartVariables }> {
   const p = new URLSearchParams({ tool })
   if (chat) p.set('chat', '1')
   if (dir) p.set('dir', dir)
+  if (start) { p.set('start', '1'); for (const [key, value] of Object.entries(start)) if (value) p.set(key, value) }
   return (await terminalRequest(`/api/v2/machines/${encodeURIComponent(agentId)}/skills?${p}`, { signal: withTimeout(signal) })).json()
 }
 
@@ -534,6 +541,8 @@ export type FolderProject = {
   machine: string
   /** True when the project is on a reet microVM: Start an agent and a Factory outcome do not offer it. */
   onVm?: boolean
+  /** What a move to another machine left behind, in the answer to that change alone. */
+  message?: string
   dir: string; name: string; isRepo: boolean; baseBranch: string; worktreeDefault: WorktreeDefault
   /** Whether a fresh worktree starts from GitHub's latest code: 'inherit' uses the account's setting. */
   pullLatest: PullLatest
@@ -578,7 +587,16 @@ export type FolderProject = {
 /** A create sends host (the machine's enrollment id) and dir at least; an update sends only what changed (absent keeps, "" clears a text field).
  * `note` can only be cleared (anything else is 422 `invalid_note`). */
 export type FolderProjectInput = Partial<Pick<FolderProject, 'host' | 'dir' | 'name' | 'isRepo' | 'baseBranch' | 'worktreeDefault' | 'pullLatest' | 'colour' | 'defaultTool' | 'defaultModel' | 'defaultEffort' | 'defaultYolo' | 'starterPrompt' | 'deliveryPolicy' | 'issueLabel' | 'isolation' | 'noYolo'>> & { note?: '' }
-export type RemovedFolderProject = { ok: boolean; message: string; cloneDeleted?: boolean }
+/** `warn`: the message says what is left to do, such as sessions that still hold its variables. */
+export type RemovedFolderProject = { ok: boolean; message: string; cloneDeleted?: boolean; warn?: boolean }
+/** One of a project's variables. Its value is on the project's machine and never comes back. */
+export type ProjectVariable = { name: string; routes: string[]; real: boolean; setAt: number; removing: boolean }
+/** A session that runs with a value the project no longer has, or a microVM that may (its id is its agent's, or host/name). */
+export type VariableHolder = { kind: 'session' | 'vm'; id: string; name: string }
+/** `state` is whether they can be changed now; `reason` says why not, as a refused save would. `refused` is the names a
+ *  project may not set and the starts of more, each with why; `most` is how many it may have. */
+export type ProjectVariables = { variables: ProjectVariable[]; state: 'ready' | 'offline' | 'locked' | 'off' | 'old' | 'vm'; reason: string; heldBy: VariableHolder[]
+  refused: { names: Record<string, string>; starts: Record<string, string> }; most: number; message?: string }
 /** The rail's list; `savedWaiting` counts saved Project repositories still waiting for room (offer `importSavedProjects`). */
 export type FolderProjectList = { projects: FolderProject[]; savedWaiting: number }
 /** What bringing in the waiting saved repositories did, with the list as it now is and one sentence to show. */
@@ -662,6 +680,16 @@ export async function deleteFolderProject(id: string, version: number, signal?: 
   const body = JSON.stringify({ deleteClone: true, fingerprint: clone.fingerprint })
   return (await terminalRequest(folderProjectPath(id), { method: 'DELETE', signal: within(signal, CLONE_REMOVE_MS), headers, body })).json()
 }
+// The controller gives the machine 30 seconds for one change, after any other change to the project that is under way.
+const VARIABLE_MS = 75000
+const variablesPath = (id: string, name = ''): string => `${folderProjectPath(id)}/variables${name ? `/${encodeURIComponent(name)}` : ''}`
+/** Counts as a write: read once as the section opens, never on a timer. */
+export async function projectVariables(id: string, signal?: AbortSignal): Promise<ProjectVariables> { return (await terminalRequest(variablesPath(id), { signal: within(signal) })).json() }
+/** Sends a value to the project's machine. The name goes in the address, so it must be one that `nameProblem` takes. */
+export async function saveProjectVariable(id: string, name: string, input: { value: string; routes: string[]; real: boolean }): Promise<ProjectVariables> {
+  return (await terminalRequest(variablesPath(id, name), { method: 'PUT', signal: within(undefined, VARIABLE_MS), body: JSON.stringify(input) })).json()
+}
+export async function removeProjectVariable(id: string, name: string): Promise<ProjectVariables> { return (await terminalRequest(variablesPath(id, name), { method: 'DELETE', signal: within(undefined, VARIABLE_MS) })).json() }
 /** How long a delete that also removes the clone waits: the controller gives the machine 60 seconds. */
 export const CLONE_REMOVE_MS = 75000
 /** What the clone of a project reet cloned holds, as its machine sees it now (GET …/{id}/clone). `removable` comes with
@@ -972,6 +1000,11 @@ export async function cleanWorktrees(items: Pick<SweepItem, 'agentId' | 'project
 export async function sessionPrompt(id: string, signal?: AbortSignal): Promise<string> {
   const body: { prompt?: unknown } = await (await terminalRequest(`/api/v2/terminal/sessions/${encodeURIComponent(id)}/prompt`, { signal })).json()
   return typeof body.prompt === 'string' ? body.prompt : ''
+}
+
+/** What a session was given of its project's variables at its start. Null: nothing is on record, which is not that it had none. */
+export async function sessionVariables(id: string, signal?: AbortSignal): Promise<StartVariables | null> {
+  return (await (await terminalRequest(`/api/v2/terminal/sessions/${encodeURIComponent(id)}/variables`, { signal: withTimeout(signal) })).json()).variables ?? null
 }
 
 export type NativeViewInfo = { available: boolean; reason?: string }

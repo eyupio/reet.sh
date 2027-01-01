@@ -176,6 +176,18 @@ try {
     }
   }
 
+  // What a connection's agent gets, and what the connection itself can see and not do. Not for an account that only looks.
+  if (run('project variables')) {
+    const { context, page, errors } = await open({})
+    await page.goto(`${base}/account/mcp`)
+    const section = page.getByRole('region', { name: 'Project variables' })
+    await expect(section).toContainText('An agent that a Read & manage connection starts gets its project’s variables')
+    await expect(section).toContainText('No connection can add, replace or remove one, or ask reet for its value.')
+    await expect(section).toContainText('Any connection can read a variable’s name and sites in Activity')
+    expect(errors).toEqual([])
+    await context.close()
+  }
+
   if (run('phone')) {
     for (const width of [390, 320]) {
       const { context, page, errors } = await open({ width, height: 812, touch: true })
@@ -200,4 +212,4 @@ try {
 } finally {
   await browser.close()
 }
-console.log('Account MCP access: one client panel, honest kind counts, search, pause, merge approval, crew choice, Factory decisions, stopping workers and a phone layout.')
+console.log('Account MCP access: one client panel, honest kind counts, search, pause, merge approval, crew choice, Factory decisions, stopping workers, project variables and a phone layout.')

@@ -183,8 +183,8 @@ func (b *Broker) reattachChat(ctx context.Context, uid int64, session string, tr
 		}
 	}
 	in := terminalproto.ChatReattach{Tool: s.Tool, Dir: s.Dir, Yolo: s.Yolo, ACPSessionID: s.ACPSessionID, Trust: trust}
-	var given []store.ProjectVariable
-	if in.Vars, in.VarNames, given, err = b.sessionVars(uid, p, s); err != nil {
+	var again startedAgain
+	if in.Vars, in.VarNames, again, err = b.sessionVars(uid, p, s); err != nil {
 		return err
 	}
 	if caps.Capabilities.ACPLiveControls {
@@ -219,6 +219,7 @@ func (b *Broker) reattachChat(ctx context.Context, uid int64, session string, tr
 	ctx = context.WithoutCancel(ctx)
 	reply, err := p.callWithin(ctx, terminalproto.Message{RequestID: ID(), SessionID: session, Body: &in}, reattachCallTimeout)
 	if err != nil {
+		b.stillHas(uid, session, again, reply, err)
 		if errors.Is(err, ErrOffline) {
 			return ErrOffline
 		}
@@ -231,14 +232,17 @@ func (b *Broker) reattachChat(ctx context.Context, uid int64, session string, tr
 	if err != nil {
 		if r, ok := reply.Body.(*terminalproto.Result); ok {
 			if why := b.varsRefusal(uid, s.AgentID, in.Vars, r.Code, r.Detail); why != nil {
-				return why
+				err = why
 			}
 		}
+		b.stillHas(uid, session, again, reply, err)
 		return err
 	}
 	// A chat that ran all along has what it had, and a machine that does not say so may have kept it: both stay on record.
-	if fresh, err := b.st.RemoteCapabilitiesFor(uid, s.AgentID); err == nil && fresh.Capabilities.ProjectVarsStart && !changed.Kept {
-		_ = b.st.SessionStartedWithFor(uid, session, given)
+	if changed.Kept {
+		_ = b.st.SaySessionVariablesFor(uid, session, again.had)
+	} else if fresh, err := b.st.RemoteCapabilitiesFor(uid, s.AgentID); err == nil && fresh.Capabilities.ProjectVarsStart {
+		b.startedWith(uid, session, again)
 	}
 	if err := b.st.ObserveTerminalStateFor(uid, s.AgentID, session, p.Generation, terminalproto.Running, nil); err != nil {
 		// The row changed meanwhile (ended, or a new generation); the next

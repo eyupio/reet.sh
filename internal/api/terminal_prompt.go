@@ -26,3 +26,21 @@ func (s *server) terminalPrompt(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 500, "the prompt could not be read")
 	}
 }
+
+// terminalVariables is what a session was given of its project's variables, by name, as it was at its start, with what its VM
+// may hold now. Null is that there is nothing to say. It is a route of its own so that no list, event or agent is given the names with the session.
+func (s *server) terminalVariables(w http.ResponseWriter, r *http.Request) {
+	read := s.st.SessionVariablesSaidFor
+	if s.terminals != nil {
+		read = s.terminals.SessionVars
+	}
+	said, err := read(s.uid(r), r.PathValue("id"))
+	switch {
+	case err == nil:
+		writeJSON(w, 200, map[string]any{"variables": said})
+	case errors.Is(err, store.ErrRemoteNotFound):
+		writeErr(w, 404, "session not found")
+	default:
+		writeErr(w, 500, "what this session was given could not be read")
+	}
+}

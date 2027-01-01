@@ -192,6 +192,24 @@ func variablesStillHeld(held []variableHolder) (sentence string) {
 	return sentence
 }
 
+// variablesToEnterAgain names the variables that a project had on the machine it moved away from: a value never leaves the
+// machine it was saved on. "" is none. In a microVM none can be saved.
+func variablesToEnterAgain(rows []store.ProjectVariable, from, to string, toVM bool) string {
+	var had []string
+	for _, v := range rows {
+		if v.Host == from && !v.Removing {
+			had = append(had, v.Name)
+		}
+	}
+	if len(had) == 0 {
+		return ""
+	}
+	if toVM {
+		return "Its variables did not move: " + strings.Join(had, ", ") + "."
+	}
+	return "Its variables did not move: enter " + strings.Join(had, ", ") + " again on " + to + "."
+}
+
 // variablesLeftBehind says which machines other than the project's own, host, still hold variables of it. "" is none.
 func variablesLeftBehind(rows []store.ProjectVariable, host string, names map[string]string) string {
 	var left []string

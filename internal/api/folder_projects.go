@@ -820,6 +820,7 @@ func (s *server) folderProjectUpdate(w http.ResponseWriter, r *http.Request) {
 	message := ""
 	if saved.Host != before.Host {
 		s.auditVariablesRemoved(uid, "ui", before, names, variables)
+		again := variablesToEnterAgain(variables, before.Host, machineLabel(names, saved.Host), vms[saved.Host])
 		if s.settleVariables(uid, saved.ID) != nil { // What fails is still owed.
 			if variables, err = s.st.ProjectVariablesFor(uid, saved.ID); err != nil {
 				message = "Its variables may still be on " + machineLabel(names, before.Host) + "."
@@ -827,6 +828,7 @@ func (s *server) folderProjectUpdate(w http.ResponseWriter, r *http.Request) {
 				message = variablesLeftBehind(variables, saved.Host, names)
 			}
 		}
+		message = strings.TrimSpace(again + " " + message)
 	}
 	if saved.Dir != current.Dir || saved.Host != current.Host {
 		s.nudgeFolderRemotes()
@@ -975,6 +977,7 @@ func (s *server) folderProjectDelete(w http.ResponseWriter, r *http.Request) {
 	left, err := s.removeFolderProject(uid, eventSource(r), p, names, expect)
 	if left {
 		message += " Its variables stay on their machine until reet can delete them there."
+		answer["warn"] = true // the message says more than that it is done, so a page keeps it until it is dismissed
 	}
 	if in.DeleteClone && errors.Is(err, store.ErrFolderProjectNotFound) {
 		// Another tab removed the project while the machine deleted the
@@ -1000,8 +1003,9 @@ func (s *server) folderProjectDelete(w http.ResponseWriter, r *http.Request) {
 	if held, err := s.variableHolders(uid, p.ID); err != nil {
 		log.Printf("folder projects: could not read what holds a removed project's variables: %v", err)
 		message += " reet could not read which sessions and microVMs may still hold its variables."
+		answer["warn"] = true
 	} else if len(held) > 0 {
-		answer["heldBy"] = held
+		answer["heldBy"], answer["warn"] = held, true
 		message += variablesStillHeld(held)
 	}
 	answer["message"] = message

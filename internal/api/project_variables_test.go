@@ -681,15 +681,28 @@ func TestVariablesOfAProjectThatGoesOrMoves(t *testing.T) {
 	remove := func(t *testing.T, f *varsMachine) {
 		t.Helper()
 		code, out, raw := f.do(t, "DELETE", "/api/v2/folder-projects/"+f.project.ID, "")
-		if code != 200 || strings.Contains(fmt.Sprint(out["message"]), "variables") != (len(f.rows(t)) > 0) {
+		left := len(f.rows(t)) > 0
+		if code != 200 || strings.Contains(fmt.Sprint(out["message"]), "variables") != left || (out["warn"] == true) != left {
 			t.Fatal("remove the project", code, raw)
 		}
 	}
 	move := func(t *testing.T, f *varsMachine) {
 		t.Helper()
+		var held []string
+		for _, v := range f.rows(t) {
+			held = append(held, v.Name)
+		}
 		other := f.addMachine(t, "laptop", varsCaps())
-		if code, _, raw := f.do(t, "PATCH", "/api/v2/folder-projects/"+f.project.ID, `{"host":"`+other+`"}`); code != 200 {
+		code, out, raw := f.do(t, "PATCH", "/api/v2/folder-projects/"+f.project.ID, `{"host":"`+other+`"}`)
+		if code != 200 || !strings.HasPrefix(fmt.Sprint(out["message"]), "Its variables did not move: enter "+strings.Join(held, ", ")+" again on laptop.") || strings.Contains(raw, varMarker) {
 			t.Fatal("move the project", code, raw)
+		}
+		if strings.Contains(raw, "still hold") != (len(f.rows(t)) > 0) {
+			t.Error("what the old machine still holds", raw)
+		}
+		// Nothing is left to enter again, so a second move says nothing of it.
+		if _, out, raw := f.do(t, "PATCH", "/api/v2/folder-projects/"+f.project.ID, `{"host":"`+f.agent+`"}`); strings.Contains(fmt.Sprint(out["message"]), "enter") {
+			t.Error("moved back", raw)
 		}
 	}
 	for name, change := range map[string]func(*testing.T, *varsMachine){"removed": remove, "moved": move} {

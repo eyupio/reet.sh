@@ -152,7 +152,7 @@ func TestRemovingAProjectNamesWhatStillHoldsItsVariables(t *testing.T) {
 		}
 	}
 	out, raw := remove(f)
-	if said := fmt.Sprint(out["message"]); len(out["heldBy"].([]any)) != 2 || !strings.Contains(said, "Sessions that still run with its variables, until you end them: First, Second.") || strings.Contains(said, "may still hold") || strings.Contains(raw, varMarker) {
+	if said := fmt.Sprint(out["message"]); len(out["heldBy"].([]any)) != 2 || out["warn"] != true || !strings.Contains(said, "Sessions that still run with its variables, until you end them: First, Second.") || strings.Contains(said, "may still hold") || strings.Contains(raw, varMarker) {
 		t.Error(raw)
 	}
 
@@ -161,7 +161,7 @@ func TestRemovingAProjectNamesWhatStillHoldsItsVariables(t *testing.T) {
 	if code, _, raw := f.start(t, "First", "claude"); code != 200 {
 		t.Fatal(raw)
 	}
-	if out, raw := remove(f); out["heldBy"] != nil || strings.Contains(raw, "variables") {
+	if out, raw := remove(f); out["heldBy"] != nil || out["warn"] != nil || strings.Contains(raw, "variables") {
 		t.Error("none", raw)
 	}
 

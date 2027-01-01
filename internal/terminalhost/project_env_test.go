@@ -14,6 +14,7 @@ import (
 	"reflect"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/eyupio/reet.sh/internal/projectvars"
@@ -339,6 +340,26 @@ func TestHandedVarsAreTheVMsProjects(t *testing.T) {
 	signInsAwaited.Do(func() {})
 	if _, err := HandedVars(t.Context()); err != nil {
 		t.Errorf("one with none coming: %v", err)
+	}
+}
+
+// A plain terminal is given no sign-ins, so it does not wait for them: its host has not said that variables come.
+func TestAPlainTerminalDoesNotWaitForSignIns(t *testing.T) {
+	m, _, _ := varsManager(t, projectvars.Store{Dir: filepath.Join(shortTempDir(t), "project-variables")})
+	asVM(t)
+	handedAt(t, filepath.Join(t.TempDir(), "none"))
+	awaited, coming := signInsAwaited, signInsComing
+	t.Cleanup(func() { signInsAwaited, signInsComing = awaited, coming })
+	signInsAwaited, signInsComing = new(sync.Once), func() (bool, bool) {
+		t.Error("the unit that takes the sign-ins was asked about")
+		return false, true
+	}
+	if s, err := m.Create(t.Context(), testRequestID(1), testSessionID(1), terminalproto.Create{Title: "Shell", Cols: 100, Rows: 30}); err != nil || s.State != terminalproto.Running {
+		t.Fatal(s, err)
+	}
+	waited := true
+	if signInsAwaited.Do(func() { waited = false }); waited {
+		t.Error("it waited for the sign-ins")
 	}
 }
 

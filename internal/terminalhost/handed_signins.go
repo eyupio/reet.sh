@@ -62,17 +62,20 @@ func awaitSignIns() {
 }
 
 // handedSignIns is what a VM's host handed it, by name, or nothing, which is
-// every ordinary machine. The file is read on each call and kept nowhere: it
-// is in memory (/run), and is waited for while the VM is still taking it.
-// Only this user's own private file is believed, and a value its host would
-// not have stored is not passed on. Nothing here reports why: an error must
-// never be able to repeat a value.
+// every ordinary machine. It is waited for while the VM is still taking it.
 func handedSignIns() map[string]string {
-	info, err := os.Lstat(handedSignInsFile)
-	if errors.Is(err, fs.ErrNotExist) && InVM() {
+	if _, err := os.Lstat(handedSignInsFile); errors.Is(err, fs.ErrNotExist) && InVM() {
 		signInsAwaited.Do(awaitSignIns)
-		info, err = os.Lstat(handedSignInsFile)
 	}
+	return readHanded()
+}
+
+// readHanded is handedSignIns as things are now. The file is read on each call
+// and kept nowhere: it is in memory (/run). Only this user's own private file
+// is believed, and a value its host would not have stored is not passed on.
+// Nothing here reports why: an error must never be able to repeat a value.
+func readHanded() map[string]string {
+	info, err := os.Lstat(handedSignInsFile)
 	if err != nil || !info.Mode().IsRegular() || info.Mode().Perm()&0o177 != 0 || info.Size() > 512<<10 || ownedByCurrentUser(info) != nil {
 		return nil
 	}
@@ -169,13 +172,14 @@ func AwaitHandedVars(ctx context.Context) error {
 }
 
 // HandedVars is the variables of the project that this VM was made for, as its host handed them when it started, and nothing
-// on an ordinary machine. It waits for those that are coming. One that is named and not there is an error, and so is a VM
+// on an ordinary machine. It waits for those that are coming, and never for sign-ins alone, which a plain terminal is not
+// given. One that is named and not there is an error, and so is a VM
 // that was to be handed some and names none: its sessions would lack them and say nothing. They hold values: log none.
 func HandedVars(ctx context.Context) ([]projectvars.Variable, error) {
 	if err := AwaitHandedVars(ctx); err != nil {
 		return nil, err
 	}
-	values := handedSignIns()
+	values := readHanded()
 	if vmhost.VarsComing() && len(handedVarNames(values)) == 0 {
 		return nil, errVarsNotHanded
 	}

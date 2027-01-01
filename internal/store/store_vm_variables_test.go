@@ -50,15 +50,23 @@ func (f *vmVars) set(t *testing.T, name string, at int64) {
 	}
 }
 
-func (f *vmVars) start(t *testing.T, at int64) {
+// asks records a request for the VM with the project's names, and gives its time.
+func (f *vmVars) asks(t *testing.T, project, names string, at int64) int64 {
 	t.Helper()
-	project, names, err := f.VMVariablesProjectFor(f.uid, f.host, f.site.ID, "")
-	if err == nil {
-		err = f.VMStartingWithFor(f.uid, f.host, "vm-1", project, names, minutes(at))
-	}
+	asked, err := f.VMStartingWithFor(f.uid, f.host, "vm-1", project, names, minutes(at))
 	if err != nil {
 		t.Fatal(err)
 	}
+	return asked
+}
+
+func (f *vmVars) start(t *testing.T, at int64) {
+	t.Helper()
+	project, names, err := f.VMVariablesProjectFor(f.uid, f.host, f.site.ID, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.asks(t, project, names, at)
 }
 
 // down is the host's word that it shut the VM down, which it was asked for at at.
@@ -134,6 +142,52 @@ func TestAVMIsListedForWhatItWasStartedWith(t *testing.T) {
 	f.holds(t, "started by hand with one that was back", f.vm)
 }
 
+// Two requests may come in one millisecond, and the clock may step back: each is its own, and the later is the later.
+func TestEachRequestForAVMIsItsOwn(t *testing.T) {
+	f := newVMVars(t)
+	first := f.asks(t, f.site.ID, "TOKEN", 10)
+	second := f.asks(t, f.site.ID, "TOKEN", 10)
+	third := f.asks(t, f.site.ID, "TOKEN", 9)
+	if first >= second || second >= third {
+		t.Fatal(first, second, third)
+	}
+	for _, at := range []int64{second, third} {
+		if err := f.VMNotStartedFor(f.uid, f.host, "vm-1", at); err != nil {
+			t.Fatal(err)
+		}
+	}
+	f.set(t, "TOKEN", 20)
+	f.holds(t, "the one that is left", f.vm)
+}
+
+// The host's word that it booted the VM ends what was asked for before, and nothing that was asked for since.
+func TestABootEndsWhatAVMHeldBefore(t *testing.T) {
+	f := newVMVars(t)
+	f.asks(t, f.site.ID, "TOKEN", 10)
+	f.set(t, "TOKEN", 20)
+	booted := f.asks(t, f.site.ID, "TOKEN", 30)
+	boots := func() {
+		t.Helper()
+		if err := f.VMBootedFor(f.uid, f.host, "vm-1", booted); err != nil {
+			t.Fatal(err)
+		}
+	}
+	boots()
+	f.holds(t, "booted", "")
+	// Replaced between the request and the boot: the host gave it the old one or the new.
+	booted = f.asks(t, f.site.ID, "TOKEN", 40)
+	f.set(t, "TOKEN", 41)
+	boots()
+	f.holds(t, "replaced before it booted", f.vm)
+	// Another that was asked for meanwhile found it running, or has yet to be answered.
+	booted = f.asks(t, f.site.ID, "TOKEN", 50)
+	f.asks(t, f.site.ID, "TOKEN", 51)
+	boots()
+	f.holds(t, "asked for twice", "")
+	f.set(t, "TOKEN", 60)
+	f.holds(t, "and replaced", f.vm)
+}
+
 // reet hears nothing of a start by hand but the VM's connection, which stays known once it drops.
 func TestAKeptVMStartedByHandIsListed(t *testing.T) {
 	f := newVMVars(t)
@@ -175,22 +229,13 @@ func TestAStartThatDidNotHappenIsTakenBack(t *testing.T) {
 	f.holds(t, "one it has", f.vm)
 }
 
-// Another VM may have had the name before.
-func TestANewVMHoldsNothingOfAnotherOfItsName(t *testing.T) {
-	f := newVMVars(t)
-	f.start(t, 10)
-	f.set(t, "TOKEN", 20)
-	f.start(t, 30)
-	if err := f.VMIsNewFor(f.uid, f.host, "vm-1", minutes(30)); err != nil {
-		t.Fatal(err)
-	}
-	f.holds(t, "made anew", "")
-}
-
-func TestAVMOfARepositoryIsHeldToTheProjectItWasAskedForWith(t *testing.T) {
+func TestAVMOfARepositoryIsHeldToEachProjectItMayHoldValuesOf(t *testing.T) {
 	f := newVMVars(t)
 	other := mustFP(t, f.Store, f.uid, FolderProject{Host: f.host, Dir: "/again", Name: "Again", Origin: "acme/site", IsRepo: true})
 	f.exec(t, `UPDATE sync_agents SET source_repo='acme/site' WHERE id='`+f.vm+`'`)
+	if err := f.SaveProjectVariableFor(f.uid, ProjectVariable{ProjectID: other.ID, Host: f.host, Name: "TOKEN", Real: true, SetAt: 1}); err != nil {
+		t.Fatal(err)
+	}
 	is := func(what string, want bool) {
 		t.Helper()
 		if got, err := f.VMOfAnotherProjectFor(f.uid, f.vm); err != nil || got != want {
@@ -198,20 +243,21 @@ func TestAVMOfARepositoryIsHeldToTheProjectItWasAskedForWith(t *testing.T) {
 		}
 	}
 	is("never asked for with any", false)
-	f.start(t, 10)
+	f.asks(t, f.site.ID, "TOKEN", 10)
 	is("asked for with Site's", true)
-	if err := f.VMStartingWithFor(f.uid, f.host, "vm-1", "", "", minutes(20)); err != nil {
-		t.Fatal(err)
-	}
+	f.asks(t, "", "", 20)
 	is("and with none since", true)
-	if err := f.VMStartingWithFor(f.uid, f.host, "vm-1", other.ID, "", minutes(30)); err != nil {
+	own := f.asks(t, other.ID, "TOKEN", 30)
+	is("and with its own since", true)
+	if err := f.VMBootedFor(f.uid, f.host, "vm-1", own); err != nil {
 		t.Fatal(err)
 	}
-	is("and with its own", false)
-	if err := f.VMStartingWithFor(f.uid, f.host, "vm-1", "", "", minutes(40)); err != nil {
+	is("booted with its own", false)
+	f.asks(t, f.site.ID, "TOKEN", 40)
+	if err := f.VMBootedFor(f.uid, f.host, "vm-1", f.asks(t, "", "", 50)); err != nil {
 		t.Fatal(err)
 	}
-	is("and with none again", false)
+	is("booted with none", false)
 	if got, err := f.VMOfAnotherProjectFor(f.uid, f.host); err != nil || got {
 		t.Error("a machine:", got, err)
 	}

@@ -2,15 +2,13 @@ package store
 
 import (
 	"database/sql"
-	"errors"
 	"strings"
 )
 
 // migrateVMVariables keeps what each VM was asked to start with, so that one that may hold an old value can be named once
 // a variable is replaced or removed. A VM is its host and its name there, as a new one has no record of its own yet.
 // Every request to start one adds its rows, and one of no name that is there whatever it asked for. Only its host's word
-// changes them: the VM's own is nothing to go by, and the host answers alike for one that it started and one that ran all
-// along, or that somebody started by hand there. down_at is when the host said that the VM is shut down, 0 where it may
+// changes them, that it booted the VM or shut it down: the VM's own is nothing to go by. down_at is when the host said that the VM is shut down, 0 where it may
 // run. set_at 0 is a variable that was gone by then.
 func (s *Store) migrateVMVariables() error {
 	_, err := s.db.Exec(`CREATE TABLE IF NOT EXISTS vm_variables (
@@ -22,28 +20,35 @@ func (s *Store) migrateVMVariables() error {
 }
 
 // VMStartingWithFor records that host is about to be asked, at at, to start its VM vm with those of the project's variables
-// that names lists. One marked as being removed since they were looked up counts: the machine may still give it.
-func (s *Store) VMStartingWithFor(uid int64, host, vm, projectID, names string, at int64) error {
-	return s.withTx(func(tx *sql.Tx) error {
-		if _, err := tx.Exec(`INSERT OR IGNORE INTO vm_variables(user_id,host,vm,asked_at,project_id,name,set_at)
-			SELECT ?1,?2,?3,?4,?5,'',0 WHERE ?5<>'' OR EXISTS(SELECT 1 FROM vm_variables WHERE user_id=?1 AND host=?2 AND vm=?3)`, uid, host, vm, at, projectID); err != nil {
+// that names lists. One marked as being removed since they were looked up counts: the machine may still give it. asked names
+// the request from then on. It is at, or later where that is not after every other request for the VM.
+func (s *Store) VMStartingWithFor(uid int64, host, vm, projectID, names string, at int64) (asked int64, err error) {
+	err = s.withTx(func(tx *sql.Tx) error {
+		if err := tx.QueryRow(`SELECT MAX(?,COALESCE(MAX(asked_at)+1,0)) FROM vm_variables WHERE user_id=? AND host=? AND vm=?`, at, uid, host, vm).Scan(&asked); err != nil {
 			return err
 		}
-		_, err := tx.Exec(`INSERT OR IGNORE INTO vm_variables(user_id,host,vm,asked_at,project_id,name,set_at)
-			SELECT user_id,host,?,?,project_id,name,set_at FROM project_variables WHERE user_id=? AND project_id=? AND host=? AND instr(','||?||',',','||name||',')>0`, vm, at, uid, projectID, host, names)
+		if _, err := tx.Exec(`INSERT INTO vm_variables(user_id,host,vm,asked_at,project_id,name,set_at)
+			SELECT ?1,?2,?3,?4,?5,'',0 WHERE ?5<>'' OR EXISTS(SELECT 1 FROM vm_variables WHERE user_id=?1 AND host=?2 AND vm=?3)`, uid, host, vm, asked, projectID); err != nil {
+			return err
+		}
+		_, err := tx.Exec(`INSERT INTO vm_variables(user_id,host,vm,asked_at,project_id,name,set_at)
+			SELECT user_id,host,?,?,project_id,name,set_at FROM project_variables WHERE user_id=? AND project_id=? AND host=? AND instr(','||?||',',','||name||',')>0`, vm, asked, uid, projectID, host, names)
 		return err
 	})
+	return asked, err
 }
 
-// VMNotStartedFor takes back VMStartingWithFor of at: the host said that it did nothing for it.
-func (s *Store) VMNotStartedFor(uid int64, host, vm string, at int64) error {
-	_, err := s.db.Exec(`DELETE FROM vm_variables WHERE user_id=? AND host=? AND vm=? AND asked_at=?`, uid, host, vm, at)
+// VMNotStartedFor takes back the request asked: the host said that it did nothing for it.
+func (s *Store) VMNotStartedFor(uid int64, host, vm string, asked int64) error {
+	_, err := s.db.Exec(`DELETE FROM vm_variables WHERE user_id=? AND host=? AND vm=? AND asked_at=?`, uid, host, vm, asked)
 	return err
 }
 
-// VMIsNewFor records that host made its VM vm for the request of at: what is on record from before was another's.
-func (s *Store) VMIsNewFor(uid int64, host, vm string, at int64) error {
-	_, err := s.db.Exec(`DELETE FROM vm_variables WHERE user_id=? AND host=? AND vm=? AND asked_at<?`, uid, host, vm, at)
+// VMBootedFor records that host booted its VM vm for the request asked, or made it: what it was asked for before is gone
+// from it. What it was asked for since stays, as another request may be under way, and so does asked itself: a value replaced
+// before the boot is one that the host may have given it as it was.
+func (s *Store) VMBootedFor(uid int64, host, vm string, asked int64) error {
+	_, err := s.db.Exec(`DELETE FROM vm_variables WHERE user_id=? AND host=? AND vm=? AND asked_at<?`, uid, host, vm, asked)
 	return err
 }
 
@@ -82,8 +87,9 @@ func forgetVMVariablesOfTx(tx *sql.Tx, uid int64, agent string) error {
 // vmNameOfHost is a VM's name on its host, which its record a carries before the host's.
 const vmNameOfHost = `substr(a.host,1,instr(a.host||'.','.')-1)`
 
-// VMOfAnotherProjectFor reports whether the VM agent was last asked for with the variables of a project other than the one that
-// it counts as made from now. A repository's VM does, once its project is gone and there is another of that repository.
+// VMOfAnotherProjectFor reports whether the VM agent may hold a variable of a project other than the one that it counts as
+// made from now. A repository's VM does, once its project is gone and there is another of that repository, until its host
+// has booted it since. Every request counts, as the last may have been refused or not heard.
 func (s *Store) VMOfAnotherProjectFor(uid int64, agent string) (bool, error) {
 	host, source, repo, err := s.VMSourceFor(uid, agent)
 	if err != nil {
@@ -93,13 +99,9 @@ func (s *Store) VMOfAnotherProjectFor(uid int64, agent string) (bool, error) {
 	if err != nil || id == "" {
 		return false, err
 	}
-	var last string
-	// One asked for again without a project may have run all along, so the one before it counts.
-	err = s.db.QueryRow(`SELECT h.project_id FROM vm_variables h WHERE `+ofVM+` AND h.project_id<>'' ORDER BY h.asked_at DESC LIMIT 1`, uid, agent).Scan(&last)
-	if errors.Is(err, sql.ErrNoRows) {
-		return false, nil
-	}
-	return err == nil && last != id, err
+	var other bool
+	err = s.db.QueryRow(`SELECT EXISTS(SELECT 1 FROM vm_variables h WHERE `+ofVM+` AND h.set_at<>0 AND h.project_id<>?3)`, uid, agent, id).Scan(&other)
+	return other, err
 }
 
 // VMHolding is a VM that may still hold a value its project no longer has. ID is its agent, or its host and name while it

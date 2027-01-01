@@ -185,7 +185,12 @@ func (b *Broker) varsNow(uid int64, p *Peer, projectID, dir string) (id, names s
 	if other, err := b.st.VMOfAnotherProjectFor(uid, agent); err != nil {
 		return "", "", VarsUnread(err)
 	} else if other {
-		return "", "", &ProjectVarsError{Sentence: "This microVM was asked for with the variables of another project of its repository, so nothing was started in it. Start in a new microVM."}
+		// Its machine starts it again for no other project's variables, but does start it without any.
+		what := "Start in a new microVM."
+		if names == "" {
+			what = "Stop the microVM and then start it on Machines in reet, or start in a new one."
+		}
+		return "", "", &ProjectVarsError{Sentence: "This microVM may still hold the variables of another project of its repository, so nothing was started in it. " + what}
 	}
 	if id == "" {
 		return "", "", nil

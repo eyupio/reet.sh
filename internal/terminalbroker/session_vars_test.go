@@ -375,7 +375,14 @@ func TestAVMAskedForWithAnotherProjectsVarsStartsNoSession(t *testing.T) {
 				name, _, _ = strings.Cut(a.Host, ".")
 			}
 		}
-		if err := f.b.st.VMStartingWithFor(f.uid, source.Host, name, ID(), "TOKEN", 1); err != nil {
+		other, err := f.b.st.CreateFolderProjectFor(f.uid, store.FolderProject{Host: source.Host, Dir: "/srv/other", Name: "Other"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := f.b.st.SaveProjectVariableFor(f.uid, store.ProjectVariable{ProjectID: other.ID, Host: source.Host, Name: "TOKEN", Real: true, SetAt: 1}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := f.b.st.VMStartingWithFor(f.uid, source.Host, name, other.ID, "TOKEN", 1); err != nil {
 			t.Fatal(err)
 		}
 		var refused *ProjectVarsError

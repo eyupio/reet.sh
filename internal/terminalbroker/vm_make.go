@@ -43,8 +43,8 @@ func (b *Broker) MakeVM(ctx context.Context, uid int64, agent string, req termin
 		return terminalproto.VMMakeResult{}, b.varsTooOld(uid, agent, "a microVM", req.Project)
 	}
 	// On record before it is asked, as an answer may be lost, and taken back only where the VM was surely not started.
-	at := time.Now().UnixMilli()
-	if err := b.st.VMStartingWithFor(uid, agent, req.Name, req.Project, req.VarNames, at); err != nil {
+	at, err := b.st.VMStartingWithFor(uid, agent, req.Name, req.Project, req.VarNames, time.Now().UnixMilli())
+	if err != nil {
 		return terminalproto.VMMakeResult{}, VarsUnread(err)
 	}
 	notStarted := func() {
@@ -67,9 +67,9 @@ func (b *Broker) MakeVM(ctx context.Context, uid int64, agent string, req termin
 	case terminalproto.VMMakeBusy, terminalproto.VMMakeDenied:
 		notStarted() // Unlike one that failed, which may have started and stayed.
 	case "":
-		if !req.Again {
-			if err := b.st.VMIsNewFor(uid, agent, req.Name, at); err != nil {
-				log.Printf("terminal: could not forget what another %s was started with: %v", req.Name, err)
+		if !req.Again || r.Booted {
+			if err := b.st.VMBootedFor(uid, agent, req.Name, at); err != nil {
+				log.Printf("terminal: could not forget what %s was started with before: %v", req.Name, err)
 			}
 		}
 	}

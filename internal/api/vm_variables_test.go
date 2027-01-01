@@ -401,6 +401,63 @@ func TestAKeptVMThatCannotBeGivenItsVariablesStaysDown(t *testing.T) {
 	}
 }
 
+// However long its machine takes to delete what was removed, it then has all its time for the VM.
+func TestAHostsTimeForAVMStartsAfterTheRemovals(t *testing.T) {
+	ordinary := terminalbroker.VMMakeCallTimeout
+	t.Cleanup(func() { terminalbroker.VMMakeCallTimeout = ordinary })
+	wait, every := vmBusyWait, vmBusyEvery
+	vmBusyWait, vmBusyEvery = time.Hour, time.Millisecond
+	t.Cleanup(func() { vmBusyWait, vmBusyEvery = wait, every })
+	// slow has f take longer over a removal than it may over a VM, and then make it.
+	slow := func(f *browseAPI, before func(terminalproto.VMMake) terminalproto.Body, made func() terminalproto.Body) {
+		terminalbroker.VMMakeCallTimeout = 2 * time.Second
+		f.answering(func(body terminalproto.Body) terminalproto.Body {
+			switch op := body.(type) {
+			case terminalproto.ProjectVars:
+				time.Sleep(terminalbroker.VMMakeCallTimeout + 100*time.Millisecond)
+				return terminalproto.ProjectVarsResult{}
+			case terminalproto.VMMake:
+				if said := before(op); said != nil {
+					return said
+				}
+				return made()
+			}
+			return terminalproto.VMEndResult{}
+		})
+	}
+	t.Run("a kept one", func(t *testing.T) {
+		f, vm, _, source := keptWithVars(t, givesVars)
+		f.setVariable(t, source, "OLD", 1)
+		if err := f.st.RemovingProjectVariablesFor(f.uid, source.ID, "", "OLD"); err != nil {
+			t.Fatal(err)
+		}
+		slow(f, func(terminalproto.VMMake) terminalproto.Body { return nil }, func() terminalproto.Body { return terminalproto.VMMakeResult{Booted: true} })
+		if code, out := f.control(t, vm.ID, "start"); code != http.StatusOK {
+			t.Error(code, out)
+		}
+	})
+	t.Run("a new one", func(t *testing.T) {
+		f, like := vmHost(t, vmCloneHost{caps: copyingVars})
+		asked := 0
+		slow(f, func(terminalproto.VMMake) terminalproto.Body {
+			if asked++; asked > 1 {
+				return nil
+			}
+			// Another VM has its turn, and a variable is removed meanwhile.
+			f.setVariable(t, like, "OLD", 1)
+			if err := f.st.RemovingProjectVariablesFor(f.uid, like.ID, "", "OLD"); err != nil {
+				t.Error(err)
+			}
+			return terminalproto.VMMakeResult{Reason: terminalproto.VMMakeBusy}
+		}, func() terminalproto.Body {
+			return terminalproto.VMMakeResult{Reason: terminalproto.VMMakeFailed, Detail: "It was heard."}
+		})
+		if said := newVMs["a clone"](t, f, like); !strings.HasSuffix(said, "It was heard.") || asked != 2 {
+			t.Errorf("%q, asked %d times", said, asked)
+		}
+	})
+}
+
 // Only the VM knows what it was handed, so a session in a running one is asked for with what is listed now, and the VM's
 // refusal is told with the project's name.
 func TestASessionInARunningVMIsRefusedOnlyByTheVM(t *testing.T) {
@@ -529,6 +586,106 @@ func TestHeldByListsTheVMsThatHoldAnOldValue(t *testing.T) {
 	is("started by hand", theVM)
 }
 
+// The person stops it on its machine and starts it on Machines, as reet says. Where the host says that it booted the VM
+// that ends the list, and where it does not, the VM may have run all along.
+func TestAVMStartedOnMachinesIsListedUntilItsHostBootsIt(t *testing.T) {
+	for booted, listed := range map[bool]int{true: 0, false: 1} {
+		f, vm, _, source := keptWithVars(t, givesVars)
+		start := func() {
+			t.Helper()
+			f.answering(func(body terminalproto.Body) terminalproto.Body {
+				if _, ok := body.(terminalproto.VMMake); ok {
+					return terminalproto.VMMakeResult{Booted: booted}
+				}
+				return terminalproto.ProjectVarsResult{}
+			})
+			if code, out := f.control(t, vm.ID, "start"); code != http.StatusOK {
+				t.Fatal(code, out)
+			}
+		}
+		start()
+		f.setVariable(t, source, "TOKEN", time.Now().UnixMilli())
+		for range 3 {
+			start()
+		}
+		if got, err := f.st.VMsHoldingOldVariablesFor(f.uid, source.ID); err != nil || len(got) != listed {
+			t.Errorf("booted %v: held by %+v, %v", booted, got, err)
+		}
+	}
+}
+
+// A repository's VM runs with the variables of a project that is gone, and the repository has another now. However its
+// host refuses to start it again for that one, no session gets the old values under the new one's name.
+func TestAVMWithAnotherProjectsVariablesStartsNoSessionUntilItsHostBootsIt(t *testing.T) {
+	failed := terminalproto.VMMakeResult{Reason: terminalproto.VMMakeFailed, Detail: "vm-1 is already running and has not been given this project's variable TOKEN."}
+	for _, tc := range []struct {
+		what     string
+		answer   terminalproto.VMMakeResult
+		without  bool // the repository's project of now has no variables
+		sentence string
+	}{
+		{"refused", failed, false, "Start in a new microVM."},
+		{"timed out", terminalproto.VMMakeResult{Reason: terminalproto.VMMakeTimedOut}, false, "Start in a new microVM."},
+		{"ran all along", terminalproto.VMMakeResult{}, true, "Stop the microVM and then start it on Machines in reet, or start in a new one."},
+		{"booted", terminalproto.VMMakeResult{Booted: true}, false, ""},
+		{"booted with none", terminalproto.VMMakeResult{Booted: true}, true, ""},
+	} {
+		t.Run(tc.what, func(t *testing.T) {
+			f, vm, _ := vmHoldingWork(t, vmAgainCaps(), terminalproto.VMEndResult{})
+			host := vmAgainCaps()
+			givesVars(&host)
+			f.connect(t, f.agent, host)
+			guest := cloneRemoveCaps()
+			givesVars(&guest)
+			f.connect(t, vm.ID, guest)
+			(&varsMachine{browseAPI: f}).inDatabase(t, `UPDATE sync_agents SET source_project_id='', source_repo='acme/site' WHERE id='`+vm.ID+`'`)
+			project := func(dir string) store.FolderProject {
+				t.Helper()
+				p, err := f.st.CreateFolderProjectFor(f.uid, store.FolderProject{Host: f.agent, Dir: browseTestHome + "/" + dir, Name: dir, IsRepo: true, Origin: "acme/site"})
+				if err != nil {
+					t.Fatal(err)
+				}
+				return p
+			}
+			asks := func(answer terminalproto.VMMakeResult) {
+				t.Helper()
+				f.answering(func(body terminalproto.Body) terminalproto.Body {
+					if _, ok := body.(terminalproto.VMMake); ok {
+						return answer
+					}
+					return terminalproto.ProjectVarsResult{}
+				})
+				req := terminalproto.VMMake{Name: "vm-1", Again: true}
+				var err error
+				if req.Project, req.VarNames, err = f.srv.s.terminals.VMVarsAgain(t.Context(), f.uid, vm.ID); err == nil {
+					_, err = f.srv.s.terminals.MakeVM(t.Context(), f.uid, f.agent, req)
+				}
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+			first := project("first")
+			f.setVariable(t, first, "TOKEN", 1)
+			asks(terminalproto.VMMakeResult{Booted: true})
+			if err := f.st.DeleteFolderProjectFor(f.uid, first.ID, 0); err != nil {
+				t.Fatal(err)
+			}
+			second := project("second")
+			if !tc.without {
+				f.setVariable(t, second, "TOKEN", 2)
+			}
+			if code, out := f.start(t, vm.ID); code != http.StatusConflict || !strings.Contains(errorIn(out), "another project of its repository") {
+				t.Fatal("before it is started again:", code, out)
+			}
+			asks(tc.answer)
+			code, out := f.start(t, vm.ID)
+			if tc.sentence == "" && code >= 400 || tc.sentence != "" && (code != http.StatusConflict || !strings.HasSuffix(errorIn(out), tc.sentence)) {
+				t.Error(code, out)
+			}
+		})
+	}
+}
+
 // A VM's own agent says how long it has run, and could say anything: it hides nothing that way.
 func TestAVMsOwnWordDoesNotUnlistIt(t *testing.T) {
 	f := vmDestroyFixture(t, vmAgainCaps())
@@ -543,7 +700,7 @@ func TestAVMsOwnWordDoesNotUnlistIt(t *testing.T) {
 	source := f.madeFrom(t, vm)
 	hour := time.Hour.Milliseconds()
 	now := time.Now().UnixMilli()
-	if err := f.st.VMStartingWithFor(f.uid, f.agent, "vm-1", source.ID, "TOKEN", now-3*hour); err != nil {
+	if _, err := f.st.VMStartingWithFor(f.uid, f.agent, "vm-1", source.ID, "TOKEN", now-3*hour); err != nil {
 		t.Fatal(err)
 	}
 	f.setVariable(t, source, "TOKEN", now-2*hour)

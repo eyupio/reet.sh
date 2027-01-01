@@ -551,17 +551,20 @@ try {
   await expect(agreed.panel.locator('.where')).not.toContainText('Started from')
   expect(agreed.errors).toEqual([]);await agreed.context.close()
  }
+ const OLD='This microVM may also still hold variables that were removed or replaced. Stop it to clear them.'
  // What it was given of its project's variables, as reet recorded it at its start: names and never a value. With nothing on
  // record, or an answer that failed, the row is not there: that is not that it got none.
- for(const [width,theme] of [[390,'light'],[390,'dark'],[1440,'light'],[1440,'dark']])for(const [what,answer,expected] of [
+ for(const [width,theme] of [[390,'light'],[390,'dark'],[1440,'light'],[1440,'dark']])for(const [what,answer,expected,label='Started with'] of [
    ['two',{variables:{project:'reet',names:['CI_TOKEN','OWTON_TOKEN']}},'2 variables from reetCI_TOKEN, OWTON_TOKEN'],
    ['none',{variables:{why:'reet is not certain which project its worktree was made from'}},'no project variablesreet is not certain which project its worktree was made from'],
+   ['old',{variables:{project:'reet',names:['CI_TOKEN'],doubt:OLD}},`1 variable from reetCI_TOKEN${OLD}`],
+   ['only-old',{variables:{doubt:OLD}},OLD,'Variables'],
    ['unrecorded',{variables:null},''],['failed',{status:500,json:{error:'no'}},'']]){
   let asked=0
   const {page,context,panel,errors}=await open(width,theme,true,null,{scale:process.env.REET_UI_SCREENSHOTS?2:undefined,routes:{[`/api/v2/terminal/sessions/${session.id}/variables`]:()=>{asked++;return answer}}})
-  const row=panel.locator('.where > div').filter({has:page.getByText('Started with',{exact:true})})
+  const row=panel.locator('.where > div').filter({has:page.getByText(label,{exact:true})})
   await expect.poll(()=>asked).toBe(1)
-  if(expected)await expect(row).toHaveText(`Started with${expected}`);else await expect(row).toHaveCount(0)
+  if(expected)await expect(row).toHaveText(`${label}${expected}`);else await expect(row).toHaveCount(0)
   if(expected&&process.env.REET_UI_SCREENSHOTS){await mkdir(process.env.REET_UI_SCREENSHOTS,{recursive:true});await row.scrollIntoViewIfNeeded();await page.screenshot({path:`${process.env.REET_UI_SCREENSHOTS}/session-${what}-${width}-${theme}.png`})}
   expect(errors).toEqual([]);await context.close()
  }

@@ -645,7 +645,7 @@
   if (!target || !agent || operation) { lacking = []; return }
   const stop = new AbortController()
   const timer = setTimeout(() => {
-   machineSkills(target, agent, chat, stop.signal, folder, asks).then(answer => { if (!stop.signal.aborted) { lacking = answer.missing ?? []; gets = { place, variables: answer.variables } } }, () => { if (!stop.signal.aborted) { lacking = []; gets = undefined } })
+   machineSkills(target, agent, chat, stop.signal, folder, asks).then(answer => { if (!stop.signal.aborted) { lacking = answer.missing ?? []; gets = { place, variables: answer.variables } } }, () => { if (!stop.signal.aborted) { lacking = []; gets = asks && { place, variables: { doubt: 'reet could not read which variables this gets.' } } } })
   }, 250)
   return () => { clearTimeout(timer); stop.abort() }
  })
@@ -1254,7 +1254,8 @@
    {#if given?.refused}<p class="hint gets-refused" role="status" data-gets><span aria-hidden="true">!</span> {given.refused}</p>
    {:else if given?.names && given.names.length > 4}
     <details class="with" data-gets><summary>Gets {givenLine(given)}</summary><p class="hint gets-names">{given.names.join(', ')}</p></details>
-   {:else if given}<p class="hint" role="status" data-gets>Gets {givenLine(given)}{#if given.names}<span class="gets-names">: {given.names.join(', ')}</span>{:else if given.why}: {given.why}.{/if}</p>{/if}
+   {:else if given && (given.names || given.why || !given.doubt)}<p class="hint" role="status" data-gets>Gets {givenLine(given)}{#if given.names}<span class="gets-names">: {given.names.join(', ')}</span>{:else if given.why}: {given.why}.{/if}</p>{/if}
+   {#if given?.doubt}<p class="hint gets-refused" role="status" data-doubt><span aria-hidden="true">!</span> {given.doubt}</p>{/if}
    {#if withOffered.length}
     <details class="with" aria-labelledby={`${id}-with-label`} aria-describedby={`${id}-with-why`}>
      <summary><span id={`${id}-with-label`}>Also in this session <span class="optional">(optional)</span></span>{#if withChosen.length}<span class="with-count">{withChosen.map(p => p.name).join(', ')}</span>{/if}</summary>

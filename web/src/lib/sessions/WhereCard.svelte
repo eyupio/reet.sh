@@ -49,7 +49,8 @@
   <div><dt>Started</dt><dd>{started}</dd></div>
   {#if startedFrom}<div class="wrap from"><dt>Started from</dt><dd class="full">{startedFrom}</dd></div>{/if}
   {#if given && givenTo === startKey}
-    <div class="wrap from" data-given><dt>Started with</dt><dd>{givenLine(given)}</dd>{#if given.names?.length}<dd class="full mono">{given.names.join(', ')}</dd>{:else if given.why}<dd class="full">{given.why}</dd>{/if}</div>
+    {@const only = given.doubt && !given.names && !given.why}
+    <div class="wrap from" data-given><dt>{only ? 'Variables' : 'Started with'}</dt>{#if !only}<dd>{givenLine(given)}</dd>{/if}{#if given.names?.length}<dd class="full mono">{given.names.join(', ')}</dd>{:else if given.why}<dd class="full">{given.why}</dd>{/if}{#if given.doubt}<dd class="full">{given.doubt}</dd>{/if}</div>
   {/if}
 </dl>
 

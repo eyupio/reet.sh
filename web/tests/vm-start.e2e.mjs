@@ -983,10 +983,15 @@ try {
  for (const [width, theme] of [[390,'light'],[390,'dark'],[1440,'light'],[1440,'dark']]) {
   const many = ['ANALYTICS_KEY', 'CI_TOKEN', 'DATABASE_URL', 'DEPLOY_TOKEN', 'OWTON_TOKEN', 'S'.repeat(64)]
   const TOO_OLD = "studio's reet is too old to give this session notes's variables. Update it."
+  const LACKS = 'This microVM may not have OWTON_TOKEN yet. Stop it and start it on Machines, or start in a new one.'
+  const OLD = 'This microVM may also still hold variables that were removed or replaced. Stop it to clear them.'
+  let plain = 0
   const asked = [], answers = {
    '{"project":"fp-site","dir":"/home/u/site"}': {project:'site', names:['CI_TOKEN', 'OWTON_TOKEN']},
    '{"vm":"new","project":"fp-site"}': {project:'site', names:many},
    '{"vm":"new","repo":"acme/two"}': {why:'more than one project on studio is of acme/two'},
+   '{"vm":"new","repo":"acme/both"}': {project:'site', names:['CI_TOKEN', 'OWTON_TOKEN'], doubt:`${LACKS} ${OLD}`},
+   '{"vm":"new","repo":"acme/old"}': {doubt:OLD},
    '{"project":"fp-notes","dir":"/home/u/notes"}': {refused:TOO_OLD},
    '{"vm":"new","project":"fp-notes"}': {refused:TOO_OLD},
    '{}': {why:'it starts in the home folder, for no project'},
@@ -994,14 +999,15 @@ try {
   const routes = {[`/api/v2/machines/${A}/skills`]: req => {
    const q = Object.fromEntries(new URL(req.url()).searchParams), {start, ...place} = q
    if (place.vm) delete place.dir // the skills' folder, on the host
-   if (!start) return {skills:[], host:'studio', machineSeen:now}
+   if (!start) { plain++; return {skills:[], host:'studio', machineSeen:now} }
    asked.push(Object.fromEntries(['vm', 'project', 'repo', 'dir'].filter(key => place[key]).map(key => [key, place[key]])))
+   if (place.repo === 'acme/fails') return {status:500, json:{error:'no'}}
    return {skills:[], host:'studio', machineSeen:now, variables:answers[JSON.stringify(asked.at(-1))]}
   }}
   const {page, context, dialog, posts, errors} = await open({width, theme, scale:shots ? 2 : undefined, extra:able, routes, ...saved})
   try {
-   const gets = dialog.locator('[data-gets]'), last = want => expect.poll(() => asked.at(-1)).toEqual(want)
-   const shot = async name => { if (shots) { await gets.scrollIntoViewIfNeeded(); await page.screenshot({path:`${shots}/sheet-${name}-${width}-${theme}.png`}) } }
+   const gets = dialog.locator('[data-gets]'), doubt = dialog.locator('[data-doubt]'), last = want => expect.poll(() => asked.at(-1)).toEqual(want)
+   const shot = async name => { if (shots) { await gets.or(doubt).last().scrollIntoViewIfNeeded(); await page.screenshot({path:`${shots}/sheet-${name}-${width}-${theme}.png`}) } }
    await expect(gets).toHaveCount(0)
    expect(asked).toEqual([]) // no repository yet
    await pick(dialog, 'fp-site')
@@ -1023,14 +1029,23 @@ try {
    await expect(gets).toHaveCount(0)
    await dialog.getByRole('combobox', {name:'Repository', exact:true}).fill('acme/else')
    await last({vm:'new', repo:'acme/else'}) // a repository goes in a VM first
+   const before = [asked.length, plain]
    await onMachine(dialog)
-   const before = asked.length
-   await page.waitForTimeout(400)
-   expect(asked.slice(before)).toEqual([]) // a clone on the machine is no project yet
+   await expect.poll(() => plain).toBe(before[1] + 1) // the skills alone: a clone on the machine is no project yet
+   expect(asked.length).toBe(before[0])
    await runs(dialog).getByRole('radio', {name:'In a reet microVM', exact:true}).check()
    await dialog.getByRole('combobox', {name:'Repository', exact:true}).fill('acme/two')
    await expect(gets).toHaveText('Gets no project variables: more than one project on studio is of acme/two.')
    await shot('none')
+   await expect(doubt).toHaveCount(0)
+   // What reet is not sure of is said beside what it gets, or alone, and so is an answer that failed. Start goes on.
+   for (const [repo, line, said] of [['both', 'Gets 2 variables from site: CI_TOKEN, OWTON_TOKEN', `${LACKS} ${OLD}`], ['old', '', OLD], ['fails', '', 'reet could not read which variables this gets.']]) {
+    await dialog.getByRole('combobox', {name:'Repository', exact:true}).fill(`acme/${repo}`)
+    await expect(doubt).toHaveText(`! ${said}`)
+    if (line) await expect(gets).toHaveText(line); else await expect(gets).toHaveCount(0)
+    await expect(start(dialog)).toBeEnabled()
+    await shot(`doubt-${repo}`)
+   }
    await dialog.getByRole('combobox', {name:'Repository', exact:true}).fill('acme/site')
    await last({vm:'new', repo:'acme/site'})
    await expect(gets).toHaveCount(0) // nothing to say of it

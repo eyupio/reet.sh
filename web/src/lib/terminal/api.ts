@@ -478,8 +478,9 @@ const withTimeout = (signal?: AbortSignal) => signal ? AbortSignal.any([signal, 
 /** Records that a skill row of the session's list was inserted, so the session and its project remember it. */
 export async function skillUsed(sessionId: string, skillId: string): Promise<void> { await terminalRequest(`/api/v2/terminal/sessions/${encodeURIComponent(sessionId)}/skills/used`, { method: 'POST', body: JSON.stringify({ skillId }), signal: AbortSignal.timeout(15000) }) }
 export async function getSessionSkills(sessionId: string, signal?: AbortSignal): Promise<SessionSkills> { return (await terminalRequest(`/api/v2/terminal/sessions/${encodeURIComponent(sessionId)}/skills`, { signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(15000)]) : AbortSignal.timeout(15000) })).json() }
-/** What a start gets of its project's variables, by name only; or none, and why where reet knows; or why it would be refused. */
-export type StartVariables = { project?: string; names?: string[]; why?: string; refused?: string }
+/** What a start gets of its project's variables, by name only; or none, and why where reet knows; or why it would be refused.
+ *  `doubt` is what reet cannot be sure of, beside that or alone. */
+export type StartVariables = { project?: string; names?: string[]; why?: string; refused?: string; doubt?: string }
 /** Where a start works, for what it gets: a folder (`dir`) for a project, a kept microVM's id, or a 'new' one for a project or repository. */
 export type StartPlace = { project?: string; repo?: string; vm?: string }
 /** The skills an agent would load on a machine before any session exists, for the start dialog. `chat` is a chat, not a terminal.

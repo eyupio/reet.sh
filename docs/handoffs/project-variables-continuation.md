@@ -13,16 +13,16 @@ request, and again when one merges, so that work can move to a new session at an
 | Design and plan | | Approved by the person |
 | 1. Storage, messages, routes | 1 to 5 | **Merged** 31 December 2026, [#1479](https://github.com/eyupio/reet.sh/pull/1479) (`5b2c896c4`) |
 | 2. Sessions on the machine | 6 to 8 | **Merged** 31 December 2026, [#1481](https://github.com/eyupio/reet.sh/pull/1481) (`34cc6d1c1`) |
-| 3. MicroVMs | 9 to 11 | Finished and reviewed, [#1482](https://github.com/eyupio/reet.sh/pull/1482) |
-| 4. The page, the guides, a real host | 12 to 14 | Not started |
+| 3. MicroVMs | 9 to 11 | **Merged** 1 January 2027, [#1482](https://github.com/eyupio/reet.sh/pull/1482) (`ca5c6b5ea`) |
+| 4. The page, the guides, a real host | 12 to 14 | In progress, on the branch below |
 
-Branch: `claude/wizardly-edison-x0quw3`, restarted from `main` after part 2. On `main` terminals and chats get their
-variables, chats hide the values, and a microVM is refused for a project with variables. No page shows one.
+Branch: `claude/wizardly-edison-x0quw3`, restarted from `main` after part 3. On `main` sessions on the machine and in
+microVMs get their project's variables. No page shows or saves one yet.
 
 Next, in order:
 
-1. Merge part 3, if #1482 is still open: GitHub green and its automatic review finished with nothing open.
-2. Restart the branch from `main` and do part 4, from task 12, in its own draft pull request.
+1. Task 12 (the page), then 13 (the start sheet, the session page, the guides, the changelog fragment).
+2. Task 14, on the person's own server: have all else ready, then give them exact steps.
 3. The person agreed on 31 December 2026 that both may be merged
    without asking again, each once its reviews are clean and GitHub is green (the automatic review included), and **part 4
    only after the run on their own server has passed**. Pull requests stay drafts until a part is finished. If one is

@@ -14,14 +14,15 @@ request, and again when one merges, so that work can move to a new session at an
 | 1. Storage, messages, routes | 1 to 5 | **Merged** 31 December 2026, [#1479](https://github.com/eyupio/reet.sh/pull/1479) (`5b2c896c4`) |
 | 2. Sessions on the machine | 6 to 8 | **Merged** 31 December 2026, [#1481](https://github.com/eyupio/reet.sh/pull/1481) (`34cc6d1c1`) |
 | 3. MicroVMs | 9 to 11 | **Merged** 1 January 2027, [#1482](https://github.com/eyupio/reet.sh/pull/1482) (`ca5c6b5ea`) |
-| 4. The page, the guides, a real host | 12 to 14 | In progress, on the branch below |
+| 4. The page, the guides, a real host | 12 | Finished and reviewed, in [#1487](https://github.com/eyupio/reet.sh/pull/1487) |
+| 13 and 14 | In progress, same pull request |
 
 Branch: `claude/wizardly-edison-x0quw3`, restarted from `main` after part 3. On `main` sessions on the machine and in
-microVMs get their project's variables. No page shows or saves one yet.
+microVMs get their project's variables. The page that saves them (Edit a project, Variables) is on the branch only.
 
 Next, in order:
 
-1. Task 12 (the page), then 13 (the start sheet, the session page, the guides, the changelog fragment).
+1. Task 13: the start sheet, the session page, the guides, the changelog fragment. Then the whole-part review.
 2. Task 14, on the person's own server: have all else ready, then give them exact steps.
 3. The person agreed on 31 December 2026 that both may be merged
    without asking again, each once its reviews are clean and GitHub is green (the automatic review included), and **part 4
@@ -121,6 +122,12 @@ Next, in order:
 ## Known and left
 
 Each was judged minor in review.
+
+- **The page:** two projects with the same name get the same warning text. Kept warnings go when the tab closes, and name
+  sessions without a link. A save that was never answered keeps its note until the variable is replaced or removed.
+  `owton.io` and `owton.io:443` count as two sites. The controller does not know whether a machine's VMs are fenced, so a
+  row says "In a fenced microVM, only sent to ...". `terminal-focus.e2e.mjs` failed once in a review run and then passed
+  twice: find the cause if it fails again.
 
 - `private()` accepts a folder where a file is meant; `os.Chmod` on `.lock` follows a link swapped in after the check, only
   where others can already write to the folder; removing by name trusts what a group-writable file then holds.

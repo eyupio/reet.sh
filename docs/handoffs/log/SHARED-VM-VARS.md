@@ -17,3 +17,7 @@ Review follow-up. Migration now recognises a shared scope by the exact host ID, 
 delivered copies and their running guests' credentials intact. Restore clears unreadable shared values and
 queues their removal from hosts in the same transaction. The owner must re-enter each cleared value.
 The store regression reproduced both problems and passed after the fix using a simulated unreadable secret.
+
+Integration with #1489 keeps the menu positioning action on the projects panel. With the extra shared section,
+scrolling to the last menu item clipped its edge in Chromium. A scroll margin keeps the item inside the menu.
+Both the Manage projects menu check and the shared editor check passed at desktop and phone widths.

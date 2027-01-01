@@ -730,7 +730,7 @@
   .icon-btn svg { width: 16px; height: 16px; }
   .pop-menu { position: absolute; z-index: 20; right: 0; top: calc(100% + 5px); min-width: 220px; max-height: min(420px, 60dvh, var(--room, 0px)); overflow-y: auto; overscroll-behavior: contain; padding: 5px; border: 1px solid var(--line-strong); border-radius: 11px; background: var(--card-raised); box-shadow: 0 16px 44px -12px var(--scrim); }
   .pop-menu:global(.above) { top: auto; bottom: calc(100% + 5px); }
-  .pop-menu button { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 34px; padding: 0 10px; border: 0; border-radius: 7px; background: transparent; color: var(--ink); font-size: 14px; text-align: left; cursor: pointer; }
+  .pop-menu button { scroll-margin-block: 5px; display: flex; align-items: center; gap: 8px; width: 100%; min-height: 34px; padding: 0 10px; border: 0; border-radius: 7px; background: transparent; color: var(--ink); font-size: 14px; text-align: left; cursor: pointer; }
   .pop-menu button:hover:not(:disabled), .pop-menu button:focus-visible { background: var(--line-soft); }
   .pop-menu button:disabled { color: var(--faint); cursor: default; }
   .pop-menu button[aria-checked='true'] { color: var(--accent-text); }

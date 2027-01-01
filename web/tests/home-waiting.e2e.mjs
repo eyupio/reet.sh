@@ -707,6 +707,7 @@ try{
    await way.click()
    await expect(page).toHaveURL(new RegExp('start=5ta27fa11ed$'))
    await page.goBack()
+   await expandQueue(page)
    await entries(page).filter({hasText:'Tidy the readme'}).getByRole('link').last().click()
    await expect(page).toHaveURL(new RegExp('start=5ta27fa11ed$'))
    expect(seen).toEqual([])

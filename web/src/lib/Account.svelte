@@ -130,7 +130,10 @@
     }
   }
 
+  // The profile form is shown only once it holds what is saved: saving it before then would put the defaults above in its place.
+  let profileRead = $state<'reading' | 'failed' | 'read'>('reading')
   async function loadProfile() {
+    profileRead = 'reading'
     try {
       const r = await getProfile()
       who = r.user
@@ -140,8 +143,10 @@
       prefixValue = r.profile.hostedPrefix || 'reet-'
       applyTheme(r.profile.theme)
       gafferAnimations.set(r.profile.gafferAnimations ?? true); gafferCompact.set(r.profile.gafferCompact ?? true)
+      profileRead = 'read'
       error = ''
     } catch (e) {
+      profileRead = 'failed'
       fail(e)
     }
   }
@@ -369,7 +374,18 @@
   {#if error}<p class="notice bad" role="alert">{error}</p>{/if}
   {#if notice}<p class="notice good" role="status">{notice}</p>{/if}
 
-  {#if section === 'profile'}
+  {#if section === 'profile' && profileRead !== 'read'}
+    <CollectionPanel label="Your preferences" count={profileRead === 'reading' ? 'Reading your preferences…' : 'Preferences unavailable'}>
+      {#if profileRead === 'reading'}
+        <Skeleton label="Reading your preferences…" shape="lines" count={6} />
+      {:else}
+        <div class="state-block">
+          <h2>Your preferences could not be read.</h2>
+          <button type="button" class="btn" onclick={loadProfile}>Try again</button>
+        </div>
+      {/if}
+    </CollectionPanel>
+  {:else if section === 'profile'}
     <CollectionPanel label="Your preferences" count="10 preferences">
       {#snippet actions()}
         <button type="submit" form="profile-form" class="btn primary" disabled={busy === 'profile'}>{busy === 'profile' ? 'Saving…' : 'Save profile'}</button>

@@ -639,6 +639,7 @@
  // What it gets of its project's variables: names only, and for the place that they were asked for.
  let gets = $state.raw<{ place: string; variables?: StartVariables }>()
  const given = $derived(gets?.place === placeKey ? gets.variables : undefined)
+ const folded = $derived((given?.names?.length ?? 0) > 4)
  $effect(() => {
   const target = machine?.agentId, agent = chosenTool, chat = structured, place = placeKey
   const { dir: folder = dir, ...start } = startPlace ?? {}, asks = startPlace ? start : undefined
@@ -1251,11 +1252,17 @@
       onstate={(state, key) => { latestState = state; latestStateKey = key }}
       onchange={(choice) => { latestOverride = choice === 'github'; baseYes = ''; baseAsked = ''; baseOpen = false; edited() }} />
    {/if}
-   {#if given?.refused}<p class="hint gets-refused" role="status" data-gets><span aria-hidden="true">!</span> {given.refused}</p>
-   {:else if given?.names && given.names.length > 4}
+   {#if given?.names && folded}
     <details class="with" data-gets><summary>Gets {givenLine(given)}</summary><p class="hint gets-names">{given.names.join(', ')}</p></details>
-   {:else if given && (given.names || given.why || !given.doubt)}<p class="hint" role="status" data-gets>Gets {givenLine(given)}{#if given.names}<span class="gets-names">: {given.names.join(', ')}</span>{:else if given.why}: {given.why}.{/if}</p>{/if}
-   {#if given?.doubt}<p class="hint gets-refused" role="status" data-doubt><span aria-hidden="true">!</span> {given.doubt}</p>{/if}
+   {/if}
+   <!-- One answer, so one live region: what the start gets, and what reet is not sure of in that. -->
+   {#if given && (given.doubt || !folded)}
+    <div class="gets" role="status">
+     {#if given.refused}<p class="hint gets-refused" data-gets><span aria-hidden="true">!</span> {given.refused}</p>
+     {:else if !folded && (given.names || given.why || !given.doubt)}<p class="hint" data-gets>Gets {givenLine(given)}{#if given.names}<span class="gets-names">: {given.names.join(', ')}</span>{:else if given.why}: {given.why}.{/if}</p>{/if}
+     {#if given.doubt}<p class="hint gets-refused" data-doubt><span aria-hidden="true">!</span> {given.doubt}</p>{/if}
+    </div>
+   {/if}
    {#if withOffered.length}
     <details class="with" aria-labelledby={`${id}-with-label`} aria-describedby={`${id}-with-why`}>
      <summary><span id={`${id}-with-label`}>Also in this session <span class="optional">(optional)</span></span>{#if withChosen.length}<span class="with-count">{withChosen.map(p => p.name).join(', ')}</span>{/if}</summary>
@@ -1441,6 +1448,7 @@
  .body, .brief { display:grid; min-width:0; align-content:start; gap:14px }
  .agent-config { --legend:100px; display:grid; min-width:0; align-content:start; padding:18px 20px 20px; border:1px solid var(--line); border-radius:14px; background:var(--card) }
  .group { display:grid; min-width:0; gap:8px }
+ .gets { display:grid; gap:inherit }
  .group + .group { margin-top:14px; padding-top:14px; border-top:1px solid var(--line-soft) }
  .group-head { display:flex; align-items:baseline; justify-content:space-between; gap:12px }
  .agent-config h2,.brief .label-row label { margin:0; font:600 1.125rem/1.4 var(--sans) }

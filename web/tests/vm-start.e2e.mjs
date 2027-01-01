@@ -984,7 +984,7 @@ try {
   const many = ['ANALYTICS_KEY', 'CI_TOKEN', 'DATABASE_URL', 'DEPLOY_TOKEN', 'OWTON_TOKEN', 'S'.repeat(64)]
   const TOO_OLD = "studio's reet is too old to give this session notes's variables. Update it."
   const LACKS = 'This microVM may not have OWTON_TOKEN yet. Stop it and start it on Machines, or start in a new one.'
-  const OLD = 'This microVM may also still hold variables that were removed or replaced. Stop it to clear them.'
+  const OLD = 'This microVM may still hold variables that were removed or replaced. Stop it if it runs, then start it on Machines to clear them.'
   let plain = 0
   const asked = [], answers = {
    '{"project":"fp-site","dir":"/home/u/site"}': {project:'site', names:['CI_TOKEN', 'OWTON_TOKEN']},
@@ -1042,6 +1042,7 @@ try {
    for (const [repo, line, said] of [['both', 'Gets 2 variables from site: CI_TOKEN, OWTON_TOKEN', `${LACKS} ${OLD}`], ['old', '', OLD], ['fails', '', 'reet could not read which variables this gets.']]) {
     await dialog.getByRole('combobox', {name:'Repository', exact:true}).fill(`acme/${repo}`)
     await expect(doubt).toHaveText(`! ${said}`)
+    await expect(dialog.getByRole('status').filter({hasText:said})).toHaveText(`${line ? `${line} ` : ''}! ${said}`) // one answer is said once
     if (line) await expect(gets).toHaveText(line); else await expect(gets).toHaveCount(0)
     await expect(start(dialog)).toBeEnabled()
     await shot(`doubt-${repo}`)

@@ -9,6 +9,8 @@ A desk's terminals are ordinary sessions: they count towards the session limits 
 closed. Sessions does not list one, whatever state it is in: the desk is where you see it. Opening a desk never starts a shell. A shell starts only from **New tab**, a split,
 or a press on a pane (**Reopen**, **Start**, **Reopen all**, **Continue**).
 
+For a worked example with two machines, see [A remote terminal workspace across multiple machines](remote-terminal-workspace.md).
+
 ## The Desks tab
 
 **Desks** is a primary tab, after Factory and before Machines, for an account that can start sessions (accounts sign-in,

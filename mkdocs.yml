@@ -136,6 +136,7 @@ extra:
     - self-host-mcp-server.md
     - remote-agents-without-a-vpn.md
     - run-codex-in-a-browser.md
+    - remote-terminal-workspace.md
     - parallel-coding-agents-git-worktrees.md
     - self-hosted-ai-agent-control-room.md
     - self-hosted-ai-agents-checklist.md
@@ -205,6 +206,7 @@ nav:
   - Connect an AI client with MCP: self-host-mcp-server.md
   - Remote agents without a VPN: remote-agents-without-a-vpn.md
   - Run Codex in a browser: run-codex-in-a-browser.md
+  - Remote terminal workspace: remote-terminal-workspace.md
   - Parallel agents with worktrees: parallel-coding-agents-git-worktrees.md
   - Self-hosted agent control rooms: self-hosted-ai-agent-control-room.md
   - Self-hosting checklist: self-hosted-ai-agents-checklist.md

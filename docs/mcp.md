@@ -463,9 +463,9 @@ already consented OAuth grant. Clients with other OAuth grant types, private
 client secrets or client-ID metadata documents must use the supported public
 dynamic-registration flow or manual bearer authentication.
 
-The 68 tool definitions are shared with the optional stdio package. For accounts
+The 69 tool definitions are shared with the optional stdio package. For accounts
 with write access, read-only connections discover 26 tools and management
-connections all 68, including the two separately granted context reads, three
+connections all 69, including the two separately granted context reads, three
 management-only worker messaging tools and the 25 Factory tools (7 reads and 18
 management-only controls). Viewer accounts retain 12 read tools.
 Collections support bounded pages and filters. Responses are capped at 25,000

@@ -263,6 +263,9 @@ func (b *Broker) SwitchSessionMode(ctx context.Context, uid int64, session, to s
 		}
 	}
 	if err != nil {
+		if !errors.Is(err, ErrSessionModeEnded) {
+			b.stillHas(uid, session, again, reply, err)
+		}
 		if to == terminalproto.SessionModeChat {
 			// The row is still a terminal; a lost reply is settled by the
 			// next reconcile, which restores the ring if the chat started.

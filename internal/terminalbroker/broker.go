@@ -1406,7 +1406,8 @@ func (b *Broker) CreateSessionReserved(ctx context.Context, uid int64, agent, re
 	}
 	if created {
 		// For its page. One that fails leaves nothing said.
-		_ = b.st.SaySessionVariablesFor(uid, s.ID, b.varsSaid(uid, agent, in.ProjectID, startDir(in), in.Vars, in.VarNames))
+		said, _ := b.varsSaid(uid, agent, in.ProjectID, startDir(in), in.Vars, in.VarNames)
+		_ = b.st.SaySessionVariablesFor(uid, s.ID, said)
 	}
 	if created && reserved != nil {
 		if hookErr := reserved(s); hookErr != nil {

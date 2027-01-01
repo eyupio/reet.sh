@@ -476,8 +476,30 @@ func TestASessionStartedAgainSaysWhatItHasNow(t *testing.T) {
 		if err := r.run(t, f); err == nil {
 			t.Fatal("it was not refused")
 		}
+		if got := f.said(t); got != "Site: TOKEN" {
+			t.Error("refused, so it goes on as it was", got)
+		}
+		r.reply(f, terminalproto.Result{Code: terminalproto.ACPTrustRequired, Detail: "This folder has agent extensions: a."})
+		if err := r.run(t, f); err == nil {
+			t.Fatal("it was not refused")
+		}
+		if got := f.said(t); got != "Site: TOKEN" {
+			t.Error("its folder is not trusted", got)
+		}
+		// Either side may have been started with either, as the machine does not say at what point it failed.
+		r.reply(f, terminalproto.Result{Code: terminalproto.ACPUnavailable, Detail: "The agent did not start."})
+		if err := r.run(t, f); err == nil {
+			t.Fatal("it did not fail")
+		}
 		if got := f.said(t); got != "" {
 			t.Error("left in doubt", got)
+		}
+		r.reply(f, terminalproto.Result{Code: terminalproto.ACPTrustRequired, Detail: "This folder has agent extensions: a."})
+		if err := r.run(t, f); err == nil {
+			t.Fatal("it was not refused")
+		}
+		if got := f.said(t); got != "" {
+			t.Error("still in doubt", got)
 		}
 	})
 	eachVarsRestart(t, func(t *testing.T, f *varsChat, r varsRestart) {
@@ -511,6 +533,17 @@ func TestAKeptChatSaysWhatItHad(t *testing.T) {
 		t.Fatal(err)
 	}
 	if got := f.said(t); got != "Site: TOKEN" {
+		t.Error(got)
+	}
+}
+
+// None, where reet cannot say why, is still something to say: that is not the same as a project without any.
+func TestAMachineIsInNoDoubtOfItsVars(t *testing.T) {
+	f := newVarsChat(t)
+	if got := f.b.vmInDoubt(f.uid, f.agent, &store.StartVariables{}, true); got == nil || got.Doubt != "" {
+		t.Error(got)
+	}
+	if got := f.b.vmInDoubt(f.uid, f.agent, nil, true); got != nil {
 		t.Error(got)
 	}
 }

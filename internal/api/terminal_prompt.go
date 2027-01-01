@@ -27,10 +27,14 @@ func (s *server) terminalPrompt(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// terminalVariables is what a session was given of its project's variables, by name, as it was at its start. Null is that
-// nothing is on record. It is a route of its own so that no list, event or agent is given the names with the session.
+// terminalVariables is what a session was given of its project's variables, by name, as it was at its start, with what its VM
+// may hold now. Null is that there is nothing to say. It is a route of its own so that no list, event or agent is given the names with the session.
 func (s *server) terminalVariables(w http.ResponseWriter, r *http.Request) {
-	said, err := s.st.SessionVariablesSaidFor(s.uid(r), r.PathValue("id"))
+	read := s.st.SessionVariablesSaidFor
+	if s.terminals != nil {
+		read = s.terminals.SessionVars
+	}
+	said, err := read(s.uid(r), r.PathValue("id"))
 	switch {
 	case err == nil:
 		writeJSON(w, 200, map[string]any{"variables": said})

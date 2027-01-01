@@ -99,6 +99,10 @@ func (s *server) vmForClone(ctx context.Context, id string, job *cloneJob) (vm, 
 	if s.clones.isStopped(id) {
 		return vm, host, "stopped", sentenceStartStopped
 	}
+	offline := host.Host + " is offline. Try again when it's back."
+	if errors.Is(vars, terminalbroker.ErrOffline) {
+		return vm, host, "machine_offline", offline
+	}
 	if vars != nil {
 		return vm, host, "project_variables", vars.Error()
 	}
@@ -109,9 +113,12 @@ func (s *server) vmForClone(ctx context.Context, id string, job *cloneJob) (vm, 
 	}
 	var result terminalproto.VMMakeResult
 	var err error
+	asked := false
 	s.untilNotBusy(ctx, func() bool {
+		asked = false // A busy host did nothing for the last one.
 		// Each has a time of its own, so that a slow removal takes none from the host's for making the VM.
 		if req.Project, req.VarNames, err = s.terminals.VMVars(s.baseContext(), uid, host.ID, job.like.ID, repo); err == nil {
+			asked = true
 			result, err = s.terminals.MakeVM(s.baseContext(), uid, host.ID, req)
 		} else {
 			result = terminalproto.VMMakeResult{}
@@ -128,6 +135,9 @@ func (s *server) vmForClone(ctx context.Context, id string, job *cloneJob) (vm, 
 	case errors.As(err, &noVars):
 		_ = s.st.VMMade(uid, host.ID, name) // It was not asked for.
 		return vm, host, "project_variables", noVars.Sentence
+	case !asked && errors.Is(err, terminalbroker.ErrOffline):
+		_ = s.st.VMMade(uid, host.ID, name)
+		return vm, host, "machine_offline", offline
 	case errors.Is(err, terminalbroker.ErrLocked):
 		return vm, host, "vm_locked", host.Host + " is locked. Unlock it on the machine first."
 	case errors.Is(err, terminalbroker.ErrReadOnly):

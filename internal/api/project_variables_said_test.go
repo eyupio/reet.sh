@@ -2,6 +2,7 @@ package api
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/url"
 	"strings"
@@ -150,6 +151,69 @@ func TestTheStartSheetSaysWhatAKeptVMWillGet(t *testing.T) {
 	}
 	if got := f.page(t, sessions[0].ID); got != `{"names":["TOKEN"],"project":"source"}` {
 		t.Error("its session's page", got)
+	}
+
+	// Only the VM knows what it was handed, so what it may lack, or have from before, is said as that and no more.
+	says := func(what, sheet, page string) {
+		t.Helper()
+		if got := f.sheet(t, f.agent, q); got != sheet {
+			t.Errorf("%s, the sheet: %s, want %s", what, got, sheet)
+		}
+		if got := f.page(t, sessions[0].ID); got != page {
+			t.Errorf("%s, the page: %s, want %s", what, got, page)
+		}
+	}
+	const lacks = "This microVM may not have ADDED yet. Stop it and start it on Machines, or start in a new one."
+	const old = "This microVM may also still hold variables that were removed or replaced. Stop it to clear them."
+	both, had := `"names":["ADDED","TOKEN"],"project":"source"}`, `"names":["TOKEN"],"project":"source"}`
+	f.setVariable(t, source, "ADDED", 2)
+	says("one added", `{"doubt":"`+lacks+`",`+both, "{"+had)
+	// Asked for again with both, as by another start, while it ran: that gives it nothing.
+	if _, err := f.st.VMStartingWithFor(f.uid, f.agent, "vm-1", source.ID, "ADDED,TOKEN", time.Now().UnixMilli()+1000); err != nil {
+		t.Fatal(err)
+	}
+	says("one added, and asked for since", `{"doubt":"`+lacks+`",`+both, "{"+had)
+	f.setVariable(t, source, "TOKEN", 3)
+	says("one replaced", `{"doubt":"`+lacks+" "+old+`",`+both, `{"doubt":"`+old+`",`+had)
+	for _, name := range []string{"ADDED", "TOKEN"} {
+		if err := errors.Join(f.st.RemovingProjectVariablesFor(f.uid, source.ID, "", name), f.st.ForgetProjectVariableFor(f.uid, source.ID, f.agent, name)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	says("all removed", `{"doubt":"`+old+`"}`, `{"doubt":"`+old+`",`+had)
+	f.inDatabase(t, `UPDATE terminal_sessions SET variables_said=''`)
+	says("and nothing on record", `{"doubt":"`+old+`"}`, `{"doubt":"`+old+`"}`)
+	if code, _, raw := f.do(t, "DELETE", "/api/v2/folder-projects/"+source.ID, ""); code != 200 {
+		t.Fatal(code, raw)
+	}
+	says("its project removed", `{"doubt":"`+old+`"}`, `{"doubt":"`+old+`"}`)
+	if err := f.st.VMDownFor(f.uid, vm.ID, time.Now().UnixMilli()+2000); err != nil {
+		t.Fatal(err)
+	}
+	says("shut down", "null", "null")
+}
+
+// A machine that is away is not one that is too old.
+func TestTheStartSheetSaysThatAHostIsAway(t *testing.T) {
+	b, like := vmHost(t, vmCloneHost{caps: copyingVars})
+	f := &varsMachine{browseAPI: b, project: like}
+	f.peers[f.agent].Close()
+	<-f.peers[f.agent].Done()
+	if got := f.sheet(t, f.agent, url.Values{"start": {"1"}, "vm": {"new"}, "project": {like.ID}}); got != `{"refused":"studio is not connected."}` {
+		t.Error(got)
+	}
+}
+
+// Nothing to say, and nothing that could be read, are not the same.
+func TestTheStartSheetSaysThatItCouldNotBeRead(t *testing.T) {
+	b, vm, p, source := keptWithVars(t, givesVars)
+	f := &varsMachine{browseAPI: b, project: source}
+	if said := wakes["a session continued on it"](t, b, vm, p); said != "" {
+		t.Fatal(said)
+	}
+	f.inDatabase(t, `ALTER TABLE vm_making RENAME TO vm_making_gone`)
+	if got := f.sheet(t, f.agent, url.Values{"start": {"1"}, "vm": {vm.ID}, "project": {p.ID}}); !strings.Contains(got, "could not read") {
+		t.Error(got)
 	}
 }
 

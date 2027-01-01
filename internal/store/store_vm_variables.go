@@ -2,6 +2,8 @@ package store
 
 import (
 	"database/sql"
+	"errors"
+	"slices"
 	"strings"
 )
 
@@ -136,4 +138,44 @@ func (s *Store) VMsHoldingOldVariablesFor(uid int64, projectID string) ([]VMHold
 		out = append(out, h)
 	}
 	return out, rows.Err()
+}
+
+// VMVariablesInDoubtFor is what the controller cannot be sure of in the VM agent, as only the VM knows what it was handed:
+// those of names that some request for it that is still on record did not have, as any of them may be the one that it was
+// booted for, and whether it is listed as one that may hold an old value, of any project. A machine is in no doubt.
+func (s *Store) VMVariablesInDoubtFor(uid int64, agent string, names []string) (lacks []string, old bool, err error) {
+	if host, _, _, err := s.VMSourceFor(uid, agent); err != nil || host == "" {
+		return nil, false, err
+	}
+	rows, err := s.db.Query(`SELECT asked_at,project_id,name FROM vm_variables h WHERE `+ofVM, uid, agent)
+	if err != nil {
+		return nil, false, err
+	}
+	defer rows.Close()
+	requests, with, projects := map[int64]bool{}, map[string]int{}, map[string]bool{}
+	for rows.Next() {
+		var asked int64
+		var project, name string
+		if err := rows.Scan(&asked, &project, &name); err != nil {
+			return nil, false, err
+		}
+		requests[asked], projects[project] = true, true
+		with[name]++
+	}
+	if err := errors.Join(rows.Err(), rows.Close()); err != nil { // closed before the reads below
+		return nil, false, err
+	}
+	for _, name := range names {
+		if len(requests) == 0 || with[name] < len(requests) {
+			lacks = append(lacks, name)
+		}
+	}
+	for project := range projects {
+		held, err := s.VMsHoldingOldVariablesFor(uid, project)
+		if err != nil {
+			return nil, false, err
+		}
+		old = old || slices.ContainsFunc(held, func(h VMHolding) bool { return h.ID == agent })
+	}
+	return lacks, old, nil
 }

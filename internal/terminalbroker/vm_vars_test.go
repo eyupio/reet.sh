@@ -67,6 +67,12 @@ func TestAMachineTooOldToGiveAVMVarsIsNotAsked(t *testing.T) {
 	if _, err = f.b.MakeVM(t.Context(), f.uid, f.agent, terminalproto.VMMake{Name: "vm-1", Project: site.ID, VarNames: "TOKEN"}); err == nil || err.Error() != want || len(f.sentRequests()) != 0 {
 		t.Errorf("%v, sent %+v", err, f.sentRequests())
 	}
+	// One that is away is not one that is too old.
+	f.peer.Close()
+	<-f.peer.Done()
+	if _, _, err := f.b.VMVars(t.Context(), f.uid, f.agent, site.ID, ""); !errors.Is(err, ErrOffline) {
+		t.Error(err)
+	}
 }
 
 // What a VM was asked to start with is on record while nothing says that it was not.

@@ -219,6 +219,7 @@ type StartVariables struct {
 	Names   []string `json:"names,omitempty"` // none of them where its project has some that this start does not get
 	Why     string   `json:"why,omitempty"`   // and why, where reet knows
 	Refused string   `json:"refused,omitempty"`
+	Doubt   string   `json:"doubt,omitempty"` // what reet cannot be sure of beside it; of a session's page it is as it is now, and not on record
 }
 
 // SaySessionVariablesFor records what a session's page says that it was given. It is as it was at that start, whatever has

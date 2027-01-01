@@ -175,7 +175,7 @@ func (b *Broker) sessionVars(uid int64, p *Peer, s store.TerminalSession) (id, n
 		return "", "", again, VarsUnread(err)
 	}
 	again.had, _ = b.st.SessionVariablesSaidFor(uid, s.ID)
-	again.gets = b.varsSaid(uid, s.AgentID, sessionProject(s), s.Dir, id, names)
+	again.gets, _ = b.varsSaid(uid, s.AgentID, sessionProject(s), s.Dir, id, names)
 	if !reflect.DeepEqual(again.had, again.gets) {
 		if err := b.st.SaySessionVariablesFor(uid, s.ID, nil); err != nil {
 			return "", "", again, VarsUnread(err)
@@ -191,6 +191,21 @@ func (b *Broker) startedWith(uid int64, session string, again startedAgain) {
 	_ = b.st.SaySessionVariablesFor(uid, session, again.gets)
 }
 
+// stillHas puts back what the session's page said, where it certainly goes on as it was: its machine was never asked, or said
+// no before it stopped anything. It sends the same codes for what fails later, when it may have gone back to the old side
+// with the new variables, so any other refusal leaves the page with nothing. A machine that was locked as it switched is one.
+func (b *Broker) stillHas(uid int64, session string, again startedAgain, reply terminalproto.Message, err error) {
+	var vars *ProjectVarsError
+	r, _ := reply.Body.(*terminalproto.Result)
+	before := r != nil && (errors.As(err, &vars) || r.Code == terminalproto.ACPTrustRequired || strings.Contains(r.Detail, "so nothing was stopped"))
+	if before || errors.Is(err, ErrNoRoom) {
+		_ = b.st.SaySessionVariablesFor(uid, session, again.had)
+	}
+}
+
+// varsNotRead stands for a preview that could not be worked out, which must not look like one of no variables.
+var varsNotRead = &store.StartVariables{Doubt: "reet could not read which variables this gets."}
+
 // StartVars is what a session in dir on agent would be given of its project's variables if it was started now, or why that
 // would be refused. It is worked out as the start itself does it, and asks no machine. nil is nothing to say, as where the
 // machine is away: the start is refused for that.
@@ -199,25 +214,85 @@ func (b *Broker) StartVars(uid int64, agent, projectID, dir string) *store.Start
 	if err != nil {
 		// A VM that is shut down is started first, and its sessions are given what it is.
 		host, source, repo, err := b.st.VMSourceFor(uid, agent)
-		if err != nil || host == "" {
+		if err != nil {
+			return varsNotRead
+		}
+		if host == "" {
 			return nil
 		}
-		return b.VMStartVars(uid, host, source, repo)
+		return b.vmInDoubt(uid, agent, b.VMStartVars(uid, host, source, repo), false)
 	}
 	id, names, err := b.varsNow(uid, p, projectID, dir)
 	if err != nil {
 		return varsRefused(err)
 	}
-	return b.varsSaid(uid, agent, projectID, dir, id, names)
+	said, err := b.varsSaid(uid, agent, projectID, dir, id, names)
+	if err != nil {
+		return varsNotRead
+	}
+	return b.vmInDoubt(uid, agent, said, true)
+}
+
+// SessionVars is what the page of a session says that it was given, with what its VM may hold now.
+func (b *Broker) SessionVars(uid int64, session string) (*store.StartVariables, error) {
+	said, err := b.st.SessionVariablesSaidFor(uid, session)
+	if err != nil {
+		return nil, err
+	}
+	s, err := b.st.TerminalSessionFor(uid, session)
+	if err != nil || !s.State.ReservesQuota() {
+		return said, err
+	}
+	if said = b.vmInDoubt(uid, s.AgentID, said, false); said == varsNotRead {
+		return nil, errors.New("what its microVM may hold could not be read")
+	}
+	return said, nil
+}
+
+// vmInDoubt adds to said what reet cannot be sure of where agent is a VM: that it still holds what was removed or replaced,
+// and, before a start in one that runs, that it has all that the start is to get. It may be all that there is to say.
+func (b *Broker) vmInDoubt(uid int64, agent string, said *store.StartVariables, starting bool) *store.StartVariables {
+	var names, doubts []string
+	if said != nil {
+		if said.Refused != "" || said.Doubt != "" {
+			return said
+		}
+		names = said.Names
+	}
+	lacks, old, err := b.st.VMVariablesInDoubtFor(uid, agent, names)
+	if err != nil {
+		return varsNotRead
+	}
+	if starting && len(lacks) > 0 {
+		doubts = append(doubts, "This microVM may not have "+strings.Join(lacks, ", ")+" yet. Stop it and start it on Machines, or start in a new one.")
+	}
+	if old {
+		doubts = append(doubts, "This microVM may also still hold variables that were removed or replaced. Stop it to clear them.")
+	}
+	if len(doubts) == 0 {
+		return said
+	}
+	if said == nil {
+		said = &store.StartVariables{}
+	}
+	said.Doubt = strings.Join(doubts, " ")
+	return said
 }
 
 // VMStartVars is StartVars for a VM that host would make for the project projectID, or else for its repository repo.
 func (b *Broker) VMStartVars(uid int64, host, projectID, repo string) *store.StartVariables {
 	id, names, err := b.vmVarsNow(uid, host, projectID, repo)
+	if errors.Is(err, ErrOffline) {
+		return &store.StartVariables{Refused: b.machineName(uid, host) + " is not connected."}
+	}
 	if err != nil {
 		return varsRefused(err)
 	}
-	return b.vmVarsSaid(uid, host, projectID, repo, id, names)
+	said, err := b.vmVarsSaid(uid, host, projectID, repo, id, names)
+	if err != nil {
+		return varsNotRead
+	}
+	return said
 }
 
 func varsRefused(err error) *store.StartVariables {
@@ -230,19 +305,19 @@ func varsRefused(err error) *store.StartVariables {
 
 // varsSaid is what a person is told of a start that gets the variables names of the project id, "" for none. Then it is
 // told why, where a project that the start looks like has some.
-func (b *Broker) varsSaid(uid int64, agent, projectID, dir, id, names string) *store.StartVariables {
+func (b *Broker) varsSaid(uid int64, agent, projectID, dir, id, names string) (*store.StartVariables, error) {
 	if id != "" {
-		return &store.StartVariables{Project: b.projectName(uid, id), Names: strings.Split(names, ",")}
+		return &store.StartVariables{Project: b.projectName(uid, id), Names: strings.Split(names, ",")}, nil
 	}
 	host, source, repo, err := b.st.VMSourceFor(uid, agent)
 	if err != nil {
-		return nil
+		return nil, err
 	}
 	if host != "" {
 		return b.vmVarsSaid(uid, host, source, repo, "", "")
 	}
 	if missed, err := b.st.VariablesMissedFor(uid, agent, projectID, dir); err != nil || !missed {
-		return nil
+		return nil, err
 	}
 	why := ""
 	switch {
@@ -251,20 +326,20 @@ func (b *Broker) varsSaid(uid int64, agent, projectID, dir, id, names string) *s
 	case strings.Contains(dir, "/.reet/worktrees/"):
 		why = "reet is not certain which project its worktree was made from"
 	}
-	return &store.StartVariables{Why: why}
+	return &store.StartVariables{Why: why}, nil
 }
 
-func (b *Broker) vmVarsSaid(uid int64, host, projectID, repo, id, names string) *store.StartVariables {
+func (b *Broker) vmVarsSaid(uid int64, host, projectID, repo, id, names string) (*store.StartVariables, error) {
 	if id != "" {
-		return &store.StartVariables{Project: b.projectName(uid, id), Names: strings.Split(names, ",")}
+		return &store.StartVariables{Project: b.projectName(uid, id), Names: strings.Split(names, ",")}, nil
 	}
 	if missed, err := b.st.VMVariablesMissedFor(uid, host, projectID, repo); err != nil || !missed {
-		return nil
+		return nil, err
 	}
 	if projectID != "" {
-		return &store.StartVariables{Why: "its project is not on " + b.machineName(uid, host) + " any more"}
+		return &store.StartVariables{Why: "its project is not on " + b.machineName(uid, host) + " any more"}, nil
 	}
-	return &store.StartVariables{Why: "more than one project on " + b.machineName(uid, host) + " is of " + repo}
+	return &store.StartVariables{Why: "more than one project on " + b.machineName(uid, host) + " is of " + repo}, nil
 }
 
 func (b *Broker) varsNow(uid int64, p *Peer, projectID, dir string) (id, names string, err error) {
@@ -310,7 +385,7 @@ func (b *Broker) varsNow(uid int64, p *Peer, projectID, dir string) (id, names s
 
 // VMVars is the project whose variables host is to give a VM and their names, "" for none: of the project projectID that the
 // VM is made for, or else of its repository repo. What host has still to delete of the project's goes first, for which it
-// may wait. An error is a ProjectVarsError: the VM must not be asked for without them.
+// may wait. An error is a ProjectVarsError, or ErrOffline: the VM must not be asked for without them.
 func (b *Broker) VMVars(ctx context.Context, uid int64, host, projectID, repo string) (project, names string, err error) {
 	id, err := b.st.VMProjectFor(uid, host, projectID, repo)
 	if err != nil {
@@ -334,6 +409,9 @@ func (b *Broker) vmVarsNow(uid int64, host, projectID, repo string) (project, na
 	}
 	if project == "" {
 		return "", "", nil
+	}
+	if !b.Ready(uid, host) && !b.Locked(uid, host) {
+		return "", "", ErrOffline // what it can do is not known then, which is not that it is too old
 	}
 	caps, err := b.st.RemoteCapabilitiesFor(uid, host)
 	if err != nil {

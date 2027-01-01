@@ -20,6 +20,11 @@ const ProjectVarsStartFeature = "project-vars-start-v1"
 // (VMMakeResult.Booted).
 const ProjectVarsVMFeature = "project-vars-vm-v1"
 
+// SharedVMVarsFeature lets an enrolled host apply defaults to every guest at boot.
+// Folder project IDs are generated as hex, so the two namespaces are disjoint.
+const SharedVMVarsFeature = "shared-vm-vars-v1"
+const SharedVMVarsPrefix = "vm-defaults-"
+
 // SupportsProjectVars reports whether features includes project-vars-v1.
 func SupportsProjectVars(features string) bool {
 	return ParseFeatures(features).Has(ProjectVarsFeature)

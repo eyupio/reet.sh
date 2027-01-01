@@ -26,7 +26,7 @@ func vmChangeProjectVars(config string) func(terminalproto.ProjectVars) terminal
 		if err != nil {
 			return terminalproto.ProjectVarsResult{Reason: terminalproto.VMMakeFailed, Detail: "reet could not read this machine's enrolment."}
 		}
-		if c.Locked || !c.TerminalEnabled {
+		if c.Locked || !c.TerminalEnabled || (strings.HasPrefix(v.Project, terminalproto.SharedVMVarsPrefix) && v.Project != terminalproto.SharedVMVarsPrefix+c.ID) {
 			return terminalproto.ProjectVarsResult{Reason: terminalproto.VMMakeDenied}
 		}
 		if v.Remove {

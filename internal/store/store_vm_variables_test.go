@@ -1,6 +1,8 @@
 package store
 
 import (
+	"database/sql"
+	"github.com/eyupio/reet.sh/internal/terminalproto"
 	"testing"
 	"time"
 )
@@ -333,4 +335,69 @@ func TestAKeptVMFromBeforeItsProjectHadVariablesMayLackThem(t *testing.T) {
 		t.Fatal(err)
 	}
 	lacks("booted for it", 0)
+}
+
+func TestSharedVMVariablesRecordOnlyInheritedNames(t *testing.T) {
+	f := newVMVars(t)
+	scope := terminalproto.SharedVMVarsPrefix + f.host
+	save := func(name string, at int64) {
+		if err := f.SaveProjectVariableFor(f.uid, ProjectVariable{ProjectID: scope, Host: f.host, Name: name, Real: true, SetAt: minutes(at)}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	save("TOKEN", 1)
+	save("REGION", 1)
+	f.asks(t, f.site.ID, "TOKEN", 2)
+	save("TOKEN", 3)
+	if old, err := f.VMsHoldingOldVariablesFor(f.uid, scope); err != nil || len(old) != 0 {
+		t.Fatal(old, err)
+	}
+	save("REGION", 4)
+	if old, err := f.VMsHoldingOldVariablesFor(f.uid, scope); err != nil || len(old) != 1 || old[0].ID != f.vm {
+		t.Fatal(old, err)
+	}
+}
+
+func TestSharedVMVariablesSurviveMigrationAndRestore(t *testing.T) {
+	f := newVMVars(t)
+	scope := terminalproto.SharedVMVarsPrefix + f.host
+	for name, sealed := range map[string]string{"REGION": "readable", "TOKEN": "unreadable"} {
+		if err := f.SaveSharedVMVar(f.uid, SharedVMVar{Name: name, Sealed: sealed, Real: true, SetAt: 1}); err != nil {
+			t.Fatal(err)
+		}
+		if err := f.SaveProjectVariableFor(f.uid, ProjectVariable{ProjectID: scope, Host: f.host, Name: name, Real: true, SetAt: 1}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := f.migrateProjectVariables(); err != nil {
+		t.Fatal(err)
+	}
+	check := func(id string, count int, removed string) {
+		t.Helper()
+		rows, err := f.ProjectVariablesFor(f.uid, id)
+		if err != nil || len(rows) != count {
+			t.Fatal(rows, err)
+		}
+		for _, r := range rows {
+			if r.Removing != (r.Name == removed) {
+				t.Errorf("%s %s removing=%t", id, r.Name, r.Removing)
+			}
+		}
+	}
+	check(scope, 2, "")
+	if err := f.withTx(func(tx *sql.Tx) error {
+		cleared, err := clearUnreadable(t.Context(), tx, func(v string) bool { return v == "unreadable" })
+		if len(cleared) != 1 {
+			t.Errorf("restore warnings: %v", cleared)
+		}
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	check(scope, 2, "TOKEN")
+	check(f.site.ID, 1, "")
+	vars, err := f.SharedVMVarsFor(f.uid)
+	if err != nil || len(vars) != 1 || vars[0].Name != "REGION" {
+		t.Errorf("expected only readable default, count=%d err=%v", len(vars), err)
+	}
 }

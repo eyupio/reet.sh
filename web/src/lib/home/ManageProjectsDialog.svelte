@@ -1,4 +1,5 @@
 <script lang="ts">
+  import ProjectVariables from './ProjectVariables.svelte'
   import Sentence from '../Sentence.svelte'
   import KeptNotes from './KeptNotes.svelte'
   import { onMount, tick } from 'svelte'
@@ -48,6 +49,7 @@
   let dialog = $state<HTMLDialogElement>(), searchInput = $state<HTMLInputElement>()
   let tab = $state<'projects' | 'discover'>('projects')
   let q = $state('')
+  let sharedOpen = $state(false)
 
   const list = $derived(projects ?? [])
   const sortedGroups = $derived([...groups].sort((a, b) => a.position - b.position))
@@ -377,6 +379,12 @@
 
     {#if tab === 'projects'}
       <div class="body" use:positionMenus id={`${id}-panel-projects`} role="tabpanel" aria-labelledby={`${id}-tab-projects`} data-shell-body>
+        <details class="shared-vars" bind:open={sharedOpen}>
+          <summary>Shared microVM variables</summary>
+          {#if sharedOpen}
+            <ProjectVariables shared project={{ id: 'account-microvm-variables', machine: 'the controller' }} {machines} {onsignedout} />
+          {/if}
+        </details>
         <div class="toolbar">
           <label class="search">
             <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><circle cx="11" cy="11" r="6.5" /><path d="M16 16l4.5 4.5" /></svg>
@@ -643,6 +651,8 @@
 {/snippet}
 
 <style>
+  .shared-vars { border-bottom: 1px solid var(--line-soft); padding-bottom: 8px; margin-bottom: 8px; }
+  .shared-vars summary { cursor: pointer; min-height: 44px; line-height: 44px; color: var(--ink); font-weight: 600; }
   dialog { width: min(1000px, calc(100vw - 32px)); max-width: none; height: min(780px, calc(100dvh - 32px)); max-height: none; padding: 0; border: 0; background: transparent; color: var(--ink); }
   dialog::backdrop { background: var(--scrim); backdrop-filter: blur(3px); }
   .box { display: flex; flex-direction: column; width: 100%; height: 100%; min-height: 0; overflow: hidden; background: var(--card); border: 1px solid var(--line); border-radius: 18px; box-shadow: 0 32px 90px -30px var(--scrim); }
@@ -720,7 +730,7 @@
   .icon-btn svg { width: 16px; height: 16px; }
   .pop-menu { position: absolute; z-index: 20; right: 0; top: calc(100% + 5px); min-width: 220px; max-height: min(420px, 60dvh, var(--room, 0px)); overflow-y: auto; overscroll-behavior: contain; padding: 5px; border: 1px solid var(--line-strong); border-radius: 11px; background: var(--card-raised); box-shadow: 0 16px 44px -12px var(--scrim); }
   .pop-menu:global(.above) { top: auto; bottom: calc(100% + 5px); }
-  .pop-menu button { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 34px; padding: 0 10px; border: 0; border-radius: 7px; background: transparent; color: var(--ink); font-size: 14px; text-align: left; cursor: pointer; }
+  .pop-menu button { scroll-margin-block: 5px; display: flex; align-items: center; gap: 8px; width: 100%; min-height: 34px; padding: 0 10px; border: 0; border-radius: 7px; background: transparent; color: var(--ink); font-size: 14px; text-align: left; cursor: pointer; }
   .pop-menu button:hover:not(:disabled), .pop-menu button:focus-visible { background: var(--line-soft); }
   .pop-menu button:disabled { color: var(--faint); cursor: default; }
   .pop-menu button[aria-checked='true'] { color: var(--accent-text); }

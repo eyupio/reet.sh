@@ -7,6 +7,8 @@ import (
 	"path"
 	"slices"
 	"strings"
+
+	"github.com/eyupio/reet.sh/internal/terminalproto"
 )
 
 // ProjectVariable is what the controller knows of one of a project's variables. Its value is on the machine Host alone,
@@ -20,6 +22,12 @@ type ProjectVariable struct {
 }
 
 func (s *Store) migrateProjectVariables() error {
+	if _, err := s.db.Exec(`CREATE TABLE IF NOT EXISTS shared_vm_variables(
+ user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+ name TEXT NOT NULL,sealed TEXT NOT NULL,routes TEXT NOT NULL,real_value INTEGER NOT NULL,set_at INTEGER NOT NULL,
+ PRIMARY KEY(user_id,name))`); err != nil {
+		return err
+	}
 	// No foreign key to the project: a removal waits for its machine after the project's record has gone. The machine is
 	// in the key so that one saved where a project has moved to leaves what the old machine has still to delete.
 	_, err := s.db.Exec(`CREATE TABLE IF NOT EXISTS project_variables (
@@ -50,7 +58,8 @@ func (s *Store) migrateProjectVariables() error {
 	}
 	// A controller from before this table removes and moves projects without marking what they leave.
 	_, err = s.db.Exec(`UPDATE project_variables SET removing=1 WHERE removing=0
-		AND NOT EXISTS(SELECT 1 FROM folder_projects p WHERE p.user_id=project_variables.user_id AND p.id=project_variables.project_id AND p.host=project_variables.host)`)
+		AND project_id<>(? || host)
+		AND NOT EXISTS(SELECT 1 FROM folder_projects p WHERE p.user_id=project_variables.user_id AND p.id=project_variables.project_id AND p.host=project_variables.host)`, terminalproto.SharedVMVarsPrefix)
 	return err
 }
 
@@ -121,9 +130,9 @@ func (s *Store) SaveProjectVariableFor(uid int64, v ProjectVariable) error {
 			return err
 		}
 		_, err := tx.Exec(`INSERT INTO project_variables(user_id,project_id,host,name,routes,real_value,set_at,removing)
-		VALUES(?1,?2,?3,?4,?5,?6,?7,NOT EXISTS(SELECT 1 FROM folder_projects WHERE user_id=?1 AND id=?2 AND host=?3))
+		VALUES(?1,?2,?3,?4,?5,?6,?7,NOT ?8 AND NOT EXISTS(SELECT 1 FROM folder_projects WHERE user_id=?1 AND id=?2 AND host=?3))
 		ON CONFLICT(user_id,project_id,host,name) DO UPDATE SET routes=excluded.routes,real_value=excluded.real_value,set_at=excluded.set_at,removing=excluded.removing`,
-			uid, v.ProjectID, v.Host, v.Name, string(routes), v.Real, v.SetAt)
+			uid, v.ProjectID, v.Host, v.Name, string(routes), v.Real, v.SetAt, v.ProjectID == terminalproto.SharedVMVarsPrefix+v.Host)
 		return err
 	})
 }

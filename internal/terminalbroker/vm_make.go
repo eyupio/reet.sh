@@ -42,6 +42,9 @@ func (b *Broker) MakeVM(ctx context.Context, uid int64, agent string, req termin
 	if req.Project != "" && !(caps.ProjectVars && caps.ProjectVarsVM) {
 		return terminalproto.VMMakeResult{}, b.varsTooOld(uid, agent, "a microVM", req.Project)
 	}
+	if err := b.clearVars(ctx, uid, terminalproto.SharedVMVarsPrefix+agent, agent); err != nil {
+		return terminalproto.VMMakeResult{}, err
+	}
 	// On record before it is asked, as an answer may be lost, and taken back only where the VM was surely not started.
 	at, err := b.st.VMStartingWithFor(uid, agent, req.Name, req.Project, req.VarNames, time.Now().UnixMilli())
 	if err != nil {

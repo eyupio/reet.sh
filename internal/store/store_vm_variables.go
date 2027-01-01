@@ -5,6 +5,8 @@ import (
 	"errors"
 	"slices"
 	"strings"
+
+	"github.com/eyupio/reet.sh/internal/terminalproto"
 )
 
 // migrateVMVariables keeps what each VM was asked to start with, so that one that may hold an old value can be named once
@@ -40,7 +42,9 @@ func (s *Store) VMStartingWithFor(uid int64, host, vm, projectID, names string, 
 			return err
 		}
 		_, err := tx.Exec(`INSERT INTO vm_variables(user_id,host,vm,asked_at,project_id,name,set_at)
-			SELECT user_id,host,?,?,project_id,name,set_at FROM project_variables WHERE user_id=? AND project_id=? AND host=? AND instr(','||?||',',','||name||',')>0`, vm, asked, uid, projectID, host, names)
+			SELECT user_id,host,?1,?2,project_id,name,set_at FROM project_variables WHERE user_id=?3 AND host=?5 AND
+ ((project_id=?4 AND instr(','||?6||',',','||name||',')>0) OR
+ (project_id=?7 AND instr(','||?6||',',','||name||',')=0))`, vm, asked, uid, projectID, host, names, terminalproto.SharedVMVarsPrefix+host)
 		return err
 	})
 	return asked, err
@@ -108,7 +112,7 @@ func (s *Store) VMOfAnotherProjectFor(uid int64, agent string) (bool, error) {
 		return false, err
 	}
 	var other bool
-	err = s.db.QueryRow(`SELECT EXISTS(SELECT 1 FROM vm_variables h WHERE `+ofVM+` AND h.set_at<>0 AND h.project_id<>?3)`, uid, agent, id).Scan(&other)
+	err = s.db.QueryRow(`SELECT EXISTS(SELECT 1 FROM vm_variables h WHERE `+ofVM+` AND h.set_at<>0 AND h.project_id<>?3 AND h.project_id<>?4)`, uid, agent, id, terminalproto.SharedVMVarsPrefix+host).Scan(&other)
 	return other, err
 }
 

@@ -437,3 +437,41 @@ func TestOneStandInIsMadeForEachVariable(t *testing.T) {
 		t.Errorf("%d bytes, where one stand-in takes %d", random.used, one)
 	}
 }
+
+func TestSharedVMVariables(t *testing.T) {
+	m := newVarsMachine(t)
+	scope := terminalproto.SharedVMVarsPrefix + loaded(t, m.config).ID
+	m.put(t, scope, "TOKEN", "shared")
+	m.put(t, scope, "REGION", "west")
+	m.put(t, scope+"other", "OTHER", "private")
+	m.gets(t, terminalproto.VMMake{Name: "vm-a"}, map[string]string{"A_KEY": "one", "TOKEN": "shared", "REGION": "west", vmhost.ProjectVarsName: "REGION,TOKEN"})
+	m.stop(t, "vm-a")
+	m.gets(t, terminalproto.VMMake{Name: "vm-b", Project: vmProjectA, VarNames: "TOKEN"}, map[string]string{"A_KEY": "one", "TOKEN": vmMarker + "-a", "REGION": "west", vmhost.ProjectVarsName: "REGION,TOKEN"})
+	m.stop(t, "vm-b")
+	if err := m.store.Remove(scope, "REGION"); err != nil {
+		t.Fatal(err)
+	}
+	m.gets(t, terminalproto.VMMake{Name: "vm-a", Again: true}, map[string]string{"A_KEY": "one", "TOKEN": "shared", vmhost.ProjectVarsName: "TOKEN"})
+}
+
+func TestSharedVMVariableUsesItsOwnRoute(t *testing.T) {
+	m := newFencedVars(t)
+	scope := terminalproto.SharedVMVarsPrefix + loaded(t, m.config).ID
+	if err := m.store.Put(scope, projectvars.Variable{Name: "SHARED_KEY", Value: vmRouted, Routes: []string{vmSite}}); err != nil {
+		t.Fatal(err)
+	}
+	handed, cfg := m.fencedStart(t, fencedMake("vm-a", "DB_URL"))
+	keys := keysNamed(cfg, "SHARED_KEY")
+	if len(keys) != 1 || keys[0].Project != scope || handed["SHARED_KEY"] == vmRouted || handed["SHARED_KEY"] == "" {
+		t.Fatal("missing shared stand-in")
+	}
+	if value, ok := vmVarNow(m.config, keys[0]); !ok || value != vmRouted {
+		t.Fatal("shared key could not be read")
+	}
+	if err := m.store.Remove(scope, "SHARED_KEY"); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := vmVarNow(m.config, keys[0]); ok {
+		t.Fatal("removed key still in use")
+	}
+}

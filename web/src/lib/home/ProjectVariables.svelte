@@ -11,8 +11,9 @@
 
   // A project's variables (docs/superpowers/specs/2026-12-31-project-variables-design.md, "What the person sees"). The values
   // are on the project's machine: what is read here is names, sites and dates, and a value only passes through VariableDialog.
-  let { project, machines, onchanged, onsignedout }: {
-    project: FolderProject
+  let { project, shared = false, machines, onchanged, onsignedout }: {
+    project: Pick<FolderProject, 'id' | 'machine'>
+    shared?: boolean
     machines: TerminalMachine[]
     /** A variable was saved or removed. */
     onchanged?: () => void
@@ -113,7 +114,7 @@
 
   async function save(name: string, input: VariableInput): Promise<Refused | null> {
     const refused = await change({ name, kind: 'save', routes: input.routes, real: input.real }, () => saveProjectVariable(project.id, name, input))
-    if (!refused) said = `${name} is saved on ${machine}.`
+    if (!refused) said = shared ? `${name} is saved for all microVMs.` : `${name} is saved on ${machine}.`
     return refused
   }
   async function remove(name: string) {
@@ -151,7 +152,11 @@
     {:else}<Skeleton shape="rows" count={2} label="Loading variables…" />{/if}
   {:else}
     <div class="top">
+      {#if shared}
+        <p class="line">These variables go to agents and terminals in every microVM across your machines, including future hosts. The controller stores an encrypted copy and sends values to each host when it connects. A project's own value takes precedence. Only share values you trust every project to use. Restart running microVMs after changes.</p>
+      {:else}
       <p class="line">{#if rows.length}Added to agents and terminals reet opens for this project. The values are kept on {machine}, and reet never shows one again.{:else if data.state === 'vm'}None here.{:else}None yet. Save a token or password here and agents and terminals that reet opens for this project get it. Its value is kept on {machine}, and reet never shows it again.{/if}{#if data.state !== 'vm'}{' '}Each is saved or removed at once, not with Save changes.{/if}</p>
+      {/if}
       {#if !lookOnly && data.state !== 'vm'}<button type="button" class="btn" bind:this={addButton} disabled={!ready || full || !!sending} aria-describedby={!ready ? `${id}-why` : full ? `${id}-full` : undefined}
         onclick={() => { said = ''; form = { name: '', routes: [], real: false } }}><span aria-hidden="true">+</span> Add<span class="vh"> a variable</span></button>{/if}
     </div>
@@ -162,7 +167,7 @@
     {#if data.state !== 'vm'}<p class="line">Outside a fenced microVM an agent holds the real value, and on the machine itself it could read other projects' variables too.</p>{/if}
 
     {#if rows.length}
-      <ul class="rows" aria-label="Variables of this project">
+      <ul class="rows" aria-label={shared ? 'Shared microVM variables' : 'Variables of this project'}>
         {#each rows as v (v.name)}
           <li data-variable={v.name} tabindex="-1" aria-busy={sending === v.name}>
             <div class="what">
@@ -204,7 +209,7 @@
   <VariableDialog variable={form} {machine} refused={data.refused} {live} onsave={save} ondone={closeForm} oncancel={() => closeForm()} />
 {/if}
 {#if asking}
-  <ConfirmDialog title={`Remove ${asking}?`} body={removeBody(asking, machine, ready)} confirmLabel="Remove variable" danger
+  <ConfirmDialog title={`Remove ${asking}?`} body={shared ? `Remove ${asking} from all microVM hosts? Offline machines keep their copies until they reconnect. Restart running microVMs to clear old values.` : removeBody(asking, machine, ready)} confirmLabel="Remove variable" danger
     onconfirm={() => { const name = asking; asking = ''; void remove(name) }} oncancel={() => { const name = asking; asking = ''; void tick().then(() => section?.querySelector<HTMLElement>(`[data-variable="${CSS.escape(name)}"] .danger`)?.focus()) }} />
 {/if}
 

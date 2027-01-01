@@ -4,7 +4,7 @@
   import Sentence from '../Sentence.svelte'
   import Skeleton from '../Skeleton.svelte'
   import { REMOVING_LINE, doubtLine, heldRows, lostSentence, outcome, removeBody, whereLine, judge, type Doubt } from '../projectVariables'
-  import { doubts, endedAway, setDoubt } from '../projectNotes.svelte'
+  import { doubts, doubtsOfOwner, endedAway, setDoubt } from '../projectNotes.svelte'
   import { projectVariables, refusalSentence, removeProjectVariable, saveProjectVariable, type FolderProject, type ProjectVariables, type TerminalMachine } from '../terminal/api'
   import { agoLabel, formatWhen } from '../time'
   import VariableDialog, { type Refused, type VariableInput } from './VariableDialog.svelte'
@@ -80,15 +80,15 @@
 
   // One change. It is doubted from before it is sent until its answer comes, whatever becomes of this page meanwhile.
   async function change(doubt: Omit<Doubt, 'was' | 'answered' | 'at'>, send: () => Promise<ProjectVariables>): Promise<Refused | null> {
-    const key = keyOf(doubt.name), before = doubts.get(key)
+    const key = keyOf(doubt.name), before = doubts.get(key), write = doubtsOfOwner()
     const was = data?.variables.find(v => v.name === doubt.name && !v.removing)?.setAt ?? null
     const now: Doubt = { ...doubt, was, answered: false, at: Date.now() }
-    setDoubt(key, now)
+    write(key, now)
     sending = doubt.name
     said = ''
     try {
       const answer = await send()
-      setDoubt(key, null)
+      write(key, null)
       sending = ''
       if (life.signal.aborted) ended()
       else { latest++; show(answer); bad = false; onchanged?.() }
@@ -98,7 +98,7 @@
       const { lost, answered, again } = outcome(e)
       const sentence = lost && !answered ? lostSentence(doubt.name, doubt.kind) : refusalSentence(e)
       // Refused, what was not known before still is not.
-      setDoubt(key, lost ? { ...now, answered, was: answered ? undefined : was } : before)
+      write(key, lost ? { ...now, answered, was: answered ? undefined : was } : before)
       if (life.signal.aborted) { ended(); return null }
       const { status, field } = e as { status?: number; field?: string }
       if (status === 401) onsignedout?.(e)

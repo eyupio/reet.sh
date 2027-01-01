@@ -1,5 +1,6 @@
 <script lang="ts">
   import Sentence from '../Sentence.svelte'
+  import KeptNotes from './KeptNotes.svelte'
   import { onMount, tick } from 'svelte'
   import { SvelteSet } from 'svelte/reactivity'
   import { shell } from '../dialogShell'
@@ -306,7 +307,8 @@
     if (canAutoFocus()) searchInput?.focus()
     return () => dialog?.close()
   })
-  function close() { dialog?.close(); onclose(); opener?.focus() }
+  // Read first: once the page has let go of this dialog, its props can no longer be read.
+  function close() { const back = opener; dialog?.close(); onclose(); back?.focus() }
   function done() { close() }
 
   // The button that opened a menu is the right place for a stacked dialog's focus to return to.
@@ -339,6 +341,9 @@
       <button type="button" id={`${id}-tab-discover`} role="tab" aria-selected={tab === 'discover'} aria-controls={`${id}-panel-discover`} tabindex={tab === 'discover' ? 0 : -1}
         onclick={() => openDiscover()}>Find repositories</button>
     </div>
+
+    <!-- A change made here can leave something to do, and the page behind a modal is neither seen nor heard. -->
+    <div class="to-act-on"><KeptNotes /></div>
 
     {#if tab === 'projects'}
       <div class="body" id={`${id}-panel-projects`} role="tabpanel" aria-labelledby={`${id}-tab-projects`} data-shell-body>
@@ -627,6 +632,8 @@
   .tabs button[aria-selected='true'] { color: var(--ink); border-bottom-color: var(--accent); }
   .tabs button span { padding: 1px 7px; border: 1px solid var(--line); border-radius: 99px; background: var(--bg-sunk); color: var(--muted); font: 500 14px/16px var(--sans); }
 
+  .to-act-on { flex: none; max-height: 40%; overflow-y: auto; overscroll-behavior: contain; padding: 0 22px; }
+  .to-act-on:has(:global(button)) { padding-top: 16px; }
   .body { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 16px 22px 22px; display: flex; flex-direction: column; gap: 12px; }
 
   .toolbar { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
@@ -740,6 +747,7 @@
     header { padding: 16px 16px 12px; }
     .lede { display: none; }
     .tabs { padding: 9px 16px 0; }
+    .to-act-on { padding-inline: 16px; }
     .body { padding: 13px 16px 18px; }
     .group-head { flex-wrap: nowrap; }
     .group-tools { margin-left: auto; width: auto; }

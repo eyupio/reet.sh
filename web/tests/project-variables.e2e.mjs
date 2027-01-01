@@ -25,7 +25,7 @@ const UNKNOWN = 'No answer came back from studio, so it is not known whether it 
 
 /** The controller, as its routes answer: `next` is what it answers the next change with, in place of making it. */
 function server(variables = [], over = {}) {
-  const box = { variables, state: 'ready', reason: '', heldBy: [], message: undefined, most: 16, next: null, reads: 0, changes: [], patches: [], urls: [], hold: null, ...over }
+  const box = { variables, state: 'ready', reason: '', heldBy: [], message: undefined, most: 16, next: null, projects: [project], reads: 0, changes: [], patches: [], urls: [], hold: null, ...over }
   const list = () => ({ variables: box.variables, state: box.state, reason: box.reason, heldBy: box.heldBy, refused, most: box.most, ...(box.message ? { message: box.message } : {}) })
   const one = async request => {
     const name = decodeURIComponent(new URL(request.url()).pathname.split('/').pop()), method = request.method()
@@ -41,17 +41,19 @@ function server(variables = [], over = {}) {
     '/api/v2/terminal/status': { configured: true, available: true, reason: '' },
     '/api/v2/terminal/sessions': { sessions: [] },
     '/api/v2/terminal/machines': { machines: [{ agentId: 'a1', host: 'studio', ready: true, serverEnabled: true, capabilities: caps }, { agentId: 'v1', host: 'vm-7f2c.studio', parentId: 'a1', ready: true, serverEnabled: true, capabilities: caps }, { agentId: 'a2', host: 'laptop', ready: true, serverEnabled: true, capabilities: caps }] },
-    '/api/v2/folder-projects': { projects: [project], savedWaiting: 0 },
+    '/api/v2/folder-projects': () => ({ projects: box.projects, savedWaiting: 0 }),
+    '/api/v2/auth/sign-out': async () => { await box.holdSignOut; return {} },
     '/api/v2/project-groups': { groups: [] },
     '/api/v2/settings/yolo': { allowed: false },
-    [PATH]: request => { if (request.method() !== 'GET') box.patches.push(request.method()); return box.onProject?.(request) ?? { ...project, starterPrompt: '' } },
+    [PATH]: request => { if (request.method() !== 'GET') box.patches.push(request.method()); return box.onProject?.(request, project) ?? { ...project, starterPrompt: '' } },
     [VARS]: () => { box.reads++; return box.failRead ?? list() },
   }
+  for (const p of box.projects.slice(1)) routes[`/api/v2/folder-projects/${p.id}`] = request => box.onProject?.(request, p) ?? { ...p, starterPrompt: '' }
   for (const name of ['OWTON_TOKEN', 'DATABASE_URL', 'NEW_TOKEN', 'ONE', 'GH_CONFIG_DIR']) routes[`${VARS}/${name}`] = one
   return { box, routes }
 }
 
-async function open(box, { width = 1440, theme = 'light', fold = true, gates, scale } = {}) {
+async function open(box, { width = 1440, theme = 'light', fold = true, gates, scale, stored = {} } = {}) {
   const touch = width < 700
   const app = await openWorkspace(browser, { width, height: touch ? 844 : 1000, theme, touch, routes: box.routes, gates, scale })
   const { page } = app
@@ -59,6 +61,8 @@ async function open(box, { width = 1440, theme = 'light', fold = true, gates, sc
   page.on('console', message => app.logged.push(message.text()))
   page.on('request', request => box.box.urls.push(request.url()))
   await page.addInitScript(() => { window.EventSource = class { addEventListener() {} close() {} } })
+  // Once, and not again as the page is loaded again.
+  await page.addInitScript(stored => { if (!sessionStorage.getItem('test')) { sessionStorage.setItem('test', '1'); for (const [key, value] of Object.entries(stored)) sessionStorage.setItem(key, value) } }, stored)
   await page.goto(`${base}${touch ? '/sessions?view=list' : '/'}`)
   await edit(page, fold)
   return app
@@ -70,10 +74,10 @@ const form = page => page.getByRole('dialog', { name: /^(Add a variable|Replace 
 const field = (page, name) => form(page).getByLabel(name, { exact: true })
 const add = page => section(page).getByRole('button', { name: /Add a variable/ })
 const fold = page => dialog(page).locator('summary', { hasText: 'Variables' })
-async function edit(page, opened = true) {
-  await page.getByRole('button', { name: 'More for Example', exact: true }).first().click()
+async function edit(page, opened = true, name = 'Example', at = 0) {
+  await page.getByRole('button', { name: `More for ${name}`, exact: true }).nth(at).click()
   await page.getByRole('menuitem', { name: 'Edit', exact: true }).click()
-  await expect(dialog(page)).toBeVisible()
+  await expect(page.getByRole('dialog', { name: `Edit ${name}` })).toBeVisible()
   if (opened) await fold(page).click()
 }
 /** The value is nowhere: not in the document or in any field, what the browser stores, the address or its history, a request's address or the console. `inField` allows the one field, and only it. */
@@ -310,12 +314,168 @@ try {
     await expect(dialog(page)).not.toContainText('Variables do not move')
     await dialog(page).getByLabel('Machine').selectOption('a2')
     await expect(dialog(page)).toContainText(before)
+    // In a microVM none can be saved.
+    await dialog(page).getByLabel('Machine').selectOption('v1')
+    await expect(dialog(page)).toContainText('Variables do not move with a project.')
+    await expect(dialog(page)).not.toContainText('Enter any')
+    await dialog(page).getByLabel('Machine').selectOption('a2')
     const message = 'Its variables did not move: enter OWTON_TOKEN again on laptop. studio still holds variables of this project until reet can delete them there.'
     box.onProject = request => request.method() === 'PATCH' ? { ...project, host: 'a2', machine: 'laptop', version: 2, message } : undefined
     await dialog(page).getByRole('button', { name: 'Save changes' }).click()
     await expect(dialog(page)).toHaveCount(0)
-    await expect(kept(page)).toContainText(message)
+    await expect(kept(page)).toContainText(`Example: ${message}`)
     await done(app)
+  }
+
+  // A site's path and a query's name are sent again as they are: the microVM compares them letter by letter.
+  if (run('sites')) {
+    const site = 'api.example.com/Repos/Foo?query=apiKey'
+    const s = server([variable('OWTON_TOKEN', { routes: [site] })]), { box } = s, app = await open(s), { page } = app
+    await row(page, 'OWTON_TOKEN').getByRole('button', { name: 'Replace: OWTON_TOKEN' }).click()
+    await field(page, 'New value').fill(VALUE)
+    await page.keyboard.press('Enter')
+    await expect(form(page)).toHaveCount(0)
+    expect(box.changes[0].body.routes).toEqual([site])
+    await done(app)
+  }
+
+  // Three projects, two of one name, leave the same words: each keeps its own, and says whose it is.
+  const others = ['p2', 'p3'].map((id, i) => ({ ...project, id, name: 'Other', dir: `/home/dev/other${i}`, position: i + 1 }))
+  const didNotMove = 'Its variables did not move: enter OWTON_TOKEN again on laptop.'
+  const several = () => {
+    const s = server([], { projects: [project, ...others] })
+    s.box.onProject = (request, p) => request.method() === 'PATCH' ? { ...p, host: 'a2', machine: 'laptop', version: 2, message: didNotMove }
+      : request.method() === 'DELETE' ? { ok: true, warn: true, message: 'Project removed. Its sessions and any worktrees stay on studio. Sessions that still run with its variables, until you end them: Fix the login page.' } : undefined
+    return s
+  }
+  const dismissals = part => part.getByRole('button', { name: 'Dismiss this message' })
+  const move = async (page, name, at) => {
+    await edit(page, false, name, at)
+    const d = page.getByRole('dialog', { name: `Edit ${name}` })
+    await d.getByLabel('Machine').selectOption('a2')
+    await d.getByRole('button', { name: 'Save changes' }).click()
+    await expect(d).toHaveCount(0)
+  }
+  if (run('warnings')) for (const width of [1440, 390]) for (const theme of shots ? ['light', 'dark'] : ['light']) {
+    const app = await open(several(), { width, theme, fold: false, scale: shots ? 2 : undefined }), { page } = app
+    const newest = async (count, text) => {
+      await expect(dismissals(kept(page))).toHaveCount(count)
+      await expect(kept(page).getByRole('paragraph').first()).toContainText(text)
+      await expect(kept(page).getByRole('paragraph').first(), `the newest of ${count} is seen at ${width}`).toBeInViewport({ ratio: 1 })
+    }
+    await page.getByRole('dialog').getByRole('button', { name: 'Close' }).first().click()
+    await move(page, 'Example', 0)
+    await newest(1, `Example: ${didNotMove}`)
+    await move(page, 'Other', 0)
+    await newest(2, `Other: ${didNotMove}`)
+    await move(page, 'Other', 1)
+    await newest(3, `Other: ${didNotMove}`)
+    await expect(kept(page).getByText(`Example: ${didNotMove}`)).toHaveCount(1)
+    await page.getByRole('button', { name: 'More for Example', exact: true }).first().click()
+    await page.getByRole('menuitem', { name: 'Remove from reet' }).click()
+    await page.getByRole('dialog').getByRole('button', { name: 'Remove from reet' }).click()
+    await newest(4, 'Example: Project removed.')
+    if (shots) await page.screenshot({ path: `${shots}/warnings-${width}-${theme}.png` })
+    await page.reload()
+    await expect(dismissals(kept(page))).toHaveCount(4)
+    await done(app)
+  }
+
+  // A double click dismisses one, and not the next that came under the pointer.
+  if (run('double')) {
+    const notes = ['One', 'Two', 'Three'].map((name, i) => ({ user: 1, project: `p${i}`, text: `${name}: ${didNotMove}` }))
+    const app = await open(server(), { fold: false, stored: { 'reet.kept-notes': JSON.stringify(notes) } }), { page } = app
+    await page.getByRole('dialog').getByRole('button', { name: 'Close' }).first().click()
+    await expect(dismissals(kept(page))).toHaveCount(3)
+    await dismissals(kept(page)).first().dblclick()
+    await expect(dismissals(kept(page))).toHaveCount(2)
+    await page.waitForTimeout(700)
+    await expect(dismissals(kept(page))).toHaveCount(2)
+    // One more on purpose, later, is taken.
+    await dismissals(kept(page)).first().click()
+    await expect(dismissals(kept(page))).toHaveCount(1)
+    await done(app)
+    const phone = await open(server(), { width: 390, fold: false, stored: { 'reet.kept-notes': JSON.stringify(notes) } })
+    await phone.page.getByRole('dialog').getByRole('button', { name: 'Close' }).first().click()
+    await dismissals(kept(phone.page)).first().scrollIntoViewIfNeeded()
+    const at = await dismissals(kept(phone.page)).first().boundingBox()
+    await phone.page.touchscreen.tap(at.x + 20, at.y + 20)
+    await phone.page.touchscreen.tap(at.x + 20, at.y + 20)
+    await phone.page.waitForTimeout(700)
+    await expect(dismissals(kept(phone.page))).toHaveCount(2)
+    await done(phone)
+  }
+
+  // Removed from inside Manage projects, where the page behind can be neither seen nor heard.
+  if (run('manage')) for (const width of [1440, 390]) for (const theme of shots ? ['light', 'dark'] : ['light']) {
+    const app = await open(several(), { width, theme, fold: false, scale: shots ? 2 : undefined }), { page } = app
+    await page.getByRole('dialog').getByRole('button', { name: 'Close' }).first().click()
+    await page.getByRole('button', { name: 'Projects menu' }).first().click()
+    await page.getByRole('menuitem', { name: 'Manage projects…' }).click()
+    const manage = page.getByRole('dialog', { name: 'Manage projects' })
+    await expect(manage).toBeVisible()
+    await manage.locator('summary[aria-label="More for Example"]').click()
+    // The region that will say it is there before it does.
+    await expect(manage.locator('.kept[aria-live=polite]')).toBeAttached()
+    await manage.getByRole('menuitem', { name: 'Remove from reet' }).click()
+    await page.getByRole('dialog', { name: 'Remove Example' }).getByRole('button', { name: 'Remove from reet' }).click()
+    const inside = manage.getByRole('region', { name: 'To act on' })
+    await expect(inside).toContainText('Example: Project removed.')
+    await expect(inside.getByRole('paragraph')).toBeInViewport({ ratio: 1 })
+    if (shots) await page.screenshot({ path: `${shots}/warning-in-manage-${width}-${theme}.png` })
+    await page.keyboard.press('Escape')
+    await expect(manage).toHaveCount(0)
+    await expect(page.getByRole('button', { name: 'Projects menu' }).first()).toBeFocused()
+    await expect(kept(page)).toContainText('Example: Project removed.')
+    await done(app)
+  }
+
+  // What the tab kept is not trusted: an entry without what it should hold is dropped, and the page works.
+  if (run('damaged')) {
+    const doubt = { name: 'OWTON_TOKEN', kind: 'save', was: 1, answered: true, at: 1, routes: ['owton.io'], real: false }
+    const note = { user: 1, project: 'p1', text: 'Example: Its variables did not move.' }
+    for (const [what, doubts, notes, whole] of [
+      ['a doubt that is no pair', '[1]', '[]'], ['a note that is null', '[]', '[null]'], ['no JSON', '{', '{'], ['no list', '{"a":1}', '7'],
+      ['fields missing', '[["p1/ONE",{}],["p1/OWTON_TOKEN",null],["p1/NEW_TOKEN",{"name":"NEW_TOKEN"}]]', '[{"user":1}]'],
+      ['whole ones among damaged', JSON.stringify([null, ['p1/OWTON_TOKEN', doubt]]), JSON.stringify([7, note]), true],
+    ]) {
+      const app = await open(server([variable('OWTON_TOKEN', { setAt: 1 })]), { fold: false, stored: { 'reet.variable-doubts': doubts, 'reet.kept-notes': notes } }).catch(e => { throw new Error(`${what}: ${e.message}`) }), { page } = app
+      await fold(page).click()
+      await expect(row(page, 'OWTON_TOKEN'), what).toBeVisible()
+      await expect(section(page).locator('[data-variable]'), what).toHaveCount(1)
+      await expect(row(page, 'OWTON_TOKEN').getByText('not known'), what).toHaveCount(whole ? 1 : 0)
+      await dialog(page).getByRole('button', { name: 'Close' }).first().click()
+      await expect(kept(page), what).toHaveCount(whole ? 1 : 0)
+      await done(app)
+    }
+  }
+
+  // Signed out while a change runs: how it ended is not written for whoever uses the tab next, nor while the sign-out is
+  // itself still on its way.
+  if (run('signed-out')) for (const early of [false, true]) {
+    const s = server([variable('OWTON_TOKEN')]), { box } = s, app = await open(s), { page } = app
+    const go = holding(box)
+    let out = () => {}
+    if (early) box.holdSignOut = new Promise(resolve => { out = resolve })
+    box.next = refuse(504, 'variable_unknown', UNKNOWN)
+    await row(page, 'OWTON_TOKEN').getByRole('button', { name: 'Remove: OWTON_TOKEN' }).click()
+    await page.getByRole('button', { name: 'Remove variable' }).click()
+    await expect.poll(() => box.changes.length).toBe(1)
+    await dialog(page).getByRole('button', { name: 'Close' }).first().click()
+    const stored = () => page.evaluate(() => [sessionStorage.getItem('reet.variable-doubts'), sessionStorage.getItem('reet.kept-notes')])
+    expect((await stored())[0]).toContain('OWTON_TOKEN')
+    await page.locator('summary[aria-label^="Account menu"]').click()
+    await page.getByRole('button', { name: 'Sign out' }).click()
+    if (early) await expect.poll(stored).toEqual([null, null])
+    else await expect(page.getByLabel('Password', { exact: true })).toBeVisible()
+    const answer = page.waitForResponse(`**${VARS}/OWTON_TOKEN`)
+    go()
+    await answer
+    await page.waitForTimeout(200)
+    expect(await stored(), early ? 'while signing out' : 'signed out').toEqual([null, null])
+    out()
+    await expect(page.getByLabel('Password', { exact: true })).toBeVisible()
+    await app.context.close()
   }
 
   // What is refused, here and by the server, with what was typed kept where it can be tried again and nowhere else.
@@ -518,14 +678,14 @@ try {
     const before = 'Any variables it has are deleted from studio once reet reaches it. Sessions and microVMs that run now may keep them.'
     await expect(page.getByRole('dialog')).toContainText(before)
     await page.getByRole('dialog').getByRole('button', { name: 'Remove from reet' }).click()
-    await expect(kept(page)).toContainText(message)
+    await expect(kept(page)).toContainText(`Example: ${message}`)
     // It is no passing note: what the page says next, and loading it again, leave it.
     await page.getByRole('button', { name: 'Add a project' }).first().click()
     await page.getByRole('dialog').getByRole('button', { name: 'Cancel' }).click()
-    await expect(kept(page)).toContainText(message)
+    await expect(kept(page)).toContainText(`Example: ${message}`)
     expect((await contrastOf(kept(page))).least).toBeGreaterThanOrEqual(4.5)
     await page.reload()
-    await expect(kept(page)).toContainText(message)
+    await expect(kept(page)).toContainText(`Example: ${message}`)
     await kept(page).getByRole('button', { name: 'Dismiss this message' }).click()
     await expect(page.getByText(message)).toHaveCount(0)
     await page.reload()

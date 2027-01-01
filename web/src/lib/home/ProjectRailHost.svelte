@@ -204,7 +204,7 @@
   function added(p: FolderProject, wasEdit: boolean) {
     onsettle([...(projects ?? []).filter(x => x.id !== p.id), p].sort((a, b) => a.position - b.position))
     onnotice({ text: wasEdit ? `Sorted. ${p.name} saved.` : addedLine(p.name) })
-    if (p.message) keepNote(p.message)
+    if (p.message) keepNote(p, p.message)
   }
   // After a remove the focus goes to the card now in its place (or the one before, or Add); a refused remove gives it back
   // to the control that opened the confirmation.
@@ -226,7 +226,7 @@
   }
   async function removed(project: FolderProject, at: number, answer: RemovedFolderProject) {
     onsettle((projects ?? []).filter(p => p.id !== project.id))
-    if (answer.warn) { onnotice(null); keepNote(answer.message) }
+    if (answer.warn) { onnotice(null); keepNote(project, answer.message) }
     else onnotice({ text: answer.message })
     await tick()
     const shown = (el: HTMLElement) => el.getClientRects().length > 0

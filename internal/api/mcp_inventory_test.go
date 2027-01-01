@@ -40,14 +40,16 @@ func TestMCPMachineInventory(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err = s.st.BeginRemoteConnectionFor(user.ID, machine.ID, strings.Repeat("3", 32), launchCaps("copilot")); err != nil {
+	caps := launchCaps("copilot")
+	caps.AgentsV2 = true
+	if _, err = s.st.BeginRemoteConnectionFor(user.ID, machine.ID, strings.Repeat("3", 32), caps); err != nil {
 		t.Fatal(err)
 	}
 	if err = s.st.UpsertMachineModelsFor(user.ID, store.MachineModels{AgentID: machine.ID, Tool: "copilot", State: store.MachineModelsListed, Models: []terminalproto.ModelEntry{{ID: "auto", Efforts: []string{}}}, FetchedAt: 1, CheckedAt: 1}); err != nil {
 		t.Fatal(err)
 	}
 	got := mcpData(t, session, inventoryTool, map[string]any{"machine": machine.ID, "agent": "copilot"})
-	if got["agent"].(map[string]any)["chat"] != false || got["items"].([]any)[0].(map[string]any)["model"] != "auto" {
+	if len(got["agent"].(map[string]any)["terminal_efforts"].([]any)) != 3 || got["agent"].(map[string]any)["chat"] != false || got["items"].([]any)[0].(map[string]any)["model"] != "auto" {
 		t.Fatal(got)
 	}
 }

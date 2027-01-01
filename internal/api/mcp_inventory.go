@@ -86,19 +86,20 @@ func (s *server) machineInventory(ctx context.Context, access mcpAccess, args ma
 				return nil, err
 			}
 		}
-		levels := []string{}
-		if chatOK && caps.ACPStartOptions && caps.ACPAgentOptions {
-			for _, o := range chat.Options {
-				if o.Category == terminalproto.AgentOptionThoughtLevel {
-					for _, v := range o.Values {
-						if v != "" && v != "default" && !slices.Contains(levels, v) {
-							levels = append(levels, v)
-						}
-					}
+		terminalLevels := []string{}
+		if installed {
+			for _, level := range terminalproto.ToolEfforts(tool) {
+				if caps.EffortLevels || terminalproto.BasicEffort(level) {
+					terminalLevels = append(terminalLevels, level)
 				}
 			}
 		}
-		info := map[string]any{"tool": tool, "name": terminalproto.ToolName(tool), "terminal": installed, "chat": chatOK, "terminal_efforts": terminalproto.ToolEfforts(tool), "chat_efforts": levels, "models_state": cmp.Or(row.State, "unknown"), "models_count": len(row.Models), "models_more": row.More, "models_read_at": row.FetchedAt}
+		info := map[string]any{
+			"tool": tool, "name": terminalproto.ToolName(tool), "terminal": installed, "chat": chatOK,
+			"terminal_efforts": terminalLevels, "chat_efforts": reportedChatEfforts(caps, chat),
+			"models_state": cmp.Or(row.State, "unknown"), "models_count": len(row.Models),
+			"models_more": row.More, "models_read_at": row.FetchedAt,
+		}
 		if agent != "" {
 			out["agent"] = info
 			items := []any{}

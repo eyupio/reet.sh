@@ -49,6 +49,18 @@ func (s *Store) migrateWorkerMessages() error {
  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,kind TEXT NOT NULL,subject TEXT NOT NULL,session_id TEXT NOT NULL,
  enabled INTEGER NOT NULL,revision INTEGER NOT NULL,provider_id TEXT NOT NULL,provider_revision INTEGER NOT NULL,model TEXT NOT NULL,
  PRIMARY KEY(user_id,kind,subject,session_id));
+ CREATE TABLE IF NOT EXISTS mcp_started_sessions(
+ connection_id INTEGER NOT NULL REFERENCES mcp_connections(id) ON DELETE CASCADE,
+ session_id TEXT NOT NULL, PRIMARY KEY(connection_id,session_id));
+ CREATE TRIGGER IF NOT EXISTS mcp_start_downgraded AFTER UPDATE OF scope ON mcp_connections
+ WHEN OLD.scope='write' AND NEW.scope='read' BEGIN
+ UPDATE context_grants SET status=0,history=0,text=0,revision=revision+1,updated_at=unixepoch('subsec')*1000
+ WHERE user_id=NEW.user_id AND kind='mcp' AND subject=CAST(NEW.id AS TEXT) AND revision=1
+ AND session_id IN (SELECT session_id FROM mcp_started_sessions WHERE connection_id=NEW.id);
+ UPDATE worker_message_grants SET enabled=0,revision=revision+1
+ WHERE user_id=NEW.user_id AND kind='mcp' AND subject=CAST(NEW.id AS TEXT) AND revision=1
+ AND session_id IN (SELECT session_id FROM mcp_started_sessions WHERE connection_id=NEW.id);
+ END;
  CREATE TABLE IF NOT EXISTS worker_message_receipts(
  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,kind TEXT NOT NULL,subject TEXT NOT NULL,session_id TEXT NOT NULL,id TEXT NOT NULL,
  queue_id TEXT NOT NULL UNIQUE,turn_id TEXT NOT NULL,text TEXT NOT NULL,text_hash TEXT NOT NULL,grant_revision INTEGER NOT NULL,
@@ -141,47 +153,51 @@ func (s *Store) CheckWorkerGrant(uid int64, kind, subject, session string, revis
 }
 func (s *Store) SetWorkerGrantFor(uid int64, kind, subject string, expected int64, g WorkerGrant) (WorkerGrant, error) {
 	err := s.withTx(func(tx *sql.Tx) error {
-		if _, err := tx.Exec(`UPDATE users SET id=id WHERE id=?`, uid); err != nil {
-			return err
-		}
-		if err := workerSubject(tx, uid, kind, subject, g.SessionID, false); err != nil {
-			return err
-		}
-		old, err := workerGrant(tx, uid, kind, subject, g.SessionID)
-		if err != nil {
-			return err
-		}
-		if expected < 0 || old.Revision != expected {
-			return ErrGafferConflict
-		}
-		if g.Enabled && !old.Enabled {
-			var count int
-			if err = tx.QueryRow(`SELECT COUNT(*) FROM worker_message_grants WHERE user_id=? AND kind=? AND subject=? AND enabled=1`, uid, kind, subject).Scan(&count); err != nil {
-				return err
-			}
-			if count >= 100 {
-				return ErrWorkerGrantFull
-			}
-		}
-		g.Revision = old.Revision + 1
-		_, err = tx.Exec(`INSERT INTO worker_message_grants VALUES(?,?,?,?,?,?,?,?,?) ON CONFLICT(user_id,kind,subject,session_id) DO UPDATE SET enabled=excluded.enabled,revision=excluded.revision,provider_id=excluded.provider_id,provider_revision=excluded.provider_revision,model=excluded.model`, uid, kind, subject, g.SessionID, g.Enabled, g.Revision, g.ProviderID, g.ProviderRevision, g.Model)
-		if err != nil {
-			return err
-		}
-		if g.Enabled {
-			if err = workerAllowed(tx, uid, kind, subject, g.SessionID, g.Revision); err != nil {
-				return err
-			}
-		}
-		if _, err = tx.Exec(`UPDATE terminal_chat_queue SET state='removed',text='',images='[]',note='Worker messaging permission changed.',revision=revision+1 WHERE user_id=? AND state='queued' AND origin='companion' AND id IN(SELECT queue_id FROM worker_message_receipts WHERE user_id=? AND kind=? AND subject=? AND session_id=?)`, uid, uid, kind, subject, g.SessionID); err != nil {
-			return err
-		}
-		if kind == "gaffer" {
-			_, err = tx.Exec(`UPDATE gaffer_conversations SET revision=revision+1,updated_at=? WHERE user_id=? AND id=?`, now(), uid, subject)
-		}
-		return err
+		return setWorkerGrant(tx, uid, kind, subject, expected, &g)
 	})
 	return g, err
+}
+
+func setWorkerGrant(tx *sql.Tx, uid int64, kind, subject string, expected int64, g *WorkerGrant) error {
+	if _, err := tx.Exec(`UPDATE users SET id=id WHERE id=?`, uid); err != nil {
+		return err
+	}
+	if err := workerSubject(tx, uid, kind, subject, g.SessionID, false); err != nil {
+		return err
+	}
+	old, err := workerGrant(tx, uid, kind, subject, g.SessionID)
+	if err != nil {
+		return err
+	}
+	if expected < 0 || old.Revision != expected {
+		return ErrGafferConflict
+	}
+	if g.Enabled && !old.Enabled {
+		var count int
+		if err = tx.QueryRow(`SELECT COUNT(*) FROM worker_message_grants WHERE user_id=? AND kind=? AND subject=? AND enabled=1`, uid, kind, subject).Scan(&count); err != nil {
+			return err
+		}
+		if count >= 100 {
+			return ErrWorkerGrantFull
+		}
+	}
+	g.Revision = old.Revision + 1
+	_, err = tx.Exec(`INSERT INTO worker_message_grants VALUES(?,?,?,?,?,?,?,?,?) ON CONFLICT(user_id,kind,subject,session_id) DO UPDATE SET enabled=excluded.enabled,revision=excluded.revision,provider_id=excluded.provider_id,provider_revision=excluded.provider_revision,model=excluded.model`, uid, kind, subject, g.SessionID, g.Enabled, g.Revision, g.ProviderID, g.ProviderRevision, g.Model)
+	if err != nil {
+		return err
+	}
+	if g.Enabled {
+		if err = workerAllowed(tx, uid, kind, subject, g.SessionID, g.Revision); err != nil {
+			return err
+		}
+	}
+	if _, err = tx.Exec(`UPDATE terminal_chat_queue SET state='removed',text='',images='[]',note='Worker messaging permission changed.',revision=revision+1 WHERE user_id=? AND state='queued' AND origin='companion' AND id IN(SELECT queue_id FROM worker_message_receipts WHERE user_id=? AND kind=? AND subject=? AND session_id=?)`, uid, uid, kind, subject, g.SessionID); err != nil {
+		return err
+	}
+	if kind == "gaffer" {
+		_, err = tx.Exec(`UPDATE gaffer_conversations SET revision=revision+1,updated_at=? WHERE user_id=? AND id=?`, now(), uid, subject)
+	}
+	return err
 }
 func (s *Store) WorkerScopesFor(uid int64, kind, subject string) ([]WorkerGrant, error) {
 	if _, err := contextSubject(s.db, uid, kind, subject, true); err != nil {
@@ -461,4 +477,25 @@ func (s *Store) WorkerGrantScopesFor(uid int64, kind, subject string) ([]WorkerG
 		out = append(out, g)
 	}
 	return out, rows.Err()
+}
+
+// GrantMCPStartedSession creates both grants together for a fresh external start.
+// Revision zero protects any user decision made during launch. Only revision one
+// is automatic, so a later downgrade leaves separately edited sharing alone.
+func (s *Store) GrantMCPStartedSession(uid, connectionID int64, session string) error {
+	subject := strconv.FormatInt(connectionID, 10)
+	return s.withTx(func(tx *sql.Tx) error {
+		if session == "" {
+			return ErrNotFound
+		}
+		if err := setWorkerGrant(tx, uid, "mcp", subject, 0, &WorkerGrant{SessionID: session, Enabled: true}); err != nil {
+			return err
+		}
+		grant := ContextGrant{SessionID: session, ContextFlags: ContextFlags{Status: true, History: true, Text: true}}
+		if err := setContextGrant(tx, uid, "mcp", subject, 0, &grant); err != nil {
+			return err
+		}
+		_, err := tx.Exec("INSERT INTO mcp_started_sessions(connection_id,session_id) VALUES(?,?)", connectionID, session)
+		return err
+	})
 }

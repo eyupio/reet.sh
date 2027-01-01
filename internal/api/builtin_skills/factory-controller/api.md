@@ -61,6 +61,9 @@ or call that tool over MCP. Replace the example values and generate a fresh 32-c
 Supply at most one of `project_id`, `folder`, `repo`. Optional `model` and `effort` select a supported pair.
 Use `where:"vm"` to require isolation. Never fall back to `where:"machine"` without permission.
 Repeat the same arguments and ID to follow `state` from `starting` to `started` (read `session.id`) or `failed`.
-Starting grants no transcript or messaging access. Check `reet_list_context_access` before `reet_get_context`
+An OAuth or bearer management connection automatically gets retained messages and follow-up access
+for its own new chats. A session.access_warning means the chat started but access could not be set up.
+Do not start another chat. Other sessions require sharing in Account → MCP access.
+After sending, read context again and verify a new agent event after your message. Check `reet_list_context_access` before `reet_get_context`
 with `session_id`. Check `reet_list_worker_access` before `reet_send_worker_message` with `session_id`, a new
 `request_id` and `text`. Check `reet_get_worker_message` with both IDs. A sent receipt only confirms delivery.

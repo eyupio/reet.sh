@@ -219,10 +219,11 @@
               <div class="actions"><button type="button" class="btn quiet" disabled={busy} onclick={() => edit(connection)}>Manage</button><button type="button" class="btn quiet" disabled={busy} onclick={() => void act(async () => { await updateMCPConnection(connection.id, { enabled: !connection.enabled }) }, connection.enabled ? 'Connection paused.' : 'Connection resumed.')}>{connection.enabled ? 'Pause' : 'Resume'}</button>{#if connection.kind === 'bearer'}<button type="button" class="btn quiet" disabled={busy} onclick={() => rotate(connection)}>Replace token</button>{/if}<button type="button" class="btn quiet danger" disabled={busy} onclick={() => revoke(connection)}>Revoke</button></div>
               {#if access.canWrite}<button class="btn quiet context-access" type="button" disabled={busy} onclick={()=>sessionClient={contextPath:`/api/v2/mcp/connections/${connection.id}/context`,workerPath:`/api/v2/mcp/connections/${connection.id}/worker`,name:connection.name}}>Session access</button>{/if}
               {#if editing === connection.id}
-                <form class="edit-form" onsubmit={(e) => saveEdit(e, connection)}>
+                <form class="edit-form" class:oauth={connection.kind === 'oauth'} onsubmit={(e) => saveEdit(e, connection)}>
                   <label>Name<input bind:value={editName} required maxlength="100" autocomplete="off" /></label>
                   <label>Permission<select aria-label="Connection permission" bind:value={editScope}><option value="read">Read only</option>{#if access.canWrite && (connection.kind === 'bearer' || connection.scope === 'write')}<option value="write">Read & manage</option>{/if}</select></label>
                   {#if connection.kind === 'bearer'}<label>Expiry<select bind:value={renewDays}><option value={0}>Keep current expiry</option><option value={30}>30 days from today</option><option value={90}>90 days from today</option></select></label>{/if}
+                  {#if editScope === 'write'}<p class="hint wide">Read & manage lets this connection start agent sessions, read their messages and send follow-ups. Use Session access to change sharing or include other sessions.</p>{:else if connection.scope === 'write'}<p class="hint wide">Switching to Read only removes automatic session access.</p>{/if}
                   {#if connection.kind === 'oauth'}<p class="hint wide">To request broader OAuth permissions or renew an expired sign-in, reconnect from your AI client.</p>{/if}
                   <div class="actions wide"><button type="submit" class="btn primary" disabled={busy}>Save changes</button><button type="button" class="btn quiet" onclick={() => editing = null}>Cancel</button></div>
                 </form>
@@ -270,6 +271,7 @@
     </section>
 
     <details class="panel manual"><summary>Manual connection with a bearer token</summary><p class="muted">For clients that ask for an Authorization header instead of OAuth. Give each client its own token.</p>
+      {#if scope === 'write'}<p class="hint">Read & manage lets this connection start agent sessions, read their messages and send follow-ups. Use Session access to change sharing or include other sessions.</p>{/if}
       <form onsubmit={create}><div class="fields"><label>Connection name<input bind:value={name} required maxlength="100" autocomplete="off" /></label><label>Permission<select aria-label="Manual connection permission" bind:value={scope}><option value="read">Read only</option>{#if access.canWrite}<option value="write">Read & manage</option>{/if}</select></label><label>Expires in<select bind:value={days}><option value={7}>7 days</option><option value={30}>30 days</option><option value={90}>90 days</option><option value={365}>1 year</option></select></label></div><div class="actions"><button type="submit" class="btn primary" disabled={busy || !access.enabled} aria-busy={busy}>{busy ? 'Saving…' : 'Create bearer token'}</button></div></form>
       {#if !access.enabled}<p class="hint">Enable access above to create a manual connection.</p>{/if}
     </details>
@@ -337,7 +339,8 @@
   .danger { color:var(--bad); }
   .revoke-all { margin-top:12px; }
   form { margin-top:18px; }
-  .fields,.edit-form { display:grid; grid-template-columns:2fr 1fr 1fr; gap:14px; }
+  .fields,.edit-form { display:grid; grid-template-columns:minmax(0,2fr) minmax(160px,1fr) minmax(0,1fr); gap:14px; }
+  @media(min-width:641px) { .edit-form.oauth { grid-template-columns:1fr 1fr; } }
   .edit-form { padding:18px; margin-top:16px; border:1px solid var(--line); border-radius:8px; background:var(--bg); }
   label { display:grid; gap:7px; color:var(--muted); font-size:0.875rem; }
   .wide { grid-column:1/-1; }

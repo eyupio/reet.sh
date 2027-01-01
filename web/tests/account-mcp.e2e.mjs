@@ -102,6 +102,8 @@ try {
       await test.click()
       await expect(page.getByText('✓ The MCP service is on and answering for your account. Your client still has to reach the URL above.', { exact: true })).toBeVisible()
       await expect(page.getByText('Client: Claude Desktop 0.9', { exact: false })).toBeVisible()
+      await page.getByRole('button', { name: 'Manage', exact: true }).first().click()
+      await expect(page.locator('.edit-form')).toContainText('read their messages and send follow-ups')
       await expect(page.getByText('Client: not seen yet', { exact: false })).toBeVisible()
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
       expect(errors).toEqual([])

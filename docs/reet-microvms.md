@@ -150,14 +150,22 @@ makes or starts the VM, and the machine adds the values, which never go through 
   project with variables is refused, and so is a VM whose disk was made from the older template.
 - **A variable added or replaced later** reaches a VM when it is next started. Until then a new session in a VM that runs
   without a newly added one is refused, with its name: run `reet agent vm stop NAME`, then choose
-  **Start it again** on **Machines**. `reet agent vm start` does not add a new name. A session
-  is not refused for a value that was replaced or removed.
+  **Start it again** on **Machines**, which shows about five minutes after the stop. `reet agent vm start` does not add a
+  new name. A session is not refused for a value that was replaced or removed.
 - **A removal** first deletes the value on the machine. No VM is made or started for the project until that is done. In a
   fenced VM, requests that carry a removed variable's stand-in are refused at once. A real value stays in a VM that has it
   until the VM stops. If a token has leaked, revoke it at its own service.
 - **Another project.** Where a VM was made by a repository's name, and that repository has a new project on the machine
   since, the VM may still hold the old project's variables, and a session in it is refused. Start in a new VM. If the new
-  project has no variables you can also stop this one and choose **Start it again** on **Machines**.
+  project has no variables you can also stop this one and choose **Start it again** on **Machines**, about five minutes
+  later.
+- **Work on the disk of a VM that is refused**, because its template was old or for another project. Have the values of the
+  project's variables at hand, as reet never shows them, then remove all of its variables. Stop the VM if it runs, and
+  choose **Start it again** on **Machines**: with no variables to give, reet starts it and its sessions. Take the work,
+  for instance by pushing it, then add the variables again. `reet agent vm start NAME` also boots a VM whose template was
+  old, but while the project has variables reet starts no session in it.
+- **The controller and its relays** do not work as a variable's sites in a fenced VM. Traffic to them is passed through
+  unread, so a variable limited to one of them arrives there as its stand-in, and nothing says why it is not accepted.
 - **`reet agent vm start NAME`** gives a VM the variables reet last asked for, with their values as they are now. A VM that
   was made while its project had none gets none that way: start it from reet once, on **Machines** or with a session.
 
@@ -355,11 +363,12 @@ its row says **kept**, with the disk's size and the reason, and has two buttons:
 Starting a session on a kept VM starts it again too: **Continue** on a session that ran there, a backlog item for
 its project, a session Gaffer starts, or a run of projects with one in the VM. reet boots the VM, waits for it, then
 starts the session; if the machine cannot start it, the page says why and nothing is started (a run's member says
-the machine is unavailable).
+the machine is unavailable, or that its project's variables are the reason).
 
 `reet agent vm start NAME`, run on the machine, starts one again too. A machine that is locked, has VMs off or runs
 a reet from before this starts none from the web, and the page says why. Nor does one whose reet is too old to give a VM
-its [project's variables](#a-projects-own-variables): update it, or run that command there to reach work in the VM.
+its [project's variables](#a-projects-own-variables): update it, or
+[remove them for as long as you need the work in the VM](#a-projects-own-variables).
 
 A VM you shut down yourself with `reet agent vm stop NAME`, or that stopped when its machine restarted, is not said
 to be kept. Its row says **not answering** after about five minutes and offers **Start it again** all the same.

@@ -180,7 +180,8 @@ that forbids and wrong for one that hands out secrets.
   nothing. A repository's VM that may still hold another project's variables starts no session for the one that is the
   repository's now, whether or not that has any. It does once its host has booted it since. The host boots it for no other
   project's variables, so where the new project has some the person starts in a new microVM, and where it has none they can
-  stop this one and start it on Machines. A VM is not made or woken before the machine has deleted what was removed, and a failure of that refuses.
+  stop this one and start it on Machines. Machines offers that once the VM has not answered for about five minutes, as the
+  refusals say. A VM is not made or woken before the machine has deleted what was removed, and a failure of that refuses.
 - **Every way of starting counts:** a chat, an agent in its own terminal, a plain terminal, a desk's shell, a queued
   task, Factory and Gaffer's sessions, a chat brought back after a restart, and a switch between a chat and its terminal.
   Each reads the values as they are then.
@@ -261,7 +262,8 @@ word of the value, which may be a phrase that a person made up. What it shows is
 where the value begins with one of a short list (`ghp_`, `sk-ant-`: `publicTags` in `internal/vmegress/fake.go`), the
 value's length, and whether the rest is all hexadecimal. A project's variable takes the place of a machine sign-in of
 its name, whose key that VM's proxy is then not given. At most 4 per variable. **(my call)** A name that resolves to a
-private address is refused when it is dialled, as now. `--project-cap` is not used: it is for hosts with no key, and
+private address is refused when it is dialled, as now. A site that is the controller, or one of its relays, is passed
+through unread before keys are looked at, so its stand-in goes out unchanged and nothing says why. The guide says so. `--project-cap` is not used: it is for hosts with no key, and
 nothing enforces it yet.
 
 **In an unfenced VM** every variable is the real value and routes limit nothing. The page says so beside each variable
@@ -274,6 +276,7 @@ a new channel into the guest, so this design does not. **(my call)**
 | --- | --- | --- |
 | On the machine | New sessions get it | Gone for new sessions; a running one keeps it until it ends |
 | Fenced VM, only these sites | Used from the next request | Requests that carry it are refused at once |
+| Fenced VM, only these sites, saved without an id by a reet from before a microVM was given variables | It gets an id, so requests from a VM that runs are refused until its next start | Requests that carry it are refused at once |
 | Fenced VM, real value | At the VM's next start | Stays in the VM until it stops |
 | Unfenced VM | At the VM's next start | Stays in the VM until it stops |
 

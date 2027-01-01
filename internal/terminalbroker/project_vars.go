@@ -188,7 +188,7 @@ func (b *Broker) varsNow(uid int64, p *Peer, projectID, dir string) (id, names s
 		// Its machine starts it again for no other project's variables, but does start it without any.
 		what := "Start in a new microVM."
 		if names == "" {
-			what = "Stop the microVM and then start it on Machines in reet, or start in a new one."
+			what = "Start in a new microVM, or stop this one and then start it on Machines in reet, which offers that after about five minutes."
 		}
 		return "", "", &ProjectVarsError{Sentence: "This microVM may still hold the variables of another project of its repository, so nothing was started in it. " + what}
 	}
@@ -291,7 +291,7 @@ func (b *Broker) varsRefusal(uid int64, agent, vars string, code terminalproto.R
 		return &ProjectVarsError{Sentence: "reet could not give this session the variables of project " + b.projectName(uid, vars) + ". " + why}
 	}
 	if before, name, ok := strings.Cut(detail, "This machine has no value for "); ok && host != "" {
-		detail = before + "The machine that hosts this microVM did not hand it " + strings.TrimSuffix(name, ". Add it again.") + ". Stop the microVM and then start it on Machines in reet."
+		detail = before + "The machine that hosts this microVM did not hand it " + strings.TrimSuffix(name, ". Add it again.") + ". Stop the microVM and then start it on Machines in reet, which offers that after about five minutes."
 	}
 	if vars == "" {
 		return &ProjectVarsError{Sentence: detail}

@@ -522,7 +522,7 @@ func vmAgain(ctx context.Context, config, version string, c agentConfig, h *vmho
 		if vm.Running {
 			// It keeps what it was handed until it stops. One that was handed none of this project's would say nothing.
 			if missing := vmVarNotGiven(h, req); missing != "" {
-				return failed("%s is already running and has not been given this project's variable %s. If it is still starting, try again in a minute. If not, stop it and then start it on Machines in reet.", name, missing)
+				return failed("%s is already running and has not been given this project's variable %s. If it is still starting, try again in a minute. If not, stop it and then start it on Machines in reet, which offers that after about five minutes.", name, missing)
 			}
 			return terminalproto.VMMakeResult{}
 		}

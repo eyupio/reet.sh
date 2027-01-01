@@ -229,7 +229,7 @@ func TestAVMThatCannotNoteThatItWasGivenVarsStartsNone(t *testing.T) {
 	}
 	c.sup.opts.ProjectVars = projectvars.Store{Dir: filepath.Join(blocked, "project-variables")}
 	if err := c.sup.opts.ProjectVars.Remember(); err == nil {
-		t.Skip("noted all the same")
+		t.Fatal("noted all the same")
 	}
 	if _, err := c.open("request-vars-000001", swapSession, c.guestCreate(), true); !errors.Is(err, errWithoutVarsNotSaved) || len(c.starts) != 0 {
 		t.Error("a chat:", err)
@@ -304,7 +304,7 @@ func TestAChatInAVMNotBroughtBackIsNotSaidToWantReconnecting(t *testing.T) {
 	c.restart(t)
 	c.sup.resumePersisted(c.sup.queueChats())
 	notices := c.out.events("notice")
-	if len(notices) != 1 || !strings.Contains(notices[0].Text, "Stop the microVM and then start it on Machines in reet.") || strings.Contains(notices[0].Text, "removed on purpose") {
+	if len(notices) != 1 || !strings.Contains(notices[0].Text, "Stop the microVM and then start it on Machines in reet, which offers that after about five minutes.") || strings.Contains(notices[0].Text, "removed on purpose") {
 		t.Errorf("%+v", notices)
 	}
 }
@@ -433,7 +433,7 @@ func TestASessionInAVMNeedsEachVarThatIsListed(t *testing.T) {
 	if got := envOf(c.starts[0].BaseEnv, "TOKEN"); !slices.Equal(got, []string{"TOKEN=" + routedValue}) {
 		t.Errorf("given %q", got)
 	}
-	const want = "reet could not give this session the variables of project " + varsProject + ". The machine that hosts this microVM did not hand it ADDED. Stop the microVM and then start it on Machines in reet."
+	const want = "reet could not give this session the variables of project " + varsProject + ". The machine that hosts this microVM did not hand it ADDED. Stop the microVM and then start it on Machines in reet, which offers that after about five minutes."
 	in.VarNames = "ADDED,TOKEN"
 	if _, err := c.open("request-vars-000002", "session-other-00001", in, true); chatResult(err).Detail != want {
 		t.Error("a new chat:", err)

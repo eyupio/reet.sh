@@ -304,6 +304,13 @@ func TestATemplateWhoseReetKnowsNoVarsIsRefusedThem(t *testing.T) {
 	}
 	made.Again = true
 	m.refuses(t, made, vmTooOld)
+	// Its work is reached all the same, with none asked for and by hand.
+	if r := m.run(t, terminalproto.VMMake{Name: "vm-a", Again: true}); r != (terminalproto.VMMakeResult{Booted: true}) {
+		t.Fatal(r)
+	}
+	m.stop(t, "vm-a")
+	m.refuses(t, made, vmTooOld)
+	vmOK(t, m.config, "start", "vm-a")
 }
 
 // A VM made before its machine was fenced is handed a stand-in from then on, whoever starts it.
@@ -424,7 +431,7 @@ func TestARunningVMIsNotSaidToHaveVarsItWasNotGiven(t *testing.T) {
 	refused := func(what, name string) {
 		t.Helper()
 		m.handed = nil
-		want := vmFailed("vm-a is already running and has not been given this project's variable " + name + ". If it is still starting, try again in a minute. If not, stop it and then start it on Machines in reet.")
+		want := vmFailed("vm-a is already running and has not been given this project's variable " + name + ". If it is still starting, try again in a minute. If not, stop it and then start it on Machines in reet, which offers that after about five minutes.")
 		if r := m.run(t, wake); r != want || len(m.handed) != 0 {
 			t.Errorf("%s: %+v, handed %v", what, r, m.handed)
 		}

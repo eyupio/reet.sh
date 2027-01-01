@@ -598,7 +598,7 @@ func TestATerminalOnAVMNeedsEachVarThatIsListed(t *testing.T) {
 	m, _, _ := varsManager(t, store)
 	calls := recordingTmux(t, m)
 	in := terminalproto.Create{Title: "Shell", Cols: 100, Rows: 30, Vars: varsProject, VarNames: "ADDED,TOKEN"}
-	const want = "reet could not give this session the variables of project " + varsProject + ". The machine that hosts this microVM did not hand it ADDED. Stop the microVM and then start it on Machines in reet."
+	const want = "reet could not give this session the variables of project " + varsProject + ". The machine that hosts this microVM did not hand it ADDED. Stop the microVM and then start it on Machines in reet, which offers that after about five minutes."
 	if _, err := m.Create(context.Background(), testRequestID(1), testSessionID(1), in); err == nil || err.Error() != want || len(calls()) != 0 {
 		t.Fatalf("%v, tmux was asked %q", err, calls())
 	}

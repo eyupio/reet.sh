@@ -473,11 +473,11 @@ func TestASessionInARunningVMIsRefusedOnlyByTheVM(t *testing.T) {
 		t.Fatalf("asked for %+v", got)
 	}
 	f.creating(func(terminalproto.Create) terminalproto.Body {
-		return terminalproto.Result{Code: terminalproto.ACPUnavailable, Detail: "reet could not give this session its project's variables. The machine that hosts this microVM did not hand it TOKEN. Stop the microVM and then start it on Machines in reet."}
+		return terminalproto.Result{Code: terminalproto.ACPUnavailable, Detail: "reet could not give this session its project's variables. The machine that hosts this microVM did not hand it TOKEN. Stop the microVM and then start it on Machines in reet, which offers that after about five minutes."}
 	})
 	body, _ := json.Marshal(launchBody(vm.ID, strings.Repeat("b", 32), nil))
 	code, out := f.ask(t, "POST", "/api/v2/terminal/sessions", string(body))
-	if want := "reet could not give this session the variables of project source. The machine that hosts this microVM did not hand it TOKEN. Stop the microVM and then start it on Machines in reet."; code != http.StatusConflict || !strings.HasPrefix(errorIn(out), want) {
+	if want := "reet could not give this session the variables of project source. The machine that hosts this microVM did not hand it TOKEN. Stop the microVM and then start it on Machines in reet, which offers that after about five minutes."; code != http.StatusConflict || !strings.HasPrefix(errorIn(out), want) {
 		t.Fatal(code, out)
 	}
 }
@@ -626,7 +626,7 @@ func TestAVMWithAnotherProjectsVariablesStartsNoSessionUntilItsHostBootsIt(t *te
 	}{
 		{"refused", failed, false, "Start in a new microVM."},
 		{"timed out", terminalproto.VMMakeResult{Reason: terminalproto.VMMakeTimedOut}, false, "Start in a new microVM."},
-		{"ran all along", terminalproto.VMMakeResult{}, true, "Stop the microVM and then start it on Machines in reet, or start in a new one."},
+		{"ran all along", terminalproto.VMMakeResult{}, true, "Start in a new microVM, or stop this one and then start it on Machines in reet, which offers that after about five minutes."},
 		{"booted", terminalproto.VMMakeResult{Booted: true}, false, ""},
 		{"booted with none", terminalproto.VMMakeResult{Booted: true}, true, ""},
 	} {

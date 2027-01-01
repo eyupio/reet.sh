@@ -394,13 +394,13 @@ func TestAVMAskedForWithAnotherProjectsVarsStartsNoSession(t *testing.T) {
 
 // A VM's refusal says what to do about the VM, with the project's name, whichever reet it has.
 func TestAVMThatWasNotHandedItsVarsIsQuoted(t *testing.T) {
-	const want = "reet could not give this session the variables of project Source. The machine that hosts this microVM did not hand it TOKEN. Stop the microVM and then start it on Machines in reet."
+	const want = "reet could not give this session the variables of project Source. The machine that hosts this microVM did not hand it TOKEN. Stop the microVM and then start it on Machines in reet, which offers that after about five minutes."
 	for what, says := range map[string]func(id string) string{
 		"this reet": func(id string) string {
-			return "reet could not give this session the variables of project " + id + ". The machine that hosts this microVM did not hand it TOKEN. Stop the microVM and then start it on Machines in reet."
+			return "reet could not give this session the variables of project " + id + ". The machine that hosts this microVM did not hand it TOKEN. Stop the microVM and then start it on Machines in reet, which offers that after about five minutes."
 		},
 		"one that names no project": func(string) string {
-			return "reet could not give this session its project's variables. The machine that hosts this microVM did not hand it TOKEN. Stop the microVM and then start it on Machines in reet."
+			return "reet could not give this session its project's variables. The machine that hosts this microVM did not hand it TOKEN. Stop the microVM and then start it on Machines in reet, which offers that after about five minutes."
 		},
 		"one from before microVMs had any": func(id string) string {
 			return "reet could not give this session the variables of project " + id + ". This machine has no value for TOKEN. Add it again."

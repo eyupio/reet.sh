@@ -67,11 +67,11 @@ Every account, including viewers, has its own **MCP access** section:
 | --- | --- |
 | Enable / pause all access | Enables or blocks OAuth, bearer credentials and browser tools for your account. |
 | Read only | Search your skills, Archived ones included, with personal notes, tags, inventories, accessible lists and recent activity. |
-| Read & manage | Also add skills, archive, restore or delete them, edit notes and tags, create personal lists and add list skills. Archiving or deleting a skill takes it off every machine that follows your library. |
+| Read & manage | Start agent sessions, read their messages and send follow-ups. Also add skills, archive, restore or delete them, edit notes and tags, create personal lists and add list skills. Archiving or deleting a skill takes it off every machine that follows your library. |
 | Pause / resume a client | Blocks or restores that connection without changing its credential. |
 | Manage | Rename a connection, reduce its permissions, or change a manual token's expiry. Manual bearer permissions can also be increased within the account's role; reconnect OAuth clients to renew authorization. |
 | Replace token | Invalidates a manual bearer's old secret immediately and shows one replacement. OAuth clients reconnect through their own sign-in flow. |
-| Session access | Choose one session, then separately grant this connection a read of its retained context (**Read it**) and permission to queue instructions for it (**Send it messages**, management connections only). With no session chosen it grants account activity counts. Running sessions are listed first; an ended session cannot take a message. Requires an account with write access. |
+| Session access | Manage automatic access or choose another session and grant this connection a read of its retained context (**Read it**) and permission to queue instructions for it (**Send it messages**, management connections only). With no session chosen it grants account activity counts. Running sessions are listed first; an ended session cannot take a message. Requires an account with write access. |
 | Factory access | These five switches are under **Factory access** and belong to your account, not to a connection. Every Read & manage connection, new ones and OAuth clients included, gets what you allow there, and a read only connection never does. Each is off until you turn it on. Details below. |
 | May approve Factory merges | **Factory access.** Lets every management connection approve a Factory pipeline's merge. Off until you turn it on. An agent using the connection could then approve its own work, so turn it on only for a client you trust. |
 | May choose the crew for Factory work | **Factory access.** Lets every management connection's work order choose the crew when it starts Factory work, and lets it change the agent, model and effort of a stage that has not started (`reet_set_pipeline_stage`), only with agents, models and efforts the project's machine can run, for that outcome only. It also lets it choose or remove a skill on a stage that is not done (`reet_choose_stage_skill`). Off until you turn it on. Your saved crew is never changed. Gaffer has no such switch and is not offered either tool. |
@@ -173,10 +173,14 @@ does not start a remote server or require a bearer token.
 Signed-in accounts with write access can choose **Session access** beside a
 connection, or **Browser session access** for WebMCP. Choose account activity
 counts or one owned structured session, then under **Read it** select categories,
-preview and enable sharing. Existing connections start with no context grants. Read and management
-shelf scopes do not grant transcript access. Viewers cannot grant or read this data.
+preview and enable sharing. Read & manage automatically shares status, recent events, message text and follow-up
+messaging for new chats started by that OAuth or bearer connection. Other sessions, browser tools
+and account counts still require explicit sharing. Downgrading removes automatic grants. Editing
+or revoking sharing for one chat takes precedence, and polling a start never restores access.
+If either grant cannot be saved (including the 100-scope limit), the started session carries
+`session.access_warning`. Check both access lists and keep the same session. Viewers cannot grant or read this data.
 
-`reet_list_context_access` returns only scopes explicitly granted to that client. An empty list carries a `note` saying
+`reet_list_context_access` returns only scopes granted to that client. An empty list carries a `note` saying
 where a person grants one.
 `reet_get_context` reads one exact `session_id`; an empty ID selects granted account
 counts. Each client and browser tools have independent grants. Pausing/revoking a
@@ -207,8 +211,7 @@ and cannot read context; connect through scoped MCP access instead.
 
 Choose **Session access** beside a management connection, or **Browser session
 access** for WebMCP. Select an owned running structured session, then under **Send it
-messages** enable its permission and save. Each client and browser tools have separate grants, off by default; context
-and shelf permissions grant no messaging authority. You can enable at most 100
+messages** enable its permission and save. Each client and browser tools have separate grants. Only a management connection starting its own chat receives messaging automatically. You can enable at most 100
 session scopes per client.
 
 `reet_list_worker_access` lists that client's granted sessions, with a `note` saying where to grant one when there are none.
@@ -465,7 +468,7 @@ dynamic-registration flow or manual bearer authentication.
 
 The 69 tool definitions are shared with the optional stdio package. For accounts
 with write access, read-only connections discover 26 tools and management
-connections all 69, including the two separately granted context reads, three
+connections all 69, including the two scoped context reads, three
 management-only worker messaging tools and the 25 Factory tools (7 reads and 18
 management-only controls). Viewer accounts retain 12 read tools.
 Collections support bounded pages and filters. Responses are capped at 25,000

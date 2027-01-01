@@ -10,7 +10,7 @@ import (
 )
 
 // A grant belongs to one conversation or MCP client and one immutable scope.
-// Shelf read/write scopes never imply context access.
+// A management connection receives a grant when it starts its own chat.
 type ContextFlags struct {
 	Status  bool `json:"status"`
 	History bool `json:"history"`
@@ -175,46 +175,50 @@ func (s *Store) SetContextGrantFor(uid int64, kind, subject string, expected int
 		return grant, ErrGafferConflict
 	}
 	err := s.withTx(func(tx *sql.Tx) error {
-		bound, err := contextSubject(tx, uid, kind, subject, false)
-		if err != nil {
-			return err
-		}
-		if kind == "gaffer" && bound != grant.SessionID {
-			return ErrNotFound
-		}
-		if err = contextSession(tx, uid, grant.SessionID); err != nil {
-			return err
-		}
-		old, err := scanContextGrant(tx.QueryRow(`SELECT `+contextColumns+` FROM context_grants WHERE user_id=? AND kind=? AND subject=? AND session_id=?`, uid, kind, subject, grant.SessionID), grant.SessionID)
-		if err != nil {
-			return err
-		}
-		if old.Revision != expected {
-			return ErrGafferConflict
-		}
-		if !old.Any() && grant.Any() {
-			var count int
-			if err = tx.QueryRow(`SELECT COUNT(*) FROM context_grants WHERE user_id=? AND kind=? AND subject=? AND (status=1 OR history=1 OR text=1)`, uid, kind, subject).Scan(&count); err != nil {
-				return err
-			}
-			if count >= 100 {
-				return ErrGafferChatFull
-			}
-		}
-		grant.Revision = old.Revision + 1
-		grant.UpdatedAt = now()
-		_, err = tx.Exec(`INSERT INTO context_grants(user_id,kind,subject,session_id,status,history,text,revision,provider_id,provider_revision,model,updated_at)
- VALUES(?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(user_id,kind,subject,session_id) DO UPDATE SET status=excluded.status,history=excluded.history,text=excluded.text,
- revision=excluded.revision,provider_id=excluded.provider_id,provider_revision=excluded.provider_revision,model=excluded.model,updated_at=excluded.updated_at`, uid, kind, subject, grant.SessionID, grant.Status, grant.History, grant.Text, grant.Revision, grant.ProviderID, grant.ProviderRevision, grant.Model, grant.UpdatedAt)
-		if err != nil {
-			return err
-		}
-		if kind == "gaffer" {
-			_, err = tx.Exec(`UPDATE gaffer_conversations SET revision=revision+1,updated_at=? WHERE user_id=? AND id=?`, grant.UpdatedAt, uid, subject)
-		}
-		return err
+		return setContextGrant(tx, uid, kind, subject, expected, &grant)
 	})
 	return grant, err
+}
+
+func setContextGrant(tx *sql.Tx, uid int64, kind, subject string, expected int64, grant *ContextGrant) error {
+	bound, err := contextSubject(tx, uid, kind, subject, false)
+	if err != nil {
+		return err
+	}
+	if kind == "gaffer" && bound != grant.SessionID {
+		return ErrNotFound
+	}
+	if err = contextSession(tx, uid, grant.SessionID); err != nil {
+		return err
+	}
+	old, err := scanContextGrant(tx.QueryRow(`SELECT `+contextColumns+` FROM context_grants WHERE user_id=? AND kind=? AND subject=? AND session_id=?`, uid, kind, subject, grant.SessionID), grant.SessionID)
+	if err != nil {
+		return err
+	}
+	if old.Revision != expected {
+		return ErrGafferConflict
+	}
+	if !old.Any() && grant.Any() {
+		var count int
+		if err = tx.QueryRow(`SELECT COUNT(*) FROM context_grants WHERE user_id=? AND kind=? AND subject=? AND (status=1 OR history=1 OR text=1)`, uid, kind, subject).Scan(&count); err != nil {
+			return err
+		}
+		if count >= 100 {
+			return ErrGafferChatFull
+		}
+	}
+	grant.Revision = old.Revision + 1
+	grant.UpdatedAt = now()
+	_, err = tx.Exec(`INSERT INTO context_grants(user_id,kind,subject,session_id,status,history,text,revision,provider_id,provider_revision,model,updated_at)
+ VALUES(?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(user_id,kind,subject,session_id) DO UPDATE SET status=excluded.status,history=excluded.history,text=excluded.text,
+ revision=excluded.revision,provider_id=excluded.provider_id,provider_revision=excluded.provider_revision,model=excluded.model,updated_at=excluded.updated_at`, uid, kind, subject, grant.SessionID, grant.Status, grant.History, grant.Text, grant.Revision, grant.ProviderID, grant.ProviderRevision, grant.Model, grant.UpdatedAt)
+	if err != nil {
+		return err
+	}
+	if kind == "gaffer" {
+		_, err = tx.Exec(`UPDATE gaffer_conversations SET revision=revision+1,updated_at=? WHERE user_id=? AND id=?`, grant.UpdatedAt, uid, subject)
+	}
+	return err
 }
 
 func (s *Store) ContextGrantsFor(uid int64, kind, subject string) ([]ContextGrant, error) {

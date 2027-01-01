@@ -3,6 +3,7 @@ package api
 import (
 	"encoding/json"
 	"maps"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -277,4 +278,61 @@ func TestAnAskAgainAfterARestartStartsNothing(t *testing.T) {
 	if out := f.mcpStartAndWait(t, access, args); out["state"] != "started" || len(f.vmMakesSent()) != makes+1 {
 		t.Fatalf("a new request id: %v", out)
 	}
+}
+
+func TestMCPStartSharesOnlyWithCreator(t *testing.T) {
+	caps := chatCaps()
+	caps.AgentsV2, caps.ACPLiveControls, caps.ACPStartOptions = true, true, true
+	f := launchAPIFixture(t, caps)
+	if err := f.st.SetMCPEnabled(f.uid, true); err != nil {
+		t.Fatal(err)
+	}
+	user, _, _ := f.st.UserByID(f.uid)
+	makeClient := func(name string) mcpAccess {
+		c, err := f.st.CreateMCPConnection(f.uid, name, "write", strings.Repeat(name, 64), time.Now().Add(time.Hour).UnixMilli())
+		if err != nil {
+			t.Fatal(err)
+		}
+		return mcpAccess{User: user, Connection: c}
+	}
+	a, b := makeClient("a"), makeClient("b")
+	args := map[string]any{"machine": f.agent.ID, "agent": "opencode", "where": "machine", "prompt": "Hello", "request_id": strings.Repeat("a", 32), "confirm": true}
+	start := func(client mcpAccess) map[string]any {
+		out, err := f.srv.s.executeMCPStartSession(t.Context(), client, args)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return out
+	}
+	start(a)
+	f.srv.s.sessionStarts.active.Wait()
+	delete(args, "confirm")
+	out := start(b)
+	if out["state"] != "started" {
+		t.Fatal(out)
+	}
+	session := out["session"].(map[string]any)["id"].(string)
+	check := func(client mcpAccess, want bool) {
+		t.Helper()
+		subject := strconv.FormatInt(client.Connection.ID, 10)
+		g, err := f.st.ContextGrantFor(f.uid, "mcp", subject, session)
+		if err != nil || g.Any() != want || want && !(g.Text && g.History && g.Status) {
+			t.Fatalf("read: %+v %v, start %v", g, err, out)
+		}
+		w, err := f.st.WorkerGrantFor(f.uid, "mcp", subject, session)
+		if err != nil || w.Enabled != want {
+			t.Fatalf("send: %+v %v", w, err)
+		}
+	}
+	check(a, true)
+	check(b, false)
+	if err := f.st.UpdateMCPConnection(f.uid, a.Connection.ID, "a", "read", true, a.Connection.ExpiresAt); err != nil {
+		t.Fatal(err)
+	}
+	check(a, false)
+	if err := f.st.UpdateMCPConnection(f.uid, a.Connection.ID, "a", "write", true, a.Connection.ExpiresAt); err != nil {
+		t.Fatal(err)
+	}
+	start(a)
+	check(a, false)
 }

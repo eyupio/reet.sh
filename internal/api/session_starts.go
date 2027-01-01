@@ -26,6 +26,7 @@ import (
 // sessionStartInput is one start as it was asked for. Machine is the machine's id or name; at most one of ProjectID,
 // Folder and Repo names the code.
 type sessionStartInput struct {
+	MCPConnectionID                                                          int64 // authenticated creator only, never taken from a poll or tool arguments
 	RequestID, Machine, ProjectID, Folder, Repo, Tool, Model, Effort, Prompt string
 	Where                                                                    string // "vm", "machine", "" (the VM when vmChoiceFor offers it)
 	From                                                                     string // "github", "folder", "" (vmChoiceFor's From)
@@ -731,6 +732,15 @@ func (s *server) runSessionStart(uid int64, key, cloneID string, h heldStart) {
 		}
 		failed(*out.failure)
 		return
+	}
+	// Grant once, before publishing started. A replay, including another connection
+	// polling the same request ID, must never acquire or restore permissions.
+	if h.in.MCPConnectionID > 0 && !out.already {
+		session, _ := out.session["id"].(string)
+		if err := s.st.GrantMCPStartedSession(uid, h.in.MCPConnectionID, session); err != nil {
+			// The chat is running. Reporting failure here could cause a duplicate launch.
+			out.session["access_warning"] = "Session started but automatic access was unavailable. Check reet_list_context_access and reet_list_worker_access before continuing."
+		}
 	}
 	s.sendMessages(ctx, uid, key, out)
 }

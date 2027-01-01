@@ -68,7 +68,7 @@ defaults, mutation hints and return information. Successful calls return
 
 | Tools | Behavior |
 | --- | --- |
-| `list_worker_access`, `send_worker_message`, `get_worker_message` | Management-only, separately granted instructions to one owned structured session, queued for the next turn with a stable 32-hex request ID. Matching retries read the same delivery receipt; acceptance is not completion. No interrupt, approval or shell operation. Scoped credentials only; legacy API-token/anonymous stdio messaging is unavailable. |
+| `list_worker_access`, `send_worker_message`, `get_worker_message` | Management-only, scoped instructions to one owned structured session, queued for the next turn with a stable 32-hex request ID. Matching retries read the same delivery receipt; acceptance is not completion. No interrupt, approval or shell operation. Scoped credentials only; legacy API-token/anonymous stdio messaging is unavailable. |
 | `list_factory`, `get_factory_outcome`, `list_factory_projects` | Read the Factory's outcomes and pipelines: states, the stage in hand, agents, merge setting and goal state, with `progress`, what `needs` you and `read_at`. Handover notes (one stage's whole note with `handover_stage`) and report text only for a management connection. |
 | `start_outcome`, `add_pipelines`, `tell_pipeline_agent`, `send_pipeline_back` | Management-only. Start an outcome or add pipelines (real agent sessions, ordinary approvals, never YOLO), queue an instruction for a pipeline's agent, or have a stage done again. Starting, adding and sending back need `confirm: true`. |
 | `move_pipeline_on`, `retry_pipeline`, `set_pipeline_merge`, `approve_pipeline_merge`, `stop_outcome`, `archive_outcome`, `report_outcome` | Management-only Factory controls, the same calls the Factory page makes. Moving on, approving a merge, stopping and archiving need `confirm: true`; approving also needs `seen_updated_at`, the pipeline's `updated_at` as read, and is refused if the pipeline has changed since. A connection approves a merge only once **May approve Factory merges** is switched on for it under Account → MCP access; it is off by default. `set_pipeline_merge` can only make a pipeline wait for approval. |
@@ -81,7 +81,7 @@ defaults, mutation hints and return information. Successful calls return
 | `load_skill` | Load the current instructions of a system or Active personal skill that `recommend_skills` returned. Installs nothing. Read-only. |
 | `list_crew_options` | Pass a project_id or machine id to see chat agents, models and efforts. Management connections also receive saved defaults, backup order and remaining plan percentages by agent and model. |
 | `start_agent_session` | Management-only. Start an agent chat on one of the user's machines, in a fresh microVM unless `where` is `machine`. It answers at once: ask again with the same `request_id` to follow the start. |
-| `list_context_access`, `get_context` | List only explicitly shared scopes, then read one bounded controller-retained snapshot. Requires a scoped MCP credential and separate per-client grants; legacy API-token/anonymous stdio context reads are unavailable. |
+| `list_context_access`, `get_context` | List shared scopes, then read one bounded controller-retained snapshot. Requires a scoped MCP credential and per-client grants; legacy API-token/anonymous stdio context reads are unavailable. |
 | `list_skills`, `get_skill` | Search your skills by text, status (`active` or `archived`), like, tags, environment or machine. A skill with no shelf entry, such as one you wrote and never published, is listed by its library id. `compact: true` returns a small shape for paging a large library. |
 | `find_duplicates` | Group skills by normalised name and upstream source, flag local/upstream pairs and suggest a canonical ID. Read-only. |
 | `add_skill`, `update_skill`, `remove_skill` | Add a reference (Active, or Archived with `status: "archived"`), change a skill's like, notes or status, or delete it. `update_skill` with `status: "archived"` takes the skill off every machine that follows the library, each of which keeps a backup for 30 days; `status: "active"` puts it back. `remove_skill` deletes the skill: it is removed from every machine that follows the library, each of which keeps a backup for 30 days. When reet has no copy it is refused with HTTP 409 `[no-copy]` unless `noCopyConfirmed: true`; a skill you wrote is refused with HTTP 409 `[written]` unless `writtenConfirmed: true`, since your writing and any public page go too. |
@@ -120,9 +120,13 @@ reference can replace explicitly supplied fields.
 
 ## Context sharing
 
-In **Account → MCP access**, choose **Session access** on the client connection.
+An OAuth or bearer connection with **Read & manage** automatically gets status, recent messages
+and follow-up messaging for new chats it starts. Check both access lists after launch. If
+`session.access_warning` appears, keep the session and check sharing instead of starting another.
+To change these grants or share other sessions, choose **Session access** on the connection
+in **Account → MCP access**.
 Select account counts or an owned structured session, then under **Read it**
-choose categories, preview and enable. Shelf read/write scope alone gives no context access. Browser WebMCP
+choose categories, preview and enable. Browser WebMCP
 has its own grants; Gaffer's provider/conversation permissions remain separate.
 
 Use `reet_list_context_access` to find the exact granted `sessionId`, then
@@ -138,8 +142,7 @@ cannot be recalled. Pause/revoke, role changes and archive are rechecked server-
 
 ## Worker messaging
 
-A management connection can separately use **Session access** in Account → MCP
-access, under **Send it messages**, to grant one owned running structured session. Browser tools have their own grant.
+For other running chats, use **Session access → Send it messages** on the management connection. Browser tools have their own grant.
 `reet_list_worker_access` lists exact granted sessions. Use
 `reet_send_worker_message` with `session_id`, a stable 32-character lowercase hex
 `request_id` and `text` of at most 8,000 UTF-8 bytes. The worker receives it on its

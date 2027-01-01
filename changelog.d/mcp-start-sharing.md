@@ -1,0 +1,1 @@
+- **Continue a chat from the client that started it**. With Read & manage, a connected client can read replies and send follow-ups in new agent sessions it starts. Use Session access to change sharing for an individual chat.

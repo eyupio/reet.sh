@@ -138,3 +138,34 @@ func TestContextSessionChoicesListRunningSessionsFirstWithTheirState(t *testing.
 		t.Fatal("running session not first, or states not reported", got)
 	}
 }
+
+func TestMCPStartedSessionHonoursSharingChangesDuringLaunch(t *testing.T) {
+	s, uid, a, c := terminalFixture(t)
+	session := usageSession(t, s, uid, a, c, "opencode", "example-model", "Test").ID
+	client, err := s.CreateMCPConnection(uid, "Harness", "write", "start-test", time.Now().Add(time.Hour).UnixMilli())
+	if err != nil {
+		t.Fatal(err)
+	}
+	subject := strconv.FormatInt(client.ID, 10)
+	if err = s.GrantMCPStartedSession(uid, client.ID, session); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("paused account: %v", err)
+	}
+	if err = s.SetMCPEnabled(uid, true); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = s.SetContextGrantFor(uid, "mcp", subject, 0, ContextGrant{SessionID: session, ContextFlags: ContextFlags{Status: true}}); err != nil {
+		t.Fatal(err)
+	}
+	if err = s.GrantMCPStartedSession(uid, client.ID, session); !errors.Is(err, ErrGafferConflict) {
+		t.Fatalf("expected conflict with manual sharing: %v", err)
+	}
+	if g, err := s.WorkerGrantFor(uid, "mcp", subject, session); err != nil || g.Enabled || g.Revision != 0 {
+		t.Fatal("partial worker grant", g, err)
+	}
+	if err = s.UpdateMCPConnection(uid, client.ID, "Harness", "read", true, client.ExpiresAt); err != nil {
+		t.Fatal(err)
+	}
+	if g, err := s.ContextGrantFor(uid, "mcp", subject, session); err != nil || !g.Status || g.History || g.Text {
+		t.Fatal("changed manual sharing", g, err)
+	}
+}

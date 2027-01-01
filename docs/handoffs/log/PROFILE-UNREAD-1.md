@@ -10,3 +10,6 @@ again**, as Sign-ins and API tokens do. The form, the save and the API are as th
 
 Checked. The `unread profile` case in `web/tests/account-profile.e2e.mjs` holds the read, fails it, tries again and saves:
 without the fix it fails, as the form is there while nothing has been read.
+
+Also. `web/tests/skill-open.e2e.mjs` failed for every change from 1 January 2027: its history was dated November 2026, and
+the page adds the year to a date that is not this year's. Its dates now follow the current year.

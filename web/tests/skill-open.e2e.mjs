@@ -18,6 +18,8 @@ const shot = async (page, name) => { if (process.env.REET_UI_SCREENSHOTS) { awai
 // When seo-cluster came into the library, and how the opened skill writes that date.
 const importedAt = Date.now() - 3600_000
 const importedOn = new Date(importedAt).toLocaleDateString('en-GB', {day:'numeric', month:'short'})
+// The history's dates are this year's, as the page adds the year to any other ("3 Nov 2026").
+const thisYear = new Date().getFullYear()
 const machines = [{host:'Elitebook', state:'ok'}, {host:'ThinkPad', state:'failed', detail:'No write access to ~/.claude/skills'}, {host:'studio', state:'ok'}]
 function world() {
  return {
@@ -34,9 +36,9 @@ function world() {
   posts: [], gets: [], prefs: {version:0, pins:[]},
   // seo-cluster's saved versions, newest first, as GET /api/v2/library-history answers them.
   history: [
-   {revision:'rev-3', kind:'edit', digest:'d3', files:2, savedAt:Date.UTC(2026, 10, 12, 12), current:true},
-   {revision:'rev-2', kind:'original', reference:'https://github.com/demo/toolkit/seo-cluster', digest:'d2', files:2, savedAt:Date.UTC(2026, 10, 3, 12), current:false},
-   {revision:'rev-1', kind:'capture', reference:'machine:Elitebook:~/.agents/skills', machine:'Elitebook', digest:'d1', files:1, savedAt:Date.UTC(2026, 10, 1, 12), current:false},
+   {revision:'rev-3', kind:'edit', digest:'d3', files:2, savedAt:Date.UTC(thisYear, 10, 12, 12), current:true},
+   {revision:'rev-2', kind:'original', reference:'https://github.com/demo/toolkit/seo-cluster', digest:'d2', files:2, savedAt:Date.UTC(thisYear, 10, 3, 12), current:false},
+   {revision:'rev-1', kind:'capture', reference:'machine:Elitebook:~/.agents/skills', machine:'Elitebook', digest:'d1', files:1, savedAt:Date.UTC(thisYear, 10, 1, 12), current:false},
   ],
   restoreAnswer: null,
   original: {changes:[{path:'SKILL.md', kind:'modified'}, {path:'references/terms.md', kind:'added'}], state:'changed', digest:'digest-2', revision:'rev-1', edited:true},
@@ -813,10 +815,10 @@ try {
  // The open history follows a new version made another way: Update from original and Use this version. Two versions
  // of one day are told apart by their time.
  if (run('history follows')) {
-  const at = (h, m) => new Date(2026, 10, 3, h, m).getTime()
+  const at = (h, m) => new Date(thisYear, 10, 3, h, m).getTime()
   const {context, page, errors, w} = await open({edit: w => {
    w.history = [
-    {revision:'rev-3', kind:'edit', digest:'d3', files:2, savedAt:Date.UTC(2026, 10, 12, 12), current:true},
+    {revision:'rev-3', kind:'edit', digest:'d3', files:2, savedAt:Date.UTC(thisYear, 10, 12, 12), current:true},
     {revision:'rev-2', kind:'original', digest:'d2', files:2, savedAt:at(14, 5), current:false},
     {revision:'rev-1', kind:'original', digest:'d1', files:2, savedAt:at(9, 5), current:false},
    ]

@@ -276,3 +276,43 @@ func TestControllerHandoverReadGivesTheAgentsReply(t *testing.T) {
 		t.Fatalf("uncontrolled read: %v %v", got, err)
 	}
 }
+
+func TestControllerSkillDelegatesToMixedCrew(t *testing.T) {
+	t.Parallel()
+	doc, err := builtinSkills.ReadFile("builtin_skills/factory-controller/delegation.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, block, ok := strings.Cut(string(doc), "```markdown\n")
+	order, _, closed := strings.Cut(block, "```")
+	if !ok || !closed {
+		t.Fatal("missing delegation example")
+	}
+	m := newCrewMachine(t)
+	listOpenCodeModels(t, m)
+	access := m.write
+	access.Connection.ControlFactory = true
+	ctx := context.Background()
+	args := map[string]any{"work_order": order, "project_id": m.project, "agent": "opencode", "control": true}
+	check, err := m.s.executeMCPFactory(ctx, access, "reet_check_work_order", args)
+	if err != nil || check["would_start"] != true {
+		t.Fatalf("check: %v %v", check, err)
+	}
+	args = mcpOrderArgs(m.project, order)
+	args["control"] = true
+	if _, err := m.s.executeMCPFactory(ctx, access, "reet_start_outcome", args); err != nil {
+		t.Fatal(err)
+	}
+	read, err := m.s.executeMCPFactory(ctx, access, "reet_get_factory_outcome", map[string]any{"outcome_id": crewOutcomes(t, m)[0].ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	outcome := read["outcome"].(map[string]any)
+	stages := outcome["pipelines"].([]map[string]any)[0]["stages"].([]map[string]any)
+	sameWho(t, check["plan"].([]map[string]any)[0]["stages"].([]map[string]any), stages)
+	if outcome["decisions_by"] != "agent" || len(stages) != 3 || stages[2]["kind"] != "verify" ||
+		stages[0]["kind"] != "code" || stages[0]["agent"] != "claude" || stages[0]["model"] != "model-02" || stages[0]["effort"] != "high" ||
+		stages[1]["kind"] != "test" || stages[1]["agent"] != "opencode" || stages[1]["model"] != "listed" {
+		t.Fatalf("controller %v, stages %v", outcome["decisions_by"], stages)
+	}
+}

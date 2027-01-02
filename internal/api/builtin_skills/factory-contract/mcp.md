@@ -67,7 +67,10 @@ Its `api.md` covers the `reet_start_agent_session` contract, messaging grants an
 | `reet_list_pathways` | See which saved pathways are on, before naming one. |
 | `reet_list_factory`, `reet_get_factory_outcome` | Read an outcome's state in full. |
 
-The other Factory tools (stop, archive, retry, send back, tell an agent, merge approval) are the person's controls. Use one only
+When asked to control the outcome, follow `factory-controller` at `/eyupio/factory-controller`.
+Pass `control: true` to both the check and start. Follow its steering rules only for outcomes you control.
+
+For ordinary handoffs the other Factory tools (stop, archive, retry, send back, tell an agent, merge approval) are the person's controls. Use one only
 when the person asked for exactly that.
 
 ## Starting

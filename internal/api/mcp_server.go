@@ -56,6 +56,7 @@ func mcpSchema(read any) any {
 
 const mcpServerInstructions = "reet.sh gives you this account’s skill library, its shared context and, with management scope, its Factory. " +
 	"Before starting a session or outcome, check reet_list_machines, reet_get_machine_inventory (management scope, including terminal agents and provider windows) and reet_list_crew_options for supported models, efforts, saved preferences and remaining balance. Avoid exhausted choices and prefer healthy saved backups. " +
+	"When asked to control Factory, follow /eyupio/factory-controller. Keep work that needs your own tools and delegate suitable stages to reet to save tokens. Check and start with control: true. " +
 	"Read before you change: list tools and read one record before acting on it. A refusal is a rule, not a failure to retry: " +
 	"say it in plain words and name the switch the person can turn on. A Factory refusal that names a Factory access switch means " +
 	"the person can turn that switch on under Account → MCP access, Factory access; a refusal that names a permission on one connection " +

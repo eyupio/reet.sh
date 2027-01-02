@@ -1,15 +1,18 @@
 ---
 name: factory-contract
-description: Hand a piece of work to a reet Factory as a precise work order, and carry on from the work report it gives back. Use when asked to send work to reet, start a Factory outcome, or continue one.
+description: Hand a piece of work to a reet Factory as a precise work order, and carry on from the work report it gives back. Use when asked to send work to reet, start a Factory outcome, continue one, or delegate part of a larger task.
 ---
 
 # Handing work to a reet Factory
 
 reet's Factory turns an objective into pipelines. Each pipeline is a line of stages (plan, code, review, test, pull
-request, and so on) run by real coding agents on the person's own machines, in their project. You do not run any of
-that. You write a **work order**: Markdown with a short header, in the format below.
+request, and so on) run by real coding agents on the person's own machines, in their project. Write a **work order** in Markdown with a short header.
 
-A person confirms the plan, and may refine it, before anything starts. Nothing in a work order starts work by itself.
+When sharing a task, include only the stages you delegate. Put your own findings and acceptance checks in
+the brief. To direct the run yourself, follow `factory-controller` at `/eyupio/factory-controller` from the
+start, including its delegation guide and controller checks.
+
+On the paste route the person reviews and confirms the plan. Nothing in a work order starts work by itself.
 So do not ask for YOLO, folder trust, merges that happen by themselves, who takes decisions, approvals or review
 limits. A work order has no fields for them, and a header key it does not know is refused.
 

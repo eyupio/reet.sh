@@ -1483,7 +1483,7 @@
           {#if route === 'controller'}
             <aside class="configuration">
               <h2>Control and permissions</h2>
-              <p>Your agent plans, starts and directs the outcome through MCP or the API without further confirmation here.</p>
+              <p>Your agent can do part of the work itself and delegate stages to reet agents to save tokens. It starts and directs the outcome through MCP or the API without further confirmation here.</p>
               <p><strong>YOLO stays off.</strong> You decide folder trust and merging. Take control at any time in Factory.</p>
               <p class="hint">To review first, bring a work order and choose the MCP connection at Confirm.</p>
               {#if canControl === false}<p class="warning">! None of your MCP connections may control Factory outcomes yet. Tick <strong>May control Factory outcomes</strong> for your agent’s connection in <a href="/account/mcp">Account → MCP access</a>.</p>{/if}

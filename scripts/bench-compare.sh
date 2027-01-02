@@ -28,7 +28,9 @@ for bench_side in base pr; do
   bench_tree="$bench_base"
   if test "$bench_side" = pr; then bench_tree="$bench_pr"; fi
   for bench_package in "${bench_packages[@]}"; do
-    (cd "$bench_tree" && go test -c -trimpath -buildvcs=false -o "$bench_work/$bench_side-$bench_package.test" "./internal/$bench_package")
+    # The API test compiler can exhaust a shared runner before sampling starts.
+    # Bound build parallelism and heap growth for both revisions only while compiling.
+    (cd "$bench_tree" && GOMAXPROCS=2 GOMEMLIMIT=1200MiB go test -c -trimpath -buildvcs=false -o "$bench_work/$bench_side-$bench_package.test" "./internal/$bench_package")
   done
 done
 bench_changed=()

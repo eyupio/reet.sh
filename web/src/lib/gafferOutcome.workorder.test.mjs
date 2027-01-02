@@ -165,7 +165,7 @@ test('the controller prompt runs the factory-controller skill with the same cont
   const ctx = { project: 'billing', pathways: ['Quick fix'], savedTiers: ['heavy'], crew: null }
   const prompt = o.controllerPrompt(origin, ctx)
   assert.ok(prompt.includes('/eyupio/factory-controller'))
-  assert.equal(prompt, `${use}\n\nRun this outcome as its controller, for the task at the end of this prompt. Ask me for the task if it is empty.\n\n${o.outsideAgentPrompt(origin, ctx).split('\n\nContext:\n')[1].replace(/^/, 'Context:\n')}`)
+  assert.equal(prompt, `${use}\n\nRun this outcome as its controller. Do the task below using your own tools and agents where useful. Save tokens by delegating suitable stages to capable reet agents. Check my preferences, model efforts and balances first. Review the results and report who did what. Ask me for the task if it is empty.\n\n${o.outsideAgentPrompt(origin, ctx).split('\n\nContext:\n')[1].replace(/^/, 'Context:\n')}`)
   assert.ok(prompt.endsWith('Task:\n'))
   // A running outcome's wake-up prompt names its project only: lists left out are left out of the context.
   assert.ok(o.controllerPrompt(origin, { project: 'billing', crew: false }).endsWith('Context:\n- Project: billing\n\nTask:\n'))

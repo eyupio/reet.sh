@@ -1,14 +1,15 @@
 ---
 name: factory-controller
-description: Run a reet Factory outcome in Gaffer's place. Start it as its controller, then decide when each stage is done, send work back and tell the working agents, over MCP or HTTP. Use when asked to control Factory outcomes or agent sessions from an external harness.
+description: Run a reet Factory outcome in Gaffer's place. Use when asked to control Factory outcomes or agent sessions over MCP or HTTP, share work between your own harness and reet agents, or delegate suitable tasks to save tokens.
 ---
 
 # Running a Factory outcome as its controller
 
 reet's Factory runs an outcome as pipelines of stages, each done by a real coding agent on the person's machine.
 Gaffer, reet's own goal agent, normally decides when a stage is done. When you start an outcome as its **controller**,
-you decide instead. You do no work yourself: the stage agents do it. You write the work order, start it, and then judge
-each stage and move the pipeline on.
+you decide instead. Own the whole task. Follow [delegation.md](delegation.md) to split it between your own tools,
+agents and models and the reet crew. Delegate work they can do well to save your context and tokens.
+Judge each result and bring the evidence together for the person.
 
 Use MCP or the JSON API with the same connection. Read [api.md](api.md) for the schemas, balance checks
 and standalone agent sessions. For a standalone chat follow only that session procedure. For Factory,
@@ -24,9 +25,11 @@ a second outcome. Read it with `reet_get_factory_outcome` and go straight to the
 
 1. Write the work order with the `factory-contract` skill, served at `/eyupio/factory-contract`. Follow it, and do not
    copy its rules here.
-2. Call `reet_check_work_order` with `work_order`. Fix every problem it lists.
+2. Call `reet_check_work_order` with `control: true`, `work_order`, `project_id`, `agent` and any starting `model`
+   and `effort`. Require `ok` and `would_start`. Check `crew.allowed` when suggesting crew and inspect
+   `plan[].stages[]` for the actual agents, models, efforts, backups and skills. Resolve any mismatch first.
 3. Call `reet_start_outcome` with the same `work_order`, `control: true`, `confirm: true` and a `request_id` of your
-   own. Add `project_id` and `agent` as the factory-contract skill says.
+   own. Keep the same project, agent, model and effort as the check.
 
 `control: true` needs the account's **May control Factory outcomes** switch, under Account → MCP access → Factory access. If reet
 refuses for that, tell the person where to turn it on and stop. Do not start the outcome without `control`. It also

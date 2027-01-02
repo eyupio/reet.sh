@@ -1126,7 +1126,7 @@ export function outsideAgentPrompt(origin: string, ctx: PromptContext): string {
 /** Copy prompt that has an outside agent run an outcome in Gaffer's place: the factory-controller skill's use line, then
  *  the same Context, Crew and Task blocks as the work-order prompt. */
 export function controllerPrompt(origin: string, ctx: PromptContext): string {
-  return `${skillUseLine(origin, 'factory-controller')}\n\nRun this outcome as its controller, for the task at the end of this prompt. Ask me for the task if it is empty.\n\n${promptContext(ctx)}`
+  return `${skillUseLine(origin, 'factory-controller')}\n\nRun this outcome as its controller. Do the task below using your own tools and agents where useful. Save tokens by delegating suitable stages to capable reet agents. Check my preferences, model efforts and balances first. Review the results and report who did what. Ask me for the task if it is empty.\n\n${promptContext(ctx)}`
 }
 /** The prompt with the person's task appended after its final `Task:` line. An empty or whitespace-only task leaves the
  *  prompt exactly as it is, so clearing it returns the prompt to its base form. Internal newlines are kept; only the

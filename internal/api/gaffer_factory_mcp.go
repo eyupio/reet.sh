@@ -749,7 +749,7 @@ func (s *server) runMCPFactory(ctx context.Context, access mcpAccess, name strin
 			return nil, err
 		}
 		// The agent that controls the outcome asked for YOLO and the person said yes: only it keeps steering.
-		if cur.Yolo && (cur.ControllerID == 0 || cur.ControllerID != access.Connection.ID) {
+		if cur.Yolo && !access.Connection.FullControl() && (cur.ControllerID == 0 || cur.ControllerID != access.Connection.ID) {
 			return nil, errors.New("This outcome runs on YOLO, so its agents act without approvals. Telling them, answering them, adding pipelines, sending work back, trying a pipeline again, changing a stage's agent or skills, moving it on, deciding its delivery and approving its merge are done on the Factory page. Nothing was changed.")
 		}
 		if name == "reet_send_pipeline_back" || name == "reet_move_pipeline_on" {
@@ -1122,6 +1122,9 @@ func (c *mcpFactoryControl) answerPipelineAgent() error {
 			return errors.New("Pass allow, true or false, with approval_id. Nothing was answered.")
 		}
 		if approval == nil || approval["id"] != c.str("approval_id") {
+			return gone
+		}
+		if expected, supplied := c.args["expected_command"]; supplied && expected != approval["command"] {
 			return gone
 		}
 		if allow && approval["truncated"] == true {
@@ -1760,7 +1763,7 @@ func (s *server) mcpStartInput(uid int64, access mcpAccess, args map[string]any)
 		}
 		crewIgnored, choseCrew = false, true
 	}
-	// The person's usual limits; no YOLO, no folder trust and no merge by itself can be asked for here.
+	// The usual limits apply. Full control does not grant folder trust or automatic merging.
 	// When a backup takes over is the client's to say, within the person's bounds; who decides is not.
 	balanceBelow := 0
 	if n, ok := args["balance_below"].(float64); ok {
@@ -1782,6 +1785,18 @@ func (s *server) mcpStartInput(uid int64, access mcpAccess, args map[string]any)
 		controller = access.Connection.ID
 	}
 	in = gaffer.OutcomeInput{ControllerID: controller, Objective: objective, ProjectID: str("project_id"), Tool: str("agent"), Model: str("model"), Effort: str("effort"), Sessions: pipelines, EachInVM: eachInVM, VMIfRoom: ifRoom, BalanceBelow: balanceBelow, Confirmed: true, AutoReport: args["reports_by_itself"] == true}
+	if args["yolo"] == true && !access.Connection.FullControl() {
+		return in, "", false, false, errors.New("Factory YOLO requires Full control on a Read & manage connection.")
+	}
+	if access.Connection.FullControl() && (args["yolo"] == nil || args["yolo"] == true) {
+		if !access.canWrite() {
+			return in, "", false, false, errors.New("Factory YOLO requires a writer.")
+		}
+		if err := s.yoloRefusal(); err != nil {
+			return in, "", false, false, err
+		}
+		in.Yolo = true
+	}
 	in.MaxReviews, in.Hours, _ = s.factoryLimits(uid)
 	return in, pathway, crewIgnored, choseCrew, nil
 }
@@ -2019,7 +2034,7 @@ func (s *server) mcpCheckWorkOrder(uid int64, access mcpAccess, args map[string]
 		if err == nil {
 			_, _, from := s.factoryLimits(uid)
 			out["limits"] = map[string]any{"max_reviews": planned.MaxReviews, "hours": planned.Hours, "from": from}
-			out["environment"] = map[string]any{"project": planned.ProjectName, "folder": planned.Dir, "in_vm": planned.EachInVM, "approvals": "ask", "folder_trust": planned.Trust}
+			out["environment"] = map[string]any{"project": planned.ProjectName, "folder": planned.Dir, "in_vm": planned.EachInVM, "approvals": map[bool]string{true: "yolo", false: "ask"}[planned.Yolo], "folder_trust": planned.Trust}
 		}
 	}
 	out["ok"], out["plan"] = true, plan

@@ -289,7 +289,7 @@ func (s *server) oauthConsent(w http.ResponseWriter, r *http.Request) {
 			writeErr(w, 400, "choose read or write access")
 			return
 		}
-		if in.YoloPermission != "" && in.YoloPermission != "off" && (in.Scope != "write" || in.YoloPermission != "ask" && in.YoloPermission != "allow") {
+		if in.YoloPermission != "" && in.YoloPermission != "off" && (in.Scope != "write" || in.YoloPermission != "ask" && in.YoloPermission != "allow" && in.YoloPermission != "full") {
 			writeErr(w, 400, "choose a YOLO permission with Read & manage")
 			return
 		}

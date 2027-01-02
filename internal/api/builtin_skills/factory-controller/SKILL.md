@@ -23,6 +23,12 @@ a second outcome. Read it with `reet_get_factory_outcome` and go straight to the
 
 ## Start the outcome
 
+Check `yolo_permission` in inventory. With `full`, the owner has granted all Factory and session controls.
+New outcomes default to YOLO from the first stage through retries. Use `yolo: false` on both check and start
+when the person wants ordinary approvals. Verify `environment.approvals` and respect machine and project rules.
+For a pending command, include the exact `waiting.approval.command` as `expected_command` in the answer.
+Never approve a truncated or unfamiliar command.
+
 1. Write the work order with the `factory-contract` skill, served at `/eyupio/factory-contract`. Follow it, and do not
    copy its rules here.
 2. Call `reet_check_work_order` with `control: true`, `work_order`, `project_id`, `agent` and any starting `model`
@@ -31,7 +37,7 @@ a second outcome. Read it with `reet_get_factory_outcome` and go straight to the
 3. Call `reet_start_outcome` with the same `work_order`, `control: true`, `confirm: true` and a `request_id` of your
    own. Keep the same project, agent, model and effort as the check.
 
-`control: true` needs the account's **May control Factory outcomes** switch, under Account → MCP access → Factory access. If reet
+`control: true` needs Full control or the account's **May control Factory outcomes** switch, under Account → MCP access → Factory access. If reet
 refuses for that, tell the person where to turn it on and stop. Do not start the outcome without `control`. It also
 cannot be combined with `reports_by_itself`: the report comes to you.
 
@@ -52,7 +58,7 @@ do exactly one thing with it.
   **May approve Factory merges** switch (Factory access) and the person's say-so. Otherwise leave it to them.
 - **Answers and deliveries.** `reet_answer_pipeline_agent` and `reet_decide_delivery` need **May answer stage agents
   and decide deliveries**. If you do not have it, leave them to the person and say so.
-- **Ask before you need YOLO.** If a stage agent waits on a command only the person can allow, call
+- **If the outcome uses Ask me**, and a stage agent waits on a command only the person can allow, call
   `reet_request_approval` with `kind: "yolo"` and a one-line reason. They approve in reet with one tap. Keep steering
   meanwhile. When `gaffer-approval-answered` arrives, `approved: true` means the outcome now runs on YOLO and you still
   decide its stages (`decisions_by` stays `agent`); `false` means carry on without it. Never ask again for the same thing

@@ -134,7 +134,7 @@ func (s *Store) createMCPConnection(userID int64, kind, name, scope, hash string
 	if yoloPermission == "" {
 		yoloPermission = "off"
 	}
-	if yoloPermission != "off" && (scope != "write" || kind != "bearer" || (yoloPermission != "ask" && yoloPermission != "allow")) {
+	if yoloPermission != "off" && (scope != "write" || kind != "bearer" || (yoloPermission != "ask" && yoloPermission != "allow" && yoloPermission != "full")) {
 		return MCPConnection{}, ErrNotFound
 	}
 	if err := validMCP(name, scope, expiresAt); err != nil {
@@ -155,7 +155,7 @@ func (s *Store) createMCPConnection(userID int64, kind, name, scope, hash string
 		return c, err
 	}
 	c.ID, err = res.LastInsertId()
-	return c, err
+	return c.withFactoryClamp(), err
 }
 
 // BindMCPConnectionSession names the terminal session a session connection was made for. It is set once.
@@ -194,7 +194,7 @@ func (s *Store) UpdateMCPWithPermission(userID, id int64, name, scope string, en
 	// Pausing an expired credential is still allowed; callers only extend expiry explicitly.
 	validName := strings.TrimSpace(name) != "" && len(name) <= 100
 	validScope := scope == "read" || scope == "write"
-	if !validName || !validScope || (yoloPermission != nil && *yoloPermission != "off" && (*yoloPermission != "ask" && *yoloPermission != "allow" || scope != "write")) {
+	if !validName || !validScope || (yoloPermission != nil && *yoloPermission != "off" && (*yoloPermission != "ask" && *yoloPermission != "allow" && *yoloPermission != "full" || scope != "write")) {
 		return errors.New("invalid connection name or scope")
 	}
 	res, err := s.db.Exec(`UPDATE mcp_connections SET name=?,scope=?,enabled=?,expires_at=?,yolo_permission=CASE WHEN ?='write' THEN COALESCE(?,yolo_permission) ELSE 'off' END WHERE id=? AND user_id=? AND revoked_at=0 AND kind<>'session'`, strings.TrimSpace(name), scope, enabled, expiresAt, scope, yoloPermission, id, userID)
@@ -236,11 +236,18 @@ func setMCPFactoryAccess(db execer, userID int64, f FactoryAccess) error {
 	return err
 }
 
+// FullControl is a separate owner opt-in. Existing "allow" grants remain session-only.
+func (c MCPConnection) FullControl() bool {
+	return c.ID > 0 && (c.Kind == "oauth" || c.Kind == "bearer") && c.Scope == "write" && c.YoloPermission == "full"
+}
+
 // withFactoryClamp keeps the account's Factory access only on a management connection that is not reet's own session one.
 func (c MCPConnection) withFactoryClamp() MCPConnection {
 	if c.Scope != "write" || c.Kind == "session" {
 		c.YoloPermission = "off"
 		c.ApproveMerges, c.ChooseCrew, c.FactoryDecisions, c.ControlFactory, c.StopWorkers = false, false, false, false, false
+	} else if c.FullControl() {
+		c.ApproveMerges, c.ChooseCrew, c.FactoryDecisions, c.ControlFactory, c.StopWorkers = true, true, true, true, true
 	}
 	return c
 }
@@ -348,6 +355,9 @@ func (s *Store) SaveMCPSettings(userID int64, browser bool, scope string, enable
 // MCPYoloPermissionFor rechecks the connection after any wait for a clone or VM.
 // Switching a live chat also requires the creator record and a current messaging grant.
 func (s *Store) MCPYoloPermissionFor(uid, id int64, session string) (string, error) {
+	if session != "" && s.FullMCPChat(uid, id, session) {
+		return "full", nil
+	}
 	var mode string
 	err := s.db.QueryRow(`SELECT c.yolo_permission FROM mcp_connections c
  JOIN users u ON u.id=c.user_id JOIN mcp_access a ON a.user_id=c.user_id

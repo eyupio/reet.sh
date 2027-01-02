@@ -670,8 +670,8 @@ func (s *Service) planOutcome(uid int64, in OutcomeInput) (o store.GafferOutcome
 	if !terminalproto.ValidACPPrompt("outcome", in.Images) {
 		return o, false, invalid("images", "Attach up to "+strconv.Itoa(MaxOutcomeImages)+" uploaded images to an outcome.")
 	}
-	if in.ControllerID != 0 && (in.Automation || in.AutoReport || in.Yolo) {
-		return o, false, invalid("controller", "An outcome run by an agent cannot also give decisions, reports or YOLO to Gaffer.")
+	if in.ControllerID != 0 && (in.Automation || in.AutoReport) {
+		return o, false, invalid("controller", "An outcome run by an agent cannot also give decisions or reports to Gaffer.")
 	}
 	project, err := s.store.FolderProjectFor(uid, in.ProjectID)
 	if err != nil {

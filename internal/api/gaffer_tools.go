@@ -48,7 +48,7 @@ func gafferToolOffered(name string) bool {
 	if spec, ok := mcpFactorySpecs[name]; ok {
 		return !spec.decision && spec.crewChange == "" && name != "reet_stop_pipeline_worker"
 	}
-	return name != sessionYoloTool && !mcpWorkerTool(name) && !mcpContextTool(name)
+	return !mcpSessionControl(name) && name != sessionYoloTool && !mcpWorkerTool(name) && !mcpContextTool(name)
 }
 
 // gafferToolReturnsSessionText reports whether a tool's answer can carry

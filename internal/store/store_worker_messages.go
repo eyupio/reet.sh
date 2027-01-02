@@ -118,6 +118,9 @@ func workerAllowed(q contextQuerier, uid int64, kind, subject, session string, r
 	if err := workerSubject(q, uid, kind, subject, session, true); err != nil {
 		return err
 	}
+	if kind == "mcp" && revision == -1 && fullMCPChat(q, uid, subject, session) {
+		return nil
+	}
 	g, err := workerGrant(q, uid, kind, subject, session)
 	if err != nil {
 		return err
@@ -145,6 +148,9 @@ func (s *Store) CheckWorkerSubject(uid int64, kind, subject, session string, act
 func (s *Store) WorkerGrantFor(uid int64, kind, subject, session string) (WorkerGrant, error) {
 	if err := workerSubject(s.db, uid, kind, subject, session, false); err != nil {
 		return WorkerGrant{}, err
+	}
+	if kind == "mcp" && s.FullMCPChat(uid, subject, session) {
+		return WorkerGrant{SessionID: session, Enabled: true, Revision: -1}, nil
 	}
 	return workerGrant(s.db, uid, kind, subject, session)
 }

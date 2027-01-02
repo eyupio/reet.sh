@@ -70,7 +70,7 @@ defaults, mutation hints and return information. Successful calls return
 | --- | --- |
 | `list_worker_access`, `send_worker_message`, `get_worker_message` | Management-only, scoped instructions to one owned structured session, queued for the next turn with a stable 32-hex request ID. Matching retries read the same delivery receipt; acceptance is not completion. No interrupt, approval or shell operation. Scoped credentials only; legacy API-token/anonymous stdio messaging is unavailable. |
 | `list_factory`, `get_factory_outcome`, `list_factory_projects` | Read the Factory's outcomes and pipelines: states, the stage in hand, agents, merge setting and goal state, with `progress`, what `needs` you and `read_at`. Handover notes (one stage's whole note with `handover_stage`) and report text only for a management connection. |
-| `start_outcome`, `add_pipelines`, `tell_pipeline_agent`, `send_pipeline_back` | Management-only. Start an outcome or add pipelines (real agent sessions, ordinary approvals, never YOLO), queue an instruction for a pipeline's agent, or have a stage done again. Starting, adding and sending back need `confirm: true`. |
+| `start_outcome`, `add_pipelines`, `tell_pipeline_agent`, `send_pipeline_back` | Management-only. Start an outcome or add pipelines (real agent sessions, ordinary approvals unless Full control enables YOLO, never YOLO), queue an instruction for a pipeline's agent, or have a stage done again. Starting, adding and sending back need `confirm: true`. |
 | `move_pipeline_on`, `retry_pipeline`, `set_pipeline_merge`, `approve_pipeline_merge`, `stop_outcome`, `archive_outcome`, `report_outcome` | Management-only Factory controls, the same calls the Factory page makes. Moving on, approving a merge, stopping and archiving need `confirm: true`; approving also needs `seen_updated_at`, the pipeline's `updated_at` as read, and is refused if the pipeline has changed since. A connection approves a merge only once **May approve Factory merges** is switched on for it under Account → MCP access; it is off by default. `set_pipeline_merge` can only make a pipeline wait for approval. |
 | `set_pipeline_stage` | Management-only. Change the agent, model and effort of one stage that has not started, or of the stage in hand for its next start. Needs `confirm: true`, `seen_updated_at` (the pipeline's `updated_at` as read) and **May choose the crew for Factory work** switched on for the connection under Account → MCP access, which is off by default. The agent, model and effort must be ones the project's machine can run (`list_crew_options`). `part` names the part of a stage split into parts. A stage that is done or comes from a pathway, a custom stage, an archived outcome, and an outcome on YOLO that this connection does not control are refused. |
 | `choose_stage_skill` | Management-only. Give one stage that is not done a skill from `recommend_skills` (`action: use`), or take one off (`action: remove`), as the Factory page does. Needs `confirm: true`, `seen_updated_at` (the pipeline's `updated_at` as read) and the same switch as the crew, **May choose the crew for Factory work**, on for the connection under Account → MCP access. The stage in hand takes the change for its next start, and `part` names the part of a stage split into parts. A stage holds at most two skills; a stage that is done, an archived outcome, an outcome on YOLO that this connection does not control and a skill that cannot be loaded are refused. |
@@ -80,6 +80,7 @@ defaults, mutation hints and return information. Successful calls return
 | `list_pathways`, `check_work_order`, `get_work_report` | Read the user's saved pathways, what a work order would start (its problems and plan, starting nothing), and one outcome as a Markdown report. |
 | `load_skill` | Load the current instructions of a system or Active personal skill that `recommend_skills` returned. Installs nothing. Read-only. |
 | `list_crew_options` | Pass a project_id or machine id to see chat agents, models and efforts. Management connections also receive saved defaults, backup order and remaining plan percentages by agent and model. |
+| `list_agent_sessions`, `stop_agent_session`, `close_agent_session`, `archive_agent_session` | Full control only. List standalone chats, interrupt a turn, close a session or archive a closed chat. |
 | `set_session_yolo` | Change approval mode for a running chat this connection started and may still message. See Agent session approvals below. |
 | `start_agent_session` | Management-only. Start an agent chat on one of the user's machines, in a fresh microVM unless `where` is `machine`. It answers at once: ask again with the same `request_id` to follow the start. |
 | `list_context_access`, `get_context` | List shared scopes, then read one bounded controller-retained snapshot. Requires a scoped MCP credential and per-client grants; legacy API-token/anonymous stdio context reads are unavailable. |
@@ -121,15 +122,32 @@ reference can replace explicitly supplied fields.
 
 ## Agent session approvals
 
-Choose **Off**, **Ask in chat** or **Allow** when authorising a Read & manage connection
-or under **Account → MCP access → Manage**. Existing connections start with Off. A downgrade
-to Read only clears this choice. The setting covers standalone chats started by that connection.
-It leaves running sessions in their current mode. Factory and browser approvals are unchanged.
+Choose **Off**, **Ask in chat**, **Allow** or **Full control** when authorising a
+Read & manage connection or under **Account → MCP access → Manage**. Existing choices
+are preserved. Downgrading to Read only clears the permission. Changing it leaves
+already running sessions in their current mode.
 
-Check `reet_get_machine_inventory` for `yolo_permission` (`off`, `ask`, `allow`), `account_yolo`
-when known and `machine_yolo`. Off forbids enabling. Allow permits explicit `yolo: true`
-without a separate chat question. Omit `yolo` at launch for Ask me. Folder trust and account,
-machine, project and agent restrictions always apply.
+Check `reet_get_machine_inventory` for `yolo_permission` (`off`, `ask`, `allow`, `full`),
+`account_yolo` when known and `machine_yolo`. Off forbids enabling YOLO on chats.
+Allow permits explicit `yolo: true` for the client's own chats. Only Full control
+defaults to YOLO on new chats and Factory outcomes. Pass `yolo: false` for Ask me,
+including on `reet_check_work_order` and `reet_start_outcome`. Inspect
+`environment.approvals` in the preview. Folder trust and account, machine, project
+and agent restrictions always apply.
+
+**Full control** grants this client every Factory switch, including worker stops,
+delivery decisions and merge approvals. Give it only to a trusted client. It can
+read and message your standalone agent chats, run commands unattended, change files
+and potentially disable sandboxing. It cannot grant itself access. Start with
+`reet_list_agent_sessions` and use an item's `id` as `session_id` for
+`reet_get_context`, `reet_send_worker_message` or `reet_set_session_yolo`.
+Use `reet_stop_agent_session` to interrupt the current turn and `reet_close_agent_session`
+to end the session, keeping history. Close requires a stable 32-character lowercase
+hex `request_id`. Reuse it on retry. `reet_archive_agent_session` removes a closed chat
+from history only when no worktree remains. Each write needs `confirm: true` for
+the requested action. Use Factory controls for pipeline workers. For command
+approvals, copy the exact command from the current approval into `expected_command`
+on `reet_answer_pipeline_agent` so the harness sees it. A mismatch is refused.
 
 For **Ask in chat**, use the calling harness's own conversation. Name the exact machine,
 project and session or proposed launch. Explain that YOLO automatically approves every tool call
@@ -140,7 +158,7 @@ the external conversation. Select Off for clients you do not trust to ask.
 
 After approval, add `"yolo":true,"chat_approved":true` to a new `reet_start_agent_session`
 call or switch a running chat with `reet_set_session_yolo` and
-`{"session_id":"<id>","yolo":true,"chat_approved":true}`. The creator must still have messaging
+`{"session_id":"<id>","yolo":true,"chat_approved":true}`. Without Full control the creator still needs messaging
 access. To restore Ask me, send `{"session_id":"<id>","yolo":false}` to the switch tool.
 The response identifies the session and mode. This does not approve an individual pending command.
 

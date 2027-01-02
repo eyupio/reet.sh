@@ -14,7 +14,7 @@ func controlTool(name string) bool {
 	case inventoryTool, startAgentSessionTool, sessionYoloTool, "reet_list_machines", "reet_list_events":
 		return true
 	}
-	return mcpFactoryTool(name) || mcpWorkerTool(name) || mcpContextTool(name)
+	return mcpSessionControl(name) || mcpFactoryTool(name) || mcpWorkerTool(name) || mcpContextTool(name)
 }
 
 func (s *server) controlAPI(api http.Handler) http.Handler {

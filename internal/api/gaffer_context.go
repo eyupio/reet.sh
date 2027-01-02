@@ -128,7 +128,7 @@ func (s *server) executeMCPContext(access mcpAccess, name string, args map[strin
 		return out, err
 	}
 	session, _ := args["session_id"].(string)
-	v, err := s.gafferProviders.ReadMCPContext(access.User.ID, kind, subject, session)
+	v, err := s.gafferProviders.ReadMCPContext(access.User.ID, kind, subject, session, access.canWrite() && access.Connection.FullControl())
 	if err != nil {
 		return nil, err
 	}

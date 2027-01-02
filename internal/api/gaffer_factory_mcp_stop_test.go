@@ -4,6 +4,7 @@ import (
 	"context"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/eyupio/reet.sh/internal/store"
 	"github.com/eyupio/reet.sh/internal/terminalproto"
@@ -64,7 +65,17 @@ func TestFactoryMCPStopsTheWorkerOfAPipelineNothingFollows(t *testing.T) {
 		return map[string]any{"outcome_id": id, "pipeline": "a", "request_id": rid, "confirm": true}
 	}
 	off, on := m.write, m.write
-	off.Connection.StopWorkers, on.Connection.StopWorkers = false, true
+	if err := m.s.st.SetMCPEnabled(m.user.ID, true); err != nil {
+		t.Fatal(err)
+	}
+	full, err := m.s.st.CreateMCPWithPermission(m.user.ID, "full", "write", "factory-full", time.Now().Add(time.Hour).UnixMilli(), "full")
+	if err != nil {
+		t.Fatal(err)
+	}
+	on.Connection = full
+	if m.s.st.FullMCPChat(m.user.ID, full.ID, worker) {
+		t.Fatal("Factory worker listed as standalone chat")
+	}
 
 	// The one-outcome read says the session still runs.
 	read, err := m.s.executeMCPFactory(ctx, on, "reet_get_factory_outcome", map[string]any{"outcome_id": o.ID})

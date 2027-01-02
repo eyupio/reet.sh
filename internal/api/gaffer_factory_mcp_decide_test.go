@@ -352,7 +352,10 @@ func TestFactoryMCPAnswersWhatAStageAgentWaitsOn(t *testing.T) {
 	if _, err := answer(map[string]any{"approval_id": "permission-0123456789", "allow": true, "seen_updated_at": float64(4000)}); err == nil || !strings.Contains(err.Error(), "Nothing was answered") {
 		t.Fatalf("an answer on an older read: %v", err)
 	}
-	if out, err := answer(map[string]any{"approval_id": "permission-0123456789", "allow": true}); err != nil || out["applied"] != true {
+	if _, err := answer(map[string]any{"approval_id": "permission-0123456789", "allow": true, "expected_command": "go test ./other"}); err == nil {
+		t.Fatal("accepted another command")
+	}
+	if out, err := answer(map[string]any{"approval_id": "permission-0123456789", "allow": true, "expected_command": "go test ./..."}); err != nil || out["applied"] != true {
 		t.Fatalf("allowing what waits: %v %v", out, err)
 	}
 	allow := true

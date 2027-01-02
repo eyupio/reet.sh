@@ -111,7 +111,7 @@ export type AuthStatus = {
 }
 export type APIToken = { id: number; name: string; createdAt: number; lastUsedAt?: number }
 export type OperatorToken = { id: number; name: string; createdAt: number; expiresAt?: number; lastUsedAt?: number }
-export type MCPYoloPermission = 'off' | 'ask' | 'allow'
+export type MCPYoloPermission = 'off' | 'ask' | 'allow' | 'full'
 export type MCPConnection = { yoloPermission?: MCPYoloPermission; id: number; name: string; scope: 'read' | 'write'; enabled: boolean; kind: 'bearer' | 'oauth'; createdAt: number; expiresAt: number; lastUsedAt: number; lastClient: string; approveMerges: boolean; /** reet_start_outcome may apply the crew a work order names, and reet_set_pipeline_stage may change a stage's agent, within what the project's machine can run, and reet_choose_stage_skill may choose a stage's skills. */ chooseCrew: boolean; factoryDecisions: boolean; controlFactory: boolean; stopWorkers: boolean }
 /** What every management connection of the account may do in the Factory. */
 export type FactoryAccess = { approveMerges: boolean; chooseCrew: boolean; factoryDecisions: boolean; controlFactory: boolean; stopWorkers: boolean }

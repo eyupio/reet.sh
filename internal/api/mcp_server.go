@@ -56,7 +56,7 @@ func mcpSchema(read any) any {
 
 const mcpServerInstructions = "reet.sh gives you this account’s skill library, its shared context and, with management scope, its Factory. " +
 	"Before starting a session or outcome, check reet_list_machines, reet_get_machine_inventory (management scope, including terminal agents and provider windows) and reet_list_crew_options for supported models, efforts, saved preferences and remaining balance. Avoid exhausted choices and prefer healthy saved backups. " +
-	"When asked to control Factory, follow /eyupio/factory-controller. Keep work that needs your own tools and delegate suitable stages to reet to save tokens. Check and start with control: true. " +
+	"When asked to control Factory, follow /eyupio/factory-controller. Keep work that needs your own tools and delegate suitable stages to reet to save tokens. Check and start with control: true. Full control defaults to YOLO. Set yolo=false for ordinary approvals. On approval cards include expected_command exactly as shown. " +
 	"Read before you change: list tools and read one record before acting on it. A refusal is a rule, not a failure to retry: " +
 	"say it in plain words and name the switch the person can turn on. A Factory refusal that names a Factory access switch means " +
 	"the person can turn that switch on under Account → MCP access, Factory access; a refusal that names a permission on one connection " +
@@ -67,6 +67,9 @@ const mcpServerInstructions = "reet.sh gives you this account’s skill library,
 func mcpToolsFor(access mcpAccess) []*mcp.Tool {
 	out := make([]*mcp.Tool, 0, len(mcpToolDefinitions))
 	for _, tool := range mcpToolDefinitions {
+		if mcpSessionControl(tool.Name) && (access.inApp() || !access.canWrite()) {
+			continue
+		}
 		if tool.Name == sessionYoloTool && access.inApp() {
 			continue
 		}
@@ -619,6 +622,9 @@ func (s *server) executeMCP(ctx context.Context, api http.Handler, access mcpAcc
 	}
 	if mcpFactoryTool(name) {
 		return s.executeMCPFactory(ctx, access, name, args)
+	}
+	if mcpSessionControl(name) {
+		return s.executeSessionControl(ctx, access, name, args)
 	}
 	if name == sessionYoloTool {
 		return s.setMCPSessionYolo(ctx, access, args)

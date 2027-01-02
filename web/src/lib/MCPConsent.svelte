@@ -31,12 +31,12 @@
     <div class="permissions">
       <p class="label">What you allow</p>
       <label class="choice"><input type="radio" name="scope" bind:group={scope} value="read" /><span><strong>Read your library</strong><small>Skills, personal notes, tags, machine inventories, sync plans and accessible lists.</small></span></label>
-      {#if info.scope === 'write' && info.canWrite}<label class="choice"><input type="radio" name="scope" bind:group={scope} value="write" /><span><strong>Read and manage</strong><small>Manage skills, notes, tags and lists. Start agent sessions, read their messages and send follow-ups. Other sessions need separate sharing.</small></span></label>{/if}
+      {#if info.scope === 'write' && info.canWrite}<label class="choice"><input type="radio" name="scope" bind:group={scope} value="write" /><span><strong>Read and manage</strong><small>Manage skills, notes, tags and lists. Start agent sessions, read their messages and send follow-ups. Other sessions need separate sharing unless you choose Full control.</small></span></label>{/if}
     </div>
     {#if scope === 'write' && info.canWrite}<YoloPermission label="Connection YOLO permission" bind:value={yoloPermission} />{/if}
     <div class="details"><p><strong>Your control stays here.</strong> This does not grant access to account settings, passwords, API credentials, backups or administration. It does not install or execute skills.</p><p>Authorization lasts 30 days. Pause or revoke it at any time in Account → MCP access.</p>{#if !info.enabled}<p>Approving turns MCP access on for your account. Existing connections resume unless you paused them individually.</p>{/if}</div>
     <p class="callback">Return to <strong>{info.callbackHost}</strong> after approval. Client names are provided by the connecting app; approve only a connection you started.</p>
-    <div class="actions"><button type="button" class="btn" disabled={busy} onclick={() => answer(false)}>Cancel</button><button type="button" class="btn primary" disabled={busy} onclick={() => answer(true)} aria-busy={busy}>{busy ? 'Connecting…' : scope === 'write' ? 'Allow read & manage' : 'Allow read access'}</button></div>
+    <div class="actions"><button type="button" class="btn" disabled={busy} onclick={() => answer(false)}>Cancel</button><button type="button" class="btn primary" disabled={busy} onclick={() => answer(true)} aria-busy={busy}>{busy ? 'Connecting…' : scope === 'write' ? (yoloPermission === 'full' ? 'Allow full control and YOLO' : 'Allow read & manage') : 'Allow read access'}</button></div>
   {/if}
 </section>
 

@@ -161,5 +161,7 @@ Each refusal below starts nothing.
 - Acceptance criteria in the order are kept on their pipelines.
 - Pass `confirm: true` only when the person asked you to start exactly this work. Every start needs a `request_id`; keep
   it to retry (see [Starting](#starting)).
-- An outcome started over MCP has ordinary approvals, never YOLO, no folder trust and the person's usual limits (those
+- Full control (`yolo_permission: "full"`) defaults to YOLO on each stage and retry. Pass `yolo: false` on both
+  check and start for ordinary approvals. Check `environment.approvals` before starting. Other connections start with
+  ordinary approvals. All starts use no implicit folder trust and the person's usual limits (those
   they last started an outcome with in reet, else 12 reviews and 24 hours), and every pipeline stops at Ready to merge. You cannot change that, and no work order can ask for it.

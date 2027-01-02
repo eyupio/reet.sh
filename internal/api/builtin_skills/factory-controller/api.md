@@ -70,15 +70,32 @@ with `session_id`. Check `reet_list_worker_access` before `reet_send_worker_mess
 
 ## Agent session approvals
 
-Choose **Off**, **Ask in chat** or **Allow** when authorising a Read & manage connection
-or under **Account → MCP access → Manage**. Existing connections start with Off. A downgrade
-to Read only clears this choice. The setting covers standalone chats started by that connection.
-It leaves running sessions in their current mode. Factory and browser approvals are unchanged.
+Choose **Off**, **Ask in chat**, **Allow** or **Full control** when authorising a
+Read & manage connection or under **Account → MCP access → Manage**. Existing choices
+are preserved. Downgrading to Read only clears the permission. Changing it leaves
+already running sessions in their current mode.
 
-Check `reet_get_machine_inventory` for `yolo_permission` (`off`, `ask`, `allow`), `account_yolo`
-when known and `machine_yolo`. Off forbids enabling. Allow permits explicit `yolo: true`
-without a separate chat question. Omit `yolo` at launch for Ask me. Folder trust and account,
-machine, project and agent restrictions always apply.
+Check `reet_get_machine_inventory` for `yolo_permission` (`off`, `ask`, `allow`, `full`),
+`account_yolo` when known and `machine_yolo`. Off forbids enabling YOLO on chats.
+Allow permits explicit `yolo: true` for the client's own chats. Only Full control
+defaults to YOLO on new chats and Factory outcomes. Pass `yolo: false` for Ask me,
+including on `reet_check_work_order` and `reet_start_outcome`. Inspect
+`environment.approvals` in the preview. Folder trust and account, machine, project
+and agent restrictions always apply.
+
+**Full control** grants this client every Factory switch, including worker stops,
+delivery decisions and merge approvals. Give it only to a trusted client. It can
+read and message your standalone agent chats, run commands unattended, change files
+and potentially disable sandboxing. It cannot grant itself access. Start with
+`reet_list_agent_sessions` and use an item's `id` as `session_id` for
+`reet_get_context`, `reet_send_worker_message` or `reet_set_session_yolo`.
+Use `reet_stop_agent_session` to interrupt the current turn and `reet_close_agent_session`
+to end the session, keeping history. Close requires a stable 32-character lowercase
+hex `request_id`. Reuse it on retry. `reet_archive_agent_session` removes a closed chat
+from history only when no worktree remains. Each write needs `confirm: true` for
+the requested action. Use Factory controls for pipeline workers. For command
+approvals, copy the exact command from the current approval into `expected_command`
+on `reet_answer_pipeline_agent` so the harness sees it. A mismatch is refused.
 
 For **Ask in chat**, use the calling harness's own conversation. Name the exact machine,
 project and session or proposed launch. Explain that YOLO automatically approves every tool call
@@ -89,6 +106,6 @@ the external conversation. Select Off for clients you do not trust to ask.
 
 After approval, add `"yolo":true,"chat_approved":true` to a new `reet_start_agent_session`
 call or switch a running chat with `reet_set_session_yolo` and
-`{"session_id":"<id>","yolo":true,"chat_approved":true}`. The creator must still have messaging
+`{"session_id":"<id>","yolo":true,"chat_approved":true}`. Without Full control the creator still needs messaging
 access. To restore Ask me, send `{"session_id":"<id>","yolo":false}` to the switch tool.
 The response identifies the session and mode. This does not approve an individual pending command.

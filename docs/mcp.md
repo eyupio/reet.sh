@@ -170,15 +170,32 @@ does not start a remote server or require a bearer token.
 
 ## Agent session approvals
 
-Choose **Off**, **Ask in chat** or **Allow** when authorising a Read & manage connection
-or under **Account → MCP access → Manage**. Existing connections start with Off. A downgrade
-to Read only clears this choice. The setting covers standalone chats started by that connection.
-It leaves running sessions in their current mode. Factory and browser approvals are unchanged.
+Choose **Off**, **Ask in chat**, **Allow** or **Full control** when authorising a
+Read & manage connection or under **Account → MCP access → Manage**. Existing choices
+are preserved. Downgrading to Read only clears the permission. Changing it leaves
+already running sessions in their current mode.
 
-Check `reet_get_machine_inventory` for `yolo_permission` (`off`, `ask`, `allow`), `account_yolo`
-when known and `machine_yolo`. Off forbids enabling. Allow permits explicit `yolo: true`
-without a separate chat question. Omit `yolo` at launch for Ask me. Folder trust and account,
-machine, project and agent restrictions always apply.
+Check `reet_get_machine_inventory` for `yolo_permission` (`off`, `ask`, `allow`, `full`),
+`account_yolo` when known and `machine_yolo`. Off forbids enabling YOLO on chats.
+Allow permits explicit `yolo: true` for the client's own chats. Only Full control
+defaults to YOLO on new chats and Factory outcomes. Pass `yolo: false` for Ask me,
+including on `reet_check_work_order` and `reet_start_outcome`. Inspect
+`environment.approvals` in the preview. Folder trust and account, machine, project
+and agent restrictions always apply.
+
+**Full control** grants this client every Factory switch, including worker stops,
+delivery decisions and merge approvals. Give it only to a trusted client. It can
+read and message your standalone agent chats, run commands unattended, change files
+and potentially disable sandboxing. It cannot grant itself access. Start with
+`reet_list_agent_sessions` and use an item's `id` as `session_id` for
+`reet_get_context`, `reet_send_worker_message` or `reet_set_session_yolo`.
+Use `reet_stop_agent_session` to interrupt the current turn and `reet_close_agent_session`
+to end the session, keeping history. Close requires a stable 32-character lowercase
+hex `request_id`. Reuse it on retry. `reet_archive_agent_session` removes a closed chat
+from history only when no worktree remains. Each write needs `confirm: true` for
+the requested action. Use Factory controls for pipeline workers. For command
+approvals, copy the exact command from the current approval into `expected_command`
+on `reet_answer_pipeline_agent` so the harness sees it. A mismatch is refused.
 
 For **Ask in chat**, use the calling harness's own conversation. Name the exact machine,
 project and session or proposed launch. Explain that YOLO automatically approves every tool call
@@ -189,7 +206,7 @@ the external conversation. Select Off for clients you do not trust to ask.
 
 After approval, add `"yolo":true,"chat_approved":true` to a new `reet_start_agent_session`
 call or switch a running chat with `reet_set_session_yolo` and
-`{"session_id":"<id>","yolo":true,"chat_approved":true}`. The creator must still have messaging
+`{"session_id":"<id>","yolo":true,"chat_approved":true}`. Without Full control the creator still needs messaging
 access. To restore Ask me, send `{"session_id":"<id>","yolo":false}` to the switch tool.
 The response identifies the session and mode. This does not approve an individual pending command.
 
@@ -459,11 +476,11 @@ answering its agent, adding pipelines, sending a stage back, trying a pipeline
 again, changing a stage's agent or skills, moving it on, deciding its delivery
 and approving its merge are refused, and are done on the Factory page.
 
-An outcome an agent controls can run on YOLO only when the agent asks with
+Without Full control, an agent can request YOLO with
 `reet_request_approval` and you approve on the outcome. The agent then keeps
 steering it; its steering tools work on that outcome as on any it controls.
 
-An outcome started over MCP always runs with ordinary approvals, never YOLO,
+An MCP outcome uses the approval mode described above,
 without folder trust, with your usual limits of 12 reviews over 24 hours, and
 every pipeline stops at Ready to merge. Those choices stay yours on the Factory
 page. It is refused unless the project's machine has reported that it can run
@@ -471,8 +488,7 @@ the chosen agent as a chat, so a machine that is offline or has never connected
 starts nothing.
 
 They are the calls the Factory page makes, under the same rules, and each is
-recorded in Activity with the connection's name. No tool answers an approval
-card, runs a command, turns on YOLO or merges anything itself. A client should pass `confirm: true` only
+recorded in Activity with the connection's name. A client should pass `confirm: true` only
 when you asked for exactly that change, or to steer an outcome its own connection controls: a merge
 approval in particular is yours to give, not the client's.
 
@@ -491,9 +507,9 @@ already consented OAuth grant. Clients with other OAuth grant types, private
 client secrets or client-ID metadata documents must use the supported public
 dynamic-registration flow or manual bearer authentication.
 
-The 70 tool definitions are shared with the optional stdio package. For accounts
+The 74 tool definitions are shared with the optional stdio package. For accounts
 with write access, read-only connections discover 26 tools and management
-connections all 70, including the two scoped context reads, three
+connections all 74, including the two scoped context reads, three
 management-only worker messaging tools and the 25 Factory tools (7 reads and 18
 management-only controls). Viewer accounts retain 12 read tools.
 Collections support bounded pages and filters. Responses are capped at 25,000

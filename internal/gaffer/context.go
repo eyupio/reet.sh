@@ -496,7 +496,7 @@ func (s *Service) MCPContextAccess(uid int64, kind, subject string) ([]store.Con
 	return out, nil
 }
 
-func (s *Service) ReadMCPContext(uid int64, kind, subject, session string) (ContextSnapshot, error) {
+func (s *Service) ReadMCPContext(uid int64, kind, subject, session string, full ...bool) (ContextSnapshot, error) {
 	if kind != "mcp" && kind != "browser" {
 		return ContextSnapshot{}, ErrContextForbidden
 	}
@@ -512,6 +512,13 @@ func (s *Service) ReadMCPContext(uid int64, kind, subject, session string) (Cont
 	}
 	if err := s.store.CheckContextSubject(uid, kind, subject, "", true); err != nil {
 		return ContextSnapshot{}, err
+	}
+	if len(full) > 0 && full[0] && kind == "mcp" && s.store.FullMCPChat(uid, subject, session) {
+		x, err := s.contextSnapshot(uid, session, store.ContextFlags{Status: true, History: true, Text: true})
+		if !s.store.FullMCPChat(uid, subject, session) {
+			return ContextSnapshot{}, ErrContextForbidden
+		}
+		return x, err
 	}
 	g, err := s.store.ContextGrantFor(uid, kind, subject, session)
 	if err != nil {

@@ -20,7 +20,7 @@ func (s *server) checkMCPYolo(uid, id int64, session string, enable, approved bo
 		return nil
 	}
 	switch mode {
-	case "allow":
+	case "allow", "full":
 	case "ask":
 		if !approved {
 			return errors.New("Ask the user in this chat before enabling YOLO. Name the machine and session, explain automatic tool approval and any loss of sandboxing, and wait for an explicit yes. Only then set chat_approved=true.")
